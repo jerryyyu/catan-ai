@@ -86,3 +86,49 @@ def test_explore_ends_the_turn_at_the_declared_rate_and_replays(monkeypatch):
     t_all, eligible, ex_all = play(1.0)
     assert eligible > 0 and ex_all == eligible  # every eligible decision explored
     assert play(1.0)[0] == t_all and play(0.05)[0] == play(0.05)[0]  # seeded: a replay reproduces the game
+
+
+def _to_setup_index(seed, index, policy='planner_pv2_tiles_va_t9'):
+    """The real game just before setup decision ``index`` (served bots), as scripts/setup_data._to_decision."""
+    from catan_ai.bots import make_policy
+    from catan_ai.engine import Game
+    from catan_ai.observation import Observation
+    game = Game.new(list('abcd'), seed)
+    bots = [make_policy(policy, seed * 17 + i + 1) for i in range(4)]
+    k = 0
+    while True:
+        s = game.current
+        if game.phase == 'setup_settlement':
+            if k == index:
+                return game, bots, s
+            k += 1
+        game.apply(s, bots[s].choose(Observation.for_policy(game, s, bots[s]), s))
+
+
+@pytest.mark.parametrize('index', [0, 4, 7])
+def test_projected_setup_afterstates_match_the_engine(index):
+    """Codex HOLD @3da1ce2: a second settlement's starting hand must be in the projected afterstate too."""
+    if not _python_engine():
+        pytest.skip('the served binding is for the pure-Python engine')
+    from copy import deepcopy
+    from catan_ai.encoding import encode
+    from catan_ai.observation import Observation
+    import setup_data
+    game, bots, seat = _to_setup_index(42, index, policy='planner_offer_accept')  # no value weights needed
+    bot = bots[seat]
+    view = Observation.for_policy(game, seat, bot)
+    assert view.setup_index == index
+    legal, rows = vas.setup_afterstates(bot, view, seat)  # the planner's own row builder
+    assert legal == view.legal_actions(seat)
+    naive_differs = 0
+    for action, projected in zip(legal, rows):
+        after = deepcopy(game)
+        after.apply(seat, action)
+        actual = setup_data._encode_seat(after, seat, bot)
+        assert [round(v, 6) for v in projected] == [round(v, 6) for v in actual], (index, action)
+        naive = deepcopy(bot._world(view), {})  # the projection without the setup counters (the HOLD's bug)
+        naive.apply(seat, action)
+        naive_differs += encode(Observation.from_game(naive, seat, include_events=False), naive) != actual
+        if index >= 4:
+            assert sum(after.players[seat].resources.values()) > 0
+    assert (naive_differs > 0) == (index >= 4)  # second placements lose their starting hand without the fix

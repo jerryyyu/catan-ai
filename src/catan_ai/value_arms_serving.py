@@ -61,18 +61,31 @@ class PlacementValuePlanner(ValueArmPlanner):
     def choose(self, view, seat):
         if view.phase != 'setup_settlement':
             return super().choose(view, seat)
-        from copy import deepcopy
-        from .encoding import encode
-        from .observation import Observation
-        legal = view.legal_actions(seat)
-        world = self._world(view)
-        rows = []
-        for action in legal:
-            child = deepcopy(world, {id(world.board): world.board})
-            child.apply(seat, action)
-            rows.append(encode(Observation.from_game(child, seat, include_events=False), child))
+        legal, rows = setup_afterstates(self, view, seat)
         logits = [float(v) for v in self.setup_net.logits(rows)]
         return legal[max(range(len(legal)), key=logits.__getitem__)]
+
+
+def setup_afterstates(bot, view, seat):
+    """(legal settlement actions, encoder-v2 rows of the position after each) from the chooser's view.
+
+    The public projection leaves the setup counters at their defaults, and the engine grants a second settlement's
+    starting hand only when ``setup_index >= 4``; the counters are copied from the view so the rows equal the
+    real engine's afterstates, which the P1 net was trained and gated on (Codex HOLD @3da1ce2; opening.py precedent).
+    """
+    from copy import deepcopy
+    from .encoding import encode
+    from .observation import Observation
+    legal = view.legal_actions(seat)
+    world = bot._world(view)
+    world.setup_index = view.setup_index
+    world.pending_setup_vertex = view.pending_setup_vertex
+    rows = []
+    for action in legal:
+        child = deepcopy(world, {id(world.board): world.board})
+        child.apply(seat, action)
+        rows.append(encode(Observation.from_game(child, seat, include_events=False), child))
+    return legal, rows
 
 
 class ExploreEndTurnPlanner(ValueArmPlanner):
