@@ -45,3 +45,11 @@ Treat the width screen as a test of this proposer and scorer together. A width l
 Width 8 won 60 of 512 paired seats while width 4 won 64, for a lift of **−0.78 percentage points** against the predeclared **+2-point** bar. All 128 seeds completed with all four seats rotated and zero truncations. Width 8 passed the latency limits with a 17.7 ms decision p95. The result is a width-screen FAIL and selects width 4 for the two T9 comparisons. The predeclared Hoeffding one-sided lower bound was −22.42 percentage points.
 
 The sealed width receipt is `runs/unified-width-dev-v1.json` in the frozen runtime worktree, SHA-256 `14e555736ee5caccf8bb2a3d5e8a4d6aa3be3035d6758b556fabe4620e672fc4`. Recomputing the summary from all paired games reproduces its recorded verdict.
+
+## Seeded JSettlers result
+
+Width 4 won **317 of 1,023 comparable games** and T9 won **481**, a descriptive paired lift of **−16.03 percentage points** (95% interval **−19.76 to −12.31**). The official DEV gate failed for two reasons. The point lift was below +2 points, and one unfinished candidate game invalidated the strict health check. The control finished all 1,024. Both runs recorded zero bridge errors and zero fallbacks.
+
+The unfinished game was shard 3's `~botsOnly~202`. The logs record its last turn and then the start of the next game, with no finish result for 202. Either possible result for that one game leaves the full-block point estimate between **−16.02 and −15.92 points**. That bound comes from assigning the missing candidate outcome once as a loss and once as a win, keeping the known control outcome fixed. The receipt remains a FAIL under the original rules.
+
+The paired receipt in the frozen runtime worktree is `runs/unified-jsettlers-paired-v1.json`, SHA-256 `432ae27d017f68cd9c7373f8b801291bb46813a1787d42968861d4e5bb9b9d7f`. Independent verification checked the four shard receipt hashes per arm, the candidate checkpoint hash, and reproduced the paired result directly from the merged game records. The candidate elapsed time was 2,127.1 seconds. The separate 400-seed T9 self-play comparison is pending.
