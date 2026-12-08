@@ -29,9 +29,9 @@ class ValueArmPlanner(PVSearchTilesBuyFixPlanner):
     ARM = None
 
     def __init__(self, rng=None):
-        from .tiles_value import TilesValueNet
+        from .tiles_value import load_tiles_value_net
         AcceptanceOfferPlanner.__init__(self, rng)
-        net = TilesValueNet(CHECKPOINTS / f'value_tiles_va_{self.ARM}')
+        net = load_tiles_value_net(CHECKPOINTS / f'value_tiles_va_{self.ARM}')
         if net.meta.get('pt_sha256') != ARMS[self.ARM] or net.meta.get('value_arm') != self.ARM:
             raise ValueError(f'value_tiles_va_{self.ARM}: exported from {net.meta.get("pt_sha256")}, '
                              f'the gate scored {ARMS[self.ARM]}')
@@ -39,8 +39,8 @@ class ValueArmPlanner(PVSearchTilesBuyFixPlanner):
 
 
 def _load_pinned(stem, pins, arm):
-    from .tiles_value import TilesValueNet
-    net = TilesValueNet(CHECKPOINTS / f'value_tiles_va_{stem}')
+    from .tiles_value import load_tiles_value_net
+    net = load_tiles_value_net(CHECKPOINTS / f'value_tiles_va_{stem}')
     if net.meta.get('pt_sha256') != pins[arm] or net.meta.get('value_arm') != arm:
         raise ValueError(f'value_tiles_va_{stem}: exported from {net.meta.get("pt_sha256")}, the gate scored {pins[arm]}')
     return net

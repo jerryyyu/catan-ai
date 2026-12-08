@@ -51,12 +51,12 @@ class ParameterPlanner(ProductionRobberPlanner):
         if player.points >= 10:
             return 100000.
         w = self.weights
-        income = self._income(game, seat)
+        income = self._income_readonly(game, seat) if hasattr(self, '_income_readonly') else self._income(game, seat)
         production = sum(WEIGHTS[r] * (n + w[7] * math.sqrt(n)) for r, n in income.items())
         hand = sum(WEIGHTS[r] * (1.6 * min(n, 3) + .45 * max(n - 3, 0))
                    for r, n in player.resources.items())
         discard = .5 * max(sum(player.resources.values()) - 7, 0)
-        ports = sum(max(income[r] - 5, 0) * (4 / game.trade_rate(seat, r) - 1) for r in Resource)
+        ports = sum((income[r] - 5) * (4 / game.trade_rate(seat, r) - 1) for r in Resource if income[r] > 5)
         development = sum(6 if card == 'victory_point' else 3 for card, _ in player.development)
         return (w[0] * player.points + w[1] * production + w[2] * hand - discard
                 + w[3] * self._geometry(game, seat) + w[4] * ports + w[5] * development)
