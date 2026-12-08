@@ -93,3 +93,14 @@ uv run --group native --with torch python scripts/cython_run.py -- \
 ```
 
 The one-epoch offline screen compares win-label binary cross-entropy against the frozen initial weights in the same snapshot mode. Each corpus needs at least 0.005 improvement and a positive lower bound from a paired 95% bootstrap over games. The run budget is 3,600 seconds. This screen measures snapshot value on archived outcomes. The output is an initialization for a future candidate-ranking experiment.
+
+The Cython-bound screen at `8520ac0` passed in 72.6 seconds. Training used all 4,717,514 snapshots from the 190,000 declared training games. Both test splits completed, with zero truncated games across training and test.
+
+| Held-out corpus | Games | Snapshots | Initial BCE | Outcome-trained BCE | BCE improvement (95% game bootstrap) |
+|---|---:|---:|---:|---:|---:|
+| Offer Accept | 5,000 | 124,546 | 0.60786 | 0.47863 | 0.12923 (0.12291–0.13614) |
+| Tiles | 5,000 | 123,217 | 0.60097 | 0.47627 | 0.12470 (0.11807–0.13148) |
+
+The sealed run is `ultra:~/catan-rank/runs/unified-outcome-pretrain-v1/`. Receipt SHA-256 is `2a3f84f9edbdb820fd1edff1e6e35d56ceb422750fe992a4105dc0b4860f183a` and checkpoint SHA-256 is `f533945388eabddbaf499e4704c9b3c355fb713ef41da0d24607ea18c7c034f6`.
+
+The read-only PV2b training inventory found 6,575 decisions and 30,770 candidates across 1,200 completed games. Logged features have the expected width. The 204 immediate-win candidates have no afterstate tensor. The 246,144 logged continuations include 16 illegal outcomes, and the legacy records lack per-candidate truncation counts. Treat these labels as training data after auditing the affected rows and proposal alignment. Preserve the separate PV2 test set with truncation-aware receipts for evaluation.
