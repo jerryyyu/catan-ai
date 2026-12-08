@@ -1,0 +1,14 @@
+{
+  "name": "unified-ranking-playout-v1",
+  "purpose": "Compare the frozen margin readout and T9 on exactly the same candidates using paired continuation outcomes. Independent historical replay seeds, separate from fit, ranking smoke tests, and gameplay screens.",
+  "first_seed": 3100076,
+  "games": 12,
+  "decisions_per_game": 3,
+  "playouts": 8,
+  "max_turns": 1000,
+  "continuation": "tactical",
+  "candidate_build_plans": 4,
+  "seed": 77,
+  "compute_budget_seconds": 900,
+  "gate": "Diagnostic. Positive seed-cluster 95% lower bound supports ranking lift under this continuation. Incomplete inventories, illegal plans and truncated continuations invalidate that inference. This diagnostic does not select a width or alter the gameplay screen."
+}
