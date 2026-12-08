@@ -1,0 +1,28 @@
+# Unified readout experiment reproduction
+
+The evaluation question is whether an encode-once history transformer and lightweight candidate readout can improve on the production T9 planner. The candidate continues to use T9's proposal and purchase rules. Width 4 scores end turn plus up to four build plans. Width 8 changes only the build-plan cap.
+
+| Stage | Declaration | Source |
+|---|---|---|
+| Replay and first ranking smoke | `experiments/unified-readout-smoke.json` | `8f0b420` |
+| Margin training and disjoint ranking test | `experiments/unified-readout-ranking-v2.json` | `2f38ae3` |
+| Independent candidate-pick playout diagnostic | `experiments/unified-ranking-playout-v1.json` | `365578d` |
+| Width and strength screens | `experiments/unified-strength-dev-v1.json` and its component configs | `1213b1d` |
+
+Copy the declared seed ranges under `value-tiles-v1/games/` and its manifest from Ultra. Copy the sealed `value-v2-tiles-shards/train-0000.json` sidecar. The producers verify each raw game against the sidecar and replay the original seeded policy. Install the original Tiles and T9 NumPy weights matching their committed metadata. Use the locally pinned JSettlers 2.6.10 checkout, JDK, Gson and seeding patch for the external comparison.
+
+Run the producer commands at their recorded revisions through `uv run --group native --with torch python scripts/cython_run.py --`. Both ranking scripts accept `--config`, `--source`, `--witness`, and `--output`; the playout diagnostic also takes the completed margin-fit directory as `--artifact`.
+
+For gameplay, set `CATAN_UNIFIED_READOUT_WEIGHTS` to the resulting readout checkpoint and `CATAN_UNIFIED_READOUT_SHA256` to `weights_sha256` from its receipt. Use one inference thread per worker by setting `OPENBLAS_NUM_THREADS=1`, `VECLIB_MAXIMUM_THREADS=1`, and `OMP_NUM_THREADS=1`. Run the width and internal configs with `scripts/parallel_search_eval.py --config … --output … --host … --process-cap 2` and the external configs with `scripts/jsettlers_sharded.py --config … --out …`, each through the Cython launcher. Apply the width selection in the strength declaration before evaluating the candidate against T9. Pair the external merged candidate and control receipts with `scripts/jsettlers_paired.py --alpha .05 --expect-games 1024 --point-bar .02 --out …`. Keep each output directory and the receipts intact.
+
+The offline agreement threshold measures whether the readout reproduces T9's choices. The playout diagnostic measures the two choices under a common Tactical continuation. The strength screens measure actual play against T9 or JSettlers. Interpret these outcomes separately.
+
+After all matches seal, run the independent receipt check from the consolidated source:
+
+```sh
+uv run python scripts/verify_unified_strength.py \
+  --runs /path/to/gameplay-runs \
+  --artifact /path/to/unified-readout-ranking-v2
+```
+
+The verifier recomputes the four-seat summaries and external pairings from their game records. It checks the width selection, the readout hash, the selected internal run's execution budget, and the hashes of the four receipts in each external table.
