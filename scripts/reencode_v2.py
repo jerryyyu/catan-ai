@@ -29,7 +29,7 @@ from artifact_guard import producer_provenance  # noqa: E402
 from train_value_v2 import file_sha256, shard_stats  # noqa: E402
 
 
-def replay(args):
+def replay(args, *, on_decision=None):
     seed, path, identity, point, stride, max_turns, *rest = args
     policy = rest[0] if rest else 'planner_offer_accept'
     from catan_ai.bots import make_policy
@@ -57,6 +57,8 @@ def replay(args):
                 and (game.turn, seat) not in seen):
             seen.add((game.turn, seat))
             k = _row(k, keep, stored, game, seat, view, bots[seat], xs, ys, keys, encode, value_features)
+        if on_decision is not None:
+            on_decision(game, view, bots[seat], action)
         game.apply(seat, action)
     if k != len(stored) or game.winner != record['winner']:
         raise ValueError(f'seed {seed}: replay diverged ({k} of {len(stored)} rows)')
