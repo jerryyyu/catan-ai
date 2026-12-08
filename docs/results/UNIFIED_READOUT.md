@@ -13,9 +13,11 @@ Copy the declared seed ranges under `value-tiles-v1/games/` and its manifest fro
 
 Run the producer commands at their recorded revisions through `uv run --group native --with torch python scripts/cython_run.py --`. Both ranking scripts accept `--config`, `--source`, `--witness`, and `--output`; the playout diagnostic also takes the completed margin-fit directory as `--artifact`.
 
+The replay smoke uses `scripts/unified_replay.py --first-seed 3100000 --games 12` with the same `--source`, `--witness`, and `--output` arguments. The margin-fit checkpoint used in gameplay has SHA-256 `a272690d5efeb8eda18a40dd719e975cb70b0f31f6c5ebad7df3821e5bb481dd`.
+
 For gameplay, set `CATAN_UNIFIED_READOUT_WEIGHTS` to the resulting readout checkpoint and `CATAN_UNIFIED_READOUT_SHA256` to `weights_sha256` from its receipt. Use one inference thread per worker by setting `OPENBLAS_NUM_THREADS=1`, `VECLIB_MAXIMUM_THREADS=1`, and `OMP_NUM_THREADS=1`. Run the width and internal configs with `scripts/parallel_search_eval.py --config … --output … --host … --process-cap 2` and the external configs with `scripts/jsettlers_sharded.py --config … --out …`, each through the Cython launcher. Apply the width selection in the strength declaration before evaluating the candidate against T9. Pair the external merged candidate and control receipts with `scripts/jsettlers_paired.py --alpha .05 --expect-games 1024 --point-bar .02 --out …`. Keep each output directory and the receipts intact.
 
-The offline agreement threshold measures whether the readout reproduces T9's choices. The playout diagnostic measures the two choices under a common Tactical continuation. The strength screens measure actual play against T9 or JSettlers. Interpret these outcomes separately.
+The offline agreement threshold measures whether the readout reproduces T9's choices. The playout diagnostic measures the two choices under a common Tactical continuation. The strength screens measure actual play against T9 or JSettlers. The frozen design set a +2 percentage-point passing bar for each strength table, with a three-hour self-play budget and six hours per JSettlers policy. The design had 94.5% planned power for self-play and 86.1% for JSettlers at a +4-point alternative under their respective variance assumptions. Both strength tables had to pass.
 
 After all matches seal, run the independent receipt check from the consolidated source:
 
@@ -29,6 +31,8 @@ The verifier recomputes the four-seat summaries and external pairings from their
 
 ## Offline findings and how to read the gameplay screens
 
+The replay smoke reconstructed 4,508 decisions in 12 archived four-player Tiles games with zero truncations. It recorded ordered visible event prefixes, legal and chosen actions, and final outcomes. Opponent hands went to separate target files. The margin fit used 2,121 sampled build-phase decisions from 52 archived games and tested on 441 decisions from 12 disjoint games. Its single candidate value head learned T9 afterstate scores with a within-decision ranking loss. The encoder uses the current player observation and up to 48 ordered events, then reuses that context across candidate afterstates.
+
 | Diagnostic | Readout | T9 |
 |---|---:|---:|
 | Margin fit, top-choice agreement on 441 decisions | 56.7% (95% game bootstrap: 51.5–61.9%) | reference |
@@ -38,7 +42,7 @@ The verifier recomputes the four-seat summaries and external pairings from their
 
 The margin fit missed the 60% agreement bar. In the independent playout diagnostic the two pickers disagreed on 19 of 36 decisions, with a paired lift of 0.0 percentage points and a 95% game bootstrap interval from −3.1 to +3.1 points. The continuations used Tactical. The full-picker latency includes candidate construction and scoring under live Mac mini load, with one inference thread and alternating randomized order within each position.
 
-Treat the width screen as a test of this proposer and scorer together. A width lift would make a learned prior the next step to test, because it could direct the extra search budget toward promising plans. If the selected width fails its T9 comparison, use outcome-based candidate targets before adding heads. If the readout improves self-play but loses its advantage in JSettlers, investigate where the rankings change under a different continuation or opponent before training a reply head. The current experiments do not measure the value of a belief head or deeper search.
+The width screen tests the proposer and scorer together. The final decision below uses both strength tables.
 
 ## Candidate width result
 
@@ -46,16 +50,30 @@ Width 8 won 60 of 512 paired seats while width 4 won 64, for a lift of **−0.78
 
 The sealed width receipt is `runs/unified-width-dev-v1.json` in the frozen runtime worktree, SHA-256 `14e555736ee5caccf8bb2a3d5e8a4d6aa3be3035d6758b556fabe4620e672fc4`. Recomputing the summary from all paired games reproduces its recorded verdict.
 
+## Four-player T9 self-play result
+
+Width 4 won **198 of 1,600 paired seats (12.38%)** and T9 won **400 (25.00%)**, a lift of **−12.63 percentage points** against the declared +2-point bar. All 400 fresh seeds completed across all four seats with zero truncations. The recorded one-sided 95% seed-level Hoeffding lower bound was −24.86 points. A descriptive 95% percentile interval from 20,000 bootstrap resamples of the 400 four-seat seed averages, using Python `random.Random(20261208)`, was **−14.19 to −11.00 points**.
+
+The latency gates passed. Across all decisions the candidate p95 was 15.5 ms. The candidate and T9 step p95 values both rounded to 15.6 ms. This measures the whole policy in live games and includes the phases that share production code. The run finished in 4,316.4 seconds against the 10,800-second ceiling. The sealed receipt is `runs/unified-t9-dev-4-v1.json`, SHA-256 `65e86a766a6e0157bf7cf534bc17a41c1d7823a092ba038ec48eeda215145f6a`, with its execution sidecar. The verifier reproduced the screen from the individual terminal outcomes.
+
 ## Seeded JSettlers result
 
 Width 4 won **317 of 1,023 comparable games** and T9 won **481**, a descriptive paired lift of **−16.03 percentage points** (95% interval **−19.76 to −12.31**). The official DEV gate failed for two reasons. The point lift was below +2 points, and one unfinished candidate game invalidated the strict health check. The control finished all 1,024. Both runs recorded zero bridge errors and zero fallbacks.
 
+JSettlers assigned the same board, seat and starting position within each pair. The bridge uses one assigned seat per board. Across the 1,023 comparable games, starting positions 0–3 occurred 252, 252, 255 and 264 times.
+
 The unfinished game was shard 3's `~botsOnly~202`. The logs record its last turn and then the start of the next game, with no finish result for 202. Either possible result for that one game leaves the full-block point estimate between **−16.02 and −15.92 points**. That bound comes from assigning the missing candidate outcome once as a loss and once as a win, keeping the known control outcome fixed. The receipt remains a FAIL under the original rules.
 
-The paired receipt in the frozen runtime worktree is `runs/unified-jsettlers-paired-v1.json`, SHA-256 `432ae27d017f68cd9c7373f8b801291bb46813a1787d42968861d4e5bb9b9d7f`. Independent verification checked the four shard receipt hashes per arm, the candidate checkpoint hash, and reproduced the paired result directly from the merged game records. The candidate elapsed time was 2,127.1 seconds. The separate 400-seed T9 self-play comparison is pending.
+The paired receipt in the frozen runtime worktree is `runs/unified-jsettlers-paired-v1.json`, SHA-256 `432ae27d017f68cd9c7373f8b801291bb46813a1787d42968861d4e5bb9b9d7f`. Independent verification checked the four shard receipt hashes per arm, the candidate checkpoint hash, and reproduced the paired result directly from the merged game records. Elapsed time was 2,127.1 seconds for width 4 and 2,111.5 seconds for T9.
 
 ### Bridge history diagnostic
 
 The current JSettlers bridge reconstructs synthetic snapshot events. It gives the readout grouped trade-answer counts, development purchases, and approximate current hands in place of the chronological public action stream used in training. On 100 recorded candidate scoring decisions, the model's external history windows contained only reject, buy-development, accept, and synthetic hand events. The internal replay windows commonly contained dice rolls, end turns, offers, discards, builds, steals, and robber moves. Masking all history changed 8 of those 100 external picks on the same candidate lists.
 
-This establishes a representation difference and measurable sensitivity. It does not attribute the external win gap to history. For a follow-up, compare a common snapshot-only representation with ordered history captured on both clients, and evaluate both against outcome labels. Add another head only after a controlled comparison shows which part of the current decision path needs it.
+This establishes a representation difference and measurable sensitivity. The native self-play loss also occurred with ordered history available. The experiments leave the size of the bridge mismatch's effect on the external win gap unresolved.
+
+## Decision
+
+Keep T9 in production. Advance the candidate value head first by training on outcomes from matched continuations for the same width-4 plan lists. Compare the frozen distillation checkpoint, an outcome-trained snapshot-only model, and an outcome-trained model with the same ordered public event representation on both clients. Keep proposals and evaluation seeds fixed across comparisons, and use held-out games to determine whether outcome supervision and history improve plan ranking before a fresh strength screen.
+
+Defer the policy prior, belief head, reply head and deeper search. The isolated scorer showed a speedup, but this checkpoint lost strength in both tables and extra width failed its own gate. These experiments did not measure whether belief or reply modeling would help. A controlled value comparison will show whether the existing candidate list and observation can support a stronger scorer before adding those components.
