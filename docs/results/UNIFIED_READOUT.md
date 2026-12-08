@@ -26,3 +26,16 @@ uv run python scripts/verify_unified_strength.py \
 ```
 
 The verifier recomputes the four-seat summaries and external pairings from their game records. It checks the width selection, the readout hash, the selected internal run's execution budget, and the hashes of the four receipts in each external table.
+
+## Offline findings and how to read the gameplay screens
+
+| Diagnostic | Readout | T9 |
+|---|---:|---:|
+| Margin fit, top-choice agreement on 441 decisions | 56.7% (95% game bootstrap: 51.5–61.9%) | reference |
+| Margin fit, scoring p95 after forming the candidate features | 1.85 ms | 4.83 ms |
+| Same-list playout diagnostic, wins out of 288 | 66 | 66 |
+| Full picker p95 on 100 recorded JSettlers decisions | 23.0 ms | 35.2 ms |
+
+The margin fit missed the 60% agreement bar. In the independent playout diagnostic the two pickers disagreed on 19 of 36 decisions, with a paired lift of 0.0 percentage points and a 95% game bootstrap interval from −3.1 to +3.1 points. The continuations used Tactical. The full-picker latency includes candidate construction and scoring under live Mac mini load, with one inference thread and alternating randomized order within each position.
+
+Treat the width screen as a test of this proposer and scorer together. A width lift would make a learned prior the next step to test, because it could direct the extra search budget toward promising plans. If the selected width fails its T9 comparison, use outcome-based candidate targets before adding heads. If the readout improves self-play but loses its advantage in JSettlers, investigate where the rankings change under a different continuation or opponent before training a reply head. The current experiments do not measure the value of a belief head or deeper search.
