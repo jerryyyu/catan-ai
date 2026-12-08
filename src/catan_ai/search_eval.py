@@ -19,6 +19,14 @@ from .power import check_design, cluster_sigma, minimum_detectable_effect
 def model_identity(config):
     policies = [config.get('candidate', 'mc'), config.get('control', 'heuristic')]
     policies.extend(n for panel in config['panels'] for n in panel['opponents'])
+    if any(name.startswith('planner_unified_readout_') for name in policies):
+        from .parameter_planner import load_parameters
+        from .local_checkpoint import select_parameter_checkpoint
+        from .unified_readout import weights_identity
+        select_parameter_checkpoint()
+        _, sha, path = load_parameters()
+        return {'kind': 'unified-readout', 'economic_sha256': sha, 'economic_path': str(path),
+                'readout': weights_identity()}
     if 'planner_parameter' in policies:
         if {'learned', 'planner_value', 'planner_value_draw'}.intersection(policies):
             raise ValueError('mixed learned checkpoint families require separate evaluations')

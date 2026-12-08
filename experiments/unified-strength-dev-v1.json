@@ -1,0 +1,14 @@
+{
+  "name": "unified-strength-dev-v1",
+  "selection": "Freeze the checkpoint before gameplay. Use width 8 only if unified-width-dev-v1 passes, otherwise width 4. Run only the selected width against T9 on both fresh tables.",
+  "width": "128 seeds, one candidate and one control played through all four seats against three T9 copies on the same boards. Width 8 needs +.02 paired lift, no truncations, and the standard decision/step/turn gates.",
+  "self": "400 new seeds against three T9 copies, paired across four seats. Gate is +.02, no truncations, and the same latency limits.",
+  "external": "1024 paired seeded JSettlers games per policy with identical shard layout. Gate is the predeclared +.02 point lift and paired receipt health.",
+  "passing_rule": "Selected width must pass both T9 tables. A failure stays recorded.",
+  "compute_budget_seconds": {
+    "width_dev": 5400,
+    "self_dev": 10800,
+    "jsettlers_per_policy": 21600
+  },
+  "engine": "Cython via scripts/cython_run.py. One inference thread per worker. Record weights digest in both evaluators."
+}

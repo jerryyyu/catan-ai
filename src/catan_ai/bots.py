@@ -185,6 +185,9 @@ def make_policy(name: str, seed: int) -> Policy:
     if name.startswith('planner_pv2_tiles_va_'):
         from .value_arms_serving import make
         return make(name[len('planner_pv2_tiles_va_'):], rng)
+    if name in ('planner_unified_readout_4', 'planner_unified_readout_8'):
+        from .unified_readout_policy import UnifiedReadoutPlanner
+        return UnifiedReadoutPlanner(name, rng)
     if name == 'planner_pv2_tiles_buyfix':
         from .purchase_scoring import PVSearchTilesBuyFixPlanner
         return PVSearchTilesBuyFixPlanner(rng)
