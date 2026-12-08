@@ -39,3 +39,9 @@ The verifier recomputes the four-seat summaries and external pairings from their
 The margin fit missed the 60% agreement bar. In the independent playout diagnostic the two pickers disagreed on 19 of 36 decisions, with a paired lift of 0.0 percentage points and a 95% game bootstrap interval from −3.1 to +3.1 points. The continuations used Tactical. The full-picker latency includes candidate construction and scoring under live Mac mini load, with one inference thread and alternating randomized order within each position.
 
 Treat the width screen as a test of this proposer and scorer together. A width lift would make a learned prior the next step to test, because it could direct the extra search budget toward promising plans. If the selected width fails its T9 comparison, use outcome-based candidate targets before adding heads. If the readout improves self-play but loses its advantage in JSettlers, investigate where the rankings change under a different continuation or opponent before training a reply head. The current experiments do not measure the value of a belief head or deeper search.
+
+## Candidate width result
+
+Width 8 won 60 of 512 paired seats while width 4 won 64, for a lift of **−0.78 percentage points** against the predeclared **+2-point** bar. All 128 seeds completed with all four seats rotated and zero truncations. Width 8 passed the latency limits with a 17.7 ms decision p95. The result is a width-screen FAIL and selects width 4 for the two T9 comparisons. The predeclared Hoeffding one-sided lower bound was −22.42 percentage points.
+
+The sealed width receipt is `runs/unified-width-dev-v1.json` in the frozen runtime worktree, SHA-256 `14e555736ee5caccf8bb2a3d5e8a4d6aa3be3035d6758b556fabe4620e672fc4`. Recomputing the summary from all paired games reproduces its recorded verdict.
