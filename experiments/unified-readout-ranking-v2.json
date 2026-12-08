@@ -1,0 +1,15 @@
+{
+  "name": "unified-readout-ranking-v2",
+  "purpose": "Retest T9 distillation with a within-decision margin loss and more verified replays. Retain the original agreement and latency bars; use fresh test games.",
+  "fit_seeds": [3100012, 3100063],
+  "test_seeds": [3100064, 3100075],
+  "decision_stride": 3,
+  "candidates": 4,
+  "epochs": 12,
+  "seed": 77,
+  "threads": 1,
+  "batch_size": 16,
+  "ranking_weight": 1.0,
+  "compute_budget_seconds": 420,
+  "smoke_bar": {"minimum_rank_agreement": 0.6, "maximum_p95_scoring_seconds": 0.05}
+}

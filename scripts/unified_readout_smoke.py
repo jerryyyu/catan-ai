@@ -23,7 +23,7 @@ def samples(source, witness, seeds, teacher, config):
             raise ValueError(f'{seed}: source does not match sealed shard')
         batch = []
 
-        def capture(game, view, bot, chosen):
+        def capture(game, view, bot, chosen, batch=batch):
             if (view.phase != 'actions' or not any(a['type'] == 'end_turn' for a in view.actions)
                     or len(game.events) % config['decision_stride']):
                 return
@@ -46,22 +46,41 @@ def samples(source, witness, seeds, teacher, config):
 
 def fit(model, data, config):
     opt = torch.optim.AdamW(model.parameters(), lr=0.002)
-    # Flatten leaves only for this small smoke fit. Runtime encodes each decision once.
-    batches = []
-    for root, history, rows, _, probabilities, _ in data:
-        batches.append((torch.tensor([root]), torch.tensor([history]), torch.tensor([rows]),
-                        torch.tensor([probabilities])))
+    batch_size = config.get('batch_size', 1)
+    ranking_weight = config.get('ranking_weight', 0.0)
     for _ in range(config['epochs']):
-        for i in torch.randperm(len(batches)).tolist():
-            root, history, rows, target = batches[i]
-            loss = nn_loss(model(root, history, rows), target)
+        order = torch.randperm(len(data)).tolist()
+        for offset in range(0, len(order), batch_size):
+            chunk = [data[i] for i in order[offset:offset + batch_size]]
+            width = max(len(row[2]) for row in chunk)
+            roots, histories, features, targets, masks = [], [], [], [], []
+            for root, history, rows, _, probabilities, _ in chunk:
+                padding = width - len(rows)
+                roots.append(root)
+                histories.append(history)
+                features.append(rows + [root] * padding)
+                targets.append(probabilities + [0.5] * padding)
+                masks.append([True] * len(rows) + [False] * padding)
+            mask = torch.tensor(masks)
+            logits = model(torch.tensor(roots), torch.tensor(histories), torch.tensor(features))
+            target = torch.tensor(targets)
+            loss = torch.nn.functional.binary_cross_entropy_with_logits(logits[mask], target[mask])
+            if ranking_weight:
+                # BCE sees all close alternatives as nearly the same label. Give
+                # differences within one decision their own scale and loss.
+                teacher = target.clamp(1e-5, 1 - 1e-5).logit()
+                gaps = teacher[:, :, None] - teacher[:, None, :]
+                predicted_gaps = logits[:, :, None] - logits[:, None, :]
+                pairs = (mask[:, :, None] & mask[:, None, :]).triu(diagonal=1)
+                if pairs.any():
+                    scale = gaps[pairs].abs().mean().clamp(min=0.05).detach()
+                    rank_loss = torch.nn.functional.smooth_l1_loss(
+                        predicted_gaps[pairs] / scale, gaps[pairs] / scale,
+                    )
+                    loss = loss + ranking_weight * rank_loss
             opt.zero_grad()
             loss.backward()
             opt.step()
-
-
-def nn_loss(logits, target):
-    return torch.nn.functional.binary_cross_entropy_with_logits(logits, target)
 
 
 def compare(model, data):
