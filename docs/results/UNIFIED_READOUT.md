@@ -77,3 +77,19 @@ This establishes a representation difference and measurable sensitivity. The nat
 Keep T9 in production. Advance the candidate value head first by training on outcomes from matched continuations for the same width-4 plan lists. Compare the frozen distillation checkpoint, an outcome-trained snapshot-only model, and an outcome-trained model with the same ordered public event representation on both clients. Keep proposals and evaluation seeds fixed across comparisons, and use held-out games to determine whether outcome supervision and history improve plan ranking before a fresh strength screen.
 
 Defer the policy prior, belief head, reply head and deeper search. The isolated scorer showed a speedup, but this checkpoint lost strength in both tables and extra width failed its own gate. These experiments did not measure whether belief or reply modeling would help. A controlled value comparison will show whether the existing candidate list and observation can support a stronger scorer before adding those components.
+
+## Archive outcome pretraining
+
+The follow-up uses the end-of-turn outcome snapshots from both archived self-play corpora. It warm-starts the shared readout weights and scores a single board token with no events and a zero plan delta. The one-token path matches the same model with all 48 event slots masked. This fits board and value parameters from game outcomes. Learning to score a candidate delta or use history requires a separate decision-level stage.
+
+The corpus directory must contain both `value-v2-100k-shards` and `value-v2-tiles-shards`, including their sidecars and seal records. Keep the raw `value100k-v1` and `value100k-v1b` source directories beside them so the trainer can audit every legacy terminal outcome against the sealed source hashes. The original 95,000 training and 5,000 test games per corpus remain in their declared splits. The initial weights are the frozen margin-fit checkpoint described above.
+
+```sh
+uv run --group native --with torch python scripts/cython_run.py -- \
+  python scripts/unified_outcome_pretrain.py \
+  --config experiments/unified-outcome-pretrain-v1.json \
+  --runs /path/to/archive/runs --initial /path/to/margin-fit/readout.pt \
+  --output /path/to/new/unified-outcome-pretrain-v1
+```
+
+The one-epoch offline screen compares win-label binary cross-entropy against the frozen initial weights in the same snapshot mode. Each corpus needs at least 0.005 improvement and a positive lower bound from a paired 95% bootstrap over games. The run budget is 3,600 seconds. This screen measures snapshot value on archived outcomes. The output is an initialization for a future candidate-ranking experiment.
