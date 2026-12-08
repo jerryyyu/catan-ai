@@ -88,3 +88,22 @@ def predict(model, root, history, rows):
     if not rows:
         return []
     return model(torch.tensor([root]), torch.tensor([history]), torch.tensor([rows]))[0].sigmoid().tolist()
+
+
+POLICY_WIDTHS = {'planner_unified_readout_4': 4, 'planner_unified_readout_8': 8}
+
+
+def weights_identity():
+    """Bind a run to the exact externally supplied experimental weights."""
+    import os
+    from pathlib import Path
+
+    raw_path = os.environ.get('CATAN_UNIFIED_READOUT_WEIGHTS')
+    expected = os.environ.get('CATAN_UNIFIED_READOUT_SHA256')
+    if not raw_path or not expected:
+        raise ValueError('unified readout needs a weights path and SHA-256')
+    path = Path(raw_path).resolve(strict=True)
+    actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    if actual != expected:
+        raise ValueError('unified readout weights do not match declared SHA-256')
+    return {'path': str(path), 'sha256': actual, 'torch': torch.__version__}

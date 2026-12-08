@@ -11,7 +11,7 @@ import torch
 
 from artifact_guard import producer_provenance
 from reencode_v2 import replay
-from unified_readout import UnifiedReadout, candidate_batch, history_ids, plan_probabilities, predict
+from catan_ai.unified_readout import UnifiedReadout, candidate_batch, history_ids, plan_probabilities, predict
 from unified_replay import POLICY, ROOT_IDENTITY, write_json
 
 

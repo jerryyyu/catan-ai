@@ -1,0 +1,33 @@
+{
+  "name": "unified-t9-dev-8-v1",
+  "stage": "dev",
+  "candidate": "planner_unified_readout_8",
+  "control": "planner_pv2_tiles_va_t9",
+  "requires_search": false,
+  "seeds_per_panel": 400,
+  "max_turns": 1000,
+  "panels": [
+    {
+      "name": "self_t9",
+      "seed": 3641000,
+      "opponents": [
+        "planner_pv2_tiles_va_t9",
+        "planner_pv2_tiles_va_t9",
+        "planner_pv2_tiles_va_t9"
+      ]
+    }
+  ],
+  "gates": {
+    "maximum_match_truncations": 0,
+    "minimum_paired_win_lift": 0.02,
+    "maximum_p95_decision_seconds": 2,
+    "maximum_step_seconds": 5,
+    "maximum_turn_seconds": 20
+  },
+  "power": {
+    "alternative_effect": 0.04,
+    "planning_sigma": 0.25,
+    "power": 0.8
+  },
+  "compute_budget_seconds": 10800
+}
