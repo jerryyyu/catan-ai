@@ -31,6 +31,7 @@ sys.path.insert(0, str(ROOT / 'src'))
 OUT = ROOT / 'checkpoints' / 'planner_parameter.cython.json'
 PARITY = ROOT / 'scripts' / 'trace_parity.py'
 TILES = ROOT / 'checkpoints' / 'value_tiles_v1.npz'
+TILES_T9 = ROOT / 'checkpoints' / 'value_tiles_va_t9.npz'
 
 
 def sha256(path):
@@ -73,7 +74,9 @@ def main(argv=None):
         expected = data['compatibility']['trace_sha256']
         if digest != expected:
             raise SystemExit(f'Cython compatibility traces differ: {digest} != {expected}; not bound')
-        policies = ['planner_offer_accept'] + (['planner_pv2_tiles'] if TILES.exists() else [])
+        policies = (['planner_offer_accept']
+                    + (['planner_pv2_tiles'] if TILES.exists() else [])
+                    + (['planner_pv2_tiles_va_t9'] if TILES_T9.exists() else []))
         seeds = [int(s) for s in args.seeds.split(',')]
         py, py_s = traces('python', policies, seeds)
         cy, cy_s = traces('cython', policies, seeds, temporary)
