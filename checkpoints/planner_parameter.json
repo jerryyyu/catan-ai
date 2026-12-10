@@ -14,7 +14,7 @@
   "__init__.py": "b153aefa09a0fbb462215929b2a730c22757b72cf476f8527077712bdedb9c4c",
   "_engine_py.py": "4f5d2446a79fe68b6a358b62fc2c0b55f72c59b45c52d6cd6953981ed3f7507d",
   "_tiles_accel.c": "ae16239f55b322bd2e63962bc90c72d0783e45ebc76b61324e5a9d6c2917cf0a",
-  "api.py": "6cd0f7b768f73a59dac7edeb9f27b3074259cc24d8b783367e7c9dc1a990bf34",
+  "api.py": "40a75d379803156244b70bdaa2abe9281177011173f55af43c3b3f57eadf6441",
   "belief.py": "ff5f9f71093e7342b3d4802e9e4cc06cfddd30eb14dcbfa5652d776d9a43dd15",
   "bots.py": "5bfea72d180f95bfd2dd4f5d87aa3146a4b1a5fb1dbf02ae3020b087b5510c8c",
   "candidate_fixes.py": "1d1798cb6b2fb77c765da17ec4ba18bbe8fa62bd6c31fc84a3634e361bbd02bf",

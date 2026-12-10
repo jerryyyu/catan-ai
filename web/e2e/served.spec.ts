@@ -5,12 +5,15 @@ test('new games start from the server default and show its fallback reason', asy
   await page.goto('/');
   const select = page.getByLabel('Opponents');
   await expect(select).toHaveValue(info.default);
-  expect(info.served).toBe('planner_pv2_tiles_va_t9');
-  await expect(page.locator('option[value="planner_pv2_tiles_va_t9"]')).toHaveText('Trained planner, retrained value net (served default)');
-  await expect(page.locator('option[value="planner_pv2_tiles"]')).toHaveText('Trained planner with value search (previous default)');
-  const tiles = page.locator('option[value="planner_pv2_tiles"]');
+  expect(info.served).toBe('planner_pv2_tiles_va_p1');
+  await expect(page.locator('option[value="planner_pv2_tiles_va_p1"]')).toHaveText('Trained planner, learned opening placement (served default)');
+  await expect(page.locator('option[value="planner_pv2_tiles_va_t9"]')).toHaveText('Trained planner, retrained value net (previous default)');
+  await expect(page.locator('option[value="planner_pv2_tiles"]')).toHaveText('Trained planner with value search');
   // Playwright's toBeDisabled does not read a native <option>'s disabled attribute; assert the attribute itself.
-  if (info.tiles_available) await expect(tiles).not.toHaveAttribute('disabled'); else await expect(tiles).toHaveAttribute('disabled', '');
+  for (const [value, available] of [['planner_pv2_tiles_va_t9', info.t9_available], ['planner_pv2_tiles', info.tiles_available]] as const) {
+    const option = page.locator(`option[value="${value}"]`);
+    if (available) await expect(option).not.toHaveAttribute('disabled'); else await expect(option).toHaveAttribute('disabled', '');
+  }
   if (info.fallback_reason) await expect(page.getByText(info.fallback_reason, {exact: false})).toBeVisible();
   else await expect(page.locator('.landing .error')).toHaveCount(0);
   const created = page.waitForResponse(response => response.url().endsWith('/api/games') && response.request().method() === 'POST');

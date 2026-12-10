@@ -7,19 +7,39 @@ and top-level receipts plus run-directory summaries and readouts are indexed in
 
 ## Served default
 
-- **Policy:** `planner_pv2_tiles_va_t9` for new solo web and API games, promoted by the owner (Jerry) on 2026-11-11.
+- **Policy:** `planner_pv2_tiles_va_p1` for new solo web and API games, promoted by the owner (Jerry) on 2026-12-10.
+  It is `planner_pv2_tiles_va_t9` (the previous default, below) with only its two setup settlements chosen by the P1 placement
+  value net (T9's data and recipe plus setup rows, experiments/placement-value.json, offline PASS) over the
+  afterstate of each legal vertex, instead of the fitted economic score; every other decision, including the
+  actions-phase value net, is T9's. Its held-out (experiments/p1-heldout.json, PR #90, DEV snapshot 75ec530): self
+  table vs three T9 copies **+4.79 pp** (512 fresh seeds = 2,048 paired games, one-sided seed LCB +3.12 pp, 0
+  truncations, decision p95 12 ms; `runs/p1-heldout-self-v1.json` on ultra). The held-out JSettlers table was
+  withdrawn before any game (Jerry), so the promotion rests on the self table; DEV (experiments/p1-dev.json): self
+  +4.94 pp over 1,600 pairs, paired JSettlers +5.66 pp (539 vs 481 of 1,024, CI +1.8…+9.6).
+- **Fallback chain:** P1 weights missing or unverified -> `planner_pv2_tiles_va_t9` (below) -> `planner_pv2_tiles` ->
+  `planner_offer_accept` -> Tactical, each with its reason shown by `/api/bots`.
+- **Identity:** the 16-game trace hash of `planner_pv2_tiles_va_p1` (`scripts/trace_hash.py --seed 2690000 --games 16
+  --policy planner_pv2_tiles_va_p1`, pure-Python engine) is
+  47d11f5501fa9d24424d2f975cf602ee54a433c1ecfb1c8b553988b9b1b961e0, the same on the evaluated snapshot 75ec530 and on
+  this source. It needs both `checkpoints/value_tiles_va_t9.npz` and `checkpoints/value_tiles_va_p1.npz` (local,
+  pinned by `checkpoints/value_tiles_va_p1.meta.json`: pt 95571cf5…, the checkpoint the placement gate scored).
+
+### Previous default (first fallback)
+
+- **Policy:** `planner_pv2_tiles_va_t9`, served 2026-11-11 to 2026-12-10, promoted by the owner (Jerry) on 2026-11-11.
   It is `planner_pv2_tiles` with its value transformer retrained on the original 100k self-play games plus 100k
   on-policy games of `planner_pv2_tiles` (value-arms T9: same architecture and recipe, 555k parameters,
   experiments/value-arms.json) and the red-team purchase-scoring fixes (`planner_pv2_tiles_buyfix`, PR #59). Its
   held-out (experiments/value-arms-heldout.json, fresh seeds, fixed sequence t9 first): self table vs three served copies **+.035** (896 seeds, seed LCB +.024, alpha .05, variance floor .10) and paired seeded JSettlers **+.026** (2,360 vs 2,228 of 5,120, LCB +.012) vs the served `planner_pv2_tiles`; DEV (experiments/value-arms-dev.json) +.046 / +.027. The two changes are bundled, so the result supports the bundle, not either change alone.
-- **Fallback chain:** T9 weights missing or unverified -> `planner_pv2_tiles` (below) -> `planner_offer_accept` ->
-  Tactical, each with its reason shown by `/api/bots`.
+- **Fallback:** T9 weights missing or unverified -> `planner_pv2_tiles` (below).
 - **Identity:** the 16-game trace hash of `planner_pv2_tiles_va_t9` (`scripts/trace_hash.py --seed 2690000 --games 16
-  --policy planner_pv2_tiles_va_t9`) is 6eae37ea1ed0312d164fc3c5df72a7c511dd319506c437426bda69cfe5b19bdf. Its weights
+  --policy planner_pv2_tiles_va_t9`) was 6eae37ea1ed0312d164fc3c5df72a7c511dd319506c437426bda69cfe5b19bdf at its
+  serving source; since #99 it is f1226037e9f11d68308c00c368ccb45ef160afd80bc5bb162fe88a489edfbf01 (one discard
+  choice in game 2690003 differs). Its weights
   (`checkpoints/value_tiles_va_t9.npz`) are local, pinned by `checkpoints/value_tiles_va_t9.meta.json` (pt
   db4bc28e…, the checkpoint the offline gate scored).
 
-### Previous default (first fallback)
+### Earlier default (second fallback)
 
 - **Policy:** `planner_pv2_tiles`, served 2026-11-09 to 2026-11-11, promoted by
   the owner (Jerry) on 2026-11-08 and served since 2026-11-09 (PR #45). It is `planner_offer_accept` (below)
