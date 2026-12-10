@@ -23,6 +23,7 @@ from .encoding import (
     encode_world,
 )
 from .engine import Resource, longest_road
+from .numeric import csum
 
 _R_BRICK = Resource.BRICK
 _R_LUMBER = Resource.LUMBER
@@ -114,7 +115,7 @@ class TurnRootEncoder:
         self._opp_order = tuple(opp_order)
         self._opp_snapshots = opp_snapshots
         self._all_opp_occ = all_opp_occ
-        # Snapshot opponent hands in seat order 0..3 (for exact sum() parity on bank supply).
+        # Snapshot opponent hands in seat order 0..3 (for exact summation parity on bank supply).
         self._opp_hands = tuple(dict(root_world.players[s].resources) for s in range(4))
 
     def encode_afterstate(self, world) -> list[float]:
@@ -307,14 +308,14 @@ class TurnRootEncoder:
         x[gb + 7] = rw_rate / 4
         x[gb + 8] = rg_rate / 4
         x[gb + 9] = ro_rate / 4
-        # Exact sum() order over seats 0..3 matching encode_world.
+        # Exact summation order over seats 0..3 matching encode_world.
         hands = tuple(hand if s == seat else self._opp_hands[s] for s in range(4))
         h0, h1, h2, h3 = hands
-        est0 = sum((h0[_R_BRICK], h1[_R_BRICK], h2[_R_BRICK], h3[_R_BRICK]))
-        est1 = sum((h0[_R_LUMBER], h1[_R_LUMBER], h2[_R_LUMBER], h3[_R_LUMBER]))
-        est2 = sum((h0[_R_WOOL], h1[_R_WOOL], h2[_R_WOOL], h3[_R_WOOL]))
-        est3 = sum((h0[_R_GRAIN], h1[_R_GRAIN], h2[_R_GRAIN], h3[_R_GRAIN]))
-        est4 = sum((h0[_R_ORE], h1[_R_ORE], h2[_R_ORE], h3[_R_ORE]))
+        est0 = csum((h0[_R_BRICK], h1[_R_BRICK], h2[_R_BRICK], h3[_R_BRICK]))
+        est1 = csum((h0[_R_LUMBER], h1[_R_LUMBER], h2[_R_LUMBER], h3[_R_LUMBER]))
+        est2 = csum((h0[_R_WOOL], h1[_R_WOOL], h2[_R_WOOL], h3[_R_WOOL]))
+        est3 = csum((h0[_R_GRAIN], h1[_R_GRAIN], h2[_R_GRAIN], h3[_R_GRAIN]))
+        est4 = csum((h0[_R_ORE], h1[_R_ORE], h2[_R_ORE], h3[_R_ORE]))
         x[gb + 15] = (19 - est0) / 19 if est0 < 19 else 0.0
         x[gb + 16] = (19 - est1) / 19 if est1 < 19 else 0.0
         x[gb + 17] = (19 - est2) / 19 if est2 < 19 else 0.0

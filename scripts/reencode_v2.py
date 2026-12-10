@@ -17,7 +17,6 @@ the data's features (the legacy features are verified, not trusted).
 import argparse
 import hashlib
 import json
-from multiprocessing import Pool
 from pathlib import Path
 import sys
 import time
@@ -25,6 +24,7 @@ import time
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _worker_env import worker_pool  # noqa: E402
 from artifact_guard import producer_provenance  # noqa: E402
 from train_value_v2 import file_sha256, shard_stats  # noqa: E402
 
@@ -134,23 +134,23 @@ def main():
                              manifest['config'].get('policy', 'planner_offer_accept'),
                              manifest.get('tiles_dtype', 'float64'))
     started, written, truncated = time.monotonic(), {}, []
-    for split, (lo, n) in cfg['split'].items():
-        seeds = list(range(lo, lo + n))
-        missing = [s for s in seeds if s not in by_seed]
-        if missing:
-            raise ValueError(f'{split}: {len(missing)} seeds missing, e.g. {missing[:3]}')
-        for shard_start in range(0, n, cfg['shard_games']):
-            chunk = seeds[shard_start:shard_start + cfg['shard_games']]
-            jobs = [(s, by_seed[s][0], by_seed[s][1], cfg['point'], cfg['stride'], cfg['max_turns'],
-                     by_seed[s][2], by_seed[s][3]) for s in chunk]
-            with Pool(args.workers) as pool:
+    with worker_pool(args.workers) as pool:
+        for split, (lo, n) in cfg['split'].items():
+            seeds = list(range(lo, lo + n))
+            missing = [s for s in seeds if s not in by_seed]
+            if missing:
+                raise ValueError(f'{split}: {len(missing)} seeds missing, e.g. {missing[:3]}')
+            for shard_start in range(0, n, cfg['shard_games']):
+                chunk = seeds[shard_start:shard_start + cfg['shard_games']]
+                jobs = [(s, by_seed[s][0], by_seed[s][1], cfg['point'], cfg['stride'], cfg['max_turns'],
+                         by_seed[s][2], by_seed[s][3]) for s in chunk]
                 results = pool.map(replay, jobs, chunksize=4)
-            name = write_shard(args.output, split, shard_start // cfg['shard_games'], chunk, results)
-            sidecar = json.loads(name.with_suffix('.json').read_text())
-            written[name.stem] = sidecar['npz_sha256']
-            truncated += sidecar['truncated_games']
-            print(json.dumps({'split': split, 'shard': name.name, 'rows': sidecar['rows'],
-                              'seconds': round(time.monotonic() - started)}), flush=True)
+                name = write_shard(args.output, split, shard_start // cfg['shard_games'], chunk, results)
+                sidecar = json.loads(name.with_suffix('.json').read_text())
+                written[name.stem] = sidecar['npz_sha256']
+                truncated += sidecar['truncated_games']
+                print(json.dumps({'split': split, 'shard': name.name, 'rows': sidecar['rows'],
+                                  'seconds': round(time.monotonic() - started)}), flush=True)
     with (args.output / 'DONE.json').open('x') as stream:
         json.dump({'config': cfg, 'shards': written, 'truncated_games': truncated,
                    'seconds': time.monotonic() - started, 'provenance': started_provenance}, stream)

@@ -81,6 +81,10 @@ def load_session(game_id):
             if not record.get('value_sha256') or any(
                     value_weights_hash(bot) != record['value_sha256'] for bot in bots.values()):
                 raise ValueError('Saved value weights differ')
+        if record['opponent'] in PLACEMENT_WEIGHT_POLICIES:
+            if not record.get('placement_sha256') or any(
+                    placement_weights_hash(bot) != record['placement_sha256'] for bot in bots.values()):
+                raise ValueError('Saved placement weights differ')
     except (KeyError, OSError, ValueError, ImportError) as exc:
         raise HTTPException(409, 'Saved checkpoint unavailable or changed; record is preserved.') from exc
     for row in record['trace']:
@@ -99,14 +103,20 @@ def load_session(game_id):
 # Policies that load the source-pinned fitted checkpoint; their games record its SHA256.
 CHECKPOINT_POLICIES = ('planner_parameter', 'planner_devfix', 'planner_unified', 'planner_unified_offer',
                        'planner_offer_guard', 'planner_offer_accept', 'planner_pv2_tiles',
-                       'planner_pv2_tiles_va_t9')
+                       'planner_pv2_tiles_va_t9', 'planner_pv2_tiles_va_p1')
 # Policies that also load local value-net weights (never committed; pinned by the
 # SHA256 in their .meta.json); their games record that SHA256 too.
-VALUE_WEIGHT_POLICIES = ('planner_pv2_tiles', 'planner_pv2_tiles_va_t9')
+VALUE_WEIGHT_POLICIES = ('planner_pv2_tiles', 'planner_pv2_tiles_va_t9', 'planner_pv2_tiles_va_p1')
+# Policies that also load local placement-value weights (P1); their games record that SHA256 as well.
+PLACEMENT_WEIGHT_POLICIES = ('planner_pv2_tiles_va_p1',)
 
 
 def value_weights_hash(bot) -> str:
     return bot.net.meta['npz_sha256']
+
+
+def placement_weights_hash(bot) -> str:
+    return bot.setup_net.meta['npz_sha256']
 
 
 class NewGame(BaseModel):
@@ -117,7 +127,7 @@ class NewGame(BaseModel):
     opponent: Literal['heuristic', 'mc', 'tactical', 'mc_mean', 'learned', 'planner_parameter',
                       'planner_devfix', 'planner_unified', 'planner_unified_offer',
                       'planner_offer_guard', 'planner_offer_accept', 'planner_pv2_tiles',
-                      'planner_pv2_tiles_va_t9'] | None = None
+                      'planner_pv2_tiles_va_t9', 'planner_pv2_tiles_va_p1'] | None = None
 
 
 # Since 2026-11-01 (owner-approved): the shared-score planner plus trade offers.
@@ -142,17 +152,27 @@ class NewGame(BaseModel):
 # tables vs planner_pv2_tiles, self table +.035 LCB +.024, JSettlers +.026 LCB +.012).
 # Its weights are their own local file pinned by SHA256 and by the gate-scored .pt
 # SHA256; without them new games fall back to planner_pv2_tiles, then as above.
+# Since 2026-12-10 (owner promotion, Jerry): the served T9 with only its two setup
+# settlements chosen by the P1 placement value net over afterstates
+# (planner_pv2_tiles_va_p1; held-out self table vs three T9 copies +4.79 pp, seed LCB
+# +3.12 pp, 2,048 paired games, runs/p1-heldout-self-v1.json). Its placement weights
+# are their own local file pinned by SHA256 and by the gate-scored .pt SHA256
+# (value_arms_serving.PLACEMENT_ARMS['p1']); without them new games fall back to
+# planner_pv2_tiles_va_t9, then as above.
 # History: docs/POLICIES.md.
-SERVED_POLICY = 'planner_pv2_tiles_va_t9'
+SERVED_POLICY = 'planner_pv2_tiles_va_p1'
+PLACEMENT_FALLBACK_POLICY = 'planner_pv2_tiles_va_t9'
 VALUE_FALLBACK_POLICY = 'planner_pv2_tiles'
 CHECKPOINT_FALLBACK_POLICY = 'planner_offer_accept'
 FALLBACK_POLICY = 'tactical'
 CHECKPOINT_UNBOUND = 'Trained planner checkpoint is not bound to this server version'
+P1_WEIGHTS_UNAVAILABLE = 'P1 placement weights missing or unverified'
 T9_WEIGHTS_UNAVAILABLE = 'T9 value weights missing or unverified'
 VALUE_WEIGHTS_UNAVAILABLE = 'Tiles value weights missing or unverified'
 
 # (stem, npz stat, meta stat) -> (available, detail). The weights are verified (SHA256,
-# tokenizer, parity probe, and for T9 the gate-scored .pt SHA256) once per file
+# tokenizer, parity probe, and for T9 and P1 the gate-scored .pt SHA256 and the released
+# npz SHA256, value_arms_serving.RELEASE_NPZ) once per file
 # version per stem, not once per request.
 _value_weights_cache: dict[tuple, tuple[bool, str | None]] = {}
 
@@ -171,11 +191,28 @@ def _t9_weights():
         net = tiles_value.TilesValueNet(path)
         if net.meta.get('pt_sha256') != value_arms_serving.ARMS['t9'] or net.meta.get('value_arm') != 't9':
             raise ValueError('T9 value weights were not exported from the gate-scored checkpoint')
+        value_arms_serving.check_release(net, 't9')  # the approved bytes, as the bot enforces
     return stem, verify
 
 
-# Policy -> () -> (weights stem, verifier that raises on a bad export).
-_VALUE_WEIGHTS = {'planner_pv2_tiles': _tiles_weights, 'planner_pv2_tiles_va_t9': _t9_weights}
+def _p1_weights():
+    from . import tiles_value, value_arms_serving
+    stem = value_arms_serving.CHECKPOINTS / 'value_tiles_va_p1'
+
+    def verify(path):
+        # The same pin PlacementValuePlanner enforces when it builds the served bot.
+        net = tiles_value.TilesValueNet(path)
+        if (net.meta.get('pt_sha256') != value_arms_serving.PLACEMENT_ARMS['p1']
+                or net.meta.get('value_arm') != 'p1'):
+            raise ValueError('P1 placement weights were not exported from the gate-scored checkpoint')
+        value_arms_serving.check_release(net, 'p1')  # the approved bytes, as the bot enforces
+    return stem, verify
+
+
+# Policy -> () -> (weights stem, verifier that raises on a bad export). The P1 entry
+# checks only the placement net; planner_pv2_tiles_va_p1 also needs the T9 entry.
+_VALUE_WEIGHTS = {'planner_pv2_tiles': _tiles_weights, 'planner_pv2_tiles_va_t9': _t9_weights,
+                  'planner_pv2_tiles_va_p1': _p1_weights}
 
 
 def _stat_key(path: Path):
@@ -223,10 +260,11 @@ def public_detail(detail: str | None) -> str | None:
 def serving_status() -> tuple[str, str | None, str | None]:
     """The policy a new game gets when none is named, and why if it fell back.
 
-    Returns (policy, reason, detail). ``planner_pv2_tiles_va_t9`` is served when the
+    Returns (policy, reason, detail). ``planner_pv2_tiles_va_p1`` is served when the
     source-pinned parameter checkpoint loads on this server (pure-Python engine,
-    matching source) and its local T9 value weights load and verify. Without them
-    new games use ``planner_pv2_tiles`` (its own tiles weights); without those (or
+    matching source) and its local T9 value weights and P1 placement weights load and
+    verify. Without the P1 weights new games use ``planner_pv2_tiles_va_t9``; without
+    the T9 weights ``planner_pv2_tiles`` (its own tiles weights); without those (or
     NumPy) ``planner_offer_accept``; without the checkpoint Tactical. Each fallback
     has its own reason so it is visible.
     """
@@ -234,9 +272,12 @@ def serving_status() -> tuple[str, str | None, str | None]:
     available, detail = served_status()
     if not available:
         return FALLBACK_POLICY, CHECKPOINT_UNBOUND, detail
-    available, t9_detail = value_weights_status(SERVED_POLICY)
+    available, t9_detail = value_weights_status(PLACEMENT_FALLBACK_POLICY)
     if available:
-        return SERVED_POLICY, None, None
+        available, p1_detail = value_weights_status(SERVED_POLICY)
+        if available:
+            return SERVED_POLICY, None, None
+        return PLACEMENT_FALLBACK_POLICY, P1_WEIGHTS_UNAVAILABLE, p1_detail
     available, detail = value_weights_status(VALUE_FALLBACK_POLICY)
     if available:
         return VALUE_FALLBACK_POLICY, T9_WEIGHTS_UNAVAILABLE, t9_detail
@@ -279,7 +320,9 @@ def bots_info() -> dict:
     return {"default": policy, "served": SERVED_POLICY, "served_available": reason is None,
             "fallback_reason": reason, "fallback_detail": public_detail(detail),
             "checkpoint_available": checkpoint_available,
-            # Whether the previous default (planner_pv2_tiles) can still be chosen by name.
+            # Whether the previous default (planner_pv2_tiles_va_t9) can still be chosen by name.
+            "t9_available": checkpoint_available and value_weights_status(PLACEMENT_FALLBACK_POLICY)[0],
+            # Whether planner_pv2_tiles (the default before T9) can still be chosen by name.
             "tiles_available": checkpoint_available and value_weights_status(VALUE_FALLBACK_POLICY)[0]}
 
 
@@ -302,6 +345,10 @@ def create_game(body: NewGame) -> dict:
                         if body.opponent in VALUE_WEIGHT_POLICIES else set())
         if value_hashes and len(value_hashes) != 1:
             raise ValueError('Value weights changed during game creation')
+        placement_hashes = ({placement_weights_hash(bot) for bot in bots.values()}
+                            if body.opponent in PLACEMENT_WEIGHT_POLICIES else set())
+        if placement_hashes and len(placement_hashes) != 1:
+            raise ValueError('Placement weights changed during game creation')
     except (KeyError, OSError, ValueError, ImportError) as exc:
         raise HTTPException(503, 'Requested bot checkpoint is not configured for this server version') from exc
     session = Session(
@@ -319,6 +366,8 @@ def create_game(body: NewGame) -> dict:
         session.metadata['model_sha256'] = next(iter(hashes))
     if value_hashes:
         session.metadata['value_sha256'] = next(iter(value_hashes))
+    if placement_hashes:
+        session.metadata['placement_sha256'] = next(iter(placement_hashes))
     with session_lock:
         persist(session)
         sessions[game_id] = session

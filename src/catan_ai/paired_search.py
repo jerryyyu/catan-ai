@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import math
 import time
-from typing import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 from .engine import RESOURCES, Resource
 
@@ -29,33 +29,47 @@ def sample_joint_hands(
     counts: Sequence[int],
     seat: int,
     supply: dict[Resource, int],
+    *,
+    known: Mapping[int, Mapping[Resource, int]] | None = None,
 ) -> dict[int, dict[Resource, int]]:
-    """Jointly sample opponent hands respecting exact per-seat ``counts`` and bank ``supply``.
+    """Draw exact opponent hand counts from the remaining resource supply.
 
-    Unlike greedy seat-by-seat sampling (which can exhaust supply for later seats),
-    cards are drawn in shuffled seat-slot order across all hidden seats while tracking
-    remaining supply so every seat receives its exact public count whenever total supply
-    >= total hidden cards. Raises ``ValueError`` if total supply is smaller than total
-    requested opponent cards.
+    Reserve the public lower bounds in ``known`` for every opponent before sampling.
+    ``estimates`` are soft weights, including zeros. An opponent whose known cards
+    fill their hand is fully determined. Supply includes the reserved cards.
     """
     opp_seats = [s for s in range(len(counts)) if s != seat]
-    total_needed = sum(int(counts[s]) for s in opp_seats)
+    known = known or {}
+    if known.keys() - set(opp_seats):
+        raise ValueError('known cards must belong to opponent seats')
+    rem_counts = {s: counts[s] for s in opp_seats}
     rem_supply = {r: max(0, int(supply[r])) for r in RESOURCES}
+    hands = {s: {r: 0 for r in RESOURCES} for s in opp_seats}
+    for s, cards in known.items():
+        for r, n in cards.items():
+            if r not in RESOURCES or type(n) is not int or n < 0:
+                raise ValueError('known cards must use a resource and a nonnegative integer count')
+            hands[s][r] = n
+            rem_counts[s] -= n
+            rem_supply[r] -= n
+    if any(n < 0 for n in rem_counts.values()):
+        raise ValueError('known cards exceed an opponent hand count')
+    if any(n < 0 for n in rem_supply.values()):
+        raise ValueError('known cards exceed remaining supply for a resource')
+    total_needed = sum(rem_counts.values())
     total_supply = sum(rem_supply.values())
     if total_needed > total_supply:
         raise ValueError(f'hidden opponent card total ({total_needed}) exceeds remaining supply ({total_supply})')
-
-    hands = {s: {r: 0 for r in RESOURCES} for s in opp_seats}
     if total_needed == 0:
         return hands
 
     # Residual desired weights per seat so each drawn card reduces that seat's remaining
     # expectation smoothly while keeping seat order symmetric via shuffled card slots.
     rem_est = {
-        s: {r: max(0.0, float(estimates[s][r])) for r in RESOURCES}
-        for s in opp_seats
+        s: {r: max(0.0, float(estimates[s][r]) - hands[s][r]) for r in RESOURCES}
+        for s in opp_seats if rem_counts[s]
     }
-    slots = [s for s in opp_seats for _ in range(int(counts[s]))]
+    slots = [s for s in opp_seats for _ in range(rem_counts[s])]
     rng.shuffle(slots)
 
     for s in slots:
@@ -102,7 +116,8 @@ def adaptive_refine(
     ``eval_batch_fn(active_candidates, world_offset, n_worlds)`` must evaluate every
     candidate in ``active_candidates`` on the **same** ``n_worlds`` worlds indexed
     ``world_offset .. world_offset + n_worlds - 1`` and return
-    ``{candidate_id: [score_w0, score_w1, ...]}``.
+    ``{candidate_id: [score_w0, score_w1, ...]}``. Candidates tied on every
+    sampled world at the contender cutoff stay together for further sampling.
 
     Returns a dict with ``choice``, ``means``, ``worlds_evaluated``, ``rounds``,
     ``stopped_early``, and ``contenders``.
@@ -110,6 +125,8 @@ def adaptive_refine(
     cand_list = list(candidates)
     if not cand_list:
         raise ValueError('adaptive_refine requires at least one candidate')
+    if len(set(cand_list)) != len(cand_list):
+        raise ValueError('adaptive_refine requires distinct candidates')
     if base_worlds <= 0 or batch_worlds <= 0 or max_worlds <= 0:
         raise ValueError(
             f'world budgets must be positive (base_worlds={base_worlds}, '
@@ -157,11 +174,8 @@ def adaptive_refine(
         # Compute paired gap & SE against leader for every other active candidate.
         contenders = [leader]
         confident = True
-        all_zero_var = True
         for c in ranked[1:]:
             gap, se = _paired_mean_se(scores[leader], scores[c])
-            if se > 0.0:
-                all_zero_var = False
             if not (gap > 0.0 and se < math.inf and gap >= margin_z * se):
                 confident = False
             if gap <= contender_z * se or se == math.inf:
@@ -170,15 +184,12 @@ def adaptive_refine(
             stopped_early = True
             active = [leader]
             break
-        if all_zero_var:
-            # Exact zero-variance tie across all shared worlds; further identical worlds cannot separate.
-            stopped_early = True
-            active = contenders[:max_contenders]
-            break
         active = contenders[:max_contenders]
+        # A sampled tie is not equivalence. Keep plans whose paired scores are
+        # identical to the cutoff contender, even when they exceed the target cap.
+        cutoff = scores[active[-1]]
+        active.extend(c for c in contenders[max_contenders:] if scores[c] == cutoff)
         step_w = min(batch_worlds, max_worlds - world_offset)
-        if step_w <= 0:
-            break
         _run_round(active, step_w)
 
     # Final pick: among candidates in the final active set, pick highest mean (ties by original order).

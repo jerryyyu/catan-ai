@@ -37,6 +37,7 @@ def test_tiles_value_net_rejects_invalid_dtype():
 
 @pytest.mark.skipif(not tv.TILES_V1.with_suffix('.npz').exists(), reason='local tiles weights missing')
 def test_tiles_value_net_f64_exact_and_f32_parity_and_scoped_opt_in(monkeypatch):
+    monkeypatch.delenv('CATAN_TILES_ACCEL', raising=False)
     data = np.load(f'{tv.TILES_V1}.npz')
     px = data['parity_x']
     pl = data['parity_logit']
@@ -69,6 +70,7 @@ def test_tiles_value_net_f64_exact_and_f32_parity_and_scoped_opt_in(monkeypatch)
         f = np.maximum(ref_lin(ref_ln(h, f'{p}.norm2'), f'{p}.linear1'), 0.)
         h = h + ref_lin(f, f'{p}.linear2')
     ref64 = ref_lin(ref_ln(h[:, -1], 'norm'), 'head')[:, 0]
+    assert net64._native_engine is None
     assert np.array_equal(got64, ref64)
 
     # Ambient environment variable must NOT bypass default float64 precision.

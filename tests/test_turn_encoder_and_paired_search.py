@@ -198,6 +198,23 @@ def test_sample_joint_hands_respects_exact_counts_and_tight_supply():
         sample_joint_hands(rng, estimates, [0, 10, 10, 10], seat=0, supply=supply)
 
 
+def test_joint_sampler_reserves_known_cards_before_any_draw():
+    rng = random.Random(1)
+    brick, lumber, wool = Resource.BRICK, Resource.LUMBER, Resource.WOOL
+    supply = {r: 0 for r in RESOURCES} | {brick: 3, lumber: 3, wool: 1}
+    estimates = {2: {r: 0.0 for r in RESOURCES} | {brick: 1.0, lumber: 2.0, wool: 1.0}}
+    counts = [0, 3, 4]
+    for _ in range(30):
+        hands = sample_joint_hands(rng, estimates, counts, 0, supply, known={1: {brick: 3}, 2: {wool: 1}})
+        assert hands[1] == {r: 3 if r == brick else 0 for r in RESOURCES}
+        assert hands[2] == {r: {lumber: 3, wool: 1}.get(r, 0) for r in RESOURCES}
+
+    with pytest.raises(ValueError, match='known cards exceed remaining supply'):
+        sample_joint_hands(rng, estimates, counts, 0, supply, known={1: {brick: 3}, 2: {brick: 1}})
+    with pytest.raises(ValueError, match='known cards exceed an opponent hand count'):
+        sample_joint_hands(rng, estimates, counts, 0, supply, known={1: {brick: 3, wool: 1}})
+
+
 def test_adaptive_refine_stops_early_and_focuses_on_contenders():
     # Case 1: clear winner -> stops immediately after base batch.
     def eval_clear(pool, offset, n_w):
@@ -217,15 +234,15 @@ def test_adaptive_refine_stops_early_and_focuses_on_contenders():
             adaptive_refine([0, 1], lambda p, o, n: called.append((p, o, n)) or {}, **bad)
     assert called == []
 
-    # Exact zero-variance tie stops early without burning the full world budget.
+    # A persistent sampled tie stops at the budget and keeps proposal-order tie breaking.
     res_tie = adaptive_refine(
         [0, 1],
         lambda pool, _o, n: {c: [0.5] * n for c in pool},
         base_worlds=8, batch_worlds=8, max_worlds=64,
     )
     assert res_tie['choice'] == 0
-    assert res_tie['stopped_early'] is True
-    assert res_tie['rounds'] == 1
+    assert res_tie['stopped_early'] is False
+    assert res_tie['rounds'] == 8
 
     # Case 2: two close contenders (0 and 1) plus two weak actions (2 and 3).
     # Weak actions are dropped after base batch; extra worlds go only to contenders.
@@ -250,6 +267,18 @@ def test_adaptive_refine_stops_early_and_focuses_on_contenders():
     assert res2['worlds_evaluated'][3] == 16
     assert res2['worlds_evaluated'][0] > 16
     assert res2['worlds_evaluated'][0] == res2['worlds_evaluated'][1]
+
+
+def test_adaptive_refine_samples_past_an_initial_tie():
+    def eval_worlds(pool, offset, n):
+        return {c: [float(c == 4 and i >= 16) for i in range(offset, offset + n)] for c in pool}
+
+    # All five tie in every base world. A four-contender cap must not pick
+    # which otherwise identical candidate survives by proposal order alone.
+    result = adaptive_refine(list(range(5)), eval_worlds, max_worlds=32)
+    assert result['choice'] == 4
+    assert result['rounds'] == 2
+    assert all(count == 32 for count in result['worlds_evaluated'].values())
 
 
 def test_is_dominated_turn_step_prunes_bank_trade_cycles():

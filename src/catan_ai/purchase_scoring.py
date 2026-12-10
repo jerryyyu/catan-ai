@@ -17,6 +17,7 @@ end-of-turn handling) is ``planner_pv2_tiles``'s, so the two planners differ onl
 import math
 
 from .encoding import encode_world_purchase_variants
+from .numeric import csum
 from .pv_search import (DECK_PRIOR, PVSearchTilesPlanner, REPLACEABLE, _replay, candidate_sequences)
 from .turn_encoder import TurnRootEncoder
 from .unified_planner import AcceptanceOfferPlanner
@@ -81,7 +82,7 @@ class PVSearchTilesBuyFixPlanner(PVSearchTilesPlanner):
         prior = None
         options, rows = [], []
         for seq in candidate_sequences(self, view, seat, self.K):
-            replayed = _replay(base_world.clone() if seq else base_world, seat, seq) if seq else (base_world, False)
+            replayed = _replay(base_world.clone(), seat, seq) if seq else (base_world, False)
             if replayed is None:
                 continue
             world, bought = replayed
@@ -111,7 +112,7 @@ class PVSearchTilesBuyFixPlanner(PVSearchTilesPlanner):
                 value = logits[spec[0][2]]  # not a purchase: the raw logit, exactly as planner_pv2_tiles
             else:
                 all_won = all(won for _, won, _ in spec)
-                p = sum(w * (1.0 if won else _sigmoid(logits[i])) for w, won, i in spec)
+                p = csum(w * (1.0 if won else _sigmoid(logits[i])) for w, won, i in spec)
                 value = math.inf if all_won else math.log(max(p, 1e-12) / max(1.0 - p, 1e-12))
             if value > best:
                 best, pick = value, seq
