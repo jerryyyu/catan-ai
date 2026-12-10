@@ -368,3 +368,67 @@ def test_hybrid_choices_never_depend_on_hidden_cards(checkpoint):
             assert choices[0] == choices[1]
             checked += 1
     assert checked >= 3 and changed >= 3
+
+
+# ------------------------------------------------------------------------------------------------- v2
+DECLARATION_V2 = ROOT / 'experiments' / 'openhex-arena-field-calibration-v2.json'
+
+
+def test_v2_declaration_copies_the_v1_rule_and_cites_v1():
+    v1, v2 = declaration(), json.loads(DECLARATION_V2.read_text())
+    active = cal.validate_declaration(v2)
+    assert [f['name'] for f in active] == ['F_t9oh', 'F_oh_mix', 'F_oh_hyb']
+    oh, hyb = 'ours:planner_pv2_tiles_va_t9_oh', 'plugin:tools.openhex.hybrid:make'
+    assert [f['opponents'] for f in active] == [[oh] * 3, [oh, oh, hyb], [oh, hyb, hyb]]
+    for key in ('candidate', 'ladder_targets', 'measures', 'pass_rule', 'distance', 'ranking', 'consequence',
+                'power', 'ladder_config', 'analysis', 'max_actions', 'games_per_field'):
+        assert v2[key] == v1[key], key
+    assert v2['previous']['receipt_sha256'].startswith('49631a77')
+    assert v2['previous']['declaration_commit'].startswith('94f6988')
+    first, count = v2['seeds']
+    assert first > 9_900_000 and count >= 64 and v2['strict'] is True
+    v1_last = v1['seeds'][0] + v1['seeds'][1] - 1
+    assert first > v1_last
+
+
+def _a_rows(identity, stats):
+    return [{'policy_identity': [None, identity, None, None], 'policy_stats': [None, stats, None, None]}] * 3
+
+
+def test_a_switch_audit_requires_the_pinned_clone_in_every_seat():
+    good = {'switches': 'ETA', 'clone_status': 'loaded', 'clone_npz_sha256': 'pin'}
+    audit = cal.a_switch_audit(_a_rows(good, {'accept_clone': 2, 'accept_fallback': 0}), 'f')
+    assert audit == {'seats': 3, 'clone_loaded': 3, 'clone_npz_sha256': ['pin'], 'accept_clone': 6,
+                     'accept_fallback': 0}
+    with pytest.raises(cal.Refused):
+        cal.a_switch_audit(_a_rows(dict(good, clone_status='missing'), {}), 'f')
+    with pytest.raises(cal.Refused):
+        cal.a_switch_audit(_a_rows(good, {'accept_clone': 1, 'accept_fallback': 1}), 'f')
+    with pytest.raises(cal.Refused):
+        cal.a_switch_audit(_a_rows(good, {}) + _a_rows({'error': 'A switch without the pinned clone'}, {}), 'f')
+    # seats without an A switch, and v1 rows without policy records, are not audited
+    assert cal.a_switch_audit(_a_rows({'switches': 'E', 'clone_status': 'off'}, {}), 'f')['seats'] == 0
+    assert cal.a_switch_audit([{}], 'f')['seats'] == 0
+
+
+@needs_reference
+def test_game_rows_record_our_policy_identity_and_stats():
+    row, _ = arena.play_game(81, 0, ['ours:heuristic', 'native:random', 'native:random', 'ours:random'])
+    assert len(row['policy_identity']) == 4 and len(row['policy_stats']) == 4
+    assert row['policy_identity'][1] is None and row['policy_stats'][1] is None   # native seat
+
+
+HAVE_CLONE = Path(ROOT / 'runs' / 'openhex-clone-v1' / 'daddy-o' / 'clone.npz').exists()
+
+
+@needs_model
+@pytest.mark.skipif(not HAVE_CLONE, reason='needs the pinned daddy-o clone (local, never committed)')
+def test_a_t9oh_seat_records_its_loaded_clone(monkeypatch):
+    monkeypatch.setenv(arena.STRICT_ENV, '1')
+    specs = ['ours:planner_pv2_tiles_va_t9_oh', 'native:random', 'native:random', 'native:random']
+    row, _ = arena.play_game(83, 0, specs, max_actions=400)
+    ident = row['policy_identity'][0]
+    assert ident['switches'] == 'ETA' and ident['clone_status'] == 'loaded'
+    assert ident['clone_npz_sha256'].startswith('2a11fead')
+    audit = cal.a_switch_audit([row], 'smoke')
+    assert audit['seats'] == 1 and audit['clone_loaded'] == 1 and audit['accept_fallback'] == 0

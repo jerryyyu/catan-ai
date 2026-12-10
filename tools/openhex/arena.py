@@ -290,6 +290,19 @@ STANDARD_REPLY_KEYS = frozenset({'decision', 'action', 'think_ms', 'engine_legal
                                  'engine_action', 'recipient', 'robber_action'})
 
 
+def _policy_record(bridge, game_id: str) -> tuple[dict | None, dict | None]:
+    """(``admission_identity()``, ``stats``) of an our-seat policy in this game, when it exposes them
+    (e.g. which switches and clone a ``planner_pv2_tiles_va_t9_oh`` seat loaded, and its accept counts)."""
+    policy = bridge.policies.get(game_id)
+    ident = getattr(policy, 'admission_identity', None)
+    try:
+        identity = _jsonable(ident()) if callable(ident) else None
+    except ValueError as exc:   # a declared component is missing: recorded, and the caller decides
+        identity = {'error': str(exc)}
+    stats = getattr(policy, 'stats', None)
+    return identity, (_jsonable(stats) if isinstance(stats, dict) else None)
+
+
 def _jsonable(value):
     return json.loads(json.dumps(value, default=str))
 
@@ -377,6 +390,8 @@ def play_game(seed: int, rotation: int, specs: list[str], max_actions: int = 500
     defaults = [0] * 4
     audit_failures = 0
     diagnostics: list[list[dict]] = [[] for _ in range(4)]
+    policy_identity: list[dict | None] = [None] * 4
+    policy_stats: list[dict | None] = [None] * 4
     reply_fallbacks = [0] * 4
     think: list[float] = []
     for position, color in enumerate(colors):
@@ -391,6 +406,7 @@ def play_game(seed: int, rotation: int, specs: list[str], max_actions: int = 500
             think += seat.stats['think_ms']
             diagnostics[position] = seat.bridge.diagnostics
             reply_fallbacks[position] = seat.bridge.reply_fallbacks
+            policy_identity[position], policy_stats[position] = _policy_record(seat.bridge, seat.game_id)
             seat.bridge.end_game(seat.game_id)
         else:
             errors[position] = int((getattr(seat, 'stats', None) or {}).get('errors', 0))
@@ -406,6 +422,7 @@ def play_game(seed: int, rotation: int, specs: list[str], max_actions: int = 500
         'fallbacks': fallbacks, 'defaults': defaults, 'audit_failures': audit_failures, 'crash': crash,
         'decisions_ours': len(think), 'reply_fallbacks': reply_fallbacks, 'diagnostics': diagnostics,
         'mechanism': mechanism_stats(table.state, events, colors),
+        'policy_identity': policy_identity, 'policy_stats': policy_stats,
     }
     row['healthy'] = not (sum(rejected) or sum(errors) or audit_failures or crash)
     row['seconds'] = round(time.perf_counter() - t0, 3)
