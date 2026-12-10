@@ -38,6 +38,13 @@ def turn_sequences(planner, view, seat, max_nodes, max_states, worlds=None):
     With ``worlds`` (a dict), each returned sequence's afterstate world and purchase flag are stored
     under its JSON key, so the caller can encode it without replaying the sequence again."""
     root = planner._world(view)
+    deck_empty_from_legal = (
+        view.phase == 'actions'
+        and root.players[seat].can_afford('development')
+        and not any(a['type'] == 'buy_development' for a in view.actions)
+    )
+    if not deck_empty_from_legal and sum(e['action']['type'] == 'buy_development' for e in view.events) < 25:
+        root.deck = ['unknown']
     seen = {_own_key(root, seat, False)}
     out, queue, nodes, capped = [], deque([(root, [])]), 0, False
     while queue and not capped:

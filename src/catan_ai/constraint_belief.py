@@ -91,7 +91,7 @@ def solve_resources(view, seed=0, timeout_ms=500):
     constrain_year_of_plenty(solver, view, [19 - sum(hand[r] for hand in hands) for r in range(5)])
     status = solver.check()
     if status != z3.sat:
-        raise RuntimeError(f'{status}: {solver.reason_unknown()}')
+        raise BeliefFailure(f'resource constraints {status}: {solver.reason_unknown()}')
     model = solver.model()
     return {index: RESOURCES[next(r for r, b in enumerate(choice)
                                   if z3.is_true(model.eval(b)))].value

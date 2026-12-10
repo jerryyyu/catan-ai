@@ -8,9 +8,9 @@ import pytest
 torch = pytest.importorskip('torch')
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 
-from catan_ai.encoding import size
-from catan_ai.unified_readout import HISTORY, UnifiedReadout
-from unified_outcome_pretrain import legacy_truncations, snapshot_logits
+from catan_ai.encoding import size  # noqa: E402
+from catan_ai.unified_readout import HISTORY, UnifiedReadout  # noqa: E402
+from unified_outcome_pretrain import legacy_truncations, snapshot_logits  # noqa: E402
 
 
 def test_snapshot_logits_match_fully_masked_readout():
