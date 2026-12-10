@@ -180,3 +180,59 @@ def test_endnow_done_seals_producer_provenance(tmp_path):
     from train_value_v2 import shards
     data = shards(tmp_path / 'out', 'train')
     assert len(data['y']) == (row is not None)
+
+
+# ---- value-t12 (issue #92): warm start, zero-init growth, generalized gate ------------------------------------
+def test_t12_declaration_binds_its_roots_and_arms():
+    import value_arms as va
+    cfg = json.loads((ROOT / 'experiments' / 'value-t12.json').read_text())
+    for arm in cfg['arms']:
+        va.arm_spec(cfg, arm)
+    for name in ('t10', 't11'):
+        shard = json.loads((ROOT / 'experiments' / cfg['roots'][name]['declaration']).read_text())
+        data = json.loads((ROOT / 'experiments' / f'value-data-{name}.json').read_text())
+        assert shard['split'] == data['split'] and shard['point'] == 'end_turn' and shard['stride'] == 3
+    serving = json.loads((ROOT / 'checkpoints' / 'value_tiles_va_t9.meta.json').read_text())
+    assert cfg['reference']['pt_sha256'] == serving['pt_sha256']
+    assert cfg['arms']['t12b']['grow'] == 2 and cfg['gate']['capacity_arms']['gain_root'] == 't11'
+
+
+def test_grow_requires_a_warm_start():
+    import value_arms as va
+    cfg = json.loads((ROOT / 'experiments' / 'value-t12.json').read_text())
+    bad = {**cfg, 'arms': {'x': {'purpose': '', 'data': ['t11'], 'grow': 1}}}
+    with pytest.raises(ValueError, match='grow needs init_from'):
+        va.arm_spec(bad, 'x')
+
+
+def test_grown_net_computes_exactly_the_reference_at_step_zero():
+    torch = pytest.importorskip('torch')
+    import arch_bakeoff as ab
+    import value_arms as va
+    torch.manual_seed(0)
+    base = ab.make_net(torch, 'tiles', ab.layout()).eval()
+    grown = ab.make_net(torch, 'tiles', ab.layout(), size={'layers': ab.TILES_LAYERS + 2}).eval()
+    new = va.grow_from(torch, grown, base.state_dict(), ab.TILES_LAYERS)
+    assert new == [ab.TILES_LAYERS, ab.TILES_LAYERS + 1]
+    x = torch.randn(64, ab.WIDTH)
+    with torch.no_grad():
+        assert torch.equal(base(x), grown(x))
+    assert any(p.requires_grad for p in grown.encoder.layers[ab.TILES_LAYERS].parameters())
+    with pytest.raises(ValueError, match='does not match'):
+        va.grow_from(torch, ab.make_net(torch, 'tiles', ab.layout()), grown.state_dict(), ab.TILES_LAYERS)
+
+
+def test_gate_reads_its_tests_and_gain_root_from_the_declaration():
+    import value_arms_gate as g
+    cfg = json.loads((ROOT / 'experiments' / 'value-t12.json').read_text())
+    parts = {k: {'lcb_1pct': 0.001} for k in ('original', 'onpolicy', 't10', 't11')}
+    xe = {'eligible_for_next_gate': True, 'pick_minus_served': 0.0}
+    checks, passed = g.verdict('t12a', cfg['gate'], parts, xe, {'pick_minus_served': 0.0}, [])
+    assert set(checks) == {'original_auc', 'onpolicy_auc', 't10_auc', 't11_auc', 'xeval', 't11_gain'} and passed
+    checks, passed = g.verdict('t12a', cfg['gate'], {**parts, 't11': {'lcb_1pct': -0.0001}}, xe,
+                               {'pick_minus_served': 0.0}, [])
+    assert checks['t11_auc'] is False and checks['t11_gain'] is False and passed is False
+    # value-arms.json keeps its original check names and bars
+    old = json.loads((ROOT / 'experiments' / 'value-arms.json').read_text())
+    checks, _ = g.verdict('t9', old['gate'], parts, xe, {'pick_minus_served': 0.0}, [])
+    assert set(checks) == {'original_auc', 'onpolicy_auc', 'xeval', 'onpolicy_gain'}

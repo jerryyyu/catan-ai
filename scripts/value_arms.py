@@ -7,6 +7,9 @@ as its declaration says:
 * ``data``: the declared shard roots it trains on (each bound to its data declaration; see ``check_roots``);
 * ``size``: tiles {d, heads, mlp, layers, dropout} (T7);
 * ``init_from: reference`` warm-starts from the served checkpoint and keeps its standardization (T8);
+* ``grow``: with ``init_from``, appends that many encoder layers whose attention output projection and second
+  feed-forward linear start at zero, so the grown net computes exactly the reference at step 0 (pre-norm
+  residual blocks; issue #92, the zero-init expansion borrowed from Qatan's method);
 * ``phase``: per-root 0/1 flag added to the global token through a learned vector (S1); served rows are phase 0;
 * ``weight``: per-root loss weight (S2).
 
@@ -60,12 +63,30 @@ def arm_spec(cfg, name):
     if name not in cfg['arms']:
         raise ValueError(f'arm {name} is not declared')
     spec = cfg['arms'][name]
-    unknown = set(spec) - {'purpose', 'data', 'size', 'init_from', 'phase', 'weight', 'common'}
+    unknown = set(spec) - {'purpose', 'data', 'size', 'init_from', 'phase', 'weight', 'common', 'grow'}
     if unknown:
         raise ValueError(f'{name}: undeclared keys {sorted(unknown)}')
     if any(r not in cfg['roots'] for r in spec['data']):
         raise ValueError(f'{name}: data root not declared')
+    if spec.get('grow') and (spec.get('init_from') != 'reference' or spec.get('size')):
+        raise ValueError(f'{name}: grow needs init_from reference and no size override')
     return {**cfg['common'], **spec.get('common', {})}, spec
+
+
+def grow_from(torch, net, state, base_layers):
+    """Load ``state`` (a ``base_layers``-layer tiles net) into the deeper ``net`` and zero the new layers' residual
+    branches: the pre-norm block x + attn(norm1 x) + ff(norm2 .) is then the identity, so outputs are unchanged."""
+    missing, unexpected = net.load_state_dict(state, strict=False)
+    new = [i for i in range(len(net.encoder.layers)) if i >= base_layers]
+    if unexpected or any(not k.startswith(tuple(f'encoder.layers.{i}.' for i in new)) for k in missing):
+        raise ValueError(f'grow: state does not match the base net (missing {missing[:3]}, unexpected {unexpected[:3]})')
+    with torch.no_grad():
+        for i in new:
+            layer = net.encoder.layers[i]
+            for t in (layer.self_attn.out_proj.weight, layer.self_attn.out_proj.bias, layer.linear2.weight,
+                      layer.linear2.bias):
+                t.zero_()
+    return new
 
 
 def check_roots(cfg, runs, names):
@@ -119,14 +140,22 @@ def train(args, cfg):
         raise ValueError('empty fit or selection-validation rows')
     perms_cpu = symmetry_index(torch)
     use_phase = bool(spec.get('phase'))
-    net = ab.make_net(torch, 'tiles', board, size=spec.get('size'), phase=use_phase)
+    size = spec.get('size')
     reference = None
     if spec.get('init_from') == 'reference':
         ref_path = Path(args.runs) / cfg['reference']['pt']
         if sha256(ref_path) != cfg['reference']['pt_sha256']:
             raise ValueError('reference checkpoint differs from the declared served checkpoint')
         reference = torch.load(ref_path, weights_only=False, map_location='cpu')
-        net.load_state_dict(reference['state'])
+        base_layers = (reference.get('size') or {}).get('layers', ab.TILES_LAYERS)
+        if spec.get('grow'):
+            size = {**(reference.get('size') or {}), 'layers': base_layers + int(spec['grow'])}
+    net = ab.make_net(torch, 'tiles', board, size=size, phase=use_phase)
+    if reference is not None:
+        if spec.get('grow'):
+            grow_from(torch, net, reference['state'], base_layers)
+        else:
+            net.load_state_dict(reference['state'])
         mean, sd = reference['mean'], reference['sd']
     else:
         mean, sd = ab.standardization(torch, x, fit_rows, perms_cpu)
@@ -172,7 +201,7 @@ def train(args, cfg):
     smoke = bool(args.max_rows or args.epochs)
     path = args.out / f'{args.arm}.pt'
     publish(path, lambda tmp: torch.save({
-        'arm': 'tiles', 'value_arm': args.arm, 'state': best[2], 'mean': mean, 'sd': sd, 'size': spec.get('size'),
+        'arm': 'tiles', 'value_arm': args.arm, 'state': best[2], 'mean': mean, 'sd': sd, 'size': size,
         'epoch': best[1], 'val_bce': best[0], 'config': cfg, 'train': ident, 'params': params, 'smoke': smoke,
         'init_from_sha256': cfg['reference']['pt_sha256'] if reference is not None else None,
         'provenance': provenance()}, tmp))

@@ -53,16 +53,25 @@ def paired_auc(p_new, p_ref, y, games, pct=PCT, seed=BOOT_SEED):
             'ece10_new': ab.ece(p_new, y), 'ece10_ref': ab.ece(p_ref, y), 'rows': len(y), 'games': len(ids)}
 
 
+def test_bars(gate):
+    """{test root: AUC-difference lower-bound bar}; value-arms.json gates the original and on-policy tests."""
+    allb = gate['all_arms']
+    return gate.get('tests') or {'original': allb['original_test_lcb_gt'], 'onpolicy': allb['onpolicy_test_lcb_gt']}
+
+
 def verdict(arm, gate, parts, xe, xr, binding):
     """{check: True/False/None} and the arm's pass (None when anything is missing)."""
     allb = gate['all_arms']
-    checks = {'original_auc': None if 'original' not in parts else bool(parts['original']['lcb_1pct'] > allb['original_test_lcb_gt']),
-              'onpolicy_auc': None if 'onpolicy' not in parts else bool(parts['onpolicy']['lcb_1pct'] > allb['onpolicy_test_lcb_gt'])}
+    checks = {f'{root}_auc': None if root not in parts else bool(parts[root]['lcb_1pct'] > bar)
+              for root, bar in test_bars(gate).items()}
     ok = not binding and xe is not None and xr is not None
     checks['xeval'] = bool(xe['eligible_for_next_gate'] and xe['pick_minus_served'] >= xr['pick_minus_served'] - allb['xeval_margin']) if ok else None
-    if arm in gate['capacity_arms']['arms']:
-        checks['onpolicy_gain'] = None if 'onpolicy' not in parts else bool(parts['onpolicy']['lcb_1pct'] > gate['capacity_arms']['onpolicy_test_diff_lcb_gt'])
-    elif arm in gate['support_arms']['arms']:
+    cap = gate['capacity_arms']
+    if arm in cap['arms']:
+        root = cap.get('gain_root', 'onpolicy')
+        bar = cap.get('gain_lcb_gt', cap.get('onpolicy_test_diff_lcb_gt'))
+        checks[f'{root}_gain'] = None if root not in parts else bool(parts[root]['lcb_1pct'] > bar)
+    elif arm in gate.get('support_arms', {'arms': []})['arms']:
         rate = xe.get('city_ranked_above_end_by_model') if ok else None
         checks['city_over_end'] = None if rate is None else bool(rate <= gate['support_arms']['city_ranked_above_end_max'])
     else:
@@ -87,7 +96,7 @@ def main(argv=None):
     va.arm_spec(cfg, args.arm)
     gate = cfg['gate']
     smoke = bool(args.max_rows)
-    model = args.model or args.runs / 'value-arms-v1' / f'{args.arm}.pt'
+    model = args.model or args.runs / cfg.get('out_dir', 'value-arms-v1') / f'{args.arm}.pt'
     new = torch.load(model, weights_only=False, map_location='cpu')
     if new.get('value_arm') != args.arm or new['config'] != cfg or (new.get('smoke') and not smoke):
         raise ValueError(f'{model} is not a full {args.arm} checkpoint trained under this declaration')
@@ -102,8 +111,8 @@ def main(argv=None):
         net.load_state_dict(saved['state'])
         nets[name] = (net.to(device), saved)
     va.check_training(cfg, args.arm, new, args.runs)  # every training root, exactly (Codex HOLD @e19e5a1)
-    roots = va.check_roots(cfg, args.runs, ['original', 'onpolicy'])
-    if (args.runs / cfg['roots']['endnow']['shards'] / 'DONE.json').exists():
+    roots = va.check_roots(cfg, args.runs, list(test_bars(gate)))
+    if 'endnow' in cfg['roots'] and (args.runs / cfg['roots']['endnow']['shards'] / 'DONE.json').exists():
         roots.update(va.check_roots(cfg, args.runs, ['endnow']))  # end-now diagnostic, reported once complete
     parts = {}
     for label, (path, split) in roots.items():
