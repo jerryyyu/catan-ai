@@ -22,6 +22,7 @@ from importlib.util import find_spec
 import io
 import json
 import math
+import os
 from pathlib import Path
 
 N_TILES, N_VERTICES, N_EDGES, N_PLAYERS = 19, 54, 72, 4
@@ -90,7 +91,7 @@ def tile_index(b=None):
     return rows
 
 
-_NET_CACHE: dict[tuple[str, str, str, str], 'TilesValueNet'] = {}
+_NET_CACHE: dict[tuple[str, str, str, str, bool], 'TilesValueNet'] = {}
 VALID_DTYPES = ('float64', 'float32')
 _TILES_DTYPE: ContextVar[str] = ContextVar('catan_tiles_dtype', default='float64')
 
@@ -131,7 +132,8 @@ def load_tiles_value_net(stem=TILES_V1, *, dtype=None):
     resolved = str(Path(stem).resolve())
     meta_bytes = Path(f'{resolved}.meta.json').read_bytes()
     npz_bytes = Path(f'{resolved}.npz').read_bytes()
-    key = (resolved, dtype_name, hashlib.sha256(meta_bytes).hexdigest(), hashlib.sha256(npz_bytes).hexdigest())
+    key = (resolved, dtype_name, hashlib.sha256(meta_bytes).hexdigest(), hashlib.sha256(npz_bytes).hexdigest(),
+           native_accel_requested())
     net = _NET_CACHE.get(key)
     if net is None:
         net = TilesValueNet(resolved, dtype=dtype_name, _meta_bytes=meta_bytes, _npz_bytes=npz_bytes)
@@ -139,7 +141,8 @@ def load_tiles_value_net(stem=TILES_V1, *, dtype=None):
     return net
 
 
-_TILES_ACCEL_CACHE = None
+def native_accel_requested():
+    return os.environ.get('CATAN_TILES_ACCEL') == '1'
 
 
 def _verify_native_accel():
@@ -179,20 +182,25 @@ def _verify_native_accel():
 
 def native_accel_binary():
     """Return the verified ``_tiles_accel`` binary path when active under Cython, else ``None``."""
-    mod = _verify_native_accel()
+    mod = _active_native_accel()
     if mod is None:
         return None
     return str(Path(mod.__file__).resolve())
 
 
 def _active_native_accel():
-    """Return ``_tiles_accel`` when verified under Cython and backed by Apple Accelerate."""
-    global _TILES_ACCEL_CACHE
-    mod = _verify_native_accel()
-    if mod is None or not getattr(mod, 'HAS_ACCELERATE', False):
+    """Enable Accelerate only on explicit request. Auto backend selection tolerates older builds."""
+    if not native_accel_requested():
         return None
-    _TILES_ACCEL_CACHE = mod
-    return mod
+    try:
+        mod = _verify_native_accel()
+        if mod is not None and not mod.HAS_ACCELERATE:
+            raise RuntimeError('CATAN_TILES_ACCEL=1 requires a native build with Apple Accelerate')
+        return mod
+    except (OSError, ValueError, RuntimeError):
+        if os.environ.get('CATAN_ENGINE') == 'auto':
+            return None
+        raise
 
 
 def tokenize(np, x, tidx):

@@ -17,6 +17,8 @@ without it) and must load under Cython, or the launcher refuses before running a
 @f8f8849: a custom-model evaluation must never silently fall back to the served weights).
 
 The command runs from the source root of this script. Its exit status is returned.
+CATAN_TILES_ACCEL=1 explicitly enables the Apple Tiles kernel. Without it, Cython runs use the
+same NumPy Tiles arithmetic as the Python engine.
 """
 import os
 from pathlib import Path
@@ -32,8 +34,8 @@ def engine_ready(env):
             sys.executable,
             '-c',
             'from catan_ai.engine import BACKEND; '
-            'from catan_ai.tiles_value import native_accel_binary; '
-            'print(BACKEND if native_accel_binary() else "")',
+            'from catan_ai.tiles_value import native_accel_binary, native_accel_requested; '
+            'print(BACKEND if not native_accel_requested() or native_accel_binary() else "")',
         ],
         env=env,
         capture_output=True,

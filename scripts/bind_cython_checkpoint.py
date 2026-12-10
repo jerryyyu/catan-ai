@@ -90,7 +90,8 @@ def main(argv=None):
                'compatibility_trace_sha256': digest, 'parity_policies': policies, 'parity_seeds': seeds,
                'parity_traces': cy, 'seconds_python': py_s, 'seconds_cython': cy_s,
                'engine_binary_sha256': candidate['source'].get('engine_binary'),
-               'scoring_binary_sha256': candidate['source'].get('scoring_binary')}
+               'scoring_binary_sha256': candidate['source'].get('scoring_binary'),
+               'tiles_binary_sha256': candidate['source'].get('tiles_binary')}
     args.out.with_suffix('.receipt.json').write_text(json.dumps(receipt, indent=1) + '\n')
     print(json.dumps({k: receipt[k] for k in ('compatibility_trace_sha256', 'parity_policies', 'seconds_python',
                                                'seconds_cython')}, indent=1))

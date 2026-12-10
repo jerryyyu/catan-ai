@@ -12,17 +12,19 @@ from catan_ai.experiments import source_files
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def test_source_files_tracks_tiles_accel_source_and_native_binary():
+def test_source_files_tracks_tiles_accel_source_and_native_binary(monkeypatch):
+    monkeypatch.delenv('CATAN_TILES_ACCEL', raising=False)
     sf = source_files()
     assert '_tiles_accel.c' in sf
+    assert 'tiles_binary' not in sf
     if BACKEND == 'cython':
-        assert 'tiles_binary' in sf
-    else:
-        assert 'tiles_binary' not in sf
+        mod = tv._verify_native_accel()
+        if mod.HAS_ACCELERATE:
+            monkeypatch.setenv('CATAN_TILES_ACCEL', '1')
+            assert 'tiles_binary' in source_files()
 
 
-@pytest.mark.skipif(not tv.TILES_V1.with_suffix('.npz').exists(), reason='local tiles weights missing')
-def test_native_tiles_accel_matches_numpy_reference_across_batches_and_dtypes():
+def test_native_tiles_accel_matches_numpy_reference_across_batches_and_dtypes(monkeypatch):
     try:
         from catan_ai import _tiles_accel
     except ImportError:
@@ -30,11 +32,27 @@ def test_native_tiles_accel_matches_numpy_reference_across_batches_and_dtypes():
             pytest.fail('native Cython build must compile _tiles_accel')
         pytest.skip('optional native _tiles_accel build absent')
 
-    data = np.load(f'{tv.TILES_V1}.npz')
-    px = data['parity_x']
+    monkeypatch.delenv('CATAN_TILES_ACCEL', raising=False)
+    rng = np.random.default_rng(193)
+    d, ffn = tv.D, 256
+    shapes = {'tile': (d, 116), 'player': (d, 27), 'glob': (d, 20), 'head': (1, d), 'norm': (d,)}
+    for i in range(tv.LAYERS):
+        p = f'encoder.layers.{i}.'
+        shapes.update({p + k: s for k, s in {
+            'norm1': (d,), 'norm2': (d,), 'self_attn.in_proj': (3*d, d),
+            'self_attn.out_proj': (d, d), 'linear1': (ffn, d), 'linear2': (d, ffn),
+        }.items()})
+    w = {}
+    for key, shape in shapes.items():
+        sep = '_' if key.endswith('in_proj') else '.'
+        w[key + sep + 'weight'] = rng.normal(1 if len(shape) == 1 else 0, .04, shape)
+        w[key + sep + 'bias'] = rng.normal(0, .02, shape[0])
+    px = rng.normal(size=(64, tv.WIDTH))
 
     for dtype, atol in (('float64', 1e-12), ('float32', 1e-5)):
-        net = tv.TilesValueNet(tv.TILES_V1, dtype=dtype)
+        net = tv.TilesValueNet.from_arrays(
+            w, np.zeros(tv.WIDTH), np.ones(tv.WIDTH), tv.tile_index(), np.zeros((24, d)), dtype=dtype,
+        )
         # Force-attach the compiled C kernel directly to test both Accelerate and portable C paths.
         net._build_native_engine(mod=_tiles_accel)
         assert net._native_engine is not None
@@ -101,8 +119,14 @@ def test_cython_backend_rejects_legacy_manifest_without_tiles_entry(tmp_path, mo
     monkeypatch.setattr(Path, 'read_text', fake_read)
     with pytest.raises(RuntimeError, match='missing tiles accelerator provenance'):
         tv._verify_native_accel()
+    monkeypatch.delenv('CATAN_TILES_ACCEL', raising=False)
+    assert tv.native_accel_binary() is None
+    monkeypatch.setenv('CATAN_TILES_ACCEL', '1')
+    monkeypatch.setenv('CATAN_ENGINE', 'cython')
     with pytest.raises(RuntimeError, match='missing tiles accelerator provenance'):
         tv.native_accel_binary()
+    monkeypatch.setenv('CATAN_ENGINE', 'auto')
+    assert tv.native_accel_binary() is None
 
 
 @pytest.mark.skipif(BACKEND != 'cython', reason='Cython backend check only')
