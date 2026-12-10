@@ -242,6 +242,9 @@ def play(games: int, policy: str, opponents: str, seed: int, *, record: Path | N
         if outcome['winner'] is None:
             truncated += 1
         for d in drivers.values():
+            audit = d.audit()  # the table's action log: every successful move of our seat is one we submitted
+            if audit['timeouts'] != 0 or not audit['log_verified']:
+                raise RuntimeError(f'action-log audit failed for {d.game_id}: {audit}')
             for k in stats:
                 stats[k] += d.stats.get(k, 0)
             think += d.stats['think_ms']

@@ -649,6 +649,81 @@ def test_driver_retries_a_refused_action_with_it_banned(tmp_path):
     assert driver.stats['rejected'] == 1
 
 
+# ------------------------------------------- ladder-client boundary (Codex HOLD @0fb1145, #89)
+BANK = {'decision': 'actions', 'action': {'type': 'bankTrade', 'giving': {'wood': 4}, 'receiving': {'ore': 1}},
+        'engine_action': {'type': 'bank_trade'}}
+
+
+class _LossyLadder(_FakeClient):
+    """Commits (or drops) a write and then loses the reply; keeps the server's action log."""
+
+    def __init__(self, commit):
+        super().__init__(None, me='red')
+        self.commit, self.log = commit, []
+
+    def get_state(self, game_id):
+        gs = super().get_state(game_id)
+        gs['game']['players'] = [{'color': 'red', 'botId': 'bot-red'}, {'color': 'blue', 'botId': 'bot-blue'}]
+        return gs
+
+    def submit_action(self, game_id, action, duration_ms=None):
+        self.submitted.append(action)
+        if self.commit:
+            self.log.append({'bot_id': 'bot-red', 'action': dict(action, player='red'), 'success': True})
+        return {'success': None, 'ambiguous': True, 'error': 'TimeoutError: lost reply', 'events': []}
+
+    def action_log(self, game_id):
+        return list(self.log)
+
+
+def test_ladder_client_sends_a_write_once_and_reports_a_lost_reply(monkeypatch):
+    from tools.openhex import client as oh_client
+    calls = []
+
+    def lost(request, timeout=None):
+        calls.append(request.get_method())
+        raise TimeoutError('read timed out')
+    monkeypatch.setattr(oh_client.urllib.request, 'urlopen', lost)
+    monkeypatch.setattr(oh_client.time, 'sleep', lambda s: None)
+    result = oh_client.LadderClient('key').submit_action('g', {'type': 'bankTrade'})
+    assert calls == ['POST'] and result['ambiguous'] and result['success'] is None
+
+
+@pytest.mark.parametrize('commit', [True, False])
+def test_a_lost_reply_is_reconciled_and_never_resent(commit):
+    client = _LossyLadder(commit)
+    # An identical bank trade earlier this turn already sits in the log: it must not count as this one.
+    client.log.append({'bot_id': 'bot-red', 'action': dict(BANK['action'], player='red'), 'success': True})
+    bridge = _StubBridge([BANK])
+    driver = SeatDriver(client, bridge, 'g')
+    driver.landed.append(dict(BANK['action']))
+    driver.settle_s = 3
+    driver.step()
+    assert client.submitted == [BANK['action']]  # one POST, whatever happened to the reply
+    assert len(bridge.calls) == 1 and driver.stats['rejected'] == 0
+    assert driver.stats['ambiguous_writes'] == 1 and driver.stats['ambiguous_landed'] == int(commit)
+    assert len(driver.landed) == 1 + int(commit)
+    assert client.sleeps == (0 if commit else 4)  # unlanded: waited out the settle window, then re-reads state
+
+
+def test_removal_and_server_moves_are_recorded_not_reported_clean():
+    sys.path.insert(0, str(ROOT / 'scripts'))
+    import openhex_daemon
+    client = _LossyLadder(True)
+    client.state['leftPlayers'] = ['red']
+    client.log += [{'bot_id': 'bot-red', 'action': {'type': 'rollDice', 'player': 'red'}, 'success': True},
+                   {'bot_id': 'bot-red', 'action': {'type': 'endTurn', 'player': 'red'}, 'success': True},
+                   {'bot_id': 'bot-red', 'action': {'type': 'leaveGame', 'player': 'red'}, 'success': True},
+                   {'bot_id': 'bot-blue', 'action': {'type': 'endTurn', 'player': 'blue'}, 'success': True}]
+    stats = SeatDriver(client, _StubBridge([]), 'g').run()
+    assert stats['end_reason'] == 'removed' and stats['removed'] is True and stats['timeouts'] == 2
+    assert stats['rejected'] == 0 and openhex_daemon._summary(stats)['healthy'] is False
+    # The same game with no server moves for us and a normal finish is the only healthy shape.
+    clean = dict(stats, end_reason='completed', removed=False, timeouts=0, log_verified=True)
+    assert openhex_daemon._summary(clean)['healthy'] is True
+    assert openhex_daemon._summary(dict(clean, timeouts=None, log_verified=False))['healthy'] is False
+
+
 # ------------------------------------------------------------- (e) policy-free end-to-end games
 @needs_reference
 def test_ten_full_games_through_the_bridge_with_zero_rejections(tmp_path):
@@ -660,6 +735,7 @@ def test_ten_full_games_through_the_bridge_with_zero_rejections(tmp_path):
         assert sum(d.stats['fallbacks'] for d in drivers.values()) == 0
         assert sum(d.stats['defaults'] for d in drivers.values()) == 0
         assert sum(d.stats['offers'] for d in drivers.values()) > 0
+        assert all(d.audit()['timeouts'] == 0 and d.audit()['log_verified'] for d in drivers.values())
     # The recorded seat replays offline to the same actions (daemon --replay).
     color_dir = next(p for p in tmp_path.iterdir() if p.is_dir())
     seed = 500 * 4 + _table_colors(500).index(color_dir.name.split('-')[-1])

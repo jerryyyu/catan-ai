@@ -74,6 +74,19 @@ def fingerprint(state: dict, decision: str | None) -> str:
     return f'{decision}:{hash(json.dumps(state, sort_keys=True))}'
 
 
+# Server-side renames of action fields (main.submit_action -> normalize_action_fields).
+_LOGGED_FIELD = {'edge': 'vertices', 'hex': 'location'}
+# Every ladder request finishes within the API function's 60 s timeout (firebase/functions/main.py, ``api``).
+SERVER_SETTLE_S = 65
+
+
+def same_action(ours: dict, logged: dict) -> bool:
+    """Does an action-log entry record this action of ours? (field renames tolerated, ``player`` ignored)."""
+    if logged.get('type') != ours.get('type'):
+        return False
+    return all(logged.get(k, logged.get(_LOGGED_FIELD.get(k, k))) == v for k, v in ours.items() if k != 'player')
+
+
 def safe_default(state: dict, me: str, decision: str, offer: dict | None) -> dict | None:
     """A move OpenHex accepts without the policy (used only after repeated refusals)."""
     pending = state.get('pendingAction') or {}
@@ -113,7 +126,11 @@ class SeatDriver:
         self.banned: dict[str, set[str]] = {}
         self.stats = {'decisions': 0, 'submitted': 0, 'rejected': 0, 'fallbacks': 0, 'defaults': 0,
                       'think_ms': [], 'offers': 0, 'offers_confirmed': 0, 'offers_cancelled': 0,
-                      'offers_closed': 0, 'answers': 0, 'rejections': []}
+                      'offers_closed': 0, 'answers': 0, 'rejections': [], 'ambiguous_writes': 0,
+                      'ambiguous_landed': 0, 'end_reason': None}
+        self.landed: list[dict] = []  # every action of ours the server committed (confirmed or reconciled)
+        self.bot_id: str | None = None
+        self.settle_s = SERVER_SETTLE_S
         if self.record_dir:
             self.record_dir.mkdir(parents=True, exist_ok=True)
 
@@ -126,6 +143,10 @@ class SeatDriver:
     def fetch(self) -> dict:
         gs = self.client.get_state(self.game_id)
         state = gs.get('state') or {}
+        if self.bot_id is None:
+            me = gs.get('your_color')
+            self.bot_id = next((p.get('botId') for p in (gs.get('game') or {}).get('players') or []
+                                if p.get('color') == me), None) or me
         for t in state.get('trades') or []:
             if t.get('counterTo') is None:
                 for c in t.get('accepting', []):
@@ -150,21 +171,77 @@ class SeatDriver:
         return out
 
     def submit(self, action: dict, duration_ms: int | None = None) -> dict:
+        """POST one action exactly once. A lost reply is reconciled against the server's action log.
+
+        Codex HOLD @0fb1145 (#89): a resend after an ambiguous failure can execute a repeatable move (a bank
+        trade) twice. The transport never retries a write; when the outcome is unknown the driver waits until
+        the action log shows the move, or until every request has settled (the API function's 60 s timeout),
+        and returns ``ambiguous`` so the caller re-reads the state and decides afresh instead of resending.
+        """
         self.stats['submitted'] += 1
         result = self.client.submit_action(self.game_id, action, duration_ms)
+        if result.get('ambiguous'):
+            self.stats['ambiguous_writes'] += 1
+            landed = self._reconcile(action)
+            self.stats['ambiguous_landed'] += landed
+            result = {**result, 'success': landed, 'landed': landed}
+        if result.get('success'):
+            self.landed.append(action)
         self._record('submits.jsonl', {'action': action, 'success': result.get('success'),
-                                       'error': result.get('error')})
+                                       'error': result.get('error'), 'ambiguous': bool(result.get('ambiguous'))})
         return result
+
+    def _server_count(self, action: dict) -> int | None:
+        log_fn = getattr(self.client, 'action_log', None)
+        if log_fn is None:
+            return None
+        return sum(1 for e in log_fn(self.game_id)
+                   if e.get('bot_id') == self.bot_id and e.get('success') and same_action(action, e.get('action') or {}))
+
+    def _reconcile(self, action: dict) -> bool:
+        """True once the log holds more successful copies of ``action`` from our seat than we know of;
+        False when the settle window passes without one (the request did not commit)."""
+        known = sum(1 for a in self.landed if same_action(action, a))
+        for _ in range(int(self.settle_s) + 1):
+            try:
+                count = self._server_count(action)
+            except (OSError, RuntimeError, ValueError):
+                count = None
+            if count is not None and count > known:
+                self.log(f'ambiguous write landed: {action}')
+                return True
+            self.client.sleep(1.0)
+        self.log(f'ambiguous write did not land within {self.settle_s} s: {action}')
+        return False
+
+    def audit(self) -> dict:
+        """Authoritative per-game health from the server's action log (Codex HOLD @0fb1145, #89).
+
+        Every successful log entry for our bot is either a move we submitted (``self.landed``), a move the
+        server made for us past the deadline (a timeout strike), or the server's ``leaveGame`` (removal).
+        """
+        log_fn = getattr(self.client, 'action_log', None)
+        if log_fn is None:
+            return {'timeouts': None, 'removed': None, 'log_verified': False}
+        ours = [e for e in log_fn(self.game_id) if e.get('bot_id') == self.bot_id]
+        ok = [e for e in ours if e.get('success')]
+        left = sum(1 for e in ok if (e.get('action') or {}).get('type') == 'leaveGame')
+        timeouts = len(ok) - left - len(self.landed)
+        return {'timeouts': max(timeouts, 0), 'removed': bool(left), 'log_verified': timeouts >= 0,
+                'server_ok': len(ok), 'server_refused': len(ours) - len(ok), 'ours_ok': len(self.landed)}
 
     # -- play -----------------------------------------------------------------------------------
     def step(self) -> str:
         """One poll: 'over', 'acted' or 'waiting'."""
         gs = self.fetch()
-        if (gs.get('game') or {}).get('status', 'active') != 'active':
+        status = (gs.get('game') or {}).get('status', 'active')
+        if status != 'active':
+            self.stats['end_reason'] = status  # 'completed', or 'aborted' by the server's timeout handling
             return 'over'
         state, me = gs['state'], gs['your_color']
         if me in (state.get('leftPlayers') or []):
-            return 'over'  # the server took the seat out (three timeouts); nothing more to play
+            self.stats['end_reason'] = 'removed'  # the server took the seat out (three timeouts in a row)
+            return 'over'
         decision, offer = pending_decision(state, me, self.answered)
         if decision is None:
             return 'waiting'
@@ -198,6 +275,8 @@ class SeatDriver:
                 self._offer(reply, me)
                 return
             result = self.submit(action, int(reply.get('think_ms', 0)))
+            if result.get('ambiguous') and not result.get('success'):
+                return  # settled without landing: re-read the state and decide afresh (never resend)
             if result.get('success'):
                 if decision == 'trade_response':
                     self.answered.add(offer['tradeId'])
@@ -215,6 +294,8 @@ class SeatDriver:
         if default is not None:
             self.stats['defaults'] += 1
             result = self.submit(default)
+            if result.get('ambiguous') and not result.get('success'):
+                return
             if result.get('success') and decision == 'trade_response':
                 self.answered.add(offer['tradeId'])
             elif not result.get('success'):
@@ -226,6 +307,8 @@ class SeatDriver:
     def _offer(self, reply: dict, me: str) -> None:
         action, recipient = reply['action'], reply.get('recipient')
         result = self.submit(action, int(reply.get('think_ms', 0)))
+        if result.get('ambiguous') and not result.get('success'):
+            return
         if not result.get('success'):
             self.stats['rejected'] += 1
             self.stats['rejections'].append({'decision': 'actions', 'action': action, 'error': result.get('error')})
@@ -262,6 +345,8 @@ class SeatDriver:
         else:
             follow = {'type': 'cancelTrade', 'tradeId': trade_id}
         result = self.submit(follow)
+        if result.get('ambiguous') and not result.get('success'):
+            return
         if result.get('success'):
             self.stats['offers_confirmed' if accepting else 'offers_cancelled'] += 1
         else:
@@ -287,6 +372,9 @@ class SeatDriver:
             if outcome == 'waiting':
                 self.client.sleep(self.poll)
         self.bridge.end_game(self.game_id)
+        if self.stats['end_reason'] is None:
+            self.stats['end_reason'] = 'step_limit'
+        self.stats.update(self.audit())
         return self.stats
 
 
@@ -370,10 +458,19 @@ class LadderClient:
         body = {'action': action}
         if duration_ms is not None:
             body['duration_ms'] = int(duration_ms)
-        status, payload = self._request('POST', f'/api/games/{game_id}/actions', body=body)
+        try:  # a write is sent once: a resend after a lost reply could execute the move twice
+            status, payload = self._request('POST', f'/api/games/{game_id}/actions', body=body, retries=0)
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            return {'success': None, 'ambiguous': True, 'error': f'{type(exc).__name__}: {exc}', 'events': []}
+        if status >= 500:  # the request may or may not have committed before the failure
+            return {'success': None, 'ambiguous': True, 'error': f'HTTP {status} {payload}', 'events': []}
         if status >= 400 and 'success' not in payload:
             return {'success': False, 'error': f'HTTP {status} {payload}', 'events': []}
         return payload
+
+    def action_log(self, game_id: str) -> list[dict]:
+        """The game's public action log: ``bot_id``, ``action`` (as the server normalised it), ``success``."""
+        return self._ok('GET', f'/api/games/{game_id}/action-log')
 
     def active_games(self) -> list[dict]:
         return self._ok('GET', '/api/games', params={'status': 'active'})
@@ -514,6 +611,9 @@ class LocalClient:
 
     def submit_action(self, game_id: str, action: dict, duration_ms: int | None = None) -> dict:
         return self.table.submit(self.color, action)
+
+    def action_log(self, game_id: str) -> list[dict]:
+        return [{'bot_id': e['color'], 'action': e['action'], 'success': e['success']} for e in self.table.log]
 
     def sleep(self, seconds: float) -> None:
         self.table.respond(self.color)

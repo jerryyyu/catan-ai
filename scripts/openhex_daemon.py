@@ -38,6 +38,11 @@ def _summary(stats: dict) -> dict:
     out['think_ms_p50'] = think[len(think) // 2] if think else None
     out['think_ms_p95'] = think[min(len(think) - 1, int(0.95 * len(think)))] if think else None
     out['think_ms_max'] = think[-1] if think else None
+    # The predeclared health bar (experiments/openhex-ladder.json): a clean completion, no refusals, and the
+    # server's own action log shows no move made for us (timeouts) and no removal. Unverifiable is unhealthy.
+    out['healthy'] = (stats.get('end_reason') == 'completed' and stats.get('rejected') == 0
+                      and stats.get('timeouts') == 0 and stats.get('removed') is False
+                      and stats.get('log_verified') is True)
     return out
 
 
@@ -60,11 +65,20 @@ def run(client, bridge, *, mode: str = '4p', games: int | None = None, records: 
                 (record_dir / 'meta.json').write_text(json.dumps(meta, indent=2))
                 driver = SeatDriver(client, bridge, game_id, record_dir=record_dir, poll=poll,
                                     offer_wait=offer_wait, log=log)
-                stats = driver.run()
+                try:
+                    stats = driver.run()
+                except BaseException:  # interrupted or failed mid-game: keep a receipt that says so
+                    stats = dict(driver.stats, end_reason='interrupted', timeouts=None, removed=None,
+                                 log_verified=False)
+                    summary = {**meta, 'game': None, 'stats': _summary(stats)}
+                    (record_dir / 'summary.json').write_text(json.dumps(summary, indent=2))
+                    raise
                 final = client.get_state(game_id).get('game', {})
                 summary = {**meta, 'game': final, 'stats': _summary(stats)}
                 (record_dir / 'summary.json').write_text(json.dumps(summary, indent=2))
-                log(json.dumps({'game_id': game_id, 'winner': final.get('winner'), 'rejected': stats['rejected'],
+                log(json.dumps({'game_id': game_id, 'winner': final.get('winner'), 'end': stats['end_reason'],
+                                'timeouts': stats['timeouts'], 'healthy': summary['stats']['healthy'],
+                                'rejected': stats['rejected'],
                                 'fallbacks': stats['fallbacks'], 'decisions': stats['decisions']}))
                 played.append(summary)
                 continue
