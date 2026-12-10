@@ -6,8 +6,9 @@ Refuses (non-zero exit) unless, in this process and on this interpreter:
 
 1. no model override is set (``MODEL_OVERRIDES``; Codex HOLD @29321b5 P1: ``cython_run.py`` passes an explicit
    ``CATAN_PARAMETER_MODEL`` through, so workers would seal a different economic checkpoint's games);
-2. builtin ``sum`` of floats is compensated (Python >= 3.12), the float behaviour the #111 T9 decisions rely on
-   (Codex HOLD @29321b5 P2: Python 3.11 takes a different discard at seed 2690003);
+2. ``catan_ai.numeric.csum`` (#111 f1c9170) gives the compensated 3.14 result on this interpreter, the float
+   behaviour the T9 decisions rely on (Codex HOLD @29321b5 P2: before csum, Python 3.11 took a different discard at
+   seed 2690003);
 3. the policy loads the snapshot's parity-bound fitted checkpoint: under Cython the local
    ``planner_parameter.cython.json`` written by ``bind_cython_checkpoint.py``, whose weights equal the committed
    ``planner_parameter.json``; the economic checkpoint sha256 the bots load must be that file's sha256.
@@ -23,6 +24,8 @@ import os
 from pathlib import Path
 import sys
 
+from catan_ai.numeric import csum
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 MODEL_OVERRIDES = ('CATAN_PARAMETER_MODEL', 'CATAN_MODEL_PATH')
@@ -33,9 +36,8 @@ def check(config, environ=os.environ):
     for name in MODEL_OVERRIDES:
         if environ.get(name):
             raise SystemExit(f'refusing: {name}={environ[name]} is set; T13 runs only the snapshot-bound checkpoint')
-    if sum([1e16, 1.0, -1e16]) != 1.0:
-        raise SystemExit(f'refusing: builtin sum is not compensated on Python {sys.version.split()[0]} '
-                         '(T9 decisions need Python >= 3.12)')
+    if csum([1e16, 1.0, -1e16]) != 1.0:
+        raise SystemExit(f'refusing: catan_ai.numeric.csum is not compensated on Python {sys.version.split()[0]}')
     from catan_ai.engine import BACKEND
     from catan_ai.local_checkpoint import CYTHON_PARAMETER_CHECKPOINT
     from catan_ai.parameter_planner import SERVED_CHECKPOINT

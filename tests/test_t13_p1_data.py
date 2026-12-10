@@ -336,7 +336,9 @@ def test_preflight_refuses_a_model_override(name):
 
 def test_preflight_refuses_uncompensated_float_sum(monkeypatch):
     import t13_preflight
-    monkeypatch.setattr(t13_preflight, 'sum', lambda xs: 0.0, raising=False)
+    from catan_ai.numeric import csum
+    assert csum([1e16, 1.0, -1e16]) == 1.0
+    monkeypatch.setattr(t13_preflight, 'csum', lambda xs: 0.0)
     with pytest.raises(SystemExit, match='not compensated'):
         t13_preflight.check({'policy': POLICY}, environ={})
 
