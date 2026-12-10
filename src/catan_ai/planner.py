@@ -3,6 +3,7 @@ import math
 
 from .bots import HeuristicBot
 from .engine import Resource
+from .numeric import csum
 from .tactical import public_projection
 
 
@@ -210,7 +211,7 @@ class EconomicPlanner(HeuristicBot):
         sites.sort(reverse=True)
         # builtin sum() is compensated since Python 3.12; an unrolled ``+`` chain drifts in the
         # last bit and flipped a T9 discard (seed 2690003, decision 203).
-        return sum(value * weight for value, weight in zip(sites, (1, .4, .15)))
+        return csum(value * weight for value, weight in zip(sites, (1, .4, .15)))
 
     def _geometry_uncached(self, game, seat):
         board = game.board

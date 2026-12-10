@@ -25,6 +25,8 @@ import math
 import os
 from pathlib import Path
 
+from .numeric import csum
+
 N_TILES, N_VERTICES, N_EDGES, N_PLAYERS = 19, 54, 72, 4
 TILE_W, VERTEX_W, EDGE_W, PLAYER_W, GLOBAL_W = 8, 14, 4, 27, 20
 V0 = N_TILES * TILE_W
@@ -57,8 +59,8 @@ def tile_geometry(b):
     eindex = {tuple(sorted(e)): i for i, e in enumerate(b.edges)}
     out = []
     for tile in b.tiles:
-        cx = sum(b.vertices[v][0] for v in tile.vertices) / len(tile.vertices)
-        cy = sum(b.vertices[v][1] for v in tile.vertices) / len(tile.vertices)
+        cx = csum(b.vertices[v][0] for v in tile.vertices) / len(tile.vertices)
+        cy = csum(b.vertices[v][1] for v in tile.vertices) / len(tile.vertices)
 
         def angle(v, cx=cx, cy=cy):
             x, y = b.vertices[v]

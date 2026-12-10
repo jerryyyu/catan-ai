@@ -11,6 +11,7 @@ from catan_ai.bots import make_policy
 from catan_ai.encoding import CARDS, PORTS, RESOURCES, TERRAIN, _pips, encode, encode_world
 from catan_ai.engine import Game, Resource, longest_road
 from catan_ai.experiments import source_files
+from catan_ai.numeric import csum
 from catan_ai.observation import Observation
 from catan_ai.parameter_planner import DEFAULT
 from catan_ai.planner import WEIGHTS
@@ -68,7 +69,7 @@ def _ref_geometry(game, seat):
             continue
         sites.append((5 + .3 * vprod[vertex]) / (1 + distance_to))
     sites.sort(reverse=True)
-    return sum(value * weight for value, weight in zip(sites, (1, .4, .15)))
+    return csum(value * weight for value, weight in zip(sites, (1, .4, .15)))
 
 
 def _ref_encode(view, world):
@@ -138,7 +139,7 @@ def _ref_encode(view, world):
     x.extend(view.rates[r] / 4 for r in RESOURCES)
     x.append(min(view.turn, 400) / 400)
     x.extend(float(seat == j) for j in range(4))
-    estimated = {r: sum((view.players[s].resources or world.players[s].resources)[r] for s in range(4))
+    estimated = {r: csum((view.players[s].resources or world.players[s].resources)[r] for s in range(4))
                  for r in RESOURCES}
     x.extend(max(0.0, 19 - estimated[r]) / 19 for r in RESOURCES)
     return x
@@ -168,7 +169,7 @@ def test_geometry_and_value_parity():
         for seat in range(4):
             got = planner._geometry(game, seat)
             exp = _ref_geometry(game, seat)
-            assert got == exp  # bitwise: builtin sum() is compensated (Python >= 3.12)
+            assert got == exp  # bitwise; both sides use catan_ai.numeric.csum
 
 
 def test_plan_node_matches_uncached_plan_value():
