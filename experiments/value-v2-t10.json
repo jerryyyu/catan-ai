@@ -1,0 +1,25 @@
+{
+ "name": "value-v2-t10",
+ "stage": "re-encode (T10: planner_pv2_tiles_va_t9_explore self-play)",
+ "roots": [
+  {
+   "root": "value-t10-v1",
+   "identity_sha256": "b6b0ecf972ec77d6c2a43daf86acb9b6ba6602a833d09cdebe52613619c666d6"
+  }
+ ],
+ "point": "end_turn",
+ "stride": 3,
+ "max_turns": 1000,
+ "shard_games": 5000,
+ "split": {
+  "train": [
+   3500000,
+   95000
+  ],
+  "test": [
+   3595000,
+   5000
+  ]
+ },
+ "note": "Stage 0 of the 2026-12-10 training plan (Jerry: 'Yes'). Re-encodes experiments/value-data-t10.json (producer identity b6b0ecf9\u2026, value net a20be3e1\u2026 = served T9 npz) with encoder v2 exactly as value-v2-tiles: end-of-turn rows, every 3rd row per game (offset seed % 3), float16 shards of 5,000 games; scripts/reencode_v2.py replays with the root's declared policy and drops truncated games, listing them in DONE.json. Predeclared before any re-encoding or training on this root."
+}
