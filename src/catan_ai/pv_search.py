@@ -23,6 +23,7 @@ from pathlib import Path
 
 from .encoding import encode_world, encode_world_purchase_variants
 from .tactical import public_projection
+from .turn_encoder import TurnRootEncoder
 from .unified_planner import AcceptanceOfferPlanner
 
 DECK_PRIOR = (('knight', 14), ('victory_point', 5), ('road_building', 2), ('year_of_plenty', 2), ('monopoly', 2))
@@ -96,27 +97,38 @@ def _replay(world, seat, seq):
     return world, False
 
 
-def afterstate_encoding(planner, view, seat, seq):
+def afterstate_encoding(planner, view, seat, seq, _root_world=None, _root_encoder=None):
     """Encoder-v2 features of the position after ``seq``, from the chooser's information only.
 
     Returns ``None`` if the sequence is not legal on the card-counted world, and
     ``(features, won)`` otherwise, where ``won`` marks an immediate win.
     """
-    replayed = _replay(planner._world(view), seat, seq)
+    if _root_world is None:
+        world = planner._world(view)
+    elif not seq:
+        world = _root_world
+    else:
+        world = _root_world.clone()
+    replayed = _replay(world, seat, seq) if seq else (world, False)
     if replayed is None:
         return None
-    return encode_afterstate(replayed[0], replayed[1], view, seat)
+    return encode_afterstate(replayed[0], replayed[1], view, seat, _root_encoder=_root_encoder)
 
 
-def encode_afterstate(world, bought, view, seat):
+def encode_afterstate(world, bought, view, seat, _root_encoder=None):
     """``afterstate_encoding`` of an already replayed world: ``(features, won)``."""
     if world.winner == seat:
         return None, True
     if not bought:
+        if _root_encoder is not None:
+            return _root_encoder.encode_afterstate(world), False
         return encode_world(world, seat), False
     total = sum(n for _, n in DECK_PRIOR)
     mixed = None
-    rows = encode_world_purchase_variants(world, seat, [card for card, _ in DECK_PRIOR])
+    cards = [card for card, _ in DECK_PRIOR]
+    rows = (_root_encoder.encode_purchase_variants(world, cards)
+            if _root_encoder is not None
+            else encode_world_purchase_variants(world, seat, cards))
     for (_, n), x in zip(DECK_PRIOR, rows):
         mixed = [n / total * v for v in x] if mixed is None else [m + n / total * v for m, v in zip(mixed, x)]
     return mixed, False
@@ -231,8 +243,10 @@ class PVSearchV2BPlanner(PVSearchPlanner):
                 or not any(a['type'] == 'end_turn' for a in view.actions)):
             return served
         scored = []
+        root_world = self._world(view)
+        root_enc = TurnRootEncoder(root_world, seat)
         for seq in candidate_sequences(self, view, seat, self.K):
-            encoded = afterstate_encoding(self, view, seat, seq)
+            encoded = afterstate_encoding(self, view, seat, seq, _root_world=root_world, _root_encoder=root_enc)
             if encoded is not None:
                 scored.append((seq, *encoded))
         logits = self._logits([x for _, x, won in scored if not won]) if scored else []
@@ -264,8 +278,10 @@ class PVSearchV2BFixPlanner(PVSearchV2BPlanner):
                 or served['type'] not in REPLACEABLE or not any(a['type'] == 'end_turn' for a in view.actions)):
             return served
         scored = []
+        root_world = self._world(view)
+        root_enc = TurnRootEncoder(root_world, seat)
         for seq in candidate_sequences(self, view, seat, self.K):
-            encoded = afterstate_encoding(self, view, seat, seq)
+            encoded = afterstate_encoding(self, view, seat, seq, _root_world=root_world, _root_encoder=root_enc)
             if encoded is not None:
                 scored.append((seq, *encoded))
         logits = self._logits([x for _, x, won in scored if not won]) if scored else []
@@ -287,22 +303,32 @@ class PVSearchV2BFixPlanner(PVSearchV2BPlanner):
         return pick[0]
 
 
-def afterstate_variants(planner, view, seat, seq):
+def afterstate_variants(planner, view, seat, seq, _root_world=None, _root_encoder=None):
     """Like ``afterstate_encoding`` but a purchase returns one encoding per card type with
     its deck-prior weight, so the caller can average predictions instead of features.
 
     Returns ``None`` (not replayable), ``'won'`` (immediate win) or ``[(weight, x), ...]``.
     """
-    replayed = _replay(planner._world(view), seat, seq)
+    if _root_world is None:
+        world = planner._world(view)
+    elif not seq:
+        world = _root_world
+    else:
+        world = _root_world.clone()
+    replayed = _replay(world, seat, seq) if seq else (world, False)
     if replayed is None:
         return None
     world, bought = replayed
     if world.winner == seat:
         return 'won'
     if not bought:
-        return [(1., encode_world(world, seat))]
+        x = _root_encoder.encode_afterstate(world) if _root_encoder is not None else encode_world(world, seat)
+        return [(1., x)]
     total = sum(n for _, n in DECK_PRIOR)
-    rows = encode_world_purchase_variants(world, seat, [card for card, _ in DECK_PRIOR])
+    cards = [card for card, _ in DECK_PRIOR]
+    rows = (_root_encoder.encode_purchase_variants(world, cards)
+            if _root_encoder is not None
+            else encode_world_purchase_variants(world, seat, cards))
     return [(n / total, x) for (_, n), x in zip(DECK_PRIOR, rows)]
 
 
@@ -351,8 +377,10 @@ class PVSearchS1Planner(PVSearchV2BFixPlanner):
                 or served['type'] not in REPLACEABLE or not any(a['type'] == 'end_turn' for a in view.actions)):
             return served
         options, rows = [], []
+        root_world = self._world(view)
+        root_enc = TurnRootEncoder(root_world, seat)
         for seq in candidate_sequences(self, view, seat, self.K):
-            variants = afterstate_variants(self, view, seat, seq)
+            variants = afterstate_variants(self, view, seat, seq, _root_world=root_world, _root_encoder=root_enc)
             if variants is None:
                 continue
             if variants == 'won':
