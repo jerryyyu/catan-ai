@@ -13,7 +13,9 @@ refuses a file whose SHA-256 differs from ``<stem>.meta.json``, refuses a tokeni
 index that differs from the trained one, and checks its logits against the torch logits
 stored with the export (parity probe) before use.
 """
+from functools import lru_cache
 import hashlib
+import io
 import json
 import math
 from pathlib import Path
@@ -64,10 +66,17 @@ def tile_geometry(b):
     return out
 
 
+@lru_cache(maxsize=1)
+def _default_tile_index():
+    return tuple(tuple(row) for row in tile_index(board()))
+
+
 def tile_index(b=None):
     """[19][116] flat feature indices of each tile token."""
+    if b is None:
+        return [list(row) for row in _default_tile_index()]
     rows = []
-    for t, (corners, sides) in enumerate(tile_geometry(b if b is not None else board())):
+    for t, (corners, sides) in enumerate(tile_geometry(b)):
         row = list(range(t * TILE_W, (t + 1) * TILE_W))
         for v in corners:
             row += range(V0 + v * VERTEX_W, V0 + (v + 1) * VERTEX_W)
@@ -75,6 +84,28 @@ def tile_index(b=None):
             row += range(E0 + e * EDGE_W, E0 + (e + 1) * EDGE_W)
         rows.append(row)
     return rows
+
+
+_NET_CACHE: dict[tuple[str, str, str], 'TilesValueNet'] = {}
+
+
+def load_tiles_value_net(stem=TILES_V1):
+    """Return a SHA-256-verified, cached immutable ``TilesValueNet`` for ``stem``.
+
+    Hashing both ``.meta.json`` and ``.npz`` on every call keeps tamper detection exact while
+    avoiding repeated ``np.load``, weight casting and parity-probe execution across games.
+    If ``TilesValueNet`` has been monkeypatched by a test, bypass the cache."""
+    if TilesValueNet is not _REAL_TILES_VALUE_NET:
+        return TilesValueNet(stem)
+    resolved = str(Path(stem).resolve())
+    meta_bytes = Path(f'{resolved}.meta.json').read_bytes()
+    npz_bytes = Path(f'{resolved}.npz').read_bytes()
+    key = (resolved, hashlib.sha256(meta_bytes).hexdigest(), hashlib.sha256(npz_bytes).hexdigest())
+    net = _NET_CACHE.get(key)
+    if net is None:
+        net = TilesValueNet(resolved, _meta_bytes=meta_bytes, _npz_bytes=npz_bytes)
+        _NET_CACHE[key] = net
+    return net
 
 
 def tokenize(np, x, tidx):
@@ -86,27 +117,28 @@ def tokenize(np, x, tidx):
 class TilesValueNet:
     """NumPy forward pass of the exported tiles transformer (float64)."""
 
-    def __init__(self, stem=TILES_V1):
+    def __init__(self, stem=TILES_V1, *, _meta_bytes=None, _npz_bytes=None):
         import numpy as np
         self.np = np
         stem = str(stem)
-        meta = json.loads(Path(f'{stem}.meta.json').read_text())
-        raw = Path(f'{stem}.npz').read_bytes()
+        meta_raw = _meta_bytes if _meta_bytes is not None else Path(f'{stem}.meta.json').read_bytes()
+        meta = json.loads(meta_raw.decode('utf-8'))
+        raw = _npz_bytes if _npz_bytes is not None else Path(f'{stem}.npz').read_bytes()
         if hashlib.sha256(raw).hexdigest() != meta['npz_sha256']:
             raise ValueError('tiles value weights do not match their metadata')
-        data = np.load(f'{stem}.npz')
-        self.meta = meta
-        self.w = {k[2:]: data[k].astype(np.float64) for k in data.files if k.startswith('w:')}
-        self.mean, self.sd = data['mean'].astype(np.float64), data['sd'].astype(np.float64)
-        self.tidx = np.asarray(tile_index(), dtype=np.int64)
-        if not np.array_equal(self.tidx, data['tidx']):
-            raise ValueError('tile tokenizer index differs from the trained one')
-        types = np.asarray([0] * N_TILES + [1] * N_PLAYERS + [2])
-        if not np.array_equal(types, data['types']):
-            raise ValueError('token types differ from the trained ones')
-        self.embed = self.w['pos'] + self.w['kind'][types]
-        got = self.logits(data['parity_x'])
-        diff = float(np.max(np.abs(got - data['parity_logit'])))
+        with np.load(io.BytesIO(raw)) as data:
+            self.meta = meta
+            self.w = {k[2:]: data[k].astype(np.float64) for k in data.files if k.startswith('w:')}
+            self.mean, self.sd = data['mean'].astype(np.float64), data['sd'].astype(np.float64)
+            self.tidx = np.asarray(tile_index(), dtype=np.int64)
+            if not np.array_equal(self.tidx, data['tidx']):
+                raise ValueError('tile tokenizer index differs from the trained one')
+            types = np.asarray([0] * N_TILES + [1] * N_PLAYERS + [2])
+            if not np.array_equal(types, data['types']):
+                raise ValueError('token types differ from the trained ones')
+            self.embed = self.w['pos'] + self.w['kind'][types]
+            got = self.logits(data['parity_x'])
+            diff = float(np.max(np.abs(got - data['parity_logit'])))
         if not diff < PARITY_ATOL:
             raise ValueError(f'numpy forward pass disagrees with the exported torch logits ({diff:.3g})')
         self.parity_max_abs_diff = diff
@@ -148,3 +180,6 @@ class TilesValueNet:
 
     def logits(self, rows):
         return self.forward_standardized(self.standardize(rows))
+
+
+_REAL_TILES_VALUE_NET = TilesValueNet

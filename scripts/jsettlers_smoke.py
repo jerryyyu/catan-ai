@@ -69,29 +69,50 @@ def git(*args):
     return subprocess.run(['git', *args], cwd=ROOT, capture_output=True, text=True).stdout.strip()
 
 
-def read_jsonl(path: Path):
+_GAME_KEY_RE = re.compile(r'"game"\s*:\s*"([^"]+)"')
+
+
+def iter_jsonl(path: Path):
     if not path.exists():
-        return []
-    rows = []
-    for line in path.read_text().splitlines():
-        line = line.strip()
-        if line:
-            try:
-                rows.append(json.loads(line))
-            except json.JSONDecodeError:
-                rows.append({'type': 'corrupt_line', 'line': line[:200]})
-    return rows
+        return
+    with path.open(errors='replace') as stream:
+        for line in stream:
+            line = line.strip()
+            if line:
+                try:
+                    yield json.loads(line)
+                except json.JSONDecodeError:
+                    yield {'type': 'corrupt_line', 'line': line[:200]}
+
+
+def read_jsonl(path: Path):
+    return list(iter_jsonl(path))
 
 
 def board_ids(bridge_log: Path) -> dict[str, str]:
-    out = {}
-    for row in read_jsonl(bridge_log):
-        req = row.get('request') or {}
-        game = req.get('game')
-        if req.get('kind') == 'decide' and game and game not in out:
-            board = req['board']
-            key = json.dumps({'hexes': board['hexes'], 'ports': board['ports']}, sort_keys=True)
-            out[game] = hashlib.sha256(key.encode()).hexdigest()[:16]
+    out: dict[str, str] = {}
+    if not bridge_log.exists():
+        return out
+    with bridge_log.open(errors='replace') as stream:
+        for line in stream:
+            if '"decide"' not in line:
+                continue
+            match = _GAME_KEY_RE.search(line)
+            if match and match.group(1) in out:
+                continue
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            req = row.get('request') or {}
+            game = req.get('game')
+            if req.get('kind') == 'decide' and game and game not in out:
+                board = req['board']
+                key = json.dumps({'hexes': board['hexes'], 'ports': board['ports']}, sort_keys=True)
+                out[game] = hashlib.sha256(key.encode()).hexdigest()[:16]
     return out
 
 
@@ -236,31 +257,33 @@ def server_games(server_log: Path) -> dict[str, dict]:
     def g(name):
         return games.setdefault(name, {'joined': [], 'dice': []})
 
-    for line in server_log.read_text(errors='replace').splitlines():
-        if line.startswith('catanai-'):
-            tag = line.split(' ', 1)[0]
-            kv = dict(_KV.findall(line))
-            if tag == 'catanai-config':
-                config = kv
-            elif tag == 'catanai-robot':
-                name = line.split('name=', 1)[1].rsplit(' strategy=', 1)
-                robots[name[0]] = name[1]
-            elif tag == 'catanai-seed':
-                g(kv['game'])['game_seed_logged'] = int(kv['game_seed'])
-            elif tag == 'catanai-start':
-                row = g(kv['game'])
-                row['first_player'] = int(kv['first'])
-                row['seats'] = line.split(' seats=', 1)[1].split(' hexes=', 1)[0].split('|')
-                for key in ('hexes', 'numbers', 'ports', 'deck'):
-                    m = re.search(rf' {key}=(\[[^\]]*\]|null)', line)
-                    row[key] = m.group(1) if m else None
-            elif tag == 'catanai-dice':
-                prefix = f"{kv['roll']}:" if 'roll' in kv else ''  # roll index (patch v2 and later)
-                g(kv['game'])['dice'].append(f"{prefix}{kv['turn']}:{kv['pn']}:{kv['dice']}")
-        else:
-            m = re.match(r'\*\*\* (.+) joined the game (\S+) at ', line)
-            if m:
-                g(m.group(2))['joined'].append(m.group(1))
+    with server_log.open(errors='replace') as stream:
+        for raw_line in stream:
+            line = raw_line.rstrip('\r\n')
+            if line.startswith('catanai-'):
+                tag = line.split(' ', 1)[0]
+                kv = dict(_KV.findall(line))
+                if tag == 'catanai-config':
+                    config = kv
+                elif tag == 'catanai-robot':
+                    name = line.split('name=', 1)[1].rsplit(' strategy=', 1)
+                    robots[name[0]] = name[1]
+                elif tag == 'catanai-seed':
+                    g(kv['game'])['game_seed_logged'] = int(kv['game_seed'])
+                elif tag == 'catanai-start':
+                    row = g(kv['game'])
+                    row['first_player'] = int(kv['first'])
+                    row['seats'] = line.split(' seats=', 1)[1].split(' hexes=', 1)[0].split('|')
+                    for key in ('hexes', 'numbers', 'ports', 'deck'):
+                        m = re.search(rf' {key}=(\[[^\]]*\]|null)', line)
+                        row[key] = m.group(1) if m else None
+                elif tag == 'catanai-dice':
+                    prefix = f"{kv['roll']}:" if 'roll' in kv else ''  # roll index (patch v2 and later)
+                    g(kv['game'])['dice'].append(f"{prefix}{kv['turn']}:{kv['pn']}:{kv['dice']}")
+            else:
+                m = re.match(r'\*\*\* (.+) joined the game (\S+) at ', line)
+                if m:
+                    g(m.group(2))['joined'].append(m.group(1))
     for row in games.values():
         row['robot_strategies'] = {n: robots.get(n) for n in row.get('seats') or row['joined'] if n}
     return {'_config': config, '_robots': robots, **games}
@@ -643,7 +666,7 @@ def build_receipt(out: Path, manifest: dict, config: dict, games: int, jset: dic
     log_rows = read_jsonl(decision_log)
     summary = summarize(log_rows, bridge_log, games)
     seeding = seeded_game_facts(summary['games'], log_rows, server_log, jset, config['seed'])
-    retired = [r for r in read_jsonl(decision_log) if r.get('type') == 'bridge_retired']
+    retired = [r for r in log_rows if r.get('type') == 'bridge_retired']
     receipt = {
         **{k: manifest[k] for k in ('name', 'created_utc', 'config_path', 'config_sha256', 'config',
                                     'games_requested', 'source_revision', 'source_dirty', 'build', 'bridge',

@@ -20,13 +20,45 @@ hidden opponent hands enter only as public-history estimates, never directly.
 """
 import math
 
-from .engine import Resource
-from .scoring import longest_road
+from .engine import Resource, longest_road
 
 RESOURCES = tuple(Resource)
 TERRAIN = RESOURCES + ('desert',)
 CARDS = ('victory_point', 'knight', 'monopoly', 'year_of_plenty', 'road_building')
 PORTS = (None,) + RESOURCES
+_CARD_INDEX = {c: i for i, c in enumerate(CARDS)}
+_P0_OWN_DEV_COUNT = 19 * 8 + 54 * 14 + 72 * 4 + 8
+_G0_OWN_CARDS = 19 * 8 + 54 * 14 + 72 * 4 + 4 * 27
+_BOARD_CACHE: dict[int, tuple] = {}
+
+
+def _board_static(board):
+    key = id(board)
+    hit = _BOARD_CACHE.get(key)
+    if hit is not None and hit[0] is board:
+        return hit
+    tile_static = []
+    tile_producing = []
+    for i, tile in enumerate(board.tiles):
+        kind = tile.resource if isinstance(tile.resource, Resource) else 'desert'
+        pips = _pips(tile.number)
+        tile_static.append([float(kind == t) for t in TERRAIN] + [pips / 5])
+        if tile.number is not None and isinstance(tile.resource, Resource):
+            tile_producing.append((i, tile.resource, pips, tile.vertices))
+    port_at = {}
+    for vertices, kind in board.ports:
+        for v in vertices:
+            port_at[v] = kind
+    vertex_ports = []
+    for v in range(len(board.vertices)):
+        kind = port_at.get(v, 'none')
+        vertex_ports.append([float(kind == p) if kind != 'none' else 0. for p in PORTS])
+    edge_tuples = [tuple(sorted(edge)) for edge in board.edges]
+    if len(_BOARD_CACHE) > 256:
+        _BOARD_CACHE.clear()
+    entry = (board, tile_static, tile_producing, vertex_ports, edge_tuples)
+    _BOARD_CACHE[key] = entry
+    return entry
 
 
 def _pips(number):
@@ -39,69 +71,168 @@ def encode(view, world):
     order = [(seat + k) % 4 for k in range(4)]
     rel = {s: k for k, s in enumerate(order)}
     board = view.board
+    _, tile_static, tile_producing, vertex_ports, edge_tuples = _board_static(board)
+    robber_tile = view.robber_tile
     x = []
     # tiles
-    for i, tile in enumerate(board.tiles):
-        kind = tile.resource if isinstance(tile.resource, Resource) else 'desert'
-        x += [float(kind == t) for t in TERRAIN]
-        x += [_pips(tile.number) / 5, float(i == view.robber_tile)]
+    for i, base in enumerate(tile_static):
+        x.extend(base)
+        x.append(1.0 if i == robber_tile else 0.0)
     # vertices: ownership and ports
     owner = {}
     for s, p in enumerate(view.players):
+        rk = rel[s]
         for v in p.settlements:
-            owner[v] = (rel[s], 0)
+            owner[v] = (rk, 0)
         for v in p.cities:
-            owner[v] = (rel[s], 1)
-    port_at = {}
-    for vertices, kind in board.ports:
-        for v in vertices:
-            port_at[v] = kind
-    for v in range(len(board.vertices)):
+            owner[v] = (rk, 1)
+    for v, vports in enumerate(vertex_ports):
         flags = [0.] * 8
-        if v in owner:
-            k, city = owner[v]
+        hit = owner.get(v)
+        if hit is not None:
+            k, city = hit
             flags[2 * k + city] = 1.
-        x += flags
-        kind = port_at.get(v, 'none')
-        x += [float(kind == p) if kind != 'none' else 0. for p in PORTS]
+        x.extend(flags)
+        x.extend(vports)
     # edges
     road_owner = {}
     for s, p in enumerate(view.players):
+        rk = rel[s]
         for edge in p.roads:
-            road_owner[tuple(sorted(edge))] = rel[s]
-    for edge in board.edges:
-        k = road_owner.get(tuple(sorted(edge)))
-        x += [float(k == j) for j in range(4)]
+            road_owner[edge if edge[0] <= edge[1] else (edge[1], edge[0])] = rk
+    for edge in edge_tuples:
+        k = road_owner.get(edge)
+        x.extend((1.0 if k == 0 else 0.0, 1.0 if k == 1 else 0.0,
+                  1.0 if k == 2 else 0.0, 1.0 if k == 3 else 0.0))
     # per player
     occupied = world.occupied()
     for s in order:
         p, wp = view.players[s], world.players[s]
         blocked = {v for v, o in occupied.items() if o != s}
-        hand = p.resources if p.resources is not None else {r: wp.resources[r] for r in RESOURCES}
+        hand = p.resources if p.resources is not None else wp.resources
         income = {r: 0. for r in RESOURCES}
-        for i, tile in enumerate(board.tiles):
-            if i == view.robber_tile or tile.number is None or not isinstance(tile.resource, Resource):
+        sett, cits = p.settlements, p.cities
+        for i, res, pips, verts in tile_producing:
+            if i == robber_tile:
                 continue
-            n = sum((v in p.settlements) + 2 * (v in p.cities) for v in tile.vertices)
-            income[tile.resource] += n * _pips(tile.number)
+            n = 0
+            for v in verts:
+                if v in sett:
+                    n += 1
+                elif v in cits:
+                    n += 2
+            if n:
+                income[res] += n * pips
         rates = world.trade_rates(s)
-        x += [p.public_points / 10, len(p.settlements) / 5, len(p.cities) / 4, len(p.roads) / 15,
-              longest_road(set(p.roads), blocked) / 15, float(view.longest_road_holder == s),
-              float(view.largest_army_holder == s), p.knights / 14, p.development_count / 25,
-              p.resource_count / 19]
-        x += [hand[r] / 19 for r in RESOURCES]
-        x += [income[r] / 30 for r in RESOURCES]
-        x += [float(3 in rates.values())] + [float(rates[r] == 2) for r in RESOURCES]
-        x += [len(world._legal_settlements(s)) / 10]
+        x.extend((p.public_points / 10, len(sett) / 5, len(cits) / 4, len(p.roads) / 15,
+                  longest_road(set(p.roads), blocked) / 15, float(view.longest_road_holder == s),
+                  float(view.largest_army_holder == s), p.knights / 14, p.development_count / 25,
+                  p.resource_count / 19))
+        x.extend(hand[r] / 19 for r in RESOURCES)
+        x.extend(income[r] / 30 for r in RESOURCES)
+        x.append(float(3 in rates.values()))
+        x.extend(float(rates[r] == 2) for r in RESOURCES)
+        x.append(len(world._legal_settlements(s)) / 10)
     # own cards and rates, globals
     own = view.players[seat]
-    x += [sum(card == c for card in (own.development or ())) for c in CARDS]
-    x += [view.rates[r] / 4 for r in RESOURCES]
-    x += [min(view.turn, 400) / 400] + [float(seat == j) for j in range(4)]
+    x.extend(sum(card == c for card in (own.development or ())) for c in CARDS)
+    x.extend(view.rates[r] / 4 for r in RESOURCES)
+    x.append(min(view.turn, 400) / 400)
+    x.extend(float(seat == j) for j in range(4))
     estimated = {r: sum((view.players[s].resources or world.players[s].resources)[r] for s in range(4))
                  for r in RESOURCES}
-    x += [max(0., 19 - estimated[r]) / 19 for r in RESOURCES]
+    x.extend(max(0., 19 - estimated[r]) / 19 for r in RESOURCES)
     return x
+
+
+def encode_world(world, seat):
+    """Exact equivalent of ``encode(Observation.from_game(world, seat, include_events=False), world)``
+    without building an ``Observation`` or enumerating unused legal actions."""
+    order = [(seat + k) % 4 for k in range(4)]
+    rel = {s: k for k, s in enumerate(order)}
+    board = world.board
+    _, tile_static, tile_producing, vertex_ports, edge_tuples = _board_static(board)
+    robber_tile = world.robber_tile
+    x = []
+    for i, base in enumerate(tile_static):
+        x.extend(base)
+        x.append(1.0 if i == robber_tile else 0.0)
+    owner = {}
+    for s, p in enumerate(world.players):
+        rk = rel[s]
+        for v in p.settlements:
+            owner[v] = (rk, 0)
+        for v in p.cities:
+            owner[v] = (rk, 1)
+    for v, vports in enumerate(vertex_ports):
+        flags = [0.] * 8
+        hit = owner.get(v)
+        if hit is not None:
+            k, city = hit
+            flags[2 * k + city] = 1.
+        x.extend(flags)
+        x.extend(vports)
+    road_owner = {}
+    for s, p in enumerate(world.players):
+        rk = rel[s]
+        for edge in p.roads:
+            road_owner[edge if edge[0] <= edge[1] else (edge[1], edge[0])] = rk
+    for edge in edge_tuples:
+        k = road_owner.get(edge)
+        x.extend((1.0 if k == 0 else 0.0, 1.0 if k == 1 else 0.0,
+                  1.0 if k == 2 else 0.0, 1.0 if k == 3 else 0.0))
+    occupied = world.occupied()
+    own_rates = None
+    for s in order:
+        p = world.players[s]
+        blocked = {v for v, o in occupied.items() if o != s}
+        hand = p.resources
+        income = {r: 0. for r in RESOURCES}
+        sett, cits = p.settlements, p.cities
+        for i, res, pips, verts in tile_producing:
+            if i == robber_tile:
+                continue
+            n = 0
+            for v in verts:
+                if v in sett:
+                    n += 1
+                elif v in cits:
+                    n += 2
+            if n:
+                income[res] += n * pips
+        rates = world.trade_rates(s)
+        if s == seat:
+            own_rates = rates
+        x.extend((p.public_points / 10, len(sett) / 5, len(cits) / 4, len(p.roads) / 15,
+                  longest_road(p.roads, blocked) / 15, float(world.longest_road_holder == s),
+                  float(world.largest_army_holder == s), p.knights / 14, len(p.development) / 25,
+                  sum(hand.values()) / 19))
+        x.extend(hand[r] / 19 for r in RESOURCES)
+        x.extend(income[r] / 30 for r in RESOURCES)
+        x.append(float(3 in rates.values()))
+        x.extend(float(rates[r] == 2) for r in RESOURCES)
+        x.append(len(world._legal_settlements(s)) / 10)
+    own_dev = [card for card, _ in world.players[seat].development]
+    x.extend(sum(card == c for card in own_dev) for c in CARDS)
+    x.extend(own_rates[r] / 4 for r in RESOURCES)
+    x.append(min(world.turn, 400) / 400)
+    x.extend(float(seat == j) for j in range(4))
+    estimated = {r: sum(world.players[s].resources[r] for s in range(4)) for r in RESOURCES}
+    x.extend(max(0., 19 - estimated[r]) / 19 for r in RESOURCES)
+    return x
+
+
+def encode_world_purchase_variants(world, seat, cards):
+    """Exact equivalent of encoding ``world`` after appending each card in ``cards`` to ``seat``."""
+    base = encode_world(world, seat)
+    new_dev_count = (len(world.players[seat].development) + 1) / 25
+    out = []
+    for card in cards:
+        row = base.copy()
+        row[_P0_OWN_DEV_COUNT] = new_dev_count
+        row[_G0_OWN_CARDS + _CARD_INDEX[card]] += 1
+        out.append(row)
+    return out
 
 
 def size():
