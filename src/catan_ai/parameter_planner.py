@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 
 from .experiments import source_files
+from .numeric import csum
 from .planner import (
     _BIT,
     _R_BRICK,
@@ -65,7 +66,7 @@ class ParameterPlanner(ProductionRobberPlanner):
         income = self._income_readonly(game, seat) if hasattr(self, '_income_readonly') else self._income(game, seat)
         ib, il, iw, ig, io = income[_R_BRICK], income[_R_LUMBER], income[_R_WOOL], income[_R_GRAIN], income[_R_ORE]
         sqrt = math.sqrt
-        production = sum((
+        production = csum((
             1.0 * (ib + w7 * sqrt(ib)),
             1.0 * (il + w7 * sqrt(il)),
             .8 * (iw + w7 * sqrt(iw)),
@@ -74,14 +75,14 @@ class ParameterPlanner(ProductionRobberPlanner):
         ))  # builtin sum(): compensated since Python 3.12, as the pre-#99 reference
         res = player.resources
         rb, rl, rw, rg, ro = res[_R_BRICK], res[_R_LUMBER], res[_R_WOOL], res[_R_GRAIN], res[_R_ORE]
-        hand = sum((
+        hand = csum((
             1.0 * (1.6 * (rb if rb < 3 else 3) + .45 * (rb - 3 if rb > 3 else 0)),
             1.0 * (1.6 * (rl if rl < 3 else 3) + .45 * (rl - 3 if rl > 3 else 0)),
             .8 * (1.6 * (rw if rw < 3 else 3) + .45 * (rw - 3 if rw > 3 else 0)),
             1.3 * (1.6 * (rg if rg < 3 else 3) + .45 * (rg - 3 if rg > 3 else 0)),
             1.5 * (1.6 * (ro if ro < 3 else 3) + .45 * (ro - 3 if ro > 3 else 0)),
         ))  # builtin sum(): compensated since Python 3.12, as the pre-#99 reference
-        total_cards = sum((rb, rl, rw, rg, ro))
+        total_cards = csum((rb, rl, rw, rg, ro))
         discard = .5 * (total_cards - 7 if total_cards > 7 else 0)
         ports = 0.0
         if ib > 5 or il > 5 or iw > 5 or ig > 5 or io > 5:
@@ -103,7 +104,7 @@ class ParameterPlanner(ProductionRobberPlanner):
                 port_terms.append((ig - 5) * (4 / (2 if (bmask & pm[_R_GRAIN]) else gen) - 1))
             if io > 5:
                 port_terms.append((io - 5) * (4 / (2 if (bmask & pm[_R_ORE]) else gen) - 1))
-            ports = sum(port_terms)  # builtin sum(): compensated since Python 3.12, as the pre-#99 reference
+            ports = csum(port_terms)  # builtin csum(): compensated since Python 3.12, as the pre-#99 reference
         development = 0
         for card, _ in player.development:
             development += 6 if card == 'victory_point' else 3
