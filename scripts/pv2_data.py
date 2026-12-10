@@ -33,13 +33,13 @@ import argparse
 from copy import deepcopy
 import hashlib
 import json
-from multiprocessing import Pool
 from pathlib import Path
 import random
 import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _worker_env import worker_pool  # noqa: E402
 from rank_data import bind_manifest, canonical_sha, features, source_revision  # noqa: E402
 
 from catan_ai.experiments import source_files  # noqa: E402
@@ -219,7 +219,7 @@ def main():
         jobs += [(seed, config, str(directory / f'{seed}.json'), identity['identity_sha256'], config[key])
                  for seed in range(lo, lo + n)]
     started, done = time.monotonic(), 0
-    with Pool(args.workers) as pool:
+    with worker_pool(args.workers) as pool:
         for _status in pool.imap_unordered(run_game, jobs):
             done += 1
             if done % 10 == 0 or done == len(jobs):

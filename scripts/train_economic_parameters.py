@@ -73,7 +73,7 @@ def evaluate(root, trial, weights, identity, executor):
                     futures[executor.submit(game_task, str(model.resolve()), panel, seed, seat)] = path
     for future in as_completed(futures):
         row = future.result()
-        if source_files() != identity['source']:
+        if source_files(include_tiles_binary=False) != identity['source']:
             raise RuntimeError('source changed during training')
         with futures[future].open('x') as stream:
             json.dump({'identity': identity, 'model_sha256': sha, 'row': row}, stream)
@@ -104,7 +104,7 @@ def main():
     args = parser.parse_args()
     root = args.output
     root.mkdir(parents=True, exist_ok=True)
-    identity = {'source': source_files(), 'script_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+    identity = {'source': source_files(include_tiles_binary=False), 'script_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
                 'host': platform.node(), 'process_cap': 2, 'seed': 1476999,
                 'generations': 3, 'population': 8, 'elites': 3, 'bounds': BOUNDS}
     identity = json.loads(json.dumps(identity))

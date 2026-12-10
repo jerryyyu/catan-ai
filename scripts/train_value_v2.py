@@ -22,6 +22,7 @@ texts; for producer-sealed shards this already covers the NPZ hashes);
 """
 import argparse
 import hashlib
+import io
 import json
 from pathlib import Path
 import random
@@ -40,6 +41,54 @@ ARRAYS = ('x', 'y', 'game', 'leaf', 'shared')
 
 def file_sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def _canonical_sha(obj):
+    return hashlib.sha256(json.dumps(obj, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
+def check_direct_shard_metadata(stem, seeds, meta, done_doc):
+    """Validate direct-shard outcome and checkpoint identity seals when present; keep legacy receipts compatible."""
+    sealed_outcomes = done_doc.get('shard_outcomes_sha256')
+    has_outcomes = ('shard_outcomes_sha256' in done_doc or 'outcomes' in meta or 'outcomes_sha256' in meta)
+    if has_outcomes:
+        outcomes = meta.get('outcomes')
+        claimed_sha = meta.get('outcomes_sha256')
+        if not isinstance(outcomes, dict) or not isinstance(claimed_sha, str):
+            raise ValueError(f'{stem}: missing or malformed direct-shard outcomes metadata')
+        expected_seeds = {str(s) for s in range(seeds[0], seeds[1] + 1)}
+        if set(outcomes) != expected_seeds:
+            raise ValueError(f'{stem}: outcomes seeds differ from declared seed block {seeds}')
+        actual_sha = _canonical_sha(outcomes)
+        if actual_sha != claimed_sha:
+            raise ValueError(f'{stem}: outcomes hash differs from sidecar outcomes_sha256')
+        if 'shard_outcomes_sha256' in done_doc:
+            if not isinstance(sealed_outcomes, dict) or stem not in sealed_outcomes:
+                raise ValueError(f'{stem}: missing shard_outcomes_sha256 entry in DONE.json')
+            if actual_sha != sealed_outcomes[stem]:
+                raise ValueError(f'{stem}: outcomes hash contradicts sealed DONE.json')
+        if 'truncated_games' in meta:
+            flagged = sorted(int(s) for s, rec in outcomes.items() if isinstance(rec, dict) and rec.get('truncated'))
+            if flagged != sorted(meta['truncated_games']):
+                raise ValueError(f'{stem}: outcomes truncated flags disagree with truncated_games')
+
+    has_bot_id = ('bot_identity' in done_doc or 'bot_identity' in meta)
+    if has_bot_id:
+        done_bot_id = done_doc.get('bot_identity')
+        meta_bot_id = meta.get('bot_identity')
+        if not isinstance(done_bot_id, dict) or not isinstance(meta_bot_id, dict):
+            raise ValueError(f'{stem}: missing or malformed bot_identity seal')
+        if meta_bot_id != done_bot_id:
+            raise ValueError(f'{stem}: sidecar bot_identity contradicts sealed DONE.json')
+        for key, value in done_bot_id.items():
+            if key in done_doc and done_doc[key] != value:
+                raise ValueError(f'{stem}: DONE.json {key} contradicts sealed bot_identity')
+        declared_dtype = done_doc.get('config', {}).get('tiles_dtype')
+        if declared_dtype is not None and 'tiles_dtype' in done_bot_id and done_bot_id['tiles_dtype'] != declared_dtype:
+            raise ValueError(
+                f'{stem}: config tiles_dtype={declared_dtype!r} contradicts bot_identity '
+                f'{done_bot_id["tiles_dtype"]!r}'
+            )
 
 
 def shard_stats(arrays):
@@ -90,7 +139,9 @@ def iter_shards(root, split, info):
     done_path = root / 'DONE.json'
     if not done_path.exists():
         raise ValueError(f'{root} has no DONE.json (incomplete shard directory)')
-    done = json.loads(done_path.read_text())['config']
+    done_doc = json.loads(done_path.read_text())
+    done = done_doc['config']
+    done_shards = done_doc.get('shards') if isinstance(done_doc.get('shards'), dict) else None
     if split not in done['split']:
         raise ValueError(f'split {split} is not declared in {done_path}')
     blocks = [set(range(lo, lo + n)) for lo, n in done['split'].values()]
@@ -119,12 +170,19 @@ def iter_shards(root, split, info):
             claimed, used_seal = sealed['npz_sha256'], True
             meta = {**meta, 'row_games': sealed['row_games']}
         npz = root / f'{stem}.npz'
-        digest = file_sha256(npz)
+        raw = npz.read_bytes()
+        digest = hashlib.sha256(raw).hexdigest()
         if digest != claimed:
             raise ValueError(f'{stem}: NPZ bytes differ from the recorded SHA-256')
-        with np.load(npz) as z:
+        if done_shards is not None:
+            if stem not in done_shards:
+                raise ValueError(f'{stem}: missing from sealed DONE.json shards inventory')
+            if digest != done_shards[stem]:
+                raise ValueError(f'{stem}: NPZ digest contradicts sealed DONE.json')
+        with np.load(io.BytesIO(raw)) as z:
             arrays = {k: z[k] for k in ARRAYS}
         check_shard(stem, split, seeds, meta, arrays)
+        check_direct_shard_metadata(stem, seeds, meta, done_doc)
         texts.append(text)
         digests.append(digest)
         yield arrays

@@ -1,0 +1,17 @@
+{
+  "kind": "openhex-arena",
+  "name": "openhex-arena-smoke",
+  "status": "ready",
+  "purpose": "Pipeline smoke only (no claim): exercise seat rotation, workers, receipts and health on the pinned OpenHex reference engine with the ladder 4p rules.",
+  "seeds": [1, 8],
+  "max_actions": 5000,
+  "ladder_config": {"victory_points": 10, "discard_limit": 7, "num_players": 4, "robber_mode": "normal", "dice_mode": "random"},
+  "matchups": [
+    {"name": "t9-vs-3t9", "candidate": "ours:planner_pv2_tiles_va_t9",
+     "opponents": ["ours:planner_pv2_tiles_va_t9", "ours:planner_pv2_tiles_va_t9", "ours:planner_pv2_tiles_va_t9"]},
+    {"name": "t9-vs-3random", "candidate": "ours:planner_pv2_tiles_va_t9",
+     "opponents": ["native:random", "native:random", "native:random"]}
+  ],
+  "analysis": {"alpha": 0.05, "variance_floor": 0.25},
+  "health": "any rejected action, bridge error, crash or failed audit marks a game unhealthy; a receipt above 1% unhealthy refuses to pair; the smoke expects 0"
+}

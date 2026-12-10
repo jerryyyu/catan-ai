@@ -1,0 +1,253 @@
+"""Single-pass direct encoder-v2 shard producer for self-play value data.
+
+Eliminates the 2-pass ``rank_data.py`` -> ``reencode_v2.py`` workflow for pure self-play
+value datasets (e.g. T10 ``decision_rate=0``): each seeded game is played once, encoder-v2
+rows are extracted directly at the strided target decision point (``roll``, ``end_turn``,
+or ``setup``), and ``train_value_v2.shards()``-compatible ``.npz`` shards + sidecars +
+``DONE.json`` are written without intermediate per-game JSON files or full-game replays.
+
+Produces bit-for-bit identical ``x``, ``y``, ``game``, ``leaf``, and ``shared`` arrays to
+``rank_data.py`` -> ``reencode_v2.py`` (for ``roll``/``end_turn``) and ``setup_data.py``
+(for ``setup``) on the same policy, seeds, stride, and engine backend, while verifying the
+loaded checkpoint/value-net identity on every worker and game and retaining a hash-bound
+per-game outcome inventory (winner, turns, sampled rows, truncation) in every shard sidecar.
+
+Usage:
+    scripts/cython_run.py -- .venv/bin/python scripts/direct_shards.py \\
+        --config experiments/value-data-t10.json --point end_turn --stride 4 \\
+        --shard-games 1000 --output runs/t10-direct-shards --workers 24
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import sys
+import time
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _worker_env import worker_pool  # noqa: E402
+from artifact_guard import producer_provenance  # noqa: E402
+from rank_data import canonical_sha  # noqa: E402
+from train_value_v2 import file_sha256, shard_stats  # noqa: E402
+
+VALID_POINTS = ('roll', 'end_turn', 'setup')
+
+
+def _loaded_bot_identity(bot):
+    """Extract the verified checkpoint, value-net, setup-net, and precision identity of a loaded bot."""
+    out = {'checkpoint_sha256': getattr(bot, 'model_hash', None)}
+    net = getattr(bot, 'net', None)
+    meta = getattr(net, 'meta', None)
+    if isinstance(meta, dict) and meta.get('npz_sha256'):
+        out['value_net_sha256'] = meta['npz_sha256']
+    dtype_name = getattr(net, 'dtype_name', None)
+    if dtype_name is not None:
+        out['tiles_dtype'] = dtype_name
+    setup_net = getattr(bot, 'setup_net', None)
+    setup_meta = getattr(setup_net, 'meta', None)
+    if isinstance(setup_meta, dict) and setup_meta.get('npz_sha256'):
+        out['setup_net_sha256'] = setup_meta['npz_sha256']
+    return out
+
+
+def _bot_identity(policy, tiles_dtype=None):
+    from catan_ai.bots import make_policy
+    from catan_ai.tiles_value import resolve_dtype_name, use_tiles_dtype
+    declared = resolve_dtype_name(tiles_dtype) if tiles_dtype is not None else None
+    with use_tiles_dtype(declared or 'float64'):
+        bot_id = _loaded_bot_identity(make_policy(policy, 0))
+    if declared is not None and 'tiles_dtype' in bot_id and bot_id['tiles_dtype'] != declared:
+        raise ValueError(f'config declares tiles_dtype={declared!r}, but loaded bot uses {bot_id["tiles_dtype"]!r}')
+    return bot_id
+
+
+def play_direct(args):
+    """Play one seeded game once, verifying loaded bot identity and emitting strided rows + outcome."""
+    seed, policy, point, stride, max_turns, expected_bot_id, *rest = args
+    declared_dtype = rest[0] if rest else None
+    from catan_ai.bots import make_policy
+    from catan_ai.encoding import encode
+    from catan_ai.engine import Game
+    from catan_ai.observation import Observation
+    from catan_ai.tiles_value import resolve_dtype_name, use_tiles_dtype
+
+    declared = resolve_dtype_name(declared_dtype) if declared_dtype is not None else None
+    with use_tiles_dtype(declared or 'float64'):
+        bots = [make_policy(policy, seed * 17 + i + 1) for i in range(4)]
+    actual_bot_id = _loaded_bot_identity(bots[0])
+    if declared is not None and 'tiles_dtype' in actual_bot_id and actual_bot_id['tiles_dtype'] != declared:
+        raise ValueError(
+            f'seed {seed}: config declares tiles_dtype={declared!r}, but worker loaded {actual_bot_id["tiles_dtype"]!r}'
+        )
+    for i, bot in enumerate(bots):
+        bot_id = _loaded_bot_identity(bot)
+        if expected_bot_id is not None and bot_id != expected_bot_id:
+            raise ValueError(
+                f'seed {seed} seat {i}: loaded bot identity {bot_id} differs from declared {expected_bot_id}'
+            )
+        if bot_id != actual_bot_id:
+            raise ValueError(f'seed {seed} seat {i}: loaded bot identity {bot_id} differs from seat 0 {actual_bot_id}')
+
+    game = Game.new([f'{policy}-{i}' for i in range(4)], seed)
+    offset = seed % stride
+    seen = set()
+    k = 0
+    raw_rows = []  # (x, seat, turn, leaf, shared)
+
+    while game.winner is None and game.turn < max_turns:
+        seat = game.current
+        view = Observation.for_policy(game, seat, bots[seat])
+        if point == 'roll' and game.phase == 'roll' and (game.turn, seat) not in seen:
+            seen.add((game.turn, seat))
+            if k % stride == offset:
+                world = bots[seat]._world(view)
+                raw_rows.append((encode(view, world), seat, game.turn,
+                                 bots[seat]._value(world, seat), bots[seat]._score(world, seat)))
+            k += 1
+        action = bots[seat].choose(view, seat)
+        if (point == 'end_turn' and game.phase == 'actions' and action['type'] == 'end_turn'
+                and (game.turn, seat) not in seen):
+            seen.add((game.turn, seat))
+            if k % stride == offset:
+                world = bots[seat]._world(view)
+                raw_rows.append((encode(view, world), seat, game.turn,
+                                 bots[seat]._value(world, seat), bots[seat]._score(world, seat)))
+            k += 1
+        in_setup = point == 'setup' and game.phase in ('setup_settlement', 'setup_road')
+        game.apply(seat, action)
+        if in_setup and action['type'] == 'build_settlement':
+            if k % stride == offset:
+                after_view = Observation.for_policy(game, seat, bots[seat])
+                world = bots[seat]._world(after_view)
+                raw_rows.append((encode(after_view, world), seat, 0, 0.0, 0.0))
+            k += 1
+
+    truncated = game.winner is None
+    xs = [] if truncated else [r[0] for r in raw_rows]
+    ys = [] if truncated else [int(game.winner == r[1]) for r in raw_rows]
+    keys = [] if truncated else [(r[2], r[1], r[3], r[4]) for r in raw_rows]
+    outcome = {'winner': game.winner, 'turns': game.turn, 'rows': len(xs), 'truncated': truncated}
+    tag = f'direct:{policy}:{point}:{stride}:{seed}:{game.winner}:{game.turn}:{canonical_sha(actual_bot_id)}'
+    source_sha = hashlib.sha256(tag.encode()).hexdigest()
+    return seed, xs, ys, keys, source_sha, truncated, outcome, actual_bot_id
+
+
+def write_direct_shard(output, split, index, chunk, results, expected_bot_id):
+    """Verify every game's loaded bot identity and write one NPZ shard + hash-bound sidecar."""
+    for seed, _, _, _, _, _, _, loaded_id in results:
+        if loaded_id != expected_bot_id:
+            raise ValueError(
+                f'seed {seed}: worker bot identity {loaded_id} differs from declared {expected_bot_id}'
+            )
+    xs = [x for _, gx, *_ in results for x in gx]
+    ys = [y for _, _, gy, *_ in results for y in gy]
+    games = [s for s, gx, *_ in results for _ in gx]
+    ks = [k for _, _, _, gk, *_ in results for k in gk]
+    arrays = {
+        'x': np.asarray(xs, dtype=np.float16),
+        'y': np.asarray(ys, dtype=np.uint8),
+        'game': np.asarray(games, dtype=np.int32),
+        'leaf': np.asarray([k[2] for k in ks], dtype=np.float32),
+        'shared': np.asarray([k[3] for k in ks], dtype=np.float32),
+    }
+    name = Path(output) / f'{split}-{index:04d}.npz'
+    with name.open('xb') as stream:
+        np.savez(stream, **arrays)
+    outcomes = {str(r[0]): r[6] for r in results}
+    outcomes_sha = canonical_sha(outcomes)
+    sidecar = {
+        'split': split,
+        'seeds': [chunk[0], chunk[-1]],
+        **shard_stats(arrays),
+        'npz_sha256': file_sha256(name),
+        'source_sha256': {str(r[0]): r[4] for r in results},
+        'truncated_games': sorted(r[0] for r in results if r[5]),
+        'outcomes': outcomes,
+        'outcomes_sha256': outcomes_sha,
+        'bot_identity': expected_bot_id,
+    }
+    with name.with_suffix('.json').open('x') as stream:
+        json.dump(sidecar, stream)
+    return name, sidecar
+
+
+def build_effective_config(raw_cfg, *, point=None, stride=None, shard_games=None):
+    """Resolve effective shard declaration from config + optional CLI overrides."""
+    cfg = dict(raw_cfg)
+    if point is not None:
+        cfg['point'] = point
+    if stride is not None:
+        cfg['stride'] = stride
+    if shard_games is not None:
+        cfg['shard_games'] = shard_games
+    if cfg.get('point') not in VALID_POINTS:
+        raise ValueError(f"point must be one of {VALID_POINTS}, got {cfg.get('point')!r}")
+    cfg.setdefault('stride', 1 if cfg['point'] == 'setup' else 4)
+    if not isinstance(cfg['stride'], int) or cfg['stride'] < 1:
+        raise ValueError(f"stride must be a positive integer, got {cfg['stride']!r}")
+    cfg.setdefault('shard_games', 1000)
+    if not isinstance(cfg['shard_games'], int) or cfg['shard_games'] < 1:
+        raise ValueError(f"shard_games must be a positive integer, got {cfg['shard_games']!r}")
+    if 'policy' not in cfg or 'max_turns' not in cfg or 'split' not in cfg:
+        raise ValueError('config must declare policy, max_turns, and split')
+    if 'tiles_dtype' in cfg and cfg['tiles_dtype'] is not None:
+        from catan_ai.tiles_value import resolve_dtype_name
+        cfg['tiles_dtype'] = resolve_dtype_name(cfg['tiles_dtype'])
+    blocks = [set(range(lo, lo + n)) for lo, n in cfg['split'].values()]
+    if any(a & b for i, a in enumerate(blocks) for b in blocks[i + 1:]):
+        raise ValueError('declared splits overlap')
+    return cfg
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--config', type=Path, required=True)
+    parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--workers', type=int, default=1)
+    parser.add_argument('--point', choices=VALID_POINTS, default=None,
+                        help='override config point (roll, end_turn, or setup)')
+    parser.add_argument('--stride', type=int, default=None, help='override config row stride')
+    parser.add_argument('--shard-games', type=int, default=None, help='override config shard_games')
+    args = parser.parse_args(argv)
+
+    raw_cfg = json.loads(args.config.read_text())
+    cfg = build_effective_config(raw_cfg, point=args.point, stride=args.stride, shard_games=args.shard_games)
+    declared_dtype = cfg.get('tiles_dtype')
+    expected_bot_id = _bot_identity(cfg['policy'], declared_dtype)
+    args.output.mkdir(parents=True, exist_ok=False)
+    started_provenance = producer_provenance()
+
+    started, written, shard_outcomes, truncated = time.monotonic(), {}, {}, []
+    with worker_pool(args.workers) as pool:
+        for split, (lo, n) in cfg['split'].items():
+            seeds = list(range(lo, lo + n))
+            for shard_start in range(0, n, cfg['shard_games']):
+                chunk = seeds[shard_start:shard_start + cfg['shard_games']]
+                jobs = [(s, cfg['policy'], cfg['point'], cfg['stride'], cfg['max_turns'],
+                         expected_bot_id, declared_dtype)
+                        for s in chunk]
+                results = pool.map(play_direct, jobs, chunksize=4)
+                name, sidecar = write_direct_shard(
+                    args.output, split, shard_start // cfg['shard_games'], chunk, results, expected_bot_id
+                )
+                written[name.stem] = sidecar['npz_sha256']
+                shard_outcomes[name.stem] = sidecar['outcomes_sha256']
+                truncated += sidecar['truncated_games']
+                print(json.dumps({'split': split, 'shard': name.name, 'rows': sidecar['rows'],
+                                  'seconds': round(time.monotonic() - started)}), flush=True)
+
+    if producer_provenance()['source_files'] != started_provenance['source_files']:
+        raise ValueError('source changed while producing; not sealing this shard set')
+    if _bot_identity(cfg['policy'], declared_dtype) != expected_bot_id:
+        raise ValueError('bot checkpoint identity changed while producing; not sealing this shard set')
+    with (args.output / 'DONE.json').open('x') as stream:
+        json.dump({'config': cfg, 'config_sha256': canonical_sha(cfg), **expected_bot_id,
+                   'bot_identity': expected_bot_id, 'shards': written,
+                   'shard_outcomes_sha256': shard_outcomes, 'truncated_games': truncated,
+                   'seconds': time.monotonic() - started, 'provenance': started_provenance}, stream)
+
+
+if __name__ == '__main__':
+    main()
