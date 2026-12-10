@@ -7,6 +7,7 @@
  */
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
+#include <limits.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -19,7 +20,7 @@
 #define HAS_ACCELERATE 0
 #endif
 
-#if defined(__ARM_NEON) || defined(__aarch64__)
+#if defined(__aarch64__)
 #include <arm_neon.h>
 #define HAS_NEON 1
 #else
@@ -764,7 +765,13 @@ static PyObject *py_forward_f32(PyObject *self, PyObject *args) {
         PyErr_SetString(PyExc_ValueError, "x must have shape (B, 1324) float32");
         return NULL;
     }
-    int B = (int)(xv.len / row_bytes);
+    Py_ssize_t rows = xv.len / row_bytes;
+    if (rows > INT_MAX / (T_TOKENS * FFN_W)) {
+        PyBuffer_Release(&xv); PyBuffer_Release(&ov);
+        PyErr_SetString(PyExc_ValueError, "tiles batch exceeds the native indexing limit");
+        return NULL;
+    }
+    int B = (int)rows;
     if (ov.len != (Py_ssize_t)B * (Py_ssize_t)sizeof(float)) {
         PyBuffer_Release(&xv); PyBuffer_Release(&ov);
         PyErr_SetString(PyExc_ValueError, "out must have shape (B,) float32");
@@ -810,7 +817,13 @@ static PyObject *py_forward_f64(PyObject *self, PyObject *args) {
         PyErr_SetString(PyExc_ValueError, "x must have shape (B, 1324) float64");
         return NULL;
     }
-    int B = (int)(xv.len / row_bytes);
+    Py_ssize_t rows = xv.len / row_bytes;
+    if (rows > INT_MAX / (T_TOKENS * FFN_W)) {
+        PyBuffer_Release(&xv); PyBuffer_Release(&ov);
+        PyErr_SetString(PyExc_ValueError, "tiles batch exceeds the native indexing limit");
+        return NULL;
+    }
+    int B = (int)rows;
     if (ov.len != (Py_ssize_t)B * (Py_ssize_t)sizeof(double)) {
         PyBuffer_Release(&xv); PyBuffer_Release(&ov);
         PyErr_SetString(PyExc_ValueError, "out must have shape (B,) float64");

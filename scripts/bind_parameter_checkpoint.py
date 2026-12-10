@@ -29,7 +29,7 @@ def main():
     parser.add_argument('--write', action='store_true')
     args = parser.parse_args()
     data = json.loads(args.checkpoint.read_text())
-    source = source_files()
+    source = source_files(include_tiles_binary=False)
     if data['source'] == source:
         print('checkpoint already bound to the current source')
     candidate = dict(data, source=source)

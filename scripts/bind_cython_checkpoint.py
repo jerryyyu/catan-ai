@@ -52,6 +52,19 @@ def traces(engine, policies, seeds, model=None):
         {p: r['seconds'] for p, r in result.items()}
 
 
+def write_binding(path, data):
+    """Publish a complete JSON file even if another launcher is binding concurrently."""
+    with tempfile.NamedTemporaryFile('w', dir=path.parent, delete=False) as handle:
+        temporary = Path(handle.name)
+        try:
+            json.dump(data, handle, indent=1)
+            handle.write('\n')
+            handle.flush()
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
 def main(argv=None):
     from catan_ai.engine import BACKEND
     from catan_ai.experiments import source_files
@@ -63,7 +76,7 @@ def main(argv=None):
     if BACKEND != 'cython':
         raise SystemExit('run with CATAN_ENGINE=cython after building the native extensions')
     data = json.loads(SERVED_CHECKPOINT.read_text())
-    candidate = dict(data, source=source_files())
+    candidate = dict(data, source=source_files(include_tiles_binary=False))
     with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False) as handle:
         json.dump(candidate, handle, indent=1)
         handle.write('\n')
@@ -84,15 +97,14 @@ def main(argv=None):
             raise SystemExit(f'Cython traces differ from Python: {py} vs {cy}; not bound')
     finally:
         os.unlink(temporary)
-    args.out.write_text(json.dumps(candidate, indent=1) + '\n')
+    write_binding(args.out, candidate)
     receipt = {'checkpoint': str(args.out), 'checkpoint_sha256': sha256(args.out),
                'python_checkpoint_sha256': sha256(SERVED_CHECKPOINT), 'weights_identical': True,
                'compatibility_trace_sha256': digest, 'parity_policies': policies, 'parity_seeds': seeds,
                'parity_traces': cy, 'seconds_python': py_s, 'seconds_cython': cy_s,
                'engine_binary_sha256': candidate['source'].get('engine_binary'),
-               'scoring_binary_sha256': candidate['source'].get('scoring_binary'),
-               'tiles_binary_sha256': candidate['source'].get('tiles_binary')}
-    args.out.with_suffix('.receipt.json').write_text(json.dumps(receipt, indent=1) + '\n')
+               'scoring_binary_sha256': candidate['source'].get('scoring_binary')}
+    write_binding(args.out.with_suffix('.receipt.json'), receipt)
     print(json.dumps({k: receipt[k] for k in ('compatibility_trace_sha256', 'parity_policies', 'seconds_python',
                                                'seconds_cython')}, indent=1))
     print(f'bound {args.out}')

@@ -8,23 +8,31 @@ import pytest
 from catan_ai import tiles_value as tv
 from catan_ai.engine import BACKEND
 from catan_ai.experiments import source_files
+from catan_ai.parameter_planner import DEFAULT, load_parameters
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def test_source_files_tracks_tiles_accel_source_and_native_binary(monkeypatch):
+def test_tiles_provenance_does_not_change_economic_checkpoint_binding(tmp_path, monkeypatch):
     monkeypatch.delenv('CATAN_TILES_ACCEL', raising=False)
     sf = source_files()
     assert '_tiles_accel.c' in sf
     assert 'tiles_binary' not in sf
+    checkpoint = tmp_path / 'economic.json'
+    checkpoint.write_text(json.dumps({'schema': 1, 'weights': DEFAULT, 'source': sf}))
+    before = load_parameters(checkpoint)
     if BACKEND == 'cython':
         mod = tv._verify_native_accel()
         if mod.HAS_ACCELERATE:
             monkeypatch.setenv('CATAN_TILES_ACCEL', '1')
             assert 'tiles_binary' in source_files()
+            assert source_files(include_tiles_binary=False) == sf
+            assert load_parameters(checkpoint) == before
+            monkeypatch.delenv('CATAN_TILES_ACCEL')
+            assert load_parameters(checkpoint) == before
 
 
-def test_native_tiles_accel_matches_numpy_reference_across_batches_and_dtypes(monkeypatch):
+def test_float32_tiles_accel_matches_numpy_and_float64_stays_exact(monkeypatch):
     try:
         from catan_ai import _tiles_accel
     except ImportError:
@@ -53,10 +61,12 @@ def test_native_tiles_accel_matches_numpy_reference_across_batches_and_dtypes(mo
         net = tv.TilesValueNet.from_arrays(
             w, np.zeros(tv.WIDTH), np.ones(tv.WIDTH), tv.tile_index(), np.zeros((24, d)), dtype=dtype,
         )
-        # Force-attach the compiled C kernel directly to test both Accelerate and portable C paths.
-        net._build_native_engine(mod=_tiles_accel)
-        assert net._native_engine is not None
-        for b in (0, 1, 5, 16, 64):
+        # Use the compiled module even on hosts with only the portable C implementation.
+        monkeypatch.setenv('CATAN_TILES_ACCEL', '1')
+        monkeypatch.setattr(tv, '_active_native_accel', lambda: _tiles_accel)
+        net._build_native_engine()
+        assert (net._native_engine is not None) == (dtype == 'float32')
+        for b in (0, 1, 5, 16, 64, 257):
             if b == 0:
                 rows = np.zeros((0, tv.WIDTH), dtype=net.dtype)
             else:
@@ -70,9 +80,14 @@ def test_native_tiles_accel_matches_numpy_reference_across_batches_and_dtypes(mo
             assert got_std.dtype == net.dtype
             assert got_raw.shape == (b,)
             assert got_std.shape == (b,)
-            if b > 0:
-                assert float(np.max(np.abs(got_raw - ref))) < atol
-                assert float(np.max(np.abs(got_std - ref))) < atol
+            if dtype == 'float64':
+                np.testing.assert_array_equal(got_raw, ref)
+                np.testing.assert_array_equal(got_std, ref)
+            elif b:
+                np.testing.assert_allclose(got_raw, ref, rtol=0, atol=atol)
+                np.testing.assert_allclose(got_std, ref, rtol=0, atol=atol)
+        monkeypatch.delenv('CATAN_TILES_ACCEL')
+        monkeypatch.setattr(tv, '_active_native_accel', lambda: None)
 
 
 def test_python_backend_keeps_pure_numpy_path():

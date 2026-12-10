@@ -133,7 +133,7 @@ def load_tiles_value_net(stem=TILES_V1, *, dtype=None):
     meta_bytes = Path(f'{resolved}.meta.json').read_bytes()
     npz_bytes = Path(f'{resolved}.npz').read_bytes()
     key = (resolved, dtype_name, hashlib.sha256(meta_bytes).hexdigest(), hashlib.sha256(npz_bytes).hexdigest(),
-           native_accel_requested())
+           dtype_name == 'float32' and native_accel_requested())
     net = _NET_CACHE.get(key)
     if net is None:
         net = TilesValueNet(resolved, dtype=dtype_name, _meta_bytes=meta_bytes, _npz_bytes=npz_bytes)
@@ -223,12 +223,14 @@ class TilesValueNet:
         self._native_engine = None
 
     def _build_native_engine(self, mod=None):
-        np = self.np
+        self._native_mod = None
+        self._native_engine = None
+        if self.dtype_name != 'float32' or self.w['encoder.layers.0.linear1.weight'].shape != (256, D):
+            return
         accel = _active_native_accel() if mod is None else mod
         if accel is None:
-            self._native_mod = None
-            self._native_engine = None
             return
+        np = self.np
         dt = self.dtype
 
         def c(a):
@@ -244,8 +246,7 @@ class TilesValueNet:
                 c(self.wt[f'{p}.linear1.weight']), c(self.w[f'{p}.linear1.bias']),
                 c(self.wt[f'{p}.linear2.weight']), c(self.w[f'{p}.linear2.bias']),
             ))
-        create = accel.create_f64 if self.dtype_name == 'float64' else accel.create_f32
-        self._native_engine = create(
+        self._native_engine = accel.create_f32(
             np.ascontiguousarray(self.tidx, dtype=np.int32),
             c(self.mean), c(self.sd), c(self.embed),
             c(self.wt['tile.weight']), c(self.w['tile.bias']),
@@ -344,24 +345,24 @@ class TilesValueNet:
             h = h + self._lin(f, f'{p}.linear2')
         return self._lin(self._ln(h[:, -1], 'norm'), 'head')[:, 0]
 
+    def _native_forward(self, rows, standardize):
+        arr = self.np.ascontiguousarray(rows, dtype=self.dtype)
+        out = self.np.empty(len(arr), dtype=self.dtype)
+        # Bound the reusable C workspace even when an offline caller passes a large batch.
+        batch_size = 128
+        for start in range(0, len(arr), batch_size):
+            chunk = slice(start, start + batch_size)
+            self._native_mod.forward_f32(self._native_engine, arr[chunk], out[chunk], standardize)
+        return out
+
     def forward_standardized(self, x):
         if self._native_engine is not None:
-            np = self.np
-            arr = np.ascontiguousarray(x, dtype=self.dtype)
-            out = np.empty(len(arr), dtype=self.dtype)
-            fn = self._native_mod.forward_f64 if self.dtype_name == 'float64' else self._native_mod.forward_f32
-            fn(self._native_engine, arr, out, False)
-            return out
+            return self._native_forward(x, standardize=False)
         return self._numpy_forward_standardized(x)
 
     def logits(self, rows):
         if self._native_engine is not None:
-            np = self.np
-            arr = np.ascontiguousarray(rows, dtype=self.dtype)
-            out = np.empty(len(arr), dtype=self.dtype)
-            fn = self._native_mod.forward_f64 if self.dtype_name == 'float64' else self._native_mod.forward_f32
-            fn(self._native_engine, arr, out, True)
-            return out
+            return self._native_forward(rows, standardize=True)
         return self._numpy_forward_standardized(self.standardize(rows))
 
 

@@ -17,8 +17,8 @@ without it) and must load under Cython, or the launcher refuses before running a
 @f8f8849: a custom-model evaluation must never silently fall back to the served weights).
 
 The command runs from the source root of this script. Its exit status is returned.
-CATAN_TILES_ACCEL=1 explicitly enables the Apple Tiles kernel. Without it, Cython runs use the
-same NumPy Tiles arithmetic as the Python engine.
+CATAN_TILES_ACCEL=1 enables the Apple Tiles kernel for float32 models. Float64 models
+always use the same NumPy arithmetic as the Python engine.
 """
 import os
 from pathlib import Path
@@ -53,6 +53,8 @@ def main(argv=None):
     run_env = dict(os.environ, CATAN_ENGINE='cython')
     run_env['PYTHONPATH'] = os.pathsep.join(filter(None, [str(ROOT / 'src'), run_env.get('PYTHONPATH')]))
     env = {k: v for k, v in run_env.items() if k != 'CATAN_PARAMETER_MODEL'}  # build and served bind only
+    if run_env.get('CATAN_TILES_ACCEL') == '1' and sys.platform != 'darwin':
+        raise SystemExit('CATAN_TILES_ACCEL=1 requires Apple Accelerate on macOS')
     if not engine_ready(env):
         built = subprocess.run([sys.executable, str(ROOT / 'scripts' / 'build_native.py'), 'build_ext', '--inplace'],
                                cwd=ROOT, env=env)
