@@ -74,6 +74,18 @@ def check_shard(stem, split, seeds, meta, arrays):
 
 
 def shards(root, split):
+    """Every verified shard of ``split`` concatenated (see ``iter_shards``)."""
+    data, info = [], {}
+    for arrays in iter_shards(root, split, info):
+        data.append(arrays)
+    out = {k: np.concatenate([d[k] for d in data]) for k in ARRAYS}
+    out.update(info)
+    return out
+
+
+def iter_shards(root, split, info):
+    """Yield each shard's verified arrays in order, holding one shard at a time; fills ``info`` with the
+    split's ``identity``/``arrays_sha256``/``sealed_after_the_fact`` once every shard has been read."""
     root = Path(root)
     done_path = root / 'DONE.json'
     if not done_path.exists():
@@ -91,7 +103,7 @@ def shards(root, split):
                          f'{sorted(set(expected) - found)}, unexpected {sorted(found - set(expected))}')
     seal_path = root / 'SEAL.json'
     seal = json.loads(seal_path.read_text()) if seal_path.exists() else {'shards': {}}
-    texts, digests, data, used_seal = [], [], [], False
+    texts, digests, used_seal = [], [], False
     for stem, seeds in sorted(expected.items()):
         text = (root / f'{stem}.json').read_text()
         meta = json.loads(text)
@@ -115,12 +127,17 @@ def shards(root, split):
         check_shard(stem, split, seeds, meta, arrays)
         texts.append(text)
         digests.append(digest)
-        data.append(arrays)
-    out = {k: np.concatenate([d[k] for d in data]) for k in ARRAYS}
-    out['identity'] = hashlib.sha256(''.join(texts).encode()).hexdigest()
-    out['arrays_sha256'] = hashlib.sha256(''.join(digests).encode()).hexdigest()
-    out['sealed_after_the_fact'] = seal.get('sealed_after_the_fact') if used_seal else None
-    return out
+        yield arrays
+    info['identity'] = hashlib.sha256(''.join(texts).encode()).hexdigest()
+    info['arrays_sha256'] = hashlib.sha256(''.join(digests).encode()).hexdigest()
+    info['sealed_after_the_fact'] = seal.get('sealed_after_the_fact') if used_seal else None
+
+
+def shard_rows(root, split):
+    """Declared row count of ``split`` from the sidecars (no NPZ read); ``iter_shards`` verifies it."""
+    root = Path(root)
+    done = json.loads((root / 'DONE.json').read_text())['config']
+    return sum(json.loads((root / f'{stem}.json').read_text())['rows'] for stem in expected_shards(done, split))
 
 
 DATA_KEYS = ('roots', 'point', 'stride', 'max_turns', 'shard_games', 'split')

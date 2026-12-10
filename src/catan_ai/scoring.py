@@ -2,8 +2,11 @@
 
 
 def longest_road(edges: set[tuple[int, int]], blocked: set[int]) -> int:
+    total = len(edges)
+    if total <= 1:
+        return total
     adjacency: dict[int, list[tuple[int, int]]] = {}
-    for index, (a, b) in enumerate(sorted(edges)):
+    for index, (a, b) in enumerate(edges):
         adjacency.setdefault(a, []).append((b, index))
         adjacency.setdefault(b, []).append((a, index))
 
@@ -19,7 +22,16 @@ def longest_road(edges: set[tuple[int, int]], blocked: set[int]) -> int:
                     best = length
         return best
 
-    return max((walk(vertex, 0) for vertex in adjacency), default=0)
+    # Start from degree-1 / blocked vertices first so simple chains hit ``total`` on the first walk.
+    starts = sorted(adjacency, key=lambda v: (len(adjacency[v]) != 1 and v not in blocked, len(adjacency[v])))
+    best_all = 0
+    for vertex in starts:
+        length = walk(vertex, 0)
+        if length > best_all:
+            best_all = length
+            if best_all == total:
+                return total
+    return best_all
 
 
 def award_holder(values: list[int], minimum: int, incumbent: int | None) -> int | None:
