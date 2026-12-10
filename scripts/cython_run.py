@@ -20,6 +20,7 @@ The command runs from the source root of this script. Its exit status is returne
 CATAN_TILES_ACCEL=1 enables the Apple Tiles kernel for float32 models. Float64 models
 always use the same NumPy arithmetic as the Python engine.
 """
+import fcntl
 import os
 from pathlib import Path
 import subprocess
@@ -28,22 +29,38 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def engine_ready(env):
+def _native_probe(env, code):
     probe = subprocess.run(
-        [
-            sys.executable,
-            '-c',
-            'from catan_ai.engine import BACKEND; '
-            'from catan_ai.tiles_value import _verify_native_accel, native_accel_requested; '
-            'tiles = _verify_native_accel(); '
-            'print(BACKEND if tiles is not None and (not native_accel_requested() or tiles.HAS_ACCELERATE) else "")',
-        ],
-        env=env,
-        capture_output=True,
-        text=True,
-        cwd=ROOT,
+        [sys.executable, '-c', code], env=env, capture_output=True, text=True, cwd=ROOT,
     )
     return probe.returncode == 0 and probe.stdout.strip() == 'cython'
+
+
+def engine_ready(env):
+    return _native_probe(
+        env,
+        'from catan_ai.engine import BACKEND; '
+        'from catan_ai.tiles_value import _verify_native_accel, native_accel_requested; '
+        'tiles = _verify_native_accel(); '
+        'print(BACKEND if tiles is not None and (not native_accel_requested() or tiles.HAS_ACCELERATE) else "")',
+    )
+
+
+def _ensure_native_build(env):
+    build_dir = ROOT / 'build'
+    build_dir.mkdir(exist_ok=True)
+    with (build_dir / 'catan-native.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if engine_ready(env):
+            return
+        core_ready = _native_probe(env, 'from catan_ai.engine import BACKEND; print(BACKEND)')
+        command = [sys.executable, str(ROOT / 'scripts' / 'build_native.py'),
+                   'build_ext', '--inplace', '--force']
+        if core_ready:
+            command.append('--tiles-only')
+        built = subprocess.run(command, cwd=ROOT, env=env)
+        if built.returncode or not engine_ready(env):
+            raise SystemExit('native build failed or the compiled engine does not match this source')
 
 
 def main(argv=None):
@@ -56,12 +73,7 @@ def main(argv=None):
     env = {k: v for k, v in run_env.items() if k != 'CATAN_PARAMETER_MODEL'}  # build and served bind only
     if run_env.get('CATAN_TILES_ACCEL') == '1' and sys.platform != 'darwin':
         raise SystemExit('CATAN_TILES_ACCEL=1 requires Apple Accelerate on macOS')
-    if not engine_ready(env):
-        # Do not let build_ext bless an old binary by refreshing only its manifest.
-        built = subprocess.run([sys.executable, str(ROOT / 'scripts' / 'build_native.py'),
-                                'build_ext', '--inplace', '--force'], cwd=ROOT, env=env)
-        if built.returncode or not engine_ready(env):
-            raise SystemExit('native build failed or the compiled engine does not match this source')
+    _ensure_native_build(env)
     bound = subprocess.run([sys.executable, str(ROOT / 'scripts' / 'bind_cython_checkpoint.py')], cwd=ROOT, env=env)
     if bound.returncode:
         raise SystemExit('Cython checkpoint not bound (parity failed); refusing to run on Cython')

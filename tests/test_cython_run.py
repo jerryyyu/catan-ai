@@ -24,7 +24,7 @@ def calls(monkeypatch):
         fail = seen.fail
         name = 'bind' if 'bind_cython_checkpoint.py' in ' '.join(cmd) else ('probe' if '-c' in cmd else 'command')
         return SimpleNamespace(returncode=1 if name in fail else 0, stdout='', stderr='')
-    monkeypatch.setattr(cr, 'engine_ready', lambda env: True)
+    monkeypatch.setattr(cr, '_ensure_native_build', lambda env: None)
     monkeypatch.setattr(subprocess, 'run', fake_run)
     return seen
 
@@ -84,3 +84,22 @@ def test_engine_ready_requires_current_tiles_binary(tmp_path, monkeypatch, accel
         "def _verify_native_accel(): return Tiles()\n"
     )
     assert cr.engine_ready(env) == (acceleration == '0')
+
+
+
+@pytest.mark.parametrize('core_ready', [True, False])
+def test_rebuild_only_tiles_when_engine_and_scoring_are_current(tmp_path, monkeypatch, core_ready):
+    monkeypatch.setattr(cr, 'ROOT', tmp_path)
+    readiness = iter((False, True))
+    monkeypatch.setattr(cr, 'engine_ready', lambda env: next(readiness))
+    monkeypatch.setattr(cr, '_native_probe', lambda env, code: core_ready)
+    commands = []
+
+    def build(command, **kwargs):
+        commands.append(command)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(cr.subprocess, 'run', build)
+    cr._ensure_native_build({})
+    assert len(commands) == 1
+    assert ('--tiles-only' in commands[0]) == core_ready
