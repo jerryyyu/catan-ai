@@ -17,9 +17,12 @@ from functools import lru_cache
 from contextlib import contextmanager
 from contextvars import ContextVar
 import hashlib
+from importlib import import_module
+from importlib.util import find_spec
 import io
 import json
 import math
+import os
 from pathlib import Path
 
 N_TILES, N_VERTICES, N_EDGES, N_PLAYERS = 19, 54, 72, 4
@@ -88,7 +91,7 @@ def tile_index(b=None):
     return rows
 
 
-_NET_CACHE: dict[tuple[str, str, str, str], 'TilesValueNet'] = {}
+_NET_CACHE: dict[tuple[str, str, str, str, bool], 'TilesValueNet'] = {}
 VALID_DTYPES = ('float64', 'float32')
 _TILES_DTYPE: ContextVar[str] = ContextVar('catan_tiles_dtype', default='float64')
 
@@ -129,12 +132,75 @@ def load_tiles_value_net(stem=TILES_V1, *, dtype=None):
     resolved = str(Path(stem).resolve())
     meta_bytes = Path(f'{resolved}.meta.json').read_bytes()
     npz_bytes = Path(f'{resolved}.npz').read_bytes()
-    key = (resolved, dtype_name, hashlib.sha256(meta_bytes).hexdigest(), hashlib.sha256(npz_bytes).hexdigest())
+    key = (resolved, dtype_name, hashlib.sha256(meta_bytes).hexdigest(), hashlib.sha256(npz_bytes).hexdigest(),
+           dtype_name == 'float32' and native_accel_requested())
     net = _NET_CACHE.get(key)
     if net is None:
         net = TilesValueNet(resolved, dtype=dtype_name, _meta_bytes=meta_bytes, _npz_bytes=npz_bytes)
         _NET_CACHE[key] = net
     return net
+
+
+def native_accel_requested():
+    return os.environ.get('CATAN_TILES_ACCEL') == '1'
+
+
+def _verify_native_accel():
+    """Return the verified ``_tiles_accel`` module under Cython, failing closed if missing or stale."""
+    from .engine import BACKEND
+    if BACKEND != 'cython':
+        return None
+    root = Path(__file__).resolve().parent
+    manifest_path = root / '_native_manifest.json'
+    source_path = root / '_tiles_accel.c'
+    if not manifest_path.exists() or not source_path.exists():
+        raise RuntimeError('native manifest or _tiles_accel.c missing under CATAN_ENGINE=cython; rebuild native engine')
+    manifest = json.loads(manifest_path.read_text())
+    if 'tiles_binary' not in manifest or 'tiles_source_sha256' not in manifest or 'tiles_binary_sha256' not in manifest:
+        raise RuntimeError('compiled native manifest is missing tiles accelerator provenance; rebuild native engine')
+    if hashlib.sha256(source_path.read_bytes()).hexdigest() != manifest.get('tiles_source_sha256'):
+        raise RuntimeError('compiled tiles accelerator source is stale; rebuild native engine')
+    name = manifest['tiles_binary']
+    if not isinstance(name, str) or not name or Path(name).name != name:
+        raise RuntimeError('invalid tiles accelerator binary filename; rebuild native engine')
+    binary = (root / name).resolve()
+    module_name = f'{__package__}._tiles_accel'
+    spec = find_spec(module_name)
+    if (binary.parent != root or spec is None or spec.origin is None
+            or Path(spec.origin).resolve() != binary):
+        raise RuntimeError('tiles accelerator path differs from manifest; rebuild native engine')
+    if hashlib.sha256(binary.read_bytes()).hexdigest() != manifest['tiles_binary_sha256']:
+        raise RuntimeError('compiled tiles accelerator binary differs from manifest; rebuild native engine')
+    try:
+        module = import_module(module_name)
+    except ImportError as exc:
+        raise RuntimeError('cannot load verified tiles accelerator; rebuild native engine') from exc
+    if Path(module.__file__).resolve() != binary:
+        raise RuntimeError('loaded tiles accelerator differs from manifest; rebuild native engine')
+    return module
+
+
+def native_accel_binary():
+    """Return the verified ``_tiles_accel`` binary path when active under Cython, else ``None``."""
+    mod = _active_native_accel()
+    if mod is None:
+        return None
+    return str(Path(mod.__file__).resolve())
+
+
+def _active_native_accel():
+    """Enable Accelerate only on explicit request. Auto backend selection tolerates older builds."""
+    if not native_accel_requested():
+        return None
+    try:
+        mod = _verify_native_accel()
+        if mod is not None and not mod.HAS_ACCELERATE:
+            raise RuntimeError('CATAN_TILES_ACCEL=1 requires a native build with Apple Accelerate')
+        return mod
+    except (OSError, ValueError, RuntimeError):
+        if os.environ.get('CATAN_ENGINE') == 'auto':
+            return None
+        raise
 
 
 def tokenize(np, x, tidx):
@@ -144,7 +210,7 @@ def tokenize(np, x, tidx):
 
 
 class TilesValueNet:
-    """NumPy forward pass of the exported tiles transformer (float64 default; opt-in float32)."""
+    """NumPy / native Accelerate forward pass of the exported tiles transformer (float64 default; opt-in float32)."""
 
     def _init_runtime(self, np, dtype_name):
         self.np = np
@@ -153,6 +219,44 @@ class TilesValueNet:
         self._ln_eps = self.dtype(LN_EPS)
         self._zero = self.dtype(0.0)
         self._sqrt_hd = self.dtype(math.sqrt(D // HEADS))
+        self._native_mod = None
+        self._native_engine = None
+
+    def _build_native_engine(self, mod=None):
+        self._native_mod = None
+        self._native_engine = None
+        if self.dtype_name != 'float32' or self.w['encoder.layers.0.linear1.weight'].shape != (256, D):
+            return
+        accel = _active_native_accel() if mod is None else mod
+        if accel is None:
+            return
+        np = self.np
+        dt = self.dtype
+
+        def c(a):
+            return np.ascontiguousarray(a, dtype=dt)
+        layers = []
+        for i in range(LAYERS):
+            p = f'encoder.layers.{i}'
+            layers.append((
+                c(self.w[f'{p}.norm1.weight']), c(self.w[f'{p}.norm1.bias']),
+                c(self.wt[f'{p}.self_attn.in_proj_weight']), c(self.w[f'{p}.self_attn.in_proj_bias']),
+                c(self.wt[f'{p}.self_attn.out_proj.weight']), c(self.w[f'{p}.self_attn.out_proj.bias']),
+                c(self.w[f'{p}.norm2.weight']), c(self.w[f'{p}.norm2.bias']),
+                c(self.wt[f'{p}.linear1.weight']), c(self.w[f'{p}.linear1.bias']),
+                c(self.wt[f'{p}.linear2.weight']), c(self.w[f'{p}.linear2.bias']),
+            ))
+        self._native_engine = accel.create_f32(
+            np.ascontiguousarray(self.tidx, dtype=np.int32),
+            c(self.mean), c(self.sd), c(self.embed),
+            c(self.wt['tile.weight']), c(self.w['tile.bias']),
+            c(self.wt['player.weight']), c(self.w['player.bias']),
+            c(self.wt['glob.weight']), c(self.w['glob.bias']),
+            tuple(layers),
+            c(self.w['norm.weight']), c(self.w['norm.bias']),
+            c(self.wt['head.weight']), c(self.w['head.bias']),
+        )
+        self._native_mod = accel
 
     @classmethod
     def from_arrays(cls, w, mean, sd, tidx, embed, *, dtype='float64', meta=None):
@@ -168,6 +272,7 @@ class TilesValueNet:
         net.sd = np.asarray(sd, dtype=net.dtype)
         net.tidx = np.asarray(tidx, dtype=np.int64)
         net.embed = np.asarray(embed, dtype=net.dtype)
+        net._build_native_engine()
         net.parity_max_abs_diff = 0.0
         return net
 
@@ -193,6 +298,7 @@ class TilesValueNet:
             if not np.array_equal(types, data['types']):
                 raise ValueError('token types differ from the trained ones')
             self.embed = self.w['pos'] + self.w['kind'][types]
+            self._build_native_engine()
             got = self.logits(data['parity_x'])
             diff = float(np.max(np.abs(got - data['parity_logit'])))
         if not diff < PARITY_ATOL:
@@ -227,7 +333,7 @@ class TilesValueNet:
     def standardize(self, rows):
         return (self.np.asarray(rows, dtype=self.dtype) - self.mean) / self.sd
 
-    def forward_standardized(self, x):
+    def _numpy_forward_standardized(self, x):
         np = self.np
         tile, player, glob = tokenize(np, x, self.tidx)
         h = np.concatenate([self._lin(tile, 'tile'), self._lin(player, 'player'),
@@ -239,8 +345,25 @@ class TilesValueNet:
             h = h + self._lin(f, f'{p}.linear2')
         return self._lin(self._ln(h[:, -1], 'norm'), 'head')[:, 0]
 
+    def _native_forward(self, rows, standardize):
+        arr = self.np.ascontiguousarray(rows, dtype=self.dtype)
+        out = self.np.empty(len(arr), dtype=self.dtype)
+        # Bound the reusable C workspace even when an offline caller passes a large batch.
+        batch_size = 128
+        for start in range(0, len(arr), batch_size):
+            chunk = slice(start, start + batch_size)
+            self._native_mod.forward_f32(self._native_engine, arr[chunk], out[chunk], standardize)
+        return out
+
+    def forward_standardized(self, x):
+        if self._native_engine is not None:
+            return self._native_forward(x, standardize=False)
+        return self._numpy_forward_standardized(x)
+
     def logits(self, rows):
-        return self.forward_standardized(self.standardize(rows))
+        if self._native_engine is not None:
+            return self._native_forward(rows, standardize=True)
+        return self._numpy_forward_standardized(self.standardize(rows))
 
 
 _REAL_TILES_VALUE_NET = TilesValueNet
