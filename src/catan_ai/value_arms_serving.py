@@ -20,7 +20,22 @@ ARMS = {
 }
 # placement-value arms (experiments/placement-value.json): the .pt sha the placement gate scored
 PLACEMENT_ARMS = {'p1': '95571cf567db6cc74a13fe790bd7372e748fa3b8e4f76fc8181a8368d4ecc4b0'}
+# Release pins: the npz SHA-256 of each export a release approved (served T9, release row 9; served P1, row 10). The .pt
+# label is declared by the export's own metadata, so a self-consistent export of other weights carrying that label
+# passes the checks above; this pin binds the arm to the approved bytes (Codex HOLD on PR #110 @6ebc4f5). Used by both
+# bot construction here and the served-availability check in api.py.
+RELEASE_NPZ = {
+    't9': 'a20be3e112c900653f73ec71aeda384f5ba6bcf36303fc189dcc7832fe8891a5',
+    'p1': '6220b36f8ee2d1181c2aa17a0d943ad2344aa5a308012fe58f735a8aa3b67655',
+}
 EXPLORE_END_TURN_RATE = 0.05  # experiments/value-data-t10.json
+
+
+def check_release(net, arm):
+    """Raise unless ``net`` (already SHA-verified against its metadata) is the released export of ``arm``."""
+    pin = RELEASE_NPZ.get(arm)
+    if pin is not None and net.meta.get('npz_sha256') != pin:
+        raise ValueError(f'value_tiles_va_{arm}: npz {net.meta.get("npz_sha256")} is not the released export {pin}')
 
 
 class ValueArmPlanner(PVSearchTilesBuyFixPlanner):
@@ -35,6 +50,7 @@ class ValueArmPlanner(PVSearchTilesBuyFixPlanner):
         if net.meta.get('pt_sha256') != ARMS[self.ARM] or net.meta.get('value_arm') != self.ARM:
             raise ValueError(f'value_tiles_va_{self.ARM}: exported from {net.meta.get("pt_sha256")}, '
                              f'the gate scored {ARMS[self.ARM]}')
+        check_release(net, self.ARM)
         self.net = net
 
 
@@ -43,6 +59,7 @@ def _load_pinned(stem, pins, arm):
     net = load_tiles_value_net(CHECKPOINTS / f'value_tiles_va_{stem}')
     if net.meta.get('pt_sha256') != pins[arm] or net.meta.get('value_arm') != arm:
         raise ValueError(f'value_tiles_va_{stem}: exported from {net.meta.get("pt_sha256")}, the gate scored {pins[arm]}')
+    check_release(net, arm)
     return net
 
 

@@ -1,18 +1,18 @@
 {
   "kind": "openhex-arena",
   "name": "openhex-arena-calibration",
-  "status": "awaiting lane B clones",
+  "status": "awaiting the ladder Elo snapshot and the lane owner's OK for the pooled daddy-o row",
   "purpose": "Before the OpenHex arena is used as a gate, it must rank a pool of bots consistently with the OpenHex 4p ladder. Declaration only: no games are played until the pool exists; the runner refuses any status other than 'ready'.",
   "declared": "2026-12-10, before any calibration game",
   "pool": [
     {"ladder_name": "catanai-t9", "spec": "ours:planner_pv2_tiles_va_t9",
      "requires": "at least 20 rated 4p ladder games for catanai-t9"},
-    {"ladder_name": "daddy-o-0.8", "spec": "plugin:<lane B module>:<factory>:daddy-o-0.8",
-     "requires": "lane B clone trained and its plugin spec filled in before any game"},
-    {"ladder_name": "daddy-o-0.9", "spec": "plugin:<lane B module>:<factory>:daddy-o-0.9",
-     "requires": "lane B clone trained and its plugin spec filled in before any game"},
-    {"ladder_name": "HexN", "spec": "plugin:<lane B module>:<factory>:HexN",
-     "requires": "lane B clone trained and its plugin spec filled in before any game"}
+    {"ladder_name": "daddy-o (0.8 + 0.9 pooled)", "spec": "plugin:tools.openhex.clone:make:runs/openhex-clone-v1/daddy-o/clone",
+     "clone": "experiments/openhex-clone-v1.json clones.daddy-o: one clone of the pooled 0.8 + 0.9 replay decisions (gate PASS 2026-12-10; checkpoint runs/openhex-clone-v1/daddy-o/clone.npz sha256 2a11fead1420427f91c2542b3a5c0d7dc003b657062cf0201ca11c125f00f61d, local, never committed)",
+     "ladder_reference": "seat-game-weighted mean of the daddy-o-0.8 and daddy-o-0.9 ladder Elo in the snapshot (1798 x 258 + 1745 x 253) / 511 = 1772 on 2026-12-10)",
+     "requires": "lane owner's OK for replacing the separate 0.8 / 0.9 rows by this pooled row (one clone cannot rank two ladder bots separately)"},
+    {"ladder_name": "HexN", "spec": null,
+     "requires": "deferred: experiments/openhex-clone-v1.json clones.HexN (counter-offer heavy trading has no candidate in this clone model); no HexN row is played until a HexN clone passes its own gate"}
   ],
   "field": ["ours:planner_pv2_tiles_va_t9", "ours:planner_pv2_tiles_va_t9", "ours:planner_pv2_tiles_va_t9"],
   "field_note": "Every pool member is the candidate of one matchup against this same fixed field, rotated through all four seats on the same seed block. catanai-t9 against its own copies is the 0.25 reference by symmetry, so a clone ranks above T9 exactly when its share exceeds T9's.",
@@ -31,9 +31,11 @@
   "ladder_config": {"victory_points": 10, "discard_limit": 7, "num_players": 4, "robber_mode": "normal", "dice_mode": "random"},
   "matchups": [
     {"name": "catanai-t9", "candidate": "ours:planner_pv2_tiles_va_t9",
+     "opponents": ["ours:planner_pv2_tiles_va_t9", "ours:planner_pv2_tiles_va_t9", "ours:planner_pv2_tiles_va_t9"]},
+    {"name": "daddy-o-clone", "candidate": "plugin:tools.openhex.clone:make:runs/openhex-clone-v1/daddy-o/clone",
      "opponents": ["ours:planner_pv2_tiles_va_t9", "ours:planner_pv2_tiles_va_t9", "ours:planner_pv2_tiles_va_t9"]}
   ],
-  "matchups_note": "Only the T9 row can be written today; one matchup per lane B clone (candidate = its plugin spec, opponents = field) is added when the clone exists, before any calibration game.",
+  "matchups_note": "T9 and the pooled daddy-o clone (openhex-clone-v1 gate PASS) against the fixed field; HexN is deferred. With two members Spearman is +-1, so the bar reduces to the clone-vs-T9 order check until more clones exist.",
   "analysis": {"alpha": 0.05, "variance_floor": 0.25},
   "launch": "uv run --group native --with numpy python scripts/cython_run.py -- uv run --group native --with numpy python scripts/openhex_arena.py --config experiments/openhex-arena-calibration.json --out runs/openhex-arena-calibration --workers N"
 }
