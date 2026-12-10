@@ -2,7 +2,7 @@
  "kind": "openhex-arena",
  "name": "openhex-tuned-dev",
  "role": "dev",
- "status": "predeclared",
+ "status": "ready",
  "status_note": "The arena refuses any status but 'ready'. Jerry flips status to 'ready' (no other field changes) to launch; until then no game under this declaration exists or may be produced.",
  "stage": "dev (paired OpenHex arena STRENGTH screen vs 3x served T9; control = served T9). Amended twice on 2026-12-10, before any game.",
  "declared": "2026-12-10, before any screen game. Only an 8-seed smoke on a different block (9705000-9705007, runs/openhex-tuned-smoke-v1, not evidence) was played, to check health and size the screen.",
