@@ -778,3 +778,65 @@ def test_pairing_refuses_receipts_sealed_with_different_economic_checkpoints():
         arena.pair(cand, ctrl_other)
     with pytest.raises(arena.PairingRefused, match='share one sealed admission'):
         arena.verdict(config, {'f1-oh': cand, 'f1-t9': ctrl_other})
+
+
+# Codex HOLD @f8a2e6c: admission must accept the Cython launcher's parity-bound economic checkpoint.
+def _fresh_cython_bind():
+    """True when this process runs the Cython engine with a local bind receipt for the committed checkpoint."""
+    from catan_ai.engine import BACKEND
+    from catan_ai.local_checkpoint import CYTHON_PARAMETER_CHECKPOINT
+    from catan_ai.parameter_planner import SERVED_CHECKPOINT
+    receipt = Path(CYTHON_PARAMETER_CHECKPOINT).with_suffix('.receipt.json')
+    if BACKEND != 'cython' or not receipt.exists():
+        return False
+    committed = hashlib.sha256(SERVED_CHECKPOINT.read_bytes()).hexdigest()
+    return json.loads(receipt.read_text()).get('python_checkpoint_sha256') == committed
+
+
+needs_cython_bind = pytest.mark.skipif(not _fresh_cython_bind(), reason='needs CATAN_ENGINE=cython and a fresh local '
+                                       'bind (scripts/cython_run.py or scripts/bind_cython_checkpoint.py)')
+
+
+@needs_cython_bind
+def test_cython_admission_accepts_the_parity_bound_economic_checkpoint(tmp_path, monkeypatch):
+    from catan_ai.local_checkpoint import CYTHON_PARAMETER_CHECKPOINT
+    from catan_ai.parameter_planner import SERVED_CHECKPOINT, load_parameters
+    monkeypatch.setenv(arena.STRICT_ENV, '0')
+    monkeypatch.setenv(arena.ECONOMIC_ENV, '')
+    monkeypatch.delenv(arena.ECONOMIC_ENV)
+    binding = arena.served_economic_binding()
+    weights, local, _ = load_parameters(CYTHON_PARAMETER_CHECKPOINT)
+    assert binding['backend'] == 'cython' and binding['model_hash'] == local
+    assert binding['python_checkpoint_sha256'] == hashlib.sha256(SERVED_CHECKPOINT.read_bytes()).hexdigest()
+    assert list(weights) == json.loads(SERVED_CHECKPOINT.read_text())['weights']
+    with pytest.raises(ValueError, match='source mismatch'):
+        load_parameters(SERVED_CHECKPOINT)   # the committed checkpoint is Python-bound: hashed, never loaded here
+    monkeypatch.setattr(arena, 'ROOT', tmp_path)
+    config = json.loads(DEV.read_text())
+    config.update(status='ready', seeds=[9710000, 1500], artifacts={}, reported=[], matchups=[
+        {'name': 'a', 'candidate': 'ours:planner_parameter', 'opponents': ['native:random'] * 3},
+        {'name': 'b', 'candidate': 'ours:planner_offer_accept', 'opponents': ['native:random'] * 3}])
+    config['gates'] = [dict(config['gates'][0], candidate='a', control='b')]
+    record = arena.admit(config)
+    assert record['economic'] == binding
+    assert {record['policies'][s]['model_hash'] for s in ('ours:planner_parameter', 'ours:planner_offer_accept')} \
+        == {local}
+
+
+@needs_cython_bind
+def test_cython_admission_refuses_a_stale_or_foreign_bind(tmp_path, monkeypatch):
+    from catan_ai import local_checkpoint
+    src = Path(local_checkpoint.CYTHON_PARAMETER_CHECKPOINT)
+    copy_path = tmp_path / 'planner_parameter.cython.json'
+    copy_path.write_bytes(src.read_bytes())
+    receipt = json.loads(src.with_suffix('.receipt.json').read_text())
+    receipt['checkpoint'] = str(copy_path)
+    monkeypatch.setattr(local_checkpoint, 'CYTHON_PARAMETER_CHECKPOINT', copy_path)
+    copy_path.with_suffix('.receipt.json').write_text(json.dumps(receipt))
+    assert arena.served_economic_binding()['model_hash'] == receipt['checkpoint_sha256']
+    copy_path.with_suffix('.receipt.json').write_text(json.dumps(dict(receipt, python_checkpoint_sha256='0' * 64)))
+    with pytest.raises(arena.AdmissionRefused, match='not parity-bound'):
+        arena.served_economic_binding()
+    copy_path.with_suffix('.receipt.json').unlink()
+    with pytest.raises(arena.AdmissionRefused, match='no Cython-bound'):
+        arena.served_economic_binding()

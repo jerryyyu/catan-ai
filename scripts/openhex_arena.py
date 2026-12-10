@@ -8,6 +8,8 @@
     python scripts/openhex_arena.py --merge runs/X/merged runs/X/shard-0 runs/X/shard-1
     # paired analysis of two matchup receipts with identical opponents and seeds:
     python scripts/openhex_arena.py --pair runs/X/candidate.json runs/X/control.json
+    # DEV admission only (no game; any status), e.g. under the Cython launcher:
+    ... scripts/cython_run.py -- uv run --group native --with numpy python scripts/openhex_arena.py --admit-only C
     # joint verdict of a DEV declaration (every gate: lift, LCB, eligibility, p95 latency, rejected actions):
     python scripts/openhex_arena.py --verdict experiments/openhex-tuned-dev.json runs/openhex-tuned-dev-v1
 
@@ -86,6 +88,8 @@ def main(argv=None) -> int:
                         help='OUT then shard output directories: merge each matchup receipt')
     parser.add_argument('--verdict', nargs=2, type=Path, metavar=('CONFIG', 'RECEIPT_DIR'),
                         help='joint gate verdict of a DEV declaration from its matchup receipts')
+    parser.add_argument('--admit-only', type=Path, metavar='CONFIG',
+                        help='run the DEV admission of CONFIG (any status) and print its record; plays no game')
     parser.add_argument('--quiet', action='store_true')
     args = parser.parse_args(argv)
     try:
@@ -95,7 +99,28 @@ def main(argv=None) -> int:
         return 3
 
 
+def admit_only(config_path: Path) -> int:
+    """The DEV admission alone (pinned artifacts, economic binding, every seat, power): rc 0 admitted, 2 refused.
+
+    A dry run for the launcher (``scripts/cython_run.py -- ... --admit-only CONFIG``); it plays no game and writes
+    nothing, so it is allowed on a declaration whose status is not yet ``ready``."""
+    config, sha = load_config(config_path)
+    try:
+        record = admit(config)
+    except AdmissionRefused as exc:
+        print(f'refused: {config_path}: {exc}', file=sys.stderr)
+        return 2
+    if record is None:
+        print(f'refused: {config_path} is not a DEV declaration (role {config.get("role")!r})', file=sys.stderr)
+        return 2
+    print(json.dumps({'config': str(config_path), 'config_sha256': sha, 'status': config.get('status'),
+                      'admission': record}, indent=2))
+    return 0
+
+
 def _dispatch(parser, args) -> int:
+    if args.admit_only:
+        return admit_only(args.admit_only)
     if args.verdict:
         if args.out:
             refuse_existing(args.out)

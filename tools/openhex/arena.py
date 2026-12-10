@@ -797,27 +797,39 @@ ECONOMIC_ENV = 'CATAN_PARAMETER_MODEL'
 def served_economic_binding() -> dict:
     """The fitted (economic) checkpoint this snapshot serves on the running engine, with its sha256.
 
-    Python engine: the committed, source-bound ``checkpoints/planner_parameter.json``. Cython engine: the local
-    copy ``scripts/bind_cython_checkpoint.py`` parity-bound to that committed checkpoint (its receipt must name
-    the committed checkpoint's current hash, report identical weights and match the copy's bytes)."""
+    Python engine: the committed checkpoint ``checkpoints/planner_parameter.json``, validated by ``load_parameters``
+    (it is bound to the Python engine's source). Cython engine: the committed checkpoint is only hashed (it cannot
+    load against the Cython source identity); the served one is the local copy ``scripts/bind_cython_checkpoint.py``
+    wrote, which must load under ``load_parameters`` here, carry exactly the committed weight vector, and be the
+    copy its bind receipt names, against the committed checkpoint's current hash, with identical weights."""
     from catan_ai.engine import BACKEND
     from catan_ai.local_checkpoint import CYTHON_PARAMETER_CHECKPOINT
     from catan_ai.parameter_planner import SERVED_CHECKPOINT, load_parameters
-    try:
-        _, served, _ = load_parameters(SERVED_CHECKPOINT)
-    except (OSError, ValueError) as exc:
-        raise AdmissionRefused(f'served economic checkpoint does not load: {exc}') from exc
     if BACKEND != 'cython':
+        try:
+            _, served, _ = load_parameters(SERVED_CHECKPOINT)
+        except (OSError, ValueError) as exc:
+            raise AdmissionRefused(f'served economic checkpoint does not load: {exc}') from exc
         return {'backend': BACKEND, 'checkpoint': 'checkpoints/planner_parameter.json', 'model_hash': served}
+    committed_raw = Path(SERVED_CHECKPOINT).read_bytes()
+    served = hashlib.sha256(committed_raw).hexdigest()
+    committed_weights = json.loads(committed_raw)['weights']
     path = Path(CYTHON_PARAMETER_CHECKPOINT)
     receipt_path = path.with_suffix('.receipt.json')
     if not (path.exists() and receipt_path.exists()):
         raise AdmissionRefused('no Cython-bound economic checkpoint (launch through scripts/cython_run.py)')
+    try:
+        local_weights, local, _ = load_parameters(path)
+    except (OSError, ValueError) as exc:
+        raise AdmissionRefused(f'the Cython-bound economic checkpoint does not load on this engine: {exc}') from exc
+    if list(local_weights) != list(committed_weights):
+        raise AdmissionRefused('the Cython-bound economic checkpoint carries other weights than the committed one')
     receipt = json.loads(receipt_path.read_text())
-    local = _sha256(path)
     if (receipt.get('python_checkpoint_sha256') != served or receipt.get('checkpoint_sha256') != local
-            or receipt.get('weights_identical') is not True or Path(receipt.get('checkpoint', '')).resolve() != path.resolve()):
-        raise AdmissionRefused('the Cython-bound economic checkpoint is not parity-bound to the served one')
+            or receipt.get('weights_identical') is not True
+            or Path(receipt.get('checkpoint', '')).resolve() != path.resolve()):
+        raise AdmissionRefused('the Cython-bound economic checkpoint is not parity-bound to the served one '
+                               '(rebind through scripts/cython_run.py)')
     return {'backend': 'cython', 'checkpoint': 'checkpoints/planner_parameter.cython.json', 'model_hash': local,
             'python_checkpoint_sha256': served, 'compatibility_trace_sha256': receipt.get('compatibility_trace_sha256')}
 
