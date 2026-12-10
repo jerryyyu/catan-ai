@@ -81,18 +81,20 @@ def synthetic(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def t9(tmp_path):
-    """Synthetic T9 weights at the stem value_arms_serving loads."""
+def t9(tmp_path, monkeypatch):
+    """Synthetic T9 weights at the stem value_arms_serving loads, released for the test (RELEASE_NPZ pin)."""
     stem = tmp_path / 'ck' / 'value_tiles_va_t9'
     sha = write_synthetic_tiles(stem, seed=7, meta_from=REAL_T9_STEM)
+    monkeypatch.setitem(value_arms_serving.RELEASE_NPZ, 't9', sha)
     return stem, sha
 
 
 @pytest.fixture
-def p1(tmp_path):
-    """Synthetic P1 placement weights at the stem value_arms_serving loads."""
+def p1(tmp_path, monkeypatch):
+    """Synthetic P1 placement weights at the stem value_arms_serving loads, released for the test (RELEASE_NPZ pin)."""
     stem = tmp_path / 'ck' / 'value_tiles_va_p1'
     sha = write_synthetic_tiles(stem, seed=11, meta_from=REAL_P1_STEM)
+    monkeypatch.setitem(value_arms_serving.RELEASE_NPZ, 'p1', sha)
     return stem, sha
 
 

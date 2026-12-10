@@ -171,7 +171,8 @@ T9_WEIGHTS_UNAVAILABLE = 'T9 value weights missing or unverified'
 VALUE_WEIGHTS_UNAVAILABLE = 'Tiles value weights missing or unverified'
 
 # (stem, npz stat, meta stat) -> (available, detail). The weights are verified (SHA256,
-# tokenizer, parity probe, and for T9 and P1 the gate-scored .pt SHA256) once per file
+# tokenizer, parity probe, and for T9 and P1 the gate-scored .pt SHA256 and the released
+# npz SHA256, value_arms_serving.RELEASE_NPZ) once per file
 # version per stem, not once per request.
 _value_weights_cache: dict[tuple, tuple[bool, str | None]] = {}
 
@@ -190,6 +191,7 @@ def _t9_weights():
         net = tiles_value.TilesValueNet(path)
         if net.meta.get('pt_sha256') != value_arms_serving.ARMS['t9'] or net.meta.get('value_arm') != 't9':
             raise ValueError('T9 value weights were not exported from the gate-scored checkpoint')
+        value_arms_serving.check_release(net, 't9')  # the approved bytes, as the bot enforces
     return stem, verify
 
 
@@ -203,6 +205,7 @@ def _p1_weights():
         if (net.meta.get('pt_sha256') != value_arms_serving.PLACEMENT_ARMS['p1']
                 or net.meta.get('value_arm') != 'p1'):
             raise ValueError('P1 placement weights were not exported from the gate-scored checkpoint')
+        value_arms_serving.check_release(net, 'p1')  # the approved bytes, as the bot enforces
     return stem, verify
 
 

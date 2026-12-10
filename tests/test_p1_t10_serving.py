@@ -183,6 +183,8 @@ def served_tmp(tmp_path, monkeypatch):
     shas = {'tiles': write_synthetic_tiles(stems['tiles']),
             't9': write_synthetic_tiles(stems['t9'], seed=7, meta_from=REAL_T9_STEM),
             'p1': write_synthetic_tiles(stems['p1'], seed=11, meta_from=REAL_P1_STEM)}
+    for arm in ('t9', 'p1'):  # the synthetic exports stand in for the released ones
+        monkeypatch.setitem(vas.RELEASE_NPZ, arm, shas[arm])
     api._value_weights_cache.clear()
     api.sessions.clear()
     yield stems, shas
@@ -345,3 +347,45 @@ def test_real_local_p1_weights_are_served(tmp_path, monkeypatch):
     finally:
         api.sessions.clear()
         api._value_weights_cache.clear()
+
+
+RELEASED = {'t9': 'a20be3e112c900653f73ec71aeda384f5ba6bcf36303fc189dcc7832fe8891a5',
+            'p1': '6220b36f8ee2d1181c2aa17a0d943ad2344aa5a308012fe58f735a8aa3b67655'}
+
+
+def test_release_pins_are_the_approved_exports():
+    assert vas.RELEASE_NPZ == RELEASED
+    for arm, sha in RELEASED.items():
+        assert json.loads((ROOT / 'checkpoints' / f'value_tiles_va_{arm}.meta.json').read_text())['npz_sha256'] == sha
+
+
+@pytest.mark.parametrize('arm, default, reason', [
+    ('p1', 'planner_pv2_tiles_va_t9', P1_REASON),
+    ('t9', 'planner_pv2_tiles', T9_REASON),
+])
+def test_self_consistent_export_with_another_digest_is_refused(served_tmp, monkeypatch, tmp_path, arm, default, reason):
+    """Codex HOLD on PR #110 @6ebc4f5: an export whose own metadata is consistent and carries the arm's .pt label, but
+    whose npz is not the released one, must neither be served by default nor be selectable by name."""
+    if not _python_engine():
+        pytest.skip('the served binding is for the pure-Python engine')
+    from catan_ai import api
+    stems, shas = served_tmp
+    monkeypatch.setitem(vas.RELEASE_NPZ, arm, RELEASED[arm])  # the real pin; the synthetic export is not it
+    meta = json.loads(Path(f'{stems[arm]}.meta.json').read_text())
+    assert meta['npz_sha256'] == shas[arm] != RELEASED[arm] and meta['value_arm'] == arm
+    client = _client()
+    info = client.get('/api/bots').json()
+    assert (info['default'], info['served_available'], info['fallback_reason']) == (default, False, reason)
+    assert info['fallback_detail'] == f'ValueError: value_tiles_va_{arm}: npz {shas[arm]} is not the released export {RELEASED[arm]}'
+    created = client.post('/api/games', json={'seed': 4}).json()
+    assert created['opponent'] == default
+    assert all(not hasattr(bot, 'setup_net') for bot in api.sessions[created['game_id']].bots.values())
+    records = tmp_path / 'records'
+    count = len(list(records.glob('*.json')))
+    named = [SERVED] + (['planner_pv2_tiles_va_t9'] if arm == 't9' else [])
+    for name in named:
+        assert client.post('/api/games', json={'seed': 4, 'opponent': name}).status_code == 503
+    assert len(list(records.glob('*.json'))) == count
+    with pytest.raises(ValueError, match='is not the released export'):
+        from catan_ai.bots import make_policy
+        make_policy(SERVED, 1)
