@@ -16,20 +16,28 @@ below ``planner_pv2_tiles``'s pick; every difference is a strictly higher-valued
 immediate wins the beam search missed).
 """
 from collections import deque
-from copy import deepcopy
 import json
 import math
 
+from .engine import Resource
 from .pv_search import PVSearchTilesPlanner, REPLACEABLE, afterstate_encoding, candidate_sequences, encode_afterstate
 from .unified_planner import AcceptanceOfferPlanner
 
 EXPAND = ('build_city', 'build_settlement', 'build_road', 'bank_trade', 'buy_development')
+_R_BRICK = Resource.BRICK
+_R_LUMBER = Resource.LUMBER
+_R_WOOL = Resource.WOOL
+_R_GRAIN = Resource.GRAIN
+_R_ORE = Resource.ORE
 
 
 def _own_key(game, seat, bought):
     p = game.players[seat]
-    return (tuple(sorted((str(r), n) for r, n in p.resources.items())), tuple(sorted(p.settlements)),
-            tuple(sorted(p.cities)), tuple(sorted(tuple(sorted(e)) for e in p.roads)), bought)
+    r = p.resources
+    return (
+        r[_R_BRICK], r[_R_LUMBER], r[_R_WOOL], r[_R_GRAIN], r[_R_ORE],
+        frozenset(p.settlements), frozenset(p.cities), frozenset(p.roads), bought,
+    )
 
 
 def turn_sequences(planner, view, seat, max_nodes, max_states, worlds=None):
@@ -56,7 +64,7 @@ def turn_sequences(planner, view, seat, max_nodes, max_states, worlds=None):
                 capped = True
                 break
             nodes += 1
-            child = deepcopy(game, {id(game.board): game.board})
+            child = game.clone()
             bought = action['type'] == 'buy_development'
             if bought:
                 if not child.players[seat].can_afford('development'):
