@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import math
 import random
 import sys
 import time
@@ -122,6 +123,7 @@ class SeatDriver:
         self.landed: list[dict] = []  # every action of ours the server confirmed committed, this game
         self.bot_id: str | None = None
         self.settle_s = SERVER_SETTLE_S
+        self.seq, self._settle_until = 0, 0.0
         self._resume()
         if self.record_dir:
             self.record_dir.mkdir(parents=True, exist_ok=True)
@@ -163,43 +165,75 @@ class SeatDriver:
         return out
 
     def _resume(self) -> None:
-        """A replacement driver for a game already in progress (daemon restart) takes over the earlier
-        driver's confirmed writes from the game's own ``submits.jsonl``, so the end-of-game audit attributes
-        them (Codex HOLD @a2fbb1a, #89). A write that crashed before it was recorded shows up as an extra
-        server move, which the audit counts against the game rather than for it."""
+        """A replacement driver for a game in progress (daemon restart) takes over the game's write history
+        from its own ``submits.jsonl`` (Codex HOLDs @a2fbb1a and @2e6ad60, #89): confirmed writes (so the
+        audit attributes them), refusals (so a restart cannot clear them), and ambiguous or unresolved
+        writes (a ``pending`` row with no result: the process died while the request could be in flight).
+        Those keep the game unverified, and the driver settles them before its next decision. A write that
+        committed but was never recorded shows up as an extra server move, counted against the game."""
         path = self.record_dir / 'submits.jsonl' if self.record_dir else None
         if not path or not path.exists():
             return
+        pending, now = {}, time.time()
         for line in path.read_text().splitlines():
             row = json.loads(line)
+            if row.get('pending'):
+                pending[row['seq']] = row
+                continue
+            sent = pending.pop(row.get('seq'), None)
+            self.seq = max(self.seq, int(row.get('seq', 0)))
             if row.get('ambiguous'):
                 self.stats['ambiguous_writes'] += 1
+                self._settle_until = max(self._settle_until, float((sent or {}).get('sent_at', now)) + self.settle_s)
             elif row.get('success'):
                 self.landed.append(row['action'])
                 self.stats['resumed_writes'] += 1
+            else:
+                self.stats['rejected'] += 1
+                self.stats['rejections'].append({'decision': 'resumed', 'action': row['action'],
+                                                 'error': row.get('error')})
+        for row in pending.values():  # sent, never answered: unknown outcome
+            self.seq = max(self.seq, int(row['seq']))
+            self.stats['ambiguous_writes'] += 1
+            self._settle_until = max(self._settle_until, float(row.get('sent_at', now)) + self.settle_s)
+
+    def _settle(self) -> None:
+        """Wait until every request we may still have in flight has finished (the 60 s server bound)."""
+        remaining = self._settle_until - time.time()
+        for _ in range(max(0, math.ceil(remaining))):
+            self.client.sleep(1.0)
+        self._settle_until = 0.0
 
     def submit(self, action: dict, duration_ms: int | None = None) -> dict:
-        """POST one action exactly once (Codex HOLDs @0fb1145 and @a2fbb1a, #89).
+        """POST one action exactly once (Codex HOLDs @0fb1145, @a2fbb1a and @2e6ad60, #89).
 
+        A ``pending`` row is written before the request and the result (ambiguous included) right after it,
+        before any waiting, so an interrupted driver leaves an unresolved write its replacement can see.
         The transport never retries a write. When the reply is lost the outcome is unknown and the public
         action log cannot settle it: it omits the server's ``auto`` flag, so our move and a move the server
         made for us past the deadline look alike, and identical earlier moves look like this one. The driver
-        therefore never attributes it. It waits until every request has settled (the API function's 60 s
-        timeout), then returns ``ambiguous`` so the caller re-reads the state and decides afresh. A game with
-        an ambiguous write is unverified for the health bar.
+        never attributes it: it waits until every request has settled (the API function's 60 s timeout) and
+        returns ``ambiguous`` so the caller re-reads the state and decides afresh. A game with an ambiguous
+        write is unverified for the health bar.
         """
         self.stats['submitted'] += 1
+        self.seq += 1
+        self._record('submits.jsonl', {'pending': True, 'seq': self.seq, 'action': action, 'sent_at': time.time()})
         result = self.client.submit_action(self.game_id, action, duration_ms)
-        if result.get('ambiguous'):
+        ambiguous = bool(result.get('ambiguous'))
+        if ambiguous:
+            result = {**result, 'success': None}
+        self._record('submits.jsonl', {'seq': self.seq, 'action': action, 'success': result.get('success'),
+                                       'error': result.get('error'), 'ambiguous': ambiguous})
+        if ambiguous:
             self.stats['ambiguous_writes'] += 1
             self.log(f'ambiguous write (reply lost), waiting {self.settle_s} s for it to settle: {action}')
+            self._settle_until = time.time() + self.settle_s
             for _ in range(int(self.settle_s)):
                 self.client.sleep(1.0)
-            result = {**result, 'success': None}
+            self._settle_until = 0.0
         elif result.get('success'):
             self.landed.append(action)
-        self._record('submits.jsonl', {'action': action, 'success': result.get('success'),
-                                       'error': result.get('error'), 'ambiguous': bool(result.get('ambiguous'))})
         return result
 
     def audit(self) -> dict:
@@ -225,6 +259,8 @@ class SeatDriver:
     # -- play -----------------------------------------------------------------------------------
     def step(self) -> str:
         """One poll: 'over', 'acted' or 'waiting'."""
+        if self._settle_until:
+            self._settle()  # a resumed driver: an earlier write may still be in flight
         gs = self.fetch()
         status = (gs.get('game') or {}).get('status', 'active')
         if status != 'active':

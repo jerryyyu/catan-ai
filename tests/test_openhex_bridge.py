@@ -727,6 +727,65 @@ def test_a_replacement_driver_resumes_the_games_confirmed_writes(tmp_path):
     assert fresh.audit()['timeouts'] == 1
 
 
+def _healthy(driver):
+    sys.path.insert(0, str(ROOT / 'scripts'))
+    import openhex_daemon
+    return openhex_daemon._summary(dict(driver.stats, **driver.audit(), end_reason='completed'))['healthy']
+
+
+def test_a_restart_keeps_a_recorded_refusal(tmp_path):
+    # Codex HOLD @2e6ad60: a refusal recorded before the restart must still fail the health bar.
+    class Refusing(_LossyLadder):
+        def submit_action(self, game_id, action, duration_ms=None):
+            self.submitted.append(action)
+            self.log.append({'bot_id': 'bot-red', 'action': action, 'success': False})
+            return {'success': False, 'error': 'Not enough resources', 'events': []}
+    client = Refusing(commit=False)
+    first = SeatDriver(client, _StubBridge([]), 'g', record_dir=tmp_path)
+    first.bot_id = 'bot-red'
+    first.submit(BANK['action'])
+    resumed = SeatDriver(client, _StubBridge([]), 'g', record_dir=tmp_path)
+    resumed.bot_id = 'bot-red'
+    assert resumed.stats['rejected'] == 1 and resumed.audit()['server_refused'] == 1
+    assert _healthy(resumed) is False
+    # The server's own refusal count gates health even with no local record of it.
+    fresh = SeatDriver(client, _StubBridge([]), 'g')
+    fresh.bot_id = 'bot-red'
+    assert fresh.stats['rejected'] == 0 and _healthy(fresh) is False
+
+
+@pytest.mark.parametrize('interrupted', ['in_flight', 'while_settling'])
+def test_an_interrupted_lost_write_survives_the_restart(tmp_path, interrupted):
+    # Codex HOLD @2e6ad60: the pending marker precedes the POST and the ambiguous result precedes the wait.
+    class Dying(_LossyLadder):
+        def submit_action(self, game_id, action, duration_ms=None):
+            if interrupted == 'in_flight':
+                raise KeyboardInterrupt
+            return super().submit_action(game_id, action, duration_ms)
+
+        def sleep(self, seconds):
+            raise KeyboardInterrupt
+    first = SeatDriver(Dying(commit=True), _StubBridge([BANK]), 'g', record_dir=tmp_path)
+    with pytest.raises(KeyboardInterrupt):
+        first.step()
+    rows = [json.loads(x) for x in (tmp_path / 'submits.jsonl').read_text().splitlines()]
+    assert rows[0]['pending'] and (len(rows) == 1 if interrupted == 'in_flight' else rows[1]['ambiguous'])
+    class Watching(_LossyLadder):
+        def submit_action(self, game_id, action, duration_ms=None):
+            self.sleeps_before_submit = self.sleeps
+            self.submitted.append(action)
+            return {'success': True, 'events': [], 'error': None}
+    client = Watching(commit=True)
+    end = {'decision': 'actions', 'action': {'type': 'endTurn'}, 'engine_action': {'type': 'end_turn'}}
+    resumed = SeatDriver(client, _StubBridge([end]), 'g', record_dir=tmp_path)
+    resumed.settle_s = 3
+    resumed._settle_until = min(resumed._settle_until, __import__('time').time() + 3)
+    assert resumed.stats['ambiguous_writes'] == 1 and resumed.landed == []
+    resumed.step()  # settles the unresolved write, then decides afresh from the new state
+    assert client.sleeps_before_submit >= 2 and client.submitted == [end['action']]
+    assert _healthy(resumed) is False
+
+
 def test_removal_and_server_moves_are_recorded_not_reported_clean():
     sys.path.insert(0, str(ROOT / 'scripts'))
     import openhex_daemon

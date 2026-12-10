@@ -41,6 +41,7 @@ def _summary(stats: dict) -> dict:
     # The predeclared health bar (experiments/openhex-ladder.json): a clean completion, no refusals, and the
     # server's own action log shows no move made for us (timeouts) and no removal. Unverifiable is unhealthy.
     out['healthy'] = (stats.get('end_reason') == 'completed' and stats.get('rejected') == 0
+                      and stats.get('server_refused') == 0 and stats.get('ambiguous_writes') == 0
                       and stats.get('timeouts') == 0 and stats.get('removed') is False
                       and stats.get('log_verified') is True)
     return out
