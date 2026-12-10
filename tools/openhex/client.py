@@ -180,11 +180,11 @@ class SeatDriver:
             if row.get('pending'):
                 pending[row['seq']] = row
                 continue
-            sent = pending.pop(row.get('seq'), None)
+            pending.pop(row.get('seq'), None)
             self.seq = max(self.seq, int(row.get('seq', 0)))
             if row.get('ambiguous'):
                 self.stats['ambiguous_writes'] += 1
-                self._settle_until = max(self._settle_until, float((sent or {}).get('sent_at', now)) + self.settle_s)
+                self._settle_until = now + self.settle_s  # see the recovery deadline below
             elif row.get('success'):
                 self.landed.append(row['action'])
                 self.stats['resumed_writes'] += 1
@@ -195,7 +195,11 @@ class SeatDriver:
         for row in pending.values():  # sent, never answered: unknown outcome
             self.seq = max(self.seq, int(row['seq']))
             self.stats['ambiguous_writes'] += 1
-            self._settle_until = max(self._settle_until, float(row.get('sent_at', now)) + self.settle_s)
+            # Recovery deadline (Codex HOLD @c06c353): the server's 60 s bound runs from when it admitted the
+            # request, which can be after our ``sent_at``. The live driver waits a full window after the lost
+            # reply; a replacement driver, which starts no earlier than that reply, waits a full window from
+            # its own start, never from the journal's send time.
+            self._settle_until = now + self.settle_s
 
     def _settle(self) -> None:
         """Wait until every request we may still have in flight has finished (the 60 s server bound)."""

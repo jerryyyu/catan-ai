@@ -786,6 +786,35 @@ def test_an_interrupted_lost_write_survives_the_restart(tmp_path, interrupted):
     assert _healthy(resumed) is False
 
 
+@pytest.mark.parametrize('row', ['pending', 'ambiguous'])
+def test_a_resumed_write_waits_a_full_window_from_the_restart(tmp_path, monkeypatch, row):
+    # Codex HOLD @c06c353: sent at 0 s, admitted by the server at 20 s (bound runs to 80 s), the client gave up
+    # at 30 s, the replacement starts at 70 s. Counting from sent_at would resume at 65 s; it must wait to 135 s.
+    from tools.openhex import client as oh_client
+    clock = {'t': 0.0}
+    monkeypatch.setattr(oh_client.time, 'time', lambda: clock['t'])
+    rows = [{'pending': True, 'seq': 1, 'action': BANK['action'], 'sent_at': 0.0}]
+    if row == 'ambiguous':
+        rows.append({'seq': 1, 'action': BANK['action'], 'success': None, 'error': 'timeout', 'ambiguous': True})
+    (tmp_path / 'submits.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in rows))
+    clock['t'] = 70.0
+
+    class Clocked(_LossyLadder):
+        def sleep(self, seconds):
+            self.sleeps += 1
+            clock['t'] += seconds
+
+        def submit_action(self, game_id, action, duration_ms=None):
+            self.first_submit_at = clock['t']
+            self.submitted.append(action)
+            return {'success': True, 'events': [], 'error': None}
+    client = Clocked(commit=False)
+    end = {'decision': 'actions', 'action': {'type': 'endTurn'}, 'engine_action': {'type': 'end_turn'}}
+    resumed = SeatDriver(client, _StubBridge([end]), 'g', record_dir=tmp_path)
+    resumed.step()
+    assert client.first_submit_at >= 70.0 + oh_client.SERVER_SETTLE_S > 80.0
+
+
 def test_removal_and_server_moves_are_recorded_not_reported_clean():
     sys.path.insert(0, str(ROOT / 'scripts'))
     import openhex_daemon
