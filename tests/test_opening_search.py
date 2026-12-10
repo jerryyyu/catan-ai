@@ -307,15 +307,15 @@ def test_admitted_variant_fails_closed_without_p1(monkeypatch, tmp_path):
         raise OSError('no P1 weights')
     monkeypatch.setattr(os_mod, '_load_pinned', missing)
     monkeypatch.setattr(os_mod, 'CHECKPOINTS', tmp_path)
+    # Isolate the P1 rule from the served base planner's own checkpoints: under a forced Cython engine without the
+    # local bind, the base constructor fails first on the economic parameters (native CI on c91e5b2).
+    monkeypatch.setattr(os_mod.ValueArmPlanner, '__init__', lambda self, rng=None: None)
     with pytest.raises(OSError):
         os_mod.OpeningSearchPlanner()
 
     class Economic(os_mod.OpeningSearchPlanner):
         require_p1 = False
-    try:
-        planner = Economic()
-    except (OSError, ValueError, KeyError):
-        pytest.skip('T9 weights unavailable')
+    planner = Economic()
     assert planner.ranking == 't9_economic' and planner.diagnostics['identity']['p1_pin'] is None
 
 
