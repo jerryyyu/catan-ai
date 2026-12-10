@@ -58,13 +58,22 @@ def _exact_action_eq(a: dict[str, Any], b: dict[str, Any]) -> bool:
             return False
         av = a[k]
         tv = type(v)
-        if type(av) is not tv:
+        ta = type(av)
+        if tv is str:
+            if (ta is not str and ta is not Resource) or av != v:
+                return False
+        elif ta is not tv:
             return False
-        if tv is list:
+        elif tv is list:
             if len(av) != len(v):
                 return False
             for x, y in zip(av, v):
-                if type(x) is not type(y) or x != y:
+                ty = type(y)
+                tx = type(x)
+                if ty is str:
+                    if (tx is not str and tx is not Resource) or x != y:
+                        return False
+                elif tx is not ty or x != y:
                     return False
         elif av != v:
             return False
@@ -107,6 +116,9 @@ class Board:
     ports: tuple[tuple[tuple[int, int], Resource | None], ...] = ()
 
     def __post_init__(self) -> None:
+        self._init_tables()
+
+    def _init_tables(self) -> None:
         n_verts = len(self.vertices)
         adj_mask = [0] * n_verts
         for v, nbrs in enumerate(self.neighbors):
@@ -141,6 +153,11 @@ class Board:
         object.__setattr__(self, "_port_masks", port_masks)
         object.__setattr__(self, "_tiles_by_number", tuple(tuple(row) for row in by_num))
         object.__setattr__(self, "_vertex_tiles", tuple(tuple(row) for row in v_tiles))
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        self.__dict__.update(state)
+        if "_adj_mask" not in self.__dict__:
+            self._init_tables()
 
     @classmethod
     def random(cls, rng: random.Random) -> "Board":
@@ -571,8 +588,7 @@ class Game:
         elif card == "year_of_plenty":
             for resource in action["resources"]:
                 player.resources[_STR_RESOURCE[resource]] += 1
-        if self.record_events:
-            self.last_event = f"{player.name} played {card.replace('_', ' ')}"
+        self.last_event = f"{player.name} played {card.replace('_', ' ')}"
 
     def trade_rate(self, seat: int, resource: Resource) -> int:
         p = self.players[seat]
@@ -702,7 +718,6 @@ class Game:
             if not any(_exact_action_eq(normalized, a) for a in legal):
                 raise IllegalAction(f"illegal action {normalized}; phase={self.phase}, seat={seat}")
         kind = normalized["type"]
-        rec = self.record_events
         built_vertex = None
         if kind in {"accept_trade", "reject_trade"}:
             assert self.trade_offer is not None
@@ -720,13 +735,11 @@ class Game:
             self.current = owner
             self.phase = "actions"
             self.trade_offer = None
-            if rec:
-                self.last_event = f"{self.players[seat].name} {'accepted' if kind == 'accept_trade' else 'rejected'} the trade"
+            self.last_event = f"{self.players[seat].name} {'accepted' if kind == 'accept_trade' else 'rejected'} the trade"
         elif kind == "buy_development":
             self.players[seat].pay("development")
             self.players[seat].development.append((self.deck.pop(), self.turn))
-            if rec:
-                self.last_event = f"{self.players[seat].name} bought a development card"
+            self.last_event = f"{self.players[seat].name} bought a development card"
         elif kind == "play_development":
             self._play_development(seat, normalized)
         elif kind == "build_settlement":
@@ -751,8 +764,7 @@ class Game:
                 assert self.robber_actor is not None
                 self.current = self.robber_actor
                 self.phase = "robber"
-            if rec:
-                self.last_event = "Choose discards" if self.discard_remaining else "Move the robber"
+            self.last_event = "Choose discards" if self.discard_remaining else "Move the robber"
         elif kind == "steal":
             victim = self.players[int(normalized["victim"])]
             cards = [r for r, amount in victim.resources.items() for _ in range(amount)]
@@ -760,22 +772,19 @@ class Game:
             victim.resources[resource] -= 1
             self.players[seat].resources[resource] += 1
             self.phase = self.return_phase
-            if rec:
-                self.last_event = f"{self.players[seat].name} stole a resource"
+            self.last_event = f"{self.players[seat].name} stole a resource"
         elif kind == "bank_trade":
             give, receive = _STR_RESOURCE[normalized["give"]], _STR_RESOURCE[normalized["receive"]]
             self.players[seat].resources[give] -= self.trade_rate(seat, give)
             self.players[seat].resources[receive] += 1
-            if rec:
-                self.last_event = f"{self.players[seat].name} traded with the bank"
+            self.last_event = f"{self.players[seat].name} traded with the bank"
         elif kind == "end_turn":
             self.played_development = False
             self.current = (self.current + 1) % 4
             self.rolled = None
             self.phase = "roll"
             self.turn += 1
-            if rec:
-                self.last_event = f"{self.players[self.current].name}'s turn"
+            self.last_event = f"{self.players[self.current].name}'s turn"
         if kind == "build_road":
             self._update_longest_road(kind="build_road", seat=seat)
         elif kind == "build_settlement":
@@ -805,8 +814,7 @@ class Game:
         self.trade_offer = {"owner": seat, "recipient": recipient, "give": dict(action["give"]), "receive": dict(action["receive"])}
         self.phase = "trade_response"
         self.current = recipient
-        if self.record_events:
-            self.last_event = f"{self.players[seat].name} offered a trade to {self.players[recipient].name}"
+        self.last_event = f"{self.players[seat].name} offered a trade to {self.players[recipient].name}"
 
     def _legal_settlements(self, seat: int, setup: bool = False) -> list[int]:
         p_seat = self.players[seat]
@@ -879,13 +887,11 @@ class Game:
             if self.setup_index >= 4:
                 self._grant_adjacent(vertex, seat)
             self.phase = "setup_road"
-            if self.record_events:
-                self.last_event = f"{p.name} placed a settlement"
+            self.last_event = f"{p.name} placed a settlement"
         else:
             p.pay("settlement")
             p.settlements.add(vertex)
-            if self.record_events:
-                self.last_event = f"{p.name} built a settlement"
+            self.last_event = f"{p.name} built a settlement"
 
     def _build_road(self, seat: int, edge: tuple[int, int]) -> None:
         p = self.players[seat]
@@ -903,26 +909,22 @@ class Game:
             if self.setup_index == len(self.setup_order):
                 self.current = 0
                 self.phase = "roll"
-                if self.record_events:
-                    self.last_event = "Setup complete"
+                self.last_event = "Setup complete"
             else:
                 self.current = self.setup_order[self.setup_index]
                 self.phase = "setup_settlement"
-                if self.record_events:
-                    self.last_event = f"{self.players[self.current].name} places a settlement"
+                self.last_event = f"{self.players[self.current].name} places a settlement"
         else:
             p.pay("road")
             p.roads.add(edge)
-            if self.record_events:
-                self.last_event = f"{p.name} built a road"
+            self.last_event = f"{p.name} built a road"
 
     def _build_city(self, seat: int, vertex: int) -> None:
         p = self.players[seat]
         p.pay("city")
         p.settlements.remove(vertex)
         p.cities.add(vertex)
-        if self.record_events:
-            self.last_event = f"{p.name} upgraded a city"
+        self.last_event = f"{p.name} upgraded a city"
 
     def _grant_adjacent(self, vertex: int, seat: int) -> None:
         for res in self.board._vertex_tiles[vertex]:
@@ -942,8 +944,7 @@ class Game:
             self.phase = "discard" if self.discard_remaining else "robber"
             if self.discard_remaining:
                 self.current = next(iter(self.discard_remaining))
-            if self.record_events:
-                self.last_event = "A 7 was rolled; discard then move the robber"
+            self.last_event = "A 7 was rolled; discard then move the robber"
             return
         occupied = self.occupied()
         claims = {r: [0, 0, 0, 0] for r in RESOURCES}
@@ -971,14 +972,12 @@ class Game:
                 owner = next(i for i, amount in enumerate(amounts) if amount)
                 self.players[owner].resources[resource] += avail
         self.phase = "actions"
-        if self.record_events:
-            self.last_event = f"{self.players[self.current].name} rolled {self.rolled}"
+        self.last_event = f"{self.players[self.current].name} rolled {self.rolled}"
 
     def _move_robber(self, seat: int, tile_index: int) -> None:
         self.robber_tile = tile_index
         self.phase = "steal" if self._robber_victims(seat) else self.return_phase
-        if self.record_events:
-            self.last_event = f"{self.players[seat].name} moved the robber"
+        self.last_event = f"{self.players[seat].name} moved the robber"
 
     def _robber_victims(self, seat: int) -> list[int]:
         occupied = self.occupied()
@@ -989,8 +988,7 @@ class Game:
         if not self.phase.startswith("setup") and self.players[seat].points >= 10:
             self.winner = seat
             self.phase = "finished"
-            if self.record_events:
-                self.last_event = f"{self.players[seat].name} wins"
+            self.last_event = f"{self.players[seat].name} wins"
 
     def _update_longest_road(self, kind: str | None = None, seat: int | None = None, vertex: int | None = None) -> None:
         occupied = None

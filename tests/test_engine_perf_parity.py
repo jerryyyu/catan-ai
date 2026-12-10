@@ -145,3 +145,45 @@ def test_incremental_longest_road_handles_opponent_settlement_split():
     g.apply(1, {'type': 'build_settlement', 'vertex': mid})
     assert g.road_lengths[0] == 3
     assert g.longest_road_holder is None
+
+
+def test_legacy_board_pickle_without_derived_tables_restores_cleanly():
+    g = Game.new(['a', 'b', 'c', 'd'], 17)
+    # Simulate a legacy pickle produced on main (only dataclass fields, no derived _* tables).
+    legacy_board = Board.__new__(Board)
+    legacy_board.__dict__.update({
+        'tiles': g.board.tiles,
+        'vertices': g.board.vertices,
+        'edges': g.board.edges,
+        'neighbors': g.board.neighbors,
+        'ports': g.board.ports,
+    })
+    g.board = legacy_board
+    restored = pickle.loads(pickle.dumps(g))
+    assert restored.legal_actions(0) == Game.new(['a', 'b', 'c', 'd'], 17).legal_actions(0)
+    assert restored.trade_rates(0) == {r: 4 for r in RESOURCES}
+
+
+def test_enum_backed_resource_actions_are_accepted():
+    g = Game.new(['a', 'b', 'c', 'd'], 23)
+    g.phase = 'discard'
+    g.current = 0
+    g.robber_actor = 0
+    g.return_phase = 'actions'
+    g.discard_remaining = {0: 1}
+    g.players[0].resources[Resource.WOOL] = 8
+    g.apply(0, {'type': 'discard', 'resource': Resource.WOOL})
+    assert g.phase == 'robber'
+    assert g.players[0].resources[Resource.WOOL] == 7
+
+    # Also test bank_trade and year_of_plenty with Resource enum values.
+    g.phase = 'actions'
+    g.players[0].resources[Resource.WOOL] = 4
+    g.apply(0, {'type': 'bank_trade', 'give': Resource.WOOL, 'receive': Resource.ORE})
+    assert g.players[0].resources[Resource.ORE] == 1
+
+    g.players[0].development.append(('year_of_plenty', -1))
+    g.apply(0, {'type': 'play_development', 'card': 'year_of_plenty',
+                'resources': [Resource.BRICK, Resource.LUMBER]})
+    assert g.players[0].resources[Resource.BRICK] == 1
+    assert g.players[0].resources[Resource.LUMBER] == 1
