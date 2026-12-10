@@ -11,7 +11,11 @@ as its declaration says:
   feed-forward linear start at zero, so the grown net computes exactly the reference at step 0 (pre-norm
   residual blocks; issue #92, the zero-init expansion borrowed from Qatan's method);
 * ``phase``: per-root 0/1 flag added to the global token through a learned vector (S1); served rows are phase 0;
-* ``weight``: per-root loss weight (S2).
+* ``weight``: per-root loss weight (S2);
+* ``sample``: per-root row count drawn (seeded, without replacement) from that root's train rows (OH1: an
+  equal-size on-policy sample beside the OpenHex rows).
+
+A root may declare its own ``validation_games`` (default ``common``'s), for roots with few games (OpenHex).
 
 Validation rows are each root's last ``validation_games`` train games; the epoch is chosen on the validation
 rows of the ``selection`` roots only (end-of-turn rows of the original and on-policy data).
@@ -70,13 +74,15 @@ def arm_spec(cfg, name):
     if name not in cfg['arms']:
         raise ValueError(f'arm {name} is not declared')
     spec = cfg['arms'][name]
-    unknown = set(spec) - {'purpose', 'data', 'size', 'init_from', 'phase', 'weight', 'common', 'grow'}
+    unknown = set(spec) - {'purpose', 'data', 'size', 'init_from', 'phase', 'weight', 'common', 'grow', 'sample'}
     if unknown:
         raise ValueError(f'{name}: undeclared keys {sorted(unknown)}')
     if any(r not in cfg['roots'] for r in spec['data']):
         raise ValueError(f'{name}: data root not declared')
     if spec.get('grow') and (spec.get('init_from') != 'reference' or spec.get('size')):
         raise ValueError(f'{name}: grow needs init_from reference and no size override')
+    if any(r not in spec['data'] or int(n) <= 0 for r, n in spec.get('sample', {}).items()):
+        raise ValueError(f'{name}: sample names a root it does not train on, or a non-positive count')
     return {**cfg['common'], **spec.get('common', {})}, spec
 
 
@@ -109,6 +115,13 @@ def check_roots(cfg, runs, names):
         differ = [k for k in DATA_KEYS if made.get(k) != decl.get(k)]
         if differ:
             raise ValueError(f'{name}: shards not made under {root["declaration"]} (differs on {differ})')
+        pin = root.get('pin')
+        if pin:  # Codex HOLD @66e1289: the declared dataset digest and its producing engine bind admission
+            sealed = json.loads(done.read_text())
+            if sealed.get('arrays_sha256') != pin['arrays_sha256']:
+                raise ValueError(f'{name}: shard arrays differ from the pinned dataset digest')
+            if 'openhex_commit' in pin and (sealed.get('openhex') or {}).get('commit') != pin['openhex_commit']:
+                raise ValueError(f'{name}: shards were not produced on the pinned OpenHex engine')
         out[name] = (Path(runs) / root['shards'], decl['split'])
     return out
 
@@ -120,15 +133,17 @@ def load(cfg, spec, roots, max_rows, seed):
     result (Codex HOLD @ba6db8b: concatenating ~16.5M rows held the data twice on a 96 GiB host). Rows, order
     and identities are the same as the concatenating path, which smoke runs keep (they subsample per root)."""
     if not max_rows:
-        return load_bounded(cfg, spec, roots)
+        return load_bounded(cfg, spec, roots, seed)
     parts, ident = [], {}
     for name in spec['data']:
         path, split = roots[name]
         d = ab.subsample(shards(path, 'train'), max_rows, seed)
+        if name in spec.get('sample', {}):
+            d = ab.subsample(d, int(spec['sample'][name]), seed)
         lo, n = split['train']
         if d['game'].min() < lo or d['game'].max() >= lo + n:
             raise ValueError(f'{name}: train rows outside the declared split')
-        val = d['game'] >= lo + n - cfg['common']['validation_games']
+        val = d['game'] >= lo + n - cfg['roots'][name].get('validation_games', cfg['common']['validation_games'])
         k = len(d['y'])
         parts.append((d['x'], d['y'], np.full(k, spec.get('phase', {}).get(name, 0), np.float32),
                       np.full(k, spec.get('weight', {}).get(name, 1.0), np.float32), val,
@@ -139,9 +154,12 @@ def load(cfg, spec, roots, max_rows, seed):
     return cat, ident
 
 
-def load_bounded(cfg, spec, roots):
+def load_bounded(cfg, spec, roots, seed):
     sizes = {name: shard_rows(roots[name][0], 'train') for name in spec['data']}
-    total = sum(sizes.values())
+    # A sampled root keeps exactly the rows ab.subsample would (same generator, same draw over the root's rows).
+    keeps = {name: np.sort(np.random.default_rng(seed).choice(sizes[name], int(k), replace=False))
+             for name, k in spec.get('sample', {}).items() if int(k) < sizes[name]}
+    total = sum(len(keeps[name]) if name in keeps else sizes[name] for name in spec['data'])
     x = y = game = None
     phase, weight = np.empty(total, np.float32), np.empty(total, np.float32)
     val, select = np.empty(total, bool), np.empty(total, bool)
@@ -149,24 +167,30 @@ def load_bounded(cfg, spec, roots):
     for name in spec['data']:
         path, split = roots[name]
         lo, n = split['train']
-        info, start = {}, at
+        info, start, seen = {}, at, 0
+        keep = keeps.get(name)
         for arrays in iter_shards(path, 'train', info):
+            n_rows = len(arrays['y'])
+            if keep is not None:
+                local = keep[(keep >= seen) & (keep < seen + n_rows)] - seen
+                arrays = {k: arrays[k][local] for k in ('x', 'y', 'game')}
+            seen += n_rows
             k = len(arrays['y'])
             if x is None:
                 x = np.empty((total, arrays['x'].shape[1]), arrays['x'].dtype)
                 y, game = np.empty(total, arrays['y'].dtype), np.empty(total, arrays['game'].dtype)
-            if at + k > start + sizes[name]:
+            if seen > sizes[name]:
                 raise ValueError(f'{name}: shards hold more rows than their sidecars declare')
             x[at:at + k], y[at:at + k], game[at:at + k] = arrays['x'], arrays['y'], arrays['game']
             at += k
-        if at - start != sizes[name]:
-            raise ValueError(f'{name}: shards hold {at - start} rows, sidecars declare {sizes[name]}')
+        if seen != sizes[name]:
+            raise ValueError(f'{name}: shards hold {seen} rows, sidecars declare {sizes[name]}')
         g = game[start:at]
         if g.min() < lo or g.max() >= lo + n:
             raise ValueError(f'{name}: train rows outside the declared split')
         phase[start:at] = spec.get('phase', {}).get(name, 0)
         weight[start:at] = spec.get('weight', {}).get(name, 1.0)
-        val[start:at] = g >= lo + n - cfg['common']['validation_games']
+        val[start:at] = g >= lo + n - cfg['roots'][name].get('validation_games', cfg['common']['validation_games'])
         select[start:at] = name in cfg['selection']
         ident[name] = {'identity': info['identity'], 'arrays_sha256': info['arrays_sha256'],
                        'done_sha256': sha256(Path(path) / 'DONE.json')}

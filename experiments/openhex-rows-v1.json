@@ -1,0 +1,64 @@
+{
+ "name": "openhex-rows-v1",
+ "stage": "data (OH1: fine-tune the served T9 value net on OpenHex 4p games)",
+ "decision": "Lane owner 2026-12-10: convert the public OpenHex 4p replay archive into value rows the ladder bridge would see, predeclare the T9 fine-tune (experiments/value-oh1.json), convert once, do not train.",
+ "openhex": {
+  "archive": "openhex-archive: index.jsonl (game index) and replays/<id>.json (GET /api/games/<id>/replay), fetched read-only from openhex.io",
+  "mode": "4p",
+  "config": {
+   "victoryPoints": 10,
+   "discardLimit": 7,
+   "numPlayers": 4,
+   "robberMode": "normal",
+   "diceMode": "random",
+   "maxSettlements": 5,
+   "maxCities": 4,
+   "maxRoads": 15
+  },
+  "reference_engine": "bovard/open-hex 77febb9ff7c16335ec4e2d79009129a834ca400d (scripts/openhex_build.py)",
+  "test_first_byte_below": 38,
+  "index_offset": 9000000
+ },
+ "roots": [
+  {
+   "archive": "openhex-archive",
+   "games": 1870,
+   "game_ids_sha256": "93083d55b69b6a3123ed472cc85d286ded4bdbec968f58adbb05d3707bdcfb5b",
+   "test_ids_sha256": "6f5a4560e67660f209deccef581070016f9bed3468165ed47324d26349e3a2c5",
+   "index_note": "index.jsonl of 2026-12-10 08:43 ET: 1,886 4p games; excluded 15 aborted + 1 active; 1,870 selected (1,566 train, 304 test)"
+  }
+ ],
+ "point": "turn_ended_every_seat",
+ "stride": 1,
+ "max_turns": null,
+ "shard_games": 100,
+ "split": {
+  "train": [
+   9000000,
+   1566
+  ],
+  "test": [
+   9001566,
+   304
+  ]
+ },
+ "encoder": "v2 (1,324 features): encoding.encode(view, UnifiedPlanner._world(view)) on tools/openhex/state.reconstruct of the seat's filtered state (decision 'actions'), the served planner_pv2_tiles_va_t9 bridge path",
+ "label": "1 if the seat's bot is the game's winnerBotId",
+ "note": "Selection, split and fold: scripts/openhex_replay_rows.py. Games: 4p, index status completed, the config above, replay present, completed and naming a winner; sorted by id; a game is a test game when sha256(id)[0] < 0x26 (~15%); train games take indices 9000000.. in id order and test games follow. game_ids_sha256 / test_ids_sha256 are sha256 of the newline-joined sorted id lists. Every replay is re-executed by the pinned reference engine (logged dice, cards and steals scripted), every emitted event must equal the log, bank + hands = 19 per resource after every action, and the engine's winner must be the logged winner with recomputed VP >= 10; a failing game keeps its index, has no rows and is listed in DONE.json. One row per seat still in play at every turnEnded (the state before the turn-ending action). Predeclared before any training on these rows.",
+ "receipt": {
+  "run": "runs/openhex-rows-v1 (2026-12-10 ~09:16-09:21 ET, 8 workers, 270 s; DONE.json local, not committed)",
+  "games": 1870,
+  "converted": 1868,
+  "rows": {
+   "train": 414016,
+   "test": 80084
+  },
+  "bots": 33,
+  "skipped": {
+   "32ac65544f8a4ffd": "log lacks the tradeProposed of trade 743 (later rejected and cancelled): a server-side lost event",
+   "fec13fa64708481d": "log has tradeExecuted before the tradeCancelled(currentPlayerMoved) the engine emits first (and labels it 'cancelled'): server event-order anomaly"
+  },
+  "left_seat_rows_skipped": 1708,
+  "arrays_sha256": "1596eefea8f454a5caa01bf8e014355d34e8f997eafc790004f6037bb3fad552"
+ }
+}

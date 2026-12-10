@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
+from .numeric import csum
+
 if __name__.endswith('._engine_cy'):
     from ._scoring_cy import award_holder, longest_road
 else:
@@ -212,7 +214,7 @@ class Board:
         else:
             raise RuntimeError('could not generate a board with separated red tokens')
         coast = [edge for edge in edges if sum(set(edge) <= set(ids) for ids in tile_vertices) == 1]
-        coast.sort(key=lambda e: math.atan2(sum(positions[v][1] for v in e), sum(positions[v][0] for v in e)))
+        coast.sort(key=lambda e: math.atan2(csum(positions[v][1] for v in e), csum(positions[v][0] for v in e)))
         port_types = [None] * 4 + list(RESOURCES)
         rng.shuffle(port_types)
         ports = tuple((coast[i * len(coast) // 9], resource) for i, resource in enumerate(port_types))
@@ -481,7 +483,7 @@ class Game:
     @property
     def bank(self) -> dict[Resource, int]:
         """Cards not held by players remain in the 19-card supply."""
-        return {r: 19 - sum(p.resources[r] for p in self.players) for r in RESOURCES}
+        return {r: 19 - csum(p.resources[r] for p in self.players) for r in RESOURCES}
 
     def legal_actions(self, seat: int) -> list[dict[str, Any]]:
         if self.winner is not None or seat != self.current:
@@ -559,7 +561,7 @@ class Game:
                     for second in RESOURCES[i:]:
                         if bank[first] >= 1 + (first == second) and bank[second] >= 1:
                             actions.append({"type": "play_development", "card": card, "resources": [fn, _RESOURCE_NAME[second]]})
-                if sum(bank.values()) == 1:
+                if csum(bank.values()) == 1:
                     actions.append({"type": "play_development", "card": card, "resources": [next(_RESOURCE_NAME[r] for r in RESOURCES if bank[r])]})
         return actions
 
