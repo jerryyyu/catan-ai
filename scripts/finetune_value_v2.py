@@ -43,7 +43,7 @@ def visited_rows(games):
 
 
 def decision_tensors(torch, items):
-    xs, rate, seg = [], [], []
+    xs, rate, seg, offsets = [], [], [], [0]
     for i, (_, cands) in enumerate(items):
         for c in cands:
             if c['won_now']:
@@ -51,14 +51,27 @@ def decision_tensors(torch, items):
             xs.append(c['x'])
             rate.append(c['wins'] / c['playouts'])
             seg.append(i)
-    return torch.tensor(xs), torch.tensor(rate), torch.tensor(seg), len(items)
+        offsets.append(len(xs))
+    return torch.tensor(xs), torch.tensor(rate), torch.tensor(seg), len(items), offsets
+
+
+def batch_decision_indices(torch, pick_ids, offsets):
+    """Build flat row indices and remapped decision ids for ``pick_ids`` in O(batch) without ``torch.isin``."""
+    rows, remapped = [], []
+    for new_id, d in enumerate(pick_ids):
+        lo, hi = offsets[d], offsets[d + 1]
+        if hi > lo:
+            rows.extend(range(lo, hi))
+            remapped.extend([new_id] * (hi - lo))
+    return torch.tensor(rows, dtype=torch.long), torch.tensor(remapped, dtype=torch.long)
 
 
 def relative_loss(torch, z, rate, seg, n):
     p = torch.sigmoid(z)
-    count = torch.zeros(n).index_add(0, seg, torch.ones_like(p)).clamp_min(1)
-    pm = torch.zeros(n).index_add(0, seg, p) / count
-    rm = torch.zeros(n).index_add(0, seg, rate) / count
+    ones = torch.ones_like(p)
+    count = torch.zeros(n, dtype=p.dtype, device=p.device).index_add(0, seg, ones).clamp_min(1)
+    pm = torch.zeros(n, dtype=p.dtype, device=p.device).index_add(0, seg, p) / count
+    rm = torch.zeros(n, dtype=p.dtype, device=p.device).index_add(0, seg, rate) / count
     return torch.mean(((p - pm[seg]) - (rate - rm[seg])) ** 2)
 
 
@@ -72,6 +85,7 @@ def main():
     parser.add_argument('--pv2-data', type=Path, required=True)
     parser.add_argument('--pv2-data-config', type=Path, required=True)
     parser.add_argument('--out', type=Path, required=True, help='output stem (writes .pt, .npz, .meta.json, .json)')
+    parser.add_argument('--device', default='cpu', help='device: cpu (default), mps, or auto')
     args = parser.parse_args()
     cfg = json.loads(args.config.read_text())
     base_cfg = json.loads(args.base_config.read_text())
@@ -84,15 +98,19 @@ def main():
     m = cfg['finetune']
     torch.manual_seed(m['seed'])
     torch.set_num_threads(m['threads'])
+    device = torch.device('mps' if args.device == 'auto' and torch.backends.mps.is_available()
+                          else ('cpu' if args.device == 'auto' else args.device))
     rng = random.Random(m['seed'])
     started = time.monotonic()
-    base = torch.load(args.base_model, weights_only=False)
+    base = torch.load(args.base_model, weights_only=False, map_location='cpu')
     if base['config'] != base_cfg:
         raise ValueError('base model was not trained under the base config')
     net = build_model(torch, len(base['mean']), base_cfg['model'])
     net.load_state_dict(base['state'])
+    net = net.to(device)
     mean, sd = base['mean'], base['sd']
-    perms = symmetry_index(torch)
+    dmean, dsd = mean.to(device), sd.to(device)
+    perms = symmetry_index(torch).to(device)
     # data
     S = shards(args.shards, 'train')
     lo, n = base_cfg['split']['train']
@@ -105,15 +123,16 @@ def main():
     vx_np, vy_np = visited_rows(fit_games)
     dfit = pv2_decisions(fit_games)
     dval = pv2_decisions(val_games)
-    dx, drate, dseg, dn = decision_tensors(torch, dfit)
-    vdx, vdrate, vdseg, vdn = decision_tensors(torch, dval)
+    dx, drate, _dseg, dn, doffsets = decision_tensors(torch, dfit)
+    vdx, vdrate, vdseg, vdn, _ = decision_tensors(torch, dval)
 
     def std(x):
-        return (torch.as_tensor(x, dtype=torch.float32) - mean) / sd
+        return (torch.as_tensor(x, dtype=torch.float32, device=device) - dmean) / dsd
 
     def aug(xb):
-        return torch.gather(xb, 1, perms[torch.randint(0, len(perms), (len(xb),))])
-    dx, vdx = std(dx), std(vdx)
+        return torch.gather(xb, 1, perms[torch.randint(0, len(perms), (len(xb),), device=device)])
+    dx, drate = std(dx), drate.to(device)
+    vdx, vdrate, vdseg = std(vdx), vdrate.to(device), vdseg.to(device)
     steps_per_epoch = (dn + m['batch_decisions'] - 1) // m['batch_decisions']
     opt, sched = make_optimizer(torch, net, m, m['epochs'] * steps_per_epoch)
     bce = torch.nn.BCEWithLogitsLoss()
@@ -123,18 +142,19 @@ def main():
         order = list(range(dn))
         rng.shuffle(order)
         for start in range(0, dn, m['batch_decisions']):
-            pick = torch.tensor(sorted(order[start:start + m['batch_decisions']]))
-            mask = torch.isin(dseg, pick)
-            remap = torch.full((dn,), -1, dtype=torch.long)
-            remap[pick] = torch.arange(len(pick))
-            zd = net(aug(dx[mask])).squeeze(-1)
-            loss = m['relative_weight'] * relative_loss(torch, zd, drate[mask], remap[dseg[mask]], len(pick))
-            loss = loss + m['decision_bce_weight'] * torch.nn.functional.binary_cross_entropy_with_logits(zd, drate[mask])
+            pick_ids = sorted(order[start:start + m['batch_decisions']])
+            row_idx, remapped = batch_decision_indices(torch, pick_ids, doffsets)
+            row_idx = row_idx.to(device)
+            remapped = remapped.to(device)
+            zd = net(aug(dx.index_select(0, row_idx))).squeeze(-1)
+            drb = drate.index_select(0, row_idx)
+            loss = m['relative_weight'] * relative_loss(torch, zd, drb, remapped, len(pick_ids))
+            loss = loss + m['decision_bce_weight'] * torch.nn.functional.binary_cross_entropy_with_logits(zd, drb)
             si = np.random.default_rng(rng.randrange(1 << 30)).integers(0, len(sx), m['batch_shards'])
-            loss = loss + m['shard_weight'] * bce(net(aug(std(sx[si]))).squeeze(-1), torch.from_numpy(sy[si]))
+            loss = loss + m['shard_weight'] * bce(net(aug(std(sx[si]))).squeeze(-1), torch.from_numpy(sy[si]).to(device))
             vi = np.random.default_rng(rng.randrange(1 << 30)).integers(0, len(vx_np), m['batch_visited'])
-            loss = loss + m['visited_weight'] * bce(net(aug(std(vx_np[vi]))).squeeze(-1), torch.from_numpy(vy_np[vi]))
-            opt.zero_grad()
+            loss = loss + m['visited_weight'] * bce(net(aug(std(vx_np[vi]))).squeeze(-1), torch.from_numpy(vy_np[vi]).to(device))
+            opt.zero_grad(set_to_none=True)
             loss.backward()
             opt.step()
             if sched is not None:
@@ -143,11 +163,12 @@ def main():
         with torch.no_grad():
             zv = net(vdx).squeeze(-1)
             rel = relative_loss(torch, zv, vdrate, vdseg, vdn).item()
+            zv_cpu = zv.cpu()
             # descriptive: picked minus served on validation decisions
             gains, i = [], 0
             for _, cands in dval:
                 rows = [c for c in cands if not c['won_now']]
-                scores = zv[i:i + len(rows)].tolist()
+                scores = zv_cpu[i:i + len(rows)].tolist()
                 i += len(rows)
                 it = iter(scores)
                 full = [float('inf') if c['won_now'] else next(it) for c in cands]
@@ -158,7 +179,8 @@ def main():
         history.append({'epoch': epoch, 'val_relative': rel, 'val_pick_minus_served': sum(gains) / len(gains)})
         print(json.dumps(history[-1]), flush=True)
         if best is None or rel < best[0]:
-            best = (rel, epoch, {key: v.clone() for key, v in net.state_dict().items()})
+            best = (rel, epoch, {key: v.detach().cpu().clone() for key, v in net.state_dict().items()})
+    net = net.cpu()
     net.load_state_dict(best[2])
     torch.save({'state': best[2], 'mean': mean, 'sd': sd, 'epoch': best[1], 'config': cfg, 'base_config': base_cfg,
                 'base_model_sha256': sha256(args.base_model), 'pv2_identity': manifest['identity_sha256']}, outs[0])
