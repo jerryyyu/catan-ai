@@ -302,3 +302,20 @@ def test_step_zero_parity_refuses_a_net_that_differs(tmp_path):
         va.step0_parity(torch, cfg, reference, grown, '/', torch.device('cpu'))
     with pytest.raises(ValueError, match='declared step0_parity'):
         va.step0_parity(torch, {k: v for k, v in cfg.items() if k != 'step0_parity'}, reference, grown, '/', torch.device('cpu'))
+
+
+def test_step_zero_parity_refuses_non_finite_logits(tmp_path):
+    """Codex HOLD @14a5a6e: a NaN in the grown net must fail the check, not vanish inside max()."""
+    import value_arms as va
+    import value_arms_gate as g
+    cfg, _ = _grow_cfg(tmp_path)
+    reference = torch.load(cfg['reference']['pt'], weights_only=False)
+    grown = ab.make_net(torch, 'tiles', ab.layout(), size={'layers': ab.TILES_LAYERS + 2})
+    va.grow_from(torch, grown, reference['state'], ab.TILES_LAYERS)
+    with torch.no_grad():
+        grown.head.bias.fill_(float('nan'))
+    with pytest.raises(ValueError, match='non-finite'):
+        va.step0_parity(torch, cfg, reference, grown, '/', torch.device('cpu'))
+    ev = {'root': 't11', 'split': 'test', 'rows': 8, 'tolerance': cfg['step0_parity']['tolerance'], 'pass': True,
+          'reference_pt_sha256': cfg['reference']['pt_sha256'], 'max_abs_logit_error': float('nan')}
+    assert g.parity_check(cfg, 't12b', {'step0_parity': ev}) is False

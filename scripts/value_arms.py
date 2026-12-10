@@ -193,7 +193,10 @@ def step0_parity(torch, cfg, reference, net, runs, device):
     with torch.no_grad():
         for lo in range(0, len(xs), 1024):
             xb = (torch.from_numpy(xs[lo:lo + 1024]).to(device).float() - mean) / sd
-            worst = max(worst, float((base(xb) - net(xb)).abs().max()))
+            a, b = base(xb), net(xb)
+            if not (bool(torch.isfinite(a).all()) and bool(torch.isfinite(b).all())):
+                raise ValueError('step0_parity: non-finite logits (Codex HOLD @14a5a6e: max() would skip a NaN)')
+            worst = max(worst, float((a - b).abs().max()))
     out = {'root': decl['root'], 'split': decl['split'], 'rows': decl['rows'], 'tolerance': decl['tolerance'],
            'rows_sha256': hashlib.sha256(xs.tobytes()).hexdigest(), 'split_identity': data['identity'],
            'reference_pt_sha256': cfg['reference']['pt_sha256'], 'device': str(device),

@@ -17,6 +17,7 @@ complete. Anything missing leaves ``pass`` null; a smoke run never passes.
 """
 import argparse
 import json
+import math
 from pathlib import Path
 import random
 import sys
@@ -86,6 +87,7 @@ def parity_check(cfg, arm, saved):
     ev, decl = saved.get('step0_parity'), cfg.get('step0_parity') or {}
     return bool(ev and ev.get('pass') and all(ev.get(k) == decl.get(k) for k in ('root', 'split', 'rows', 'tolerance'))
                 and ev.get('reference_pt_sha256') == cfg['reference']['pt_sha256']
+                and isinstance(ev.get('max_abs_logit_error'), (int, float)) and math.isfinite(ev['max_abs_logit_error'])
                 and ev['max_abs_logit_error'] <= decl['tolerance'])
 
 
