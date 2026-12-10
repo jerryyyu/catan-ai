@@ -298,14 +298,22 @@ def main(argv=None):
                         help='override config point (roll, end_turn, or setup)')
     parser.add_argument('--stride', type=int, default=None, help='override config row stride')
     parser.add_argument('--shard-games', type=int, default=None, help='override config shard_games')
+    parser.add_argument('--expect-checkpoint-sha256', default=None,
+                        help='refuse unless the loaded economic checkpoint has this sha256 (recorded in provenance)')
     args = parser.parse_args(argv)
 
     raw_cfg = json.loads(args.config.read_text())
     cfg = build_effective_config(raw_cfg, point=args.point, stride=args.stride, shard_games=args.shard_games)
     declared_dtype = cfg.get('tiles_dtype')
     expected_bot_id = _bot_identity(cfg['policy'], declared_dtype)
+    if args.expect_checkpoint_sha256 is not None and \
+            expected_bot_id.get('checkpoint_sha256') != args.expect_checkpoint_sha256:
+        raise ValueError(f'loaded economic checkpoint {expected_bot_id.get("checkpoint_sha256")} is not the asserted '
+                         f'{args.expect_checkpoint_sha256}')
     args.output.mkdir(parents=True, exist_ok=False)
     started_provenance = producer_provenance()
+    if args.expect_checkpoint_sha256 is not None:
+        started_provenance['asserted_checkpoint_sha256'] = args.expect_checkpoint_sha256
 
     started, written, shard_outcomes, shard_actions, truncated = time.monotonic(), {}, {}, {}, []
     with worker_pool(args.workers) as pool:

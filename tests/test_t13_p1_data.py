@@ -305,3 +305,63 @@ def test_existing_outputs_are_unchanged_by_move_records(tmp_path, monkeypatch, t
         a, b = train_value_v2.shards(before, split), train_value_v2.shards(after, split)
         for key in train_value_v2.ARRAYS:
             assert a[key].tobytes() == b[key].tobytes()
+
+
+# ---- launch preflight (Codex HOLD @29321b5) ---------------------------------------------------------------------
+
+def test_direct_shards_refuses_an_unasserted_economic_checkpoint(tmp_path, temp_checkpoint):
+    import hashlib
+    import os
+    cfg = {'policy': 'planner_offer_accept', 'max_turns': 1000, 'point': 'end_turn', 'stride': 3,
+           'shard_games': 1, 'split': {'train': [180, 1]}}
+    path = tmp_path / 'expect.json'
+    path.write_text(json.dumps(cfg))
+    with pytest.raises(ValueError, match='is not the asserted'):
+        direct_shards.main(['--config', str(path), '--output', str(tmp_path / 'bad'), '--workers', '1',
+                            '--expect-checkpoint-sha256', '0' * 64])
+    assert not (tmp_path / 'bad').exists()
+    want = hashlib.sha256(Path(os.environ['CATAN_PARAMETER_MODEL']).read_bytes()).hexdigest()
+    direct_shards.main(['--config', str(path), '--output', str(tmp_path / 'good'), '--workers', '1',
+                        '--expect-checkpoint-sha256', want])
+    done = json.loads((tmp_path / 'good' / 'DONE.json').read_text())
+    assert done['provenance']['asserted_checkpoint_sha256'] == want == done['checkpoint_sha256']
+
+
+@pytest.mark.parametrize('name', ['CATAN_PARAMETER_MODEL', 'CATAN_MODEL_PATH'])
+def test_preflight_refuses_a_model_override(name):
+    import t13_preflight
+    with pytest.raises(SystemExit, match=f'refusing: {name}'):
+        t13_preflight.check({'policy': POLICY}, environ={name: '/tmp/other.json'})
+
+
+def test_preflight_refuses_uncompensated_float_sum(monkeypatch):
+    import t13_preflight
+    monkeypatch.setattr(t13_preflight, 'sum', lambda xs: 0.0, raising=False)
+    with pytest.raises(SystemExit, match='not compensated'):
+        t13_preflight.check({'policy': POLICY}, environ={})
+
+
+@needs_served
+def test_preflight_asserts_the_bound_checkpoint(monkeypatch):
+    if not _python_engine():
+        pytest.skip('the served binding is for the pure-Python engine')
+    import hashlib
+    import t13_preflight
+    monkeypatch.delenv('CATAN_PARAMETER_MODEL', raising=False)
+    t13 = json.loads((ROOT / 'experiments' / 'value-data-t13.json').read_text())
+    out = t13_preflight.check(t13, environ={})
+    assert out['checkpoint_sha256'] == hashlib.sha256(
+        (ROOT / 'checkpoints' / 'planner_parameter.json').read_bytes()).hexdigest()
+    assert out['bot_identity']['checkpoint_sha256'] == out['checkpoint_sha256']
+
+
+def test_launcher_clears_overrides_and_checks_the_frozen_trace():
+    import t13_preflight
+    import test_t9_trace_parity
+    text = (ROOT / 'scripts' / 'launch_t13.sh').read_text()
+    unset = text.index('unset CATAN_PARAMETER_MODEL CATAN_MODEL_PATH')
+    assert unset < text.index('scripts/cython_run.py --')
+    assert '--expect-checkpoint-sha256 "$CKPT"' in text and 'scripts/t13_preflight.py' in text
+    assert f'ROW9_TRACE={t13_preflight.ROW9_TRACE}' in text
+    assert t13_preflight.ROW9_TRACE == test_t9_trace_parity.ROW9_TRACE
+    assert 'trace_hash.py --policy planner_pv2_tiles_va_t9' in text and '--seed 2690000 --games 16' in text
