@@ -1,0 +1,23 @@
+{
+  "name": "p1-heldout",
+  "stage": "heldout (confirmatory, before any promotion decision)",
+  "decision": "Jerry 2026-12-10: 'Yes' to the P1 held-out after its DEV pass on both tables (self +.049; JSettlers 539 vs 481 of 1024, +.057).",
+  "candidate": "planner_pv2_tiles_va_p1 (the served T9 bot with its two setup settlements chosen by the P1 placement value net; pins in src/catan_ai/value_arms_serving.py PLACEMENT_ARMS)",
+  "control": "planner_pv2_tiles_va_t9 (served)",
+  "tables": {
+    "self_served": "experiments/p1-heldout-self.json (evaluator, ultra; 512 fresh seeds 4400000+; three T9 opponents)",
+    "jsettlers": "experiments/jsettlers-p1-heldout-{t9,p1}.json (Mac mini; 2048 games each, base 20261210, 4 shards, identical shard design)"
+  },
+  "gate": "PASS iff both: (1) the self_served evaluator receipt passes (paired-normal LCB > 0 at alpha .05, variance_floor .10, point >= 0, 0 truncations, latency); (2) JSettlers: scripts/jsettlers_paired.py --alpha 0.05 --expect-games 2048 'pass' (one-sided LCB > 0, healthy, every shard passed, 0 bridge errors, <= 5% excluded) with mean >= 0. Intersection-union: each table at .05 bounds the false-pass probability by .05. One candidate, so no multiplicity adjustment.",
+  "power": {
+    "target": "joint power >= .80 at alternative .75 x each DEV point",
+    "self_served": "check_design at 512 seeds, alternative .037, sigma .23 (DEV cluster SD .229), variance_floor .10: pass threshold +.0167, power .977",
+    "jsettlers": "2048 pairs, per-game SD .637 (DEV): alternative .75 x .0566 = .0425; SE .0141, power about .91 (1024 would give .66)",
+    "joint": "about .89"
+  },
+  "reported": "mean VP, latency, setup-placement agreement with T9 (descriptive)",
+  "source": "all tables run one source revision (this PR's PASSed head merged to main), Cython via scripts/cython_run.py: one serial build/bind per checkout",
+  "consequence": "PASS: supports promoting planner_pv2_tiles_va_p1 (owner's call; deploy = a served-policy PR with the release log). FAIL: T9 stays served; no re-test without a new owner decision.",
+  "schedule": "self table on ultra after the T11 producer ends (no CPU sharing); JSettlers on the Mac mini now",
+  "note": "Predeclared 2026-12-10 before any held-out game."
+}
