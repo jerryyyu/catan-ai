@@ -33,6 +33,9 @@ depend only on the seeds, never on the worker count.
 Health fails closed: any rejected action (by any seat, counted at the table's submit), bridge error, crash or
 failed action-log audit marks the game unhealthy, and ``pair`` refuses a receipt with more than 1% unhealthy
 games. Truncated games (no winner within ``max_actions``) count as losses for every seat and are reported.
+Every game row carries ``mechanism``: per-seat building, production, trading and discard statistics from the
+reference engine's final state and event log (``mechanism_stats``); a receipt's ``candidate_mechanism`` averages
+the candidate seat's. They are descriptive and never enter health, pairing or inventory checks.
 """
 from __future__ import annotations
 
@@ -345,6 +348,15 @@ def play_game(seed: int, rotation: int, specs: list[str], max_actions: int = 500
             refused[color] += 1
         return result
     table.submit = counted
+    events: list = []
+    execute = table.engine.execute_action
+
+    def recording(state, action):  # the table's only engine write path (LocalTable.submit)
+        result = execute(state, action)
+        if result.success:
+            events.extend(result.events)
+        return result
+    table.engine.execute_action = recording
     by_position = seat_assignment(specs, rotation)
     seats = {}
     for position, color in enumerate(colors):
@@ -393,10 +405,118 @@ def play_game(seed: int, rotation: int, specs: list[str], max_actions: int = 500
         'truncated': winner is None and crash is None, 'rejected': rejected, 'bridge_errors': errors,
         'fallbacks': fallbacks, 'defaults': defaults, 'audit_failures': audit_failures, 'crash': crash,
         'decisions_ours': len(think), 'reply_fallbacks': reply_fallbacks, 'diagnostics': diagnostics,
+        'mechanism': mechanism_stats(table.state, events, colors),
     }
     row['healthy'] = not (sum(rejected) or sum(errors) or audit_failures or crash)
     row['seconds'] = round(time.perf_counter() - t0, 3)
     return row, think
+
+
+# ---------------------------------------------------------------------------------------------
+# Mechanism statistics (per seat, from the final state and the engine's event log)
+# ---------------------------------------------------------------------------------------------
+
+MECHANISM_KEYS = ('settlements_built', 'cities', 'roads_built', 'resources_produced', 'production_per_round',
+                  'production_rank', 'offers_proposed', 'offers_executed', 'trades_as_partner', 'bank_trades',
+                  'cards_discarded')
+SETUP_PIECES = 2   # setup settlements and setup roads per seat (4p snake draft)
+
+
+def _ranks(values: list[float]) -> list[float]:
+    """1 = largest; tied seats share the mean of their positions."""
+    order = sorted(range(len(values)), key=lambda i: -values[i])
+    ranks = [0.0] * len(values)
+    i = 0
+    while i < len(order):
+        j = i
+        while j + 1 < len(order) and values[order[j + 1]] == values[order[i]]:
+            j += 1
+        for k in range(i, j + 1):
+            ranks[order[k]] = (i + j) / 2 + 1
+        i = j + 1
+    return ranks
+
+
+def mechanism_stats(state, events: list, colors: list[str]) -> dict:
+    """Per-seat mechanism statistics (lists by turn-order position) for one game.
+
+    Pieces come from the reference engine's final board: ``settlements_built`` counts settlements built after
+    setup, including those later upgraded (final settlements + cities - 2), ``cities`` the final cities and
+    ``roads_built`` roads beyond the two setup roads (free roads included). Flows come from the engine events of
+    every successful action at the table: ``resources_produced`` sums ``resourcesProduced`` (dice production,
+    setup grants excluded), ``production_per_round`` divides it by rounds (dice rolls / 4) and
+    ``production_rank`` ranks the seats by production (1 = most, ties averaged); ``offers_proposed`` counts
+    ``tradeProposed`` (counter-offers included), ``offers_executed`` the seat's own offers that executed,
+    ``trades_as_partner`` executed trades it accepted, ``bank_trades`` ``bankTradeExecuted`` and
+    ``cards_discarded`` the cards of its ``resourcesDiscarded`` events."""
+    index = {c: i for i, c in enumerate(colors)}
+    zero = [0] * len(colors)
+    flows = {k: list(zero) for k in ('resources_produced', 'offers_proposed', 'offers_executed', 'trades_as_partner',
+                                     'bank_trades', 'cards_discarded', 'settlement_events', 'city_events')}
+    rolls = 0
+
+    def seat(color) -> int | None:
+        return index.get(getattr(color, 'value', color)) if color is not None else None
+
+    for e in events:
+        t, who = e.type, seat(e.player)
+        if t == 'diceRolled':
+            rolls += 1
+        elif t == 'resourcesProduced':
+            for color, amounts in (e.production or {}).items():
+                flows['resources_produced'][seat(color)] += sum(amounts.values())
+        elif t == 'tradeProposed':
+            flows['offers_proposed'][who] += 1
+        elif t == 'tradeExecuted':
+            flows['offers_executed'][who] += 1
+            flows['trades_as_partner'][seat(e.partner)] += 1
+        elif t == 'bankTradeExecuted':
+            flows['bank_trades'][who] += 1
+        elif t == 'resourcesDiscarded':
+            flows['cards_discarded'][who] += sum((e.resources or {}).values())
+        elif t == 'settlementBuilt':
+            flows['settlement_events'][who] += 1
+        elif t == 'cityBuilt':
+            flows['city_events'][who] += 1
+    board = state.board
+    players = {c.value: c for c in state.turn_order}
+    settlements = [board.player_settlement_count(players[c]) for c in colors]
+    cities = [board.player_city_count(players[c]) for c in colors]
+    roads = [board.player_road_count(players[c]) for c in colors]
+    rounds = rolls / 4
+    produced = flows['resources_produced']
+    out = {
+        'settlements_built': [max(0, s + c - SETUP_PIECES) for s, c in zip(settlements, cities)],
+        'cities': cities, 'roads_built': [max(0, r - SETUP_PIECES) for r in roads],
+        'resources_produced': produced,
+        'production_per_round': [round(x / rounds, 4) if rounds else None for x in produced],
+        'production_rank': _ranks(produced),
+        **{k: flows[k] for k in ('offers_proposed', 'offers_executed', 'trades_as_partner', 'bank_trades',
+                                 'cards_discarded')},
+        'dice_rolls': rolls, 'rounds': rounds,
+        # the event counts the board-derived pieces must equal (a cross-check, not a health input)
+        'pieces_consistent': flows['settlement_events'] == [max(0, s + c - SETUP_PIECES)
+                                                            for s, c in zip(settlements, cities)]
+        and flows['city_events'] == cities,
+    }
+    return out
+
+
+def candidate_mechanism(rows: list[dict]) -> dict | None:
+    """Means of the candidate seat's mechanism statistics over ``rows`` (rows without them are skipped)."""
+    picked = [(r['mechanism'], r['candidate_position'], r['candidate_won']) for r in rows if r.get('mechanism')]
+    if not picked:
+        return None
+
+    def avg(key, subset):
+        vals = [m[key][p] for m, p, _ in subset if m[key][p] is not None]
+        return round(mean(vals), 4) if vals else None
+    lost = [x for x in picked if not x[2]]
+    won = [x for x in picked if x[2]]
+    return {'games': len(picked), 'mean': {k: avg(k, picked) for k in MECHANISM_KEYS},
+            'mean_when_lost': {k: avg(k, lost) for k in MECHANISM_KEYS} if lost else None,
+            'mean_when_won': {k: avg(k, won) for k in MECHANISM_KEYS} if won else None,
+            'pieces_consistent': all(m['pieces_consistent'] for m, _, _ in picked)}
 
 
 def _task(args):
@@ -532,6 +652,7 @@ def summarize(rows: list[dict]) -> dict:
                       'wilson95': wilson(wins, games), 'wins_by_position': wins_by_position},
         'opponent_wins_by_slot': [opponents_won.get(k, 0) for k in (1, 2, 3)],
         'mean_turns': round(mean(r['turns'] for r in rows), 2) if rows else None,
+        'candidate_mechanism': candidate_mechanism(rows),
     }
 
 

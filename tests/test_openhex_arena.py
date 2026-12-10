@@ -491,3 +491,103 @@ def test_cli_refuses_existing_outputs_for_run_merge_and_pair(tmp_path):
         openhex_arena.run_matchup = original
     assert calls == [] and (tmp_path / 'run' / 'h.json').read_text() == 'completed'
     assert not (tmp_path / 'run' / 'summary.json').exists()
+
+
+# ------------------------------------------------------------------------------- mechanism statistics
+def test_production_ranks_average_ties():
+    assert arena._ranks([5, 9, 1, 3]) == [2.0, 1.0, 4.0, 3.0]
+    assert arena._ranks([4, 4, 1, 7]) == [2.5, 2.5, 4.0, 1.0]
+    assert arena._ranks([0, 0, 0, 0]) == [2.5] * 4
+
+
+class _E:
+    def __init__(self, type, player=None, **kw):
+        self.type, self.player = type, player
+        self.production = kw.get('production')
+        self.partner = kw.get('partner')
+        self.resources = kw.get('resources')
+
+
+class _Board:
+    def __init__(self, s, c, r):
+        self.s, self.c, self.r = s, c, r
+
+    def player_settlement_count(self, p):
+        return self.s[p.value]
+
+    def player_city_count(self, p):
+        return self.c[p.value]
+
+    def player_road_count(self, p):
+        return self.r[p.value]
+
+
+class _Color:
+    def __init__(self, value):
+        self.value = value
+
+
+def test_mechanism_stats_from_synthetic_events():
+    colors = ['red', 'blue', 'white', 'orange']
+    state = type('S', (), {})()
+    state.turn_order = [_Color(c) for c in colors]
+    state.board = _Board({'red': 2, 'blue': 1, 'white': 2, 'orange': 3}, {'red': 1, 'blue': 2, 'white': 0, 'orange': 0},
+                         {'red': 5, 'blue': 2, 'white': 2, 'orange': 9})
+    c = {k: _Color(k) for k in colors}
+    events = [_E('setupSettlementPlaced', c['red']), _E('setupResourcesGranted', c['red'], resources={'ore': 3})]
+    events += [_E('diceRolled', c[k]) for k in colors * 2]
+    events += [_E('resourcesProduced', production={c['red']: {'ore': 2, 'wood': 1}, c['blue']: {'wheat': 1}}),
+               _E('resourcesProduced', production={c['orange']: {'sheep': 3}, c['red']: {'brick': 1}}),
+               _E('tradeProposed', c['blue']), _E('tradeProposed', c['blue']), _E('tradeProposed', c['white']),
+               _E('tradeExecuted', c['blue'], partner=c['orange']), _E('bankTradeExecuted', c['white']),
+               _E('resourcesDiscarded', c['orange'], resources={'ore': 2, 'wood': 2}),
+               _E('settlementBuilt', c['red']), _E('cityBuilt', c['red']),
+               _E('settlementBuilt', c['blue']), _E('cityBuilt', c['blue']), _E('cityBuilt', c['blue']),
+               _E('settlementBuilt', c['orange'])]
+    m = arena.mechanism_stats(state, events, colors)
+    assert m['settlements_built'] == [1, 1, 0, 1] and m['cities'] == [1, 2, 0, 0] and m['roads_built'] == [3, 0, 0, 7]
+    assert m['resources_produced'] == [4, 1, 0, 3] and m['dice_rolls'] == 8 and m['rounds'] == 2
+    assert m['production_per_round'] == [2.0, 0.5, 0.0, 1.5] and m['production_rank'] == [1.0, 3.0, 4.0, 2.0]
+    assert m['offers_proposed'] == [0, 2, 1, 0] and m['offers_executed'] == [0, 1, 0, 0]
+    assert m['trades_as_partner'] == [0, 0, 0, 1] and m['bank_trades'] == [0, 0, 1, 0]
+    assert m['cards_discarded'] == [0, 0, 0, 4] and m['pieces_consistent'] is True
+    rows = [{'mechanism': m, 'candidate_position': 1, 'candidate_won': False},
+            {'mechanism': m, 'candidate_position': 0, 'candidate_won': True}, {'candidate_position': 0}]
+    summary = arena.candidate_mechanism(rows)
+    assert summary['games'] == 2 and summary['mean']['settlements_built'] == 1
+    assert summary['mean']['cities'] == 1.5 and summary['mean_when_lost']['production_rank'] == 3.0
+    assert summary['mean_when_won']['resources_produced'] == 4 and summary['pieces_consistent'] is True
+    assert arena.candidate_mechanism([{'candidate_position': 0}]) is None
+
+
+@needs_reference
+def test_mechanism_stats_of_a_real_game_match_the_engine(plugins):
+    from tools.openhex.client import LocalTable
+    produced = []
+    original = LocalTable.submit
+
+    def watch(self, color, action):
+        before = {p.color.value: sum(p.hand.values()) for p in self.state.players}
+        result = original(self, color, action)
+        if result['success'] and action.get('type') == 'rollDice':
+            # a roll's only hand change is production (a 7 produces nothing)
+            produced.append({c: sum(p.hand.values()) for c, p in ((p.color.value, p) for p in self.state.players)}
+                            | {'_before': before})
+        return result
+    LocalTable.submit = watch
+    try:
+        row, _ = arena.play_game(61, 0, SPECS)
+    finally:
+        LocalTable.submit = original
+    m = row['mechanism']
+    assert row['healthy'] and m['pieces_consistent']
+    by_color = {c: 0 for c in row['turn_order']}
+    for after in produced:
+        for c in by_color:
+            by_color[c] += after[c] - after['_before'][c]
+    assert m['resources_produced'] == [by_color[c] for c in row['turn_order']]
+    assert m['dice_rolls'] == len(produced) and sum(m['resources_produced']) > 0
+    # board points: final settlements (built + 2 setup - upgraded) + 2 per city
+    for k in range(4):
+        assert m['settlements_built'][k] + 2 + m['cities'][k] <= row['vp'][k]
+    assert sum(m['production_rank']) == 10
