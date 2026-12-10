@@ -1,4 +1,5 @@
 """Unit, symmetry-invariance, and parity tests for scripts/train_recipe.py and training speedups."""
+from argparse import Namespace
 from pathlib import Path
 import sys
 
@@ -230,3 +231,17 @@ def test_prefetch_batcher_early_close_does_not_deadlock():
     t0 = time.monotonic()
     it.close()
     assert time.monotonic() - t0 < 2.0
+
+
+
+@pytest.mark.parametrize('explicit', [False, True])
+def test_gate_refuses_undeclared_tiles_multi(tmp_path, explicit):
+    import arch_bakeoff
+
+    (tmp_path / 'base.pt').touch()
+    if not explicit:
+        (tmp_path / 'tiles_multi.pt').touch()
+    args = Namespace(out=tmp_path, arm='tiles_multi' if explicit else None, device='cpu')
+    with pytest.raises(ValueError, match='tiles_multi has no predeclared gate'):
+        arch_bakeoff.gate(args, {})
+    assert not (tmp_path / 'gate.json').exists()

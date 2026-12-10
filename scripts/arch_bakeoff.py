@@ -626,6 +626,9 @@ def ece(p, y, bins=ECE_BINS):
 
 
 def gate(args, cfg):
+    if getattr(args, 'arm', None) == 'tiles_multi' or (args.out / 'tiles_multi.pt').exists():
+        raise ValueError('tiles_multi has no predeclared gate; put its checkpoint in a separate training directory '
+                         'before evaluating the declared bake-off arms')
     import torch
     device = device_of(torch, args.device)
     board = layout()
