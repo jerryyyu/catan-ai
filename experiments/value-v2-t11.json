@@ -21,5 +21,7 @@
    20000
   ]
  },
- "note": "Stage 0 of the 2026-12-10 training plan (Jerry: 'Yes'). Re-encodes experiments/value-data-t11.json (producer identity bc180624\u2026, value net a20be3e1\u2026 = served T9 npz) with encoder v2 exactly as value-v2-tiles: end-of-turn rows, every 3rd row per game (offset seed % 3), float16 shards of 5,000 games; scripts/reencode_v2.py replays with the root's declared policy and drops truncated games, listing them in DONE.json. Predeclared before any re-encoding or training on this root."
+ "note": "Stage 0 of the 2026-12-10 training plan (Jerry: 'Yes'). Re-encodes experiments/value-data-t11.json (producer identity bc180624\u2026, value net a20be3e1\u2026 = served T9 npz) with encoder v2 exactly as value-v2-tiles: end-of-turn rows, every 3rd row per game (offset seed % 3), float16 shards of 5,000 games; scripts/reencode_v2.py replays with the root's declared policy and drops truncated games, listing them in DONE.json. Predeclared before any re-encoding or training on this root.",
+ "replay_leaf_tolerance": 1e-12,
+ "amendment": "2026-12-10, before any T11 re-encode shard (Jerry: \"I'm okay to replay on faster code and for future data, I don't want to replay again\"): re-encoding on main (63c0dd2 or later) is ~2.5x faster than on the producer source 509969d. Main plays T9-explore's games move for move (seed 4000000: 479/479 identical actions) but its planner leaf floats differ in the last bits, so the replay check keeps every feature, seat, turn and the winner exact and lets only the two stored leaf values (/100) differ by at most 1e-12. A divergent move still fails the check."
 }

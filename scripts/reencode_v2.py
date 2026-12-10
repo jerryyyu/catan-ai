@@ -33,6 +33,7 @@ def replay(args):
     seed, path, identity, point, stride, max_turns, *rest = args
     policy = rest[0] if rest else 'planner_offer_accept'
     expected_dtype = rest[1] if len(rest) > 1 else None
+    leaf_tolerance = float(rest[2]) if len(rest) > 2 else 0.0
     from catan_ai.bots import make_policy
     from catan_ai.encoding import encode
     from catan_ai.engine import Game
@@ -61,12 +62,12 @@ def replay(args):
         view = Observation.for_policy(game, seat, bots[seat])
         if point == 'roll' and game.phase == 'roll' and (game.turn, seat) not in seen:
             seen.add((game.turn, seat))
-            k = _row(k, keep, stored, game, seat, view, bots[seat], xs, ys, keys, encode, value_features)
+            k = _row(k, keep, stored, game, seat, view, bots[seat], xs, ys, keys, encode, value_features, leaf_tolerance)
         action = bots[seat].choose(view, seat)
         if (point == 'end_turn' and game.phase == 'actions' and action['type'] == 'end_turn'
                 and (game.turn, seat) not in seen):
             seen.add((game.turn, seat))
-            k = _row(k, keep, stored, game, seat, view, bots[seat], xs, ys, keys, encode, value_features)
+            k = _row(k, keep, stored, game, seat, view, bots[seat], xs, ys, keys, encode, value_features, leaf_tolerance)
         game.apply(seat, action)
     if k != len(stored) or game.winner != record['winner']:
         raise ValueError(f'seed {seed}: replay diverged ({k} of {len(stored)} rows)')
@@ -77,12 +78,24 @@ def replay(args):
     return seed, xs, ys, keys, hashlib.sha256(raw).hexdigest(), False
 
 
-def _row(k, keep, stored, game, seat, view, bot, xs, ys, keys, encode, value_features):
+def legacy_matches(legacy, stored, leaf_tolerance=0.0):
+    """The replayed legacy row equals the stored one. Every board/hand feature must match exactly; the last two
+    entries (the planner's leaf values / 100) may differ by at most ``leaf_tolerance``. A positive tolerance lets a
+    later source with bit-level leaf arithmetic changes (identical actions) replay an older root (2026-12-10: main
+    after #78/#87/#97/#99 plays T9's games move for move but its leaf floats differ in the last bits)."""
+    if len(legacy) != len(stored) or legacy[:-2] != stored[:-2]:
+        return False
+    if leaf_tolerance <= 0:
+        return legacy[-2:] == stored[-2:]
+    return all(abs(a - b) <= leaf_tolerance for a, b in zip(legacy[-2:], stored[-2:]))
+
+
+def _row(k, keep, stored, game, seat, view, bot, xs, ys, keys, encode, value_features, leaf_tolerance=0.0):
     row = stored[k]
     world = bot._world(view)
     leaves = [bot._value(world, s) for s in range(4)]
     legacy = value_features(view) + [leaves[seat] / 100, max(leaves[s] for s in range(4) if s != seat) / 100]
-    if row['seat'] != seat or row['turn'] != game.turn or legacy != row['features']:
+    if row['seat'] != seat or row['turn'] != game.turn or not legacy_matches(legacy, row['features'], leaf_tolerance):
         raise ValueError(f'stored row {k} (seat {row["seat"]}, turn {row["turn"]}) does not match the replay')
     if k in keep:
         xs.append(encode(view, world))
@@ -143,7 +156,7 @@ def main():
             for shard_start in range(0, n, cfg['shard_games']):
                 chunk = seeds[shard_start:shard_start + cfg['shard_games']]
                 jobs = [(s, by_seed[s][0], by_seed[s][1], cfg['point'], cfg['stride'], cfg['max_turns'],
-                         by_seed[s][2], by_seed[s][3]) for s in chunk]
+                         by_seed[s][2], by_seed[s][3], float(cfg.get('replay_leaf_tolerance', 0.0))) for s in chunk]
                 results = pool.map(replay, jobs, chunksize=4)
                 name = write_shard(args.output, split, shard_start // cfg['shard_games'], chunk, results)
                 sidecar = json.loads(name.with_suffix('.json').read_text())
