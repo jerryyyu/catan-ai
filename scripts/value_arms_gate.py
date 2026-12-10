@@ -17,6 +17,7 @@ complete. Anything missing leaves ``pass`` null; a smoke run never passes.
 """
 import argparse
 import json
+import math
 from pathlib import Path
 import random
 import sys
@@ -79,6 +80,17 @@ def verdict(arm, gate, parts, xe, xr, binding):
     return checks, (None if None in checks.values() else all(checks.values()))
 
 
+def parity_check(cfg, arm, saved):
+    """A grow arm passes only with its recorded step-zero parity, made under this declaration's check."""
+    if not cfg['arms'].get(arm, {}).get('grow'):
+        return None
+    ev, decl = saved.get('step0_parity'), cfg.get('step0_parity') or {}
+    return bool(ev and ev.get('pass') and all(ev.get(k) == decl.get(k) for k in ('root', 'split', 'rows', 'tolerance'))
+                and ev.get('reference_pt_sha256') == cfg['reference']['pt_sha256']
+                and isinstance(ev.get('max_abs_logit_error'), (int, float)) and math.isfinite(ev['max_abs_logit_error'])
+                and ev['max_abs_logit_error'] <= decl['tolerance'])
+
+
 def main(argv=None):
     import torch
     parser = argparse.ArgumentParser(description=__doc__)
@@ -136,6 +148,10 @@ def main(argv=None):
     binding = [f'new: {p}' for p in bind_xeval(xe, va.sha256(model), script, corpus)] + \
               [f'reference: {p}' for p in bind_xeval(xr, cfg['reference']['pt_sha256'], script, corpus)]
     checks, passed = verdict(args.arm, gate, parts, xe, xr, binding)
+    parity = parity_check(cfg, args.arm, new)
+    if parity is not None:
+        checks['step0_parity'] = parity
+        passed = None if passed is None else (passed and parity)
     if smoke:
         passed = None
     out = {'arm': args.arm, 'declaration_sha256': va.sha256(args.config), 'script_sha256': va.sha256(__file__),
