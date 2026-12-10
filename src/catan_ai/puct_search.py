@@ -55,7 +55,7 @@ import time
 
 from .belief import BeliefFailure
 from .card_planner import _fold, resource_estimates
-from .encoding import encode
+from .encoding import encode_world
 from .engine import Resource, longest_road
 from .observation import Observation
 from .pv_search import DECK_PRIOR, REPLACEABLE, PVSearchTilesPlanner, PVSearchV2BFixPlanner, served_sequences
@@ -283,7 +283,7 @@ def sample_hand(rng, estimate, total, supply):
 
 def light_copy(world):
     """A copy without the event history and without recording (legality checks, leaves)."""
-    copy = deepcopy(world, {id(world.board): world.board, id(world.events): []})
+    copy = world.clone(copy_rng=True, copy_events=False)
     copy.record_events = False
     return copy
 
@@ -410,7 +410,7 @@ class CatanEnv:
     # -- sampling
     def sample(self, index):
         rng = random.Random(int(hashlib.sha256(f'{self.key}|{index}'.encode()).hexdigest()[:16], 16))
-        world = deepcopy(self.base, {id(self.base.board): self.base.board})
+        world = self.base.clone()
         supply = {r: 19 - world.players[self.seat].resources[r] for r in _RESOURCES}
         for s, player in enumerate(world.players):
             if s != self.seat:
@@ -630,7 +630,7 @@ class PUCTSearchPlanner(PVSearchTilesPlanner):
         root = public_projection(view)
 
         def placement(action):
-            child = deepcopy(root, {id(root.board): root.board})
+            child = root.clone(copy_seats=(seat,))
             child.players[seat].settlements.add(action['vertex'])
             return self._value(child, seat)
         legal = view.legal_actions(seat)
@@ -639,14 +639,7 @@ class PUCTSearchPlanner(PVSearchTilesPlanner):
 
     # -- leaf value: the tiles net on the afterstate from our view and belief
     def leaf_value(self, world, seat, hands):
-        view = Observation.from_game(world, seat, include_events=False)
-        belief = public_projection(view)
-        belief.robber_tile = world.robber_tile
-        for s, player in enumerate(belief.players):
-            if s != seat:
-                player.resources = {r: hands[s][r] for r in _RESOURCES}
-                player.development = [('knight', -1)] * view.players[s].development_count
-        logit = float(self.net.logits([encode(view, belief)])[0])
+        logit = float(self.net.logits([encode_world(world, seat, opp_hands=hands)])[0])
         return 1 / (1 + math.exp(-logit))
 
     # -- search

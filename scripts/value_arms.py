@@ -7,8 +7,15 @@ as its declaration says:
 * ``data``: the declared shard roots it trains on (each bound to its data declaration; see ``check_roots``);
 * ``size``: tiles {d, heads, mlp, layers, dropout} (T7);
 * ``init_from: reference`` warm-starts from the served checkpoint and keeps its standardization (T8);
+* ``grow``: with ``init_from``, appends that many encoder layers whose attention output projection and second
+  feed-forward linear start at zero, so the grown net computes exactly the reference at step 0 (pre-norm
+  residual blocks; issue #92, the zero-init expansion borrowed from Qatan's method);
 * ``phase``: per-root 0/1 flag added to the global token through a learned vector (S1); served rows are phase 0;
-* ``weight``: per-root loss weight (S2).
+* ``weight``: per-root loss weight (S2);
+* ``sample``: per-root row count drawn (seeded, without replacement) from that root's train rows (OH1: an
+  equal-size on-policy sample beside the OpenHex rows).
+
+A root may declare its own ``validation_games`` (default ``common``'s), for roots with few games (OpenHex).
 
 Validation rows are each root's last ``validation_games`` train games; the epoch is chosen on the validation
 rows of the ``selection`` roots only (end-of-turn rows of the original and on-policy data).
@@ -27,10 +34,17 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import arch_bakeoff as ab  # noqa: E402
 from artifact_guard import producer_provenance as provenance, publish, refuse_existing  # noqa: E402
-from train_value_v2 import DATA_KEYS, make_optimizer, shards, symmetry_index  # noqa: E402
+from train_value_v2 import DATA_KEYS, iter_shards, make_optimizer, shard_rows, shards, symmetry_index  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 DECL = ROOT / 'experiments' / 'value-arms.json'
+
+
+def peak_rss():
+    """Peak resident set size of this process in bytes (ru_maxrss is bytes on macOS, KiB on Linux)."""
+    import resource
+    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return rss if sys.platform == 'darwin' else rss * 1024
 
 
 def sha256(path):
@@ -60,12 +74,32 @@ def arm_spec(cfg, name):
     if name not in cfg['arms']:
         raise ValueError(f'arm {name} is not declared')
     spec = cfg['arms'][name]
-    unknown = set(spec) - {'purpose', 'data', 'size', 'init_from', 'phase', 'weight', 'common'}
+    unknown = set(spec) - {'purpose', 'data', 'size', 'init_from', 'phase', 'weight', 'common', 'grow', 'sample'}
     if unknown:
         raise ValueError(f'{name}: undeclared keys {sorted(unknown)}')
     if any(r not in cfg['roots'] for r in spec['data']):
         raise ValueError(f'{name}: data root not declared')
+    if spec.get('grow') and (spec.get('init_from') != 'reference' or spec.get('size')):
+        raise ValueError(f'{name}: grow needs init_from reference and no size override')
+    if any(r not in spec['data'] or int(n) <= 0 for r, n in spec.get('sample', {}).items()):
+        raise ValueError(f'{name}: sample names a root it does not train on, or a non-positive count')
     return {**cfg['common'], **spec.get('common', {})}, spec
+
+
+def grow_from(torch, net, state, base_layers):
+    """Load ``state`` (a ``base_layers``-layer tiles net) into the deeper ``net`` and zero the new layers' residual
+    branches: the pre-norm block x + attn(norm1 x) + ff(norm2 .) is then the identity, so outputs are unchanged."""
+    missing, unexpected = net.load_state_dict(state, strict=False)
+    new = [i for i in range(len(net.encoder.layers)) if i >= base_layers]
+    if unexpected or any(not k.startswith(tuple(f'encoder.layers.{i}.' for i in new)) for k in missing):
+        raise ValueError(f'grow: state does not match the base net (missing {missing[:3]}, unexpected {unexpected[:3]})')
+    with torch.no_grad():
+        for i in new:
+            layer = net.encoder.layers[i]
+            for t in (layer.self_attn.out_proj.weight, layer.self_attn.out_proj.bias, layer.linear2.weight,
+                      layer.linear2.bias):
+                t.zero_()
+    return new
 
 
 def check_roots(cfg, runs, names):
@@ -81,20 +115,35 @@ def check_roots(cfg, runs, names):
         differ = [k for k in DATA_KEYS if made.get(k) != decl.get(k)]
         if differ:
             raise ValueError(f'{name}: shards not made under {root["declaration"]} (differs on {differ})')
+        pin = root.get('pin')
+        if pin:  # Codex HOLD @66e1289: the declared dataset digest and its producing engine bind admission
+            sealed = json.loads(done.read_text())
+            if sealed.get('arrays_sha256') != pin['arrays_sha256']:
+                raise ValueError(f'{name}: shard arrays differ from the pinned dataset digest')
+            if 'openhex_commit' in pin and (sealed.get('openhex') or {}).get('commit') != pin['openhex_commit']:
+                raise ValueError(f'{name}: shards were not produced on the pinned OpenHex engine')
         out[name] = (Path(runs) / root['shards'], decl['split'])
     return out
 
 
 def load(cfg, spec, roots, max_rows, seed):
-    """Concatenated train rows with per-row phase, weight, validation and selection masks."""
+    """Concatenated train rows with per-row phase, weight, validation and selection masks.
+
+    A full run (no ``max_rows``) fills one preallocated array shard by shard, holding a single shard beyond the
+    result (Codex HOLD @ba6db8b: concatenating ~16.5M rows held the data twice on a 96 GiB host). Rows, order
+    and identities are the same as the concatenating path, which smoke runs keep (they subsample per root)."""
+    if not max_rows:
+        return load_bounded(cfg, spec, roots, seed)
     parts, ident = [], {}
     for name in spec['data']:
         path, split = roots[name]
         d = ab.subsample(shards(path, 'train'), max_rows, seed)
+        if name in spec.get('sample', {}):
+            d = ab.subsample(d, int(spec['sample'][name]), seed)
         lo, n = split['train']
         if d['game'].min() < lo or d['game'].max() >= lo + n:
             raise ValueError(f'{name}: train rows outside the declared split')
-        val = d['game'] >= lo + n - cfg['common']['validation_games']
+        val = d['game'] >= lo + n - cfg['roots'][name].get('validation_games', cfg['common']['validation_games'])
         k = len(d['y'])
         parts.append((d['x'], d['y'], np.full(k, spec.get('phase', {}).get(name, 0), np.float32),
                       np.full(k, spec.get('weight', {}).get(name, 1.0), np.float32), val,
@@ -103,6 +152,82 @@ def load(cfg, spec, roots, max_rows, seed):
                        'done_sha256': sha256(Path(path) / 'DONE.json')}
     cat = [np.concatenate([p[i] for p in parts]) for i in range(6)]
     return cat, ident
+
+
+def load_bounded(cfg, spec, roots, seed):
+    sizes = {name: shard_rows(roots[name][0], 'train') for name in spec['data']}
+    # A sampled root keeps exactly the rows ab.subsample would (same generator, same draw over the root's rows).
+    keeps = {name: np.sort(np.random.default_rng(seed).choice(sizes[name], int(k), replace=False))
+             for name, k in spec.get('sample', {}).items() if int(k) < sizes[name]}
+    total = sum(len(keeps[name]) if name in keeps else sizes[name] for name in spec['data'])
+    x = y = game = None
+    phase, weight = np.empty(total, np.float32), np.empty(total, np.float32)
+    val, select = np.empty(total, bool), np.empty(total, bool)
+    ident, at = {}, 0
+    for name in spec['data']:
+        path, split = roots[name]
+        lo, n = split['train']
+        info, start, seen = {}, at, 0
+        keep = keeps.get(name)
+        for arrays in iter_shards(path, 'train', info):
+            n_rows = len(arrays['y'])
+            if keep is not None:
+                local = keep[(keep >= seen) & (keep < seen + n_rows)] - seen
+                arrays = {k: arrays[k][local] for k in ('x', 'y', 'game')}
+            seen += n_rows
+            k = len(arrays['y'])
+            if x is None:
+                x = np.empty((total, arrays['x'].shape[1]), arrays['x'].dtype)
+                y, game = np.empty(total, arrays['y'].dtype), np.empty(total, arrays['game'].dtype)
+            if seen > sizes[name]:
+                raise ValueError(f'{name}: shards hold more rows than their sidecars declare')
+            x[at:at + k], y[at:at + k], game[at:at + k] = arrays['x'], arrays['y'], arrays['game']
+            at += k
+        if seen != sizes[name]:
+            raise ValueError(f'{name}: shards hold {seen} rows, sidecars declare {sizes[name]}')
+        g = game[start:at]
+        if g.min() < lo or g.max() >= lo + n:
+            raise ValueError(f'{name}: train rows outside the declared split')
+        phase[start:at] = spec.get('phase', {}).get(name, 0)
+        weight[start:at] = spec.get('weight', {}).get(name, 1.0)
+        val[start:at] = g >= lo + n - cfg['roots'][name].get('validation_games', cfg['common']['validation_games'])
+        select[start:at] = name in cfg['selection']
+        ident[name] = {'identity': info['identity'], 'arrays_sha256': info['arrays_sha256'],
+                       'done_sha256': sha256(Path(path) / 'DONE.json')}
+    return [x, y, phase, weight, val, select], ident
+
+
+def step0_parity(torch, cfg, reference, net, runs, device):
+    """t12b's declared check (Codex HOLD @ba6db8b): the grown net's logits equal the pinned reference's on a fixed
+    batch of real rows (the first ``rows`` rows of the declared root's split, stored order), with the reference's
+    standardization, on the training device. Returns the evidence; raises when it exceeds the tolerance."""
+    decl = cfg.get('step0_parity')
+    if not decl:
+        raise ValueError('grow arms need a declared step0_parity check')
+    path, _ = check_roots(cfg, runs, [decl['root']])[decl['root']]
+    data = shards(path, decl['split'])
+    xs = np.ascontiguousarray(data['x'][:decl['rows']])
+    if len(xs) != decl['rows']:
+        raise ValueError('step0_parity: fewer rows than declared')
+    base = ab.make_net(torch, 'tiles', ab.layout(), size=reference.get('size'))
+    base.load_state_dict(reference['state'])
+    mean, sd = reference['mean'].to(device), reference['sd'].to(device)
+    base, net = base.to(device).eval(), net.eval()
+    worst = 0.
+    with torch.no_grad():
+        for lo in range(0, len(xs), 1024):
+            xb = (torch.from_numpy(xs[lo:lo + 1024]).to(device).float() - mean) / sd
+            a, b = base(xb), net(xb)
+            if not (bool(torch.isfinite(a).all()) and bool(torch.isfinite(b).all())):
+                raise ValueError('step0_parity: non-finite logits (Codex HOLD @14a5a6e: max() would skip a NaN)')
+            worst = max(worst, float((a - b).abs().max()))
+    out = {'root': decl['root'], 'split': decl['split'], 'rows': decl['rows'], 'tolerance': decl['tolerance'],
+           'rows_sha256': hashlib.sha256(xs.tobytes()).hexdigest(), 'split_identity': data['identity'],
+           'reference_pt_sha256': cfg['reference']['pt_sha256'], 'device': str(device),
+           'max_abs_logit_error': worst, 'pass': worst <= decl['tolerance']}
+    if not out['pass']:
+        raise ValueError(f'step0_parity: max |logit error| {worst} exceeds {decl["tolerance"]}')
+    return out
 
 
 def train(args, cfg):
@@ -119,18 +244,28 @@ def train(args, cfg):
         raise ValueError('empty fit or selection-validation rows')
     perms_cpu = symmetry_index(torch)
     use_phase = bool(spec.get('phase'))
-    net = ab.make_net(torch, 'tiles', board, size=spec.get('size'), phase=use_phase)
+    size = spec.get('size')
     reference = None
     if spec.get('init_from') == 'reference':
         ref_path = Path(args.runs) / cfg['reference']['pt']
         if sha256(ref_path) != cfg['reference']['pt_sha256']:
             raise ValueError('reference checkpoint differs from the declared served checkpoint')
         reference = torch.load(ref_path, weights_only=False, map_location='cpu')
-        net.load_state_dict(reference['state'])
+        base_layers = (reference.get('size') or {}).get('layers', ab.TILES_LAYERS)
+        if spec.get('grow'):
+            size = {**(reference.get('size') or {}), 'layers': base_layers + int(spec['grow'])}
+    net = ab.make_net(torch, 'tiles', board, size=size, phase=use_phase)
+    if reference is not None:
+        if spec.get('grow'):
+            grow_from(torch, net, reference['state'], base_layers)
+        else:
+            net.load_state_dict(reference['state'])
         mean, sd = reference['mean'], reference['sd']
     else:
         mean, sd = ab.standardization(torch, x, fit_rows, perms_cpu)
     net = net.to(device)
+    parity = step0_parity(torch, cfg, reference, net, args.runs, device) if spec.get('grow') else None
+    net.train()
     perms, dmean, dsd = perms_cpu.to(device), mean.to(device), sd.to(device)
     params = sum(p.numel() for p in net.parameters())
     batch = common['batch']
@@ -172,13 +307,15 @@ def train(args, cfg):
     smoke = bool(args.max_rows or args.epochs)
     path = args.out / f'{args.arm}.pt'
     publish(path, lambda tmp: torch.save({
-        'arm': 'tiles', 'value_arm': args.arm, 'state': best[2], 'mean': mean, 'sd': sd, 'size': spec.get('size'),
+        'arm': 'tiles', 'value_arm': args.arm, 'state': best[2], 'mean': mean, 'sd': sd, 'size': size,
         'epoch': best[1], 'val_bce': best[0], 'config': cfg, 'train': ident, 'params': params, 'smoke': smoke,
         'init_from_sha256': cfg['reference']['pt_sha256'] if reference is not None else None,
+        'step0_parity': parity, 'peak_rss_bytes': peak_rss(),
         'provenance': provenance()}, tmp))
     return {'arm': args.arm, 'fit_rows': len(fit_rows), 'selection_val_rows': len(val_rows), 'chosen_epoch': best[1],
             'chosen_val_bce': best[0], 'history': history, 'params': params, 'device': str(device), 'smoke': smoke,
             'train': ident, 'model_sha256': sha256(path), 'seconds': time.monotonic() - started,
+            'step0_parity': parity, 'peak_rss_bytes': peak_rss(),
             'provenance': provenance()}
 
 

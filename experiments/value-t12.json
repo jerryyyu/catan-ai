@@ -1,0 +1,131 @@
+{
+ "name": "value-t12",
+ "stage": "offline gate (Stage 1 of the 2026-12-10 training plan: T9 line on T10+T11)",
+ "decision": "Jerry 2026-12-10: 'Yes' to the training plan (Stage 0 data, Stage 1 T9 line, Stage 2 unified). Issues #92 (warm start + zero-init widening); #93 teacher and #94 ranking get their own declarations.",
+ "reference": {
+  "pt": "value-arms-v1/t9.pt",
+  "pt_sha256": "db4bc28e01b37dd74f963ff3b8cddd7789a0f22e8ace1a0bc73f99541cc60c12",
+  "note": "the served planner_pv2_tiles_va_t9 checkpoint (checkpoints/value_tiles_va_t9.meta.json pt_sha256; npz a20be3e1\u2026)"
+ },
+ "out_dir": "value-t12-v1",
+ "roots": {
+  "original": {
+   "shards": "value-v2-100k-shards",
+   "declaration": "value-v2-100k.json"
+  },
+  "onpolicy": {
+   "shards": "value-v2-tiles-shards",
+   "declaration": "value-v2-tiles.json"
+  },
+  "t10": {
+   "shards": "value-v2-t10-shards",
+   "declaration": "value-v2-t10.json"
+  },
+  "t11": {
+   "shards": "value-v2-t11-shards",
+   "declaration": "value-v2-t11.json"
+  }
+ },
+ "selection": [
+  "original",
+  "onpolicy",
+  "t10",
+  "t11"
+ ],
+ "common": {
+  "optimizer": "adamw",
+  "learning_rate": 0.0007,
+  "weight_decay": 0.05,
+  "schedule": "cosine",
+  "warmup_fraction": 0.03,
+  "augment": "one of the 12 hex symmetries per row per batch (encoder-v2 permutation applied before any structuring)",
+  "epochs": 12,
+  "batch": 4096,
+  "validation_games": 5000,
+  "seed": 0,
+  "epoch_selection": "lowest validation BCE of P(I win) on the last 5,000 train games of every selection root; never test"
+ },
+ "arms": {
+  "t12s": {
+   "purpose": "control: the T9 recipe from scratch on all four roots (what more data alone buys)",
+   "data": [
+    "original",
+    "onpolicy",
+    "t10",
+    "t11"
+   ]
+  },
+  "t12a": {
+   "purpose": "#92 arm A: T9 warm start (weights and standardization), fine-tuned on all four roots",
+   "data": [
+    "original",
+    "onpolicy",
+    "t10",
+    "t11"
+   ],
+   "init_from": "reference",
+   "common": {
+    "learning_rate": 0.0002,
+    "epochs": 4
+   }
+  },
+  "t12b": {
+   "purpose": "#92 arm B: A plus 2 zero-initialized encoder layers (identical to T9 at step 0)",
+   "data": [
+    "original",
+    "onpolicy",
+    "t10",
+    "t11"
+   ],
+   "init_from": "reference",
+   "grow": 2,
+   "common": {
+    "learning_rate": 0.0002,
+    "epochs": 4
+   }
+  }
+ },
+ "gate": {
+  "reference_note": "every arm vs the served T9 on the same rows; game-clustered bootstrap, 1000 resamples, seed 31; one-sided 1st-percentile lower bound (Bonferroni over the 3 arms at .05 is .0167; the 1st percentile is stricter)",
+  "tests": {
+   "original": -0.005,
+   "onpolicy": -0.005,
+   "t10": -0.005,
+   "t11": 0.0
+  },
+  "all_arms": {
+   "original_test_lcb_gt": -0.005,
+   "onpolicy_test_lcb_gt": -0.005,
+   "xeval_margin": 0.002,
+   "xeval": "scripts/cross_eval_arch.py on runs/pv2-test-v2 (both receipts from this tree, no TTA, corpus recomputed): new pick - served >= reference pick - served - margin, new receipt eligible"
+  },
+  "capacity_arms": {
+   "arms": [
+    "t12s",
+    "t12a",
+    "t12b"
+   ],
+   "gain_root": "t11",
+   "gain_lcb_gt": 0.0
+  },
+  "selection": "among passing arms, the highest T11-test AUC point goes to DEV; ties to the smaller net",
+  "reported": [
+   "test AUC, log loss, ECE10 on every gated test (original, on-policy, T10 3595000+5000, T11 4380000+20000)",
+   "params, chosen epoch, train seconds",
+   "peak RSS of each training run (bounded loader)"
+  ],
+  "on_fail": "recorded; no screen for that arm",
+  "on_pass": "a separately predeclared DEV of the selected arm vs planner_pv2_tiles_va_t9 under the 2026-11-10 policy (self 3x served T9 + paired JSettlers), seeds checked with scripts/check_seed_blocks.py"
+ },
+ "order": "ultra after T11 ends: re-encode T10 then T11 (CPU); then train t12a, t12b, t12s on MPS in that order; gate each as it finishes",
+ "stage2_note": "The unified encoder (Codex lane, #84/#85) trains on the same value-v2-t10/t11 roots in its own declaration and is gated on the same T11 test split against T9 and the selected T12 arm; the selected arm is its distillation teacher.",
+ "note": "Predeclared 2026-12-10 before any re-encoding or training on T10/T11. Weights stay local (no committed weights).",
+ "step0_parity": {
+  "root": "t11",
+  "split": "test",
+  "rows": 4096,
+  "tolerance": 1e-05,
+  "note": "t12b only: before any optimizer step, the grown net and the pinned T9 (its own standardization) score the first 4,096 rows of the T11 test split (stored order) on the training device; max |logit difference| must be <= 1e-5 or training refuses to start. The evidence (rows sha256, split identity, error) is saved in the checkpoint and train receipt; the gate requires it (Codex HOLD @ba6db8b). Not used for fitting or selection."
+ },
+ "memory_note": "Codex HOLD @ba6db8b: about 16.5M train rows x 1,324 float16 features = ~43.6 GB. value_arms.load fills one preallocated array shard by shard (one shard held beyond it), so the peak is about the data once plus training, against ultra's 96 GiB; peak RSS is recorded."
+}

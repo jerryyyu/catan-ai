@@ -55,7 +55,8 @@ def test_data_blocks_overlap_no_declared_evaluation_block(name):
     from check_seed_blocks import overlaps
     first, count = json.loads((ROOT / 'experiments' / name).read_text())['seeds']
     last = first + count - 1
-    _, hits = overlaps(first, last, tree=ROOT, own={name})
+    # the encoder-v2 re-encode of the same games (value-v2-t1x.json) declares the same seeds by construction
+    _, hits = overlaps(first, last, tree=ROOT, own={name, name.replace('value-data-', 'value-v2-')})
     assert hits == []
     assert not [r for r in RESERVED_OFF_MAIN if r[0] <= last and r[1] >= first]
 

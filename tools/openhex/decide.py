@@ -116,7 +116,12 @@ class Bridge:
             reply.update(self._discard(game, policy, seat, ctx))
         else:
             view = replace(obs, actions=allowed)
+            setup_log = getattr(policy, 'diagnostics', {}).get('setup')
+            before = len(setup_log) if isinstance(setup_log, list) else None
             action = normalized(policy.choose(view, seat))
+            if before is not None and len(setup_log) > before:
+                # Opening-search receipts (Codex HOLD @e651c6b): mode, ranking, fallback and timing per decision.
+                reply['opening'] = {**setup_log[-1], 'identity': policy.diagnostics.get('identity')}
             if action.get('type') != 'offer_trade' and action not in allowed:
                 chosen = preferred_fallback(allowed)
                 if chosen is None:
