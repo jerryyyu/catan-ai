@@ -11,7 +11,11 @@ as its declaration says:
   feed-forward linear start at zero, so the grown net computes exactly the reference at step 0 (pre-norm
   residual blocks; issue #92, the zero-init expansion borrowed from Qatan's method);
 * ``phase``: per-root 0/1 flag added to the global token through a learned vector (S1); served rows are phase 0;
-* ``weight``: per-root loss weight (S2).
+* ``weight``: per-root loss weight (S2);
+* ``sample``: per-root row count drawn (seeded, without replacement) from that root's train rows (OH1: an
+  equal-size on-policy sample beside the OpenHex rows).
+
+A root may declare its own ``validation_games`` (default ``common``'s), for roots with few games (OpenHex).
 
 Validation rows are each root's last ``validation_games`` train games; the epoch is chosen on the validation
 rows of the ``selection`` roots only (end-of-turn rows of the original and on-policy data).
@@ -63,13 +67,15 @@ def arm_spec(cfg, name):
     if name not in cfg['arms']:
         raise ValueError(f'arm {name} is not declared')
     spec = cfg['arms'][name]
-    unknown = set(spec) - {'purpose', 'data', 'size', 'init_from', 'phase', 'weight', 'common', 'grow'}
+    unknown = set(spec) - {'purpose', 'data', 'size', 'init_from', 'phase', 'weight', 'common', 'grow', 'sample'}
     if unknown:
         raise ValueError(f'{name}: undeclared keys {sorted(unknown)}')
     if any(r not in cfg['roots'] for r in spec['data']):
         raise ValueError(f'{name}: data root not declared')
     if spec.get('grow') and (spec.get('init_from') != 'reference' or spec.get('size')):
         raise ValueError(f'{name}: grow needs init_from reference and no size override')
+    if any(r not in spec['data'] or int(n) <= 0 for r, n in spec.get('sample', {}).items()):
+        raise ValueError(f'{name}: sample names a root it does not train on, or a non-positive count')
     return {**cfg['common'], **spec.get('common', {})}, spec
 
 
@@ -112,10 +118,12 @@ def load(cfg, spec, roots, max_rows, seed):
     for name in spec['data']:
         path, split = roots[name]
         d = ab.subsample(shards(path, 'train'), max_rows, seed)
+        if name in spec.get('sample', {}):
+            d = ab.subsample(d, int(spec['sample'][name]), seed)
         lo, n = split['train']
         if d['game'].min() < lo or d['game'].max() >= lo + n:
             raise ValueError(f'{name}: train rows outside the declared split')
-        val = d['game'] >= lo + n - cfg['common']['validation_games']
+        val = d['game'] >= lo + n - cfg['roots'][name].get('validation_games', cfg['common']['validation_games'])
         k = len(d['y'])
         parts.append((d['x'], d['y'], np.full(k, spec.get('phase', {}).get(name, 0), np.float32),
                       np.full(k, spec.get('weight', {}).get(name, 1.0), np.float32), val,
