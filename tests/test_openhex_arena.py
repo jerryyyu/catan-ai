@@ -521,14 +521,19 @@ def _dev_config(tmp_path, monkeypatch, seeds=1500, specs=None, status='ready'):
 def test_dev_declaration_is_a_powered_predeclared_safety_screen():
     config, _ = arena.load_config(DEV)
     assert config['role'] == arena.DEV_ROLE and config['status'] != 'ready'
-    assert [g['field'] for g in config['gates']] == ['F1'] and config['gates'][0]['min_point'] is None
+    assert [g['field'] for g in config['gates']] == ['F1']
+    gate = config['gates'][0]
+    assert (gate['min_point'], gate['min_lcb'], gate['max_rejected']) == (.03, 0.0, 0) and gate['max_p95_ms'] == 2000
+    assert {m['name'] for m in config['matchups']} == {'f1-oh', 'f1-oh-e', 'f1-oh-t', 'f1-oh-a', 'f1-t9'}
+    assert all(m['opponents'] == ['ours:planner_pv2_tiles_va_t9'] * 3 for m in config['matchups'])
+    assert {r['candidate'] for r in config['reported']} == {'f1-oh-e', 'f1-oh-t', 'f1-oh-a'}
     power = arena.check_power(config)
-    assert power['joint'] >= config['power']['power'] and power['seeds'] == 1500
+    assert power['joint'] >= config['power']['power'] and power['seeds'] == 200
     smoke, _ = arena.load_config(ROOT / 'experiments' / 'openhex-tuned-smoke.json')
     assert 'gates' not in smoke and smoke.get('role') != arena.DEV_ROLE and smoke['seeds'][0] != config['seeds'][0]
 
 
-@pytest.mark.parametrize('seeds', [1, 127, 600])
+@pytest.mark.parametrize('seeds', [1, 127, 150])
 def test_admission_refuses_an_underpowered_seed_count(seeds):
     config, _ = arena.load_config(DEV)
     config['seeds'] = [9710000, seeds]
@@ -605,18 +610,21 @@ def _gate_config(seeds):
 
 
 def test_verdict_applies_every_gate_check_jointly():
-    seeds = list(range(9710000, 9710600))   # identical shares: floored LCB -.0168 > -.02 at 600 seeds
+    seeds = list(range(9710000, 9710600))
     config = _gate_config(seeds)
     rng = random.Random(8)
-    same = {s: rng.choice([0, .25, .5]) for s in seeds}
-    ok = arena.verdict(config, _dev_receipts(config, same, same))
+    ctrl = {s: rng.choice([0, .25, .5]) for s in seeds}
+    better = {s: v + (.25 if i % 4 == 0 else 0) for i, (s, v) in enumerate(ctrl.items())}   # +6.25 pp
+    ok = arena.verdict(config, _dev_receipts(config, better, ctrl))
     assert ok['verdict'] == 'PASS' and all(ok['gates']['F1']['checks'].values())
-    slow = arena.verdict(config, _dev_receipts(config, same, same, p95=2500.0))
+    slow = arena.verdict(config, _dev_receipts(config, better, ctrl, p95=2500.0))
     assert slow['verdict'] == 'FAIL' and not slow['gates']['F1']['checks']['p95_ms']
-    rejected = arena.verdict(config, _dev_receipts(config, same, same, rejected=1))
+    rejected = arena.verdict(config, _dev_receipts(config, better, ctrl, rejected=1))
     assert rejected['verdict'] == 'FAIL' and not rejected['gates']['F1']['checks']['rejected_actions']
-    worse = {s: max(0.0, v - .25) for s, v in same.items()}
-    assert arena.verdict(config, _dev_receipts(config, worse, same))['verdict'] == 'FAIL'
+    small = {s: v + (.25 if i % 10 == 0 else 0) for i, (s, v) in enumerate(ctrl.items())}    # +2.5 pp < +3 pp
+    out = arena.verdict(config, _dev_receipts(config, small, ctrl))
+    assert out['verdict'] == 'FAIL' and not out['gates']['F1']['checks']['point'] and out['gates']['F1']['checks']['lcb']
+    assert arena.verdict(config, _dev_receipts(config, ctrl, ctrl))['verdict'] == 'FAIL'
 
 
 def test_dev_pairs_need_matching_sealed_admissions():
