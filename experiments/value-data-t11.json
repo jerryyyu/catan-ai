@@ -1,0 +1,29 @@
+{
+  "name": "value-data-t11",
+  "stage": "data-generation",
+  "schema": 2,
+  "policy": "planner_pv2_tiles_va_t9_explore",
+  "max_turns": 1000,
+  "seeds": [
+    4000000,
+    400000
+  ],
+  "decision_rate": 0.0,
+  "candidates": 4,
+  "playouts": 0,
+  "value_points": [
+    "roll",
+    "end_turn"
+  ],
+  "split": {
+    "train": [
+      4000000,
+      380000
+    ],
+    "test": [
+      4380000,
+      20000
+    ]
+  },
+  "note": "T11 (Jerry 2026-12-09: 'i meant 500k games' / 'sounds good'): 400,000 further self-play games of planner_pv2_tiles_va_t9_explore, the same producer, policy, weights (value_tiles_va_t9.npz sha256 a20be3e1...), exploration rate (.05, seeded rng) and fields as value-data-t10, on fresh seeds 4000000-4399999 (moved from 3600000+ after Codex HOLD @11c0780: Codex's unified DEV screens on open branches used 3640000-3642047; the new block was checked with scripts/check_seed_blocks.py against every experiment config on every remote branch and against the sealed receipts on ultra, 0 overlaps); split train 380,000 / test 20,000. Runs on ultra through scripts/cython_run.py after value-t10-v1 ends. Together with T10 this is 500k games (about 12M end-of-turn rows at stride 3). Training arms over original + T10 + T11, with a model-size sweep, are predeclared separately before any training or test read. Predeclared 2026-12-09 before any game."
+}
