@@ -34,7 +34,30 @@ def test_declarations_are_consistent():
     t10 = json.loads((ROOT / 'experiments' / 'value-data-t10.json').read_text())
     assert t10['policy'] == 'planner_pv2_tiles_va_t9_explore' and t10['seeds'] == [3500000, 100000]
     assert t10['split'] == {'train': [3500000, 95000], 'test': [3595000, 5000]}
+    t11 = json.loads((ROOT / 'experiments' / 'value-data-t11.json').read_text())
+    assert t11['policy'] == t10['policy'] and t11['seeds'] == [4000000, 400000]
+    assert t11['split'] == {'train': [4000000, 380000], 'test': [4380000, 20000]}
+    assert t11['seeds'][0] >= t10['seeds'][0] + t10['seeds'][1]  # disjoint from T10
+    assert {k: t11[k] for k in ('max_turns', 'decision_rate', 'candidates', 'playouts', 'value_points', 'schema')} == \
+        {k: t10[k] for k in ('max_turns', 'decision_rate', 'candidates', 'playouts', 'value_points', 'schema')}
     assert 'self_served' in dev['tables'] and 'jsettlers' in dev['tables']
+
+
+# Evaluation blocks declared on open branches that are not on main yet (Codex HOLD @11c0780, #86): sealed
+# unified-readout DEV screens (PR #84 width + T9 strength, PR #85 archive checkpoint). Recheck every branch with
+# scripts/check_seed_blocks.py LO HI --self <config> before launching a new block.
+RESERVED_OFF_MAIN = [(3640000, 3640127), (3641000, 3641399), (3642000, 3642047)]
+
+
+@pytest.mark.parametrize('name', ['value-data-t10.json', 'value-data-t11.json'])
+def test_data_blocks_overlap_no_declared_evaluation_block(name):
+    sys.path.insert(0, str(ROOT / 'scripts'))
+    from check_seed_blocks import overlaps
+    first, count = json.loads((ROOT / 'experiments' / name).read_text())['seeds']
+    last = first + count - 1
+    _, hits = overlaps(first, last, tree=ROOT, own={name})
+    assert hits == []
+    assert not [r for r in RESERVED_OFF_MAIN if r[0] <= last and r[1] >= first]
 
 
 @pytest.mark.skipif(not WEIGHTS, reason='local weights absent')
