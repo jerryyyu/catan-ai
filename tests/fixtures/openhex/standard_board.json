@@ -1,0 +1,324 @@
+{
+ "_source": "openhex.maps.generate_standard_board(2026) at bovard/open-hex 77febb9ff7c16335ec4e2d79009129a834ca400d, tiles/ports/robber with the /api/games/{id}/board field names (hex, edge, robberHex)",
+ "board": {
+  "tiles": [
+   {
+    "hex": {
+     "x": 0,
+     "y": 0,
+     "z": 0
+    },
+    "terrain": "hills",
+    "number": 11
+   },
+   {
+    "hex": {
+     "x": 1,
+     "y": -1,
+     "z": 0
+    },
+    "terrain": "forest",
+    "number": 10
+   },
+   {
+    "hex": {
+     "x": 1,
+     "y": 0,
+     "z": -1
+    },
+    "terrain": "forest",
+    "number": 9
+   },
+   {
+    "hex": {
+     "x": 0,
+     "y": 1,
+     "z": -1
+    },
+    "terrain": "forest",
+    "number": 4
+   },
+   {
+    "hex": {
+     "x": -1,
+     "y": 1,
+     "z": 0
+    },
+    "terrain": "fields",
+    "number": 5
+   },
+   {
+    "hex": {
+     "x": -1,
+     "y": 0,
+     "z": 1
+    },
+    "terrain": "hills",
+    "number": 6
+   },
+   {
+    "hex": {
+     "x": 0,
+     "y": -1,
+     "z": 1
+    },
+    "terrain": "fields",
+    "number": 3
+   },
+   {
+    "hex": {
+     "x": 2,
+     "y": -2,
+     "z": 0
+    },
+    "terrain": "pasture",
+    "number": 5
+   },
+   {
+    "hex": {
+     "x": 2,
+     "y": -1,
+     "z": -1
+    },
+    "terrain": "mountains",
+    "number": 2
+   },
+   {
+    "hex": {
+     "x": 2,
+     "y": 0,
+     "z": -2
+    },
+    "terrain": "hills",
+    "number": 6
+   },
+   {
+    "hex": {
+     "x": 1,
+     "y": 1,
+     "z": -2
+    },
+    "terrain": "pasture",
+    "number": 3
+   },
+   {
+    "hex": {
+     "x": 0,
+     "y": 2,
+     "z": -2
+    },
+    "terrain": "fields",
+    "number": 8
+   },
+   {
+    "hex": {
+     "x": -1,
+     "y": 2,
+     "z": -1
+    },
+    "terrain": "pasture",
+    "number": 10
+   },
+   {
+    "hex": {
+     "x": -2,
+     "y": 2,
+     "z": 0
+    },
+    "terrain": "mountains",
+    "number": 9
+   },
+   {
+    "hex": {
+     "x": -2,
+     "y": 1,
+     "z": 1
+    },
+    "terrain": "fields",
+    "number": 12
+   },
+   {
+    "hex": {
+     "x": -2,
+     "y": 0,
+     "z": 2
+    },
+    "terrain": "desert"
+   },
+   {
+    "hex": {
+     "x": -1,
+     "y": -1,
+     "z": 2
+    },
+    "terrain": "mountains",
+    "number": 11
+   },
+   {
+    "hex": {
+     "x": 0,
+     "y": -2,
+     "z": 2
+    },
+    "terrain": "pasture",
+    "number": 4
+   },
+   {
+    "hex": {
+     "x": 1,
+     "y": -2,
+     "z": 1
+    },
+    "terrain": "forest",
+    "number": 8
+   }
+  ],
+  "ports": [
+   {
+    "edge": [
+     {
+      "x": 2,
+      "y": -2,
+      "z": 1
+     },
+     {
+      "x": 2,
+      "y": -2,
+      "z": 2
+     }
+    ],
+    "rate": 2,
+    "resource": "ore"
+   },
+   {
+    "edge": [
+     {
+      "x": 3,
+      "y": -1,
+      "z": -1
+     },
+     {
+      "x": 3,
+      "y": -1,
+      "z": 0
+     }
+    ],
+    "rate": 2,
+    "resource": "wheat"
+   },
+   {
+    "edge": [
+     {
+      "x": 3,
+      "y": 0,
+      "z": -2
+     },
+     {
+      "x": 3,
+      "y": 1,
+      "z": -2
+     }
+    ],
+    "rate": 2,
+    "resource": "brick"
+   },
+   {
+    "edge": [
+     {
+      "x": 1,
+      "y": 2,
+      "z": -2
+     },
+     {
+      "x": 2,
+      "y": 2,
+      "z": -2
+     }
+    ],
+    "rate": 3
+   },
+   {
+    "edge": [
+     {
+      "x": -1,
+      "y": 3,
+      "z": -1
+     },
+     {
+      "x": 0,
+      "y": 3,
+      "z": -1
+     }
+    ],
+    "rate": 2,
+    "resource": "sheep"
+   },
+   {
+    "edge": [
+     {
+      "x": -2,
+      "y": 3,
+      "z": 0
+     },
+     {
+      "x": -2,
+      "y": 3,
+      "z": 1
+     }
+    ],
+    "rate": 3
+   },
+   {
+    "edge": [
+     {
+      "x": -2,
+      "y": 1,
+      "z": 2
+     },
+     {
+      "x": -2,
+      "y": 2,
+      "z": 2
+     }
+    ],
+    "rate": 3
+   },
+   {
+    "edge": [
+     {
+      "x": -1,
+      "y": -1,
+      "z": 3
+     },
+     {
+      "x": -1,
+      "y": 0,
+      "z": 3
+     }
+    ],
+    "rate": 3
+   },
+   {
+    "edge": [
+     {
+      "x": 0,
+      "y": -2,
+      "z": 3
+     },
+     {
+      "x": 1,
+      "y": -2,
+      "z": 3
+     }
+    ],
+    "rate": 2,
+    "resource": "wood"
+   }
+  ],
+  "robberHex": {
+   "x": -2,
+   "y": 0,
+   "z": 2
+  }
+ }
+}

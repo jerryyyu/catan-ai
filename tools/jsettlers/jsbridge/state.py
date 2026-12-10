@@ -26,9 +26,8 @@ from __future__ import annotations
 import random
 from dataclasses import replace
 
-from catan_ai.engine import RESOURCES, Game, Player, Resource
+from catan_ai.engine import RESOURCES, Game, Player, Resource, longest_road
 from catan_ai.observation import Observation
-from catan_ai.scoring import longest_road
 
 from .board import CODE_RESOURCE, engine_board
 
@@ -100,7 +99,8 @@ def synthetic_events(snap: dict, seats: Seats, turn: int) -> tuple[dict, ...]:
     events = []
 
     def event(seat, action, **extra):
-        events.append({'seat': seat, 'turn': turn, 'phase': 'jsettlers', 'action': action,
+        ev_turn = extra.pop('turn', turn)
+        events.append({'seat': seat, 'turn': ev_turn, 'phase': 'jsettlers', 'action': action,
                        'counts': list(extra.pop('counts', zero)), 'public_points': [0] * 4,
                        'winner': None, 'turn_owner': seat, **extra})
 
@@ -109,6 +109,10 @@ def synthetic_events(snap: dict, seats: Seats, turn: int) -> tuple[dict, ...]:
             event(seats.engine(pn), {'type': 'accept_trade' if i < int(accepted) else 'reject_trade'})
     for _ in range(max(25 - int(snap.get('dev_remaining', 25)), 0)):
         event(seats.engine(snap['current']), {'type': 'buy_development'})
+    for p in snap['players']:
+        seat = seats.engine(p['pn'])
+        for _ in range(int(p.get('knights', 0))):
+            event(seat, {'type': 'play_development', 'card': 'knight'}, turn=turn - 1)
     deltas, counts = [None] * 4, [0] * 4
     for p in snap['players']:
         seat = seats.engine(p['pn'])
@@ -153,7 +157,10 @@ def reconstruct(snap: dict) -> tuple[Game, Observation, dict]:
         else:
             player.development = [('knight', -1)] * int(p['dev_count'])
     # Opponent placeholder hands: known cards, unknown ones on the most plentiful bank
-    # resource. Only totals (and the engine's bank bookkeeping) depend on them.
+    # resource (capped by real bank availability when the snapshot provides ``bank``).
+    legal_bank = (snap.get('js_legal') or {}).get('bank')
+    bank_raw = legal_bank if isinstance(legal_bank, dict) else snap.get('bank')
+    bank_cap = {r: 19 - int(bank_raw.get(str(code), 0)) for code, r in CODE_RESOURCE.items()} if isinstance(bank_raw, dict) else None
     for p in snap['players']:
         seat = seats.engine(p['pn'])
         if seat == me:
@@ -161,7 +168,12 @@ def reconstruct(snap: dict) -> tuple[Game, Observation, dict]:
         hand = _hand(p['known'])
         for _ in range(int(p['unknown'])):
             held = {r: sum(pl.resources[r] for pl in players) + hand[r] for r in RESOURCES}
-            hand[min(RESOURCES, key=lambda r: held[r])] += 1
+            if bank_cap is not None:
+                under = [r for r in RESOURCES if held[r] < bank_cap[r]]
+                pick = max(under, key=lambda r: bank_cap[r] - held[r]) if under else min(RESOURCES, key=lambda r: held[r])
+            else:
+                pick = min(RESOURCES, key=lambda r: held[r])
+            hand[pick] += 1
         players[seat].resources = hand
 
     lr, la = snap.get('longest_road', -1), snap.get('largest_army', -1)

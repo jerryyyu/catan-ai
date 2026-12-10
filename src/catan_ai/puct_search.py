@@ -53,6 +53,7 @@ import os
 import random
 import time
 
+from .belief import BeliefFailure
 from .card_planner import _fold, resource_estimates
 from .encoding import encode
 from .engine import Resource, longest_road
@@ -298,6 +299,19 @@ def replay(world, seat, seq):
     return True
 
 
+def _own_turn_public_points(view):
+    """Last observed non-winning public point total for each seat on its own turn (or None)."""
+    last = [None] * len(view.players)
+    for event in view.events:
+        if event.get('winner') is not None:
+            continue
+        owner = event.get('turn_owner')
+        pub = event.get('public_points')
+        if owner is not None and pub is not None and 0 <= owner < len(last):
+            last[owner] = pub[owner]
+    return last
+
+
 def env_inputs(view, seat, salt, root_candidates):
     """Everything a search needs, derived from ``seat``'s view only (sent to the workers)."""
     key = (salt, view.turn, view.phase, view.setup_index, seat, len(view.events),
@@ -305,8 +319,79 @@ def env_inputs(view, seat, salt, root_candidates):
            list(view.players[seat].development or ()))
     return {'seat': seat, 'base': base_world(view), 'estimates': resource_estimates(view.events),
             'unseen': unseen_cards(view, seat), 'counts': [p.resource_count for p in view.players],
-            'dev_counts': [p.development_count for p in view.players], 'root_candidates': root_candidates,
+            'dev_counts': [p.development_count for p in view.players],
+            'own_turn_public_points': _own_turn_public_points(view),
+            'root_candidates': root_candidates,
             'key': hashlib.sha256(json.dumps(key).encode()).hexdigest()}
+
+
+def _allocate_unseen_dev_cards(rng, unseen, opp_specs):
+    """Jointly sample opponent development hands and remaining deck under the <10 VP constraint.
+
+    ``opp_specs`` is a sequence of ``(seat, dev_count, max_vp)`` tuples. Draws a valid joint
+    VP-count allocation with exact combinatorial (hypergeometric) weights conditional on every
+    opponent staying below 10 points, then deals shuffled non-VP cards and VPs into each seat
+    and the remaining deck. Raises ``BeliefFailure`` if no valid joint assignment exists.
+    """
+    n_pool = len(unseen)
+    total_needed = sum(count for _, count, _ in opp_specs)
+    if total_needed > n_pool:
+        raise BeliefFailure(f'unseen dev pool ({n_pool}) smaller than opponent dev counts ({total_needed})')
+    non_vps = [c for c in unseen if c != 'victory_point']
+    n_vp = n_pool - len(non_vps)
+    n_non_vp = len(non_vps)
+    deck_size = n_pool - total_needed
+
+    # Enumerate all valid joint VP-count tuples (at most 6**3 = 216 for 3 opponents, V <= 5).
+    choices = []
+    weights = []
+
+    def _enumerate(idx, acc, vp_used):
+        if idx == len(opp_specs):
+            v_deck = n_vp - vp_used
+            if 0 <= v_deck <= deck_size:
+                w = math.comb(deck_size, v_deck)
+                for (_, count, _), v_seat in zip(opp_specs, acc):
+                    w *= math.comb(count, v_seat)
+                if w > 0:
+                    choices.append(tuple(acc))
+                    weights.append(w)
+            return
+        _, count, max_vp = opp_specs[idx]
+        hi = min(count, max_vp, n_vp - vp_used)
+        for v_seat in range(hi + 1):
+            acc.append(v_seat)
+            _enumerate(idx + 1, acc, vp_used + v_seat)
+            acc.pop()
+
+    _enumerate(0, [], 0)
+    if not choices:
+        raise BeliefFailure(
+            f'infeasible unseen dev cards under <10 VP constraint (vp={n_vp}, non_vp={n_non_vp}, specs={opp_specs})'
+        )
+    total_w = sum(weights)
+    pick = rng.randrange(total_w)
+    running = 0
+    vp_counts = choices[-1]
+    for tup, w in zip(choices, weights):
+        running += w
+        if pick < running:
+            vp_counts = tup
+            break
+
+    rng.shuffle(non_vps)
+    cursor = 0
+    hands = {}
+    for (seat, count, _), v_seat in zip(opp_specs, vp_counts):
+        nv_seat = count - v_seat
+        held = ['victory_point'] * v_seat + non_vps[cursor:cursor + nv_seat]
+        cursor += nv_seat
+        rng.shuffle(held)
+        hands[seat] = [(card, -1) for card in held]
+    v_deck = n_vp - sum(vp_counts)
+    deck = ['victory_point'] * v_deck + non_vps[cursor:]
+    rng.shuffle(deck)
+    return hands, deck
 
 
 class CatanEnv:
@@ -317,6 +402,7 @@ class CatanEnv:
         self.bots = planner.served_bots()
         self.base, self.estimates, self.unseen = inputs['base'], inputs['estimates'], inputs['unseen']
         self.counts, self.dev_counts = inputs['counts'], inputs['dev_counts']
+        self.own_turn_public_points = inputs.get('own_turn_public_points')
         self.root_candidates, self.key = inputs['root_candidates'], inputs['key']
         self.truncated = 0
         self.prior_entropy_sum, self.prior_count = 0., 0
@@ -329,13 +415,18 @@ class CatanEnv:
         for s, player in enumerate(world.players):
             if s != self.seat:
                 player.resources = sample_hand(rng, self.estimates[s], self.counts[s], supply)
-        cards = list(self.unseen)
-        rng.shuffle(cards)
-        for s, player in enumerate(world.players):
-            if s != self.seat:
-                held = [cards.pop() if cards else 'knight' for _ in range(self.dev_counts[s])]
-                player.development = [(card, -1) for card in held]
-        world.deck = cards
+        opp_specs = []
+        for s in range(len(world.players)):
+            if s == self.seat:
+                continue
+            d_s = self.dev_counts[s]
+            own_pub = self.own_turn_public_points[s] if self.own_turn_public_points is not None else None
+            max_vp = d_s if own_pub is None else min(d_s, max(0, 9 - own_pub))
+            opp_specs.append((s, d_s, max_vp))
+        hands, deck = _allocate_unseen_dev_cards(rng, self.unseen, opp_specs)
+        for s, held in hands.items():
+            world.players[s].development = held
+        world.deck = deck
         world.rng = random.Random(rng.getrandbits(64))
         world.record_events = True
         for bot in self.bots:
@@ -430,10 +521,17 @@ class CatanEnv:
 def run_shard(planner, inputs, shard, budget, max_simulations):
     """Shard ``shard``'s tree; returns its root statistics (picklable)."""
     env = CatanEnv(planner, inputs)
-    root, stats = run_search(env, budget=budget, max_simulations=max_simulations, offset=shard, stride=SHARDS)
+    try:
+        root, stats = run_search(env, budget=budget, max_simulations=max_simulations, offset=shard, stride=SHARDS)
+        belief_failure = None
+    except BeliefFailure as exc:
+        root = Node()
+        stats = {'simulations': 0, 'max_depth': 0, 'abandoned': 0}
+        belief_failure = str(exc)
     children = {k: (c.N, c.W, principal_depth(c)) for k, c in root.children.items()}
     return {'children': children, 'N': root.N, 'W': root.W, 'stats': stats, 'truncated': env.truncated,
-            'prior_entropy_sum': env.prior_entropy_sum, 'prior_count': env.prior_count}
+            'prior_entropy_sum': env.prior_entropy_sum, 'prior_count': env.prior_count,
+            'belief_failure': belief_failure}
 
 
 _WORKER_PLANNER = None
@@ -565,12 +663,15 @@ class PUCTSearchPlanner(PVSearchTilesPlanner):
         order = [key for key, _, _ in candidates]
         pick = best_child(root, order)
         simulations = sum(r['stats']['simulations'] for r in results)
-        fallback = simulations < MIN_SIMULATIONS or pick is None
+        belief_failures = [r['belief_failure'] for r in results if r.get('belief_failure')]
+        fallback = bool(belief_failures) or simulations < MIN_SIMULATIONS or pick is None
         priors = standardized_priors([score for _, score, _ in candidates])
         prior_count = sum(r['prior_count'] for r in results)
         pv = depths.get(pick, [0])
         self.diagnostics.append({
-            'reason': 'fallback' if fallback else 'puct', 'phase': view.phase, 'turn': view.turn,
+            'reason': 'belief_failure' if belief_failures else ('fallback' if fallback else 'puct'),
+            'belief_failure': belief_failures[0] if belief_failures else None,
+            'phase': view.phase, 'turn': view.turn,
             'seconds': time.perf_counter() - started, 'rollouts': simulations,
             'truncated': sum(r['truncated'] for r in results), 'simulations': simulations,
             'max_depth': max(r['stats']['max_depth'] for r in results),
@@ -600,6 +701,8 @@ class PUCTSearchPlanner(PVSearchTilesPlanner):
             if plan is None:
                 return AcceptanceOfferPlanner.choose(self, view, seat)  # planner_pv2_tiles' setup choice
             return {'type': 'build_settlement', 'vertex': plan}
+        if view.phase == 'free_roads':
+            self._plan = None
         if view.phase == 'actions' and self._plan is not None and self._plan[0] == (view.turn, seat):
             remaining = self._plan[1]
             if remaining and remaining[0] in view.legal_actions(seat):

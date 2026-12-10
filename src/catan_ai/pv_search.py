@@ -16,14 +16,12 @@ and play see the same candidates and the same features (model audit fix 1/4):
 frozen value MLP rates highest; every other decision is served. It is registered
 only once a model passes its predeclared within-decision gate.
 """
-from copy import deepcopy
 import hashlib
 import json
 import math
 from pathlib import Path
 
-from .encoding import encode
-from .observation import Observation
+from .encoding import encode_world, encode_world_purchase_variants
 from .tactical import public_projection
 from .unified_planner import AcceptanceOfferPlanner
 
@@ -60,7 +58,7 @@ def served_sequences(planner, view, seat):
                 if nodes >= 128:
                     break
                 nodes += 1
-                child = deepcopy(game, {id(game.board): game.board})
+                child = game.clone(copy_seats=(seat,)) if buy else game.clone()
                 if buy:
                     child.players[seat].pay('development')
                 else:
@@ -115,13 +113,11 @@ def encode_afterstate(world, bought, view, seat):
     if world.winner == seat:
         return None, True
     if not bought:
-        return encode(Observation.from_game(world, seat, include_events=False), world), False
+        return encode_world(world, seat), False
     total = sum(n for _, n in DECK_PRIOR)
     mixed = None
-    for card, n in DECK_PRIOR:
-        variant = deepcopy(world, {id(world.board): world.board})
-        variant.players[seat].development.append((card, view.turn))
-        x = encode(Observation.from_game(variant, seat, include_events=False), variant)
+    rows = encode_world_purchase_variants(world, seat, [card for card, _ in DECK_PRIOR])
+    for (_, n), x in zip(DECK_PRIOR, rows):
         mixed = [n / total * v for v in x] if mixed is None else [m + n / total * v for m, v in zip(mixed, x)]
     return mixed, False
 
@@ -177,13 +173,17 @@ class ValueNetV2:
         raw = Path(f'{stem}.npz').read_bytes()
         if hashlib.sha256(raw).hexdigest() != meta['npz_sha256']:
             raise ValueError('value net weights do not match their metadata')
-        data = np.load(f'{stem}.npz')
-        self.arch, self.meta = meta['arch'], meta
-        self.w = {k[2:]: data[k].astype(np.float64) for k in data.files if k.startswith('w:')}
-        self.mean, self.sd = data['mean'].astype(np.float64), data['sd'].astype(np.float64)
-        got = self.logits(data['parity_x'])
-        if not np.allclose(got, data['parity_logit'], atol=1e-4):
-            raise ValueError('numpy forward pass disagrees with the exported torch logits')
+        with np.load(f'{stem}.npz') as data:
+            self.arch, self.meta = meta['arch'], meta
+            self.w = {k[2:]: data[k].astype(np.float64) for k in data.files if k.startswith('w:')}
+            self.wt = {k: np.ascontiguousarray(v.T) for k, v in self.w.items() if v.ndim == 2}
+            self.mean, self.sd = data['mean'].astype(np.float64), data['sd'].astype(np.float64)
+            got = self.logits(data['parity_x'])
+            if not np.allclose(got, data['parity_logit'], atol=1e-4):
+                raise ValueError('numpy forward pass disagrees with the exported torch logits')
+
+    def __deepcopy__(self, memo):
+        return self
 
     def _ln(self, h, name):
         mu = h.mean(-1, keepdims=True)
@@ -191,7 +191,7 @@ class ValueNetV2:
         return (h - mu) / self.np.sqrt(var + 1e-5) * self.w[f'{name}.weight'] + self.w[f'{name}.bias']
 
     def _lin(self, h, name):
-        return h @ self.w[f'{name}.weight'].T + self.w[f'{name}.bias']
+        return h @ self.wt[f'{name}.weight'] + self.w[f'{name}.bias']
 
     def logits(self, rows):
         np = self.np
@@ -300,14 +300,10 @@ def afterstate_variants(planner, view, seat, seq):
     if world.winner == seat:
         return 'won'
     if not bought:
-        return [(1., encode(Observation.from_game(world, seat, include_events=False), world))]
+        return [(1., encode_world(world, seat))]
     total = sum(n for _, n in DECK_PRIOR)
-    out = []
-    for card, n in DECK_PRIOR:
-        variant = deepcopy(world, {id(world.board): world.board})
-        variant.players[seat].development.append((card, view.turn))
-        out.append((n / total, encode(Observation.from_game(variant, seat, include_events=False), variant)))
-    return out
+    rows = encode_world_purchase_variants(world, seat, [card for card, _ in DECK_PRIOR])
+    return [(n / total, x) for (_, n), x in zip(DECK_PRIOR, rows)]
 
 
 class PVSearchS1Planner(PVSearchV2BFixPlanner):
@@ -335,6 +331,8 @@ class PVSearchS1Planner(PVSearchV2BFixPlanner):
         return self._end_of_turn_offer(view, seat, action)
 
     def choose(self, view, seat):
+        if view.phase == 'free_roads':
+            self._plan = None
         if view.phase == 'actions' and self._plan is not None and self._plan[0] == (view.turn, seat):
             remaining = self._plan[1]
             if not remaining:
@@ -369,7 +367,15 @@ class PVSearchS1Planner(PVSearchV2BFixPlanner):
                 value = math.inf
             else:
                 start, weights = spec
-                p = sum(w / (1 + math.exp(-logits[start + i])) for i, w in enumerate(weights))
+                p = 0.0
+                for i, w in enumerate(weights):
+                    z = logits[start + i]
+                    if z >= -700.0:
+                        prob = 1.0 / (1.0 + math.exp(-z))
+                    else:
+                        ez = math.exp(z)
+                        prob = ez / (1.0 + ez)
+                    p += w * prob
                 value = math.log(max(p, 1e-12) / max(1 - p, 1e-12))
             if value > best:
                 best, pick = value, seq
@@ -395,9 +401,9 @@ class PVSearchTilesPlanner(PVSearchV2BFixPlanner):
     afterstate features and integration; only ``_logits`` changes. Needs numpy, not torch."""
 
     def __init__(self, rng=None):
-        from .tiles_value import TILES_V1, TilesValueNet
+        from .tiles_value import TILES_V1, load_tiles_value_net
         AcceptanceOfferPlanner.__init__(self, rng)
-        self.net = TilesValueNet(TILES_V1)
+        self.net = load_tiles_value_net(TILES_V1)
 
     def _logits(self, rows):
         return [float(v) for v in self.net.logits(rows)] if rows else []
@@ -413,6 +419,6 @@ class PVSearchTilesMarginPlanner(PVSearchTilesPlanner):
     pass, candidates and integration are exactly ``planner_pv2_tiles``'s."""
 
     def __init__(self, rng=None):
-        from .tiles_value import TilesValueNet
+        from .tiles_value import load_tiles_value_net
         AcceptanceOfferPlanner.__init__(self, rng)
-        self.net = TilesValueNet(TILES_MARGIN_V1)
+        self.net = load_tiles_value_net(TILES_MARGIN_V1)

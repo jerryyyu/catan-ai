@@ -1,5 +1,4 @@
 """Bounded public-information turn search with an economic leaf evaluation."""
-from copy import deepcopy
 import heapq
 import json
 import math
@@ -17,15 +16,13 @@ WEIGHTS = {Resource.BRICK: 1.0, Resource.LUMBER: 1.0, Resource.WOOL: .8,
 class EconomicPlanner(HeuristicBot):
     purchase_value = 5.5
     buy_after_root = False
-    def _income(self, game, seat):
-        # Performance only: a pure function of the board and this seat's buildings,
-        # memoized per planner (bounded, board identity checked); callers get a copy.
+    def _income_cached(self, game, seat):
         player = game.players[seat]
         key = (id(game.board), frozenset(player.settlements), frozenset(player.cities))
         memo = self.__dict__.setdefault('_income_memo', {})
         hit = memo.get(key)
         if hit is not None and hit[0] is game.board:
-            return dict(hit[1])
+            return hit[1]
         income = {r: 0.0 for r in _RESOURCES}
         for tile in game.board.tiles:
             if tile.number is not None:
@@ -34,14 +31,31 @@ class EconomicPlanner(HeuristicBot):
         if len(memo) > 20000:
             memo.clear()
         memo[key] = (game.board, income)
-        return dict(income)
+        return income
+
+    def _income(self, game, seat):
+        return dict(self._income_cached(game, seat))
 
     def __getstate__(self):
         # The geometry memo is a derived cache: copies and pickles start without it.
         state = dict(self.__dict__)
         state.pop('_geometry_memo', None)
         state.pop('_income_memo', None)
+        state.pop('_vertex_prod_memo', None)
         return state
+
+    def _vertex_prod(self, board):
+        memo = self.__dict__.get('_vertex_prod_memo')
+        if memo is not None and memo[0] is board:
+            return memo[1]
+        prod = [0.0] * len(board.vertices)
+        for tile in board.tiles:
+            if tile.number is not None:
+                val = (6 - abs(7 - tile.number)) * WEIGHTS[tile.resource]
+                for v in tile.vertices:
+                    prod[v] += val
+        self._vertex_prod_memo = (board, prod)
+        return prod
 
     def _geometry(self, game, seat):
         # Performance only: a pure function of the board and every player's buildings
@@ -80,13 +94,12 @@ class EconomicPlanner(HeuristicBot):
                 if candidate < distance.get(neighbor, math.inf):
                     distance[neighbor] = candidate
                     heapq.heappush(queue, (candidate, neighbor))
+        vprod = self._vertex_prod(game.board)
         sites = []
         for vertex, distance_to in distance.items():
             if vertex in occupied or any(n in occupied for n in game.board.neighbors[vertex]):
                 continue
-            production = sum((6 - abs(7 - t.number)) * WEIGHTS[t.resource]
-                             for t in game.board.tiles if vertex in t.vertices and t.number is not None)
-            sites.append((5 + .3 * production) / (1 + distance_to))
+            sites.append((5 + .3 * vprod[vertex]) / (1 + distance_to))
         sites.sort(reverse=True)
         return sum(value * weight for value, weight in zip(sites, (1, .4, .15)))
 
@@ -99,7 +112,7 @@ class EconomicPlanner(HeuristicBot):
         hand = sum(WEIGHTS[r] * (1.6 * min(n, 3) + .45 * max(n - 3, 0))
                    for r, n in player.resources.items())
         discard = .5 * max(sum(player.resources.values()) - 7, 0)
-        ports = sum(max(income[r] - 5, 0) * (4 / game.trade_rate(seat, r) - 1) for r in Resource)
+        ports = sum((income[r] - 5) * (4 / game.trade_rate(seat, r) - 1) for r in _RESOURCES if income[r] > 5)
         development = sum(6 if card == 'victory_point' else 3 for card, _ in player.development)
         return (12 * player.points + .55 * production + hand - discard
                 + self._geometry(game, seat) + .5 * ports + development)
@@ -122,7 +135,7 @@ class EconomicPlanner(HeuristicBot):
             root.deck = ['unknown']
         if view.phase == 'setup_settlement':
             def placement(action):
-                child = deepcopy(root, {id(root.board): root.board})
+                child = root.clone(copy_seats=(seat,))
                 child.players[seat].settlements.add(action['vertex'])
                 return self._value(child, seat)
             return max(legal, key=placement)
@@ -148,7 +161,7 @@ class EconomicPlanner(HeuristicBot):
                     if nodes >= 128:
                         break
                     nodes += 1
-                    child = deepcopy(game, {id(game.board): game.board})
+                    child = game.clone(copy_seats=(seat,)) if buy else game.clone()
                     if buy:
                         child.players[seat].pay('development')
                     else:
@@ -189,7 +202,7 @@ class CoveragePlanner(DevelopmentPlanner):
             return super().choose(view, seat)
         root = public_projection(view)
         def opening(action):
-            child = deepcopy(root, {id(root.board): root.board})
+            child = root.clone(copy_seats=(seat,))
             child.players[seat].settlements.add(action['vertex'])
             income = self._income(child, seat)
             return (sum(income.values()) + 4 * sum(value > 0 for value in income.values()),
@@ -252,7 +265,7 @@ class OfferPlanner(ProductionRobberPlanner):
             for receive in Resource:
                 if receive == give:
                     continue
-                child = deepcopy(root, {id(root.board): root.board})
+                child = root.clone(copy_seats=(seat,))
                 child.players[seat].resources[give] -= 1
                 child.players[seat].resources[receive] += 1
                 gain = self._value(child, seat) - base
