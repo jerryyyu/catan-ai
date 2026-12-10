@@ -25,13 +25,30 @@ which live on vertices, edges and hexes, get their own tokens and a per-node pol
   - Value: P(win) per seat from the global token.
   - Policy: logits on vertex tokens (settlement, city), edge tokens (road), hex tokens (robber), plus small heads for end
     turn, development cards, bank trades and trade offers. The legal-action mask comes from the engine.
-- **Cost.** About 6× the tokens means roughly 40× T9's attention compute at width 128: milliseconds per position on
-  CPU and cheap when batched in search. Measure serving p95 before any gameplay use.
+- **Cost, to be measured.** Masking dense attention with an adjacency mask still computes dense attention, so the cost
+  claim is a measurement, not an estimate. Before any serving choice, benchmark on Apple CPU with NumPy (the served
+  path) and with torch MPS (training), at batch 1 (a single decision) and at the search batch size lane D declares.
+  Measure the 150-token net and the 24-token T9 tiles net, both at width 128.
+  - **Equal-wall-clock comparison.** At each net's own per-decision time budget, compare offline value AUC and the
+    planner's decision latency. If the graph net only wins at a larger budget, state that budget and what search would
+    give up for it.
+  - **Sparse variant.** If dense attention is too slow, test true sparse attention (gather neighbours) as a separate arm.
 - **Cheapest tests, offline first.** Bars are fixed in a predeclaration before training.
-  1. **G1 value:** train on the same T10+T11 rows as T12 (#96) and judge on the T11 test split. Compare AUC against T9
-     and the selected T12 arm, using T12's game-clustered bootstrap.
-  2. **G1 policy:** top-1 agreement with daddy-o-0.8/0.9 on held-out OpenHex replay decisions. This doubles as lane B's
-     clone (the converter in #102 provides the states).
-  3. **Gameplay:** only after (1) passes, as the net inside search (lane D), on the OpenHex arena (#101) against T9.
+  1. **G1 value:** train on the same T10+T11 rows as T12 (#96, merged) and judge on the T11 test split. Compare AUC
+     against T9 and the selected T12 arm with T12's game-clustered bootstrap.
+  2. **G1 policy.** Uses the decision-record schema from lane B (#107, `scripts/openhex_clone_data.py`), one record per
+     decision taken by a target bot:
+     - fields: the acting seat's filtered view, the decision type, the OpenHex-legal action set mapped to engine
+       actions, and the chosen action's index;
+     - unmappable decisions are counted by reason (counter-offers are the main one);
+     - metric: top-1 agreement per decision type on held-out decisions;
+     - two splits, both predeclared: by later games (time order of `createdAt`), and by opponent family (train on
+       games without bot X at the table, test on games with it), so agreement isn't inflated by repeated lineups.
+     - #102's turn-end value rows are not policy labels.
+  3. **Gameplay:** only after (1) passes and at a measured budget, as the net inside search (lane D) on the OpenHex
+     arena (#101), against T9.
+- **Evidence from lane B (#107).** A search-free daddy-o clone agrees with daddy-o 0.547 of the time (T9: 0.468) but
+  wins only 2 of 64 against three T9s. A policy head alone does not carry strength; the graph encoder earns its place
+  as the prior and value inside search.
 - **Ownership.** This extends the unified encoder (Codex lane, #84/#85, Stage 2a). The policy-head data and the
   daddy-o clone come from Claude's lane B, and placement (#91) moves onto the vertex readout. T9 serving stays frozen.
