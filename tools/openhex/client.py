@@ -32,7 +32,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from .state import SnapshotError, pending_decision
+from .state import pending_decision
 
 ROOT = Path(__file__).resolve().parents[2]
 REFERENCE = ROOT / 'runs' / 'external' / 'openhex' / 'firebase' / 'functions'
@@ -179,10 +179,10 @@ class SeatDriver:
             try:
                 reply = self.bridge.decide(state, me, self.board(), game_id=self.game_id, decision=decision,
                                            offer=offer, trade_answers=answers, banned=banned)
-            except SnapshotError as exc:
-                self.log(f'bridge error: {exc}')
+            except Exception as exc:  # noqa: BLE001 (a bridge failure falls back to a safe move, counted)
+                self.log(f'bridge error: {type(exc).__name__}: {exc}')
                 self.stats['errors'] = self.stats.get('errors', 0) + 1
-                reply = {'decision': decision, 'error': str(exc)}
+                reply = {'decision': decision, 'error': f'{type(exc).__name__}: {exc}'}
             self.stats['decisions'] += 1
             if 'think_ms' in reply:
                 self.stats['think_ms'].append(reply['think_ms'])
@@ -268,10 +268,20 @@ class SeatDriver:
             self.stats['rejected'] += 1
             self.stats['rejections'].append({'decision': 'offer', 'action': follow, 'error': result.get('error')})
 
-    def run(self, max_steps: int = 100_000) -> dict:
-        """Play until the game is over (ladder)."""
+    def run(self, max_steps: int = 100_000, max_errors: int = 10) -> dict:
+        """Play until the game is over (ladder). Transient client errors are retried with backoff."""
+        errors = 0
         for _ in range(max_steps):
-            outcome = self.step()
+            try:
+                outcome = self.step()
+                errors = 0
+            except (OSError, RuntimeError, ValueError) as exc:
+                errors += 1
+                self.log(f'step error ({errors}/{max_errors}): {type(exc).__name__}: {exc}')
+                if errors >= max_errors:
+                    raise
+                self.client.sleep(min(30.0, 2.0 ** errors))
+                continue
             if outcome == 'over':
                 break
             if outcome == 'waiting':

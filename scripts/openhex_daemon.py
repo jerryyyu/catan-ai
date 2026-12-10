@@ -42,7 +42,7 @@ def _summary(stats: dict) -> dict:
 
 
 def run(client, bridge, *, mode: str = '4p', games: int | None = None, records: Path = RECORDS,
-        queue_poll: float = 10.0, poll: float = 0.5, offer_wait: float = 5.0, log=print) -> list[dict]:
+        queue_poll: float = 10.0, poll: float = 1.0, offer_wait: float = 5.0, log=print) -> list[dict]:
     """Play ``games`` ladder games (None: until interrupted); always leave the queue at the end."""
     if mode != '4p':
         raise ValueError('the bridge plays 4-player games only (--mode 4p)')
