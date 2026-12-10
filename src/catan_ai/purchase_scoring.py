@@ -20,6 +20,13 @@ from .encoding import encode_world, encode_world_purchase_variants
 from .pv_search import (DECK_PRIOR, PVSearchTilesPlanner, REPLACEABLE, _replay, candidate_sequences)
 from .unified_planner import AcceptanceOfferPlanner
 
+def _sigmoid(z: float) -> float:
+    if z >= -700.0:
+        return 1.0 / (1.0 + math.exp(-z))
+    ez = math.exp(z)
+    return ez / (1.0 + ez)
+
+
 WIN_POINTS = 10
 
 
@@ -93,8 +100,9 @@ class PVSearchTilesBuyFixPlanner(PVSearchTilesPlanner):
             elif len(spec) == 1 and spec[0][0] == 1.0 and not spec[0][1]:
                 value = logits[spec[0][2]]  # not a purchase: the raw logit, exactly as planner_pv2_tiles
             else:
-                p = sum(w * (1.0 if won else 1 / (1 + math.exp(-logits[i]))) for w, won, i in spec)
-                value = math.inf if p >= 1.0 else math.log(max(p, 1e-12) / max(1 - p, 1e-12))
+                all_won = all(won for _, won, _ in spec)
+                p = sum(w * (1.0 if won else _sigmoid(logits[i])) for w, won, i in spec)
+                value = math.inf if all_won else math.log(max(p, 1e-12) / max(1.0 - p, 1e-12))
             if value > best:
                 best, pick = value, seq
         return pick
