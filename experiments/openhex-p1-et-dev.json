@@ -1,0 +1,135 @@
+{
+ "kind": "openhex-arena",
+ "name": "openhex-p1-et-dev",
+ "role": "dev",
+ "status": "predeclared",
+ "status_note": "The arena refuses any status but 'ready'. Jerry flips status to 'ready' (no other field changes) to launch; until then no game under this declaration exists or may be produced.",
+ "stage": "dev (paired OpenHex arena STRENGTH screen vs 3x served P1; control = served P1)",
+ "declared": "2026-12-10, before any game of this declaration. No smoke was played; sizing uses the completed openhex-tuned-dev-v1 receipts.",
+ "amendments": [],
+ "decision": "Jerry chose option 2 on 2026-12-10 after the OpenHex tuned DEV (experiments/openhex-tuned-dev.json) passed narrowly: E+T+A vs 3x T9 +3.13 pp, LCB +0.22 pp on 200 seeds 9710000+ x 4 rotations; descriptive single switches E +1.0, T +1.75, A -2.0 pp. Hypothesis: E+T without A, composed onto P1 (our best bot), beats P1 in a 3x P1 field. It is also a fresh-seed check of the E+T direction.",
+ "strength": {
+  "judged_on": "Win rate against 3x served P1 in the OpenHex arena (the primary strength field after Jerry's 2026-12-10 choice: our best eval is the served bot's win rate).",
+  "other_bots": "No clone or other offline-bot field here; those come as separate declarations.",
+  "ladder": "A second OpenHex ladder bot is Jerry's decision; nothing is registered, renamed or run on the ladder by this declaration or this branch."
+ },
+ "candidate": "planner_pv2_tiles_va_p1_oh_et = served P1 + E (expansion) + T (acceptance-weighted trading), no A; src/catan_ai/openhex_tuned.py OpenHexTunedP1Planner (pure composition onto value_arms_serving.PlacementValuePlanner; the E and T constants are the ones declared in experiments/openhex-tuned-dev.json and unchanged: SETTLE_MARGIN 0.25, ROAD_WEIGHT 0.05, DISTANCE_DECAY 0.6, MAX_DISTANCE 3, NEW_TYPE_PIPS 1.0, RACE_FACTOR (1, .5, .2), OH_OFFER_MARGIN 0.05, OFFERS_PER_TURN 3, shapes 1:1, 2:1, 1+1:1). With E and T off it is P1 action for action; setup settlements are P1's. Single-switch arms _oh_e and _oh_t are reported only.",
+ "control": "planner_pv2_tiles_va_p1 (served; value net T9 npz a20be3e1..., placement net P1 npz 6220b36f..., both RELEASE_NPZ pins)",
+ "seeds": [
+  9720000,
+  240
+ ],
+ "seed_check": "python3 scripts/check_seed_blocks.py 9720000 9720239 --self openhex-p1-et-dev.json after git fetch origin on 2026-12-10 (origin/main 410cef7): 339 declared intervals, 0 overlap",
+ "max_actions": 5000,
+ "ladder_config": {
+  "victory_points": 10,
+  "discard_limit": 7,
+  "num_players": 4,
+  "robber_mode": "normal",
+  "dice_mode": "random"
+ },
+ "fields": {
+  "F1": "3x served P1 (ours:planner_pv2_tiles_va_p1)"
+ },
+ "artifacts": {},
+ "matchups": [
+  {
+   "name": "f1-p1-et",
+   "candidate": "ours:planner_pv2_tiles_va_p1_oh_et",
+   "opponents": [
+    "ours:planner_pv2_tiles_va_p1",
+    "ours:planner_pv2_tiles_va_p1",
+    "ours:planner_pv2_tiles_va_p1"
+   ]
+  },
+  {
+   "name": "f1-p1-e",
+   "candidate": "ours:planner_pv2_tiles_va_p1_oh_e",
+   "opponents": [
+    "ours:planner_pv2_tiles_va_p1",
+    "ours:planner_pv2_tiles_va_p1",
+    "ours:planner_pv2_tiles_va_p1"
+   ]
+  },
+  {
+   "name": "f1-p1-t",
+   "candidate": "ours:planner_pv2_tiles_va_p1_oh_t",
+   "opponents": [
+    "ours:planner_pv2_tiles_va_p1",
+    "ours:planner_pv2_tiles_va_p1",
+    "ours:planner_pv2_tiles_va_p1"
+   ]
+  },
+  {
+   "name": "f1-p1",
+   "candidate": "ours:planner_pv2_tiles_va_p1",
+   "opponents": [
+    "ours:planner_pv2_tiles_va_p1",
+    "ours:planner_pv2_tiles_va_p1",
+    "ours:planner_pv2_tiles_va_p1"
+   ]
+  }
+ ],
+ "analysis": {
+  "alpha": 0.05,
+  "variance_floor": 0.25
+ },
+ "pairing": "scripts/openhex_arena.py --pair f1-<arm>.json f1-p1.json: seed-clustered paired normal, one-sided alpha .05, SD floor .25, identical seeds, lineups, source and backend; clean tree required (gate_eligible)",
+ "gates": [
+  {
+   "field": "F1",
+   "candidate": "f1-p1-et",
+   "control": "f1-p1",
+   "min_lcb": 0.0,
+   "min_point": 0.03,
+   "max_p95_ms": 2000,
+   "max_rejected": 0,
+   "alternative": 0.05,
+   "planning_sigma": 0.3,
+   "meaning": "PRIMARY STRENGTH gate: P1+E+T beats P1 against 3x P1 on identical seeds and lineups (paired point lift >= +3 pp and paired LCB > 0, one-sided alpha .05), with 0 rejected actions and per-decision p95 <= 2 s."
+  }
+ ],
+ "gate_rule": "PASS only if every entry of gates passes (tools/openhex/arena.verdict: gate_eligible, lcb, point, p95_ms, rejected_actions). Fixed now, never changed after any result. Reported pairs carry no gate.",
+ "reported": [
+  {
+   "field": "F1",
+   "candidate": "f1-p1-e",
+   "control": "f1-p1"
+  },
+  {
+   "field": "F1",
+   "candidate": "f1-p1-t",
+   "control": "f1-p1"
+  }
+ ],
+ "power": {
+  "power": 0.8,
+  "gates": {
+   "F1": {
+    "alternative": 0.05,
+    "planning_sigma": 0.3,
+    "pass_probability_at_240": 0.8257,
+    "point_threshold_at_240": 0.03185,
+    "required_seeds_for_0.8": 223
+   }
+  },
+  "planning_sigma_source": "paired per-seed SD from the completed openhex-tuned-dev-v1 receipts (tools/openhex/arena.pair, 200 seeds): f1-oh vs f1-t9 0.194; single switches 0.180-0.204. Planned at 0.30, above every measured SD and the 0.25 floor.",
+  "method": "catan_ai.power.family_pass_probability, paired_normal, one panel, gates {minimum_paired_win_lift .03, minimum_paired_lcb 0} at true lift .05, variance floor .25; enforced at admission by tools/openhex/arena.check_power (refuses below power)",
+  "note": "223 seeds is the minimum for .80; 240 declared for margin (.826). At 240 seeds the LCB > 0 bar binds above the +3 pp point bar (pass threshold +3.19 pp). A true lift of +3 pp passes with probability about .46."
+ },
+ "admission": {
+  "enforced_by": "scripts/openhex_arena.py -> tools/openhex/arena.admit before any game (rc 2 on refusal)",
+  "checks": "no artifacts are declared (no A arm, no plugin seat); every ours seat loads under CATAN_ARENA_STRICT=1, with its value net and P1 placement net checked against value_arms_serving.RELEASE_NPZ by the bot itself; the seed count reaches power.power",
+  "sealed": "the admission record (economic binding, per-seat identities incl. value_npz_sha256 and, for P1 seats, setup_npz_sha256, power) is written into every receipt, re-checked after each matchup, and must agree between paired receipts",
+  "launch": "uv run --group native --with numpy python scripts/cython_run.py -- uv run --group native --with numpy python scripts/openhex_arena.py --config experiments/openhex-p1-et-dev.json --out runs/openhex-p1-et-dev-v1 --workers 8",
+  "verdict": "python scripts/openhex_arena.py --verdict experiments/openhex-p1-et-dev.json runs/openhex-p1-et-dev-v1 --out runs/openhex-p1-et-dev-v1/verdict.json",
+  "economic": "As experiments/openhex-tuned-dev.json: every ours seat loads the served economic checkpoint (Cython: the parity-bound local copy cython_run binds at launch); its model_hash is sealed."
+ },
+ "latency": {
+  "gate": "per-decision p95 <= 2000 ms for the gated candidate (think_ms_ours.p95; a merged receipt uses its largest shard p95, an upper bound), applied by arena.verdict",
+  "reference": "openhex-tuned-dev F1 arms ran with p95 of about 10-11 ms in the smoke"
+ },
+ "cost": "4 matchups x 240 seeds x 4 rotations = 3,840 games, about 72 min of 8 Mac Cython workers at about 15 min per 800 games (estimate). The gated pair alone (f1-p1-et, f1-p1) is 1,920 games, about 36 min.",
+ "limitations": "The field is 3x P1 only: a lift here is a lift against P1, not against the ladder's bots. P1 opponents accept domestic offers far more often than OpenHex ladder bots, which favours the T switch's extra offers in this field.",
+ "next": "PASS: P1+E+T is the new best against P1; evaluation against other offline bots follows under a separate declaration, and any ladder bot is Jerry's decision. FAIL: recorded; the single-switch rows decide which switch to revisit."
+}
