@@ -1,41 +1,46 @@
 {
-  "name": "opening-search-oh",
-  "stage": "dev (2026-11-10 evaluation policy; control = served T9)",
-  "decision": "Jerry 2026-12-10, after the OpenHex 4p ladder (bot catanai-t9) lost its first 2 games at 4 VP each with resource-lopsided openings (game 1: 13 of 22 pips grain, 0 brick, 2 ore; game 2: 0 brick) and 16 of 18 domestic offers found no taker: search the opening under a no-domestic-trade world, using the ladder's 60 s per move (we use ~3 ms). Jerry asked for large wins (ambitious bar) and for the opening to be judged as a pair of settlements.",
-  "candidate": "planner_pv2_tiles_va_t9_os (src/catan_ai/opening_search.py, OpeningSearchPlanner): the served planner_pv2_tiles_va_t9 except at its own setup_settlement decisions. Candidates = top-K legal vertices by the P1 placement net's afterstate value (value_arms_serving.setup_afterstates; T9's economic ranking only if the P1 weights are missing, recorded per decision). Each candidate gets R truncated playouts with common random numbers (stream r = same dice/steal rng, deck order and opponent styles for every candidate), rebuilt from public information only. Rollout world = OpenHex trade model: no domestic trade is offered or accepted by any seat (NoDomesticTrade flag on the rollout policies; bank and port trades allowed). Rollout opponents = T9 under that flag. Our rollout seat = T9 under that flag whose later setup settlement is P1's afterstate choice given the first (planner_pv2_tiles_va_p1), so a first pick is scored with its best follow-up and opponents take spots in between in the real snake order. Back-to-back seat (our placements are setup placements 4 and 5): joint pair search, top-K1 first picks x top-K2 P1 second picks given each (with the served road between), playouts from after both. Playouts run horizon_rounds full rounds after setup, then our seat is scored by the T9 value net's P(win) from its own observation (finished game = 1/0); score = mean over streams; best placed, ties keep the ranking order. Setup roads and every non-setup decision are the served T9's (setup roads recorded in diagnostics).",
-  "control": "planner_pv2_tiles_va_t9 (served)",
-  "search": {
-    "K": 8,
-    "R": 40,
-    "pair_K1": 4,
-    "pair_K2": 2,
-    "horizon_rounds": 12,
-    "rollout_pool": ["planner_pv2_tiles_va_t9"],
-    "rollout_trade_model": "openhex: no domestic offers or acceptances (all seats); bank/port trades allowed",
-    "playouts_per_setup_decision": 320,
-    "workers": "CATAN_OS_WORKERS (default 8); operational only, scores depend only on the streams (tests/test_opening_search.py::test_scores_do_not_depend_on_worker_count)",
-    "stream_seed": "opening_search.stream_seed: hash of the public position (board tiles, pieces, setup index, seat); never the served rng or the clock"
-  },
-  "tables": {
-    "jsettlers": "experiments/jsettlers-os-dev-{t9,os}.json (this Mac; 1024 games each, base seed 20261211, 4 shards each, ports 9701/9702 + 100k, identical shard design)"
-  },
-  "gate": "PASS iff scripts/jsettlers_paired.py --alpha 0.05 --expect-games 1024 --point-bar 0.03 on the two merged sharded receipts reports dev_pass: compatible receipts, every shard passed, 0 bridge errors, <= 5% excluded pairs, paired point won(os) - won(t9) >= +.03. The paired LCB pass is reported, not gated.",
-  "power": {
-    "alternative_effect": 0.06,
-    "planning_sigma": 0.64,
-    "power": 0.933,
-    "pairs": 1024,
-    "computation": "per-game paired SD .64 (P1 DEV JSettlers table, experiments/p1-dev.json); se = .64/sqrt(1024) = .020. P(point >= +.03 | true +.06) = Phi((.06-.03)/.020) = Phi(1.5) = .933 >= .80, so 1024 is not sized up (512 would give .856). Reported LCB (alpha .05) power at +.06 = Phi(3.0-1.645) = .912. False-pass rate at a true 0 = Phi(-1.5) = .067; at a true +.03, .50."
-  },
-  "reported_only": {
-    "self_table": "Not run as evidence. A self/T9 table is known to be biased toward the rollout model (placement-search-screen-v1: +.117 vs served opponents, +.020 vs Tactical; the search optimizes against its rollout opponents), and the rollout opponents here are T9.",
-    "openhex_ladder": "A second ladder bot running this policy is a separate owner decision; nothing is registered by this declaration."
-  },
-  "latency": {
-    "exemption": "Own setup_settlement decisions may take up to 45 s (target <= 40 s on 8 Cython workers; the OpenHex ladder allows 60 s per move). Every other decision is the served T9's and keeps its latency. Smoke timing (Cython, 8 workers, this Mac with the ladder daemon live) is recorded with the PR; it is an operational check, not a gate.",
-    "jsettlers": "bridge_timeout_ms 900000, server timeout_turn_sec 900, timeout_sec_per_game 2400 in both configs so contention (4 shards x CATAN_OS_WORKERS=2) never cuts a search; decisions never depend on wall time."
-  },
-  "limitations": "On the bridges (JSettlers, OpenHex) the observation carries no setup history: which of an opponent's two settlements was second comes from its public hand size, and a remaining tie takes the lower vertex first (counted per decision in diagnostics ambiguous_orders); this only affects that opponent's starting hand in the rollouts. A public position that does not replay consistently falls back to the ranking's own choice (recorded as fallback). The candidate costs ~2 setup searches per game: the 1024-game JSettlers run needs roughly 1024 x 2 x 40 s ~ 23 h of the 8 playout workers.",
-  "next": "A pass leads to a separately predeclared held-out table on fresh seeds and an owner decision on a second OpenHex ladder bot. A fail is recorded; the policy stays a research artifact.",
-  "note": "Predeclared 2026-12-10 before any game."
+ "name": "opening-search-oh",
+ "stage": "dev (2026-11-10 evaluation policy; control = served T9)",
+ "decision": "Jerry 2026-12-10, after the OpenHex 4p ladder (bot catanai-t9) lost its first 2 games at 4 VP each with resource-lopsided openings (game 1: 13 of 22 pips grain, 0 brick, 2 ore; game 2: 0 brick) and 16 of 18 domestic offers found no taker: search the opening under a no-domestic-trade world, using the ladder's 60 s per move (we use ~3 ms). Jerry asked for large wins (ambitious bar) and for the opening to be judged as a pair of settlements.",
+ "candidate": "planner_pv2_tiles_va_t9_os (src/catan_ai/opening_search.py, OpeningSearchPlanner): the served planner_pv2_tiles_va_t9 except at its own setup_settlement decisions. Candidates = top-K legal vertices by the P1 placement net's afterstate value (value_arms_serving.setup_afterstates; T9's economic ranking only if the P1 weights are missing, recorded per decision). Each candidate gets R truncated playouts with common random numbers (stream r = same dice/steal rng, deck order and opponent styles for every candidate), rebuilt from public information only. Rollout world = OpenHex trade model: no domestic trade is offered or accepted by any seat (NoDomesticTrade flag on the rollout policies; bank and port trades allowed). Rollout opponents = T9 under that flag. Our rollout seat = T9 under that flag whose later setup settlement is P1's afterstate choice given the first (planner_pv2_tiles_va_p1), so a first pick is scored with its best follow-up and opponents take spots in between in the real snake order. Back-to-back seat (our placements are setup placements 4 and 5): joint pair search, top-K1 first picks x top-K2 P1 second picks given each (with the served road between), playouts from after both. Playouts run horizon_rounds full rounds after setup, then our seat is scored by the T9 value net's P(win) from its own observation (finished game = 1/0); score = mean over streams; best placed, ties keep the ranking order. Setup roads and every non-setup decision are the served T9's (setup roads recorded in diagnostics).",
+ "control": "planner_pv2_tiles_va_t9 (served)",
+ "search": {
+  "K": 8,
+  "R": 40,
+  "pair_K1": 4,
+  "pair_K2": 2,
+  "horizon_rounds": 12,
+  "rollout_pool": [
+   "planner_pv2_tiles_va_t9"
+  ],
+  "rollout_trade_model": "openhex: no domestic offers or acceptances (all seats); bank/port trades allowed",
+  "playouts_per_setup_decision": 320,
+  "workers": "CATAN_OS_WORKERS (default 8); operational only, scores depend only on the streams (tests/test_opening_search.py::test_scores_do_not_depend_on_worker_count)",
+  "stream_seed": "opening_search.stream_seed: hash of the public position (board tiles, pieces, setup index, seat); never the served rng or the clock"
+ },
+ "tables": {
+  "jsettlers": "experiments/jsettlers-os-dev-{t9,os}.json (this Mac; 1024 games each, base seed 20261211, 4 shards each, ports 9701/9702 + 100k, identical shard design)"
+ },
+ "gate": "PENDING: the screen is the OpenHex arena (board #1 lane A, branch claude/openhex-arena). It is declared as an amendment to this file once the arena passes its calibration against ladder ratings, with its own paired seed block, power block and latency gate, and before any game. No gameplay result under this declaration exists or may be produced until then.",
+ "reported_only": {
+  "self_table": "Not run as evidence. A self/T9 table is known to be biased toward the rollout model (placement-search-screen-v1: +.117 vs served opponents, +.020 vs Tactical; the search optimizes against its rollout opponents), and the rollout opponents here are T9.",
+  "openhex_ladder": "A second ladder bot running this policy is a separate owner decision; nothing is registered by this declaration."
+ },
+ "latency": {
+  "exemption": "Own setup_settlement decisions may take up to 45 s (target <= 40 s on 8 Cython workers; the OpenHex ladder allows 60 s per move). Every other decision is the served T9's and keeps its latency. Smoke timing (Cython, 8 workers, this Mac with the ladder daemon live) is recorded with the PR; it is an operational check, not a gate.",
+  "jsettlers": "bridge_timeout_ms 900000, server timeout_turn_sec 900, timeout_sec_per_game 2400 in both configs so contention (4 shards x CATAN_OS_WORKERS=2) never cuts a search; decisions never depend on wall time."
+ },
+ "limitations": "On the bridges (JSettlers, OpenHex) the observation carries no setup history: which of an opponent's two settlements was second comes from its public hand size, and a remaining tie takes the lower vertex first (counted per decision in diagnostics ambiguous_orders); this only affects that opponent's starting hand in the rollouts. A public position that does not replay consistently falls back to the ranking's own choice (recorded as fallback). The candidate costs ~2 setup searches per game: the 1024-game JSettlers run needs roughly 1024 x 2 x 40 s ~ 23 h of the 8 playout workers.",
+ "next": "A pass leads to a separately predeclared held-out table on fresh seeds and an owner decision on a second OpenHex ladder bot. A fail is recorded; the policy stays a research artifact.",
+ "note": "Predeclared 2026-12-10 before any game.",
+ "withdrawn": {
+  "jsettlers": "Withdrawn 2026-12-10 before any game (Jerry: \"I don't think we need jsettlers run if the Eval is saturated and far from open hex\"; board #1 plan comment 7588989598). experiments/jsettlers-os-dev-{t9,os}.json are kept for the record and must not be run under this declaration."
+ },
+ "admission": {
+  "policy": "planner_pv2_tiles_va_t9_os with require_p1 (it refuses to start without the pinned P1 export; no economic fallback)",
+  "receipt": "every setup decision's record must be in the screen receipt (tools/openhex/decide.py reply['opening']): mode (single, pair, pair_second), ranking (must be 'p1'), identity (P1 pin, K, R, horizon, pair sizes, rollout pool), seconds, ambiguous_orders, fallback",
+  "health": "a game with any opening fallback or a ranking other than 'p1' is unhealthy; more than 1% unhealthy games voids the screen",
+  "latency": "setup settlement decisions <= 45 s each (OpenHex ladder limit 60 s); every other decision is T9's and keeps T9's latency gate"
+ },
+ "status": "awaiting the arena calibration (no screen declared)"
 }

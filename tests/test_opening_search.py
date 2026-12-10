@@ -1,6 +1,7 @@
 """planner_pv2_tiles_va_t9_os (src/catan_ai/opening_search.py; experiments/opening-search-oh.json)."""
 import json
 import random
+import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -292,13 +293,51 @@ def test_declaration_matches_the_code_and_the_paired_configs():
         (c.candidates, c.playouts, c.pair_first, c.pair_second, c.horizon_rounds)
     assert tuple(s['rollout_pool']) == c.pool and s['playouts_per_setup_decision'] == c.candidates * c.playouts
     assert c.pair_first * c.pair_second <= c.candidates  # the pair search keeps the per-decision budget
-    from statistics import NormalDist
-    p = decl['power']
-    se = p['planning_sigma'] / p['pairs'] ** .5
-    assert round(NormalDist().cdf((p['alternative_effect'] - .03) / se), 3) == p['power'] >= .8
-    a, b = (json.loads((ROOT / 'experiments' / f'jsettlers-os-dev-{arm}.json').read_text()) for arm in ('t9', 'os'))
-    assert (a['policy'], b['policy']) == ('planner_pv2_tiles_va_t9', 'planner_pv2_tiles_va_t9_os')
-    free = ('name', 'purpose', 'policy', 'server')
-    assert {k: v for k, v in a.items() if k not in free} == {k: v for k, v in b.items() if k not in free}
-    assert {**a['server'], 'port': 0} == {**b['server'], 'port': 0} and a['seed'] == a['jsettlers']['seed'] == 20261211
-    assert '--point-bar 0.03' in a['analysis'] and a['games'] == 1024 and a['shards'] == 4
+    # JSettlers withdrawn before any game (Jerry 2026-12-10); the arena screen is declared only after calibration.
+    assert 'jsettlers' in decl['withdrawn'] and decl['gate'].startswith('PENDING') and 'power' not in decl
+    adm = decl['admission']
+    assert 'require_p1' in adm['policy'] and c.require_p1 and "'p1'" in adm['receipt'] and '45 s' in adm['latency']
+
+
+def test_admitted_variant_fails_closed_without_p1(monkeypatch, tmp_path):
+    """Codex HOLD @e651c6b: planner_pv2_tiles_va_t9_os ranks by P1 or refuses to start; it never silently falls back."""
+    from catan_ai import opening_search as os_mod
+
+    def missing(*args, **kwargs):
+        raise OSError('no P1 weights')
+    monkeypatch.setattr(os_mod, '_load_pinned', missing)
+    monkeypatch.setattr(os_mod, 'CHECKPOINTS', tmp_path)
+    with pytest.raises(OSError):
+        os_mod.OpeningSearchPlanner()
+
+    class Economic(os_mod.OpeningSearchPlanner):
+        require_p1 = False
+    try:
+        planner = Economic()
+    except (OSError, ValueError, KeyError):
+        pytest.skip('T9 weights unavailable')
+    assert planner.ranking == 't9_economic' and planner.diagnostics['identity']['p1_pin'] is None
+
+
+def test_bridge_reply_carries_the_opening_record():
+    """Codex HOLD @e651c6b: each setup decision's record (mode, ranking, fallback, seconds) reaches the receipt."""
+    sys.path.insert(0, str(ROOT))
+    from tools.openhex.client import REFERENCE, LocalTable
+    from tools.openhex.decide import Bridge
+    if not REFERENCE.exists():
+        pytest.skip('pinned OpenHex reference checkout absent')
+
+    class Recording:
+        diagnostics = {'setup': [], 'identity': {'ranking': 'p1'}}
+
+        def choose(self, view, seat):
+            action = view.actions[0]
+            if view.phase == 'setup_settlement':
+                self.diagnostics['setup'].append({'mode': 'single', 'ranking': 'p1', 'seconds': 0.1,
+                                                  'chosen': action.get('vertex')})
+            return action
+    table = LocalTable(5)
+    color = table.colors[0]
+    bridge = Bridge(factory=lambda seed: Recording(), seed=1)
+    reply = bridge.decide(table.view(color)['state'], color, table.static_board()['board'], game_id='g')
+    assert reply['opening']['mode'] == 'single' and reply['opening']['identity'] == {'ranking': 'p1'}

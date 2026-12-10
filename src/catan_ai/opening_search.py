@@ -268,6 +268,7 @@ class OpeningSearchPlanner(ValueArmPlanner):
     pair_first = 4          # K1: back-to-back seat, first picks
     pair_second = 2         # K2: second picks per first pick (K1 * K2 = K plans)
     workers = 8             # operational only (CATAN_OS_WORKERS); results never depend on it
+    require_p1 = True       # Codex HOLD @e651c6b: the admitted variant ranks by P1; no silent economic fallback
     _pair_plan = None
 
     def __init__(self, rng=None):
@@ -277,10 +278,13 @@ class OpeningSearchPlanner(ValueArmPlanner):
             self.setup_net = _load_pinned('p1', PLACEMENT_ARMS, 'p1')
             self.ranking = 'p1'
         except (OSError, ValueError, KeyError) as exc:
-            if (CHECKPOINTS / 'value_tiles_va_p1.npz').exists():
-                raise  # present but not the gated export: fail closed rather than silently rank otherwise
+            if self.require_p1 or (CHECKPOINTS / 'value_tiles_va_p1.npz').exists():
+                raise  # missing or not the gated export: fail closed rather than silently rank otherwise
             self.setup_net, self.ranking, self.ranking_error = None, 't9_economic', repr(exc)
-        self.diagnostics = {'setup': []}
+        self.diagnostics = {'setup': [], 'identity': {
+            'ranking': self.ranking, 'p1_pin': PLACEMENT_ARMS.get('p1') if self.ranking == 'p1' else None,
+            'candidates': self.candidates, 'playouts': self.playouts, 'horizon_rounds': self.horizon_rounds,
+            'pair_first': self.pair_first, 'pair_second': self.pair_second, 'pool': list(self.pool)}}
 
     # -------------------------------------------------------------- ranking
     def economic_ranking(self, view, seat):
