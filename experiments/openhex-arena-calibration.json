@@ -1,0 +1,39 @@
+{
+  "kind": "openhex-arena",
+  "name": "openhex-arena-calibration",
+  "status": "awaiting lane B clones",
+  "purpose": "Before the OpenHex arena is used as a gate, it must rank a pool of bots consistently with the OpenHex 4p ladder. Declaration only: no games are played until the pool exists; the runner refuses any status other than 'ready'.",
+  "declared": "2026-12-10, before any calibration game",
+  "pool": [
+    {"ladder_name": "catanai-t9", "spec": "ours:planner_pv2_tiles_va_t9",
+     "requires": "at least 20 rated 4p ladder games for catanai-t9"},
+    {"ladder_name": "daddy-o-0.8", "spec": "plugin:<lane B module>:<factory>:daddy-o-0.8",
+     "requires": "lane B clone trained and its plugin spec filled in before any game"},
+    {"ladder_name": "daddy-o-0.9", "spec": "plugin:<lane B module>:<factory>:daddy-o-0.9",
+     "requires": "lane B clone trained and its plugin spec filled in before any game"},
+    {"ladder_name": "HexN", "spec": "plugin:<lane B module>:<factory>:HexN",
+     "requires": "lane B clone trained and its plugin spec filled in before any game"}
+  ],
+  "field": ["ours:planner_pv2_tiles_va_t9", "ours:planner_pv2_tiles_va_t9", "ours:planner_pv2_tiles_va_t9"],
+  "field_note": "Every pool member is the candidate of one matchup against this same fixed field, rotated through all four seats on the same seed block. catanai-t9 against its own copies is the 0.25 reference by symmetry, so a clone ranks above T9 exactly when its share exceeds T9's.",
+  "metric": "each pool member's arena win share (wins / games, truncations count as losses) against the fixed field, with its Wilson 95% interval and the seed-clustered SE",
+  "ladder_reference": "the OpenHex 4p ladder Elo of each pool member, snapshotted by the ladder lane (not by the arena; the arena makes no network call) and stored next to the calibration receipts before the first calibration game",
+  "bar": {
+    "spearman_vs_ladder_elo_min": 0.8,
+    "clone_vs_t9_order_must_match_ladder": true,
+    "rule": "PASS only if the Spearman rank correlation between arena win share and ladder Elo over the whole pool is at least 0.8 AND, for every lane B clone, (clone share > catanai-t9 share) equals (clone ladder Elo > catanai-t9 ladder Elo). Otherwise FAIL: the arena is not used as a gate. The bar is fixed now and is not changed after any result."
+  },
+  "seeds": [9500000, 500],
+  "seed_block_check": "python3 /Users/jerryyu/Projects/catan-ai-t11/scripts/check_seed_blocks.py 9100000 9999999 on 2026-12-10 (all remote branches): 327 declared intervals; 0 overlap [9100000, 9999999]. Lane B replay rows use 9,000,000+, so this block starts at 9,500,000.",
+  "games_per_member": 2000,
+  "precision_note": "2000 games (500 seeds x 4 rotations) give a raw-share SE of about 0.01 near 0.25, enough to order members whose shares differ by about 3 pp. This is a ranking-consistency check, not a paired lift screen, so no power block is declared; any later arena gate declares its own power block.",
+  "max_actions": 5000,
+  "ladder_config": {"victory_points": 10, "discard_limit": 7, "num_players": 4, "robber_mode": "normal", "dice_mode": "random"},
+  "matchups": [
+    {"name": "catanai-t9", "candidate": "ours:planner_pv2_tiles_va_t9",
+     "opponents": ["ours:planner_pv2_tiles_va_t9", "ours:planner_pv2_tiles_va_t9", "ours:planner_pv2_tiles_va_t9"]}
+  ],
+  "matchups_note": "Only the T9 row can be written today; one matchup per lane B clone (candidate = its plugin spec, opponents = field) is added when the clone exists, before any calibration game.",
+  "analysis": {"alpha": 0.05, "variance_floor": 0.25},
+  "launch": "uv run --group native --with numpy python scripts/cython_run.py -- uv run --group native --with numpy python scripts/openhex_arena.py --config experiments/openhex-arena-calibration.json --out runs/openhex-arena-calibration --workers N"
+}
