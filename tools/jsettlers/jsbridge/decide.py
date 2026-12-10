@@ -119,12 +119,16 @@ def translate(action: dict, snap: dict, game, ctx) -> dict:
         out.update(cmd='buy_dev')
     elif kind == 'bank_trade':
         give = Resource(action['give'])
+        receive = Resource(action['receive'])
         rate = game.trade_rate(ctx['seat'], give)
         js_rate = legal.get('rates', {}).get(str(RESOURCE_CODE[give]))
         if js_rate is not None and js_rate != rate:
             return fallback(f'bank rate {rate} for {give.value} but JSettlers rate {js_rate}')
+        js_bank = legal.get('bank') if isinstance(legal.get('bank'), dict) else snap.get('bank')
+        if isinstance(js_bank, dict) and int(js_bank.get(str(RESOURCE_CODE[receive]), 0)) <= 0:
+            return fallback(f'bank has no {receive.value} available in JSettlers')
         out.update(cmd='bank', give={str(RESOURCE_CODE[give]): rate},
-                   get={str(RESOURCE_CODE[Resource(action['receive'])]): 1})
+                   get={str(RESOURCE_CODE[receive]): 1})
     elif kind == 'play_development':
         card = action['card']
         out.update(cmd='play_dev', card=card, card_type=DEV_CODES[card])
@@ -137,6 +141,11 @@ def translate(action: dict, snap: dict, game, ctx) -> dict:
                 pick[code] = pick.get(code, 0) + 1
             if sum(pick.values()) != 2:
                 return fallback('year of plenty must pick two resources in JSettlers')
+            js_bank = legal.get('bank') if isinstance(legal.get('bank'), dict) else snap.get('bank')
+            if isinstance(js_bank, dict):
+                for code, need in pick.items():
+                    if int(js_bank.get(code, 0)) < need:
+                        return fallback(f'bank lacks requested year_of_plenty resource {code} in JSettlers')
             out['pick'] = pick
     elif kind == 'end_turn':
         out.update(cmd='end_turn')

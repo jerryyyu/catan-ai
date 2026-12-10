@@ -327,6 +327,8 @@ class PVSearchS1Planner(PVSearchV2BFixPlanner):
         return self._end_of_turn_offer(view, seat, action)
 
     def choose(self, view, seat):
+        if view.phase == 'free_roads':
+            self._plan = None
         if view.phase == 'actions' and self._plan is not None and self._plan[0] == (view.turn, seat):
             remaining = self._plan[1]
             if not remaining:
@@ -361,7 +363,15 @@ class PVSearchS1Planner(PVSearchV2BFixPlanner):
                 value = math.inf
             else:
                 start, weights = spec
-                p = sum(w / (1 + math.exp(-logits[start + i])) for i, w in enumerate(weights))
+                p = 0.0
+                for i, w in enumerate(weights):
+                    z = logits[start + i]
+                    if z >= -700.0:
+                        prob = 1.0 / (1.0 + math.exp(-z))
+                    else:
+                        ez = math.exp(z)
+                        prob = ez / (1.0 + ez)
+                    p += w * prob
                 value = math.log(max(p, 1e-12) / max(1 - p, 1e-12))
             if value > best:
                 best, pick = value, seq
