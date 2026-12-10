@@ -1,15 +1,37 @@
 """Exact parity tests for planner geometry, hand-value, plan-node, encoder, and search speedups."""
 import heapq
+import json
 import math
 import random
 
+import pytest
+
+from catan_ai import tiles_value as tv
 from catan_ai.bots import make_policy
 from catan_ai.encoding import CARDS, PORTS, RESOURCES, TERRAIN, _pips, encode, encode_world
 from catan_ai.engine import Game, Resource, longest_road
+from catan_ai.experiments import source_files
 from catan_ai.observation import Observation
+from catan_ai.parameter_planner import DEFAULT
 from catan_ai.planner import WEIGHTS
 from catan_ai.puct_search import PUCTSearchPlanner, light_copy
 from catan_ai.tactical import public_projection
+
+
+@pytest.fixture(autouse=True)
+def _temp_parameter_checkpoint(tmp_path, monkeypatch):
+    """Bind a valid parameter checkpoint for the active backend (matches CI under Cython)."""
+    path = tmp_path / 'planner_parameter.json'
+    path.write_text(json.dumps({'schema': 1, 'weights': DEFAULT, 'source': source_files()}))
+    monkeypatch.setenv('CATAN_PARAMETER_MODEL', str(path))
+
+
+class _FakeTilesNet:
+    def __init__(self, *_args, **_kwargs):
+        pass
+
+    def logits(self, rows):
+        return [sum(r[:16]) * 0.01 for r in rows]
 
 
 def _ref_geometry(game, seat):
@@ -201,7 +223,8 @@ def test_encode_and_encode_world_bitwise_parity():
         assert encode_world(world, seat, opp_hands=hands) == _ref_encode(view, belief)
 
 
-def test_light_copy_and_search_determinism():
+def test_light_copy_and_search_determinism(monkeypatch):
+    monkeypatch.setattr(tv, 'TilesValueNet', _FakeTilesNet)
     game = Game.new(['a', 'b', 'c', 'd'], 21)
     bots = [make_policy('planner_offer_accept', 100 + s) for s in range(4)]
     for _ in range(90):
@@ -225,7 +248,7 @@ def test_light_copy_and_search_determinism():
         seat = game.current
         view = Observation.for_policy(game, seat, exact)
         act1 = exact.choose(view, seat)
-        assert act1 in view.legal_actions(seat)
+        game.clone().apply(seat, act1)
         hands = [{r: 1.0 for r in RESOURCES} for _ in range(4)]
         val = puct.leaf_value(game, seat, hands)
         assert 0.0 < val < 1.0
