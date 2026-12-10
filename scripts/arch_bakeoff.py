@@ -184,8 +184,8 @@ def make_net(torch, arm, board=None, size=None, phase=False):
     board = board if board is not None else layout()
     sz = {'d': TILES_D, 'heads': TILES_HEADS, 'mlp': TILES_MLP, 'layers': TILES_LAYERS, 'dropout': TILES_DROPOUT,
           **(size or {})}
-    if (size or phase) and arm != 'tiles':
-        raise ValueError('size and phase apply to the tiles arm only')
+    if (size or phase) and arm not in ('tiles', 'tiles_multi'):
+        raise ValueError('size and phase apply to tiles arms only')
 
     class Base(nn.Module):
         def __init__(self):
@@ -449,15 +449,32 @@ def train(args, cfg):
     params = sum(p.numel() for p in net.parameters())
     batch = common['batch']
     steps = epochs * ((len(fit_rows) + batch - 1) // batch)
+    fused_active = False
     if use_fused or use_decoupled:
-        opt, sched = make_fast_optimizer(
-            torch, net, lr=common['learning_rate'], weight_decay=common['weight_decay'],
+        opt, sched, fused_active = make_fast_optimizer(
+            torch, net, optimizer=common.get('optimizer', 'adam'),
+            lr=common['learning_rate'], weight_decay=common['weight_decay'],
             steps=steps, schedule=common.get('schedule'),
             warmup_fraction=common.get('warmup_fraction', .03),
             decoupled=use_decoupled, fused=use_fused,
         )
     else:
         opt, sched = make_optimizer(torch, net, common, steps)
+    train_recipe = {
+        'fast': bool(getattr(args, 'fast', False)),
+        'bf16': use_bf16,
+        'fused_adamw_requested': use_fused,
+        'fused_adamw_active': fused_active,
+        'resident': use_resident,
+        'defer_stats': use_defer,
+        'prefetch': prefetch_depth,
+        'decoupled_wd': use_decoupled,
+        'ema_decay': ema_decay,
+        'device': str(device),
+    }
+    nondefault_recipe = any((
+        use_bf16, fused_active, use_resident, use_defer, prefetch_depth > 0, use_decoupled, ema_decay is not None,
+    ))
     ema = ModelEMA(torch, net, decay=ema_decay) if ema_decay else None
     gen = torch.Generator().manual_seed(common['seed'])
     huber = torch.nn.HuberLoss(reduction='sum')
@@ -568,14 +585,16 @@ def train(args, cfg):
         'arm': arm, 'state': best[2], 'mean': mean, 'sd': sd, 'epoch': best[1], 'val_bce': best[0], 'config': cfg,
         'train_identity': verified['identity'], 'train_arrays_sha256': verified['arrays_sha256'],
         'train_sealed_after_the_fact': verified['sealed_after_the_fact'], 'params': params, 'train_seconds': seconds, 'smoke': smoke,
-        'max_rows': args.max_rows, 'epochs': epochs}, tmp))
+        'max_rows': args.max_rows, 'epochs': epochs,
+        'train_recipe': train_recipe, 'nondefault_recipe': nondefault_recipe}, tmp))
     return {'arm': arm, 'fit_rows': len(fit_rows), 'val_rows': len(val_rows),
             'fit_games': int(len(np.unique(data['game'][fit_rows]))),
             'val_games': int(len(np.unique(data['game'][val_rows]))),
             'chosen_epoch': best[1], 'chosen_val_bce': best[0], 'history': history, 'params': params,
             'train_seconds': seconds, 'device': str(device), 'epochs': epochs, 'max_rows': args.max_rows,
             'smoke': smoke, 'train_identity': verified['identity'], 'train_arrays_sha256': verified['arrays_sha256'],
-            'train_sealed_after_the_fact': verified['sealed_after_the_fact'], 'model_sha256': sha256(path), **extra}
+            'train_sealed_after_the_fact': verified['sealed_after_the_fact'], 'model_sha256': sha256(path),
+            'train_recipe': train_recipe, 'nondefault_recipe': nondefault_recipe, **extra}
 
 
 # --------------------------------------------------------------------- gate
@@ -610,7 +629,7 @@ def gate(args, cfg):
     import torch
     device = device_of(torch, args.device)
     board = layout()
-    arms = [a for a in ALL_ARMS if (args.out / f'{a}.pt').exists()]
+    arms = [a for a in ARMS if (args.out / f'{a}.pt').exists()]
     if 'base' not in arms:
         raise ValueError('the gate needs the base checkpoint')
     trained = shards(args.data, 'train')
@@ -623,8 +642,9 @@ def gate(args, cfg):
     rows = np.arange(len(test['y']))
     y = test['y'].astype(np.float64)
     result, preds, smoke = {}, {}, bool(args.max_rows)
+    allow_nondefault = bool(getattr(args, 'allow_nondefault_recipe', False))
     heads_targets = None
-    if any(a in arms for a in ('heads', 'tiles_multi')) and args.records:
+    if 'heads' in arms and args.records:
         recs = load_records(args.records, cfg, np.unique(test['game']), manifests(args.data, 'test')[1])
         heads_targets = head_targets(test, recs)
     for arm in arms:
@@ -632,6 +652,11 @@ def gate(args, cfg):
         saved = torch.load(path, weights_only=False, map_location='cpu')
         if saved['config'] != cfg or saved['train_identity'] != train_binding['identity'] or saved['arm'] != arm:
             raise ValueError(f'{arm}: checkpoint provenance does not match this declaration and training data')
+        if saved.get('nondefault_recipe') and not allow_nondefault:
+            raise ValueError(
+                f'{arm}: checkpoint was trained with non-default recipe flags '
+                f'({saved.get("train_recipe")}); pass --allow-nondefault-recipe to gate explicitly'
+            )
         bound = 'train_arrays_sha256' in saved
         if bound and saved['train_arrays_sha256'] != train_binding['arrays_sha256']:
             raise ValueError(f'{arm}: checkpoint was trained on different shard arrays')
@@ -648,7 +673,9 @@ def gate(args, cfg):
         result[arm] = {'auc': point, 'log_loss': log_loss(p, y), 'ece10': ece(p, y), 'params': saved['params'],
                        'train_seconds': saved['train_seconds'], 'chosen_epoch': saved['epoch'],
                        'chosen_val_bce': saved['val_bce'], 'smoke': saved['smoke'], 'model_sha256': sha256(path),
-                       'train_arrays_bound_in_checkpoint': bound}
+                       'train_arrays_bound_in_checkpoint': bound,
+                       'train_recipe': saved.get('train_recipe'),
+                       'nondefault_recipe': bool(saved.get('nondefault_recipe', False))}
         if arm in ('heads', 'tiles_multi') and heads_targets is not None:
             rel, _, counts = heads_targets
             m = rel >= 0
@@ -680,6 +707,8 @@ def gate(args, cfg):
                    for a in arms if not result[a]['train_arrays_bound_in_checkpoint']]
     limitations += [f'{split} shards: NPZ hashes sealed after the fact ({info}), not by the producer'
                     for split, info in sealed.items() if info is not None]
+    limitations += [f'{a}: trained with non-default recipe flags ({result[a]["train_recipe"]})'
+                    for a in arms if result[a].get('nondefault_recipe')]
     return {'arms': result, 'test_rows': len(y), 'test_games': len(ids), 'test_identity': test['identity'],
             'test_arrays_sha256': test['arrays_sha256'], 'train_identity': train_binding['identity'],
             'train_arrays_sha256': train_binding['arrays_sha256'], 'sealed_after_the_fact': sealed,
@@ -717,6 +746,8 @@ def main(argv=None):
     parser.add_argument('--prefetch', type=int, default=0, help='background CPU prefetch queue depth')
     parser.add_argument('--decoupled-wd', action='store_true', help='zero weight decay on norms/biases/embeddings')
     parser.add_argument('--ema-decay', type=float, default=None, help='opt-in bias-corrected EMA weight decay')
+    parser.add_argument('--allow-nondefault-recipe', action='store_true',
+                        help='gate only: explicitly allow gating checkpoints trained with non-default recipe flags')
     args = parser.parse_args(argv)
     if args.command == 'train' and args.arm is None:
         parser.error('train needs --arm')

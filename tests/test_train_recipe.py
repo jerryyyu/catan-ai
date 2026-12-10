@@ -124,9 +124,26 @@ def test_tiles_upgraded_multi_head_hex_bias_ema_and_decoupled_wd():
             assert id(p) in no_decay_ids
 
     # ModelEMA updates and restores original weights cleanly.
-    opt, sched = tr.make_fast_optimizer(
-        torch, net, lr=1e-3, weight_decay=0.05, steps=4, decoupled=True, fused=True,
+    opt, sched, fused_active = tr.make_fast_optimizer(
+        torch, net, optimizer='adamw', lr=1e-3, weight_decay=0.05, steps=4, decoupled=True, fused=True,
     )
+    assert isinstance(fused_active, bool)
+    # Refuses silently swapping Adam -> AdamW when decoupled/fused is requested.
+    with pytest.raises(ValueError, match='refusing'):
+        tr.make_fast_optimizer(torch, net, optimizer='adam', lr=1e-3, weight_decay=0.05, steps=4, fused=True)
+    # CPU fallback with fused=True and decoupled=False must never raise empty-parameter error.
+    opt_cpu, _, fused_cpu = tr.make_fast_optimizer(
+        torch, net.cpu(), optimizer='adamw', lr=1e-3, weight_decay=0.05, steps=4, decoupled=False, fused=True,
+    )
+    assert fused_cpu is False and len(opt_cpu.param_groups[0]['params']) > 0
+    # make_net accepts size and phase for tiles_multi.
+    net_phase = ab.make_net(
+        torch, 'tiles_multi', board,
+        size={'d': 32, 'heads': 4, 'mlp': 64, 'layers': 1, 'dropout': 0.0},
+        phase=True,
+    )
+    w_p, _ = net_phase(x, phase=torch.ones(len(x)))
+    assert w_p.shape == (8, 4)
     ema = tr.ModelEMA(torch, net, decay=0.9)
     net.train()
     before = {k: v.clone() for k, v in net.state_dict().items()}
@@ -194,3 +211,22 @@ def test_device_stats_and_batchers_on_available_device():
             assert ex['y'].device.type == device.type
             total += len(xb)
         assert total == 30
+
+
+def test_prefetch_batcher_early_close_does_not_deadlock():
+    torch = pytest.importorskip('torch')
+    import time
+
+    rng = np.random.default_rng(2)
+    x_np = rng.normal(size=(200, 16)).astype(np.float16)
+    y = torch.from_numpy(rng.integers(0, 2, size=200).astype(np.float32))
+    batcher = tr.PrefetchBatcher(
+        torch, x_np, np.arange(200), torch.zeros(16), torch.ones(16),
+        torch.device('cpu'), {'y': y}, depth=1,
+    )
+    it = batcher.iter_batches(8, torch.Generator().manual_seed(0))
+    xb, _ = next(it)
+    assert len(xb) == 8
+    t0 = time.monotonic()
+    it.close()
+    assert time.monotonic() - t0 < 2.0

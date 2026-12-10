@@ -29,7 +29,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager, nullcontext
 import math
-from queue import Queue
+from queue import Empty, Full, Queue
 import threading
 
 import numpy as np
@@ -114,10 +114,33 @@ def decoupled_param_groups(net, weight_decay: float):
     return groups
 
 
+def _can_use_fused_adamw(torch, param_list) -> bool:
+    """Check upfront whether fused AdamW is supported for ``param_list``'s device."""
+    if not param_list:
+        return False
+    devices = {p.device.type for p in param_list}
+    if len(devices) != 1:
+        return False
+    dev_type = next(iter(devices))
+    if dev_type not in ('cuda', 'mps'):
+        return False
+    # Probe on a 1-element dummy parameter on the same device so a torch version that
+    # rejects fused at step() time is caught cleanly before touching the real model.
+    try:
+        probe = torch.nn.Parameter(torch.zeros(1, device=param_list[0].device))
+        opt = torch.optim.AdamW([probe], lr=1e-3, fused=True)
+        probe.grad = torch.zeros_like(probe)
+        opt.step()
+        return True
+    except (RuntimeError, ValueError, TypeError):
+        return False
+
+
 def make_fast_optimizer(
     torch,
     net,
     *,
+    optimizer: str = 'adamw',
     lr: float,
     weight_decay: float,
     steps: int,
@@ -126,18 +149,29 @@ def make_fast_optimizer(
     decoupled: bool = False,
     fused: bool = False,
 ):
-    """AdamW with optional decoupled weight decay and fused kernel (safe fallback if unsupported)."""
-    params = decoupled_param_groups(net, weight_decay) if decoupled else net.parameters()
-    kwargs = {'lr': lr, 'weight_decay': weight_decay}
-    if fused:
-        try:
-            opt = torch.optim.AdamW(params, fused=True, **kwargs)
-        except (RuntimeError, ValueError, TypeError):
-            opt = torch.optim.AdamW(params, **kwargs)
+    """Build optimizer + cosine scheduler respecting ``optimizer`` (never silently swaps Adam -> AdamW).
+
+    Returns ``(opt, sched, fused_active)``.
+    """
+    if optimizer not in ('adam', 'adamw'):
+        raise ValueError(f'unsupported optimizer {optimizer!r}')
+    if optimizer != 'adamw' and (decoupled or fused):
+        raise ValueError(
+            f'refusing to enable decoupled/fused AdamW when config specifies optimizer={optimizer!r}'
+        )
+    all_params = [p for p in net.parameters() if p.requires_grad]
+    params = decoupled_param_groups(net, weight_decay) if decoupled else all_params
+    fused_active = False
+    if optimizer == 'adamw':
+        if fused and _can_use_fused_adamw(torch, all_params):
+            opt = torch.optim.AdamW(params, lr=lr, weight_decay=weight_decay, fused=True)
+            fused_active = True
+        else:
+            opt = torch.optim.AdamW(params, lr=lr, weight_decay=weight_decay)
     else:
-        opt = torch.optim.AdamW(params, **kwargs)
+        opt = torch.optim.Adam(params, lr=lr, weight_decay=weight_decay)
     if schedule != 'cosine':
-        return opt, None
+        return opt, None, fused_active
     warm = max(1, int(warmup_fraction * steps))
 
     def factor(step: int) -> float:
@@ -145,7 +179,7 @@ def make_fast_optimizer(
             return (step + 1) / warm
         return 0.5 * (1.0 + math.cos(math.pi * min(1.0, (step - warm) / max(1, steps - warm))))
 
-    return opt, torch.optim.lr_scheduler.LambdaLR(opt, factor)
+    return opt, torch.optim.lr_scheduler.LambdaLR(opt, factor), fused_active
 
 
 class ResidentBatcher:
@@ -191,20 +225,33 @@ class PrefetchBatcher:
         order = torch.randperm(len(self.fit_rows), generator=gen).numpy()
         splits = [np.sort(self.fit_rows[order[i:i + batch_size]]) for i in range(0, len(order), batch_size)]
         q: Queue = Queue(maxsize=self.depth)
+        stop = threading.Event()
         sentinel = object()
         error: list[BaseException] = []
+
+        def _put_cancellable(obj) -> bool:
+            while not stop.is_set():
+                try:
+                    q.put(obj, timeout=0.05)
+                    return True
+                except Full:
+                    continue
+            return False
 
         def producer():
             try:
                 for rows in splits:
+                    if stop.is_set():
+                        return
                     xb_cpu = torch.from_numpy(self.x_np[rows])
                     rt = torch.from_numpy(rows)
                     ex_cpu = {k: v[rt] for k, v in self.extra.items()}
-                    q.put((xb_cpu, ex_cpu))
+                    if not _put_cancellable((xb_cpu, ex_cpu)):
+                        return
             except BaseException as exc:  # pragma: no cover - propagated to caller
                 error.append(exc)
             finally:
-                q.put(sentinel)
+                _put_cancellable(sentinel)
 
         thread = threading.Thread(target=producer, daemon=True)
         thread.start()
@@ -220,7 +267,13 @@ class PrefetchBatcher:
             if error:
                 raise error[0]
         finally:
-            thread.join()
+            stop.set()
+            while True:
+                try:
+                    q.get_nowait()
+                except Empty:
+                    break
+            thread.join(timeout=5.0)
 
 
 # ----------------------------------------------------------- ML recipe upgrades

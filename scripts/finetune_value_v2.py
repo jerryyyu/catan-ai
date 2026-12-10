@@ -183,7 +183,8 @@ def main():
     net = net.cpu()
     net.load_state_dict(best[2])
     torch.save({'state': best[2], 'mean': mean, 'sd': sd, 'epoch': best[1], 'config': cfg, 'base_config': base_cfg,
-                'base_model_sha256': sha256(args.base_model), 'pv2_identity': manifest['identity_sha256']}, outs[0])
+                'base_model_sha256': sha256(args.base_model), 'pv2_identity': manifest['identity_sha256'],
+                'device': str(device)}, outs[0])
     arrays = {('w:' + key): v.numpy().astype(np.float32) for key, v in best[2].items()}
     arrays.update(mean=mean.numpy().astype(np.float32), sd=sd.numpy().astype(np.float32))
     probe = torch.from_numpy(sx[:64].astype(np.float32))
@@ -193,12 +194,14 @@ def main():
     with outs[1].open('xb') as stream:
         np.savez(stream, **arrays)
     meta = {'schema': 'catan-value-v2-resmlp-v1', 'arch': base_cfg['model'], 'model_sha256': sha256(outs[0]),
-            'config_name': cfg['name'], 'epoch': best[1], 'npz_sha256': sha256(outs[1])}
+            'config_name': cfg['name'], 'epoch': best[1], 'npz_sha256': sha256(outs[1]),
+            'device': str(device)}
     outs[2].write_text(json.dumps(meta, indent=1))
     receipt = {'config': cfg, 'config_sha256': hashlib.sha256(args.config.read_bytes()).hexdigest(),
                'base_model_sha256': sha256(args.base_model), 'shard_rows': int(len(sx)), 'visited_rows': int(len(vx_np)),
                'fit_decisions': dn, 'val_decisions': vdn, 'best_epoch': best[1], 'history': history,
                'pv2_train_corpus_sha256': corpus, 'npz_sha256': meta['npz_sha256'],
+               'device': str(device),
                'script_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
                'seconds': time.monotonic() - started}
     with outs[3].open('x') as stream:
