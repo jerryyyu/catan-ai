@@ -1,0 +1,239 @@
+{
+ "kind": "openhex-arena",
+ "name": "openhex-tuned-dev",
+ "role": "dev",
+ "status": "predeclared",
+ "status_note": "The arena refuses any status but 'ready'. Jerry flips status to 'ready' (no other field changes) to launch; until then no game under this declaration exists or may be produced.",
+ "stage": "dev (paired OpenHex arena SAFETY screen; control = served T9). Amended 2026-12-10, before any game: no strength gate.",
+ "declared": "2026-12-10, before any screen game. Only an 8-seed smoke on a different block (9705000-9705007, runs/openhex-tuned-smoke-v1, not evidence) was played, to check health and size the screen.",
+ "amendments": [
+  {
+   "date": "2026-12-10",
+   "games_before": 0,
+   "change": "F2 strength gate withdrawn (field calibration FAIL); F1 kept as a safety gate with latency and rejected-action checks; machine-readable role/artifacts/gates/reported/power added and enforced by the arena (Codex HOLD on PR #108, issuecomment-7593546894); descriptive smoke split into experiments/openhex-tuned-smoke.json",
+   "original_gate": {
+    "arm": "oh (E+T+A) only",
+    "F2": "paired point lift >= +0.05 AND paired LCB > 0",
+    "F1": "paired LCB > -0.02 (non-inferior)",
+    "rule": "PASS only if both hold. Otherwise FAIL (recorded). Fixed now, never changed after any result. Single-switch arms carry no gate.",
+    "health": "> 1% unhealthy games in any receipt voids that pairing (the arena refuses it); the smoke had 0 rejected actions in 128 games"
+   }
+  }
+ ],
+ "decision": "Loss analysis of the 12 OpenHex ladder games of catanai-t9 (all losses, rating 1253): we build 0.75 new settlements per game vs the winner's 2.58, produce 2.65 vs 3.70 resources per round, make 12.9 offers (0.9 executed) vs 30.5 (4.8). Hypotheses: (a) opponents take spots faster and T9's roads do not race for reachable spots; (b) T9 values domestic offers as if they execute, while ladder 1:1 offers execute 8.7% and 2:1 offers 23.9% (experiments/openhex-trade-acceptance.json). Amended (see strength): the arena screens safety only.",
+ "strength": {
+  "withdrawn": "The F2 strength gate (F2 lift >= +5 pp with LCB > 0) is withdrawn before any game: the arena field calibration FAILED (branch claude/arena-field-calibration, receipt sha256 49631a77..., declaration commit 94f6988). No local field reproduces T9's ladder failure: T9 wins 0.86 in F_clone, 0.50 in F_hybrid and 0.38 in F_mix against 0/13 on the ladder, and builds about 2 settlements per game in each field against 0.75 on the ladder. Under the plan an uncalibrated field cannot gate strength.",
+  "F2": "kept as a reported field (descriptive pairs and mechanism numbers), never gated",
+  "judged_on": "Strength is judged on the OpenHex 4p ladder by a second ladder bot running planner_pv2_tiles_va_t9_oh. That is Jerry's decision; nothing is registered, renamed or run on the ladder by this declaration or this branch."
+ },
+ "candidate": "planner_pv2_tiles_va_t9_oh = served T9 + E (expansion) + T (acceptance-weighted trading) + A (daddy-o clone accept head); src/catan_ai/openhex_tuned.py (constants declared there: SETTLE_MARGIN 0.25 logits, ROAD_WEIGHT 0.05 logits/pip, DISTANCE_DECAY 0.6, MAX_DISTANCE 3, NEW_TYPE_PIPS 1.0, RACE_FACTOR (1, .5, .2), OH_OFFER_MARGIN 0.05, OFFERS_PER_TURN 3, shapes 1:1, 2:1, 1+1:1; clone npz pinned 2a11fead...f61d). Single-switch arms _oh_e, _oh_t, _oh_a are reported only.",
+ "control": "planner_pv2_tiles_va_t9 (served)",
+ "seeds": [
+  9710000,
+  1500
+ ],
+ "seed_check": "python3 /Users/jerryyu/Projects/catan-ai-t11/scripts/check_seed_blocks.py 9700000 9800000 on 2026-12-10: 331 declared intervals, 0 overlap",
+ "max_actions": 5000,
+ "ladder_config": {
+  "victory_points": 10,
+  "discard_limit": 7,
+  "num_players": 4,
+  "robber_mode": "normal",
+  "dice_mode": "random"
+ },
+ "fields": {
+  "F1": "3x served T9 (ours:planner_pv2_tiles_va_t9)",
+  "F2": "2x daddy-o clone (openhex-clone-v1, plugin seat; trades like daddy-o) + 1x served T9"
+ },
+ "artifacts": {
+  "daddy-o-clone": {
+   "stem": "runs/openhex-clone-v1/daddy-o/clone",
+   "npz_sha256": "2a11fead1420427f91c2542b3a5c0d7dc003b657062cf0201ca11c125f00f61d",
+   "meta_sha256": "44000474e7264abc63df319a825b9340c1aec6af5ba4f451219d41420b732580",
+   "note": "openhex-clone-v1 daddy-o (gate PASS); local, never committed. It is both the F2 opponents and the A arms' accept head."
+  }
+ },
+ "matchups": [
+  {
+   "name": "f1-oh",
+   "candidate": "ours:planner_pv2_tiles_va_t9_oh",
+   "opponents": [
+    "ours:planner_pv2_tiles_va_t9",
+    "ours:planner_pv2_tiles_va_t9",
+    "ours:planner_pv2_tiles_va_t9"
+   ]
+  },
+  {
+   "name": "f1-oh-e",
+   "candidate": "ours:planner_pv2_tiles_va_t9_oh_e",
+   "opponents": [
+    "ours:planner_pv2_tiles_va_t9",
+    "ours:planner_pv2_tiles_va_t9",
+    "ours:planner_pv2_tiles_va_t9"
+   ]
+  },
+  {
+   "name": "f1-oh-t",
+   "candidate": "ours:planner_pv2_tiles_va_t9_oh_t",
+   "opponents": [
+    "ours:planner_pv2_tiles_va_t9",
+    "ours:planner_pv2_tiles_va_t9",
+    "ours:planner_pv2_tiles_va_t9"
+   ]
+  },
+  {
+   "name": "f1-oh-a",
+   "candidate": "ours:planner_pv2_tiles_va_t9_oh_a",
+   "opponents": [
+    "ours:planner_pv2_tiles_va_t9",
+    "ours:planner_pv2_tiles_va_t9",
+    "ours:planner_pv2_tiles_va_t9"
+   ]
+  },
+  {
+   "name": "f1-t9",
+   "candidate": "ours:planner_pv2_tiles_va_t9",
+   "opponents": [
+    "ours:planner_pv2_tiles_va_t9",
+    "ours:planner_pv2_tiles_va_t9",
+    "ours:planner_pv2_tiles_va_t9"
+   ]
+  },
+  {
+   "name": "f2-oh",
+   "candidate": "ours:planner_pv2_tiles_va_t9_oh",
+   "opponents": [
+    "plugin:tools.openhex.clone:make:runs/openhex-clone-v1/daddy-o/clone",
+    "plugin:tools.openhex.clone:make:runs/openhex-clone-v1/daddy-o/clone",
+    "ours:planner_pv2_tiles_va_t9"
+   ]
+  },
+  {
+   "name": "f2-oh-e",
+   "candidate": "ours:planner_pv2_tiles_va_t9_oh_e",
+   "opponents": [
+    "plugin:tools.openhex.clone:make:runs/openhex-clone-v1/daddy-o/clone",
+    "plugin:tools.openhex.clone:make:runs/openhex-clone-v1/daddy-o/clone",
+    "ours:planner_pv2_tiles_va_t9"
+   ]
+  },
+  {
+   "name": "f2-oh-t",
+   "candidate": "ours:planner_pv2_tiles_va_t9_oh_t",
+   "opponents": [
+    "plugin:tools.openhex.clone:make:runs/openhex-clone-v1/daddy-o/clone",
+    "plugin:tools.openhex.clone:make:runs/openhex-clone-v1/daddy-o/clone",
+    "ours:planner_pv2_tiles_va_t9"
+   ]
+  },
+  {
+   "name": "f2-oh-a",
+   "candidate": "ours:planner_pv2_tiles_va_t9_oh_a",
+   "opponents": [
+    "plugin:tools.openhex.clone:make:runs/openhex-clone-v1/daddy-o/clone",
+    "plugin:tools.openhex.clone:make:runs/openhex-clone-v1/daddy-o/clone",
+    "ours:planner_pv2_tiles_va_t9"
+   ]
+  },
+  {
+   "name": "f2-t9",
+   "candidate": "ours:planner_pv2_tiles_va_t9",
+   "opponents": [
+    "plugin:tools.openhex.clone:make:runs/openhex-clone-v1/daddy-o/clone",
+    "plugin:tools.openhex.clone:make:runs/openhex-clone-v1/daddy-o/clone",
+    "ours:planner_pv2_tiles_va_t9"
+   ]
+  }
+ ],
+ "analysis": {
+  "alpha": 0.05,
+  "variance_floor": 0.25
+ },
+ "pairing": "scripts/openhex_arena.py --pair <field>-<arm>.json <field>-t9.json: seed-clustered paired normal, one-sided alpha .05, SD floor .25, identical seeds, lineups, source and backend; clean tree required (gate_eligible)",
+ "gates": [
+  {
+   "field": "F1",
+   "candidate": "f1-oh",
+   "control": "f1-t9",
+   "min_lcb": -0.02,
+   "min_point": null,
+   "max_p95_ms": 2000,
+   "max_rejected": 0,
+   "alternative": 0.0,
+   "planning_sigma": 0.3,
+   "meaning": "SAFETY only: E+T+A is non-inferior to T9 against 3x T9 (paired LCB > -2 pp), with 0 rejected actions and per-decision p95 <= 2 s. It makes no strength claim."
+  }
+ ],
+ "gate_rule": "PASS only if every entry of gates passes (tools/openhex/arena.verdict: gate_eligible, lcb, point, p95_ms, rejected_actions). Fixed now, never changed after any result. reported pairs carry no gate.",
+ "reported": [
+  {
+   "field": "f2",
+   "candidate": "f2-oh",
+   "control": "f2-t9"
+  },
+  {
+   "field": "f2",
+   "candidate": "f2-oh-e",
+   "control": "f2-t9"
+  },
+  {
+   "field": "f2",
+   "candidate": "f2-oh-t",
+   "control": "f2-t9"
+  },
+  {
+   "field": "f2",
+   "candidate": "f2-oh-a",
+   "control": "f2-t9"
+  },
+  {
+   "field": "f1",
+   "candidate": "f1-oh-e",
+   "control": "f1-t9"
+  },
+  {
+   "field": "f1",
+   "candidate": "f1-oh-t",
+   "control": "f1-t9"
+  },
+  {
+   "field": "f1",
+   "candidate": "f1-oh-a",
+   "control": "f1-t9"
+  }
+ ],
+ "power": {
+  "power": 0.8,
+  "gates": {
+   "F1": {
+    "alternative": 0.0,
+    "planning_sigma": 0.3,
+    "pass_probability_at_1500": 0.8257,
+    "required_seeds_for_0.8": 1400
+   }
+  },
+  "planning_sigma_source": "smoke paired per-seed SD F1 0.222 (8 seeds, experiments/openhex-tuned-smoke.json, runs/openhex-tuned-smoke-v1/pair-f1.json); planned at 0.30, above it and the 0.25 floor",
+  "method": "catan_ai.power.family_pass_probability, paired_normal, one panel; enforced at admission by tools/openhex/arena.check_power (refuses below power)",
+  "note": "Re-checked at the F1 sizing after the F2 gate was withdrawn: 1500 seeds pass F1 with probability .826 at true lift 0 (1400 is the minimum for .8). If E+T+A truly costs F1 a point, power falls well below .8."
+ },
+ "admission": {
+  "enforced_by": "scripts/openhex_arena.py -> tools/openhex/arena.admit before any game (rc 2 on refusal)",
+  "checks": "every declared artifact matches its npz and meta sha256 pins and its meta names those weights; every plugin seat names a declared artifact stem and its clone loads (schema, T9 pin, parity probe); every ours seat loads, and planners exposing admission_identity() refuse an A switch without the pinned clone; the seed count reaches power.power",
+  "fail_closed": "admit sets CATAN_ARENA_STRICT=1 for the run and its spawned workers; under it the A switch raises on a missing clone instead of falling back (the production fallback stays outside the screen)",
+  "sealed": "the admission record (artifact hashes, per-seat identities incl. clone and value-net hashes, power) is written into every receipt, re-checked after each matchup, and must agree between paired receipts",
+  "launch": "uv run --group native --with numpy python scripts/cython_run.py -- uv run --group native --with numpy python scripts/openhex_arena.py --config experiments/openhex-tuned-dev.json --out runs/openhex-tuned-dev-v1 --workers 8",
+  "verdict": "python scripts/openhex_arena.py --verdict experiments/openhex-tuned-dev.json runs/openhex-tuned-dev-v1 --out runs/openhex-tuned-dev-v1/verdict.json"
+ },
+ "latency": {
+  "gate": "per-decision p95 <= 2000 ms for the gated candidate (think_ms_ours.p95; a merged receipt uses its largest shard p95, an upper bound), applied by arena.verdict",
+  "smoke": "p95 11-26 ms; max 1.03 s"
+ },
+ "mechanism_checks": {
+  "reported": "per game for the candidate seat: settlements built, cities, roads, offers made, offers executed (our confirmTrade), bank trades, cards discarded, incoming offers accepted; plus each arm's planner stats",
+  "tool": "The arena receipt has no per-seat action counts. Before the run, either tools/openhex/arena.py keeps per-color counts of the table log in each row, or a replay pass counts them from the same seeds (the smoke used a scratch replay that reproduced all 128 winners). Reported, not gated.",
+  "smoke_reference": "runs/openhex-tuned-smoke-v1 (8 seeds): F2 settlements 2.13 vs 1.56, offers 21.3 vs 15.3, executed 4.6 vs 1.2, bank trades 4.9 vs 4.5, discarded 5.5 vs 9.6, accepts 0.28 vs 6.66"
+ },
+ "cost": "10 matchups x 1500 seeds x 4 rotations = 60,000 games; the smoke ran 128 games in ~70 s on 8 Cython workers (F2 slower), so roughly 9-12 h of 8 workers.",
+ "limitations": "Arena opponents are T9 and a daddy-o clone, not the ladder's bots: in the smoke the clones won 3 of 64 F2 games, so F2 is weaker than the ladder. Pass/fail here is a DEV result about this arena; any ladder change is a separate owner decision.",
+ "next": "PASS (safety): an owner decision on a second ladder bot, where strength is judged. FAIL: recorded; the mechanism numbers decide which switch to revisit."
+}

@@ -559,6 +559,12 @@ def validate_config(config: dict) -> None:
             parse_seat(spec)
     if not names:
         raise ValueError('at least one matchup required')
+    if 'gates' in config and config.get('role') != DEV_ROLE:
+        raise ValueError(f'a config with gates must declare role {DEV_ROLE!r}')
+    for gate in config.get('gates') or []:
+        for key in ('candidate', 'control'):
+            if gate.get(key) not in names:
+                raise ValueError(f'gate {gate.get("field")}: {key} {gate.get(key)!r} is not a matchup')
     analysis = config.get('analysis', {})
     floor = analysis.get('variance_floor', SD_FLOOR)
     if not 0 <= floor <= 1 or not 0 < analysis.get('alpha', .05) < 1:
@@ -591,8 +597,10 @@ def run_games(tasks: list[tuple], workers: int) -> list[tuple[dict, list[float]]
 
 
 def run_matchup(config: dict, config_sha256: str, matchup: dict, *, workers: int = 1,
-                shard: tuple[int, int] = (0, 1), log=None) -> dict:
+                shard: tuple[int, int] = (0, 1), log=None, admission: dict | None = None) -> dict:
     """Play one matchup over the config's seed block (or one shard of it) and return its receipt."""
+    if config.get('role') == DEV_ROLE and admission is None:
+        raise AdmissionRefused('a DEV config runs only after admit() (scripts/openhex_arena.py)')
     from scripts.openhex_build import verify
     from .client import LADDER_4P
     pinned = verify()
@@ -626,6 +634,10 @@ def run_matchup(config: dict, config_sha256: str, matchup: dict, *, workers: int
         'per_game': rows,
     }
     receipt.update(summarize(rows))
+    if config.get('role') == DEV_ROLE:
+        if check_artifacts(config) != admission['artifacts']:
+            raise AdmissionRefused('a pinned artifact changed while the matchup ran; the receipt is not written')
+        receipt['admission'] = admission
     return receipt
 
 
@@ -716,7 +728,7 @@ def merge(receipts: list[dict]) -> dict:
     named = [(f'shard {r.get("shard")}', r) for r in receipts]
     for name, r in named:
         verify_inventory(r, name)
-    _same_identity(named, IDENTITY_KEYS + ('config_sha256', 'matchup'))
+    _same_identity(named, IDENTITY_KEYS + ('config_sha256', 'matchup', 'admission'))
     shards = sorted(tuple(r['shard']) for r in receipts)
     n = shards[0][1]
     if shards != [(k, n) for k in range(n)]:
@@ -790,6 +802,13 @@ def pair(candidate: dict, control: dict) -> dict:
                 'win_share': s['candidate']['win_share'], 'wilson95': wilson(wins, s['games']),
                 'seed_mean': round(mean(seed_shares(rows[name]).values()), 4), 'truncated': s['truncated'],
                 'unhealthy': s['unhealthy'], 'config_sha256': r['config_sha256'], 'source': r['source']}
+    dev = DEV_ROLE in (candidate['config'].get('role'), control['config'].get('role'))
+    if dev:
+        seals = [r.get('admission') for r in (candidate, control)]
+        if any(seal is None for seal in seals):
+            raise PairingRefused('a DEV receipt without its sealed admission record')
+        if seals[0]['artifacts'] != seals[1]['artifacts']:
+            raise PairingRefused('candidate and control sealed different pinned artifacts')
     clean = not candidate['source'].get('dirty', True) and not control['source'].get('dirty', True)
     eligible = n >= MIN_LCB_SEEDS and clean
     return {
@@ -804,3 +823,166 @@ def pair(candidate: dict, control: dict) -> dict:
                    f'{n} seeds < {MIN_LCB_SEEDS}: descriptive only (catan_ai.inference.paired_normal_lcb)'
                    if clean else 'a dirty source tree: descriptive only'},
     }
+
+
+# ---------------------------------------------------------------------------------------------
+# DEV declarations: admission (pinned artifacts, policy identities, power) and the joint verdict
+# ---------------------------------------------------------------------------------------------
+#
+# A config with ``role: "dev"`` is a predeclared screen. Besides the arena fields it declares:
+#
+# * ``artifacts``: {name: {stem, npz_sha256, meta_sha256}} (stems relative to the repo root). Every plugin seat
+#   must name one of these stems as its argument.
+# * ``gates``: [{field, candidate, control, min_lcb, min_point (or null), max_p95_ms, max_rejected,
+#   alternative, planning_sigma}] (matchup names); every gate must pass for a PASS.
+# * ``reported``: [{field, candidate, control}] pairs reported descriptively, never gated.
+# * ``power``: {power}: the joint probability, over the gates, of passing at each gate's ``alternative``.
+#
+# ``admit`` runs before any game: it refuses unless every artifact matches its pins, every policy seat loads
+# (a policy may expose ``admission_identity()``; it raises when a declared component is missing) and the seed
+# count reaches the declared power. It sets ``STRICT_ENV`` so spawned workers fail closed too. The record is
+# sealed into each receipt, re-checked after the games, and must agree between paired receipts.
+
+DEV_ROLE = 'dev'
+STRICT_ENV = 'CATAN_ARENA_STRICT'
+
+
+class AdmissionRefused(ValueError):
+    pass
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def check_artifacts(config: dict) -> dict:
+    """{name: {stem, npz_sha256, meta_sha256}} as found on disk; refuses a missing or unpinned file."""
+    out = {}
+    for name, pin in sorted((config.get('artifacts') or {}).items()):
+        stem = ROOT / pin['stem']
+        npz, meta = Path(f'{stem}.npz'), Path(f'{stem}.meta.json')
+        if not (npz.exists() and meta.exists()):
+            raise AdmissionRefused(f'artifact {name}: {pin["stem"]}.npz or .meta.json is missing')
+        got = {'stem': pin['stem'], 'npz_sha256': _sha256(npz), 'meta_sha256': _sha256(meta)}
+        if got['npz_sha256'] != pin['npz_sha256'] or got['meta_sha256'] != pin['meta_sha256']:
+            raise AdmissionRefused(f'artifact {name}: sha256 {got} differs from the declared pins')
+        if json.loads(meta.read_text()).get('npz_sha256') != pin['npz_sha256']:
+            raise AdmissionRefused(f'artifact {name}: its metadata names other weights')
+        out[name] = got
+    return out
+
+
+def check_power(config: dict) -> dict:
+    """Joint pass probability of the declared gates at the declared alternatives; refuses below ``power.power``."""
+    from catan_ai.power import family_pass_probability
+    gates, block = config.get('gates') or [], config.get('power') or {}
+    target = block.get('power')
+    if not gates or not isinstance(target, (int, float)):
+        raise AdmissionRefused('a DEV config needs gates and power.power')
+    analysis = config.get('analysis', {})
+    if analysis.get('alpha', .05) != .05:
+        raise AdmissionRefused('DEV power is planned at one-sided alpha .05 (catan_ai.power)')
+    floor = analysis.get('variance_floor', SD_FLOOR)
+    seeds = config['seeds'][1]
+    if seeds < MIN_LCB_SEEDS:
+        raise AdmissionRefused(f'{seeds} seeds < {MIN_LCB_SEEDS}: no gate can be eligible')
+    per_gate, joint = {}, 1.0
+    for g in gates:
+        rule = {'minimum_paired_win_lift': -1.0 if g.get('min_point') is None else g['min_point'],
+                'minimum_paired_lcb': g['min_lcb']}
+        prob, _, threshold = family_pass_probability(g['alternative'], g['planning_sigma'], seeds, rule,
+                                                     'paired_normal', 1, floor)
+        per_gate[g['field']] = {'pass_probability': round(prob, 4), 'point_threshold': round(threshold, 5)}
+        joint *= prob
+    if joint < target:
+        raise AdmissionRefused(f'underpowered: {seeds} seeds pass every gate with probability {joint:.3f} '
+                               f'< the declared {target}')
+    return {'seeds': seeds, 'target': target, 'joint': round(joint, 4), 'gates': per_gate}
+
+
+def admit(config: dict) -> dict | None:
+    """The sealed admission record of a DEV config (None for any other config); refuses before any game."""
+    if config.get('role') != DEV_ROLE:
+        return None
+    os.environ[STRICT_ENV] = '1'   # spawned workers inherit it: a policy never falls back during the screen
+    artifacts = check_artifacts(config)
+    power = check_power(config)
+    stems = {a['stem']: name for name, a in artifacts.items()}
+    pinned_npz = {a['npz_sha256'] for a in artifacts.values()}
+    specs = sorted({spec for m in config['matchups'] for spec in [m['candidate'], *m['opponents']]})
+    policies = {}
+    for spec in specs:
+        seat = parse_seat(spec)
+        if seat['kind'] == 'plugin':
+            if seat['arg'] not in stems:
+                raise AdmissionRefused(f'{spec}: plugin argument is not a declared artifact stem')
+            if seat['module'] == 'tools.openhex.clone':
+                from .clone import CloneModel
+                CloneModel(ROOT / seat['arg'])   # schema, T9 pin and parity probe
+            policies[spec] = {'artifact': stems[seat['arg']]}
+        elif seat['kind'] == 'ours':
+            from catan_ai.bots import make_policy
+            try:
+                policy = make_policy(seat['policy'], 0)
+                ident = getattr(policy, 'admission_identity', None)
+                ident = dict(ident() if callable(ident) else {})
+                meta = getattr(getattr(policy, 'net', None), 'meta', None) or {}
+                if meta.get('npz_sha256'):
+                    ident['value_npz_sha256'] = meta['npz_sha256']
+            except (OSError, ValueError) as exc:
+                raise AdmissionRefused(f'{spec}: {exc}') from exc
+            clone = ident.get('clone_npz_sha256')
+            if clone is not None and clone not in pinned_npz:
+                raise AdmissionRefused(f'{spec}: loads clone {clone}, not a declared artifact')
+            policies[spec] = {'policy': seat['policy'], **ident}
+        else:
+            policies[spec] = {'native': seat['bot']}
+    return {'artifacts': artifacts, 'policies': policies, 'power': power}
+
+
+def receipt_p95(receipt: dict) -> float | None:
+    """Our seats' per-decision p95 (ms); a merged receipt reports the largest shard p95, an upper bound."""
+    think = receipt.get('think_ms_ours') or {}
+    if 'per_shard' in think:
+        values = [t.get('p95') for t in think['per_shard']]
+        return None if any(v is None for v in values) else max(values)
+    return think.get('p95')
+
+
+def verdict(config: dict, receipts: dict[str, dict]) -> dict:
+    """PASS only if every declared gate passes on its paired receipts (lift, LCB, eligibility, latency, health)."""
+    if config.get('role') != DEV_ROLE:
+        raise PairingRefused('verdicts are for DEV declarations')
+    for name, receipt in receipts.items():
+        if receipt.get('config') != config:
+            raise PairingRefused(f'{name}: receipt config differs from the declaration')
+    gates = {}
+    for g in config['gates']:
+        try:
+            cand, ctrl = receipts[g['candidate']], receipts[g['control']]
+        except KeyError as exc:
+            raise PairingRefused(f'gate {g["field"]}: receipt {exc} missing') from exc
+        paired = pair(cand, ctrl)
+        p = paired['paired']
+        p95 = receipt_p95(cand)
+        checks = {
+            'gate_eligible': bool(p['gate_eligible']),
+            'lcb': p['lcb'] > g['min_lcb'],
+            'point': g.get('min_point') is None or p['point'] >= g['min_point'],
+            'p95_ms': p95 is not None and p95 <= g['max_p95_ms'],
+            'rejected_actions': cand['rejected_actions'] <= g.get('max_rejected', 0),
+        }
+        gates[g['field']] = {'candidate': g['candidate'], 'control': g['control'], 'point': p['point'],
+                             'lcb': p['lcb'], 'p95_ms': p95, 'rejected_actions': cand['rejected_actions'],
+                             'checks': checks, 'pass': all(checks.values())}
+    reported = {}
+    for r in config.get('reported') or []:
+        key = f'{r["field"]}:{r["candidate"]}'
+        try:
+            paired = pair(receipts[r['candidate']], receipts[r['control']])
+            reported[key] = {'point': paired['paired']['point'], 'lcb': paired['paired']['lcb'],
+                             'p95_ms': receipt_p95(receipts[r['candidate']])}
+        except (KeyError, PairingRefused) as exc:
+            reported[key] = {'error': str(exc)}
+    return {'kind': 'openhex-arena-verdict', 'name': config.get('name'), 'gates': gates, 'reported': reported,
+            'verdict': 'PASS' if gates and all(g['pass'] for g in gates.values()) else 'FAIL'}
