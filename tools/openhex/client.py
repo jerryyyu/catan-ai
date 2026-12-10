@@ -1,0 +1,509 @@
+"""The seat driver shared by the OpenHex ladder daemon and the local runner.
+
+``SeatDriver`` plays one seat of one game through a *client*: any object with
+
+* ``get_state(game_id)`` -> ``{"game": {"status", ...}, "state": <filtered state>, "your_color"}``
+  (``GET /api/games/{id}/state``),
+* ``get_board(game_id)`` -> ``{"board": {"tiles", "ports", "robberHex"}}`` (``GET .../board``),
+* ``submit_action(game_id, action, duration_ms)`` -> ``{"success", "error", "events"}``
+  (``POST .../actions``),
+* ``sleep(seconds)``.
+
+``LadderClient`` is that interface over HTTPS (never used by the tests); ``LocalTable`` serves it
+from the pinned OpenHex reference engine with the server's own view code
+(``filter_state_for_player``, ``strip_static_board``, ``convert_state_field_names`` and, for
+submitted actions, ``normalize_action_fields`` / ``resolve_action_indices`` / ``_action_from_json``),
+so local games run exactly the daemon's path: state JSON -> reconstruct -> policy -> translate ->
+engine.
+
+Trades. Our ``offer_trade`` becomes ``proposeTrade`` to every seat; the driver then polls (up to
+``offer_wait`` seconds) and confirms with our intended recipient if it accepted, else with any seat
+that accepted (the same cards for us), else cancels the offer if it still stands. Offers made to us
+(by the current player, or counter-offers on our turn) are each answered once.
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import random
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from .state import SnapshotError, pending_decision
+
+ROOT = Path(__file__).resolve().parents[2]
+REFERENCE = ROOT / 'runs' / 'external' / 'openhex' / 'firebase' / 'functions'
+API_BASE = 'https://openhex.io'
+
+
+def reference():
+    """Import the pinned OpenHex reference engine from ``runs/external/openhex`` (scripts/openhex_build.py)."""
+    if not (REFERENCE / 'openhex' / 'engine.py').exists():
+        raise ImportError(f'{REFERENCE} is missing; run scripts/openhex_build.py')
+    if str(REFERENCE) not in sys.path:
+        sys.path.append(str(REFERENCE))
+    import openhex
+    if Path(openhex.__file__).resolve().parent != (REFERENCE / 'openhex').resolve():
+        raise ImportError(f'openhex resolved to {openhex.__file__}, not the pinned checkout')
+    return openhex
+
+
+def hidden_info():
+    """``services/hidden_info.py`` of the pinned checkout, loaded by path (no ``services`` package import)."""
+    name = '_openhex_hidden_info'
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(name, REFERENCE / 'services' / 'hidden_info.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        sys.modules[name] = module
+    return sys.modules[name]
+
+
+# ---------------------------------------------------------------------------------------------
+# Seat driver
+# ---------------------------------------------------------------------------------------------
+
+def _find_trade(state: dict, trade_id: int | None):
+    return next((t for t in state.get('trades') or [] if t['tradeId'] == trade_id), None)
+
+
+def fingerprint(state: dict, decision: str | None) -> str:
+    return f'{decision}:{hash(json.dumps(state, sort_keys=True))}'
+
+
+def safe_default(state: dict, me: str, decision: str, offer: dict | None) -> dict | None:
+    """A move OpenHex accepts without the policy (used only after repeated refusals)."""
+    pending = state.get('pendingAction') or {}
+    if decision == 'discard':
+        hand = {r: n for r, n in (next(p for p in state['players'] if p['color'] == me).get('hand') or {}).items() if n}
+        picked = {}
+        for _ in range(int(pending['players'][me])):
+            r = max(hand, key=lambda k: hand[k])
+            picked[r] = picked.get(r, 0) + 1
+            hand[r] -= 1
+            if not hand[r]:
+                del hand[r]
+        return {'type': 'discardResources', 'resources': picked}
+    if decision == 'roll':
+        return {'type': 'rollDice'}
+    if decision == 'actions':
+        return {'type': 'endTurn'}
+    if decision == 'steal':
+        return {'type': 'stealFromPlayer', 'target': pending['targets'][0]}
+    if decision == 'trade_response':
+        return {'type': 'rejectTrade', 'tradeId': offer['tradeId']}
+    return None
+
+
+class SeatDriver:
+    """Plays one seat of one game: fetch the view, decide, submit, handle refusals and trades."""
+
+    def __init__(self, client, bridge, game_id: str, *, record_dir: Path | None = None, offer_wait: float = 5.0,
+                 poll: float = 0.5, max_retries: int = 3, log=None):
+        self.client, self.bridge, self.game_id = client, bridge, game_id
+        self.record_dir = Path(record_dir) if record_dir else None
+        self.offer_wait, self.poll, self.max_retries = offer_wait, poll, max_retries
+        self.log = log or (lambda *_: None)
+        self.static_board = None
+        self.answered: set[int] = set()
+        self.answers: dict[tuple[int, str], bool] = {}
+        self.banned: dict[str, set[str]] = {}
+        self.stats = {'decisions': 0, 'submitted': 0, 'rejected': 0, 'fallbacks': 0, 'defaults': 0,
+                      'think_ms': [], 'offers': 0, 'offers_confirmed': 0, 'offers_cancelled': 0,
+                      'offers_closed': 0, 'answers': 0, 'rejections': []}
+        if self.record_dir:
+            self.record_dir.mkdir(parents=True, exist_ok=True)
+
+    # -- io -------------------------------------------------------------------------------------
+    def _record(self, name: str, row: dict) -> None:
+        if self.record_dir:
+            with (self.record_dir / name).open('a') as f:
+                f.write(json.dumps(row, sort_keys=True) + '\n')
+
+    def fetch(self) -> dict:
+        gs = self.client.get_state(self.game_id)
+        state = gs.get('state') or {}
+        for t in state.get('trades') or []:
+            if t.get('counterTo') is None:
+                for c in t.get('accepting', []):
+                    self.answers[(t['tradeId'], c)] = True
+                for c in t.get('rejected', []):
+                    self.answers[(t['tradeId'], c)] = False
+        return gs
+
+    def board(self) -> dict:
+        if self.static_board is None:
+            self.static_board = self.client.get_board(self.game_id)['board']
+            if self.record_dir and not (self.record_dir / 'board.json').exists():
+                (self.record_dir / 'board.json').write_text(json.dumps(self.static_board, sort_keys=True))
+        return self.static_board
+
+    def trade_answers(self) -> dict[str, list[int]]:
+        out: dict[str, list[int]] = {}
+        for (_, color), accepted in sorted(self.answers.items()):
+            row = out.setdefault(color, [0, 0])
+            row[0] += accepted
+            row[1] += 1
+        return out
+
+    def submit(self, action: dict, duration_ms: int | None = None) -> dict:
+        self.stats['submitted'] += 1
+        result = self.client.submit_action(self.game_id, action, duration_ms)
+        self._record('submits.jsonl', {'action': action, 'success': result.get('success'),
+                                       'error': result.get('error')})
+        return result
+
+    # -- play -----------------------------------------------------------------------------------
+    def step(self) -> str:
+        """One poll: 'over', 'acted' or 'waiting'."""
+        gs = self.fetch()
+        if (gs.get('game') or {}).get('status', 'active') != 'active':
+            return 'over'
+        state, me = gs['state'], gs['your_color']
+        if me in (state.get('leftPlayers') or []):
+            return 'over'  # the server took the seat out (three timeouts); nothing more to play
+        decision, offer = pending_decision(state, me, self.answered)
+        if decision is None:
+            return 'waiting'
+        self.act(state, me, decision, offer)
+        return 'acted'
+
+    def act(self, state: dict, me: str, decision: str, offer: dict | None) -> None:
+        key = fingerprint(state, decision)
+        for _attempt in range(self.max_retries + 1):
+            banned = sorted(self.banned.get(key, ()))
+            answers = self.trade_answers()
+            try:
+                reply = self.bridge.decide(state, me, self.board(), game_id=self.game_id, decision=decision,
+                                           offer=offer, trade_answers=answers, banned=banned)
+            except SnapshotError as exc:
+                self.log(f'bridge error: {exc}')
+                self.stats['errors'] = self.stats.get('errors', 0) + 1
+                reply = {'decision': decision, 'error': str(exc)}
+            self.stats['decisions'] += 1
+            if 'think_ms' in reply:
+                self.stats['think_ms'].append(reply['think_ms'])
+            if 'fallback' in reply:
+                self.stats['fallbacks'] += 1
+            self._record('decisions.jsonl', {'decision': decision, 'offer': offer, 'trade_answers': answers,
+                                             'banned': banned, 'answered': sorted(self.answered),
+                                             'your_color': me, 'state': state, 'reply': reply})
+            action = reply.get('action')
+            if action is None:
+                break
+            if action['type'] == 'proposeTrade':
+                self._offer(reply, me)
+                return
+            result = self.submit(action, int(reply.get('think_ms', 0)))
+            if result.get('success'):
+                if decision == 'trade_response':
+                    self.answered.add(offer['tradeId'])
+                    self.stats['answers'] += 1
+                return
+            self.stats['rejected'] += 1
+            self.stats['rejections'].append({'decision': decision, 'action': action, 'error': result.get('error')})
+            self.log(f'REJECTED {action} ({decision}): {result.get("error")}')
+            engine_action = reply.get('engine_action')
+            if engine_action is None or decision == 'discard':
+                break
+            from .decide import action_key
+            self.banned.setdefault(key, set()).add(action_key(engine_action))
+        default = safe_default(state, me, decision, offer)
+        if default is not None:
+            self.stats['defaults'] += 1
+            result = self.submit(default)
+            if result.get('success') and decision == 'trade_response':
+                self.answered.add(offer['tradeId'])
+            elif not result.get('success'):
+                self.stats['rejected'] += 1
+                self.stats['rejections'].append({'decision': decision, 'action': default, 'error': result.get('error')})
+        elif decision == 'trade_response':
+            self.answered.add(offer['tradeId'])
+
+    def _offer(self, reply: dict, me: str) -> None:
+        action, recipient = reply['action'], reply.get('recipient')
+        result = self.submit(action, int(reply.get('think_ms', 0)))
+        if not result.get('success'):
+            self.stats['rejected'] += 1
+            self.stats['rejections'].append({'decision': 'actions', 'action': action, 'error': result.get('error')})
+            self.log(f'REJECTED {action}: {result.get("error")}')
+            return
+        self.stats['offers'] += 1
+        state = self.fetch()['state']
+        mine = [t for t in state.get('trades') or [] if t['proposer'] == me and t.get('counterTo') is None
+                and t['offering'] == action['offering'] and t['requesting'] == action['requesting']]
+        if not mine:
+            self.stats['offers_closed'] += 1
+            return
+        trade_id = max(t['tradeId'] for t in mine)
+        waited = 0.0
+        while waited < self.offer_wait:
+            self.client.sleep(self.poll)
+            waited += self.poll
+            state = self.fetch()['state']
+            trade = _find_trade(state, trade_id)
+            if trade is None or recipient in trade.get('accepting', []):
+                break
+            seats = [c for c in state['turnOrder'] if c != me and c not in (state.get('leftPlayers') or [])]
+            if set(trade.get('accepting', [])) | set(trade.get('rejected', [])) >= set(seats):
+                break
+        trade = _find_trade(state, trade_id)
+        self._record('offers.jsonl', {'trade': trade, 'trade_id': trade_id, 'recipient': recipient, 'action': action})
+        if trade is None:
+            self.stats['offers_closed'] += 1
+            return
+        accepting = trade.get('accepting', [])
+        if accepting:
+            partner = recipient if recipient in accepting else accepting[0]
+            follow = {'type': 'confirmTrade', 'tradeId': trade_id, 'partner': partner}
+        else:
+            follow = {'type': 'cancelTrade', 'tradeId': trade_id}
+        result = self.submit(follow)
+        if result.get('success'):
+            self.stats['offers_confirmed' if accepting else 'offers_cancelled'] += 1
+        else:
+            self.stats['rejected'] += 1
+            self.stats['rejections'].append({'decision': 'offer', 'action': follow, 'error': result.get('error')})
+
+    def run(self, max_steps: int = 100_000) -> dict:
+        """Play until the game is over (ladder)."""
+        for _ in range(max_steps):
+            outcome = self.step()
+            if outcome == 'over':
+                break
+            if outcome == 'waiting':
+                self.client.sleep(self.poll)
+        self.bridge.end_game(self.game_id)
+        return self.stats
+
+
+def replay(record_dir: Path, bridge) -> dict:
+    """Re-run every recorded decision of one game offline through the bridge and compare."""
+    record_dir = Path(record_dir)
+    board = json.loads((record_dir / 'board.json').read_text())
+    game_id = record_dir.name
+    out = {'game_id': game_id, 'decisions': 0, 'same': 0, 'different': [], 'errors': []}
+    path = record_dir / 'decisions.jsonl'
+    rows = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+    for i, row in enumerate(rows):
+        out['decisions'] += 1
+        try:
+            reply = bridge.decide(row['state'], row['your_color'], board, game_id=game_id,
+                                  decision=row['decision'], offer=row['offer'],
+                                  trade_answers=row['trade_answers'], banned=row['banned'])
+        except Exception as exc:  # noqa: BLE001 (a replay reports every failure)
+            out['errors'].append({'i': i, 'error': f'{type(exc).__name__}: {exc}'})
+            continue
+        if reply.get('action') == row['reply'].get('action'):
+            out['same'] += 1
+        else:
+            out['different'].append({'i': i, 'recorded': row['reply'].get('action'), 'replayed': reply.get('action')})
+    return out
+
+
+# ---------------------------------------------------------------------------------------------
+# Ladder HTTP client (daemon only)
+# ---------------------------------------------------------------------------------------------
+
+class LadderClient:
+    RETRY_DELAYS = (1, 2, 5, 10, 30)
+
+    def __init__(self, api_key: str, base_url: str = API_BASE, timeout: float = 30.0):
+        if not api_key:
+            raise ValueError('an API key is required')
+        self.base_url, self.timeout = base_url.rstrip('/'), timeout
+        self.headers = {'Authorization': f'Bearer {api_key}', 'Content-Type': 'application/json',
+                        'User-Agent': 'openhex-bridge-client'}
+
+    def _request(self, method: str, path: str, body: dict | None = None, params: dict | None = None,
+                 retries: int = 5) -> tuple[int, dict]:
+        url = self.base_url + path
+        if params:
+            url += '?' + '&'.join(f'{k}={v}' for k, v in params.items())
+        data = json.dumps(body).encode() if body is not None else None
+        for attempt in range(retries + 1):
+            request = urllib.request.Request(url, data=data, method=method, headers=self.headers)
+            try:
+                with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                    return response.status, json.loads(response.read() or b'{}')
+            except urllib.error.HTTPError as exc:
+                if exc.code in (502, 503, 504) and attempt < retries:
+                    time.sleep(self.RETRY_DELAYS[min(attempt, len(self.RETRY_DELAYS) - 1)])
+                    continue
+                try:
+                    payload = json.loads(exc.read() or b'{}')
+                except ValueError:
+                    payload = {}
+                return exc.code, payload
+            except (urllib.error.URLError, TimeoutError):
+                if attempt >= retries:
+                    raise
+                time.sleep(self.RETRY_DELAYS[min(attempt, len(self.RETRY_DELAYS) - 1)])
+        raise RuntimeError('unreachable')
+
+    def _ok(self, method, path, **kw) -> dict:
+        status, payload = self._request(method, path, **kw)
+        if status >= 400:
+            raise RuntimeError(f'{method} {path}: HTTP {status} {payload}')
+        return payload
+
+    def get_state(self, game_id: str) -> dict:
+        return self._ok('GET', f'/api/games/{game_id}/state')
+
+    def get_board(self, game_id: str) -> dict:
+        return self._ok('GET', f'/api/games/{game_id}/board')
+
+    def submit_action(self, game_id: str, action: dict, duration_ms: int | None = None) -> dict:
+        body = {'action': action}
+        if duration_ms is not None:
+            body['duration_ms'] = int(duration_ms)
+        status, payload = self._request('POST', f'/api/games/{game_id}/actions', body=body)
+        if status >= 400 and 'success' not in payload:
+            return {'success': False, 'error': f'HTTP {status} {payload}', 'events': []}
+        return payload
+
+    def active_games(self) -> list[dict]:
+        return self._ok('GET', '/api/games', params={'status': 'active'})
+
+    def join_queue(self, mode: str) -> int:
+        return self._request('POST', '/api/queue/join', body={'mode': mode})[0]
+
+    def leave_queue(self, mode: str) -> int:
+        return self._request('POST', '/api/queue/leave', body={'mode': mode})[0]
+
+    def sleep(self, seconds: float) -> None:
+        time.sleep(seconds)
+
+
+# ---------------------------------------------------------------------------------------------
+# Local table on the reference engine
+# ---------------------------------------------------------------------------------------------
+
+LADDER_4P = {'victory_points': 10, 'discard_limit': 7, 'num_players': 4, 'robber_mode': 'normal',
+             'dice_mode': 'random'}  # services/game_manager.py create_game, modes 3p/4p
+
+
+class LocalTable:
+    """One 4-player game on the pinned reference engine, served through the ladder's view code.
+
+    ``seats`` maps each color to a participant with ``step() -> 'over'|'acted'|'waiting'``
+    (a ``SeatDriver`` on ``table.client(color)``, or a native OpenHex bot); ``sleep`` on a seat's
+    client lets every other seat answer standing offers once.
+    """
+
+    def __init__(self, seed: int, *, config: dict | None = None, max_actions: int = 5000):
+        oh = reference()
+        from openhex.json_codec import convert_state_field_names, strip_static_board, to_json
+        self.oh = oh
+        self._to_json, self._strip, self._rename = to_json, strip_static_board, convert_state_field_names
+        cfg = dict(LADDER_4P, **(config or {}))
+        self.config = oh.GameConfig(victory_points=cfg['victory_points'], discard_limit=cfg['discard_limit'],
+                                    num_players=cfg['num_players'], robber_mode=oh.RobberMode(cfg['robber_mode']),
+                                    dice_mode=oh.DiceMode(cfg['dice_mode']))
+        rng = random.Random(seed)
+        colors = [oh.PlayerColor.RED, oh.PlayerColor.BLUE, oh.PlayerColor.WHITE, oh.PlayerColor.ORANGE]
+        rng.shuffle(colors)
+        self.board = oh.generate_standard_board(seed)
+        self.state = oh.GameState.new_game(self.config, self.board, colors[:cfg['num_players']])
+        self.engine = oh.OpenHexEngine(rng=random.Random(seed * 7919 + 1))
+        self.seats: dict[str, object] = {}
+        self.actions = 0
+        self.max_actions = max_actions
+        self.log: list[dict] = []
+        self._responding = False
+
+    @property
+    def colors(self) -> list[str]:
+        return [c.value for c in self.state.turn_order]
+
+    def client(self, color: str) -> 'LocalClient':
+        return LocalClient(self, color)
+
+    # -- server views ---------------------------------------------------------------------------
+    def view(self, color: str) -> dict:
+        state_json = self._to_json(self.state)
+        filtered = hidden_info().filter_state_for_player(state_json, color)
+        self._strip(filtered)
+        self._rename(filtered)
+        winner = self.state.winner.value if self.state.winner else None
+        game = {'status': 'completed' if winner else 'active', 'current_player_color': self.state.current_player.value,
+                'turn_number': self.state.turn_number, 'winner': winner}
+        return {'game': game, 'state': filtered, 'your_color': color}
+
+    def static_board(self) -> dict:
+        board = self._to_json(self.board)
+        return {'board': {'tiles': [{'hex': t['location'], **{k: v for k, v in t.items() if k != 'location'}}
+                                    for t in board['tiles']],
+                          'ports': [{'edge': p['vertices'], **{k: v for k, v in p.items() if k != 'vertices'}}
+                                    for p in board['ports']],
+                          'robberHex': board.get('robber')}}
+
+    def submit(self, color: str, action: dict) -> dict:
+        from openhex.json_codec import _action_from_json, normalize_action_fields, resolve_action_indices
+        d = resolve_action_indices(normalize_action_fields(action))
+        d['player'] = color
+        try:
+            parsed = _action_from_json(d)
+        except Exception as exc:  # noqa: BLE001 (the server reports parse failures the same way)
+            return {'success': False, 'events': [], 'error': f'Invalid action: {exc}'}
+        result = self.engine.execute_action(self.state, parsed)
+        self.log.append({'color': color, 'action': action, 'success': result.success, 'error': result.error})
+        if not result.success:
+            return {'success': False, 'events': [], 'error': result.error}
+        self.state = result.state
+        self.actions += 1
+        return {'success': True, 'events': [{'event': {'type': e.type}} for e in result.events], 'error': None}
+
+    def respond(self, proposer: str) -> None:
+        """Every other seat gets one look at the standing offers (the proposer's poll)."""
+        if self._responding:
+            return
+        self._responding = True
+        try:
+            for color in self.colors:
+                if color != proposer and color not in self.state.left_players:
+                    self.seats[color].step()
+        finally:
+            self._responding = False
+
+    # -- game loop ------------------------------------------------------------------------------
+    def actors(self) -> list[str]:
+        pa = self.state.pending_action
+        if pa is not None and pa.type == 'discardResources' and pa.players:
+            return [c.value for c in pa.players]
+        return [self.state.current_player.value]
+
+    def play(self) -> dict:
+        stalls = 0
+        while self.state.winner is None and self.actions < self.max_actions:
+            before = self.actions
+            for color in self.actors():
+                self.seats[color].step()
+            stalls = stalls + 1 if self.actions == before else 0
+            if stalls > 3:
+                raise RuntimeError(f'game stalled at {self.state.pending_action} for {self.actors()}')
+        winner = self.state.winner.value if self.state.winner else None
+        return {'winner': winner, 'actions': self.actions, 'turns': self.state.turn_number,
+                'vp': {c.value: self.state.compute_vp(c) for c in self.state.turn_order}}
+
+
+class LocalClient:
+    """The ladder client interface for one seat of a ``LocalTable``."""
+
+    def __init__(self, table: LocalTable, color: str):
+        self.table, self.color = table, color
+
+    def get_state(self, game_id: str) -> dict:
+        return self.table.view(self.color)
+
+    def get_board(self, game_id: str) -> dict:
+        return self.table.static_board()
+
+    def submit_action(self, game_id: str, action: dict, duration_ms: int | None = None) -> dict:
+        return self.table.submit(self.color, action)
+
+    def sleep(self, seconds: float) -> None:
+        self.table.respond(self.color)
