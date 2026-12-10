@@ -445,6 +445,8 @@ def validate_config(config: dict) -> None:
         for key in ('candidate', 'control'):
             if gate.get(key) not in names:
                 raise ValueError(f'gate {gate.get("field")}: {key} {gate.get(key)!r} is not a matchup')
+        if gate.get('candidate') == gate.get('control'):
+            raise ValueError(f'gate {gate.get("field")}: candidate and control are the same matchup')
     analysis = config.get('analysis', {})
     floor = analysis.get('variance_floor', SD_FLOOR)
     if not 0 <= floor <= 1 or not 0 < analysis.get('alpha', .05) < 1:
@@ -683,6 +685,10 @@ def pair(candidate: dict, control: dict) -> dict:
                 'unhealthy': s['unhealthy'], 'config_sha256': r['config_sha256'], 'source': r['source']}
     dev = DEV_ROLE in (candidate['config'].get('role'), control['config'].get('role'))
     if dev:
+        for name, r in (('candidate', candidate), ('control', control)):
+            check_declared(r, label=name)
+        if candidate['matchup']['name'] == control['matchup']['name']:
+            raise PairingRefused('candidate and control are the same declared matchup')
         seals = [r.get('admission') for r in (candidate, control)]
         if any(seal is None for seal in seals):
             raise PairingRefused('a DEV receipt without its sealed admission record')
@@ -819,6 +825,31 @@ def admit(config: dict) -> dict | None:
     return {'artifacts': artifacts, 'policies': policies, 'power': power}
 
 
+def check_declared(receipt: dict, name: str | None = None, config: dict | None = None, label: str = 'receipt') -> None:
+    """Refuse a DEV receipt unless its sealed matchup is exactly the declaration's entry of that name.
+
+    The name (and ``name``, the key it is filed under, when given), the full candidate and opponent specs, the
+    seed block and every game row's seating (``seat_assignment`` of the declared specs) must all match, so a
+    receipt of one arm can never be credited to another (Codex HOLD @768e972)."""
+    config = receipt.get('config') if config is None else config
+    sealed = receipt.get('matchup') or {}
+    if name is not None and sealed.get('name') != name:
+        raise PairingRefused(f'{label}: filed as {name!r} but its sealed matchup is {sealed.get("name")!r}')
+    declared = {m['name']: m for m in (config or {}).get('matchups') or []}.get(sealed.get('name'))
+    if declared is None:
+        raise PairingRefused(f'{label}: matchup {sealed.get("name")!r} is not in the declaration')
+    want = {'name': declared['name'], 'candidate': declared['candidate'], 'opponents': list(declared['opponents'])}
+    if sealed != want:
+        raise PairingRefused(f'{label}: sealed matchup {sealed} differs from the declared {want}')
+    if receipt.get('seeds') != config['seeds'] or (receipt.get('config') or {}).get('seeds') != config['seeds']:
+        raise PairingRefused(f'{label}: seed block {receipt.get("seeds")} differs from the declared {config["seeds"]}')
+    specs = [want['candidate'], *want['opponents']]
+    for row in receipt.get('per_game') or []:
+        if row.get('seats') != seat_assignment(specs, row['rotation']):
+            raise PairingRefused(f'{label}: game ({row.get("seed")}, {row.get("rotation")}) seated {row.get("seats")}, '
+                                 f'not the declared matchup')
+
+
 def receipt_p95(receipt: dict) -> float | None:
     """Our seats' per-decision p95 (ms); a merged receipt reports the largest shard p95, an upper bound."""
     think = receipt.get('think_ms_ours') or {}
@@ -835,6 +866,7 @@ def verdict(config: dict, receipts: dict[str, dict]) -> dict:
     for name, receipt in receipts.items():
         if receipt.get('config') != config:
             raise PairingRefused(f'{name}: receipt config differs from the declaration')
+        check_declared(receipt, name=name, config=config, label=name)
     gates = {}
     for g in config['gates']:
         try:

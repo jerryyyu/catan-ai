@@ -589,16 +589,22 @@ def test_run_matchup_refuses_an_unadmitted_dev_config():
         arena.run_matchup(config, 'x', config['matchups'][0], admission=None)
 
 
+def _dev_receipt(config, name, shares, p95=40.0, seal=None):
+    """A synthetic receipt of the declared matchup ``name``, sealed and seated as the arena writes it."""
+    m = next(m for m in config['matchups'] if m['name'] == name)
+    r = _receipt(m['candidate'], shares, opponents=m['opponents'])
+    r['matchup'] = {'name': name, 'candidate': m['candidate'], 'opponents': list(m['opponents'])}
+    for row in r['per_game']:
+        row['seats'] = arena.seat_assignment([m['candidate'], *m['opponents']], row['rotation'])
+    r['config'], r['seeds'] = config, config['seeds']
+    r['admission'] = seal or {'artifacts': {'clone': {'npz_sha256': 'n'}}, 'policies': {}, 'power': {}}
+    r['think_ms_ours'] = {'n': 10, 'p50': 1.0, 'p95': p95, 'max': p95}
+    return r
+
+
 def _dev_receipts(config, cand_shares, ctrl_shares, p95=40.0, rejected=0, seal=None):
-    seal = seal or {'artifacts': {'clone': {'npz_sha256': 'n'}}, 'policies': {}, 'power': {}}
-    out = {}
-    for name, shares in (('f1-oh', cand_shares), ('f1-t9', ctrl_shares)):
-        r = _receipt(name, shares, opponents=('ours:planner_pv2_tiles_va_t9',) * 3)
-        r['config'] = config
-        r['seeds'] = config['seeds']
-        r['admission'] = seal
-        r['think_ms_ours'] = {'n': 10, 'p50': 1.0, 'p95': p95, 'max': p95}
-        out[name] = r
+    out = {'f1-oh': _dev_receipt(config, 'f1-oh', cand_shares, p95, seal),
+           'f1-t9': _dev_receipt(config, 'f1-t9', ctrl_shares, p95, seal)}
     out['f1-oh']['rejected_actions'] = rejected
     return out
 
@@ -640,3 +646,62 @@ def test_dev_pairs_need_matching_sealed_admissions():
         arena.verdict(config, receipts)
     with pytest.raises(arena.PairingRefused, match='config differs'):
         arena.verdict(dict(config, name='other'), _dev_receipts(config, shares, shares))
+
+
+# Regressions for Codex HOLD @768e972: a receipt of one arm must never be credited to another.
+def _strong_pair(n=600):
+    seeds = list(range(9710000, 9710000 + n))
+    config = _gate_config(seeds)
+    rng = random.Random(8)
+    ctrl = {s: rng.choice([0, .25, .5]) for s in seeds}
+    better = {s: v + (.25 if i % 4 == 0 else 0) for i, (s, v) in enumerate(ctrl.items())}
+    return config, ctrl, better
+
+
+def test_verdict_refuses_another_arm_filed_under_the_gated_key():
+    config, ctrl, better = _strong_pair()
+    receipts = {'f1-oh': _dev_receipt(config, 'f1-oh-e', better), 'f1-t9': _dev_receipt(config, 'f1-t9', ctrl)}
+    with pytest.raises(arena.PairingRefused, match="filed as 'f1-oh'"):
+        arena.verdict(config, receipts)
+
+
+def test_verdict_refuses_another_arm_relabelled_as_the_gated_matchup():
+    config, ctrl, better = _strong_pair()
+    forged = _dev_receipt(config, 'f1-oh-e', better)
+    forged['matchup'] = dict(forged['matchup'], name='f1-oh')   # the expansion-only arm's specs under 'f1-oh'
+    with pytest.raises(arena.PairingRefused, match='differs from the declared'):
+        arena.verdict(config, {'f1-oh': forged, 'f1-t9': _dev_receipt(config, 'f1-t9', ctrl)})
+    forged['matchup'] = {'name': 'f1-oh', 'candidate': 'ours:planner_pv2_tiles_va_t9_oh',
+                         'opponents': ['ours:planner_pv2_tiles_va_t9'] * 3}   # matchup rewritten, rows still oh_e
+    with pytest.raises(arena.PairingRefused, match='not the declared matchup'):
+        arena.verdict(config, {'f1-oh': forged, 'f1-t9': _dev_receipt(config, 'f1-t9', ctrl)})
+
+
+def test_verdict_refuses_swapped_candidate_and_control():
+    config, ctrl, better = _strong_pair()
+    good = _dev_receipts(config, better, ctrl)
+    assert arena.verdict(config, good)['verdict'] == 'PASS'
+    with pytest.raises(arena.PairingRefused, match='filed as'):
+        arena.verdict(config, {'f1-oh': good['f1-t9'], 'f1-t9': good['f1-oh']})
+    with pytest.raises(arena.PairingRefused, match='same declared matchup'):
+        arena.pair(good['f1-oh'], good['f1-oh'])
+
+
+def test_dev_pair_refuses_a_matchup_or_seed_block_outside_the_declaration():
+    config, ctrl, better = _strong_pair()
+    good = _dev_receipts(config, better, ctrl)
+    stray = copy.deepcopy(good['f1-oh'])
+    stray['matchup']['name'] = 'f1-oh-x'
+    with pytest.raises(arena.PairingRefused, match='not in the declaration'):
+        arena.pair(stray, good['f1-t9'])
+    shifted = copy.deepcopy(good['f1-oh'])
+    shifted['config'] = dict(config, seeds=[9720000, 600])
+    with pytest.raises(arena.PairingRefused, match='seed block'):
+        arena.pair(shifted, good['f1-t9'])
+
+
+def test_a_gate_cannot_pair_a_matchup_with_itself():
+    config, _ = arena.load_config(DEV)
+    config['gates'] = [dict(config['gates'][0], control='f1-oh')]
+    with pytest.raises(ValueError, match='same matchup'):
+        arena.validate_config(config)
