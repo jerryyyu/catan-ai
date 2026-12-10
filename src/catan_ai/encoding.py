@@ -21,6 +21,7 @@ hidden opponent hands enter only as public-history estimates, never directly.
 import math
 
 from .engine import Resource, longest_road
+from .numeric import csum
 
 RESOURCES = tuple(Resource)
 TERRAIN = RESOURCES + ('desert',)
@@ -268,11 +269,11 @@ def _encode_core(board, players, seat, robber_tile, turn, lr_holder, la_holder,
     x[gb + 10] = (turn if turn < 400 else 400) / 400
     x[gb + 11 + seat] = 1.0
     h0, h1, h2, h3 = hands
-    est0 = sum((h0[_R_BRICK], h1[_R_BRICK], h2[_R_BRICK], h3[_R_BRICK]))
-    est1 = sum((h0[_R_LUMBER], h1[_R_LUMBER], h2[_R_LUMBER], h3[_R_LUMBER]))
-    est2 = sum((h0[_R_WOOL], h1[_R_WOOL], h2[_R_WOOL], h3[_R_WOOL]))
-    est3 = sum((h0[_R_GRAIN], h1[_R_GRAIN], h2[_R_GRAIN], h3[_R_GRAIN]))
-    est4 = sum((h0[_R_ORE], h1[_R_ORE], h2[_R_ORE], h3[_R_ORE]))
+    est0 = csum((h0[_R_BRICK], h1[_R_BRICK], h2[_R_BRICK], h3[_R_BRICK]))
+    est1 = csum((h0[_R_LUMBER], h1[_R_LUMBER], h2[_R_LUMBER], h3[_R_LUMBER]))
+    est2 = csum((h0[_R_WOOL], h1[_R_WOOL], h2[_R_WOOL], h3[_R_WOOL]))
+    est3 = csum((h0[_R_GRAIN], h1[_R_GRAIN], h2[_R_GRAIN], h3[_R_GRAIN]))
+    est4 = csum((h0[_R_ORE], h1[_R_ORE], h2[_R_ORE], h3[_R_ORE]))
     x[gb + 15] = (19 - est0) / 19 if est0 < 19 else 0.0
     x[gb + 16] = (19 - est1) / 19 if est1 < 19 else 0.0
     x[gb + 17] = (19 - est2) / 19 if est2 < 19 else 0.0
@@ -309,7 +310,7 @@ def encode_world(world, seat, opp_hands=None):
         hands = (wp[0].resources, wp[1].resources, wp[2].resources, wp[3].resources)
     else:
         hands = tuple(wp[s].resources if s == seat else opp_hands[s] for s in range(4))
-    res_counts = tuple(sum(wp[s].resources.values()) for s in range(4))
+    res_counts = tuple(csum(wp[s].resources.values()) for s in range(4))
     dev_counts = tuple(len(wp[s].development) for s in range(4))
     return _encode_core(
         world.board, wp, seat, world.robber_tile, world.turn,

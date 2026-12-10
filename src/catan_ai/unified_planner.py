@@ -26,6 +26,7 @@ import math
 
 from .card_planner import resource_estimates
 from .engine import Resource, award_holder, longest_road
+from .numeric import csum
 from .parameter_planner import ParameterPlanner
 from .planner import (
     _BIT,
@@ -99,7 +100,10 @@ class UnifiedPlanner(ParameterPlanner):
         return self._value(game, seat) + self.weights[5] * 3 * player.knights
 
     def _seat_hand_parts(self, game, seat):
-        """Exact left-to-right IEEE-754 components of ``_seat_value`` independent of ``player.resources``."""
+        """Exact IEEE-754 components of ``_seat_value`` independent of ``player.resources``.
+
+        Sums use builtin ``sum()`` like ``_value`` (compensated since Python 3.12), not ``+`` chains.
+        """
         player = game.players[seat]
         w = self.weights
         k_bonus = w[5] * 3 * player.knights
@@ -112,13 +116,13 @@ class UnifiedPlanner(ParameterPlanner):
             income[_R_BRICK], income[_R_LUMBER], income[_R_WOOL], income[_R_GRAIN], income[_R_ORE],
         )
         sqrt = math.sqrt
-        production = (
-            1.0 * (ib + w7 * sqrt(ib))
-            + 1.0 * (il + w7 * sqrt(il))
-            + .8 * (iw + w7 * sqrt(iw))
-            + 1.3 * (ig + w7 * sqrt(ig))
-            + 1.5 * (io + w7 * sqrt(io))
-        )
+        production = csum((
+            1.0 * (ib + w7 * sqrt(ib)),
+            1.0 * (il + w7 * sqrt(il)),
+            .8 * (iw + w7 * sqrt(iw)),
+            1.3 * (ig + w7 * sqrt(ig)),
+            1.5 * (io + w7 * sqrt(io)),
+        ))  # builtin sum(): compensated since Python 3.12, as the pre-#99 reference
         ports = 0.0
         if ib > 5 or il > 5 or iw > 5 or ig > 5 or io > 5:
             pm = _board_planner_info(game.board)[5]
@@ -128,16 +132,18 @@ class UnifiedPlanner(ParameterPlanner):
             for v in player.cities:
                 bmask |= _BIT[v]
             gen = 3 if (bmask & pm[None]) else 4
+            port_terms = []
             if ib > 5:
-                ports += (ib - 5) * (4 / (2 if (bmask & pm[_R_BRICK]) else gen) - 1)
+                port_terms.append((ib - 5) * (4 / (2 if (bmask & pm[_R_BRICK]) else gen) - 1))
             if il > 5:
-                ports += (il - 5) * (4 / (2 if (bmask & pm[_R_LUMBER]) else gen) - 1)
+                port_terms.append((il - 5) * (4 / (2 if (bmask & pm[_R_LUMBER]) else gen) - 1))
             if iw > 5:
-                ports += (iw - 5) * (4 / (2 if (bmask & pm[_R_WOOL]) else gen) - 1)
+                port_terms.append((iw - 5) * (4 / (2 if (bmask & pm[_R_WOOL]) else gen) - 1))
             if ig > 5:
-                ports += (ig - 5) * (4 / (2 if (bmask & pm[_R_GRAIN]) else gen) - 1)
+                port_terms.append((ig - 5) * (4 / (2 if (bmask & pm[_R_GRAIN]) else gen) - 1))
             if io > 5:
-                ports += (io - 5) * (4 / (2 if (bmask & pm[_R_ORE]) else gen) - 1)
+                port_terms.append((io - 5) * (4 / (2 if (bmask & pm[_R_ORE]) else gen) - 1))
+            ports = csum(port_terms)  # builtin csum(): compensated since Python 3.12, as the pre-#99 reference
         development = 0
         for card, _ in player.development:
             development += 6 if card == 'victory_point' else 3
@@ -152,14 +158,14 @@ class UnifiedPlanner(ParameterPlanner):
             return const_val
         p01, t3, t4, t5, k_bonus, race_bonus = parts
         w2 = self.weights[2]
-        hand = (
-            1.0 * (1.6 * (rb if rb < 3 else 3) + .45 * (rb - 3 if rb > 3 else 0))
-            + 1.0 * (1.6 * (rl if rl < 3 else 3) + .45 * (rl - 3 if rl > 3 else 0))
-            + .8 * (1.6 * (rw if rw < 3 else 3) + .45 * (rw - 3 if rw > 3 else 0))
-            + 1.3 * (1.6 * (rg if rg < 3 else 3) + .45 * (rg - 3 if rg > 3 else 0))
-            + 1.5 * (1.6 * (ro if ro < 3 else 3) + .45 * (ro - 3 if ro > 3 else 0))
-        )
-        total = rb + rl + rw + rg + ro
+        hand = csum((
+            1.0 * (1.6 * (rb if rb < 3 else 3) + .45 * (rb - 3 if rb > 3 else 0)),
+            1.0 * (1.6 * (rl if rl < 3 else 3) + .45 * (rl - 3 if rl > 3 else 0)),
+            .8 * (1.6 * (rw if rw < 3 else 3) + .45 * (rw - 3 if rw > 3 else 0)),
+            1.3 * (1.6 * (rg if rg < 3 else 3) + .45 * (rg - 3 if rg > 3 else 0)),
+            1.5 * (1.6 * (ro if ro < 3 else 3) + .45 * (ro - 3 if ro > 3 else 0)),
+        ))  # builtin sum(): compensated since Python 3.12, as the pre-#99 reference
+        total = csum((rb, rl, rw, rg, ro))
         discard = .5 * (total - 7 if total > 7 else 0)
         val = (p01 + w2 * hand - discard + t3 + t4 + t5) + k_bonus
         return val + race_bonus if race_bonus else val
@@ -310,7 +316,7 @@ class UnifiedPlanner(ParameterPlanner):
     # --------------------------------------------------- move evaluation
     def _steal_value(self, game, seat, victim, _base_vals=None, _parts=None):
         hand = game.players[victim].resources
-        total = sum(hand.values())
+        total = csum(hand.values())
         if total <= 0:
             if _base_vals is not None:
                 mine = _base_vals[seat]
@@ -355,7 +361,7 @@ class UnifiedPlanner(ParameterPlanner):
         occupied = game.occupied()
         return sorted({occupied[v] for v in game.board.tiles[tile_index].vertices
                        if v in occupied and occupied[v] != seat
-                       and sum(game.players[occupied[v]].resources.values()) > 0})
+                       and csum(game.players[occupied[v]].resources.values()) > 0})
 
     def _robber_value(self, game, seat, tile_index):
         old_robber = game.robber_tile

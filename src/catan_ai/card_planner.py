@@ -1,5 +1,6 @@
 """Approximate public-history resource estimates for Monopoly selection."""
 from .engine import FrozenDict, Resource
+from .numeric import csum
 from .planner import ProductionRobberPlanner, WEIGHTS
 
 
@@ -15,7 +16,7 @@ def _fold(hands, event):
                 hand[Resource(resource)] += count
     elif action['type'] in ('steal', 'discard'):
         source = action['victim'] if action['type'] == 'steal' else seat
-        total = sum(hands[source].values())
+        total = csum(hands[source].values())
         if total:
             for resource in _RESOURCES:
                 amount = hands[source][resource] / total
@@ -25,7 +26,7 @@ def _fold(hands, event):
     for hand, count in zip(hands, event['counts']):
         for resource in _RESOURCES:
             hand[resource] = max(0.0, hand[resource])
-        total = sum(hand.values())
+        total = csum(hand.values())
         for resource in _RESOURCES:
             hand[resource] = hand[resource] * count / total if total else count / len(_RESOURCES)
 

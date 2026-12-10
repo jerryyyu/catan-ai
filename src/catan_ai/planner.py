@@ -3,6 +3,7 @@ import math
 
 from .bots import HeuristicBot
 from .engine import Resource
+from .numeric import csum
 from .tactical import public_projection
 
 
@@ -208,14 +209,9 @@ class EconomicPlanner(HeuristicBot):
                 continue
             sites.append((5 + .3 * vprod[v]) / (1 + dist[v]))
         sites.sort(reverse=True)
-        n_sites = len(sites)
-        if n_sites == 0:
-            return 0.0
-        if n_sites == 1:
-            return sites[0] * 1
-        if n_sites == 2:
-            return sites[0] * 1 + sites[1] * .4
-        return sites[0] * 1 + sites[1] * .4 + sites[2] * .15
+        # builtin sum() is compensated since Python 3.12; an unrolled ``+`` chain drifts in the
+        # last bit and flipped a T9 discard (seed 2690003, decision 203).
+        return csum(value * weight for value, weight in zip(sites, (1, .4, .15)))
 
     def _geometry_uncached(self, game, seat):
         board = game.board
