@@ -168,7 +168,7 @@ def test_geometry_and_value_parity():
         for seat in range(4):
             got = planner._geometry(game, seat)
             exp = _ref_geometry(game, seat)
-            assert math.isclose(got, exp, rel_tol=0.0, abs_tol=1e-12)
+            assert got == exp  # bitwise: builtin sum() is compensated (Python >= 3.12)
 
 
 def test_plan_node_matches_uncached_plan_value():
