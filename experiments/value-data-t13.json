@@ -1,0 +1,34 @@
+{
+  "name": "value-data-t13",
+  "stage": "data-generation",
+  "schema": 2,
+  "producer": "scripts/direct_shards.py",
+  "policy": "planner_pv2_tiles_va_p1_explore",
+  "max_turns": 1000,
+  "seeds": [
+    4500000,
+    400000
+  ],
+  "decision_rate": 0.0,
+  "candidates": 4,
+  "playouts": 0,
+  "value_points": [
+    "end_turn"
+  ],
+  "point": "end_turn",
+  "stride": 3,
+  "shard_games": 5000,
+  "split": {
+    "train": [
+      4500000,
+      380000
+    ],
+    "test": [
+      4880000,
+      20000
+    ]
+  },
+  "workers": 30,
+  "source_revision": "recorded at launch: DONE.json provenance.source_revision (the snapshot COMMIT written by scripts/launch_t13.sh), with every source and engine-binary hash and the loaded bot identity (checkpoint, T9 value net a20be3e1..., P1 setup net 6220b36f...)",
+  "note": "T13 (Jerry 2026-12-10: \"Let's delete it and regen on P1 - let's also use latest optimized code and use as many cores as possible.\" and \"for future data, I don't want to replay again\"). T11 (T9-explore self-play, seeds 4000000+) was deleted. 400,000 self-play games of planner_pv2_tiles_va_p1_explore: P1 (planner_pv2_tiles_va_p1: T9 play with its two setup settlements chosen by the P1 placement net, held-out PASS vs T9) with the same seeded 5% end-turn exploration as T10 (src/catan_ai/value_arms_serving.py EXPLORE_END_TURN_RATE). Produced in ONE pass by scripts/direct_shards.py on Cython (scripts/cython_run.py): encoder-v2 rows at end_turn, stride 3, shards of 5,000 games, plus each game's full move record (seat + action, gzip side file per shard, sha256 in the sidecar and DONE.json). No-replay rule: no game of this set is ever replayed through the policy later; a consumer rebuilds any state from Game.new(players, seed) and the recorded actions (direct_shards.rebuild_rows). T13 is its own producer source (main's T9 differs from pre-#99 T9 in rare actions; that fix is separate), so DONE.json's provenance and bot identity are the record of what played. Fresh seeds 4500000-4899999 (0 overlaps across all remote branches, scripts/check_seed_blocks.py); split train 380,000 / test 20,000. Training on this data is predeclared separately before any training or test read. Weights stay local. Predeclared 2026-12-10 before any game."
+}
