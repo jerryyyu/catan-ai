@@ -1,0 +1,69 @@
+{
+  "kind": "openhex-arena-field-calibration",
+  "name": "openhex-arena-field-calibration",
+  "status": "ready",
+  "declared": "2026-12-10, committed before any calibration game",
+  "purpose": "Find an OpenHex-arena opponent field in which our served bot T9 fails the way it fails on the real OpenHex 4p ladder (catanai-t9: 12 rated ladder games, all lost, rating 1253). A raw arena share such as 'T9 vs 3x T9 = 0.25' says nothing about that failure; a field is useful as a DEV field only if it reproduces the ladder's mechanism: T9 out-expanded, out-produced and out-traded, not just outscored.",
+  "candidate": "ours:planner_pv2_tiles_va_t9",
+  "fields": [
+    {"name": "F_clone", "status": "active",
+     "opponents": ["plugin:tools.openhex.clone:make:runs/openhex-clone-v1/daddy-o/clone",
+                   "plugin:tools.openhex.clone:make:runs/openhex-clone-v1/daddy-o/clone",
+                   "plugin:tools.openhex.clone:make:runs/openhex-clone-v1/daddy-o/clone"],
+     "note": "3x the pooled daddy-o 0.8 + 0.9 clone (experiments/openhex-clone-v1.json, gate PASS; checkpoint sha256 2a11fead1420427f91c2542b3a5c0d7dc003b657062cf0201ca11c125f00f61d, local, never committed)"},
+    {"name": "F_hybrid", "status": "active",
+     "opponents": ["plugin:tools.openhex.hybrid:make", "plugin:tools.openhex.hybrid:make",
+                   "plugin:tools.openhex.hybrid:make"],
+     "note": "3x tools/openhex/hybrid.py: the daddy-o clone's top-4 afterstate candidates re-ranked by T9's value net (1-step lookahead); offers, steals, discards, responses and offer settling by the clone's heads"},
+    {"name": "F_t9oh", "status": "deferred",
+     "opponents": ["ours:planner_pv2_tiles_va_t9_oh", "ours:planner_pv2_tiles_va_t9_oh",
+                   "ours:planner_pv2_tiles_va_t9_oh"],
+     "note": "deferred: the registry name planner_pv2_tiles_va_t9_oh is not on origin/claude/t9-openhex-fixes when this declaration was written (git ls-remote origin on 2026-12-10 lists no such branch; it exists only in an unpushed local worktree). Not played in this calibration; a later run needs its own declaration."},
+    {"name": "F_mix", "status": "active",
+     "opponents": ["plugin:tools.openhex.hybrid:make",
+                   "plugin:tools.openhex.clone:make:runs/openhex-clone-v1/daddy-o/clone",
+                   "ours:planner_pv2_tiles_va_t9"],
+     "note": "hybrid + clone + T9, in this cyclic order after the candidate"}
+  ],
+  "seeds": [9810000, 128],
+  "rotations": 4,
+  "games_per_field": 512,
+  "seed_block_check": "python3 /Users/jerryyu/Projects/catan-ai-t11/scripts/check_seed_blocks.py 9800000 9900000 on 2026-12-10 after git fetch (all remote branches): 331 declared intervals; 0 overlap [9800000, 9900000]. No local worktree's experiments/*.json declares a seed in [9600001, 9999998].",
+  "max_actions": 5000,
+  "ladder_config": {"victory_points": 10, "discard_limit": 7, "num_players": 4, "robber_mode": "normal", "dice_mode": "random"},
+  "analysis": {"alpha": 0.05, "variance_floor": 0.25},
+  "ladder_targets": {
+    "source": "catanai-t9 on the OpenHex 4p ladder: 12 rated games, all lost, rating 1253; per-game means from the full replays, T9 and the game's winner (lane owner's readout, 2026-12-10)",
+    "t9": {"settlements_built": 0.75, "cities": 1.1, "production_per_round": 2.65, "offers_proposed": 12.9,
+           "offers_executed": 0.9, "bank_trades": 3.3, "cards_discarded": 5.6, "production_rank": 3.58},
+    "winner": {"settlements_built": 2.58, "cities": 1.9, "production_per_round": 3.70, "offers_proposed": 30.5,
+               "offers_executed": 4.8, "bank_trades": 5.7, "cards_discarded": 4.4},
+    "contrast": "T9 self-play in our engine builds 1.56 settlements per game when losing and 3.05 when winning"
+  },
+  "measures": "tools/openhex/arena.py mechanism_stats, per seat per game: settlements_built = settlements built after setup (final settlements + cities - 2, upgraded ones included); cities = final cities; production_per_round = resources from resourcesProduced events / (dice rolls / 4); production_rank = rank of the seat's produced resources among the 4 seats (1 = most, ties averaged); offers_proposed = tradeProposed events (counter-offers included); offers_executed = the seat's own offers that executed; bank_trades = bankTradeExecuted events; cards_discarded = cards in its resourcesDiscarded events. T9 measures average over all of the field's games; winner measures average the winning seat over the games T9 lost (truncated games have no winner and are left out of the winner means).",
+  "pass_rule": {
+    "win_share_wilson95_upper_lt": 0.25,
+    "t9_settlements_built_mean_le": 1.2,
+    "t9_production_rank_mean_ge": 3.0,
+    "rule": "A field PASSES only if, for T9 (the candidate) over its 512 games: the Wilson 95% upper bound of T9's raw win share (wins / games, truncations count as losses) is below 0.25 AND T9's mean settlements_built per game is at most 1.2 AND T9's mean production_rank is at least 3.0. A field with any unhealthy game (rejected action, bridge error, crash or failed audit) is INVALID, not PASS. Fixed now; not changed after any result."
+  },
+  "distance": {
+    "rule": "RMS relative error over the 15 ladder target measures (8 T9 + 7 winner): sqrt(mean(((arena - ladder) / ladder)^2)). Reported for every field, passing or not.",
+    "vector": ["t9.settlements_built", "t9.cities", "t9.production_per_round", "t9.offers_proposed", "t9.offers_executed",
+               "t9.bank_trades", "t9.cards_discarded", "t9.production_rank", "winner.settlements_built", "winner.cities",
+               "winner.production_per_round", "winner.offers_proposed", "winner.offers_executed", "winner.bank_trades",
+               "winner.cards_discarded"]
+  },
+  "ranking": "Among PASSING fields the one with the smallest distance is selected. Distances within 0.05 of the smallest are a tie, and a tie goes to the cheaper field: the smaller elapsed seconds per game in this run.",
+  "consequence": "The selected field becomes the DEV field for lane C screens. If no field passes, that is the result: it is recorded as such and nothing (fields, bar, measures or opponents) is tuned afterwards in this calibration; a new field idea needs a new declaration.",
+  "power": {
+    "claim": "the win-share leg of the pass rule",
+    "alternative_effect": 0.07,
+    "alternative": "T9's true share 0.18, 0.07 below the 0.25 bar",
+    "planning_sigma": 0.438,
+    "planning_sigma_note": "per-game Bernoulli sd at 0.18 (0.384) inflated by sqrt(1.3) for the four rotations of each seed sharing a board",
+    "power": 0.95,
+    "computation": "n = 512: Wilson upper < 0.25 needs at most 108 wins (share 0.211); P(share <= 0.211 | p = 0.18, sd 0.438 / sqrt(512)) = 0.95. The two mechanism legs are means over 512 games with standard errors near 0.05 (settlements) and 0.04 (rank)."
+  },
+  "launch": "uv run --group native --with numpy python scripts/cython_run.py -- uv run --group native --with numpy python scripts/openhex_field_calibration.py --declaration experiments/openhex-arena-field-calibration.json --out runs/openhex-arena-field-calibration --workers 6"
+}
