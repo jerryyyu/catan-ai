@@ -25,13 +25,13 @@ import argparse
 from copy import deepcopy
 import hashlib
 import json
-from multiprocessing import Pool
 from pathlib import Path
 import random
 import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _worker_env import worker_pool  # noqa: E402
 from artifact_guard import producer_provenance  # noqa: E402
 from reencode_v2 import _row, write_shard  # noqa: E402
 
@@ -212,7 +212,7 @@ def main(argv=None):
                     jobs += [(seed, cfg['policy'], index, c['vertex'], rank, cfg['playouts'], cfg['max_turns'])
                              for c, rank in cands]
         (args.output / 'rows').mkdir()
-        with Pool(args.workers) as pool:
+        with worker_pool(args.workers) as pool:
             for done, row in enumerate(pool.imap_unordered(placetest_job, jobs, chunksize=1), 1):
                 name = args.output / 'rows' / f"{row['seed']}-{row['setup_index']}-{row['vertex']}.json"
                 with name.open('x') as f:
@@ -233,21 +233,21 @@ def main(argv=None):
                 policy = manifest['config'].get('policy', 'planner_offer_accept')
                 for path in (args.runs / root['root'] / 'games').glob('*.json'):
                     by_seed[int(path.stem)] = (str(path), root['identity_sha256'], policy)
-        for split, (lo, n) in cfg['split'].items():
-            seeds = list(range(lo, lo + n))
-            if mode == 'setup' and any(s not in by_seed for s in seeds):
-                raise ValueError(f'{split}: seeds missing from the declared roots')
-            for start in range(0, n, cfg['shard_games']):
-                chunk = seeds[start:start + cfg['shard_games']]
-                jobs = [(mode, s, cfg, by_seed.get(s)) for s in chunk]
-                with Pool(args.workers) as pool:
+        with worker_pool(args.workers) as pool:
+            for split, (lo, n) in cfg['split'].items():
+                seeds = list(range(lo, lo + n))
+                if mode == 'setup' and any(s not in by_seed for s in seeds):
+                    raise ValueError(f'{split}: seeds missing from the declared roots')
+                for start in range(0, n, cfg['shard_games']):
+                    chunk = seeds[start:start + cfg['shard_games']]
+                    jobs = [(mode, s, cfg, by_seed.get(s)) for s in chunk]
                     results = pool.map(_shard_job, jobs, chunksize=4)
-                name = write_shard(args.output, split, start // cfg['shard_games'], chunk, results)
-                sidecar = json.loads(name.with_suffix('.json').read_text())
-                written[name.stem] = sidecar['npz_sha256']
-                dropped += sidecar['truncated_games']
-                print(json.dumps({'split': split, 'shard': name.name, 'rows': sidecar['rows'],
-                                  'seconds': round(time.monotonic() - started)}), flush=True)
+                    name = write_shard(args.output, split, start // cfg['shard_games'], chunk, results)
+                    sidecar = json.loads(name.with_suffix('.json').read_text())
+                    written[name.stem] = sidecar['npz_sha256']
+                    dropped += sidecar['truncated_games']
+                    print(json.dumps({'split': split, 'shard': name.name, 'rows': sidecar['rows'],
+                                      'seconds': round(time.monotonic() - started)}), flush=True)
     if producer_provenance()['source_files'] != prov['source_files']:
         raise ValueError('source changed while producing; not sealing')
     with (args.output / 'DONE.json').open('x') as stream:
