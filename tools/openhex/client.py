@@ -74,17 +74,8 @@ def fingerprint(state: dict, decision: str | None) -> str:
     return f'{decision}:{hash(json.dumps(state, sort_keys=True))}'
 
 
-# Server-side renames of action fields (main.submit_action -> normalize_action_fields).
-_LOGGED_FIELD = {'edge': 'vertices', 'hex': 'location'}
 # Every ladder request finishes within the API function's 60 s timeout (firebase/functions/main.py, ``api``).
 SERVER_SETTLE_S = 65
-
-
-def same_action(ours: dict, logged: dict) -> bool:
-    """Does an action-log entry record this action of ours? (field renames tolerated, ``player`` ignored)."""
-    if logged.get('type') != ours.get('type'):
-        return False
-    return all(logged.get(k, logged.get(_LOGGED_FIELD.get(k, k))) == v for k, v in ours.items() if k != 'player')
 
 
 def safe_default(state: dict, me: str, decision: str, offer: dict | None) -> dict | None:
@@ -127,10 +118,11 @@ class SeatDriver:
         self.stats = {'decisions': 0, 'submitted': 0, 'rejected': 0, 'fallbacks': 0, 'defaults': 0,
                       'think_ms': [], 'offers': 0, 'offers_confirmed': 0, 'offers_cancelled': 0,
                       'offers_closed': 0, 'answers': 0, 'rejections': [], 'ambiguous_writes': 0,
-                      'ambiguous_landed': 0, 'end_reason': None}
-        self.landed: list[dict] = []  # every action of ours the server committed (confirmed or reconciled)
+                      'end_reason': None, 'resumed_writes': 0}
+        self.landed: list[dict] = []  # every action of ours the server confirmed committed, this game
         self.bot_id: str | None = None
         self.settle_s = SERVER_SETTLE_S
+        self._resume()
         if self.record_dir:
             self.record_dir.mkdir(parents=True, exist_ok=True)
 
@@ -170,55 +162,53 @@ class SeatDriver:
             row[1] += 1
         return out
 
-    def submit(self, action: dict, duration_ms: int | None = None) -> dict:
-        """POST one action exactly once. A lost reply is reconciled against the server's action log.
+    def _resume(self) -> None:
+        """A replacement driver for a game already in progress (daemon restart) takes over the earlier
+        driver's confirmed writes from the game's own ``submits.jsonl``, so the end-of-game audit attributes
+        them (Codex HOLD @a2fbb1a, #89). A write that crashed before it was recorded shows up as an extra
+        server move, which the audit counts against the game rather than for it."""
+        path = self.record_dir / 'submits.jsonl' if self.record_dir else None
+        if not path or not path.exists():
+            return
+        for line in path.read_text().splitlines():
+            row = json.loads(line)
+            if row.get('ambiguous'):
+                self.stats['ambiguous_writes'] += 1
+            elif row.get('success'):
+                self.landed.append(row['action'])
+                self.stats['resumed_writes'] += 1
 
-        Codex HOLD @0fb1145 (#89): a resend after an ambiguous failure can execute a repeatable move (a bank
-        trade) twice. The transport never retries a write; when the outcome is unknown the driver waits until
-        the action log shows the move, or until every request has settled (the API function's 60 s timeout),
-        and returns ``ambiguous`` so the caller re-reads the state and decides afresh instead of resending.
+    def submit(self, action: dict, duration_ms: int | None = None) -> dict:
+        """POST one action exactly once (Codex HOLDs @0fb1145 and @a2fbb1a, #89).
+
+        The transport never retries a write. When the reply is lost the outcome is unknown and the public
+        action log cannot settle it: it omits the server's ``auto`` flag, so our move and a move the server
+        made for us past the deadline look alike, and identical earlier moves look like this one. The driver
+        therefore never attributes it. It waits until every request has settled (the API function's 60 s
+        timeout), then returns ``ambiguous`` so the caller re-reads the state and decides afresh. A game with
+        an ambiguous write is unverified for the health bar.
         """
         self.stats['submitted'] += 1
         result = self.client.submit_action(self.game_id, action, duration_ms)
         if result.get('ambiguous'):
             self.stats['ambiguous_writes'] += 1
-            landed = self._reconcile(action)
-            self.stats['ambiguous_landed'] += landed
-            result = {**result, 'success': landed, 'landed': landed}
-        if result.get('success'):
+            self.log(f'ambiguous write (reply lost), waiting {self.settle_s} s for it to settle: {action}')
+            for _ in range(int(self.settle_s)):
+                self.client.sleep(1.0)
+            result = {**result, 'success': None}
+        elif result.get('success'):
             self.landed.append(action)
         self._record('submits.jsonl', {'action': action, 'success': result.get('success'),
                                        'error': result.get('error'), 'ambiguous': bool(result.get('ambiguous'))})
         return result
 
-    def _server_count(self, action: dict) -> int | None:
-        log_fn = getattr(self.client, 'action_log', None)
-        if log_fn is None:
-            return None
-        return sum(1 for e in log_fn(self.game_id)
-                   if e.get('bot_id') == self.bot_id and e.get('success') and same_action(action, e.get('action') or {}))
-
-    def _reconcile(self, action: dict) -> bool:
-        """True once the log holds more successful copies of ``action`` from our seat than we know of;
-        False when the settle window passes without one (the request did not commit)."""
-        known = sum(1 for a in self.landed if same_action(action, a))
-        for _ in range(int(self.settle_s) + 1):
-            try:
-                count = self._server_count(action)
-            except (OSError, RuntimeError, ValueError):
-                count = None
-            if count is not None and count > known:
-                self.log(f'ambiguous write landed: {action}')
-                return True
-            self.client.sleep(1.0)
-        self.log(f'ambiguous write did not land within {self.settle_s} s: {action}')
-        return False
-
     def audit(self) -> dict:
-        """Authoritative per-game health from the server's action log (Codex HOLD @0fb1145, #89).
+        """Per-game health from the server's action log.
 
-        Every successful log entry for our bot is either a move we submitted (``self.landed``), a move the
-        server made for us past the deadline (a timeout strike), or the server's ``leaveGame`` (removal).
+        Every successful log entry for our bot is a write we saw confirmed (``self.landed``, including a
+        resumed driver's), a move the server made for us past the deadline (a timeout), or the server's
+        ``leaveGame`` (removal). With an ambiguous write the split between our move and a server move cannot
+        be attributed, so the game is unverified: ``timeouts`` is None and ``timeouts_max`` bounds it.
         """
         log_fn = getattr(self.client, 'action_log', None)
         if log_fn is None:
@@ -226,9 +216,11 @@ class SeatDriver:
         ours = [e for e in log_fn(self.game_id) if e.get('bot_id') == self.bot_id]
         ok = [e for e in ours if e.get('success')]
         left = sum(1 for e in ok if (e.get('action') or {}).get('type') == 'leaveGame')
-        timeouts = len(ok) - left - len(self.landed)
-        return {'timeouts': max(timeouts, 0), 'removed': bool(left), 'log_verified': timeouts >= 0,
-                'server_ok': len(ok), 'server_refused': len(ours) - len(ok), 'ours_ok': len(self.landed)}
+        extra = len(ok) - left - len(self.landed)
+        verified = extra >= 0 and self.stats['ambiguous_writes'] == 0
+        return {'timeouts': max(extra, 0) if verified else None, 'timeouts_max': max(extra, 0),
+                'removed': bool(left), 'log_verified': verified, 'server_ok': len(ok),
+                'server_refused': len(ours) - len(ok), 'ours_ok': len(self.landed)}
 
     # -- play -----------------------------------------------------------------------------------
     def step(self) -> str:

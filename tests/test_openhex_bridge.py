@@ -689,21 +689,42 @@ def test_ladder_client_sends_a_write_once_and_reports_a_lost_reply(monkeypatch):
     assert calls == ['POST'] and result['ambiguous'] and result['success'] is None
 
 
-@pytest.mark.parametrize('commit', [True, False])
-def test_a_lost_reply_is_reconciled_and_never_resent(commit):
-    client = _LossyLadder(commit)
-    # An identical bank trade earlier this turn already sits in the log: it must not count as this one.
-    client.log.append({'bot_id': 'bot-red', 'action': dict(BANK['action'], player='red'), 'success': True})
+@pytest.mark.parametrize('server_entry', ['ours', 'auto', 'none'])
+def test_a_lost_reply_is_never_resent_and_leaves_the_game_unverified(server_entry):
+    # Codex HOLD @a2fbb1a: whether the log then shows our move, a server auto-move that looks the same, or
+    # nothing, the driver cannot attribute it; it sends once, waits out the settle window, and the audit
+    # refuses to call the game clean.
+    sys.path.insert(0, str(ROOT / 'scripts'))
+    import openhex_daemon
+    client = _LossyLadder(commit=server_entry != 'none')
     bridge = _StubBridge([BANK])
     driver = SeatDriver(client, bridge, 'g')
-    driver.landed.append(dict(BANK['action']))
     driver.settle_s = 3
     driver.step()
-    assert client.submitted == [BANK['action']]  # one POST, whatever happened to the reply
-    assert len(bridge.calls) == 1 and driver.stats['rejected'] == 0
-    assert driver.stats['ambiguous_writes'] == 1 and driver.stats['ambiguous_landed'] == int(commit)
-    assert len(driver.landed) == 1 + int(commit)
-    assert client.sleeps == (0 if commit else 4)  # unlanded: waited out the settle window, then re-reads state
+    assert client.submitted == [BANK['action']] and len(bridge.calls) == 1
+    assert client.sleeps == 3 and driver.stats['rejected'] == 0 and driver.landed == []
+    audit = driver.audit()
+    assert audit['log_verified'] is False and audit['timeouts'] is None
+    stats = dict(driver.stats, **audit, end_reason='completed')
+    assert openhex_daemon._summary(stats)['healthy'] is False
+
+
+def test_a_replacement_driver_resumes_the_games_confirmed_writes(tmp_path):
+    # Codex HOLD @a2fbb1a: after a daemon restart the earlier driver's committed bank trade is in the
+    # server log; the new driver takes it over from submits.jsonl instead of counting it as a server move.
+    client = _LossyLadder(commit=False)
+    client.log.append({'bot_id': 'bot-red', 'action': dict(BANK['action'], player='red'), 'success': True})
+    first = SeatDriver(client, _StubBridge([]), 'g', record_dir=tmp_path)
+    first.bot_id = 'bot-red'
+    first._record('submits.jsonl', {'action': BANK['action'], 'success': True, 'error': None, 'ambiguous': False})
+    resumed = SeatDriver(client, _StubBridge([]), 'g', record_dir=tmp_path)
+    resumed.bot_id = 'bot-red'
+    assert resumed.landed == [BANK['action']] and resumed.stats['resumed_writes'] == 1
+    assert resumed.audit()['timeouts'] == 0 and resumed.audit()['log_verified'] is True
+    # Without the record the same entry is a move the driver did not make: counted, not credited.
+    fresh = SeatDriver(client, _StubBridge([]), 'g')
+    fresh.bot_id = 'bot-red'
+    assert fresh.audit()['timeouts'] == 1
 
 
 def test_removal_and_server_moves_are_recorded_not_reported_clean():

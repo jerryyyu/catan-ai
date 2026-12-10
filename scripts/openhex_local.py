@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import math
 import random
 import subprocess
@@ -229,6 +230,8 @@ def play(games: int, policy: str, opponents: str, seed: int, *, record: Path | N
             if color in ours:
                 bridge = Bridge(policy, seed=game_seed * 4 + i, factory=factory)
                 game_id = f'local-{game_seed}-{color}'
+                if record and (record / game_id).exists():
+                    shutil.rmtree(record / game_id)  # a fresh local game, not a resumed one
                 driver = SeatDriver(table.client(color), bridge, game_id,
                                     record_dir=(record / game_id) if record else None, log=log)
                 if record:
