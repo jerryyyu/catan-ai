@@ -81,3 +81,25 @@ def test_cython_backend_rejects_stale_tiles_accel_manifest(tmp_path, monkeypatch
     monkeypatch.setattr(Path, 'read_text', fake_read)
     with pytest.raises(RuntimeError, match='stale'):
         tv._verify_native_accel()
+
+
+def test_cython_backend_rejects_legacy_manifest_without_tiles_entry(tmp_path, monkeypatch):
+    if BACKEND != 'cython':
+        pytest.skip('Cython backend check only')
+    manifest = Path(tv.__file__).parent / '_native_manifest.json'
+    orig = json.loads(manifest.read_text())
+    legacy = {k: v for k, v in orig.items() if not k.startswith('tiles_')}
+    legacy_path = tmp_path / '_native_manifest.json'
+    legacy_path.write_text(json.dumps(legacy))
+    orig_read = Path.read_text
+
+    def fake_read(self, *args, **kwargs):
+        if self == manifest:
+            return legacy_path.read_text()
+        return orig_read(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'read_text', fake_read)
+    with pytest.raises(RuntimeError, match='missing tiles accelerator provenance'):
+        tv._verify_native_accel()
+    with pytest.raises(RuntimeError, match='missing tiles accelerator provenance'):
+        tv.native_accel_binary()

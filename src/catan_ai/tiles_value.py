@@ -141,7 +141,7 @@ _TILES_ACCEL_CACHE = None
 
 
 def _verify_native_accel():
-    """Return the verified ``_tiles_accel`` module under Cython when built, else ``None``."""
+    """Return the verified ``_tiles_accel`` module under Cython, failing closed if missing or stale."""
     from .engine import BACKEND
     if BACKEND != 'cython':
         return None
@@ -149,13 +149,16 @@ def _verify_native_accel():
     manifest_path = root / '_native_manifest.json'
     source_path = root / '_tiles_accel.c'
     if not manifest_path.exists() or not source_path.exists():
-        return None
+        raise RuntimeError('native manifest or _tiles_accel.c missing under CATAN_ENGINE=cython; rebuild native engine')
     manifest = json.loads(manifest_path.read_text())
-    if 'tiles_binary' not in manifest:
-        return None
+    if 'tiles_binary' not in manifest or 'tiles_source_sha256' not in manifest or 'tiles_binary_sha256' not in manifest:
+        raise RuntimeError('compiled native manifest is missing tiles accelerator provenance; rebuild native engine')
     if hashlib.sha256(source_path.read_bytes()).hexdigest() != manifest.get('tiles_source_sha256'):
         raise RuntimeError('compiled tiles accelerator source is stale; rebuild native engine')
-    from . import _tiles_accel
+    try:
+        from . import _tiles_accel
+    except ImportError as exc:
+        raise RuntimeError('compiled _tiles_accel extension missing under CATAN_ENGINE=cython; rebuild native engine') from exc
     binary = Path(_tiles_accel.__file__).resolve()
     if hashlib.sha256(binary.read_bytes()).hexdigest() != manifest.get('tiles_binary_sha256'):
         raise RuntimeError('compiled tiles accelerator binary differs from manifest; rebuild native engine')

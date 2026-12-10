@@ -27,8 +27,20 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def engine_ready(env):
-    probe = subprocess.run([sys.executable, '-c', 'from catan_ai.engine import BACKEND; print(BACKEND)'],
-                           env=env, capture_output=True, text=True, cwd=ROOT)
+    probe = subprocess.run(
+        [
+            sys.executable,
+            '-c',
+            'from catan_ai.engine import BACKEND; '
+            'from catan_ai.tiles_value import native_accel_binary; '
+            'assert native_accel_binary(); '
+            'print(BACKEND)',
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+    )
     return probe.returncode == 0 and probe.stdout.strip() == 'cython'
 
 
