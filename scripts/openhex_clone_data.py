@@ -343,7 +343,10 @@ class GameExtractor:
         from tools.openhex.decide import normalized, preferred_fallback
         policy = self.t9_policy(color)
         if decision == 'offer_settle':
-            return 1   # the bridge driver confirms with the first acceptor (its recipient is not in the log)
+            # The bridge driver confirms with its intended recipient if it accepted, else the first acceptor. A logged
+            # offer names no recipient, so this is exact with one acceptor and a first-acceptor proxy with two or more
+            # (Codex HOLD @b63c51b, P2: openhex_clone_train.py --addendum reports agreement with and without them).
+            return 1
         if decision == 'discard':
             g = deepcopy(game)
             picked = {}

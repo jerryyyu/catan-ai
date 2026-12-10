@@ -254,3 +254,88 @@ def test_checkpoint_refuses_tampering(checkpoint, tmp_path):
     Path(f'{stem}.meta.json').write_text(json.dumps(meta))
     with pytest.raises(ValueError):
         clone.CloneModel(stem)
+
+
+# ------------------------------------------------------------------------------------------------- trainer admission
+def clone_fixture_cfg():
+    """openhex-clone-v1 with its selection recomputed for the fixture archive and a fixture pool (daddy-o-lite sits
+    in every fixture game; sha256 puts 4663555a74684eee in the test split at the declared threshold)."""
+    import openhex_replay_rows as ohr
+    cfg = json.loads((ROOT / 'experiments' / 'openhex-clone-v1.json').read_text())
+    cfg.pop('receipt', None)
+    sel = ohr.select(ARCHIVE, cfg)
+    cfg['roots'][0].update(games=len(sel['ids']), game_ids_sha256=sel['game_ids_sha256'],
+                           test_ids_sha256=sel['test_ids_sha256'])
+    cfg['split'] = sel['split']
+    cfg['clones'] = {'fixture': {'bots': ['daddy-o-lite'], 'max_offers_per_turn': 3}}
+    return cfg
+
+
+@pytest.fixture(scope='module')
+def data_run(tmp_path_factory):
+    if not (HAVE_NUMPY and HAVE_T9 and HAVE_REFERENCE):
+        pytest.skip('needs numpy, the T9 weights and the reference engine')
+    import openhex_clone_data as ocd
+    cfg = clone_fixture_cfg()
+    root = tmp_path_factory.mktemp('clone-data') / 'run'
+    done = ocd.run(ARCHIVE, cfg, 'fixture', root, workers=1, log=lambda *_: None)
+    assert done['games'] == 3 and len(done['test_indices']) == 1 and not done['skipped_games']
+    return cfg, root
+
+
+def tampered(data_run, tmp_path, edit):
+    """A copy of the fixture run with ``edit(done, root)`` applied to its manifest/files."""
+    import shutil
+    cfg, root = data_run
+    copy_root = tmp_path / 'run'
+    shutil.copytree(root, copy_root)
+    done = json.loads((copy_root / 'DONE.json').read_text())
+    edit(done, copy_root)
+    (copy_root / 'DONE.json').write_text(json.dumps(done))
+    return cfg, copy_root
+
+
+def admit(cfg, root):
+    import openhex_clone_train as oct_
+    return oct_.Data(root, cfg, 'fixture', ARCHIVE)
+
+
+@needs_fold
+@needs_model
+def test_trainer_admits_the_untouched_run_with_the_pinned_split(data_run):
+    import numpy as np
+    import openhex_replay_rows as ohr
+    cfg, root = data_run
+    data = admit(cfg, root)
+    done = json.loads((root / 'DONE.json').read_text())
+    ids = {int(k): v for k, v in done['game_ids'].items()}
+    assert data.test_games == {i for i, g in ids.items() if ohr.is_test(g, cfg['openhex']['test_first_byte_below'])}
+    fit, val, test, _, _ = data.split()
+    assert set(data.game[test].tolist()) == data.test_games
+    assert not set(data.game[np.concatenate([fit, val])].tolist()) & data.test_games
+
+
+
+@needs_fold
+@needs_model
+@pytest.mark.parametrize('name, edit', [
+    ('test membership emptied', lambda d, r: d.update(test_indices=[])),
+    ('test membership moved', lambda d, r: d.update(test_indices=[min(int(k) for k in d['game_files'])])),
+    ('game id reassigned', lambda d, r: d['game_ids'].update({k: d['game_ids'][j] for k, j in
+                                                              zip(sorted(d['game_ids']), sorted(d['game_ids'])[::-1])})),
+    ('missing shard', lambda d, r: (d['game_files'].pop(sorted(d['game_files'])[0]),
+                                    d.update(test_indices=[i for i in d['test_indices']
+                                                           if str(i) in d['game_files']]))),
+    ('missing shard file listed as skipped', lambda d, r: d['skipped_games'].update(
+        {d['game_ids'][sorted(d['game_files'])[0]]: 'claimed'})),
+    ('digest mismatch', lambda d, r: d.update(arrays_sha256='0' * 64)),
+    ('array swapped with its manifest hash', lambda d, r: (
+        __import__('shutil').copy(r / 'games' / f'{d["test_indices"][0]}.npz',
+                                  r / 'games' / f'{sorted(int(k) for k in d["game_files"])[0]}.npz'),
+        d['game_files'].update({str(sorted(int(k) for k in d['game_files'])[0]):
+                                d['game_files'][str(d['test_indices'][0])]}))),
+])
+def test_trainer_refuses_a_tampered_run(data_run, tmp_path, name, edit):
+    cfg, root = tampered(data_run, tmp_path, edit)
+    with pytest.raises(ValueError):
+        admit(cfg, root)
