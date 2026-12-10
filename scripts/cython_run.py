@@ -34,8 +34,9 @@ def engine_ready(env):
             sys.executable,
             '-c',
             'from catan_ai.engine import BACKEND; '
-            'from catan_ai.tiles_value import native_accel_binary, native_accel_requested; '
-            'print(BACKEND if not native_accel_requested() or native_accel_binary() else "")',
+            'from catan_ai.tiles_value import _verify_native_accel, native_accel_requested; '
+            'tiles = _verify_native_accel(); '
+            'print(BACKEND if tiles is not None and (not native_accel_requested() or tiles.HAS_ACCELERATE) else "")',
         ],
         env=env,
         capture_output=True,
@@ -56,8 +57,9 @@ def main(argv=None):
     if run_env.get('CATAN_TILES_ACCEL') == '1' and sys.platform != 'darwin':
         raise SystemExit('CATAN_TILES_ACCEL=1 requires Apple Accelerate on macOS')
     if not engine_ready(env):
-        built = subprocess.run([sys.executable, str(ROOT / 'scripts' / 'build_native.py'), 'build_ext', '--inplace'],
-                               cwd=ROOT, env=env)
+        # Do not let build_ext bless an old binary by refreshing only its manifest.
+        built = subprocess.run([sys.executable, str(ROOT / 'scripts' / 'build_native.py'),
+                                'build_ext', '--inplace', '--force'], cwd=ROOT, env=env)
         if built.returncode or not engine_ready(env):
             raise SystemExit('native build failed or the compiled engine does not match this source')
     bound = subprocess.run([sys.executable, str(ROOT / 'scripts' / 'bind_cython_checkpoint.py')], cwd=ROOT, env=env)

@@ -1,4 +1,5 @@
 """scripts/cython_run.py environment handling (Codex HOLD @f8f8849)."""
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -58,3 +59,28 @@ def test_no_explicit_model_runs_with_selection_left_to_make_policy(calls, monkey
     assert cr.main(['--', 'python', 'eval.py']) == 0
     command = next(env for cmd, env in calls if cmd == ['python', 'eval.py'])
     assert 'CATAN_PARAMETER_MODEL' not in command
+
+
+
+@pytest.mark.parametrize('acceleration', ['0', '1'])
+def test_engine_ready_requires_current_tiles_binary(tmp_path, monkeypatch, acceleration):
+    package = tmp_path / 'catan_ai'
+    package.mkdir()
+    (package / '__init__.py').touch()
+    (package / 'engine.py').write_text("BACKEND = 'cython'\n")
+    tiles = package / 'tiles_value.py'
+    tiles.write_text(
+        "def native_accel_requested(): raise AssertionError('Tiles must be checked first')\n"
+        "def _verify_native_accel(): raise RuntimeError('missing tiles accelerator provenance')\n"
+    )
+    monkeypatch.setattr(cr, 'ROOT', tmp_path)
+    env = dict(os.environ, CATAN_ENGINE='cython', CATAN_TILES_ACCEL=acceleration, PYTHONPATH=str(tmp_path))
+    assert not cr.engine_ready(env)
+
+    tiles.write_text(
+        "import os\n"
+        "class Tiles: HAS_ACCELERATE = False\n"
+        "def native_accel_requested(): return os.environ['CATAN_TILES_ACCEL'] == '1'\n"
+        "def _verify_native_accel(): return Tiles()\n"
+    )
+    assert cr.engine_ready(env) == (acceleration == '0')
