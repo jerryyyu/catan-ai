@@ -1,11 +1,13 @@
 # AI policies and benchmarks
 
-Last reconciled: **2026-11-11**.
+Last reconciled: **2026-12-10**.
 
-**Served default: `planner_pv2_tiles_va_t9`** (promoted by Jerry 2026-11-11; ladder row 9 in [POLICIES.md](POLICIES.md)).
-Its 16-game trace hash is `6eae37ea1ed0312d164fc3c5df72a7c511dd319506c437426bda69cfe5b19bdf`. Fallbacks:
-`planner_pv2_tiles` (row 8, trace `c7d07a76…`), then `planner_offer_accept` (row 7), then Tactical. Every production
-release is logged in [Production releases](#production-releases) below.
+**Served default: `planner_pv2_tiles_va_p1`** (promoted by Jerry 2026-12-10; ladder row 10 in [POLICIES.md](POLICIES.md)).
+Its 16-game trace hash is `47d11f5501fa9d24424d2f975cf602ee54a433c1ecfb1c8b553988b9b1b961e0`. Fallbacks:
+`planner_pv2_tiles_va_t9` (row 9, trace `6eae37ea…` at its serving source; `f1226037…` on source since #99, which
+changed one discard choice in those 16 games), then `planner_pv2_tiles` (row 8, trace `c7d07a76…`), then
+`planner_offer_accept` (row 7), then Tactical. Every production release is logged in
+[Production releases](#production-releases) below.
 
 ## Production releases
 
@@ -15,6 +17,7 @@ rollback or fallback event gets its own row. Detail per release: the ladder in [
 
 | # | served from | policy | what changed | evidence the release rests on | PR | trace |
 |---|---|---|---|---|---|---|
+| 10 | 2026-12-10 | `planner_pv2_tiles_va_p1` | row 9 with only its two setup settlements chosen by the P1 placement value net over afterstates (T9 plus setup rows) | held-out self table vs three T9 copies: **+4.79 pp** (one-sided seed LCB +3.12 pp; 512 fresh seeds = 2,048 paired games; 0 truncations; decision p95 12 ms); DEV self +4.94 pp (1,600 pairs), paired JSettlers +5.66 pp (539 vs 481 of 1,024, CI +1.8…+9.6). The held-out JSettlers table was withdrawn before any game (Jerry) | #70 (bot), #75, #90 (evaluation), this PR (serving) | `47d11f55…` |
 | 9 | 2026-11-11 | `planner_pv2_tiles_va_t9` | value transformer retrained on original + on-policy self-play (T9) + buyfix purchase scoring | held-out vs row 8: self table **+.035** (seed LCB +.024, 896 seeds), paired seeded JSettlers **+.026** (LCB +.012, 5,120 games); DEV +.046 / +.027 | #67–#69, #73 (evaluation), this PR (serving) | `6eae37ea…` |
 | 8 | 2026-11-09 | `planner_pv2_tiles` | PV search scored by the tile-token value transformer | held-out vs row 7: internal +.046 / +.040 / +.096; JSettlers re-test +.061 (LCB +.032) | #34, #45 | `c7d07a76…` |
 | 7 | 2026-11-03 | `planner_offer_accept` | trade offers weighted by the recipient's public acceptance rate | held-out mixed-table PASS vs row 6 | #20, #23 | `9fd2805e…` |
