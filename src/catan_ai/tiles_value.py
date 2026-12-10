@@ -137,6 +137,49 @@ def load_tiles_value_net(stem=TILES_V1, *, dtype=None):
     return net
 
 
+_TILES_ACCEL_CACHE = None
+
+
+def _verify_native_accel():
+    """Return the verified ``_tiles_accel`` module under Cython when built, else ``None``."""
+    from .engine import BACKEND
+    if BACKEND != 'cython':
+        return None
+    root = Path(__file__).parent
+    manifest_path = root / '_native_manifest.json'
+    source_path = root / '_tiles_accel.c'
+    if not manifest_path.exists() or not source_path.exists():
+        return None
+    manifest = json.loads(manifest_path.read_text())
+    if 'tiles_binary' not in manifest:
+        return None
+    if hashlib.sha256(source_path.read_bytes()).hexdigest() != manifest.get('tiles_source_sha256'):
+        raise RuntimeError('compiled tiles accelerator source is stale; rebuild native engine')
+    from . import _tiles_accel
+    binary = Path(_tiles_accel.__file__).resolve()
+    if hashlib.sha256(binary.read_bytes()).hexdigest() != manifest.get('tiles_binary_sha256'):
+        raise RuntimeError('compiled tiles accelerator binary differs from manifest; rebuild native engine')
+    return _tiles_accel
+
+
+def native_accel_binary():
+    """Return the verified ``_tiles_accel`` binary path when active under Cython, else ``None``."""
+    mod = _verify_native_accel()
+    if mod is None:
+        return None
+    return str(Path(mod.__file__).resolve())
+
+
+def _active_native_accel():
+    """Return ``_tiles_accel`` when verified under Cython and backed by Apple Accelerate."""
+    global _TILES_ACCEL_CACHE
+    mod = _verify_native_accel()
+    if mod is None or not getattr(mod, 'HAS_ACCELERATE', False):
+        return None
+    _TILES_ACCEL_CACHE = mod
+    return mod
+
+
 def tokenize(np, x, tidx):
     """Standardized rows [n, 1324] -> (tile [n, 19, 116], player [n, 4, 27], global [n, 20])."""
     n = len(x)
@@ -144,7 +187,7 @@ def tokenize(np, x, tidx):
 
 
 class TilesValueNet:
-    """NumPy forward pass of the exported tiles transformer (float64 default; opt-in float32)."""
+    """NumPy / native Accelerate forward pass of the exported tiles transformer (float64 default; opt-in float32)."""
 
     def _init_runtime(self, np, dtype_name):
         self.np = np
@@ -153,6 +196,43 @@ class TilesValueNet:
         self._ln_eps = self.dtype(LN_EPS)
         self._zero = self.dtype(0.0)
         self._sqrt_hd = self.dtype(math.sqrt(D // HEADS))
+        self._native_mod = None
+        self._native_engine = None
+
+    def _build_native_engine(self, mod=None):
+        np = self.np
+        accel = _active_native_accel() if mod is None else mod
+        if accel is None:
+            self._native_mod = None
+            self._native_engine = None
+            return
+        dt = self.dtype
+
+        def c(a):
+            return np.ascontiguousarray(a, dtype=dt)
+        layers = []
+        for i in range(LAYERS):
+            p = f'encoder.layers.{i}'
+            layers.append((
+                c(self.w[f'{p}.norm1.weight']), c(self.w[f'{p}.norm1.bias']),
+                c(self.wt[f'{p}.self_attn.in_proj_weight']), c(self.w[f'{p}.self_attn.in_proj_bias']),
+                c(self.wt[f'{p}.self_attn.out_proj.weight']), c(self.w[f'{p}.self_attn.out_proj.bias']),
+                c(self.w[f'{p}.norm2.weight']), c(self.w[f'{p}.norm2.bias']),
+                c(self.wt[f'{p}.linear1.weight']), c(self.w[f'{p}.linear1.bias']),
+                c(self.wt[f'{p}.linear2.weight']), c(self.w[f'{p}.linear2.bias']),
+            ))
+        create = accel.create_f64 if self.dtype_name == 'float64' else accel.create_f32
+        self._native_engine = create(
+            np.ascontiguousarray(self.tidx, dtype=np.int32),
+            c(self.mean), c(self.sd), c(self.embed),
+            c(self.wt['tile.weight']), c(self.w['tile.bias']),
+            c(self.wt['player.weight']), c(self.w['player.bias']),
+            c(self.wt['glob.weight']), c(self.w['glob.bias']),
+            tuple(layers),
+            c(self.w['norm.weight']), c(self.w['norm.bias']),
+            c(self.wt['head.weight']), c(self.w['head.bias']),
+        )
+        self._native_mod = accel
 
     @classmethod
     def from_arrays(cls, w, mean, sd, tidx, embed, *, dtype='float64', meta=None):
@@ -168,6 +248,7 @@ class TilesValueNet:
         net.sd = np.asarray(sd, dtype=net.dtype)
         net.tidx = np.asarray(tidx, dtype=np.int64)
         net.embed = np.asarray(embed, dtype=net.dtype)
+        net._build_native_engine()
         net.parity_max_abs_diff = 0.0
         return net
 
@@ -193,6 +274,7 @@ class TilesValueNet:
             if not np.array_equal(types, data['types']):
                 raise ValueError('token types differ from the trained ones')
             self.embed = self.w['pos'] + self.w['kind'][types]
+            self._build_native_engine()
             got = self.logits(data['parity_x'])
             diff = float(np.max(np.abs(got - data['parity_logit'])))
         if not diff < PARITY_ATOL:
@@ -227,7 +309,7 @@ class TilesValueNet:
     def standardize(self, rows):
         return (self.np.asarray(rows, dtype=self.dtype) - self.mean) / self.sd
 
-    def forward_standardized(self, x):
+    def _numpy_forward_standardized(self, x):
         np = self.np
         tile, player, glob = tokenize(np, x, self.tidx)
         h = np.concatenate([self._lin(tile, 'tile'), self._lin(player, 'player'),
@@ -239,8 +321,25 @@ class TilesValueNet:
             h = h + self._lin(f, f'{p}.linear2')
         return self._lin(self._ln(h[:, -1], 'norm'), 'head')[:, 0]
 
+    def forward_standardized(self, x):
+        if self._native_engine is not None:
+            np = self.np
+            arr = np.ascontiguousarray(x, dtype=self.dtype)
+            out = np.empty(len(arr), dtype=self.dtype)
+            fn = self._native_mod.forward_f64 if self.dtype_name == 'float64' else self._native_mod.forward_f32
+            fn(self._native_engine, arr, out, False)
+            return out
+        return self._numpy_forward_standardized(x)
+
     def logits(self, rows):
-        return self.forward_standardized(self.standardize(rows))
+        if self._native_engine is not None:
+            np = self.np
+            arr = np.ascontiguousarray(rows, dtype=self.dtype)
+            out = np.empty(len(arr), dtype=self.dtype)
+            fn = self._native_mod.forward_f64 if self.dtype_name == 'float64' else self._native_mod.forward_f32
+            fn(self._native_engine, arr, out, True)
+            return out
+        return self._numpy_forward_standardized(self.standardize(rows))
 
 
 _REAL_TILES_VALUE_NET = TilesValueNet

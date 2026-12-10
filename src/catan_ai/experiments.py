@@ -33,12 +33,16 @@ def source_files() -> dict[str, str]:
     from .engine import BACKEND, NATIVE_BINARY
     root = Path(__file__).parent
     result = {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
-              for p in sorted(root.rglob('*.py'))}
+              for p in sorted((*root.rglob('*.py'), *root.rglob('*.c')))}
     result['engine_backend'] = hashlib.sha256(BACKEND.encode()).hexdigest()
     if NATIVE_BINARY:
         result['engine_binary'] = hashlib.sha256(Path(NATIVE_BINARY).read_bytes()).hexdigest()
         from . import _scoring_cy
         result['scoring_binary'] = hashlib.sha256(Path(_scoring_cy.__file__).read_bytes()).hexdigest()
+        from .tiles_value import native_accel_binary
+        tiles_bin = native_accel_binary()
+        if tiles_bin is not None:
+            result['tiles_binary'] = hashlib.sha256(Path(tiles_bin).read_bytes()).hexdigest()
     return result
 
 

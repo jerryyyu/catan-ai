@@ -69,7 +69,11 @@ def test_tiles_value_net_f64_exact_and_f32_parity_and_scoped_opt_in(monkeypatch)
         f = np.maximum(ref_lin(ref_ln(h, f'{p}.norm2'), f'{p}.linear1'), 0.)
         h = h + ref_lin(f, f'{p}.linear2')
     ref64 = ref_lin(ref_ln(h[:, -1], 'norm'), 'head')[:, 0]
-    assert np.array_equal(got64, ref64)
+    if net64._native_engine is None:
+        assert np.array_equal(got64, ref64)
+    else:
+        assert np.array_equal(net64._numpy_forward_standardized(net64.standardize(px)), ref64)
+        assert np.allclose(got64, ref64, atol=1e-12, rtol=1e-12)
 
     # Ambient environment variable must NOT bypass default float64 precision.
     monkeypatch.setenv('CATAN_TILES_DTYPE', 'float32')
