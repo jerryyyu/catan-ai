@@ -131,11 +131,20 @@ class ExploreEndTurnPlanner(ValueArmPlanner):
         return super().choose(view, seat)
 
 
+class ExploreP1Planner(ExploreEndTurnPlanner, PlacementValuePlanner):
+    """``planner_pv2_tiles_va_p1_explore``: P1 (``planner_pv2_tiles_va_p1``: T9 play, setup settlements by the P1 net)
+    with the same seeded ``EXPLORE_END_TURN_RATE`` end-turn exploration as ``planner_pv2_tiles_va_t9_explore``, for the
+    T13 self-play data (experiments/value-data-t13.json). Composition only: the exploration draw happens first in the
+    actions phase, setup settlements fall through to ``PlacementValuePlanner``, everything else to T9."""
+
+
 def make(arm, rng=None):
     if arm == 'p1':
         return PlacementValuePlanner(rng)
     if arm == 't9_explore':
         return ExploreEndTurnPlanner(rng)
+    if arm == 'p1_explore':
+        return ExploreP1Planner(rng)
     if arm not in ARMS:
         raise ValueError(f'unknown value arm {arm}')
     return type(f'ValueArm_{arm}', (ValueArmPlanner,), {'ARM': arm})(rng)
