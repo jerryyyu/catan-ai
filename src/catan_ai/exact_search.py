@@ -21,7 +21,10 @@ import math
 
 from .engine import Resource
 from .pv_search import PVSearchTilesPlanner, REPLACEABLE, afterstate_encoding, candidate_sequences, encode_afterstate
+from .turn_encoder import TurnRootEncoder
 from .unified_planner import AcceptanceOfferPlanner
+
+_REAL_AFTERSTATE_ENCODING = afterstate_encoding
 
 EXPAND = ('build_city', 'build_settlement', 'build_road', 'bank_trade', 'buy_development')
 _R_BRICK = Resource.BRICK
@@ -115,6 +118,8 @@ class TurnExactPlanner(PVSearchTilesPlanner):
                 or served['type'] not in REPLACEABLE or not any(a['type'] == 'end_turn' for a in view.actions)):
             return served
         pv = candidate_sequences(self, view, seat, self.K)
+        root_world = self._world(view)
+        root_enc = TurnRootEncoder(root_world, seat)
         built = {}
         extra, nodes, capped = turn_sequences(self, view, seat, self.MAX_NODES, self.MAX_STATES, built)
         # The card-counted world estimates opponents' hands and so the bank's supply; only the real
@@ -128,8 +133,12 @@ class TurnExactPlanner(PVSearchTilesPlanner):
         for seq in seqs:
             reuse = built.get(json.dumps(seq, sort_keys=True))
             # an enumerated afterstate is the same world the replay would rebuild (same root, legal moves)
-            encoded = (encode_afterstate(reuse[0], reuse[1], view, seat) if reuse is not None
-                       else afterstate_encoding(self, view, seat, seq))
+            if reuse is not None:
+                encoded = encode_afterstate(reuse[0], reuse[1], view, seat, _root_encoder=root_enc)
+            elif afterstate_encoding is _REAL_AFTERSTATE_ENCODING:
+                encoded = afterstate_encoding(self, view, seat, seq, _root_world=root_world, _root_encoder=root_enc)
+            else:
+                encoded = afterstate_encoding(self, view, seat, seq)
             if encoded is not None:
                 scored.append((seq, *encoded))
         logits = self._cached_logits((view.turn, seat), [x for _, x, won in scored if not won]) if scored else []

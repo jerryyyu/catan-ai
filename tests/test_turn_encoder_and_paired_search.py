@@ -82,6 +82,91 @@ def test_turn_root_encoder_handles_opponent_road_split_and_purchase_variants():
     assert enc.encode_afterstate(after) == encode_world(after, 1)
     assert enc.encode_purchase_variants(after, CARDS) == encode_world_purchase_variants(after, 1, CARDS)
 
+    # Settle AND immediately upgrade to city in the same turn (added_setts is empty!).
+    after_city = after.clone()
+    after_city.apply(1, {'type': 'build_city', 'vertex': mid})
+    assert mid not in after_city.players[1].settlements
+    assert mid in after_city.players[1].cities
+    assert enc.encode_afterstate(after_city) == encode_world(after_city, 1)
+    assert enc.encode_purchase_variants(after_city, CARDS) == encode_world_purchase_variants(after_city, 1, CARDS)
+
+    # Crossing end_turn falls back cleanly without returning stale globals.
+    after_end = after.clone()
+    after_end.apply(1, {'type': 'end_turn'})
+    assert enc.encode_afterstate(after_end) == encode_world(after_end, 1)
+
+
+def test_buyfix_t9_pick_and_purchase_variants_match_encode_world_bitwise(monkeypatch):
+    from catan_ai import tiles_value as tv
+    from catan_ai.purchase_scoring import PVSearchTilesBuyFixPlanner, purchase_variants
+
+    class _FakeNet:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        def logits(self, rows):
+            return [sum(v * (i + 1) for i, v in enumerate(r[:32])) * 1e-3 for r in rows]
+
+    monkeypatch.setattr(tv, 'TilesValueNet', _FakeNet)
+    monkeypatch.setattr(tv, 'load_tiles_value_net', lambda *_a, **_k: _FakeNet())
+
+    g = Game.new(['a', 'b', 'c', 'd'], 31)
+    bots = [make_policy('planner_offer_accept', 200 + s) for s in range(4)]
+    for _ in range(110):
+        if g.winner is not None:
+            break
+        s = g.current
+        g.apply(s, bots[s].choose(Observation.for_policy(g, s, bots[s]), s))
+    while g.winner is None and g.phase != 'actions':
+        s = g.current
+        g.apply(s, bots[s].choose(Observation.for_policy(g, s, bots[s]), s))
+    assert g.winner is None
+    seat = g.current
+    # Ensure seat can afford both a build and a development purchase.
+    for r in RESOURCES:
+        g.players[seat].resources[r] = max(g.players[seat].resources[r], 3)
+    planner = PVSearchTilesBuyFixPlanner()
+    view = Observation.for_policy(g, seat, planner)
+    base_world = planner._world(view)
+    root_enc = TurnRootEncoder(base_world, seat)
+
+    # Compare purchase_variants directly with and without TurnRootEncoder.
+    buy_world = base_world.clone()
+    buy_world.players[seat].pay('development')
+    ref_pv = purchase_variants(buy_world, seat, view)
+    got_pv = purchase_variants(buy_world, seat, view, _root_encoder=root_enc)
+    assert got_pv == ref_pv
+
+    # Compare PVSearchTilesBuyFixPlanner._pick action and encoded rows against pure encode_world.
+    captured_inc = []
+    orig_logits = planner._logits
+
+    def _rec_inc(rows):
+        captured_inc.extend(rows)
+        return orig_logits(rows)
+
+    planner._logits = _rec_inc
+    pick_inc = planner._pick(view, seat)
+    assert pick_inc is not None
+
+    # Recompute exact reference rows via encode_world directly.
+    captured_ref = []
+    monkeypatch.setattr(TurnRootEncoder, 'encode_afterstate', lambda self, w: encode_world(w, self.seat))
+    monkeypatch.setattr(
+        TurnRootEncoder,
+        'encode_purchase_variants',
+        lambda self, w, cards=CARDS: encode_world_purchase_variants(w, self.seat, cards),
+    )
+
+    def _rec_ref(rows):
+        captured_ref.extend(rows)
+        return orig_logits(rows)
+
+    planner._logits = _rec_ref
+    pick_ref = planner._pick(view, seat)
+    assert pick_inc == pick_ref
+    assert captured_inc == captured_ref
+
 
 def test_sample_joint_hands_respects_exact_counts_and_tight_supply():
     rng = random.Random(123)
@@ -122,7 +207,25 @@ def test_adaptive_refine_stops_early_and_focuses_on_contenders():
     assert res1['choice'] == 2
     assert res1['stopped_early'] is True
     assert res1['rounds'] == 1
+    assert res1['contenders'] == [2]
     assert all(w == 16 for w in res1['worlds_evaluated'].values())
+
+    # Validation rejects non-positive budgets before calling scorer.
+    called = []
+    for bad in ({'base_worlds': 0}, {'batch_worlds': 0}, {'batch_worlds': -4}, {'max_worlds': 0}, {'max_contenders': 1}):
+        with pytest.raises(ValueError):
+            adaptive_refine([0, 1], lambda p, o, n: called.append((p, o, n)) or {}, **bad)
+    assert called == []
+
+    # Exact zero-variance tie stops early without burning the full world budget.
+    res_tie = adaptive_refine(
+        [0, 1],
+        lambda pool, _o, n: {c: [0.5] * n for c in pool},
+        base_worlds=8, batch_worlds=8, max_worlds=64,
+    )
+    assert res_tie['choice'] == 0
+    assert res_tie['stopped_early'] is True
+    assert res_tie['rounds'] == 1
 
     # Case 2: two close contenders (0 and 1) plus two weak actions (2 and 3).
     # Weak actions are dropped after base batch; extra worlds go only to contenders.
@@ -161,3 +264,12 @@ def test_is_dominated_turn_step_prunes_bank_trade_cycles():
     assert is_dominated_turn_step(seq, {'type': 'bank_trade', 'give': 'wool', 'receive': 'grain'}) is False
     assert is_dominated_turn_step(seq, {'type': 'bank_trade', 'give': 'brick', 'receive': 'ore'}) is False
     assert is_dominated_turn_step(seq, {'type': 'build_city', 'vertex': 5}) is False
+
+    # Building a settlement (which can unlock a 2:1 or 3:1 port) resets trade-rate dominance:
+    # 4 grain->brick, build road + 2:1 ore port settlement, 2 ore->grain is NOT pruned.
+    port_seq = [
+        {'type': 'bank_trade', 'give': 'grain', 'receive': 'brick'},
+        {'type': 'build_road', 'edge': [0, 1]},
+        {'type': 'build_settlement', 'vertex': 1},
+    ]
+    assert is_dominated_turn_step(port_seq, {'type': 'bank_trade', 'give': 'ore', 'receive': 'grain'}) is False

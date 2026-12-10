@@ -110,6 +110,13 @@ def adaptive_refine(
     cand_list = list(candidates)
     if not cand_list:
         raise ValueError('adaptive_refine requires at least one candidate')
+    if base_worlds <= 0 or batch_worlds <= 0 or max_worlds <= 0:
+        raise ValueError(
+            f'world budgets must be positive (base_worlds={base_worlds}, '
+            f'batch_worlds={batch_worlds}, max_worlds={max_worlds})'
+        )
+    if max_contenders < 2:
+        raise ValueError(f'max_contenders must be >= 2, got {max_contenders}')
     if len(cand_list) == 1:
         return {
             'choice': cand_list[0],
@@ -150,8 +157,11 @@ def adaptive_refine(
         # Compute paired gap & SE against leader for every other active candidate.
         contenders = [leader]
         confident = True
+        all_zero_var = True
         for c in ranked[1:]:
             gap, se = _paired_mean_se(scores[leader], scores[c])
+            if se > 0.0:
+                all_zero_var = False
             if not (gap > 0.0 and se < math.inf and gap >= margin_z * se):
                 confident = False
             if gap <= contender_z * se or se == math.inf:
@@ -160,41 +170,48 @@ def adaptive_refine(
             stopped_early = True
             active = [leader]
             break
-        active = contenders[:max(2, max_contenders)]
+        if all_zero_var:
+            # Exact zero-variance tie across all shared worlds; further identical worlds cannot separate.
+            stopped_early = True
+            active = contenders[:max_contenders]
+            break
+        active = contenders[:max_contenders]
         step_w = min(batch_worlds, max_worlds - world_offset)
+        if step_w <= 0:
+            break
         _run_round(active, step_w)
 
-    # Final pick: among candidates with the maximum evaluated world count (the active contender
-    # set), pick highest mean (ties broken by original candidate order).
-    max_eval = max(len(scores[c]) for c in cand_list)
-    finalists = [c for c in cand_list if len(scores[c]) == max_eval]
-    choice = max(finalists, key=lambda c: (sum(scores[c]) / len(scores[c]), -cand_list.index(c)))
+    # Final pick: among candidates in the final active set, pick highest mean (ties by original order).
+    choice = max(active, key=lambda c: (sum(scores[c]) / len(scores[c]), -cand_list.index(c)))
     return {
         'choice': choice,
         'means': {c: (sum(v) / len(v) if v else 0.0) for c, v in scores.items()},
         'worlds_evaluated': {c: len(v) for c, v in scores.items()},
         'rounds': rounds,
         'stopped_early': stopped_early,
-        'contenders': finalists,
+        'contenders': list(active),
     }
 
 
 def is_dominated_turn_step(seq: Sequence[dict], action: dict) -> bool:
     """Return True if appending ``action`` to own-turn ``seq`` is strictly dominated.
 
-    Prunes bank-trade cycles within the same turn (trading resource A->B after already
-    trading B->A or receiving A from the bank, which strictly wastes cards at >=2:1 rate)
-    before cloning and applying the state in turn-exact BFS.
+    Prunes bank-trade cycles within a constant-rate segment of the turn (since the most
+    recent ``build_settlement``, which could unlock a 2:1 or 3:1 port and lower rates).
+    Without an intervening port settlement, every bank trade rate stays >= 2:1 and fixed,
+    so re-selling a resource already received from the bank or buying back a resource
+    already sold to the bank strictly wastes cards.
     """
     if action.get('type') != 'bank_trade' or not seq:
         return False
     give = action['give']
     receive = action['receive']
-    for prev in seq:
-        if prev.get('type') != 'bank_trade':
+    for prev in reversed(seq):
+        kind = prev.get('type')
+        if kind == 'build_settlement':
+            break
+        if kind != 'bank_trade':
             continue
-        # Never give away a resource we already paid >=2:1 to receive from the bank this turn,
-        # and never buy back a resource we already traded away to the bank this turn.
         if prev['receive'] == give or prev['give'] == receive:
             return True
     return False

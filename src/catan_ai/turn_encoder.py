@@ -16,11 +16,10 @@ from __future__ import annotations
 
 from .encoding import (
     CARDS,
-    RESOURCES,
     _CARD_INDEX,
     _G0_OWN_CARDS,
     _P0_OWN_DEV_COUNT,
-    _pips,
+    _board_static,
     encode_world,
 )
 from .engine import Resource, longest_road
@@ -30,54 +29,11 @@ _R_LUMBER = Resource.LUMBER
 _R_WOOL = Resource.WOOL
 _R_GRAIN = Resource.GRAIN
 _R_ORE = Resource.ORE
-_RES_INDEX = {r: i for i, r in enumerate(RESOURCES)}
 _BIT = tuple(int(1) << i for i in range(128))
 
 _OFF_VERTS = 19 * 8
 _OFF_EDGES = _OFF_VERTS + 54 * 14
 _OFF_PLAYERS = _OFF_EDGES + 72 * 4
-_BOARD_TABLES_CACHE: dict[int, tuple] = {}
-
-
-def _board_tables(board):
-    key = id(board)
-    hit = _BOARD_TABLES_CACHE.get(key)
-    if hit is not None and hit[0] is board:
-        return hit[1]
-    n_verts = len(board.vertices)
-    vertex_tiles: list[list[tuple[int, int, int]]] = [[] for _ in range(n_verts)]
-    for i, tile in enumerate(board.tiles):
-        if tile.number is not None and isinstance(tile.resource, Resource):
-            ri = _RES_INDEX[tile.resource]
-            pips = _pips(tile.number)
-            for v in tile.vertices:
-                vertex_tiles[v].append((i, ri, pips))
-    edge_idx = {}
-    for i, edge in enumerate(board.edges):
-        e = edge if edge[0] <= edge[1] else (edge[1], edge[0])
-        edge_idx[e] = i
-    port_masks = {None: 0, _R_BRICK: 0, _R_LUMBER: 0, _R_WOOL: 0, _R_GRAIN: 0, _R_ORE: 0}
-    for verts, kind in board.ports:
-        m = 0
-        for v in verts:
-            m |= _BIT[v]
-        port_masks[kind] = port_masks.get(kind, 0) | m
-    adj_mask = []
-    for v, nbrs in enumerate(board.neighbors):
-        m = _BIT[v]
-        for n in nbrs:
-            m |= _BIT[n]
-        adj_mask.append(m)
-    tables = (
-        tuple(tuple(vt) for vt in vertex_tiles),
-        edge_idx,
-        port_masks,
-        tuple(adj_mask),
-    )
-    if len(_BOARD_TABLES_CACHE) > 256:
-        _BOARD_TABLES_CACHE.clear()
-    _BOARD_TABLES_CACHE[key] = (board, tables)
-    return tables
 
 
 class TurnRootEncoder:
@@ -87,6 +43,7 @@ class TurnRootEncoder:
         'board',
         'seat',
         'robber_tile',
+        'turn',
         'base',
         '_vertex_tiles',
         '_edge_idx',
@@ -100,6 +57,7 @@ class TurnRootEncoder:
         '_opp_road_vert_masks',
         '_opp_order',
         '_opp_hands',
+        '_opp_snapshots',
         '_all_opp_occ',
     )
 
@@ -107,8 +65,9 @@ class TurnRootEncoder:
         self.board = root_world.board
         self.seat = seat
         self.robber_tile = root_world.robber_tile
+        self.turn = root_world.turn
         self.base = encode_world(root_world, seat)
-        vt, eidx, pmasks, amask = _board_tables(self.board)
+        _, _, vt, eidx, pmasks, amask = _board_static(self.board)
         self._vertex_tiles = vt
         self._edge_idx = eidx
         self._port_masks = pmasks
@@ -123,6 +82,7 @@ class TurnRootEncoder:
         opp_occ_sets: dict[int, set[int]] = {}
         opp_road_vert_masks: dict[int, int] = {}
         opp_order: list[tuple[int, int]] = []
+        opp_snapshots: dict[int, tuple] = {}
         all_opp_occ: set[int] = set()
         for k in range(4):
             s = (seat + k) & 3
@@ -140,11 +100,19 @@ class TurnRootEncoder:
                     rv |= _BIT[u] | _BIT[v]
                 opp_road_vert_masks[s] = rv
                 opp_order.append((k, s))
+                opp_snapshots[s] = (
+                    frozenset(p.settlements),
+                    frozenset(p.cities),
+                    frozenset(p.roads),
+                    p.knights,
+                    len(p.development),
+                )
 
         self._root_forbidden_mask = forbidden
         self._opp_occ_sets = opp_occ_sets
         self._opp_road_vert_masks = opp_road_vert_masks
         self._opp_order = tuple(opp_order)
+        self._opp_snapshots = opp_snapshots
         self._all_opp_occ = all_opp_occ
         # Snapshot opponent hands in seat order 0..3 (for exact sum() parity on bank supply).
         self._opp_hands = tuple(dict(root_world.players[s].resources) for s in range(4))
@@ -152,10 +120,14 @@ class TurnRootEncoder:
     def encode_afterstate(self, world) -> list[float]:
         """Return an encoding bitwise identical to ``encode_world(world, self.seat)``."""
         seat = self.seat
-        if world.board is not self.board or world.robber_tile != self.robber_tile:
+        if world.board is not self.board or world.robber_tile != self.robber_tile or world.turn != self.turn:
             return encode_world(world, seat)
         for _, s in self._opp_order:
-            if world.players[s].resources != self._opp_hands[s]:
+            op = world.players[s]
+            s_setts, s_cits, s_roads, s_knights, s_dev_n = self._opp_snapshots[s]
+            if (op.resources != self._opp_hands[s] or op.knights != s_knights
+                    or len(op.development) != s_dev_n or op.settlements != s_setts
+                    or op.cities != s_cits or op.roads != s_roads):
                 return encode_world(world, seat)
         x = self.base.copy()
         me = world.players[seat]
@@ -166,21 +138,25 @@ class TurnRootEncoder:
         added_setts = sett - self._root_setts
         added_cits = cits - self._root_cits
         added_roads = roads - self._root_roads
+        # Vertices newly occupied by our seat this turn include settle-then-upgrade-to-city
+        # sequences where the vertex moved straight from empty -> settlement -> city.
+        new_occ = added_setts | (added_cits - self._root_setts)
 
         # Patch vertex flags for own seat (relative seat 0 -> offsets +0 for settlement, +1 for city).
-        new_sett_mask = 0
+        new_occ_mask = 0
         new_forbidden = self._root_forbidden_mask
         amask = self._adj_mask
         if added_setts:
             for v in added_setts:
                 x[_OFF_VERTS + v * 14] = 1.0
-                new_sett_mask |= _BIT[v]
-                new_forbidden |= amask[v]
         if added_cits:
             for v in added_cits:
                 # Upgraded from settlement -> clear settlement bit, set city bit.
                 x[_OFF_VERTS + v * 14] = 0.0
                 x[_OFF_VERTS + v * 14 + 1] = 1.0
+        if new_occ:
+            for v in new_occ:
+                new_occ_mask |= _BIT[v]
                 new_forbidden |= amask[v]
 
         # Patch edge flags for own seat (relative seat 0 -> offset +0).
@@ -295,10 +271,10 @@ class TurnRootEncoder:
             x[opb] = op.public_points / 10
             x[opb + 5] = 1.0 if lr_holder == s else 0.0
             x[opb + 6] = 1.0 if la_holder == s else 0.0
-            if added_setts:
+            if new_occ:
                 opp_rv = self._opp_road_vert_masks[s]
                 if opp_rv:
-                    if new_sett_mask & opp_rv:
+                    if new_occ_mask & opp_rv:
                         if own_occ is None:
                             own_occ = set(sett) | set(cits)
                         blocked = (self._all_opp_occ - self._opp_occ_sets[s]) | own_occ
