@@ -48,13 +48,24 @@ from catan_ai.experiments import source_files  # noqa: E402
 def run_identity(config):
     from catan_ai.bots import make_policy
     from catan_ai.encoding import size
+    from catan_ai.tiles_value import use_tiles_dtype
     (tlo, tn), (vlo, vn) = config['split']['train'], config['split']['test']
     if set(range(tlo, tlo + tn)) & set(range(vlo, vlo + vn)):
         raise ValueError('train and test seeds overlap')
+    declared = config.get('tiles_dtype')
+    with use_tiles_dtype(declared or 'float64'):
+        bot = make_policy(config['policy'], 0)
     identity = {'config': config, 'config_sha256': canonical_sha(config), 'source': source_files(),
                 'source_revision': source_revision(), 'encoding_size': size(),
-                'checkpoint_sha256': getattr(make_policy(config['policy'], 0), 'model_hash', None),
+                'checkpoint_sha256': getattr(bot, 'model_hash', None),
                 'script_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
+    net = getattr(bot, 'net', None)
+    dtype_name = getattr(net, 'dtype_name', None)
+    if dtype_name is not None:
+        if declared is not None and declared != dtype_name:
+            raise ValueError(f'config declares tiles_dtype={declared!r}, but loaded net uses {dtype_name!r}')
+        if dtype_name != 'float64' or declared is not None:
+            identity['tiles_dtype'] = dtype_name
     identity['identity_sha256'] = canonical_sha(identity)
     return identity
 
@@ -117,9 +128,11 @@ def run_game(args):
             raise ValueError(f'record for seed {seed} does not match this run identity')
         return 'exists'
     started = time.monotonic()
+    from catan_ai.tiles_value import use_tiles_dtype
     policy = config['policy']
     game = Game.new([f'{policy}-{i}' for i in range(4)], seed)
-    bots = [make_policy(policy, seed * 17 + i + 1) for i in range(4)]
+    with use_tiles_dtype(config.get('tiles_dtype') or 'float64'):
+        bots = [make_policy(policy, seed * 17 + i + 1) for i in range(4)]
     pick = random.Random(seed * 7919 + 3)
     decisions, value_rows, seen, failed = [], [], set(), 0
     while game.winner is None and game.turn < config['max_turns']:

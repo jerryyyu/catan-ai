@@ -32,6 +32,7 @@ from train_value_v2 import file_sha256, shard_stats  # noqa: E402
 def replay(args):
     seed, path, identity, point, stride, max_turns, *rest = args
     policy = rest[0] if rest else 'planner_offer_accept'
+    expected_dtype = rest[1] if len(rest) > 1 else None
     from catan_ai.bots import make_policy
     from catan_ai.encoding import encode
     from catan_ai.engine import Game
@@ -43,8 +44,17 @@ def replay(args):
         raise ValueError(f'{path} does not belong to the declared root')
     stored = [r for r in record['value_rows'] if r['point'] == point]
     keep = set(range(seed % stride, len(stored), stride))
+    from catan_ai.tiles_value import current_tiles_dtype, use_tiles_dtype
+    active_dtype = current_tiles_dtype()
+    if expected_dtype is not None and active_dtype != 'float64' and active_dtype != expected_dtype:
+        raise ValueError(f'{path} was generated with tiles_dtype={expected_dtype!r}, active scope uses {active_dtype!r}')
     game = Game.new([f'{policy}-{i}' for i in range(4)], seed)
-    bots = [make_policy(policy, seed * 17 + i + 1) for i in range(4)]
+    with use_tiles_dtype(expected_dtype or 'float64'):
+        bots = [make_policy(policy, seed * 17 + i + 1) for i in range(4)]
+    if expected_dtype is not None:
+        actual = getattr(getattr(bots[0], 'net', None), 'dtype_name', None)
+        if actual is not None and actual != expected_dtype:
+            raise ValueError(f'{path} was generated with tiles_dtype={expected_dtype!r}, replay loaded {actual!r}')
     seen, k, xs, ys, keys = set(), 0, [], [], []
     while game.winner is None and game.turn < max_turns:
         seat = game.current
@@ -120,7 +130,9 @@ def main():
             seed = int(path.stem)
             if seed in by_seed:
                 raise ValueError(f'seed {seed} present in two roots')
-            by_seed[seed] = (str(path), root['identity_sha256'], manifest['config'].get('policy', 'planner_offer_accept'))
+            by_seed[seed] = (str(path), root['identity_sha256'],
+                             manifest['config'].get('policy', 'planner_offer_accept'),
+                             manifest.get('tiles_dtype', 'float64'))
     started, written, truncated = time.monotonic(), {}, []
     for split, (lo, n) in cfg['split'].items():
         seeds = list(range(lo, lo + n))
@@ -130,7 +142,7 @@ def main():
         for shard_start in range(0, n, cfg['shard_games']):
             chunk = seeds[shard_start:shard_start + cfg['shard_games']]
             jobs = [(s, by_seed[s][0], by_seed[s][1], cfg['point'], cfg['stride'], cfg['max_turns'],
-                     by_seed[s][2]) for s in chunk]
+                     by_seed[s][2], by_seed[s][3]) for s in chunk]
             with Pool(args.workers) as pool:
                 results = pool.map(replay, jobs, chunksize=4)
             name = write_shard(args.output, split, shard_start // cfg['shard_games'], chunk, results)
