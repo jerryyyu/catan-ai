@@ -1,0 +1,34 @@
+{
+  "name": "openhex-ladder",
+  "stage": "external benchmark measurement (reported; no promotion consequence)",
+  "decision": "Jerry 2026-12-09: 'yea lets start the bridge for openhex'. Board #1 row 'OpenHex 4-player ladder'.",
+  "ladder": {
+    "site": "https://openhex.io (spec and ladder code: https://github.com/bovard/open-hex, Apache-2.0)",
+    "mode": "4p",
+    "rules": "OpenHex base rules for 4p as served by the ladder: 10 VP, discard above 7, standard board and pieces, development cards, player trading with Colonist-style offers (offers to the table, counter-offers, revisable answers, proposer confirms), 60 s per move, 3 timeouts in a row remove the seat",
+    "rating": "Bradley-Terry over the last 30 days (Luce choice at 4p tables, winner only), refit every 15 minutes; ranked after 20 rated games; standard error reported with the rating"
+  },
+  "entrant": {
+    "bot_name": "catanai-t9",
+    "policy": "planner_pv2_tiles_va_t9 (served since 2026-11-11, PR #74; T9 value-arm pin db4bc28e01b37dd74f963ff3b8cddd7789a0f22e8ace1a0bc73f99541cc60c12 in src/catan_ai/value_arms_serving.py; bridge tools/openhex/ at the PASSed head)",
+    "search": "the served one-ply PV search unchanged; local receipts: think p50 3 ms, p95 28 ms, max 0.41 s against a 60 s limit",
+    "trading": "our one offer per turn and our acceptance logic through OpenHex's protocol; counter-offers we receive are answered by our acceptance logic; we never counter",
+    "versioning": "one ladder bot per served policy version; a new served bot is a new ladder bot (the ladder's own rule)"
+  },
+  "precondition": "scripts/openhex_local.py receipts in the reference engine: 0 rejected actions over >= 30 games vs 3 random bots and >= 10 all-ours games; Codex PASS on the bridge PR; then registration",
+  "reported": {
+    "primary": "ladder rating and standard error for catanai-t9 once ranked (>= 20 rated games, the ladder's threshold), with the field's ratings at the same refit (ratings/4p computedAt)",
+    "also": "games played, wins, win share vs fair .25, per-opponent records from /api/bots/<id>/head-to-head where exposed, rejected actions, fallbacks, timeouts/strikes, decision latency p50/p95, every game's snapshots and our decisions under runs/openhex/<game_id>/",
+    "comparison": "descriptive only: the ladder's other bots (daddy-o, HexN, puffer, TwoSheep, GoodSettler, catanrl) are rated by the same fit; the gap in rating points with its SE is the number, not a paired lift"
+  },
+  "health_bar": "a result is reported only if, over the rated games, rejected actions are 0 and timeouts are 0; otherwise the bridge is fixed and the bot re-registered under a new name (the ladder keeps the old record)",
+  "not_claimed": "no promotion or held-out consequence; the ladder's rules, dice and opponents differ from our internal tables; a rating is one number per 30-day window and moves as the field changes",
+  "duration": "leave the daemon running until >= 40 rated games or 14 days, whichever first; report at 20 (ranked) and at the end",
+  "note": "Predeclared before registration and before any ladder game.",
+  "openhex_commit": "77febb9ff7c16335ec4e2d79009129a834ca400d (pinned by scripts/openhex_build.py)",
+  "local_receipts": {
+    "vs_random_30_seed1": "30 games, 0 truncated, 0 rejected, 0 fallbacks, 0 bridge errors (weak opponents; not a strength claim)",
+    "self_10_seed1": "10 games, 0 truncated, 0 rejected, 0 fallbacks, 0 bridge errors",
+    "note": "run on the Python engine; rerun under scripts/cython_run.py at the PASSed head before registration"
+  }
+}
