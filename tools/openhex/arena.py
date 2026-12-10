@@ -535,20 +535,74 @@ def summarize(rows: list[dict]) -> dict:
     }
 
 
+class PairingRefused(ValueError):
+    pass
+
+
+# Producer identity two receipts must share to be merged or paired (Codex HOLD on #101).
+IDENTITY_KEYS = ('source', 'engine_backend', 'openhex', 'seeds', 'ladder_config', 'max_actions')
+
+
+def row_healthy(row: dict) -> bool:
+    """A game's health recomputed from its raw fields (the stored ``healthy`` flag is never trusted)."""
+    return not (sum(row.get('rejected') or []) or sum(row.get('bridge_errors') or []) or row.get('audit_failures')
+                or row.get('crash')) and row.get('healthy') is not False
+
+
+def verify_inventory(receipt: dict, name: str = 'receipt') -> list[dict]:
+    """The receipt's rows, refused unless they are exactly its declared seeds (or shard of them) x 4 rotations.
+
+    Refuses duplicate (seed, rotation) rows, missing or extra games, a seed block that differs from the
+    config's, and summary totals that disagree with the rows. Returns the rows sorted by (seed, rotation)."""
+    if receipt.get('kind') != 'openhex-arena':
+        raise PairingRefused(f'{name} is not an openhex-arena receipt')
+    seeds = receipt.get('seeds')
+    if seeds != (receipt.get('config') or {}).get('seeds'):
+        raise PairingRefused(f'{name}: seed block {seeds} differs from its config')
+    try:
+        expected = {(s, r) for s in shard_seeds(seeds, tuple(receipt.get('shard', (0, 1)))) for r in range(4)}
+    except (TypeError, ValueError) as exc:
+        raise PairingRefused(f'{name}: bad seed block or shard: {exc}') from exc
+    rows = receipt['per_game']
+    keys = [(row['seed'], row['rotation']) for row in rows]
+    if len(set(keys)) != len(keys):
+        dupes = sorted({k for k in keys if keys.count(k) > 1})[:5]
+        raise PairingRefused(f'{name}: duplicate (seed, rotation) rows {dupes}')
+    if set(keys) != expected:
+        missing, extra = sorted(expected - set(keys)), sorted(set(keys) - expected)
+        raise PairingRefused(f'{name}: rows do not cover the declared seeds x 4 rotations '
+                             f'({len(missing)} missing, e.g. {missing[:3]}; {len(extra)} extra, e.g. {extra[:3]})')
+    rows = sorted(rows, key=lambda x: (x['seed'], x['rotation']))
+    recomputed = summarize([{**row, 'healthy': row_healthy(row)} for row in rows])
+    for key in ('games', 'unhealthy', 'truncated', 'candidate'):
+        if key in receipt and receipt[key] != recomputed[key]:
+            raise PairingRefused(f'{name}: summary {key} {receipt[key]} disagrees with its rows {recomputed[key]}')
+    return rows
+
+
+def _same_identity(receipts: list[tuple[str, dict]], keys=IDENTITY_KEYS) -> None:
+    (base_name, base), others = receipts[0], receipts[1:]
+    for name, r in others:
+        for key in keys:
+            if r.get(key) != base.get(key):
+                raise PairingRefused(f'{name} and {base_name} differ in {key}: {r.get(key)} != {base.get(key)}')
+
+
 def merge(receipts: list[dict]) -> dict:
-    """Combine shard receipts of one matchup and config into one receipt."""
+    """Combine shard receipts of one matchup and config into one receipt (each shard verified first)."""
     if not receipts:
-        raise ValueError('nothing to merge')
-    base = receipts[0]
-    for r in receipts[1:]:
-        for key in ('config_sha256', 'matchup', 'seeds', 'openhex', 'source', 'max_actions', 'engine_backend'):
-            if r[key] != base[key]:
-                raise ValueError(f'shards differ in {key}')
+        raise PairingRefused('nothing to merge')
+    named = [(f'shard {r.get("shard")}', r) for r in receipts]
+    for name, r in named:
+        verify_inventory(r, name)
+    _same_identity(named, IDENTITY_KEYS + ('config_sha256', 'matchup'))
     shards = sorted(tuple(r['shard']) for r in receipts)
     n = shards[0][1]
     if shards != [(k, n) for k in range(n)]:
-        raise ValueError(f'shards {shards} are not a complete set of {n}')
+        raise PairingRefused(f'shards {shards} are not a complete set of {n}')
+    base = receipts[0]
     rows = sorted((row for r in receipts for row in r['per_game']), key=lambda x: (x['seed'], x['rotation']))
+    rows = [{**row, 'healthy': row_healthy(row)} for row in rows]
     out = {k: v for k, v in base.items() if k not in ('per_game',)}
     elapsed = sum(r['elapsed_s'] for r in receipts)
     out.update({'shard': [0, 1], 'merged_from': [list(s) for s in shards], 'workers': None,
@@ -556,6 +610,7 @@ def merge(receipts: list[dict]) -> dict:
                 'games_per_minute': round(60 * len(rows) / elapsed, 2) if elapsed else None,
                 'think_ms_ours': {'per_shard': [r['think_ms_ours'] for r in receipts]}, 'per_game': rows})
     out.update(summarize(rows))
+    verify_inventory(out, 'merged receipt')
     return out
 
 
@@ -563,39 +618,37 @@ def merge(receipts: list[dict]) -> dict:
 # Paired analysis
 # ---------------------------------------------------------------------------------------------
 
-class PairingRefused(ValueError):
-    pass
-
-
-def seed_shares(receipt: dict) -> dict[int, float]:
-    """Per-seed candidate win share over the four rotations (a truncated game counts 0)."""
-    by_seed: dict[int, dict[int, int]] = {}
-    for row in receipt['per_game']:
-        by_seed.setdefault(row['seed'], {})[row['rotation']] = int(row['candidate_won'])
-    for seed, rotations in by_seed.items():
-        if sorted(rotations) != [0, 1, 2, 3]:
-            raise PairingRefused(f'seed {seed} lacks rotations: {sorted(rotations)}')
-    return {seed: sum(r.values()) / 4 for seed, r in sorted(by_seed.items())}
+def seed_shares(rows: list[dict]) -> dict[int, float]:
+    """Per-seed candidate win share over the four rotations (a truncated game counts 0); verified rows only."""
+    by_seed: dict[int, list[int]] = {}
+    for row in rows:
+        by_seed.setdefault(row['seed'], []).append(int(row['candidate_won']))
+    return {seed: sum(v) / 4 for seed, v in sorted(by_seed.items())}
 
 
 def pair(candidate: dict, control: dict) -> dict:
-    """Seed-clustered paired comparison of two receipts with identical opponents and seeds."""
+    """Seed-clustered paired comparison of two full receipts with identical opponents, seeds and producer.
+
+    Each receipt must hold exactly its declared seeds x 4 rotations (no duplicates), at most 1% unhealthy games
+    recomputed from the raw rows, and the same Catan source revision and dirty flag, engine backend, OpenHex
+    commit, seed block, ladder config and analysis settings as the other. ``gate_eligible`` additionally needs
+    at least 128 seeds and a clean source tree."""
+    rows = {}
     for name, r in (('candidate', candidate), ('control', control)):
-        if r.get('kind') != 'openhex-arena':
-            raise PairingRefused(f'{name} is not an openhex-arena receipt')
-        frac = r['unhealthy'] / r['games'] if r['games'] else 1.0
-        if frac > MAX_UNHEALTHY_FRACTION:
-            raise PairingRefused(f'{name} receipt has {r["unhealthy"]}/{r["games"]} unhealthy games '
+        if list(r.get('shard', [0, 1])) != [0, 1]:
+            raise PairingRefused(f'{name} is a shard {r.get("shard")}; merge the shards first')
+        rows[name] = verify_inventory(r, name)
+        unhealthy = sum(1 for row in rows[name] if not row_healthy(row))
+        if unhealthy > MAX_UNHEALTHY_FRACTION * len(rows[name]):
+            raise PairingRefused(f'{name} receipt has {unhealthy}/{len(rows[name])} unhealthy games '
                                  f'(> {MAX_UNHEALTHY_FRACTION:.0%}); refusing to pair')
     if candidate['matchup']['opponents'] != control['matchup']['opponents']:
         raise PairingRefused('opponents differ')
-    for key in ('openhex', 'ladder_config', 'max_actions'):
-        if candidate[key] != control[key]:
-            raise PairingRefused(f'{key} differs')
+    _same_identity([('candidate', candidate), ('control', control)])
     analysis = candidate['config'].get('analysis', {})
     if analysis != control['config'].get('analysis', {}):
         raise PairingRefused('analysis settings differ')
-    a, b = seed_shares(candidate), seed_shares(control)
+    a, b = seed_shares(rows['candidate']), seed_shares(rows['control'])
     if sorted(a) != sorted(b):
         raise PairingRefused('seed sets differ')
     alpha = analysis.get('alpha', .05)
@@ -609,19 +662,24 @@ def pair(candidate: dict, control: dict) -> dict:
     se = max(floor, sd) / math.sqrt(n)
     lcb = max(-1.0, point - NormalDist().inv_cdf(1 - alpha) * se)
 
-    def raw(r):
-        wins = r['candidate']['wins']
-        return {'spec': r['matchup']['candidate'], 'wins': wins, 'games': r['games'],
-                'win_share': r['candidate']['win_share'], 'wilson95': wilson(wins, r['games']),
-                'seed_mean': round(mean(seed_shares(r).values()), 4), 'truncated': r['truncated'],
-                'unhealthy': r['unhealthy'], 'config_sha256': r['config_sha256'], 'source': r['source']}
+    def raw(name, r):
+        s = summarize([{**row, 'healthy': row_healthy(row)} for row in rows[name]])
+        wins = s['candidate']['wins']
+        return {'spec': r['matchup']['candidate'], 'wins': wins, 'games': s['games'],
+                'win_share': s['candidate']['win_share'], 'wilson95': wilson(wins, s['games']),
+                'seed_mean': round(mean(seed_shares(rows[name]).values()), 4), 'truncated': s['truncated'],
+                'unhealthy': s['unhealthy'], 'config_sha256': r['config_sha256'], 'source': r['source']}
+    clean = not candidate['source'].get('dirty', True) and not control['source'].get('dirty', True)
+    eligible = n >= MIN_LCB_SEEDS and clean
     return {
         'kind': 'openhex-arena-pair', 'opponents': candidate['matchup']['opponents'], 'seeds': n,
-        'candidate': raw(candidate), 'control': raw(control),
+        'candidate': raw('candidate', candidate), 'control': raw('control', control),
+        'identity': {k: candidate.get(k) for k in IDENTITY_KEYS},
         'paired': {'point': round(point, 5), 'sd': round(sd, 5), 'se_floored': round(se, 5),
                    'variance_floor': floor, 'alpha': alpha, 'inference': 'paired_normal',
                    'lcb': round(lcb, 5),
-                   'gate_eligible': n >= MIN_LCB_SEEDS,
-                   'note': None if n >= MIN_LCB_SEEDS else
-                   f'{n} seeds < {MIN_LCB_SEEDS}: descriptive only (catan_ai.inference.paired_normal_lcb)'},
+                   'gate_eligible': eligible,
+                   'note': None if eligible else
+                   f'{n} seeds < {MIN_LCB_SEEDS}: descriptive only (catan_ai.inference.paired_normal_lcb)'
+                   if clean else 'a dirty source tree: descriptive only'},
     }

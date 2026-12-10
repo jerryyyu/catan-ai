@@ -11,7 +11,9 @@
 
 Writes one receipt per matchup (``<out>/<matchup>.json``) and ``<out>/summary.json``; see
 ``tools/openhex/arena.py`` for seat specs, rotation, health and the paired analysis. Exit status 1 when
-any game is unhealthy (a rejected action, bridge error, crash or failed audit), 2 on a refused pairing.
+any game is unhealthy (a rejected action, bridge error, crash or failed audit), 2 on a refused pairing or
+merge, 3 when an output path already exists (checked before any game; every receipt, merge and pairing is
+published exclusively through ``scripts/artifact_guard.publish``, so a retry never replaces a completed one).
 A config whose ``status`` is not ``ready`` is refused (declarations such as the calibration run).
 """
 from __future__ import annotations
@@ -25,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'src'))
 
+from scripts.artifact_guard import publish, refuse_existing  # noqa: E402
 from tools.openhex.arena import PairingRefused, load_config, merge, pair, run_matchup  # noqa: E402
 
 SUMMARY_KEYS = ('games', 'truncated', 'crashes', 'unhealthy', 'healthy', 'rejected_actions', 'bridge_errors',
@@ -33,8 +36,10 @@ SUMMARY_KEYS = ('games', 'truncated', 'crashes', 'unhealthy', 'healthy', 'reject
 
 
 def _write(path: Path, data: dict) -> None:
+    """Publish exclusively: through a temporary file linked into place, never replacing an existing path."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2) + '\n')
+    text = json.dumps(data, indent=2) + '\n'
+    publish(path, lambda tmp: Path(tmp).write_text(text))
 
 
 def run(config_path: Path, out: Path, workers: int, shard: tuple[int, int], only: list[str] | None, quiet: bool) -> int:
@@ -42,13 +47,13 @@ def run(config_path: Path, out: Path, workers: int, shard: tuple[int, int], only
     if config.get('status', 'ready') != 'ready':
         print(f'refused: {config_path} has status {config["status"]!r} (declaration only)', file=sys.stderr)
         return 2
+    selected = [m for m in config['matchups'] if not only or m['name'] in only]
+    refuse_existing(out / 'summary.json', *(out / f'{m["name"]}.json' for m in selected))
     log = None if quiet else (lambda msg: print(msg, file=sys.stderr, flush=True))
     summary = {'config': str(config_path), 'config_sha256': sha, 'workers': workers, 'shard': list(shard),
                'matchups': {}}
     healthy = True
-    for matchup in config['matchups']:
-        if only and matchup['name'] not in only:
-            continue
+    for matchup in selected:
         receipt = run_matchup(config, sha, matchup, workers=workers, shard=shard, log=log)
         _write(out / f'{matchup["name"]}.json', receipt)
         summary['matchups'][matchup['name']] = {k: receipt[k] for k in SUMMARY_KEYS}
@@ -72,7 +77,17 @@ def main(argv=None) -> int:
                         help='OUT then shard output directories: merge each matchup receipt')
     parser.add_argument('--quiet', action='store_true')
     args = parser.parse_args(argv)
+    try:
+        return _dispatch(parser, args)
+    except FileExistsError as exc:
+        print(f'refused: {exc}', file=sys.stderr)
+        return 3
+
+
+def _dispatch(parser, args) -> int:
     if args.pair:
+        if args.out:
+            refuse_existing(args.out)
         try:
             result = pair(*(json.loads(p.read_text()) for p in args.pair))
         except PairingRefused as exc:
@@ -88,9 +103,14 @@ def main(argv=None) -> int:
         if not shards:
             parser.error('--merge OUT SHARD_DIR [SHARD_DIR ...]')
         names = sorted({p.name for d in shards for p in d.glob('*.json') if p.name != 'summary.json'})
+        refuse_existing(*(out / name for name in names))
+        try:
+            merged_all = {name: merge([json.loads((d / name).read_text()) for d in shards]) for name in names}
+        except PairingRefused as exc:
+            print(f'merge refused: {exc}', file=sys.stderr)
+            return 2
         healthy = True
-        for name in names:
-            merged = merge([json.loads((d / name).read_text()) for d in shards])
+        for name, merged in merged_all.items():
             _write(out / name, merged)
             healthy &= merged['unhealthy'] == 0
             print(json.dumps({'matchup': name, **{k: merged[k] for k in SUMMARY_KEYS}}, indent=2))

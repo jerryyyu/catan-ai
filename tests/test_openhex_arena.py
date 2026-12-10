@@ -147,8 +147,12 @@ def _receipt(candidate, shares, opponents=('native:random',) * 3, unhealthy=0, a
         wins = round(4 * share)
         for r in range(4):
             rows.append(_row(seed, r, r < wins, healthy=not (i < unhealthy and r == 0)))
-    receipt = {'kind': 'openhex-arena', 'config': {'analysis': analysis or {'alpha': .05, 'variance_floor': .25}},
-               'config_sha256': 'x', 'source': {'head': 'h', 'dirty': False},
+    first = min(shares)
+    block = [first, max(shares) - first + 1]
+    receipt = {'kind': 'openhex-arena', 'config': {'seeds': block,
+                                                   'analysis': analysis or {'alpha': .05, 'variance_floor': .25}},
+               'config_sha256': 'x', 'source': {'head': 'h' * 40, 'dirty': False}, 'engine_backend': 'cython',
+               'seeds': block, 'shard': [0, 1],
                'matchup': {'name': candidate, 'candidate': candidate, 'opponents': list(opponents)},
                'openhex': {'commit': 'c'}, 'ladder_config': {'victory_points': 10}, 'max_actions': 5000,
                'per_game': rows}
@@ -372,3 +376,118 @@ def test_extra_bridge_reply_keys_are_kept_per_seat(monkeypatch):
         else:
             assert entries == [] and row['reply_fallbacks'][position] == 0
     assert json.loads(json.dumps(row)) == row
+
+
+# ------------------------------------------------------------------------------- Codex HOLD on #101 regressions
+def _declared(receipt, first, count):
+    receipt['seeds'] = [first, count]
+    receipt['config']['seeds'] = [first, count]
+    return receipt
+
+
+def test_pairing_refuses_a_partial_inventory_of_the_declared_seeds():
+    complete = {s: .25 for s in range(1000, 1128)}  # 128 complete seed groups ...
+    cand = _declared(_receipt('a', complete), 1000, 500)  # ... of 500 declared
+    ctrl = _declared(_receipt('b', complete), 1000, 500)
+    with pytest.raises(arena.PairingRefused, match='do not cover'):
+        arena.pair(cand, ctrl)
+    full = arena.pair(_receipt('a', complete), _receipt('b', complete))
+    assert full['paired']['gate_eligible'] is True
+
+
+@pytest.mark.parametrize('key, value', [('source', {'head': 'f' * 40, 'dirty': False}),
+                                        ('source', {'head': 'h' * 40, 'dirty': True}),
+                                        ('engine_backend', 'python'), ('openhex', {'commit': 'd'})])
+def test_pairing_refuses_different_producers(key, value):
+    seeds = {s: .25 for s in range(1000, 1128)}
+    cand, ctrl = _receipt('a', seeds), _receipt('b', seeds)
+    ctrl[key] = value
+    with pytest.raises(arena.PairingRefused, match=key):
+        arena.pair(cand, ctrl)
+
+
+def test_a_dirty_tree_is_never_gate_eligible():
+    seeds = {s: .25 for s in range(1000, 1128)}
+    cand, ctrl = _receipt('a', seeds), _receipt('b', seeds)
+    for r in (cand, ctrl):
+        r['source'] = {'head': 'h' * 40, 'dirty': True}
+    assert arena.pair(cand, ctrl)['paired']['gate_eligible'] is False
+
+
+def test_pairing_and_merge_refuse_a_duplicate_rotation():
+    seeds = {s: .25 for s in range(1000, 1128)}
+    cand, ctrl = _receipt('a', seeds), _receipt('b', seeds)
+    cand['per_game'].append({**cand['per_game'][5], 'candidate_won': True})
+    with pytest.raises(arena.PairingRefused, match='duplicate'):
+        arena.pair(cand, ctrl)
+    # replacing a row by a duplicate (same count) is refused too
+    ctrl['per_game'][7] = dict(ctrl['per_game'][6])
+    with pytest.raises(arena.PairingRefused, match='duplicate'):
+        arena.pair(_receipt('a', seeds), ctrl)
+    shards = []
+    for k in (0, 1):
+        r = _receipt('a', seeds)
+        r['shard'] = [k, 2]
+        r['per_game'] = [row for row in r['per_game'] if (row['seed'] - 1000) % 2 == k]
+        r.update(arena.summarize(r['per_game']))
+        r['elapsed_s'], r['think_ms_ours'] = 1.0, {}
+        shards.append(r)
+    assert arena.merge(copy.deepcopy(shards))['games'] == 512
+    shards[1]['per_game'].append(dict(shards[1]['per_game'][0]))
+    with pytest.raises(arena.PairingRefused, match='duplicate'):
+        arena.merge(shards)
+
+
+def test_health_is_recomputed_from_the_raw_rows():
+    seeds = {s: .25 for s in range(1000, 1050)}  # 200 games
+    bad = _receipt('a', seeds)
+    for row in bad['per_game'][:3]:
+        row['crash'] = 'RuntimeError: x'  # unhealthy in the rows, the flag and totals left saying healthy
+    with pytest.raises(arena.PairingRefused, match='unhealthy'):
+        arena.pair(bad, _receipt('b', seeds))
+    lying = _receipt('a', seeds, unhealthy=3)
+    lying['unhealthy'] = 0
+    with pytest.raises(arena.PairingRefused, match='disagrees'):
+        arena.pair(lying, _receipt('b', seeds))
+
+
+def test_cli_refuses_existing_outputs_for_run_merge_and_pair(tmp_path):
+    import openhex_arena
+    seeds = {s: .25 for s in range(1, 11)}
+    (tmp_path / 'a.json').write_text(json.dumps(_receipt('a', seeds)))
+    (tmp_path / 'b.json').write_text(json.dumps(_receipt('b', seeds)))
+    done = tmp_path / 'p.json'
+    done.write_text('completed')
+    assert openhex_arena.main(['--pair', str(tmp_path / 'a.json'), str(tmp_path / 'b.json'), '--out', str(done)]) == 3
+    assert done.read_text() == 'completed'
+    # merge: an existing merged receipt is never replaced
+    for k in (0, 1):
+        d = tmp_path / f's{k}'
+        d.mkdir()
+        r = _receipt('a', seeds)
+        r['shard'] = [k, 2]
+        r['per_game'] = [row for row in r['per_game'] if (row['seed'] - 1) % 2 == k]
+        r.update(arena.summarize(r['per_game']))
+        r['elapsed_s'], r['think_ms_ours'] = 1.0, {}
+        (d / 'h.json').write_text(json.dumps(r))
+    (tmp_path / 'm').mkdir()
+    (tmp_path / 'm' / 'h.json').write_text('completed')
+    assert openhex_arena.main(['--merge', str(tmp_path / 'm'), str(tmp_path / 's0'), str(tmp_path / 's1')]) == 3
+    assert (tmp_path / 'm' / 'h.json').read_text() == 'completed'
+    assert openhex_arena.main(['--merge', str(tmp_path / 'm2'), str(tmp_path / 's0'), str(tmp_path / 's1')]) == 0
+    # run: refused before any game is played
+    config = {'kind': 'openhex-arena', 'status': 'ready', 'seeds': [1, 1],
+              'matchups': [{'name': 'h', 'candidate': 'ours:heuristic', 'opponents': ['native:random'] * 3}]}
+    (tmp_path / 'c.json').write_text(json.dumps(config))
+    (tmp_path / 'run').mkdir()
+    (tmp_path / 'run' / 'h.json').write_text('completed')
+    calls = []
+    original = openhex_arena.run_matchup
+    openhex_arena.run_matchup = lambda *a, **k: calls.append(a) or original(*a, **k)
+    try:
+        assert openhex_arena.main(['--config', str(tmp_path / 'c.json'), '--out', str(tmp_path / 'run'),
+                                   '--quiet']) == 3
+    finally:
+        openhex_arena.run_matchup = original
+    assert calls == [] and (tmp_path / 'run' / 'h.json').read_text() == 'completed'
+    assert not (tmp_path / 'run' / 'summary.json').exists()
