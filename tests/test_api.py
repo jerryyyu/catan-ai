@@ -47,12 +47,14 @@ def test_new_games_default_to_the_served_policy():
     bots = sessions[created['game_id']].bots.values()
     info = client.get('/api/bots').json()
     if BACKEND == 'python':
-        # The committed checkpoint is bound to the pure-Python engine; the T9 and tiles
-        # value weights are local files, so without them the served chain stops at
-        # planner_pv2_tiles or planner_offer_accept (tests/test_serve_tiles.py covers
-        # every link).
+        # The committed checkpoint is bound to the pure-Python engine; the T9, P1 and
+        # tiles weights are local files, so without them the served chain stops at
+        # planner_pv2_tiles_va_t9, planner_pv2_tiles or planner_offer_accept
+        # (tests/test_serve_tiles.py and tests/test_p1_t10_serving.py cover every link).
         from catan_ai.api import value_weights_status
-        served = ('planner_pv2_tiles_va_t9' if value_weights_status('planner_pv2_tiles_va_t9')[0]
+        t9 = value_weights_status('planner_pv2_tiles_va_t9')[0]
+        served = ('planner_pv2_tiles_va_p1' if t9 and value_weights_status('planner_pv2_tiles_va_p1')[0]
+                  else 'planner_pv2_tiles_va_t9' if t9
                   else 'planner_pv2_tiles' if value_weights_status('planner_pv2_tiles')[0]
                   else 'planner_offer_accept')
         assert created['opponent'] == info['default'] == served and info['checkpoint_available']
@@ -69,9 +71,9 @@ def test_unbound_checkpoint_falls_back_to_tactical_visibly(tmp_path, monkeypatch
     client = TestClient(app)
     info = client.get('/api/bots').json()
     assert {k: v for k, v in info.items() if k != 'fallback_detail'} == {
-        'default': 'tactical', 'served': 'planner_pv2_tiles_va_t9', 'served_available': False,
+        'default': 'tactical', 'served': 'planner_pv2_tiles_va_p1', 'served_available': False,
         'fallback_reason': 'Trained planner checkpoint is not bound to this server version',
-        'checkpoint_available': False, 'tiles_available': False}
+        'checkpoint_available': False, 't9_available': False, 'tiles_available': False}
     created = client.post('/api/games', json={'seed': 4}).json()
     assert created['opponent'] == 'tactical'
     assert all(isinstance(p, TacticalBot) for p in sessions[created['game_id']].bots.values())
