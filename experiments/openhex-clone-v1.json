@@ -91,7 +91,8 @@
   "validation": "the last 10% of the pool's train games in index order; epoch selection by validation cross-entropy; never test",
   "optimizer": "adamw, net lr 1e-4, head lr 3e-3, weight decay 0.01 on the net, 0 on the heads, cosine schedule, 4 epochs, batches of 128 decisions, seed 0",
   "device": "mps if available, else cpu",
-  "outputs": "runs/openhex-clone-v1/<clone>/clone.npz + clone.meta.json (weights local, never committed), train.json (curves, chosen epoch, data identity, provenance)"
+  "outputs": "runs/openhex-clone-v1/<clone>/clone.npz + clone.meta.json (weights local, never committed), train.json (curves, chosen epoch, data identity, provenance)",
+  "admission": "scripts/openhex_clone_train.py --archive: held-out membership from the pinned split (sha256 rule + declared index ranges), game id/index and replay hashes against the archive, the complete declared inventory, and the recomputed arrays digest (also against receipt.data.arrays_sha256) before fitting (Codex HOLD @b63c51b P1; added after the recorded run, which re-admits under it)"
  },
  "gate": {
   "split": "test games only (9001566 + 304), non-forced decisions",
@@ -576,6 +577,110 @@
     }
    },
    "note": "smoke only, no claim: the clone agrees with daddy-o on 55% of held-out decisions but plays far below T9 head to head (3% vs 3x T9; T9 wins 89% vs 3x clone)"
+  },
+  "gate_addendum": {
+   "file": "runs/openhex-clone-v1/daddy-o/gate-addendum.json (openhex_clone_train.py --addendum; gate.json and the verdict unchanged)",
+   "reason": "Codex HOLD @b63c51b P2: the T9 offer_settle comparator is the bridge driver rule (intended recipient if it accepted, else first acceptor); a logged daddy-o offer names no recipient, so the recorded first-acceptor pick is exact with one acceptor and a proxy with two or more",
+   "offer_settle_decisions": {
+    "test": 505,
+    "exact_rule": 445,
+    "first_acceptor_proxy": 60
+   },
+   "clone_picks": "numpy CloneModel (plugin path) on the stored test candidates",
+   "numpy_overall_top1": 0.5466086647727273,
+   "recorded_overall_top1": 0.5466086647727273,
+   "agreement": {
+    "offer_settle_all": {
+     "decisions": 505,
+     "clone": {
+      "top1": 0.6732673267326733,
+      "ci95": [
+       0.6285659551176792,
+       0.7220130845130844
+      ]
+     },
+     "t9": {
+      "top1": 0.6653465346534654,
+      "ci95": [
+       0.6212368107556161,
+       0.7096114519427403
+      ]
+     },
+     "random": 0.4793729372937294
+    },
+    "offer_settle_exact_rule": {
+     "decisions": 445,
+     "clone": {
+      "top1": 0.7213483146067415,
+      "ci95": [
+       0.672277936580023,
+       0.7714400921658986
+      ]
+     },
+     "t9": {
+      "top1": 0.7146067415730337,
+      "ci95": [
+       0.6681602190597551,
+       0.7629824986067562
+      ]
+     },
+     "random": 0.5
+    },
+    "offer_settle_proxy_only": {
+     "decisions": 60,
+     "clone": {
+      "top1": 0.31666666666666665,
+      "ci95": [
+       0.2,
+       0.44071870925684464
+      ]
+     },
+     "t9": {
+      "top1": 0.3,
+      "ci95": [
+       0.18518518518518517,
+       0.43110767729342836
+      ]
+     },
+     "random": 0.3263888888888888
+    },
+    "overall_with_proxy": {
+     "decisions": 11264,
+     "clone": {
+      "top1": 0.5466086647727273,
+      "ci95": [
+       0.5123795007927823,
+       0.5792264970254568
+      ]
+     },
+     "t9": {
+      "top1": 0.46839488636363635,
+      "ci95": [
+       0.4403005092306934,
+       0.49467173608558607
+      ]
+     },
+     "random": 0.2539942077645069
+    },
+    "overall_without_proxy": {
+     "decisions": 11204,
+     "clone": {
+      "top1": 0.5478400571224563,
+      "ci95": [
+       0.5137085367846613,
+       0.5808880090074992
+      ]
+     },
+     "t9": {
+      "top1": 0.46929667975722955,
+      "ci95": [
+       0.4408088199809861,
+       0.4956918813579986
+      ]
+     },
+     "random": 0.25360651757640773
+    }
+   }
   }
  }
 }

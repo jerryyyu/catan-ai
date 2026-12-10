@@ -13,7 +13,7 @@ and overall, game-clustered bootstrap CIs, against the served T9 choice recorded
 checkpoint; local, never committed), ``<out>/train.json`` and ``<out>/gate.json``.
 
     uv run --with numpy --with torch python scripts/openhex_clone_train.py --config experiments/openhex-clone-v1.json \\
-        --clone daddy-o --data runs/openhex-clone-v1/data-daddy-o --out runs/openhex-clone-v1/daddy-o
+        --clone daddy-o --archive <archive> --data runs/openhex-clone-v1/data-daddy-o --out runs/openhex-clone-v1/daddy-o
 """
 from __future__ import annotations
 
@@ -44,23 +44,77 @@ def sha256(path) -> str:
 
 
 # ------------------------------------------------------------------------------------------------- data
-class Data:
-    """All decisions of a data run, concatenated (candidates and afterstate rows re-based)."""
+class AdmissionError(ValueError):
+    pass
 
-    def __init__(self, root: Path, cfg: dict, clone: str):
+
+def admitted_inventory(archive: Path, cfg: dict, clone: str) -> dict:
+    """The inventory a data run for ``clone`` must have, derived from the pinned declaration and the archive alone
+    (never from the run's own manifest): the converter's selection (sorted ids, the declared index offset, the
+    sha256 test rule) checked against the declared ids/split, and the selected games with a seat of the pool.
+
+    Returns {index: (game id, is_test, replay sha256)}."""
+    import openhex_clone_data as ocd
+    import openhex_replay_rows as ohr
+    sel = ohr.select(archive, cfg)
+    ohr.check_declaration(cfg, sel)
+    pool = set(cfg['clones'][clone]['bots'])
+    thr = cfg['openhex']['test_first_byte_below']
+    (tr_lo, tr_n), (te_lo, te_n) = cfg['split']['train'], cfg['split']['test']
+    out = {}
+    for gid in ocd.pool_games(archive, sel['ids'], pool):
+        index = sel['first_index'] + sel['ids'].index(gid)
+        test = ohr.is_test(gid, thr)
+        in_test = te_lo <= index < te_lo + te_n
+        if test != in_test or not (in_test or tr_lo <= index < tr_lo + tr_n):
+            raise AdmissionError(f'game {gid} at index {index}: outside its declared split range')
+        out[index] = (gid, test, sha256(archive / 'replays' / f'{gid}.json'))
+    return out
+
+
+class Data:
+    """All decisions of a data run, concatenated (candidates and afterstate rows re-based).
+
+    Admission (Codex HOLD @b63c51b, P1): held-out membership comes from the pinned split (``admitted_inventory``),
+    never from the manifest's ``test_indices``; every game id <-> index and replay hash must match the archive,
+    the manifest must list exactly the declared inventory (a skipped game only with its reason), every array file
+    must be present with its hash, and the full arrays digest is recomputed and must equal the manifest's (and the
+    declaration's receipt, when it pins one). Any mismatch refuses before fitting."""
+
+    def __init__(self, root: Path, cfg: dict, clone: str, archive: Path):
         done = json.loads((root / 'DONE.json').read_text())
         if done['clone'] != clone or done['config']['clones'][clone] != cfg['clones'][clone]:
-            raise ValueError('data run was made for another clone declaration')
+            raise AdmissionError('data run was made for another clone declaration')
         for k in ('openhex', 'roots', 'split'):
             if done['config'][k] != cfg[k]:
-                raise ValueError(f'data run {k} differs from the declaration')
+                raise AdmissionError(f'data run {k} differs from the declaration')
+        want = admitted_inventory(archive, cfg, clone)
+        ids = {int(k): v for k, v in done['game_ids'].items()}
+        if ids != {i: g for i, (g, _, _) in want.items()}:
+            raise AdmissionError('manifest game ids / indices differ from the declared selection and pool')
+        srcs = {int(k): v for k, v in done['source_sha256'].items()}
+        if srcs != {i: s for i, (_, _, s) in want.items()}:
+            raise AdmissionError('manifest replay hashes differ from the archive')
+        skipped = {i for i, (g, _, _) in want.items() if g in done['skipped_games']}
+        files = {int(k): v for k, v in done['game_files'].items()}
+        if set(files) != set(want) - skipped or set(done['skipped_games']) - {want[i][0] for i in skipped}:
+            raise AdmissionError('array inventory is incomplete or has games outside the declared set')
+        derived_test = sorted(i for i, (_, t, _) in want.items() if t and i not in skipped)
+        if sorted(done['test_indices']) != derived_test:
+            raise AdmissionError('manifest test_indices differ from the pinned split')
+        digest = hashlib.sha256(''.join(sha256(root / 'games' / f'{i}.npz') for i in sorted(files)).encode()).hexdigest()
+        if digest != done['arrays_sha256']:
+            raise AdmissionError('recomputed arrays digest differs from the manifest')
+        pinned = ((cfg.get('receipt') or {}).get('data') or {}).get('arrays_sha256')
+        if pinned and digest != pinned:
+            raise AdmissionError('recomputed arrays digest differs from the declaration receipt')
         self.done = done
         parts = {k: [] for k in ('dtype', 'first', 'n', 'chosen', 't9', 'game', 'head', 'xrow', 'f', 'x')}
         nc = nx = 0
-        for index in sorted(int(k) for k in done['game_files']):
+        for index in sorted(files):
             path = root / 'games' / f'{index}.npz'
-            if sha256(path) != done['game_files'][str(index)]:
-                raise ValueError(f'{path}: SHA-256 differs from DONE.json')
+            if sha256(path) != files[index]:
+                raise AdmissionError(f'{path}: SHA-256 differs from DONE.json')
             with np.load(path) as z:
                 d = len(z['dtype'])
                 for k in ('dtype', 'n', 'chosen', 't9'):
@@ -75,8 +129,8 @@ class Data:
                 nx += len(z['x'])
         for k, v in parts.items():
             setattr(self, k, np.concatenate(v) if v else np.zeros(0))
-        self.test_games = set(done['test_indices'])
-        self.arrays_sha256 = done['arrays_sha256']
+        self.test_games = set(derived_test)
+        self.arrays_sha256 = digest
 
     def split(self):
         games = sorted(set(self.game.tolist()))
@@ -204,7 +258,7 @@ def agreement(data, idx, picks, t9, rng_seed=BOOT_SEED):
 
 
 # ------------------------------------------------------------------------------------------------- main
-def train(cfg, clone, data_root: Path, out: Path, log=print, epochs=EPOCHS, limit=None):
+def train(cfg, clone, data_root: Path, out: Path, archive: Path, log=print, epochs=EPOCHS, limit=None):
     import torch
     from artifact_guard import producer_provenance
     if out.exists():
@@ -213,7 +267,7 @@ def train(cfg, clone, data_root: Path, out: Path, log=print, epochs=EPOCHS, limi
     rng = np.random.default_rng(SEED)
     device = 'mps' if torch.backends.mps.is_available() else 'cpu'
     started = time.monotonic()
-    data = Data(data_root, cfg, clone)
+    data = Data(data_root, cfg, clone, archive)
     fit, val, test, fit_games, val_games = data.split()
     if limit:
         fit, val = fit[:limit], val[:max(1, limit // 10)]
@@ -314,15 +368,78 @@ def serving_parity(stem, data, idx, torch_picks):
     return {'decisions': len(idx), 'same_argmax': same}
 
 
+def numpy_picks(stem, data, idx):
+    """Argmax candidate of the plugin's numpy CloneModel for each decision in ``idx`` (stored rows)."""
+    from tools.openhex.clone import Candidate, CloneModel
+    model = CloneModel(stem)
+    out = []
+    for i in idx:
+        f0, n = data.first[i], data.n[i]
+        cands = [Candidate({}, HEADS[data.head[c]], data.x[data.xrow[c]].astype(np.float64) if data.xrow[c] >= 0 else None,
+                           [float(v) for v in data.f[c]]) for c in range(f0, f0 + n)]
+        out.append(int(np.argmax(model.scores(cands))))
+    return np.asarray(out)
+
+
+def settle_addendum(cfg, clone, data_root: Path, archive: Path, out: Path) -> dict:
+    """Descriptive addendum to a recorded gate (Codex HOLD @b63c51b, P2); ``gate.json`` is not changed.
+
+    The T9 ``offer_settle`` comparator is the bridge driver's rule: confirm with the offer's intended recipient if it
+    accepted, else with the first acceptor. A logged daddy-o offer names no recipient (``tradeProposed`` carries
+    none), so the rule is exact only when there is one acceptor (either branch picks it); with two or more
+    acceptors the recorded T9 pick (first acceptor) is a proxy. Agreement is reported with and without the proxy
+    decisions, the clone's picks recomputed from the recorded checkpoint by the plugin's numpy path."""
+    data = Data(data_root, cfg, clone, archive)
+    _, _, test, _, _ = data.split()
+    gate = json.loads((out / 'gate.json').read_text())
+    meta = json.loads((out / 'clone.meta.json').read_text())
+    if sha256(out / 'clone.npz') != gate['checkpoint']['npz_sha256'] or meta['npz_sha256'] != gate['checkpoint']['npz_sha256']:
+        raise AdmissionError('checkpoint differs from the one the gate recorded')
+    picks = numpy_picks(out / 'clone', data, test)
+    settle = DECISIONS.index('offer_settle')
+    is_settle = data.dtype[test] == settle
+    proxy = is_settle & (data.n[test] > 2)             # >= 2 acceptors: recipient unknown, first acceptor is a proxy
+    t9 = data.t9[test]
+    groups = {'offer_settle_all': is_settle, 'offer_settle_exact_rule': is_settle & ~proxy,
+              'offer_settle_proxy_only': proxy}
+    result = {name: agreement(data, test[m], picks[m], t9[m])['overall'] for name, m in groups.items() if m.any()}
+    result['overall_with_proxy'] = agreement(data, test, picks, t9)['overall']
+    result['overall_without_proxy'] = agreement(data, test[~proxy], picks[~proxy], t9[~proxy])['overall']
+    recorded = gate['agreement']['overall']['clone']['top1']
+    doc = {'kind': 'openhex-clone-gate-addendum', 'clone': clone, 'gate_verdict_recorded': gate['verdict'],
+           'gate_unchanged': True, 'checkpoint_npz_sha256': gate['checkpoint']['npz_sha256'],
+           'data_arrays_sha256': data.arrays_sha256,
+           't9_offer_settle_rule': 'bridge driver: confirm with the intended recipient if it accepted, else the first '
+                                   'acceptor; the log names no recipient, so the rule applies exactly only with one acceptor',
+           'offer_settle_decisions': {'test': int(is_settle.sum()), 'exact_rule': int((is_settle & ~proxy).sum()),
+                                      'first_acceptor_proxy': int(proxy.sum())},
+           'clone_picks': 'numpy CloneModel (plugin path) on the stored test candidates',
+           'numpy_overall_top1': result['overall_with_proxy']['clone']['top1'], 'recorded_overall_top1': recorded,
+           'agreement': result}
+    path = out / 'gate-addendum.json'
+    with path.open('x') as f:
+        json.dump(doc, f, indent=1)
+    return doc
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     parser.add_argument('--config', type=Path, required=True)
     parser.add_argument('--clone', required=True)
     parser.add_argument('--data', type=Path, required=True)
+    parser.add_argument('--archive', type=Path, required=True, help='the archive the data run was made from (admission)')
     parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--addendum', action='store_true',
+                        help='write <out>/gate-addendum.json for a recorded gate (no training, gate.json unchanged)')
     args = parser.parse_args(argv)
     cfg = json.loads(args.config.read_text())
-    _, gate = train(cfg, args.clone, args.data, args.out)
+    if args.addendum:
+        doc = settle_addendum(cfg, args.clone, args.data, args.archive, args.out)
+        print(json.dumps({k: doc[k] for k in ('offer_settle_decisions', 'numpy_overall_top1', 'recorded_overall_top1')}
+                         | {'agreement': {k: {'n': v['decisions'], 'clone': v['clone']['top1'], 't9': v['t9']['top1']}
+                                          for k, v in doc['agreement'].items()}}, indent=1))
+        return 0
+    _, gate = train(cfg, args.clone, args.data, args.out, args.archive)
     print(json.dumps({'verdict': gate['verdict'], 'overall': gate['agreement']['overall'],
                       'setup_settlement': gate['agreement'].get('setup_settlement'),
                       'serving_parity': gate['serving_parity']}, indent=1))

@@ -42,7 +42,9 @@ def load_parameters(path=None):
             or any(type(x) not in (int, float) or not math.isfinite(x) or not lo <= x <= hi
                    for x, (lo, hi) in zip(weights, BOUNDS))):
         raise ValueError('invalid economic parameters')
-    if data['source'] != source_files():
+    # Economic weights do not depend on the opt-in float32 Tiles kernel.
+    bound_source = {name: sha for name, sha in data['source'].items() if name != 'tiles_binary'}
+    if bound_source != source_files(include_tiles_binary=False):
         raise ValueError('economic parameter source mismatch')
     return weights, hashlib.sha256(raw).hexdigest(), path
 
