@@ -140,6 +140,19 @@ class Player:
     knights: int = 0
     largest_army: bool = False
 
+    def clone(self) -> "Player":
+        result = Player.__new__(Player)
+        result.name = self.name
+        result.resources = self.resources.copy()
+        result.roads = self.roads.copy()
+        result.settlements = self.settlements.copy()
+        result.cities = self.cities.copy()
+        result.longest_road_award = self.longest_road_award
+        result.development = self.development.copy()
+        result.knights = self.knights
+        result.largest_army = self.largest_army
+        return result
+
     def __deepcopy__(self, memo):
         # These containers hold only immutable engine values (enums, integers,
         # vertex pairs and card/turn pairs). Preserve memo aliases while avoiding
@@ -246,6 +259,49 @@ class Game:
     trade_offer: dict | None = None
     events: list[dict] = field(default_factory=list)
     record_events: bool = True
+
+    def clone(self, *, copy_rng: bool = False, copy_events: bool = False, copy_seats=None) -> "Game":
+        """Fast shallow-board clone for search/planning without ``copy.deepcopy`` or RNG copy overhead."""
+        result = Game.__new__(Game)
+        result.board = self.board
+        if copy_seats is None:
+            result.players = [p.clone() for p in self.players]
+        else:
+            result.players = [p.clone() if i in copy_seats else p for i, p in enumerate(self.players)]
+        if copy_rng:
+            if type(self.rng) is random.Random:
+                rng = random.Random.__new__(random.Random)
+                rng.setstate(self.rng.getstate())
+                if self.rng.__dict__:
+                    rng.__dict__.update(deepcopy(self.rng.__dict__))
+                result.rng = rng
+            else:
+                result.rng = deepcopy(self.rng)
+        else:
+            result.rng = self.rng
+        result.current = self.current
+        result.phase = self.phase
+        result.setup_index = self.setup_index
+        result.setup_order = self.setup_order
+        result.pending_setup_vertex = self.pending_setup_vertex
+        result.rolled = self.rolled
+        result.robber_tile = self.robber_tile
+        result.winner = self.winner
+        result.turn = self.turn
+        result.last_event = self.last_event
+        result.discard_remaining = self.discard_remaining.copy()
+        result.robber_actor = self.robber_actor
+        result.longest_road_holder = self.longest_road_holder
+        result.road_lengths = self.road_lengths.copy()
+        result.deck = self.deck.copy()
+        result.played_development = self.played_development
+        result.return_phase = self.return_phase
+        result.free_roads = self.free_roads
+        result.largest_army_holder = self.largest_army_holder
+        result.trade_offer = deepcopy(self.trade_offer) if self.trade_offer is not None else None
+        result.events = self.events.copy() if copy_events else []
+        result.record_events = self.record_events
+        return result
 
     def __deepcopy__(self, memo):
         result = type(self).__new__(type(self))

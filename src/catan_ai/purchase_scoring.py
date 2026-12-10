@@ -14,13 +14,18 @@ This module scores purchases with all three corrected, from the chooser's inform
 holds, its own purchases, and public play events. Everything else (candidates, non-purchase afterstates,
 end-of-turn handling) is ``planner_pv2_tiles``'s, so the two planners differ only on purchase scoring.
 """
-from copy import deepcopy
 import math
 
-from .encoding import encode
-from .observation import Observation
+from .encoding import encode_world, encode_world_purchase_variants
 from .pv_search import (DECK_PRIOR, PVSearchTilesPlanner, REPLACEABLE, _replay, candidate_sequences)
 from .unified_planner import AcceptanceOfferPlanner
+
+def _sigmoid(z: float) -> float:
+    if z >= -700.0:
+        return 1.0 / (1.0 + math.exp(-z))
+    ez = math.exp(z)
+    return ez / (1.0 + ez)
+
 
 WIN_POINTS = 10
 
@@ -40,17 +45,17 @@ def deck_prior(view, seat):
     return out or DECK_PRIOR
 
 
-def purchase_variants(world, seat, view):
+def purchase_variants(world, seat, view, prior=None):
     """[(weight, won, features)] for a purchase afterstate: one per possible card, won when it reaches 10."""
-    prior = deck_prior(view, seat)
+    prior = deck_prior(view, seat) if prior is None else prior
     total = sum(n for _, n in prior)
+    base_points = world.players[seat].points
+    non_winning = [card for card, _ in prior if base_points + (card == 'victory_point') < WIN_POINTS]
+    encoded = dict(zip(non_winning, encode_world_purchase_variants(world, seat, non_winning))) if non_winning else {}
     out = []
     for card, n in prior:
-        variant = deepcopy(world, {id(world.board): world.board})
-        variant.players[seat].development.append((card, view.turn))
-        won = variant.players[seat].points >= WIN_POINTS
-        x = None if won else encode(Observation.from_game(variant, seat, include_events=False), variant)
-        out.append((n / total, won, x))
+        won = base_points + (card == 'victory_point') >= WIN_POINTS
+        out.append((n / total, won, None if won else encoded[card]))
     return out
 
 
@@ -62,9 +67,11 @@ class PVSearchTilesBuyFixPlanner(PVSearchTilesPlanner):
         """The sequence the PV comparison picks; ``fixed=False`` reproduces ``planner_pv2_tiles``."""
         if not fixed:
             return super_pick(self, view, seat)
+        base_world = self._world(view)
+        prior = None
         options, rows = [], []
         for seq in candidate_sequences(self, view, seat, self.K):
-            replayed = _replay(self._world(view), seat, seq)
+            replayed = _replay(base_world.clone() if seq else base_world, seat, seq)
             if replayed is None:
                 continue
             world, bought = replayed
@@ -73,10 +80,12 @@ class PVSearchTilesBuyFixPlanner(PVSearchTilesPlanner):
                 continue
             if not bought:
                 options.append((seq, [(1.0, False, len(rows))]))
-                rows.append(encode(Observation.from_game(world, seat, include_events=False), world))
+                rows.append(encode_world(world, seat))
                 continue
+            if prior is None:
+                prior = deck_prior(view, seat)
             spec = []
-            for weight, won, x in purchase_variants(world, seat, view):
+            for weight, won, x in purchase_variants(world, seat, view, prior=prior):
                 if won:
                     spec.append((weight, True, None))
                 else:
@@ -91,8 +100,9 @@ class PVSearchTilesBuyFixPlanner(PVSearchTilesPlanner):
             elif len(spec) == 1 and spec[0][0] == 1.0 and not spec[0][1]:
                 value = logits[spec[0][2]]  # not a purchase: the raw logit, exactly as planner_pv2_tiles
             else:
-                p = sum(w * (1.0 if won else 1 / (1 + math.exp(-logits[i]))) for w, won, i in spec)
-                value = math.inf if p >= 1.0 else math.log(max(p, 1e-12) / max(1 - p, 1e-12))
+                all_won = all(won for _, won, _ in spec)
+                p = sum(w * (1.0 if won else _sigmoid(logits[i])) for w, won, i in spec)
+                value = math.inf if all_won else math.log(max(p, 1e-12) / max(1.0 - p, 1e-12))
             if value > best:
                 best, pick = value, seq
         return pick

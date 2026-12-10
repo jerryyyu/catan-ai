@@ -13,7 +13,11 @@ refuses a file whose SHA-256 differs from ``<stem>.meta.json``, refuses a tokeni
 index that differs from the trained one, and checks its logits against the torch logits
 stored with the export (parity probe) before use.
 """
+from functools import lru_cache
+from contextlib import contextmanager
+from contextvars import ContextVar
 import hashlib
+import io
 import json
 import math
 from pathlib import Path
@@ -64,10 +68,17 @@ def tile_geometry(b):
     return out
 
 
+@lru_cache(maxsize=1)
+def _default_tile_index():
+    return tuple(tuple(row) for row in tile_index(board()))
+
+
 def tile_index(b=None):
     """[19][116] flat feature indices of each tile token."""
+    if b is None:
+        return [list(row) for row in _default_tile_index()]
     rows = []
-    for t, (corners, sides) in enumerate(tile_geometry(b if b is not None else board())):
+    for t, (corners, sides) in enumerate(tile_geometry(b)):
         row = list(range(t * TILE_W, (t + 1) * TILE_W))
         for v in corners:
             row += range(V0 + v * VERTEX_W, V0 + (v + 1) * VERTEX_W)
@@ -77,6 +88,55 @@ def tile_index(b=None):
     return rows
 
 
+_NET_CACHE: dict[tuple[str, str, str, str], 'TilesValueNet'] = {}
+VALID_DTYPES = ('float64', 'float32')
+_TILES_DTYPE: ContextVar[str] = ContextVar('catan_tiles_dtype', default='float64')
+
+
+def current_tiles_dtype() -> str:
+    """Return the active scoped precision for ``TilesValueNet`` (strictly ``float64`` by default)."""
+    return _TILES_DTYPE.get()
+
+
+def resolve_dtype_name(dtype=None) -> str:
+    name = _TILES_DTYPE.get() if dtype is None else dtype
+    if name not in VALID_DTYPES:
+        raise ValueError(f'unsupported TilesValueNet dtype {name!r}; expected one of {VALID_DTYPES}')
+    return name
+
+
+@contextmanager
+def use_tiles_dtype(dtype: str):
+    """Explicitly scope ``TilesValueNet`` precision for configured producers (never via ambient env)."""
+    token = _TILES_DTYPE.set(resolve_dtype_name(dtype))
+    try:
+        yield _TILES_DTYPE.get()
+    finally:
+        _TILES_DTYPE.reset(token)
+
+
+def load_tiles_value_net(stem=TILES_V1, *, dtype=None):
+    """Return a SHA-256-verified, cached immutable ``TilesValueNet`` for ``stem``.
+
+    Hashing both ``.meta.json`` and ``.npz`` on every call keeps tamper detection exact while
+    avoiding repeated ``np.load``, weight casting and parity-probe execution across games.
+    Includes the resolved runtime precision in the cache key so ``float64`` and opt-in
+    ``float32`` instances never collide. If ``TilesValueNet`` has been monkeypatched by a test,
+    bypass the cache."""
+    dtype_name = resolve_dtype_name(dtype)
+    if TilesValueNet is not _REAL_TILES_VALUE_NET:
+        return TilesValueNet(stem) if dtype is None else TilesValueNet(stem, dtype=dtype_name)
+    resolved = str(Path(stem).resolve())
+    meta_bytes = Path(f'{resolved}.meta.json').read_bytes()
+    npz_bytes = Path(f'{resolved}.npz').read_bytes()
+    key = (resolved, dtype_name, hashlib.sha256(meta_bytes).hexdigest(), hashlib.sha256(npz_bytes).hexdigest())
+    net = _NET_CACHE.get(key)
+    if net is None:
+        net = TilesValueNet(resolved, dtype=dtype_name, _meta_bytes=meta_bytes, _npz_bytes=npz_bytes)
+        _NET_CACHE[key] = net
+    return net
+
+
 def tokenize(np, x, tidx):
     """Standardized rows [n, 1324] -> (tile [n, 19, 116], player [n, 4, 27], global [n, 20])."""
     n = len(x)
@@ -84,55 +144,88 @@ def tokenize(np, x, tidx):
 
 
 class TilesValueNet:
-    """NumPy forward pass of the exported tiles transformer (float64)."""
+    """NumPy forward pass of the exported tiles transformer (float64 default; opt-in float32)."""
 
-    def __init__(self, stem=TILES_V1):
-        import numpy as np
+    def _init_runtime(self, np, dtype_name):
         self.np = np
+        self.dtype_name = dtype_name
+        self.dtype = np.float64 if dtype_name == 'float64' else np.float32
+        self._ln_eps = self.dtype(LN_EPS)
+        self._zero = self.dtype(0.0)
+        self._sqrt_hd = self.dtype(math.sqrt(D // HEADS))
+
+    @classmethod
+    def from_arrays(cls, w, mean, sd, tidx, embed, *, dtype='float64', meta=None):
+        """Construct a ``TilesValueNet`` directly from in-memory weight arrays (for fixtures/exports)."""
+        import numpy as np
+        dtype_name = resolve_dtype_name(dtype)
+        net = cls.__new__(cls)
+        net._init_runtime(np, dtype_name)
+        net.meta = meta or {}
+        net.w = {k: np.asarray(v, dtype=net.dtype) for k, v in w.items()}
+        net.wt = {k: np.ascontiguousarray(v.T) for k, v in net.w.items() if v.ndim == 2}
+        net.mean = np.asarray(mean, dtype=net.dtype)
+        net.sd = np.asarray(sd, dtype=net.dtype)
+        net.tidx = np.asarray(tidx, dtype=np.int64)
+        net.embed = np.asarray(embed, dtype=net.dtype)
+        net.parity_max_abs_diff = 0.0
+        return net
+
+    def __init__(self, stem=TILES_V1, *, dtype=None, _meta_bytes=None, _npz_bytes=None):
+        import numpy as np
+        dtype_name = resolve_dtype_name(dtype)
+        self._init_runtime(np, dtype_name)
         stem = str(stem)
-        meta = json.loads(Path(f'{stem}.meta.json').read_text())
-        raw = Path(f'{stem}.npz').read_bytes()
+        meta_raw = _meta_bytes if _meta_bytes is not None else Path(f'{stem}.meta.json').read_bytes()
+        meta = json.loads(meta_raw.decode('utf-8'))
+        raw = _npz_bytes if _npz_bytes is not None else Path(f'{stem}.npz').read_bytes()
         if hashlib.sha256(raw).hexdigest() != meta['npz_sha256']:
             raise ValueError('tiles value weights do not match their metadata')
-        data = np.load(f'{stem}.npz')
-        self.meta = meta
-        self.w = {k[2:]: data[k].astype(np.float64) for k in data.files if k.startswith('w:')}
-        self.mean, self.sd = data['mean'].astype(np.float64), data['sd'].astype(np.float64)
-        self.tidx = np.asarray(tile_index(), dtype=np.int64)
-        if not np.array_equal(self.tidx, data['tidx']):
-            raise ValueError('tile tokenizer index differs from the trained one')
-        types = np.asarray([0] * N_TILES + [1] * N_PLAYERS + [2])
-        if not np.array_equal(types, data['types']):
-            raise ValueError('token types differ from the trained ones')
-        self.embed = self.w['pos'] + self.w['kind'][types]
-        got = self.logits(data['parity_x'])
-        diff = float(np.max(np.abs(got - data['parity_logit'])))
+        with np.load(io.BytesIO(raw)) as data:
+            self.meta = meta
+            self.w = {k[2:]: data[k].astype(self.dtype) for k in data.files if k.startswith('w:')}
+            self.wt = {k: np.ascontiguousarray(v.T) for k, v in self.w.items() if v.ndim == 2}
+            self.mean, self.sd = data['mean'].astype(self.dtype), data['sd'].astype(self.dtype)
+            self.tidx = np.asarray(tile_index(), dtype=np.int64)
+            if not np.array_equal(self.tidx, data['tidx']):
+                raise ValueError('tile tokenizer index differs from the trained one')
+            types = np.asarray([0] * N_TILES + [1] * N_PLAYERS + [2])
+            if not np.array_equal(types, data['types']):
+                raise ValueError('token types differ from the trained ones')
+            self.embed = self.w['pos'] + self.w['kind'][types]
+            got = self.logits(data['parity_x'])
+            diff = float(np.max(np.abs(got - data['parity_logit'])))
         if not diff < PARITY_ATOL:
             raise ValueError(f'numpy forward pass disagrees with the exported torch logits ({diff:.3g})')
         self.parity_max_abs_diff = diff
 
+    def __deepcopy__(self, memo):
+        # Weights and metadata are immutable; avoid failing on module attr ``self.np`` or cloning MBs per playout.
+        return self
+
     def _ln(self, h, name):
         np = self.np
         mu = h.mean(-1, keepdims=True)
-        var = ((h - mu) ** 2).mean(-1, keepdims=True)
-        return (h - mu) / np.sqrt(var + LN_EPS) * self.w[f'{name}.weight'] + self.w[f'{name}.bias']
+        diff = h - mu
+        var = (diff * diff).mean(-1, keepdims=True)
+        return diff / np.sqrt(var + self._ln_eps) * self.w[f'{name}.weight'] + self.w[f'{name}.bias']
 
     def _lin(self, h, name):
-        return h @ self.w[f'{name}.weight'].T + self.w[f'{name}.bias']
+        return h @ self.wt[f'{name}.weight'] + self.w[f'{name}.bias']
 
     def _attention(self, h, p):
         np = self.np
         n, t, _ = h.shape
         hd = D // HEADS
-        qkv = h @ self.w[f'{p}.in_proj_weight'].T + self.w[f'{p}.in_proj_bias']
+        qkv = h @ self.wt[f'{p}.in_proj_weight'] + self.w[f'{p}.in_proj_bias']
         q, k, v = (qkv[..., i * D:(i + 1) * D].reshape(n, t, HEADS, hd).transpose(0, 2, 1, 3) for i in range(3))
-        s = q @ k.transpose(0, 1, 3, 2) / math.sqrt(hd)
+        s = q @ k.transpose(0, 1, 3, 2) / self._sqrt_hd
         s = np.exp(s - s.max(-1, keepdims=True))
         a = (s / s.sum(-1, keepdims=True)) @ v
         return self._lin(a.transpose(0, 2, 1, 3).reshape(n, t, D), f'{p}.out_proj')
 
     def standardize(self, rows):
-        return (self.np.asarray(rows, dtype=self.np.float64) - self.mean) / self.sd
+        return (self.np.asarray(rows, dtype=self.dtype) - self.mean) / self.sd
 
     def forward_standardized(self, x):
         np = self.np
@@ -142,9 +235,12 @@ class TilesValueNet:
         for i in range(LAYERS):
             p = f'encoder.layers.{i}'
             h = h + self._attention(self._ln(h, f'{p}.norm1'), f'{p}.self_attn')
-            f = np.maximum(self._lin(self._ln(h, f'{p}.norm2'), f'{p}.linear1'), 0.)
+            f = np.maximum(self._lin(self._ln(h, f'{p}.norm2'), f'{p}.linear1'), self._zero)
             h = h + self._lin(f, f'{p}.linear2')
         return self._lin(self._ln(h[:, -1], 'norm'), 'head')[:, 0]
 
     def logits(self, rows):
         return self.forward_standardized(self.standardize(rows))
+
+
+_REAL_TILES_VALUE_NET = TilesValueNet
