@@ -40,6 +40,9 @@ from pathlib import Path
 import sys
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from record_io import read_record_bytes, record_paths  # noqa: E402
+
 SCHEMA = 'catan-final-points-v1'
 
 
@@ -113,7 +116,7 @@ def run_one(job):
         if done.get('manifest_sha256') != manifest_sha or done.get('seed') != seed:
             raise ValueError(f'{target} belongs to a different replay manifest')
         return done
-    raw = Path(path).read_bytes()
+    raw = read_record_bytes(path)  # decompressed for .json.gz: the hash is the raw record's
     stored = json.loads(raw)
     if stored.get('seed') != seed or stored.get('identity') != identity:
         raise ValueError(f'{path} does not belong to the root manifest')
@@ -176,10 +179,11 @@ def main(argv=None):
     else:
         with path.open('x') as stream:
             json.dump(manifest, stream, indent=1)
-    seeds = sorted(int(p.stem) for p in (args.root / 'games').glob('*.json'))
+    sources = record_paths(args.root / 'games')
+    seeds = sorted(sources)
     if args.split:
         seeds = [s for s in seeds if args.split[0] <= s < args.split[1]]
-    jobs = [(s, str(args.root / 'games' / f'{s}.json'), str(args.out), root_manifest['identity_sha256'],
+    jobs = [(s, str(sources[s]), str(args.out), root_manifest['identity_sha256'],
              config['policy'], config['max_turns'], manifest['value_points'], manifest_sha) for s in seeds]
     results = []
     if args.workers > 1:

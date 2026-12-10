@@ -28,6 +28,7 @@ import arch_bakeoff as ab  # noqa: E402
 from artifact_guard import producer_provenance  # noqa: E402
 from train_value_v2 import DATA_KEYS, shards  # noqa: E402
 import value_arms as va  # noqa: E402
+from record_io import find_record, read_record_bytes  # noqa: E402
 from value_arms_gate import paired_auc  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -76,7 +77,10 @@ def load_legacy(root, test=LEGACY_TEST):
     """placement-data-v1 test games in the same {(seed, index): [rows]} shape (reported only)."""
     out = {}
     for seed in range(test[0], test[0] + test[1]):
-        rec = json.loads((Path(root) / 'games' / f'{seed}.json').read_text())
+        path = find_record(Path(root) / 'games', seed)
+        if path is None:
+            raise FileNotFoundError(f'{root}: no game record for seed {seed}')
+        rec = json.loads(read_record_bytes(path))
         for d in rec['decisions']:
             out[(seed, d['setup_index'])] = [{'x': c['x'], 'wins': c['wins'], 'playouts': c['playouts'],
                                               'served': c['served']} for c in d['candidates']]

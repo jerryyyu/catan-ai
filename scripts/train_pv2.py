@@ -34,12 +34,13 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from artifact_guard import provenance, publish, refuse_existing, sha256, validate  # noqa: E402
+from record_io import find_record, read_record_bytes  # noqa: E402
 
 
 def load(root, lo, n, identity):
     games, digests = [], []
     for seed in range(lo, lo + n):
-        raw = (Path(root) / 'games' / f'{seed}.json').read_bytes()
+        raw = read_record_bytes(find_record(Path(root) / 'games', seed) or Path(root) / 'games' / f'{seed}.json')
         record = json.loads(raw)
         if record.get('seed') != seed or record.get('identity') != identity or record.get('schema') != 'pv2':
             raise ValueError(f'record {seed} does not match the PV2 data identity')

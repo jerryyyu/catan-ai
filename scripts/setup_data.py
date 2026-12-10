@@ -34,6 +34,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from artifact_guard import producer_provenance  # noqa: E402
 from reencode_v2 import _row, write_shard  # noqa: E402
+from record_io import read_record_bytes, record_paths  # noqa: E402
 
 SETUP_DECISIONS = 8
 DEV_DECK = ['knight'] * 14 + ['victory_point'] * 5 + ['monopoly', 'year_of_plenty', 'road_building'] * 2
@@ -70,7 +71,7 @@ def setup_rows(seed, path, identity, policy, max_turns):
     from catan_ai.engine import Game
     from catan_ai.observation import Observation
     from catan_ai.value_model import value_features
-    raw = Path(path).read_bytes()
+    raw = read_record_bytes(path)  # decompressed for .json.gz: the hash is the raw record's
     record = json.loads(raw)
     if record['seed'] != seed or record['identity'] != identity:
         raise ValueError(f'{path} does not belong to the declared root')
@@ -231,8 +232,8 @@ def main(argv=None):
                 if manifest['identity_sha256'] != root['identity_sha256']:
                     raise ValueError(f"{root['root']} identity differs from the declaration")
                 policy = manifest['config'].get('policy', 'planner_offer_accept')
-                for path in (args.runs / root['root'] / 'games').glob('*.json'):
-                    by_seed[int(path.stem)] = (str(path), root['identity_sha256'], policy)
+                for seed, path in record_paths(args.runs / root['root'] / 'games').items():
+                    by_seed[seed] = (str(path), root['identity_sha256'], policy)
         for split, (lo, n) in cfg['split'].items():
             seeds = list(range(lo, lo + n))
             if mode == 'setup' and any(s not in by_seed for s in seeds):

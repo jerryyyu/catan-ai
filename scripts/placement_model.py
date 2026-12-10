@@ -46,6 +46,7 @@ import arch_bakeoff as ab  # noqa: E402
 from arch_bakeoff import fast_auc, layout, make_net, standardization  # noqa: E402
 from artifact_guard import publish, refuse_existing, sha256  # noqa: E402
 from train_value_v2 import make_optimizer, symmetry_index  # noqa: E402
+from record_io import find_record, read_record_bytes, record_files, record_sha256  # noqa: E402
 
 N_CANDIDATES, N_OPPONENTS, N_STYLES, N_SETUP = 16, 3, 4, 8
 EXTRA_W = N_OPPONENTS * N_STYLES + N_SETUP + 1  # 21
@@ -86,8 +87,9 @@ def check_names(root, cfg):
     allowed = set()
     for lo, n in split_ranges(cfg).values():
         allowed |= set(range(lo, lo + n))
-    for path in sorted((Path(root) / 'games').glob('*.json')):
-        if not path.stem.isdigit() or int(path.stem) not in allowed:
+    for path in record_files(Path(root) / 'games'):
+        stem = path.name.removesuffix('.gz').removesuffix('.json')
+        if not stem.isdigit() or int(stem) not in allowed:
             raise ValueError(f'game file {path.name} is outside the declared split')
 
 
@@ -96,7 +98,14 @@ def identity(hashes):
 
 
 def file_hashes(root, seeds):
-    return {s: sha256(Path(root) / 'games' / f'{s}.json') for s in seeds}
+    return {s: record_sha256(_path(root, s)) for s in seeds}  # decompressed bytes for .json.gz
+
+
+def _path(root, seed):
+    path = find_record(Path(root) / 'games', seed)
+    if path is None:
+        raise ValueError(f'missing game file {seed}.json')
+    return path
 
 
 def load(root, cfg, split, max_games=None):
@@ -108,10 +117,8 @@ def load(root, cfg, split, max_games=None):
     counts = {}
     row, trunc_count, trunc_missing = 0, 0, 0
     for s in seeds:
-        path = Path(root) / 'games' / f'{s}.json'
-        if not path.exists():
-            raise ValueError(f'missing game file {path.name}')
-        raw = path.read_bytes()
+        path = _path(root, s)
+        raw = read_record_bytes(path)  # decompressed for .json.gz: the hash is the raw record's
         hashes[s] = hashlib.sha256(raw).hexdigest()
         g = json.loads(raw)
         if g.get('seed') != s:

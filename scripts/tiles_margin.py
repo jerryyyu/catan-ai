@@ -62,6 +62,7 @@ import arch_bakeoff as ab  # noqa: E402
 from artifact_guard import publish, refuse_existing, sha256  # noqa: E402
 from train_value import auc  # noqa: E402
 from train_value_v2 import make_optimizer, shards, symmetry_index  # noqa: E402
+from record_io import find_record, read_record_bytes  # noqa: E402
 
 ARM = 'tiles_margin'
 MARGIN_SCALE = 10.
@@ -157,10 +158,11 @@ def load_final_points(root, seeds, sources):
     manifests = {d.name: json.loads((d / 'manifest.json').read_text()) for d in dirs}
     out, lines = {}, []
     for s in sorted(int(v) for v in seeds):
-        hits = [d for d in dirs if (d / 'games' / f'{s}.json').exists()]
+        found = {d: find_record(d / 'games', s) for d in dirs}
+        hits = [d for d, p in found.items() if p is not None]
         if len(hits) != 1:
             raise ValueError(f'seed {s}: {len(hits)} final-points records (need exactly one)')
-        raw = (hits[0] / 'games' / f'{s}.json').read_bytes()
+        raw = read_record_bytes(found[hits[0]])  # decompressed for .json.gz
         lines.append(f'{s}:{hashlib.sha256(raw).hexdigest()}\n')
         rec = json.loads(raw)
         if rec['seed'] != s or rec['manifest_sha256'] != manifests[hits[0].name]['manifest_sha256']:

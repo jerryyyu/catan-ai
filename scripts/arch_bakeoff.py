@@ -54,6 +54,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from artifact_guard import publish, refuse_existing, sha256  # noqa: E402
+from record_io import find_record, read_record_bytes  # noqa: E402
 from train_value import auc  # noqa: E402
 from train_value_v2 import DATA_KEYS, build_model, make_optimizer, shards, symmetry_index  # noqa: E402
 
@@ -305,9 +306,9 @@ def subsample(data, max_rows, seed):
 def _record(job):
     seed, roots, expected = job
     for root in roots:
-        path = Path(root) / 'games' / f'{seed}.json'
-        if path.exists():
-            raw = path.read_bytes()
+        path = find_record(Path(root) / 'games', seed)
+        if path is not None:
+            raw = read_record_bytes(path)  # decompressed for .json.gz: the hash is the raw record's
             break
     else:
         raise ValueError(f'no game record for seed {seed}')

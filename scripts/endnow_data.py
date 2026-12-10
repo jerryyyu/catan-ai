@@ -29,6 +29,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from reencode_v2 import write_shard  # noqa: E402
 from artifact_guard import producer_provenance as provenance  # noqa: E402
+from record_io import read_record_bytes, record_paths  # noqa: E402
 
 BUILDS = ('build_city', 'build_settlement')
 
@@ -82,7 +83,7 @@ def play(seed, policy, max_turns, winner=None):
 
 def job(args):
     seed, path, identity, policy, max_turns = args
-    raw = Path(path).read_bytes()
+    raw = read_record_bytes(path)  # decompressed for .json.gz: the hash is the raw record's
     record = json.loads(raw)
     if record['seed'] != seed or record['identity'] != identity:
         raise ValueError(f'{path} does not belong to the declared root')
@@ -113,8 +114,8 @@ def main(argv=None):
         if manifest['identity_sha256'] != root['identity_sha256']:
             raise ValueError(f"{root['root']} identity differs from the declaration")
         policy = manifest['config'].get('policy', 'planner_offer_accept')
-        for path in (args.runs / root['root'] / 'games').glob('*.json'):
-            by_seed[int(path.stem)] = (str(path), root['identity_sha256'], policy)
+        for seed, path in record_paths(args.runs / root['root'] / 'games').items():
+            by_seed[seed] = (str(path), root['identity_sha256'], policy)
     started, written, dropped = time.monotonic(), {}, []
     for split, (lo, n) in cfg['split'].items():
         seeds = list(range(lo, lo + n))
