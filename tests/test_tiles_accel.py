@@ -103,3 +103,28 @@ def test_cython_backend_rejects_legacy_manifest_without_tiles_entry(tmp_path, mo
         tv._verify_native_accel()
     with pytest.raises(RuntimeError, match='missing tiles accelerator provenance'):
         tv.native_accel_binary()
+
+
+@pytest.mark.skipif(BACKEND != 'cython', reason='Cython backend check only')
+@pytest.mark.parametrize(('field', 'value', 'message'), [
+    ('tiles_binary', 'absent-tiles-accelerator.so', 'path differs from manifest'),
+    ('tiles_binary', '../outside.so', 'invalid tiles accelerator binary filename'),
+    ('tiles_binary_sha256', '0' * 64, 'binary differs from manifest'),
+])
+def test_cython_backend_rejects_invalid_binary_before_import(monkeypatch, field, value, message):
+    manifest = Path(tv.__file__).resolve().parent / '_native_manifest.json'
+    modified = {**json.loads(manifest.read_text()), field: value}
+    read_text = Path.read_text
+
+    def fake_read(path, *args, **kwargs):
+        if path == manifest:
+            return json.dumps(modified)
+        return read_text(path, *args, **kwargs)
+
+    def unexpected_import(name):
+        pytest.fail(f'{name} imported before verification')
+
+    monkeypatch.setattr(Path, 'read_text', fake_read)
+    monkeypatch.setattr(tv, 'import_module', unexpected_import)
+    with pytest.raises(RuntimeError, match=message):
+        tv._verify_native_accel()

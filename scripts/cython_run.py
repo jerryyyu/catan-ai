@@ -33,8 +33,7 @@ def engine_ready(env):
             '-c',
             'from catan_ai.engine import BACKEND; '
             'from catan_ai.tiles_value import native_accel_binary; '
-            'assert native_accel_binary(); '
-            'print(BACKEND)',
+            'print(BACKEND if native_accel_binary() else "")',
         ],
         env=env,
         capture_output=True,

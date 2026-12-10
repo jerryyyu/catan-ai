@@ -17,6 +17,8 @@ from functools import lru_cache
 from contextlib import contextmanager
 from contextvars import ContextVar
 import hashlib
+from importlib import import_module
+from importlib.util import find_spec
 import io
 import json
 import math
@@ -145,7 +147,7 @@ def _verify_native_accel():
     from .engine import BACKEND
     if BACKEND != 'cython':
         return None
-    root = Path(__file__).parent
+    root = Path(__file__).resolve().parent
     manifest_path = root / '_native_manifest.json'
     source_path = root / '_tiles_accel.c'
     if not manifest_path.exists() or not source_path.exists():
@@ -155,14 +157,24 @@ def _verify_native_accel():
         raise RuntimeError('compiled native manifest is missing tiles accelerator provenance; rebuild native engine')
     if hashlib.sha256(source_path.read_bytes()).hexdigest() != manifest.get('tiles_source_sha256'):
         raise RuntimeError('compiled tiles accelerator source is stale; rebuild native engine')
-    try:
-        from . import _tiles_accel
-    except ImportError as exc:
-        raise RuntimeError('compiled _tiles_accel extension missing under CATAN_ENGINE=cython; rebuild native engine') from exc
-    binary = Path(_tiles_accel.__file__).resolve()
-    if hashlib.sha256(binary.read_bytes()).hexdigest() != manifest.get('tiles_binary_sha256'):
+    name = manifest['tiles_binary']
+    if not isinstance(name, str) or not name or Path(name).name != name:
+        raise RuntimeError('invalid tiles accelerator binary filename; rebuild native engine')
+    binary = (root / name).resolve()
+    module_name = f'{__package__}._tiles_accel'
+    spec = find_spec(module_name)
+    if (binary.parent != root or spec is None or spec.origin is None
+            or Path(spec.origin).resolve() != binary):
+        raise RuntimeError('tiles accelerator path differs from manifest; rebuild native engine')
+    if hashlib.sha256(binary.read_bytes()).hexdigest() != manifest['tiles_binary_sha256']:
         raise RuntimeError('compiled tiles accelerator binary differs from manifest; rebuild native engine')
-    return _tiles_accel
+    try:
+        module = import_module(module_name)
+    except ImportError as exc:
+        raise RuntimeError('cannot load verified tiles accelerator; rebuild native engine') from exc
+    if Path(module.__file__).resolve() != binary:
+        raise RuntimeError('loaded tiles accelerator differs from manifest; rebuild native engine')
+    return module
 
 
 def native_accel_binary():
