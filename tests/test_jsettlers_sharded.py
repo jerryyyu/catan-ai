@@ -174,6 +174,7 @@ def test_merge_prefixes_names_sums_totals_and_lists_shards():
     lambda rs: rs[1]['seeding'].update(seed_mismatches=['~botsOnly~2']),
     lambda rs: rs[1].update(source_revision='other'),
     lambda rs: rs[2]['bridge'].update(checkpoint_model_hash='other'),
+    lambda rs: rs[2]['bridge'].update(readout={'sha256': 'other'}),
     lambda rs: rs[1]['jsettlers'].update(seed=20261120),  # a shard run on the base seed
     lambda rs: rs[2].update(games_requested=2),
     lambda rs: rs[0].update(games_completed=3, truncated=1),
