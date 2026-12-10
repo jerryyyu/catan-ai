@@ -27,11 +27,41 @@ import math
 from .card_planner import resource_estimates
 from .engine import Resource, award_holder, longest_road
 from .parameter_planner import ParameterPlanner
-from .planner import WEIGHTS
+from .planner import (
+    _BIT,
+    _R_BRICK,
+    _R_GRAIN,
+    _R_LUMBER,
+    _R_ORE,
+    _R_WOOL,
+    _board_planner_info,
+)
 from .tactical import public_projection
 
 LAMBDA = 0.5
-_RESOURCES = list(Resource)
+_RESOURCES = tuple(Resource)
+
+
+class _PlanNode:
+    """Lazy per-board-state cache for ``_plan_value`` across candidate hands of one seat."""
+
+    __slots__ = (
+        'state', 'parts', 'const_val', 'winner', 'has_deck',
+        'n_cities', 'settlements', 'roads', 'setts', 'cities',
+    )
+
+    def __init__(self, state, seat, parts, const_val):
+        self.state = state
+        self.parts = parts
+        self.const_val = const_val
+        self.winner = state.winner
+        self.has_deck = bool(state.deck)
+        p = state.players[seat]
+        self.n_cities = len(p.cities)
+        self.settlements = tuple(sorted(p.settlements))
+        self.roads = None
+        self.setts = None
+        self.cities = None
 
 
 class UnifiedPlanner(ParameterPlanner):
@@ -76,25 +106,72 @@ class UnifiedPlanner(ParameterPlanner):
         race_bonus = self._race_value(game, seat) if getattr(self, 'race', False) else 0.0
         if player.points >= 10:
             return None, 100000. + k_bonus + race_bonus
+        w7 = w[7]
         income = self._income_readonly(game, seat)
-        production = sum(WEIGHTS[r] * (n + w[7] * math.sqrt(n)) for r, n in income.items())
-        ports = sum((income[r] - 5) * (4 / game.trade_rate(seat, r) - 1) for r in _RESOURCES if income[r] > 5)
-        development = sum(6 if card == 'victory_point' else 3 for card, _ in player.development)
+        ib, il, iw, ig, io = (
+            income[_R_BRICK], income[_R_LUMBER], income[_R_WOOL], income[_R_GRAIN], income[_R_ORE],
+        )
+        sqrt = math.sqrt
+        production = (
+            1.0 * (ib + w7 * sqrt(ib))
+            + 1.0 * (il + w7 * sqrt(il))
+            + .8 * (iw + w7 * sqrt(iw))
+            + 1.3 * (ig + w7 * sqrt(ig))
+            + 1.5 * (io + w7 * sqrt(io))
+        )
+        ports = 0.0
+        if ib > 5 or il > 5 or iw > 5 or ig > 5 or io > 5:
+            pm = _board_planner_info(game.board)[5]
+            bmask = 0
+            for v in player.settlements:
+                bmask |= _BIT[v]
+            for v in player.cities:
+                bmask |= _BIT[v]
+            gen = 3 if (bmask & pm[None]) else 4
+            if ib > 5:
+                ports += (ib - 5) * (4 / (2 if (bmask & pm[_R_BRICK]) else gen) - 1)
+            if il > 5:
+                ports += (il - 5) * (4 / (2 if (bmask & pm[_R_LUMBER]) else gen) - 1)
+            if iw > 5:
+                ports += (iw - 5) * (4 / (2 if (bmask & pm[_R_WOOL]) else gen) - 1)
+            if ig > 5:
+                ports += (ig - 5) * (4 / (2 if (bmask & pm[_R_GRAIN]) else gen) - 1)
+            if io > 5:
+                ports += (io - 5) * (4 / (2 if (bmask & pm[_R_ORE]) else gen) - 1)
+        development = 0
+        for card, _ in player.development:
+            development += 6 if card == 'victory_point' else 3
         p01 = w[0] * player.points + w[1] * production
         t3 = w[3] * self._geometry(game, seat)
         t4 = w[4] * ports
         t5 = w[5] * development
         return (p01, t3, t4, t5, k_bonus, race_bonus), None
 
-    def _eval_hand_parts(self, parts, const_val, resources):
+    def _eval_hand_parts_tuple(self, parts, const_val, rb, rl, rw, rg, ro):
         if parts is None:
             return const_val
         p01, t3, t4, t5, k_bonus, race_bonus = parts
         w2 = self.weights[2]
-        hand = sum(WEIGHTS[r] * (1.6 * min(n, 3) + .45 * max(n - 3, 0)) for r, n in resources.items())
-        discard = .5 * max(sum(resources.values()) - 7, 0)
+        hand = (
+            1.0 * (1.6 * (rb if rb < 3 else 3) + .45 * (rb - 3 if rb > 3 else 0))
+            + 1.0 * (1.6 * (rl if rl < 3 else 3) + .45 * (rl - 3 if rl > 3 else 0))
+            + .8 * (1.6 * (rw if rw < 3 else 3) + .45 * (rw - 3 if rw > 3 else 0))
+            + 1.3 * (1.6 * (rg if rg < 3 else 3) + .45 * (rg - 3 if rg > 3 else 0))
+            + 1.5 * (1.6 * (ro if ro < 3 else 3) + .45 * (ro - 3 if ro > 3 else 0))
+        )
+        total = rb + rl + rw + rg + ro
+        discard = .5 * (total - 7 if total > 7 else 0)
         val = (p01 + w2 * hand - discard + t3 + t4 + t5) + k_bonus
         return val + race_bonus if race_bonus else val
+
+    def _eval_hand_parts(self, parts, const_val, resources):
+        if parts is None:
+            return const_val
+        return self._eval_hand_parts_tuple(
+            parts, const_val,
+            resources[_R_BRICK], resources[_R_LUMBER], resources[_R_WOOL],
+            resources[_R_GRAIN], resources[_R_ORE],
+        )
 
     def _score(self, game, seat):
         self._scoring = True
@@ -117,54 +194,105 @@ class UnifiedPlanner(ParameterPlanner):
             player.development = [('knight', -1)] * view.players[s].development_count
         return game
 
-    def _plan_value(self, game, seat):
+    def _make_plan_node(self, game, seat):
+        parts, const_val = self._seat_hand_parts(game, seat)
+        start = self._copy(game)
+        start.phase, start.current, start.rolled = 'actions', seat, 6
+        start.players[seat].resources = {r: 10 for r in _RESOURCES}
+        return _PlanNode(start, seat, parts, const_val)
+
+    def _eval_plan_node(self, node, seat, rb, rl, rw, rg, ro, depth):
+        best = self._eval_hand_parts_tuple(node.parts, node.const_val, rb, rl, rw, rg, ro)
+        if node.winner is not None:
+            return best
+        if node.has_deck and rw >= 1 and rg >= 1 and ro >= 1:
+            v = self._eval_hand_parts_tuple(
+                node.parts, node.const_val, rb, rl, rw - 1, rg - 1, ro - 1,
+            ) + self.purchase_value
+            if v > best:
+                best = v
+        if rb >= 1 and rl >= 1:
+            roads = node.roads
+            if roads is None:
+                roads = []
+                for edge in node.state._legal_roads(seat):
+                    child = node.state.clone()
+                    child.apply_trusted(seat, {'type': 'build_road', 'edge': list(edge)})
+                    roads.append(self._seat_hand_parts(child, seat))
+                node.roads = roads
+            rb1, rl1 = rb - 1, rl - 1
+            for r_parts, r_const in roads:
+                v = self._eval_hand_parts_tuple(r_parts, r_const, rb1, rl1, rw, rg, ro)
+                if v > best:
+                    best = v
+        if rb >= 1 and rl >= 1 and rw >= 1 and rg >= 1:
+            setts = node.setts
+            if setts is None:
+                setts = []
+                for vertex in node.state._legal_settlements(seat):
+                    child = node.state.clone()
+                    child.apply_trusted(seat, {'type': 'build_settlement', 'vertex': vertex})
+                    cp, cc = self._seat_hand_parts(child, seat)
+                    setts.append(_PlanNode(child, seat, cp, cc) if depth == 0 else (cp, cc))
+                node.setts = setts
+            rb1, rl1, rw1, rg1 = rb - 1, rl - 1, rw - 1, rg - 1
+            if depth == 0:
+                for cnode in setts:
+                    v = self._eval_plan_node(cnode, seat, rb1, rl1, rw1, rg1, ro, 1)
+                    if v > best:
+                        best = v
+            else:
+                for sp, sc in setts:
+                    v = self._eval_hand_parts_tuple(sp, sc, rb1, rl1, rw1, rg1, ro)
+                    if v > best:
+                        best = v
+        if rg >= 2 and ro >= 3 and node.n_cities < 4:
+            cities = node.cities
+            if cities is None:
+                cities = []
+                for vertex in node.settlements:
+                    child = node.state.clone()
+                    child.apply_trusted(seat, {'type': 'build_city', 'vertex': vertex})
+                    cp, cc = self._seat_hand_parts(child, seat)
+                    cities.append(_PlanNode(child, seat, cp, cc) if depth == 0 else (cp, cc))
+                node.cities = cities
+            rg2, ro3 = rg - 2, ro - 3
+            if depth == 0:
+                for cnode in cities:
+                    v = self._eval_plan_node(cnode, seat, rb, rl, rw, rg2, ro3, 1)
+                    if v > best:
+                        best = v
+            else:
+                for cp, cc in cities:
+                    v = self._eval_hand_parts_tuple(cp, cc, rb, rl, rw, rg2, ro3)
+                    if v > best:
+                        best = v
+        return best
+
+    def _plan_value(self, game, seat, _plan_node=None):
         """My best fitted value over at most two builds or a card purchase, as on my next turn.
 
         Used for hand-shaping decisions (trade answers, discards) so that keeping
         the cards for an affordable build counts, not just their resource weights.
         """
-        best = self._seat_value(game, seat)
+        p0 = game.players[seat]
+        res = p0.resources
+        rb, rl, rw, rg, ro = res[_R_BRICK], res[_R_LUMBER], res[_R_WOOL], res[_R_GRAIN], res[_R_ORE]
+        if _plan_node is not None:
+            return self._eval_plan_node(_plan_node, seat, rb, rl, rw, rg, ro, 0)
+        parts, const_val = self._seat_hand_parts(game, seat)
+        best = self._eval_hand_parts_tuple(parts, const_val, rb, rl, rw, rg, ro)
         if game.winner is not None:
             return best
-        p0 = game.players[seat]
-        if not (p0.can_afford('road') or p0.can_afford('settlement')
-                or (p0.can_afford('city') and len(p0.cities) < 4 and p0.settlements)
-                or (game.deck and p0.can_afford('development'))):
+        if not ((rb >= 1 and rl >= 1)
+                or (rg >= 2 and ro >= 3 and len(p0.cities) < 4 and p0.settlements)
+                or (game.deck and rw >= 1 and rg >= 1 and ro >= 1)):
             return best
         start = self._copy(game)
         start.phase, start.current, start.rolled = 'actions', seat, 6
-        frontier = [start]
-        for depth in range(2):
-            successors = []
-            for state in frontier:
-                if state.winner is not None:
-                    continue
-                p = state.players[seat]
-                if state.deck and p.can_afford('development'):
-                    child = state.clone(copy_seats=(seat,))
-                    child.players[seat].pay('development')
-                    best = max(best, self._seat_value(child, seat) + self.purchase_value)
-                if p.can_afford('road'):
-                    for edge in state._legal_roads(seat):
-                        child = state.clone()
-                        child.apply_trusted(seat, {'type': 'build_road', 'edge': list(edge)})
-                        best = max(best, self._seat_value(child, seat))
-                if p.can_afford('settlement'):
-                    for vertex in state._legal_settlements(seat):
-                        child = state.clone()
-                        child.apply_trusted(seat, {'type': 'build_settlement', 'vertex': vertex})
-                        best = max(best, self._seat_value(child, seat))
-                        if depth == 0:
-                            successors.append(child)
-                if p.can_afford('city') and len(p.cities) < 4:
-                    for vertex in sorted(p.settlements):
-                        child = state.clone()
-                        child.apply_trusted(seat, {'type': 'build_city', 'vertex': vertex})
-                        best = max(best, self._seat_value(child, seat))
-                        if depth == 0:
-                            successors.append(child)
-            frontier = successors
-        return best
+        start.players[seat].resources = {r: 10 for r in _RESOURCES}
+        node = _PlanNode(start, seat, parts, const_val)
+        return self._eval_plan_node(node, seat, rb, rl, rw, rg, ro, 0)
 
     def _hand_score(self, game, seat):
         self._scoring = True
@@ -320,11 +448,33 @@ class UnifiedPlanner(ParameterPlanner):
                 return accept
             return reject
         if 'discard' in kinds:
-            def kept(action):
-                child = self._copy(game)
-                child.players[seat].resources[Resource(action['resource'])] -= 1
-                return self._hand_score(child, seat)
-            return max((a for a in actions if a['type'] == 'discard'), key=kept)
+            self._scoring = True
+            try:
+                plan_node = self._make_plan_node(game, seat)
+                threat = max(self._seat_value(game, s) for s in range(len(game.players)) if s != seat)
+                hand = game.players[seat].resources
+                rb, rl, rw, rg, ro = (
+                    hand[_R_BRICK], hand[_R_LUMBER], hand[_R_WOOL], hand[_R_GRAIN], hand[_R_ORE],
+                )
+                best_act, best_val = None, None
+                for a in actions:
+                    if a['type'] != 'discard':
+                        continue
+                    r = Resource(a['resource'])
+                    v = self._eval_plan_node(
+                        plan_node, seat,
+                        rb - (1 if r == _R_BRICK else 0),
+                        rl - (1 if r == _R_LUMBER else 0),
+                        rw - (1 if r == _R_WOOL else 0),
+                        rg - (1 if r == _R_GRAIN else 0),
+                        ro - (1 if r == _R_ORE else 0),
+                        0,
+                    ) - LAMBDA * threat
+                    if best_val is None or v > best_val:
+                        best_act, best_val = a, v
+            finally:
+                self._scoring = False
+            return best_act
         if 'move_robber' in kinds:
             tiles = [a['tile'] for a in actions if a['type'] == 'move_robber']
             return {'type': 'move_robber', 'tile': self._best_robber(game, seat, tiles)}
@@ -441,7 +591,8 @@ class SharedScorePlanner(UnifiedPlanner):
         n_players = len(game.players)
         self._scoring = True
         try:
-            mine_base = self._plan_value(game, seat)
+            seat_node = self._make_plan_node(game, seat)
+            mine_base = self._plan_value(game, seat, _plan_node=seat_node)
             opp_parts = {s: self._seat_hand_parts(game, s) for s in range(n_players) if s != seat}
             opp_base = {
                 s: self._eval_hand_parts(opp_parts[s][0], opp_parts[s][1], game.players[s].resources)
@@ -451,14 +602,23 @@ class SharedScorePlanner(UnifiedPlanner):
             self._scoring = False
         base = mine_base - LAMBDA * max(opp_base.values())
         hand = game.players[seat].resources
+        hb, hl, hw, hg, ho = (
+            hand[_R_BRICK], hand[_R_LUMBER], hand[_R_WOOL], hand[_R_GRAIN], hand[_R_ORE],
+        )
         best, best_gain = None, self.offer_margin
         # Performance only: the offerer's own next-turn plan value depends on its own
         # hand and the board, not on which opponent supplies the card, so it is
         # computed once per (give, receive, count) and reused across recipients.
         plans = {}
         self._offer_base_plans = {}
+        self._offer_plan_nodes = {}
         try:
             for receive in _RESOURCES:
+                drb = 1 if receive == _R_BRICK else 0
+                drl = 1 if receive == _R_LUMBER else 0
+                drw = 1 if receive == _R_WOOL else 0
+                drg = 1 if receive == _R_GRAIN else 0
+                dro = 1 if receive == _R_ORE else 0
                 for give in _RESOURCES:
                     if give == receive:
                         continue
@@ -485,31 +645,33 @@ class SharedScorePlanner(UnifiedPlanner):
                                 rec_hand[give] = old_rec_g
                             other_max = max((opp_base[s] for s in opp_base if s != recipient), default=-math.inf)
                             threat = rec_val if rec_val >= other_max else other_max
-                            child = None
                             if key not in plans:
+                                self._scoring = True
+                                try:
+                                    plans[key] = self._eval_plan_node(
+                                        seat_node, seat,
+                                        hb + drb - (count if give == _R_BRICK else 0),
+                                        hl + drl - (count if give == _R_LUMBER else 0),
+                                        hw + drw - (count if give == _R_WOOL else 0),
+                                        hg + drg - (count if give == _R_GRAIN else 0),
+                                        ho + dro - (count if give == _R_ORE else 0),
+                                        0,
+                                    )
+                                finally:
+                                    self._scoring = False
+                            gain = chance * ((plans[key] - LAMBDA * threat) - base)
+                            if gain > best_gain:
                                 child = game.clone(copy_seats=(seat, recipient))
                                 child.players[recipient].resources[receive] = max(held - 1, 0)
                                 child.players[recipient].resources[give] += count
                                 child.players[seat].resources[receive] += 1
                                 child.players[seat].resources[give] -= count
-                                self._scoring = True
-                                try:
-                                    plans[key] = self._plan_value(child, seat)
-                                finally:
-                                    self._scoring = False
-                            gain = chance * ((plans[key] - LAMBDA * threat) - base)
-                            if gain > best_gain:
-                                if child is None:
-                                    child = game.clone(copy_seats=(seat, recipient))
-                                    child.players[recipient].resources[receive] = max(held - 1, 0)
-                                    child.players[recipient].resources[give] += count
-                                    child.players[seat].resources[receive] += 1
-                                    child.players[seat].resources[give] -= count
                                 gain = self._offer_gain(game, child, seat, recipient, gain, chance)
                             if gain > best_gain:
                                 best, best_gain = (recipient, offer), gain
         finally:
             self._offer_base_plans = None
+            self._offer_plan_nodes = None
         if best is None:
             return None
         recipient, offer = best
@@ -568,13 +730,19 @@ class GuardedOfferPlanner(OfferingPlanner):
         self._scoring = True
         try:
             cache = getattr(self, '_offer_base_plans', None)
+            nodes = getattr(self, '_offer_plan_nodes', None)
+            rec_node = None
+            if nodes is not None:
+                rec_node = nodes.get(recipient)
+                if rec_node is None:
+                    rec_node = nodes[recipient] = self._make_plan_node(game, recipient)
             if cache is not None:
                 if recipient not in cache:
-                    cache[recipient] = self._plan_value(game, recipient)
+                    cache[recipient] = self._plan_value(game, recipient, _plan_node=rec_node)
                 base_rec = cache[recipient]
             else:
-                base_rec = self._plan_value(game, recipient)
-            help_ = self._plan_value(child, recipient) - base_rec
+                base_rec = self._plan_value(game, recipient, _plan_node=rec_node)
+            help_ = self._plan_value(child, recipient, _plan_node=rec_node) - base_rec
         finally:
             self._scoring = False
         return gain - chance * HELP_WEIGHT * max(help_, 0.)
