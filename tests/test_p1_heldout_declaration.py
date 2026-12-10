@@ -27,14 +27,21 @@ def test_self_table_is_fresh_admissible_and_powered():
     assert design['family_pass_probability'] >= 0.8
 
 
-def test_jsettlers_tables_share_one_design():
-    t9, p1 = _load('jsettlers-p1-heldout-t9.json'), _load('jsettlers-p1-heldout-p1.json')
-    dev = _load('jsettlers-p1-dev-p1.json')
-    assert (t9['policy'], p1['policy']) == ('planner_pv2_tiles_va_t9', 'planner_pv2_tiles_va_p1')
-    for key in ('seed', 'games', 'shards', 'jsettlers', 'timeout_sec_per_game', 'pass_bar'):
-        assert t9[key] == p1[key], key
-    assert p1['seed'] != dev['seed'] and p1['games'] == 2048 and p1['shards'] == 4
-    ports = [c['server']['port'] + 100 * k for c in (t9, p1) for k in range(c['shards'])]
-    assert len(set(ports)) == len(ports)
-    used = {json.loads(f.read_text()).get('seed') for f in EXP.glob('jsettlers-*.json') if 'p1-heldout' not in f.name}
-    assert p1['seed'] not in used
+def test_held_out_runs_on_the_dev_source_with_the_dev_lineup():
+    """Codex HOLD @8ca7ed3: the evaluator admits a held-out only on the DEV receipt's source, candidate, control
+    and lineups, with disjoint seeds and a calibration receipt. The source is pinned to the DEV snapshot."""
+    umb, cfg, dev = _load('p1-heldout.json'), _load('p1-heldout-self.json'), _load('p1-self-screen.json')
+    assert '75ec53099c8d798644da7329fd628eff7d168132' in umb['source'] and 'p1t10-source-v1' in umb['source']
+    assert '--calibration' in umb['launch'] and '--alpha .05 --sd-floor .1' in umb['launch']
+    assert '--dev-result runs/p1-self-screen-v1.json' in umb['launch']
+    assert cfg['requires_dev_pass'] and cfg['inference'] == 'paired_normal' and cfg['variance_floor'] == 0.1
+    assert (cfg['candidate'], cfg['control']) == (dev['candidate'], dev['control'])
+    assert [p['opponents'] for p in cfg['panels']] == [p['opponents'] for p in dev['panels']]
+    used = {p['seed'] + i for p in dev['panels'] for i in range(dev['seeds_per_panel'])}
+    assert not used & {p['seed'] + i for p in cfg['panels'] for i in range(cfg['seeds_per_panel'])}
+
+
+def test_jsettlers_is_withdrawn():
+    umb = _load('p1-heldout.json')
+    assert 'jsettlers' in umb['withdrawn'] and list(umb['tables']) == ['self_served']
+    assert not (EXP / 'jsettlers-p1-heldout-p1.json').exists() and 'jsettlers' not in umb['gate'].lower()

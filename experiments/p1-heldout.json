@@ -5,19 +5,20 @@
   "candidate": "planner_pv2_tiles_va_p1 (the served T9 bot with its two setup settlements chosen by the P1 placement value net; pins in src/catan_ai/value_arms_serving.py PLACEMENT_ARMS)",
   "control": "planner_pv2_tiles_va_t9 (served)",
   "tables": {
-    "self_served": "experiments/p1-heldout-self.json (evaluator, ultra; 512 fresh seeds 4400000+; three T9 opponents)",
-    "jsettlers": "experiments/jsettlers-p1-heldout-{t9,p1}.json (Mac mini; 2048 games each, base 20261210, 4 shards, identical shard design)"
+    "self_served": "experiments/p1-heldout-self.json (evaluator, ultra; 512 fresh seeds 4400000+; three T9 opponents)"
   },
-  "gate": "PASS iff both: (1) the self_served evaluator receipt passes (paired-normal LCB > 0 at alpha .05, variance_floor .10, point >= 0, 0 truncations, latency); (2) JSettlers: scripts/jsettlers_paired.py --alpha 0.05 --expect-games 2048 'pass' (one-sided LCB > 0, healthy, every shard passed, 0 bridge errors, <= 5% excluded) with mean >= 0. Intersection-union: each table at .05 bounds the false-pass probability by .05. One candidate, so no multiplicity adjustment.",
+  "gate": "PASS iff the self_served evaluator receipt passes: paired-normal seed-cluster LCB > 0 at alpha .05 with variance_floor .10 (>= 512 seeds), point lift >= 0, 0 truncations, latency as DEV. One table, one candidate: no multiplicity adjustment.",
   "power": {
-    "target": "joint power >= .80 at alternative .75 x each DEV point",
-    "self_served": "check_design at 512 seeds, alternative .037, sigma .23 (DEV cluster SD .229), variance_floor .10: pass threshold +.0167, power .977",
-    "jsettlers": "2048 pairs, per-game SD .637 (DEV): alternative .75 x .0566 = .0425; SE .0141, power about .91 (1024 would give .66)",
-    "joint": "about .89"
+    "target": "power >= .80 at alternative .75 x the DEV point",
+    "self_served": "check_design at 512 seeds, alternative .037, sigma .23 (DEV cluster SD .229), variance_floor .10: pass threshold +.0167, power .977"
   },
   "reported": "mean VP, latency, setup-placement agreement with T9 (descriptive)",
-  "source": "all tables run one source revision (this PR's PASSed head merged to main), Cython via scripts/cython_run.py: one serial build/bind per checkout",
+  "source": "Codex HOLD @8ca7ed3: the evaluator admits a held-out only on the DEV receipt's source manifest. The self table therefore runs from the DEV snapshot on ultra, ~/catan-rank/p1t10-source-v1 at 75ec53099c8d798644da7329fd628eff7d168132 (the source of runs/p1-self-screen-v1.json, sha256 0a588a9c70877df56f3c6eeaec66bb8d5485dd58b28a11c9a4ce2ff826f55c68), under Cython through that snapshot's scripts/cython_run.py, as the value-arms held-out did (vadev-source-v1).",
   "consequence": "PASS: supports promoting planner_pv2_tiles_va_p1 (owner's call; deploy = a served-policy PR with the release log). FAIL: T9 stays served; no re-test without a new owner decision.",
-  "schedule": "self table on ultra after the T11 producer ends (no CPU sharing); JSettlers on the Mac mini now",
-  "note": "Predeclared 2026-12-10 before any held-out game."
+  "schedule": "ultra, after the T11 producer ends (no CPU sharing); ~2,048 games, minutes at the DEV source's speed",
+  "note": "Predeclared 2026-12-10 before any held-out game. Amended 2026-12-10 before any held-out game: JSettlers withdrawn; source pinned to the DEV snapshot (Codex HOLD @8ca7ed3).",
+  "withdrawn": {
+    "jsettlers": "Withdrawn 2026-12-10 before any game (Jerry: \"I don't think we need jsettlers run if the Eval is saturated and far from open hex\"; board #1 comment 7588989598). The OpenHex arena may be added as a reported table once calibrated; it is not part of this gate."
+  },
+  "launch": "In the snapshot: (1) scripts/calibrate_inference.py --alpha .05 --sd-floor .1 --null-seeds 512 --alternative-seeds 1024 --out runs/p1-heldout-calibration.json; (2) scripts/parallel_search_eval.py --config <this PR's experiments/p1-heldout-self.json, copied into the snapshot's experiments/> --dev-result runs/p1-self-screen-v1.json --calibration runs/p1-heldout-calibration.json --output runs/p1-heldout-self-v1.json --host <ultra> --process-cap 4. The held-out config is the only file added to the snapshot; its sha256 is recorded in the receipt."
 }
