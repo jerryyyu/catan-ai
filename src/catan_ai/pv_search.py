@@ -173,13 +173,17 @@ class ValueNetV2:
         raw = Path(f'{stem}.npz').read_bytes()
         if hashlib.sha256(raw).hexdigest() != meta['npz_sha256']:
             raise ValueError('value net weights do not match their metadata')
-        data = np.load(f'{stem}.npz')
-        self.arch, self.meta = meta['arch'], meta
-        self.w = {k[2:]: data[k].astype(np.float64) for k in data.files if k.startswith('w:')}
-        self.mean, self.sd = data['mean'].astype(np.float64), data['sd'].astype(np.float64)
-        got = self.logits(data['parity_x'])
-        if not np.allclose(got, data['parity_logit'], atol=1e-4):
-            raise ValueError('numpy forward pass disagrees with the exported torch logits')
+        with np.load(f'{stem}.npz') as data:
+            self.arch, self.meta = meta['arch'], meta
+            self.w = {k[2:]: data[k].astype(np.float64) for k in data.files if k.startswith('w:')}
+            self.wt = {k: np.ascontiguousarray(v.T) for k, v in self.w.items() if v.ndim == 2}
+            self.mean, self.sd = data['mean'].astype(np.float64), data['sd'].astype(np.float64)
+            got = self.logits(data['parity_x'])
+            if not np.allclose(got, data['parity_logit'], atol=1e-4):
+                raise ValueError('numpy forward pass disagrees with the exported torch logits')
+
+    def __deepcopy__(self, memo):
+        return self
 
     def _ln(self, h, name):
         mu = h.mean(-1, keepdims=True)
@@ -187,7 +191,7 @@ class ValueNetV2:
         return (h - mu) / self.np.sqrt(var + 1e-5) * self.w[f'{name}.weight'] + self.w[f'{name}.bias']
 
     def _lin(self, h, name):
-        return h @ self.w[f'{name}.weight'].T + self.w[f'{name}.bias']
+        return h @ self.wt[f'{name}.weight'] + self.w[f'{name}.bias']
 
     def logits(self, rows):
         np = self.np

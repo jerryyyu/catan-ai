@@ -43,11 +43,9 @@ def write_synthetic_tiles(stem: Path, seed: int = 0, meta_from: Path = REAL_STEM
     arrays['tidx'] = np.asarray(tiles_value.tile_index(), dtype=np.int64)
     arrays['types'] = np.asarray([0] * tiles_value.N_TILES + [1] * tiles_value.N_PLAYERS + [2])
     arrays['parity_x'] = rng.normal(0., 1., (4, tiles_value.WIDTH))
-    net = object.__new__(tiles_value.TilesValueNet)
-    net.np = np
-    net.w = {k[2:]: v for k, v in arrays.items() if k.startswith('w:')}
-    net.mean, net.sd, net.tidx = arrays['mean'], arrays['sd'], arrays['tidx']
-    net.embed = net.w['pos'] + net.w['kind'][arrays['types']]
+    w = {k[2:]: v for k, v in arrays.items() if k.startswith('w:')}
+    embed = w['pos'] + w['kind'][arrays['types']]
+    net = tiles_value.TilesValueNet.from_arrays(w, arrays['mean'], arrays['sd'], arrays['tidx'], embed)
     arrays['parity_logit'] = net.logits(arrays['parity_x'])
     np.savez(f'{stem}.npz', **arrays)
     sha = hashlib.sha256(Path(f'{stem}.npz').read_bytes()).hexdigest()
