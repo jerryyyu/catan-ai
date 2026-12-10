@@ -111,13 +111,21 @@
   "selection": "among passing arms, the highest T11-test AUC point goes to DEV; ties to the smaller net",
   "reported": [
    "test AUC, log loss, ECE10 on every gated test (original, on-policy, T10 3595000+5000, T11 4380000+20000)",
-   "t12b at step 0: max |logit - T9 logit| on 4,096 T11 test rows (must be 0 up to float32 rounding, 1e-5)",
-   "params, chosen epoch, train seconds"
+   "params, chosen epoch, train seconds",
+   "peak RSS of each training run (bounded loader)"
   ],
   "on_fail": "recorded; no screen for that arm",
   "on_pass": "a separately predeclared DEV of the selected arm vs planner_pv2_tiles_va_t9 under the 2026-11-10 policy (self 3x served T9 + paired JSettlers), seeds checked with scripts/check_seed_blocks.py"
  },
  "order": "ultra after T11 ends: re-encode T10 then T11 (CPU); then train t12a, t12b, t12s on MPS in that order; gate each as it finishes",
  "stage2_note": "The unified encoder (Codex lane, #84/#85) trains on the same value-v2-t10/t11 roots in its own declaration and is gated on the same T11 test split against T9 and the selected T12 arm; the selected arm is its distillation teacher.",
- "note": "Predeclared 2026-12-10 before any re-encoding or training on T10/T11. Weights stay local (no committed weights)."
+ "note": "Predeclared 2026-12-10 before any re-encoding or training on T10/T11. Weights stay local (no committed weights).",
+ "step0_parity": {
+  "root": "t11",
+  "split": "test",
+  "rows": 4096,
+  "tolerance": 1e-05,
+  "note": "t12b only: before any optimizer step, the grown net and the pinned T9 (its own standardization) score the first 4,096 rows of the T11 test split (stored order) on the training device; max |logit difference| must be <= 1e-5 or training refuses to start. The evidence (rows sha256, split identity, error) is saved in the checkpoint and train receipt; the gate requires it (Codex HOLD @ba6db8b). Not used for fitting or selection."
+ },
+ "memory_note": "Codex HOLD @ba6db8b: about 16.5M train rows x 1,324 float16 features = ~43.6 GB. value_arms.load fills one preallocated array shard by shard (one shard held beyond it), so the peak is about the data once plus training, against ultra's 96 GiB; peak RSS is recorded."
 }

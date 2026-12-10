@@ -236,3 +236,69 @@ def test_gate_reads_its_tests_and_gain_root_from_the_declaration():
     old = json.loads((ROOT / 'experiments' / 'value-arms.json').read_text())
     checks, _ = g.verdict('t9', old['gate'], parts, xe, {'pick_minus_served': 0.0}, [])
     assert set(checks) == {'original_auc', 'onpolicy_auc', 'xeval', 'onpolicy_gain'}
+
+
+def test_bounded_loader_matches_the_concatenating_path(tmp_path):
+    """Codex HOLD @ba6db8b (memory): the shard-by-shard fill gives exactly the rows, order and identities of the old path."""
+    import value_arms as va
+    cfg = json.loads(json.dumps(DECL))
+    cfg['roots'] = {'original': _root(tmp_path, 'a', 100, 12), 'roll': _root(tmp_path, 'b', 300, 12)}
+    cfg['selection'] = ['original']
+    cfg['common'].update(validation_games=3)
+    spec = {'data': ['original', 'roll'], 'phase': {'roll': 1}, 'weight': {'roll': 2.0}}
+    roots = va.check_roots(cfg, '/', spec['data'])
+    bounded, ib = va.load(cfg, spec, roots, None, 0)
+    concat, ic = va.load(cfg, spec, roots, 10 ** 9, 0)  # max_rows above the row count: the old path, no subsampling
+    assert ib == ic and all(np.array_equal(a, b) for a, b in zip(bounded, concat))
+    assert bounded[0].dtype == concat[0].dtype and len(bounded[1]) == 2 * 12 * 3
+
+
+def _grow_cfg(tmp_path):
+    import value_arms as va
+    torch.manual_seed(1)
+    base = ab.make_net(torch, 'tiles', ab.layout())
+    ref = tmp_path / 'ref.pt'
+    torch.save({'state': base.state_dict(), 'mean': torch.zeros(ab.WIDTH), 'sd': torch.ones(ab.WIDTH), 'size': None}, ref)
+    cfg = json.loads((ROOT / 'experiments' / 'value-t12.json').read_text())
+    cfg['reference'] = {'pt': str(ref), 'pt_sha256': va.sha256(ref)}
+    cfg['roots'] = {'original': _root(tmp_path, 'a', 100, 12), 't11': _root(tmp_path, 'c', 500, 12)}
+    cfg['selection'] = ['original']
+    cfg['common'].update(validation_games=3, batch=8)
+    cfg['step0_parity'] = dict(cfg['step0_parity'], rows=8)
+    cfg['arms'] = {'t12b': {'purpose': '', 'data': ['original'], 'init_from': 'reference', 'grow': 2,
+                            'common': {'learning_rate': 2e-4, 'epochs': 1}}}
+    conf = tmp_path / 't12.json'
+    conf.write_text(json.dumps(cfg))
+    return cfg, conf
+
+
+def test_grow_arm_records_step_zero_parity_and_the_gate_requires_it(tmp_path):
+    """Codex HOLD @ba6db8b (P1): t12b scores the declared real rows against the pinned reference before training."""
+    import value_arms as va
+    import value_arms_gate as g
+    cfg, conf = _grow_cfg(tmp_path)
+    out = va.main(['--config', str(conf), '--arm', 't12b', '--runs', '/', '--out', str(tmp_path / 'o'),
+                   '--device', 'cpu', '--epochs', '1'])
+    ev = out['step0_parity']
+    assert ev['pass'] and ev['max_abs_logit_error'] == 0.0 and ev['rows'] == 8 and ev['root'] == 't11'
+    assert out['peak_rss_bytes'] > 0
+    saved = torch.load(tmp_path / 'o' / 't12b.pt', weights_only=False)
+    assert saved['step0_parity'] == ev and len(saved['size']) and saved['size']['layers'] == ab.TILES_LAYERS + 2
+    assert g.parity_check(cfg, 't12b', saved) is True
+    assert g.parity_check(cfg, 't12b', {**saved, 'step0_parity': None}) is False  # missing evidence fails closed
+    assert g.parity_check(cfg, 't12b', {**saved, 'step0_parity': dict(ev, rows=4)}) is False
+    assert g.parity_check(cfg, 't12a', saved) is None
+
+
+def test_step_zero_parity_refuses_a_net_that_differs(tmp_path):
+    import value_arms as va
+    cfg, _ = _grow_cfg(tmp_path)
+    reference = torch.load(cfg['reference']['pt'], weights_only=False)
+    grown = ab.make_net(torch, 'tiles', ab.layout(), size={'layers': ab.TILES_LAYERS + 2})
+    va.grow_from(torch, grown, reference['state'], ab.TILES_LAYERS)
+    with torch.no_grad():
+        grown.encoder.layers[ab.TILES_LAYERS].linear2.weight.normal_(std=1e-2)  # a uniform shift would vanish in LayerNorm
+    with pytest.raises(ValueError, match='exceeds'):
+        va.step0_parity(torch, cfg, reference, grown, '/', torch.device('cpu'))
+    with pytest.raises(ValueError, match='declared step0_parity'):
+        va.step0_parity(torch, {k: v for k, v in cfg.items() if k != 'step0_parity'}, reference, grown, '/', torch.device('cpu'))
