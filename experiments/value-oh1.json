@@ -1,0 +1,113 @@
+{
+ "name": "value-oh1",
+ "stage": "offline gate (OH1: the served T9 value net fine-tuned on OpenHex 4p games)",
+ "decision": "Lane owner 2026-12-10 (OpenHex lane, catanai-t9 ladder bot): predeclare a T9 fine-tune on the public OpenHex 4p archive, gated on held-out OpenHex games with on-policy/original non-inferiority; ambitious targets per Jerry.",
+ "reference": {
+  "pt": "value-arms-v1/t9.pt",
+  "pt_sha256": "db4bc28e01b37dd74f963ff3b8cddd7789a0f22e8ace1a0bc73f99541cc60c12",
+  "note": "the served planner_pv2_tiles_va_t9 checkpoint (checkpoints/value_tiles_va_t9.meta.json pt_sha256; npz a20be3e1\u2026)"
+ },
+ "out_dir": "value-oh1-v1",
+ "roots": {
+  "openhex": {
+   "shards": "openhex-rows-v1",
+   "declaration": "openhex-rows-v1.json",
+   "validation_games": 200,
+   "pin": {
+    "arrays_sha256": "1596eefea8f454a5caa01bf8e014355d34e8f997eafc790004f6037bb3fad552",
+    "openhex_commit": "77febb9ff7c16335ec4e2d79009129a834ca400d"
+   }
+  },
+  "original": {
+   "shards": "value-v2-100k-shards",
+   "declaration": "value-v2-100k.json"
+  },
+  "onpolicy": {
+   "shards": "value-v2-tiles-shards",
+   "declaration": "value-v2-tiles.json"
+  },
+  "t11": {
+   "shards": "value-v2-t11-shards",
+   "declaration": "value-v2-t11.json"
+  }
+ },
+ "selection": [
+  "openhex"
+ ],
+ "common": {
+  "optimizer": "adamw",
+  "learning_rate": 0.0001,
+  "weight_decay": 0.05,
+  "schedule": "cosine",
+  "warmup_fraction": 0.03,
+  "augment": "one of the 12 hex symmetries per row per batch (encoder-v2 permutation applied before any structuring)",
+  "epochs": 6,
+  "batch": 4096,
+  "validation_games": 5000,
+  "seed": 0,
+  "epoch_selection": "lowest validation BCE of P(I win) on the last 200 train games of the openhex root (its own validation_games); never test"
+ },
+ "arms": {
+  "oh1a": {
+   "purpose": "T9 warm start (weights and standardization) fine-tuned on every OpenHex train row (414,016) plus an equal-size seeded sample (414,016 rows, ab.subsample seed 0) of on-policy train rows (anti-forgetting)",
+   "data": [
+    "openhex",
+    "onpolicy"
+   ],
+   "init_from": "reference",
+   "sample": {
+    "onpolicy": 414016
+   }
+  },
+  "oh1b": {
+   "purpose": "T9 warm start fine-tuned on OpenHex train rows only",
+   "data": [
+    "openhex"
+   ],
+   "init_from": "reference"
+  }
+ },
+ "gate": {
+  "reference_note": "every arm vs the served T9 on the same test rows; game-clustered bootstrap, 1000 resamples, seed 31; one-sided 1st-percentile lower bound (Bonferroni over 2 arms at .05 is .025; the 1st percentile is stricter)",
+  "tests": {
+   "openhex": 0.0,
+   "original": -0.01,
+   "onpolicy": -0.01
+  },
+  "all_arms": {
+   "original_test_lcb_gt": -0.01,
+   "onpolicy_test_lcb_gt": -0.01,
+   "xeval_margin": 0.002,
+   "xeval": "scripts/cross_eval_arch.py on runs/pv2-test-v2 (both receipts from this tree, no TTA, corpus recomputed): new pick - served >= reference pick - served - margin, new receipt eligible"
+  },
+  "capacity_arms": {
+   "arms": [
+    "oh1a",
+    "oh1b"
+   ],
+   "gain_root": "openhex",
+   "gain_lcb_gt": 0.0
+  },
+  "margin_note": "original/on-policy non-inferiority at -0.01 (T12 uses -0.005): deliberately looser because OpenHex opponents and rules (trading, bank-short production, timeouts) differ from our self-play, so some drift on our own distributions is the expected price of the gain.",
+  "selection": "among passing arms, the higher OpenHex-test AUC point; ties to oh1a (anti-forgetting)",
+  "reported": [
+   "test AUC, log loss, ECE10 on openhex (test split), original and on-policy tests",
+   "per-bot OpenHex test AUC (DONE.json bots; analysis only)",
+   "chosen epoch, train seconds"
+  ],
+  "on_fail": "recorded; no ladder version for that arm",
+  "on_pass": "(1) registering a new OpenHex ladder bot version with the selected arm is a separate owner decision (Jerry); (2) a separately predeclared JSettlers DEV of the selected arm vs planner_pv2_tiles_va_t9 (paired, seeds checked with scripts/check_seed_blocks.py)"
+ },
+ "power": {
+  "data": "openhex-rows-v1 DONE.json: 1,870 games selected; 1,868 converted (2 skipped: server log anomalies, listed); train 414,016 rows / 1,564 games; test 80,084 rows / 304 games; 33 bots; arrays_sha256 1596eefea8f454a5caa01bf8e014355d34e8f997eafc790004f6037bb3fad552",
+  "bar": "openhex test AUC(new) - AUC(T9) one-sided 1st-percentile lower bound > 0 (z = 2.326)",
+  "alternative_effect": 0.012,
+  "planning_sigma": 0.0037,
+  "power": 0.82,
+  "smoke": "served T9 (checkpoints/value_tiles_va_t9.npz, pt db4bc28e..., float32) on the 80,084 OpenHex test rows: AUC 0.7776, game-clustered bootstrap SE of AUC 0.0122. Paired SE of AUC(perturbed) - AUC(T9), weights x (1 + s N(0,1)), same bootstrap (1000, seed 31): s=0.05 logit corr 0.9986 SE 0.00059; s=0.15 corr 0.987 SE 0.0018; s=0.30 corr 0.940 SE 0.0037. Planning sigma takes the least correlated case (a fine-tune that moves logits by as much as s=0.30); power = Phi(0.012/0.0037 - 2.326) = 0.82. At sigma 0.0018 the same power holds at a gain of 0.0057.",
+  "note": "The planning SE comes from the 304 test games; the non-inferiority tests (original, on-policy) use those roots' existing test splits, already powered at -0.005 in value-t12.json, so -0.01 is looser."
+ },
+ "order": "after openhex-rows-v1 is converted (DONE.json sealed): train oh1a then oh1b on MPS from runs/value-arms-v1/t9.pt; gate each as it finishes (value_arms_gate.py --config experiments/value-oh1.json)",
+ "note": "Predeclared 2026-12-10 after converting openhex-rows-v1 and before any training on it. The t11 root is declared for the Stage-2 comparison and not read by this gate (only gate.tests roots are scored). Weights stay local (no committed weights).",
+ "on_pass": "(1) a predeclared OpenHex arena DEV of the selected arm vs planner_pv2_tiles_va_t9 (board #1 plan lane C; the arena, PR #101, must first pass its calibration against ladder ratings; paired seeds checked with scripts/check_seed_blocks.py); (2) registering a new OpenHex ladder bot version with the selected arm is a separate owner decision (Jerry). JSettlers is retired as a gate (Jerry 2026-12-10)."
+}
