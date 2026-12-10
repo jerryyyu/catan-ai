@@ -402,3 +402,56 @@ def test_decisions_read_the_observation_only():
             checked += 1
         game.apply(seat, pol[seat].choose(view, seat))
     assert checked >= 30
+
+
+# ------------------------------------------------------------------------------------------------ screen path
+@needs_model
+def test_screen_path_fails_closed_without_the_clone(tmp_path, monkeypatch):
+    """Regression (Codex HOLD @36f6f2a): under the arena's strict flag an A arm never falls back to T9."""
+    monkeypatch.setenv(ot.STRICT_ENV, '1')
+    with pytest.raises(ValueError, match='no fallback'):
+        variant('A', 1, clone_stem=tmp_path / 'absent')
+    monkeypatch.delenv(ot.STRICT_ENV)
+    fallback = variant('A', 1, clone_stem=tmp_path / 'absent')   # production keeps the T9 fallback ...
+    assert fallback.clone_status == 'missing'
+    with pytest.raises(ValueError, match='without the pinned clone'):
+        fallback.admission_identity()                               # ... but never passes admission
+
+
+def test_arena_and_policy_share_the_strict_flag():
+    sys.path.insert(0, str(ROOT))
+    from tools.openhex import arena
+    assert ot.STRICT_ENV == arena.STRICT_ENV
+
+
+@needs_clone
+def test_admission_identity_names_the_pinned_clone_and_table(tmp_path):
+    ident = variant('ETA', 1).admission_identity()
+    assert ident['switches'] == 'ETA' and ident['clone_status'] == 'loaded'
+    assert ident['clone_npz_sha256'] == ot.CLONE_NPZ_SHA256 and ident['clone_meta_sha256'] == ot.CLONE_META_SHA256
+    assert ident['acceptance_table_sha256'] == __import__('hashlib').sha256(ot.ACCEPTANCE_TABLE.read_bytes()).hexdigest()
+    assert variant('E', 1).admission_identity() == {'switches': 'E', 'clone_status': 'off'}
+    # metadata tampered alone (weights intact) is refused by the meta pin
+    stem = tmp_path / 'clone'
+    shutil.copy(f'{ot.CLONE_STEM}.npz', f'{stem}.npz')
+    meta = json.loads(Path(f'{ot.CLONE_STEM}.meta.json').read_text())
+    meta['max_offers_per_turn'] = 9
+    Path(f'{stem}.meta.json').write_text(json.dumps(meta))
+    with pytest.raises(ValueError, match='clone metadata'):
+        variant('A', 1, clone_stem=stem)
+
+
+@needs_clone
+def test_arena_admission_refuses_an_a_arm_without_its_clone(monkeypatch):
+    sys.path.insert(0, str(ROOT))
+    from tools.openhex import arena
+    monkeypatch.setenv(arena.STRICT_ENV, '0')   # teardown removes what admit() sets
+    config, _ = arena.load_config(ROOT / 'experiments' / 'openhex-tuned-dev.json')
+    record = arena.admit(dict(config, status='ready'))
+    oh = record['policies']['ours:planner_pv2_tiles_va_t9_oh']
+    assert oh['clone_npz_sha256'] == ot.CLONE_NPZ_SHA256 and oh['value_npz_sha256']
+    assert record['artifacts']['daddy-o-clone']['npz_sha256'] == ot.CLONE_NPZ_SHA256
+    monkeypatch.setattr(ot, 'CLONE_STEM', Path('/nonexistent/clone'))
+    with pytest.raises(arena.AdmissionRefused, match='no fallback'):
+        arena.admit(dict(config, status='ready', artifacts={}, matchups=[
+            m for m in config['matchups'] if 'plugin' not in ''.join(m['opponents'])]))

@@ -6,6 +6,7 @@ Tests that play the pinned reference engine skip when ``runs/external/openhex`` 
 random bots; no test needs NumPy or the served weights, and none makes a network call.
 """
 import copy
+import hashlib
 import json
 import math
 import random
@@ -491,3 +492,143 @@ def test_cli_refuses_existing_outputs_for_run_merge_and_pair(tmp_path):
         openhex_arena.run_matchup = original
     assert calls == [] and (tmp_path / 'run' / 'h.json').read_text() == 'completed'
     assert not (tmp_path / 'run' / 'summary.json').exists()
+
+
+# ------------------------------------------------------------------------------------------------- DEV admission
+DEV = ROOT / 'experiments' / 'openhex-tuned-dev.json'
+
+
+def _dev_config(tmp_path, monkeypatch, seeds=1500, specs=None, status='ready'):
+    """A ready DEV config like openhex-tuned-dev, with its one artifact as fake files under ``tmp_path``."""
+    monkeypatch.setattr(arena, 'ROOT', tmp_path)
+    stem = tmp_path / 'runs' / 'clone'
+    stem.parent.mkdir(parents=True, exist_ok=True)
+    Path(f'{stem}.npz').write_bytes(b'weights')
+    npz = hashlib.sha256(b'weights').hexdigest()
+    meta = json.dumps({'npz_sha256': npz}).encode()
+    Path(f'{stem}.meta.json').write_bytes(meta)
+    config = json.loads(DEV.read_text())
+    config.update(status=status, seeds=[9710000, seeds],
+                  artifacts={'clone': {'stem': 'runs/clone', 'npz_sha256': npz,
+                                       'meta_sha256': hashlib.sha256(meta).hexdigest()}})
+    if specs is not None:
+        config['matchups'] = [{'name': n, 'candidate': c, 'opponents': o} for n, c, o in specs]
+        config['gates'] = [dict(config['gates'][0], candidate=specs[0][0], control=specs[1][0])]
+        config['reported'] = []
+    return config, stem
+
+
+def test_dev_declaration_is_a_powered_predeclared_safety_screen():
+    config, _ = arena.load_config(DEV)
+    assert config['role'] == arena.DEV_ROLE and config['status'] != 'ready'
+    assert [g['field'] for g in config['gates']] == ['F1'] and config['gates'][0]['min_point'] is None
+    power = arena.check_power(config)
+    assert power['joint'] >= config['power']['power'] and power['seeds'] == 1500
+    smoke, _ = arena.load_config(ROOT / 'experiments' / 'openhex-tuned-smoke.json')
+    assert 'gates' not in smoke and smoke.get('role') != arena.DEV_ROLE and smoke['seeds'][0] != config['seeds'][0]
+
+
+@pytest.mark.parametrize('seeds', [1, 127, 600])
+def test_admission_refuses_an_underpowered_seed_count(seeds):
+    config, _ = arena.load_config(DEV)
+    config['seeds'] = [9710000, seeds]
+    with pytest.raises(arena.AdmissionRefused):
+        arena.check_power(config)
+
+
+def test_admission_checks_every_pinned_artifact(tmp_path, monkeypatch):
+    config, stem = _dev_config(tmp_path, monkeypatch)
+    assert arena.check_artifacts(config)['clone']['stem'] == 'runs/clone'
+    Path(f'{stem}.npz').write_bytes(b'other weights')
+    with pytest.raises(arena.AdmissionRefused, match='differs from the declared pins'):
+        arena.check_artifacts(config)
+    Path(f'{stem}.npz').unlink()
+    with pytest.raises(arena.AdmissionRefused, match='missing'):
+        arena.check_artifacts(config)
+
+
+def test_admission_refuses_a_plugin_seat_outside_the_declared_artifacts(tmp_path, monkeypatch):
+    monkeypatch.setenv(arena.STRICT_ENV, '0')   # teardown removes what admit() sets
+    other = 'plugin:tools.openhex.clone:make:runs/elsewhere'
+    config, _ = _dev_config(tmp_path, monkeypatch, specs=[
+        ('a', 'ours:random', ['ours:random', other, other]), ('b', 'ours:heuristic', ['ours:random', other, other])])
+    with pytest.raises(arena.AdmissionRefused, match='not a declared artifact stem'):
+        arena.admit(config)
+    assert arena.os.environ.get(arena.STRICT_ENV) == '1'   # set before any check: workers never fall back
+
+
+def test_admission_record_for_plain_seats(tmp_path, monkeypatch):
+    monkeypatch.setenv(arena.STRICT_ENV, '0')   # teardown removes what admit() sets
+    config, _ = _dev_config(tmp_path, monkeypatch, specs=[
+        ('a', 'ours:random', ['native:random'] * 3), ('b', 'ours:heuristic', ['native:random'] * 3)])
+    record = arena.admit(config)
+    assert set(record) == {'artifacts', 'policies', 'power'}
+    assert record['policies']['native:random'] == {'native': 'random'}
+    assert arena.admit({**config, 'role': 'smoke'}) is None
+
+
+def test_cli_refuses_an_underpowered_ready_dev_config_before_any_game(tmp_path, monkeypatch):
+    import openhex_arena as cli
+    monkeypatch.setenv(arena.STRICT_ENV, '0')   # teardown removes what admit() sets
+    config, _ = _dev_config(tmp_path, monkeypatch, seeds=4)
+    path = tmp_path / 'dev.json'
+    path.write_text(json.dumps(config))
+    out = tmp_path / 'out'
+    assert cli.main(['--config', str(path), '--out', str(out)]) == 2
+    assert not out.exists()
+
+
+def test_run_matchup_refuses_an_unadmitted_dev_config():
+    config, _ = arena.load_config(DEV)
+    with pytest.raises(arena.AdmissionRefused, match='only after admit'):
+        arena.run_matchup(config, 'x', config['matchups'][0], admission=None)
+
+
+def _dev_receipts(config, cand_shares, ctrl_shares, p95=40.0, rejected=0, seal=None):
+    seal = seal or {'artifacts': {'clone': {'npz_sha256': 'n'}}, 'policies': {}, 'power': {}}
+    out = {}
+    for name, shares in (('f1-oh', cand_shares), ('f1-t9', ctrl_shares)):
+        r = _receipt(name, shares, opponents=('ours:planner_pv2_tiles_va_t9',) * 3)
+        r['config'] = config
+        r['seeds'] = config['seeds']
+        r['admission'] = seal
+        r['think_ms_ours'] = {'n': 10, 'p50': 1.0, 'p95': p95, 'max': p95}
+        out[name] = r
+    out['f1-oh']['rejected_actions'] = rejected
+    return out
+
+
+def _gate_config(seeds):
+    config, _ = arena.load_config(DEV)
+    config = dict(config, seeds=[min(seeds), len(seeds)], reported=[])
+    return config
+
+
+def test_verdict_applies_every_gate_check_jointly():
+    seeds = list(range(9710000, 9710600))   # identical shares: floored LCB -.0168 > -.02 at 600 seeds
+    config = _gate_config(seeds)
+    rng = random.Random(8)
+    same = {s: rng.choice([0, .25, .5]) for s in seeds}
+    ok = arena.verdict(config, _dev_receipts(config, same, same))
+    assert ok['verdict'] == 'PASS' and all(ok['gates']['F1']['checks'].values())
+    slow = arena.verdict(config, _dev_receipts(config, same, same, p95=2500.0))
+    assert slow['verdict'] == 'FAIL' and not slow['gates']['F1']['checks']['p95_ms']
+    rejected = arena.verdict(config, _dev_receipts(config, same, same, rejected=1))
+    assert rejected['verdict'] == 'FAIL' and not rejected['gates']['F1']['checks']['rejected_actions']
+    worse = {s: max(0.0, v - .25) for s, v in same.items()}
+    assert arena.verdict(config, _dev_receipts(config, worse, same))['verdict'] == 'FAIL'
+
+
+def test_dev_pairs_need_matching_sealed_admissions():
+    seeds = list(range(9710000, 9710200))
+    config = _gate_config(seeds)
+    shares = {s: .25 for s in seeds}
+    receipts = _dev_receipts(config, shares, shares)
+    receipts['f1-t9'] = dict(receipts['f1-t9'], admission={'artifacts': {'clone': {'npz_sha256': 'other'}}})
+    with pytest.raises(arena.PairingRefused, match='different pinned artifacts'):
+        arena.verdict(config, receipts)
+    receipts['f1-t9'].pop('admission')
+    with pytest.raises(arena.PairingRefused, match='sealed admission'):
+        arena.verdict(config, receipts)
+    with pytest.raises(arena.PairingRefused, match='config differs'):
+        arena.verdict(dict(config, name='other'), _dev_receipts(config, shares, shares))

@@ -18,8 +18,9 @@ decisions; with every switch off the planner is the served ``planner_pv2_tiles_v
   acceptance-weighted gain clears ``OH_OFFER_MARGIN``, best first, at most ``OFFERS_PER_TURN`` distinct offers
   per turn.
 * **A (accept).** Incoming offers are answered by the daddy-o clone's ``response`` head
-  (experiments/openhex-clone-v1.json, pinned by ``CLONE_NPZ_SHA256``); without the clone file the T9 rule
-  answers (counted in ``stats``). A clone whose bytes differ from the pin is refused.
+  (experiments/openhex-clone-v1.json, pinned by ``CLONE_NPZ_SHA256`` and ``CLONE_META_SHA256``); without the
+  clone file the T9 rule answers (counted in ``stats``) except under ``STRICT_ENV`` (set by the arena's DEV
+  admission), where a missing clone refuses to start. A clone whose bytes differ from the pins is refused.
 
 Every decision reads the ``Observation`` only (the card-counted world of the served planner, the public board).
 """
@@ -28,6 +29,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import sys
 from collections import deque
 from pathlib import Path
@@ -43,6 +45,8 @@ ROOT = Path(__file__).resolve().parents[2]
 ACCEPTANCE_TABLE = ROOT / 'experiments' / 'openhex-trade-acceptance.json'
 CLONE_STEM = ROOT / 'runs' / 'openhex-clone-v1' / 'daddy-o' / 'clone'
 CLONE_NPZ_SHA256 = '2a11fead1420427f91c2542b3a5c0d7dc003b657062cf0201ca11c125f00f61d'
+CLONE_META_SHA256 = '44000474e7264abc63df319a825b9340c1aec6af5ba4f451219d41420b732580'
+STRICT_ENV = 'CATAN_ARENA_STRICT'   # tools/openhex/arena.STRICT_ENV: a DEV screen never falls back
 
 # Declared 2026-12-10 before any game (experiments/openhex-tuned-dev.json).
 SETTLE_MARGIN = 0.25        # logits: a settlement is played unless an alternative is better by more than this
@@ -184,16 +188,32 @@ class OpenHexTunedPlanner(ValueArmPlanner):
     def _load_clone(self, stem):
         npz, meta = Path(f'{stem}.npz'), Path(f'{stem}.meta.json')
         if not npz.exists() or not meta.exists():
+            if os.environ.get(STRICT_ENV) == '1':
+                raise ValueError(f'{stem}: the A switch needs the pinned daddy-o clone ({STRICT_ENV}=1: no fallback)')
             self.clone, self.clone_status = None, 'missing'
             return
         if hashlib.sha256(npz.read_bytes()).hexdigest() != CLONE_NPZ_SHA256:
             raise ValueError(f'{npz}: bytes differ from the pinned daddy-o clone {CLONE_NPZ_SHA256}')
+        if hashlib.sha256(meta.read_bytes()).hexdigest() != CLONE_META_SHA256:
+            raise ValueError(f'{meta}: bytes differ from the pinned daddy-o clone metadata {CLONE_META_SHA256}')
         if str(ROOT) not in sys.path:
             sys.path.insert(0, str(ROOT))
         from tools.openhex.clone import Featurizer, load_model
         self.clone = load_model(stem)  # checks schema, meta npz hash, the T9 pin and the parity probe
         self.clone_features = Featurizer()
         self.clone_status = 'loaded'
+
+    def admission_identity(self):
+        """What this planner loaded, for the arena's DEV admission; refuses an A switch without its clone."""
+        switches = ''.join(k for k in 'ETA' if getattr(self, k))
+        ident = {'switches': switches or 'off', 'clone_status': self.clone_status}
+        if self.A:
+            if self.clone_status != 'loaded':
+                raise ValueError(f'A switch without the pinned clone (status {self.clone_status})')
+            ident.update(clone_npz_sha256=CLONE_NPZ_SHA256, clone_meta_sha256=CLONE_META_SHA256)
+        if self.T:
+            ident['acceptance_table_sha256'] = hashlib.sha256(ACCEPTANCE_TABLE.read_bytes()).hexdigest()
+        return ident
 
     def _clone_answer(self, view, seat):
         cands = self.clone_features.build('trade_response', view, seat)
