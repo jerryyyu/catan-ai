@@ -16,7 +16,22 @@ from .inference import paired_normal_lcb, planned_seeds
 from .power import check_design, cluster_sigma, minimum_detectable_effect
 
 
+def _check_tiles_dtype(config):
+    from .tiles_value import current_tiles_dtype, resolve_dtype_name
+    declared = config.get('tiles_dtype')
+    if declared is not None and resolve_dtype_name(declared) != 'float64':
+        raise ValueError(
+            f'search_eval requires float64 TilesValueNet precision; got config tiles_dtype={declared!r}'
+        )
+    active = current_tiles_dtype()
+    if active != 'float64':
+        raise ValueError(
+            f'search_eval requires float64 TilesValueNet precision; active scope is {active!r}'
+        )
+
+
 def model_identity(config):
+    _check_tiles_dtype(config)
     policies = [config.get('candidate', 'mc'), config.get('control', 'heuristic')]
     policies.extend(n for panel in config['panels'] for n in panel['opponents'])
     if any(name.startswith('planner_unified_readout_') for name in policies):
@@ -179,13 +194,13 @@ def check_calibration(config, calibration, source):
         raise ValueError('inference calibration must match the declared variance_floor')
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument('--config', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--dev-result', type=Path)
     parser.add_argument('--calibration', type=Path)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     config = json.loads(args.config.read_text())
     source = source_files()
     checkpoint = model_identity(config)

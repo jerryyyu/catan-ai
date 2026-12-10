@@ -182,6 +182,9 @@ def make_policy(name: str, seed: int) -> Policy:
     if name == 'planner_pv2_exact':
         from .exact_search import TurnExactPlanner
         return TurnExactPlanner(rng)
+    if name == 'planner_pv2_tiles_t9_fix':
+        from .candidate_fixes import StrategyFixValueArmT9Planner
+        return StrategyFixValueArmT9Planner(rng)
     if name.startswith('planner_pv2_tiles_va_'):
         from .value_arms_serving import make
         return make(name[len('planner_pv2_tiles_va_'):], rng)
