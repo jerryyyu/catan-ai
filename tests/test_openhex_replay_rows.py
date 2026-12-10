@@ -193,3 +193,29 @@ def test_shards_are_deterministic_and_readable(tmp_path):
     assert total == expect == sum(a['rows'].values())
     with pytest.raises(FileExistsError):
         ohr.run(ARCHIVE, cfg, tmp_path / 'a', workers=1, log=lambda _: None)
+
+
+def test_rows_are_produced_only_on_the_verified_engine_and_admission_binds_it(tmp_path, monkeypatch):
+    """Codex HOLD @66e1289: the converter verifies the pinned OpenHex checkout first and records it; OH1 admission
+    refuses shards whose dataset digest or producing engine differs from the declaration's pin."""
+    pytest.importorskip('numpy')
+    import openhex_build
+    import value_arms as va
+    cfg = fixture_cfg()
+    done = ohr.run(ARCHIVE, cfg, tmp_path / 'ok', workers=1, log=lambda _: None)
+    assert done['openhex'] == openhex_build.verify() and done['openhex']['commit'] == openhex_build.OPENHEX_COMMIT
+
+    def wrong():
+        raise openhex_build.BuildIdentityError('open-hex checkout is at deadbeef')
+    monkeypatch.setattr(openhex_build, 'verify', wrong)
+    with pytest.raises(openhex_build.BuildIdentityError):
+        ohr.run(ARCHIVE, cfg, tmp_path / 'bad', workers=1, log=lambda _: None)
+    assert not (tmp_path / 'bad').exists()
+    decl = tmp_path / 'rows.json'
+    decl.write_text(json.dumps(cfg))
+    root = {'shards': str(tmp_path / 'ok'), 'declaration': str(decl),
+            'pin': {'arrays_sha256': done['arrays_sha256'], 'openhex_commit': done['openhex']['commit']}}
+    va.check_roots({'roots': {'openhex': root}}, '/', ['openhex'])
+    for key, bad in (('arrays_sha256', 'stale'), ('openhex_commit', 'deadbeef')):
+        with pytest.raises(ValueError, match='pinned'):
+            va.check_roots({'roots': {'openhex': {**root, 'pin': {**root['pin'], key: bad}}}}, '/', ['openhex'])

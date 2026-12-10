@@ -357,6 +357,8 @@ def run(archive: Path, cfg: dict, out: Path, workers: int = 1, limit_ids=None, l
     id list under a declaration made for it."""
     import numpy as np
     from artifact_guard import producer_provenance
+    import openhex_build  # Codex HOLD @66e1289: verify the pinned reference engine before producing any row
+    engine = openhex_build.verify()
     sel = select(archive, cfg)
     if limit_ids is not None:
         sel = {**sel, 'ids': list(limit_ids)}
@@ -395,7 +397,7 @@ def run(archive: Path, cfg: dict, out: Path, workers: int = 1, limit_ids=None, l
             'left_seat_rows_skipped': sum((r.get('stats') or {}).get('left_seat_rows_skipped', 0) for r in by_index.values()),
             'bots': [[b, bots[b], rows_by_bot.get(b, 0)] for b in sorted(bots)],
             'arrays_sha256': hashlib.sha256(''.join(written[k] for k in sorted(written)).encode()).hexdigest(),
-            'seconds': time.monotonic() - started, 'provenance': provenance}
+            'seconds': time.monotonic() - started, 'provenance': provenance, 'openhex': engine}
     with (out / 'DONE.json').open('x') as stream:
         json.dump(done, stream, indent=1)
     return done

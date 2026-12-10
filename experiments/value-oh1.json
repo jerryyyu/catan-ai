@@ -12,7 +12,11 @@
   "openhex": {
    "shards": "openhex-rows-v1",
    "declaration": "openhex-rows-v1.json",
-   "validation_games": 200
+   "validation_games": 200,
+   "pin": {
+    "arrays_sha256": "1596eefea8f454a5caa01bf8e014355d34e8f997eafc790004f6037bb3fad552",
+    "openhex_commit": "77febb9ff7c16335ec4e2d79009129a834ca400d"
+   }
   },
   "original": {
    "shards": "value-v2-100k-shards",
@@ -104,5 +108,6 @@
   "note": "The planning SE comes from the 304 test games; the non-inferiority tests (original, on-policy) use those roots' existing test splits, already powered at -0.005 in value-t12.json, so -0.01 is looser."
  },
  "order": "after openhex-rows-v1 is converted (DONE.json sealed): train oh1a then oh1b on MPS from runs/value-arms-v1/t9.pt; gate each as it finishes (value_arms_gate.py --config experiments/value-oh1.json)",
- "note": "Predeclared 2026-12-10 after converting openhex-rows-v1 and before any training on it. The t11 root is declared for the Stage-2 comparison and not read by this gate (only gate.tests roots are scored). Weights stay local (no committed weights)."
+ "note": "Predeclared 2026-12-10 after converting openhex-rows-v1 and before any training on it. The t11 root is declared for the Stage-2 comparison and not read by this gate (only gate.tests roots are scored). Weights stay local (no committed weights).",
+ "on_pass": "(1) a predeclared OpenHex arena DEV of the selected arm vs planner_pv2_tiles_va_t9 (board #1 plan lane C; the arena, PR #101, must first pass its calibration against ladder ratings; paired seeds checked with scripts/check_seed_blocks.py); (2) registering a new OpenHex ladder bot version with the selected arm is a separate owner decision (Jerry). JSettlers is retired as a gate (Jerry 2026-12-10)."
 }

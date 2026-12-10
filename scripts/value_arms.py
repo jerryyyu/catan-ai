@@ -115,6 +115,13 @@ def check_roots(cfg, runs, names):
         differ = [k for k in DATA_KEYS if made.get(k) != decl.get(k)]
         if differ:
             raise ValueError(f'{name}: shards not made under {root["declaration"]} (differs on {differ})')
+        pin = root.get('pin')
+        if pin:  # Codex HOLD @66e1289: the declared dataset digest and its producing engine bind admission
+            sealed = json.loads(done.read_text())
+            if sealed.get('arrays_sha256') != pin['arrays_sha256']:
+                raise ValueError(f'{name}: shard arrays differ from the pinned dataset digest')
+            if 'openhex_commit' in pin and (sealed.get('openhex') or {}).get('commit') != pin['openhex_commit']:
+                raise ValueError(f'{name}: shards were not produced on the pinned OpenHex engine')
         out[name] = (Path(runs) / root['shards'], decl['split'])
     return out
 
