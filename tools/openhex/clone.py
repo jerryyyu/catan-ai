@@ -55,7 +55,7 @@ import io
 import itertools
 import json
 import zipfile
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 
 from catan_ai.engine import RESOURCES, Resource
