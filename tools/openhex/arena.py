@@ -692,8 +692,11 @@ def pair(candidate: dict, control: dict) -> dict:
         seals = [r.get('admission') for r in (candidate, control)]
         if any(seal is None for seal in seals):
             raise PairingRefused('a DEV receipt without its sealed admission record')
-        if seals[0]['artifacts'] != seals[1]['artifacts']:
-            raise PairingRefused('candidate and control sealed different pinned artifacts')
+        if seals[0] != seals[1]:
+            differ = sorted(k for k in set(seals[0]) | set(seals[1]) if seals[0].get(k) != seals[1].get(k))
+            raise PairingRefused(f'candidate and control sealed different admissions (differ in {differ}); a DEV '
+                                 'declaration is paired only within one admission (artifacts, economic binding, '
+                                 'per-seat checkpoints, power)')
     clean = not candidate['source'].get('dirty', True) and not control['source'].get('dirty', True)
     eligible = n >= MIN_LCB_SEEDS and clean
     return {
@@ -723,10 +726,13 @@ def pair(candidate: dict, control: dict) -> dict:
 # * ``reported``: [{field, candidate, control}] pairs reported descriptively, never gated.
 # * ``power``: {power}: the joint probability, over the gates, of passing at each gate's ``alternative``.
 #
-# ``admit`` runs before any game: it refuses unless every artifact matches its pins, every policy seat loads
-# (a policy may expose ``admission_identity()``; it raises when a declared component is missing) and the seed
-# count reaches the declared power. It sets ``STRICT_ENV`` so spawned workers fail closed too. The record is
-# sealed into each receipt, re-checked after the games, and must agree between paired receipts.
+# ``admit`` runs before any game. It pins the served economic (fitted) checkpoint: an explicit
+# ``CATAN_PARAMETER_MODEL`` other than the served binding is refused, the variable is cleared and the served one
+# selected, and every seat's loaded ``model_hash`` must equal it. It refuses unless every artifact matches its
+# pins, every policy seat loads (a policy may expose ``admission_identity()``; it raises when a declared component
+# is missing) and the seed count reaches the declared power. It sets ``STRICT_ENV`` so spawned workers fail closed
+# too. The record (artifacts, economic binding, per-seat model/value/clone hashes, power) is sealed into each
+# receipt, re-checked after the games, and must be identical across every receipt paired or judged together.
 
 DEV_ROLE = 'dev'
 STRICT_ENV = 'CATAN_ARENA_STRICT'
@@ -785,11 +791,61 @@ def check_power(config: dict) -> dict:
     return {'seeds': seeds, 'target': target, 'joint': round(joint, 4), 'gates': per_gate}
 
 
+ECONOMIC_ENV = 'CATAN_PARAMETER_MODEL'
+
+
+def served_economic_binding() -> dict:
+    """The fitted (economic) checkpoint this snapshot serves on the running engine, with its sha256.
+
+    Python engine: the committed, source-bound ``checkpoints/planner_parameter.json``. Cython engine: the local
+    copy ``scripts/bind_cython_checkpoint.py`` parity-bound to that committed checkpoint (its receipt must name
+    the committed checkpoint's current hash, report identical weights and match the copy's bytes)."""
+    from catan_ai.engine import BACKEND
+    from catan_ai.local_checkpoint import CYTHON_PARAMETER_CHECKPOINT
+    from catan_ai.parameter_planner import SERVED_CHECKPOINT, load_parameters
+    try:
+        _, served, _ = load_parameters(SERVED_CHECKPOINT)
+    except (OSError, ValueError) as exc:
+        raise AdmissionRefused(f'served economic checkpoint does not load: {exc}') from exc
+    if BACKEND != 'cython':
+        return {'backend': BACKEND, 'checkpoint': 'checkpoints/planner_parameter.json', 'model_hash': served}
+    path = Path(CYTHON_PARAMETER_CHECKPOINT)
+    receipt_path = path.with_suffix('.receipt.json')
+    if not (path.exists() and receipt_path.exists()):
+        raise AdmissionRefused('no Cython-bound economic checkpoint (launch through scripts/cython_run.py)')
+    receipt = json.loads(receipt_path.read_text())
+    local = _sha256(path)
+    if (receipt.get('python_checkpoint_sha256') != served or receipt.get('checkpoint_sha256') != local
+            or receipt.get('weights_identical') is not True or Path(receipt.get('checkpoint', '')).resolve() != path.resolve()):
+        raise AdmissionRefused('the Cython-bound economic checkpoint is not parity-bound to the served one')
+    return {'backend': 'cython', 'checkpoint': 'checkpoints/planner_parameter.cython.json', 'model_hash': local,
+            'python_checkpoint_sha256': served, 'compatibility_trace_sha256': receipt.get('compatibility_trace_sha256')}
+
+
+def _pin_economic_binding() -> dict:
+    """Refuse any explicit economic-checkpoint override other than the served binding, then select the served one."""
+    binding = served_economic_binding()
+    override = os.environ.get(ECONOMIC_ENV)
+    if override:
+        try:
+            got = _sha256(Path(override))
+        except OSError as exc:
+            raise AdmissionRefused(f'{ECONOMIC_ENV}={override} is unreadable') from exc
+        if got != binding['model_hash']:
+            raise AdmissionRefused(f'{ECONOMIC_ENV}={override} (sha256 {got[:12]}) is not the served economic binding '
+                                   f'{binding["model_hash"][:12]}; a DEV screen plays only the served checkpoint')
+    os.environ.pop(ECONOMIC_ENV, None)          # cleared; make_policy selects the served binding again
+    from catan_ai.local_checkpoint import select_parameter_checkpoint
+    select_parameter_checkpoint()
+    return binding
+
+
 def admit(config: dict) -> dict | None:
     """The sealed admission record of a DEV config (None for any other config); refuses before any game."""
     if config.get('role') != DEV_ROLE:
         return None
     os.environ[STRICT_ENV] = '1'   # spawned workers inherit it: a policy never falls back during the screen
+    economic = _pin_economic_binding()
     artifacts = check_artifacts(config)
     power = check_power(config)
     stems = {a['stem']: name for name, a in artifacts.items()}
@@ -814,6 +870,11 @@ def admit(config: dict) -> dict | None:
                 meta = getattr(getattr(policy, 'net', None), 'meta', None) or {}
                 if meta.get('npz_sha256'):
                     ident['value_npz_sha256'] = meta['npz_sha256']
+                model_hash = getattr(policy, 'model_hash', None)
+                if model_hash is not None and model_hash != economic['model_hash']:
+                    raise AdmissionRefused(f'{spec}: loaded economic checkpoint {model_hash[:12]}, not the served '
+                                           f'binding {economic["model_hash"][:12]}')
+                ident['model_hash'] = model_hash
             except (OSError, ValueError) as exc:
                 raise AdmissionRefused(f'{spec}: {exc}') from exc
             clone = ident.get('clone_npz_sha256')
@@ -822,7 +883,7 @@ def admit(config: dict) -> dict | None:
             policies[spec] = {'policy': seat['policy'], **ident}
         else:
             policies[spec] = {'native': seat['bot']}
-    return {'artifacts': artifacts, 'policies': policies, 'power': power}
+    return {'artifacts': artifacts, 'economic': economic, 'policies': policies, 'power': power}
 
 
 def check_declared(receipt: dict, name: str | None = None, config: dict | None = None, label: str = 'receipt') -> None:
@@ -867,6 +928,9 @@ def verdict(config: dict, receipts: dict[str, dict]) -> dict:
         if receipt.get('config') != config:
             raise PairingRefused(f'{name}: receipt config differs from the declaration')
         check_declared(receipt, name=name, config=config, label=name)
+    seals = [r.get('admission') for r in receipts.values()]
+    if any(seal is None for seal in seals) or any(seal != seals[0] for seal in seals):
+        raise PairingRefused('the receipts of a DEV verdict must share one sealed admission')
     gates = {}
     for g in config['gates']:
         try:

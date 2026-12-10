@@ -236,7 +236,8 @@
   "fail_closed": "admit sets CATAN_ARENA_STRICT=1 for the run and its spawned workers; under it the A switch raises on a missing clone instead of falling back (the production fallback stays outside the screen)",
   "sealed": "the admission record (artifact hashes, per-seat identities incl. clone and value-net hashes, power) is written into every receipt, re-checked after each matchup, and must agree between paired receipts",
   "launch": "uv run --group native --with numpy python scripts/cython_run.py -- uv run --group native --with numpy python scripts/openhex_arena.py --config experiments/openhex-tuned-dev.json --out runs/openhex-tuned-dev-v1 --workers 8",
-  "verdict": "python scripts/openhex_arena.py --verdict experiments/openhex-tuned-dev.json runs/openhex-tuned-dev-v1 --out runs/openhex-tuned-dev-v1/verdict.json"
+  "verdict": "python scripts/openhex_arena.py --verdict experiments/openhex-tuned-dev.json runs/openhex-tuned-dev-v1 --out runs/openhex-tuned-dev-v1/verdict.json",
+  "economic": "Every ours seat must load the served economic (fitted) checkpoint: on Python the committed checkpoints/planner_parameter.json, on Cython the local copy parity-bound to it by scripts/bind_cython_checkpoint.py (cython_run rebinds at launch). An explicit CATAN_PARAMETER_MODEL other than that binding is refused; the variable is then cleared and the served binding selected. Each seat's actual model_hash (with its value-net and clone hashes) and the binding are sealed, and pair/verdict require the full admission seal to be identical across every receipt judged together (Codex HOLD on #108 @014c718)."
  },
  "latency": {
   "gate": "per-decision p95 <= 2000 ms for the gated candidate (think_ms_ours.p95; a merged receipt uses its largest shard p95, an upper bound), applied by arena.verdict",

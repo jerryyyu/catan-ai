@@ -446,10 +446,14 @@ def test_arena_admission_refuses_an_a_arm_without_its_clone(monkeypatch):
     sys.path.insert(0, str(ROOT))
     from tools.openhex import arena
     monkeypatch.setenv(arena.STRICT_ENV, '0')   # teardown removes what admit() sets
+    monkeypatch.setenv(arena.ECONOMIC_ENV, '')
+    monkeypatch.delenv(arena.ECONOMIC_ENV)
     config, _ = arena.load_config(ROOT / 'experiments' / 'openhex-tuned-dev.json')
     record = arena.admit(dict(config, status='ready'))
     oh = record['policies']['ours:planner_pv2_tiles_va_t9_oh']
     assert oh['clone_npz_sha256'] == ot.CLONE_NPZ_SHA256 and oh['value_npz_sha256']
+    assert oh['model_hash'] == record['economic']['model_hash'] == record['policies'][
+        'ours:planner_pv2_tiles_va_t9']['model_hash']
     assert record['artifacts']['daddy-o-clone']['npz_sha256'] == ot.CLONE_NPZ_SHA256
     monkeypatch.setattr(ot, 'CLONE_STEM', Path('/nonexistent/clone'))
     with pytest.raises(arena.AdmissionRefused, match='no fallback'):

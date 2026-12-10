@@ -498,8 +498,24 @@ def test_cli_refuses_existing_outputs_for_run_merge_and_pair(tmp_path):
 DEV = ROOT / 'experiments' / 'openhex-tuned-dev.json'
 
 
+def _served_binding(monkeypatch):
+    """The real served economic binding on the Python engine; on a Cython build without a local bind (CI's native
+    job) the committed checkpoint stands in for it, so admission tests run on both engines."""
+    from catan_ai.engine import BACKEND
+    from catan_ai.parameter_planner import SERVED_CHECKPOINT
+    monkeypatch.setenv(arena.ECONOMIC_ENV, '')   # registered, so teardown restores what admit() clears/selects
+    monkeypatch.delenv(arena.ECONOMIC_ENV)
+    if BACKEND == 'cython':
+        binding = {'backend': 'cython-test', 'checkpoint': 'checkpoints/planner_parameter.json',
+                   'model_hash': hashlib.sha256(SERVED_CHECKPOINT.read_bytes()).hexdigest()}
+        monkeypatch.setattr(arena, 'served_economic_binding', lambda: binding)
+        monkeypatch.setattr('catan_ai.local_checkpoint.CYTHON_PARAMETER_CHECKPOINT', Path('/nonexistent/cython.json'))
+    return arena.served_economic_binding()
+
+
 def _dev_config(tmp_path, monkeypatch, seeds=1500, specs=None, status='ready'):
     """A ready DEV config like openhex-tuned-dev, with its one artifact as fake files under ``tmp_path``."""
+    _served_binding(monkeypatch)
     monkeypatch.setattr(arena, 'ROOT', tmp_path)
     stem = tmp_path / 'runs' / 'clone'
     stem.parent.mkdir(parents=True, exist_ok=True)
@@ -567,7 +583,7 @@ def test_admission_record_for_plain_seats(tmp_path, monkeypatch):
     config, _ = _dev_config(tmp_path, monkeypatch, specs=[
         ('a', 'ours:random', ['native:random'] * 3), ('b', 'ours:heuristic', ['native:random'] * 3)])
     record = arena.admit(config)
-    assert set(record) == {'artifacts', 'policies', 'power'}
+    assert set(record) == {'artifacts', 'economic', 'policies', 'power'}
     assert record['policies']['native:random'] == {'native': 'random'}
     assert arena.admit({**config, 'role': 'smoke'}) is None
 
@@ -639,7 +655,9 @@ def test_dev_pairs_need_matching_sealed_admissions():
     shares = {s: .25 for s in seeds}
     receipts = _dev_receipts(config, shares, shares)
     receipts['f1-t9'] = dict(receipts['f1-t9'], admission={'artifacts': {'clone': {'npz_sha256': 'other'}}})
-    with pytest.raises(arena.PairingRefused, match='different pinned artifacts'):
+    with pytest.raises(arena.PairingRefused, match='different admissions'):
+        arena.pair(receipts['f1-oh'], receipts['f1-t9'])
+    with pytest.raises(arena.PairingRefused, match='share one sealed admission'):
         arena.verdict(config, receipts)
     receipts['f1-t9'].pop('admission')
     with pytest.raises(arena.PairingRefused, match='sealed admission'):
@@ -705,3 +723,58 @@ def test_a_gate_cannot_pair_a_matchup_with_itself():
     config['gates'] = [dict(config['gates'][0], control='f1-oh')]
     with pytest.raises(ValueError, match='same matchup'):
         arena.validate_config(config)
+
+
+# Regressions for Codex HOLD @014c718: one economic (fitted) checkpoint per DEV screen, sealed and compared.
+def _alternative_economic_checkpoint(tmp_path):
+    """A second checkpoint bound to the same source revision (it loads), with different weights."""
+    from catan_ai.parameter_planner import SERVED_CHECKPOINT, load_parameters
+    data = json.loads(SERVED_CHECKPOINT.read_text())
+    data['weights'] = [w * (1 + 1e-6) for w in data['weights']]
+    path = tmp_path / 'planner_parameter.alt.json'
+    path.write_text(json.dumps(data, indent=1) + '\n')
+    _, served, _ = load_parameters(SERVED_CHECKPOINT)
+    _, alt, _ = load_parameters(path)
+    assert alt != served
+    return path
+
+
+@pytest.mark.skipif(__import__('catan_ai.engine', fromlist=['BACKEND']).BACKEND != 'python',
+                    reason='the committed economic checkpoint is bound to the pure-Python engine (Cython binds locally)')
+def test_admission_refuses_a_second_source_bound_economic_checkpoint(tmp_path, monkeypatch):
+    monkeypatch.setenv(arena.STRICT_ENV, '0')
+    config, _ = _dev_config(tmp_path, monkeypatch, specs=[
+        ('a', 'ours:planner_parameter', ['native:random'] * 3), ('b', 'ours:heuristic', ['native:random'] * 3)])
+    monkeypatch.setenv(arena.ECONOMIC_ENV, str(_alternative_economic_checkpoint(tmp_path)))
+    with pytest.raises(arena.AdmissionRefused, match='not the served economic binding'):
+        arena.admit(config)
+
+
+@pytest.mark.skipif(__import__('catan_ai.engine', fromlist=['BACKEND']).BACKEND != 'python',
+                    reason='the committed economic checkpoint is bound to the pure-Python engine (Cython binds locally)')
+def test_admission_seals_each_seats_economic_checkpoint(tmp_path, monkeypatch):
+    monkeypatch.setenv(arena.STRICT_ENV, '0')
+    config, _ = _dev_config(tmp_path, monkeypatch, specs=[
+        ('a', 'ours:planner_parameter', ['native:random'] * 3), ('b', 'ours:heuristic', ['native:random'] * 3)])
+    binding = arena.served_economic_binding()
+    monkeypatch.setenv(arena.ECONOMIC_ENV, str(ROOT / binding['checkpoint']))   # the served binding itself is fine
+    record = arena.admit(config)
+    assert record['economic'] == binding
+    assert record['policies']['ours:planner_parameter']['model_hash'] == binding['model_hash']
+    assert record['policies']['ours:heuristic']['model_hash'] is None
+
+
+def test_pairing_refuses_receipts_sealed_with_different_economic_checkpoints():
+    config, ctrl, better = _strong_pair()
+    seal = {'artifacts': {'clone': {'npz_sha256': 'n'}}, 'economic': {'model_hash': 'a' * 64},
+            'policies': {'ours:planner_pv2_tiles_va_t9': {'model_hash': 'a' * 64}}, 'power': {}}
+    other = copy.deepcopy(seal)
+    other['policies']['ours:planner_pv2_tiles_va_t9']['model_hash'] = 'b' * 64
+    cand = _dev_receipt(config, 'f1-oh', better, seal=seal)
+    assert arena.verdict(config, {'f1-oh': cand, 'f1-t9': _dev_receipt(config, 'f1-t9', ctrl, seal=seal)})[
+        'verdict'] == 'PASS'
+    ctrl_other = _dev_receipt(config, 'f1-t9', ctrl, seal=other)
+    with pytest.raises(arena.PairingRefused, match="different admissions.*policies"):
+        arena.pair(cand, ctrl_other)
+    with pytest.raises(arena.PairingRefused, match='share one sealed admission'):
+        arena.verdict(config, {'f1-oh': cand, 'f1-t9': ctrl_other})
