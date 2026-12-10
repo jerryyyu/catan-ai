@@ -34,6 +34,12 @@ def test_declarations_are_consistent():
     t10 = json.loads((ROOT / 'experiments' / 'value-data-t10.json').read_text())
     assert t10['policy'] == 'planner_pv2_tiles_va_t9_explore' and t10['seeds'] == [3500000, 100000]
     assert t10['split'] == {'train': [3500000, 95000], 'test': [3595000, 5000]}
+    t11 = json.loads((ROOT / 'experiments' / 'value-data-t11.json').read_text())
+    assert t11['policy'] == t10['policy'] and t11['seeds'] == [3600000, 400000]
+    assert t11['split'] == {'train': [3600000, 380000], 'test': [3980000, 20000]}
+    assert t11['seeds'][0] >= t10['seeds'][0] + t10['seeds'][1]  # disjoint from T10
+    assert {k: t11[k] for k in ('max_turns', 'decision_rate', 'candidates', 'playouts', 'value_points', 'schema')} == \
+        {k: t10[k] for k in ('max_turns', 'decision_rate', 'candidates', 'playouts', 'value_points', 'schema')}
     assert 'self_served' in dev['tables'] and 'jsettlers' in dev['tables']
 
 
