@@ -46,6 +46,8 @@ from .value_arms_serving import PlacementValuePlanner, ValueArmPlanner
 
 ROOT = Path(__file__).resolve().parents[2]
 ACCEPTANCE_TABLE = ROOT / 'experiments' / 'openhex-trade-acceptance.json'
+# The bytes the DEV scored (receipts openhex-p1-et-dev-v1 record this digest); the served P1+E+T refuses any other.
+ACCEPTANCE_TABLE_SHA256 = '55cee68d4a221a4139302aeafc9d6af8de677d788c7745750d6905f347a98fd8'
 CLONE_STEM = ROOT / 'runs' / 'openhex-clone-v1' / 'daddy-o' / 'clone'
 CLONE_NPZ_SHA256 = '2a11fead1420427f91c2542b3a5c0d7dc003b657062cf0201ca11c125f00f61d'
 CLONE_META_SHA256 = '44000474e7264abc63df319a825b9340c1aec6af5ba4f451219d41420b732580'
@@ -154,9 +156,12 @@ def race_value(state, seat):
 
 
 # ------------------------------------------------------------------------------------------------ trade table
-def load_acceptance(path=ACCEPTANCE_TABLE):
-    data = json.loads(Path(path).read_text())
-    return data['table']
+def load_acceptance(path=None):
+    path = ACCEPTANCE_TABLE if path is None else path
+    raw = Path(path).read_bytes()
+    if hashlib.sha256(raw).hexdigest() != ACCEPTANCE_TABLE_SHA256:
+        raise ValueError(f'{Path(path).name}: bytes differ from the pinned acceptance table {ACCEPTANCE_TABLE_SHA256}')
+    return json.loads(raw)['table']
 
 
 def acceptance(table, shape, get):

@@ -1,5 +1,5 @@
-"""Serving chain below the 2026-12-10 default (P1, tests/test_p1_t10_serving.py):
-planner_pv2_tiles_va_p1 -> planner_pv2_tiles_va_t9 -> planner_pv2_tiles -> planner_offer_accept -> Tactical.
+"""Serving chain below the 2026-12-10 default (P1+E+T, tests/test_serve_p1_et.py; P1, tests/test_p1_t10_serving.py):
+planner_pv2_tiles_va_p1_oh_et -> planner_pv2_tiles_va_p1 -> planner_pv2_tiles_va_t9 -> planner_pv2_tiles -> planner_offer_accept -> Tactical.
 
 The value-weight files are local artifacts (never committed), so CI has none. The
 positive paths use synthetic exports with the real layout (random weights, their own
@@ -27,7 +27,8 @@ REAL_STEM = tiles_value.TILES_V1
 REAL_CHECKPOINTS = value_arms_serving.CHECKPOINTS
 REAL_T9_STEM = REAL_CHECKPOINTS / 'value_tiles_va_t9'
 REAL_P1_STEM = REAL_CHECKPOINTS / 'value_tiles_va_p1'
-SERVED = 'planner_pv2_tiles_va_p1'
+SERVED = 'planner_pv2_tiles_va_p1_oh_et'
+P1 = 'planner_pv2_tiles_va_p1'
 P1_REASON = 'P1 placement weights missing or unverified'
 P1_ABSENT = "FileNotFoundError: [Errno 2] No such file or directory: 'value_tiles_va_p1.meta.json'"
 T9_REASON = 'T9 value weights missing or unverified'
@@ -110,7 +111,7 @@ def test_t9_is_the_first_fallback_without_p1_weights(synthetic, t9):
     assert client.get('/api/bots').json() == {
         'default': 'planner_pv2_tiles_va_t9', 'served': SERVED, 'served_available': False,
         'fallback_reason': P1_REASON, 'fallback_detail': P1_ABSENT, 'checkpoint_available': True,
-        't9_available': True, 'tiles_available': True}
+        'p1_available': False, 't9_available': True, 'tiles_available': True}
     created = client.post('/api/games', json={'seed': 4})
     assert created.status_code == 200 and created.json()['opponent'] == 'planner_pv2_tiles_va_t9'
     session = sessions[created.json()['game_id']]
@@ -162,7 +163,7 @@ def test_missing_t9_weights_fall_back_to_tiles(synthetic, tmp_path):
         'default': 'planner_pv2_tiles', 'served': SERVED, 'served_available': False,
         'fallback_reason': T9_REASON,
         'fallback_detail': "FileNotFoundError: [Errno 2] No such file or directory: 'value_tiles_va_t9.meta.json'",
-        'checkpoint_available': True, 't9_available': False, 'tiles_available': True}
+        'checkpoint_available': True, 'p1_available': False, 't9_available': False, 'tiles_available': True}
     created = client.post('/api/games', json={'seed': 4}).json()
     assert created['opponent'] == 'planner_pv2_tiles'
     session = sessions[created['game_id']]
@@ -170,7 +171,7 @@ def test_missing_t9_weights_fall_back_to_tiles(synthetic, tmp_path):
     assert session.metadata['value_sha256'] == sha
     records = tmp_path / 'records'
     count = len(list(records.glob('*.json')))
-    for name in (SERVED, 'planner_pv2_tiles_va_t9'):
+    for name in (SERVED, P1, 'planner_pv2_tiles_va_t9'):
         assert client.post('/api/games', json={'seed': 4, 'opponent': name}).status_code == 503
     assert len(list(records.glob('*.json'))) == count
 
@@ -205,13 +206,13 @@ def test_both_weights_missing_fall_back_to_offer_accept(tmp_path):
         'default': 'planner_offer_accept', 'served': SERVED, 'served_available': False,
         'fallback_reason': TILES_REASON,
         'fallback_detail': "FileNotFoundError: [Errno 2] No such file or directory: 'absent.npz'",
-        'checkpoint_available': True, 't9_available': False, 'tiles_available': False}
+        'checkpoint_available': True, 'p1_available': False, 't9_available': False, 'tiles_available': False}
     created = client.post('/api/games', json={'seed': 4}).json()
     assert created['opponent'] == 'planner_offer_accept'
     assert all(type(bot) is AcceptanceOfferPlanner for bot in sessions[created['game_id']].bots.values())
     records = tmp_path / 'records'
     count = len(list(records.glob('*.json')))
-    for name in (SERVED, 'planner_pv2_tiles_va_t9', 'planner_pv2_tiles'):
+    for name in (SERVED, P1, 'planner_pv2_tiles_va_t9', 'planner_pv2_tiles'):
         assert client.post('/api/games', json={'seed': 4, 'opponent': name}).status_code == 503
     assert len(list(records.glob('*.json'))) == count
 
@@ -252,7 +253,7 @@ def test_numpy_absent_falls_back(synthetic, t9, monkeypatch):
     assert info['fallback_reason'] == TILES_REASON
     assert info['fallback_detail'].startswith('ImportError') or info['fallback_detail'].startswith('ModuleNotFound')
     assert client.post('/api/games', json={'seed': 4}).json()['opponent'] == 'planner_offer_accept'
-    for name in (SERVED, 'planner_pv2_tiles_va_t9', 'planner_pv2_tiles'):
+    for name in (SERVED, P1, 'planner_pv2_tiles_va_t9', 'planner_pv2_tiles'):
         assert client.post('/api/games', json={'seed': 4, 'opponent': name}).status_code == 503
 
 
@@ -263,14 +264,14 @@ def test_unbound_checkpoint_falls_back_to_tactical(synthetic, t9, tmp_path, monk
     info = client.get('/api/bots').json()
     assert {k: v for k, v in info.items() if k != 'fallback_detail'} == {
         'default': 'tactical', 'served': SERVED, 'served_available': False,
-        'fallback_reason': UNBOUND_REASON, 'checkpoint_available': False, 't9_available': False,
+        'fallback_reason': UNBOUND_REASON, 'checkpoint_available': False, 'p1_available': False, 't9_available': False,
         'tiles_available': False}
     assert info['fallback_detail'] == "FileNotFoundError: [Errno 2] No such file or directory: 'missing.json'"
     assert str(tmp_path) not in json.dumps(info)
     created = client.post('/api/games', json={'seed': 4}).json()
     assert created['opponent'] == 'tactical'
     assert all(isinstance(bot, TacticalBot) for bot in sessions[created['game_id']].bots.values())
-    for name in (SERVED, 'planner_pv2_tiles_va_t9', 'planner_pv2_tiles'):
+    for name in (SERVED, P1, 'planner_pv2_tiles_va_t9', 'planner_pv2_tiles'):
         assert client.post('/api/games', json={'seed': 4, 'opponent': name}).status_code == 503
 
 
