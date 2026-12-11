@@ -47,3 +47,14 @@ The 16-worker cache on Ultra is `runs/unified-t13-train-cache-v2`, produced at `
 `experiments/unified-t13-openhex-dev-v1.json` reserves the fresh paired comparison against three copies of the P1+E+T control. It fixes 256 boards with four rotations and a +3 percentage-point point bar with a positive one-sided 95% lower bound. At +5 pp and planning SD .30, the arena power reader reports 0.8466. If a stronger policy is approved before the screen, the comparator must be updated and pinned before any games.
 
 `scripts/screen_t13_graph.py` binds the offline and actual-policy latency receipts to both evaluated checkpoints. It takes the graph arm if value, recall and latency pass, otherwise the flat arm if its value and latency pass. It writes a no-pass result without opening the OpenHex arena when neither qualifies. For a selected arm the script checks that the loaded model matches the bound checkpoint before play, records the resolved comparison and seals raw receipts and the paired verdict.
+
+Reproduce the offline decision from the saved predictions and timing samples. Include the optional screen arguments once its verdict is sealed.
+
+```sh
+python scripts/verify_t13_graph.py \
+  --declaration experiments/unified-t13-encoder-v1.json \
+  --flat runs/unified-t13-flat-v1 --graph runs/unified-t13-graph-v1 \
+  --offline runs/unified-t13-offline-v1 --latency runs/unified-t13-latency-v1.json \
+  --screen-declaration experiments/unified-t13-openhex-dev-v1.json \
+  --screen runs/unified-t13-openhex-dev-v1
+```

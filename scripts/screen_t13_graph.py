@@ -41,6 +41,40 @@ def _write(path, data):
     publish(path, lambda tmp: tmp.write_text(json.dumps(data, indent=2) + '\n'))
 
 
+def verify_offline_inventory(directory, declaration, offline):
+    if offline['t13_done_sha256'] != declaration['t13_done_sha256']:
+        raise ValueError('offline comparison does not bind T13')
+    test_shards = (declaration['test'][1] + 4999) // 5000
+    inventory = {f'test-{index:04d}.npz' for index in range(test_shards)}
+    if set(offline['shards']) != inventory:
+        raise ValueError('offline prediction inventory is incomplete')
+    for name, sha in offline['shards'].items():
+        if file_sha256(directory / name) != sha:
+            raise ValueError(f'{name}: sealed offline predictions changed')
+
+
+def strength_verdict(bound, receipts):
+    final = verdict(bound, receipts)
+    check = final['gates']['F1']
+    healthy = all(row['truncated'] == row['rejected_actions'] == row['unhealthy'] == 0 for row in receipts.values())
+    check['checks']['both_matchups_healthy'] = healthy
+    check['pass'] = check['pass'] and healthy
+    final['verdict'] = 'PASS' if check['pass'] else 'FAIL'
+    return final
+
+
+def bind_screen(template, selection_record, checkpoint_sha):
+    candidate = 'ours:' + PREFIX + selection_record['arm']
+    control = template['control']
+    seats = [control] * 3
+    matchups = [
+        {'name': 'unified-t13', 'candidate': candidate, 'opponents': seats},
+        {'name': 'p1-et', 'candidate': control, 'opponents': seats},
+    ]
+    return dict(template, status='ready', matchups=matchups,
+                selection={**selection_record, 'checkpoint_sha256': checkpoint_sha})
+
+
 def run(args):
     if BACKEND != 'cython':
         raise ValueError('run the comparison through scripts/cython_run.py')
@@ -58,15 +92,7 @@ def run(args):
     if (offline['declaration_sha256'] != declaration_sha or latency['declaration_sha256'] != declaration_sha
             or offline['arms'] != digests or latency['models'] != digests):
         raise ValueError('offline and latency receipts must bind the same evaluated checkpoints')
-    if offline['t13_done_sha256'] != declaration['t13_done_sha256']:
-        raise ValueError('offline comparison does not bind T13')
-    test_shards = (declaration['test'][1] + 4999) // 5000
-    inventory = {f'test-{index:04d}.npz' for index in range(test_shards)}
-    if set(offline['shards']) != inventory:
-        raise ValueError('offline prediction inventory is incomplete')
-    for name, sha in offline['shards'].items():
-        if file_sha256(args.offline / name) != sha:
-            raise ValueError(f'{name}: sealed offline predictions changed')
+    verify_offline_inventory(args.offline, declaration, offline)
 
     arm = selection(declaration, offline, latency)
     selection_record = {'arm': arm, 'screen_declaration_sha256': file_sha256(args.screen),
@@ -82,14 +108,7 @@ def run(args):
         raise ValueError('an arena screen needs a clean committed checkout')
     checkpoint = arms[arm][1]
     candidate = 'ours:' + PREFIX + arm
-    control = template['control']
-    seats = [control] * 3
-    matchups = [
-        {'name': 'unified-t13', 'candidate': candidate, 'opponents': seats},
-        {'name': 'p1-et', 'candidate': control, 'opponents': seats},
-    ]
-    bound = dict(template, status='ready', matchups=matchups,
-                 selection={**selection_record, 'checkpoint_sha256': digests[arm]})
+    bound = bind_screen(template, selection_record, digests[arm])
     validate_config(bound)
     os.environ['CATAN_UNIFIED_T13_MODEL'] = str(checkpoint.resolve())
     os.environ['CATAN_UNIFIED_T13_SHA256'] = digests[arm]
@@ -102,19 +121,14 @@ def run(args):
     _write(config_path, bound)
     config_sha = file_sha256(config_path)
     receipts = {}
-    for matchup in matchups:
+    for matchup in bound['matchups']:
         receipt = run_matchup(bound, config_sha, matchup, workers=template['workers'], admission=admission)
         if receipt['source'] != identity or admit(bound) != admission:
             raise ValueError('policy identity changed during an arena matchup')
         name = matchup['name']
         _write(args.output / f'{name}.json', receipt)
         receipts[name] = receipt
-    final = verdict(bound, receipts)
-    check = final['gates']['F1']
-    healthy = all(row['truncated'] == row['rejected_actions'] == row['unhealthy'] == 0 for row in receipts.values())
-    check['checks']['both_matchups_healthy'] = healthy
-    check['pass'] = check['pass'] and healthy
-    final['verdict'] = 'PASS' if check['pass'] else 'FAIL'
+    final = strength_verdict(bound, receipts)
     final['receipt_sha256'] = {name: file_sha256(args.output / f'{name}.json') for name in receipts}
     _write(args.output / 'verdict.json', final)
     print(json.dumps(final, indent=2), flush=True)
