@@ -65,6 +65,7 @@ SHARED_IDENTITY = (('source_revision', ('source_revision',)),
                    ('all_smart', ('jsettlers', 'all_smart')),
                    ('bridge files', ('bridge', 'files_digest')),
                    ('checkpoint', ('bridge', 'checkpoint_model_hash')),
+                   ('readout weights', ('bridge', 'readout', 'sha256')),
                    ('engine backend', ('bridge', 'engine_backend')),
                    ('jsettlers build', ('build', 'jsettlers')))
 

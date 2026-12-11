@@ -1,0 +1,17 @@
+{
+  "name": "unified-outcome-pretrain-v1",
+  "purpose": "Warm-start the unified readout on archived end-turn win labels from both 100,000-game corpora, using snapshot inputs and no transition features. This screens snapshot value before history replay or candidate fine-tuning.",
+  "corpora": [
+    {"shards": "value-v2-100k-shards", "declaration": "value-v2-100k.json"},
+    {"shards": "value-v2-tiles-shards", "declaration": "value-v2-tiles.json"}
+  ],
+  "initial_sha256": "a272690d5efeb8eda18a40dd719e975cb70b0f31f6c5ebad7df3821e5bb481dd",
+  "seed": 77,
+  "epochs": 1,
+  "batch_size": 2048,
+  "learning_rate": 0.0007,
+  "threads": 4,
+  "compute_budget_seconds": 3600,
+  "bootstrap_repetitions": 2000,
+  "minimum_bce_improvement_each_corpus": 0.005
+}
