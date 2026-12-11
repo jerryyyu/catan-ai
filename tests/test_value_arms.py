@@ -195,7 +195,7 @@ def test_t12_declaration_binds_its_roots_and_arms():
     # T11 was deleted and regenerated as T13 (Jerry 2026-12-10): T13 is its own shard declaration (direct_shards)
     assert 't11' not in cfg['roots'] and cfg['roots']['t13'] == {'shards': 'value-data-t13-shards',
                                                                  'declaration': 'value-data-t13.json'}
-    assert cfg['selection'] == ['original', 'onpolicy', 't10', 't13']
+    assert cfg['selection'] == ['original', 'onpolicy', 't13']
     assert all(spec['data'] == cfg['selection'] for spec in cfg['arms'].values())
     assert cfg['gate']['tests']['t13'] == 0.0 and cfg['step0_parity']['root'] == 't13'
     serving = json.loads((ROOT / 'checkpoints' / 'value_tiles_va_t9.meta.json').read_text())

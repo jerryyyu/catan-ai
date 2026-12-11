@@ -29,7 +29,6 @@
  "selection": [
   "original",
   "onpolicy",
-  "t10",
   "t13"
  ],
  "common": {
@@ -51,7 +50,6 @@
    "data": [
     "original",
     "onpolicy",
-    "t10",
     "t13"
    ]
   },
@@ -60,7 +58,6 @@
    "data": [
     "original",
     "onpolicy",
-    "t10",
     "t13"
    ],
    "init_from": "reference",
@@ -74,7 +71,6 @@
    "data": [
     "original",
     "onpolicy",
-    "t10",
     "t13"
    ],
    "init_from": "reference",
@@ -117,7 +113,7 @@
   "on_fail": "recorded; no screen for that arm",
   "on_pass": "a separately predeclared DEV of the selected arm vs planner_pv2_tiles_va_t9 under the 2026-11-10 policy (self 3x served T9 + paired JSettlers), seeds checked with scripts/check_seed_blocks.py"
  },
- "order": "ultra after T13 ends and the T10 re-encode resumes and finishes: train t12a, t12b, t12s on MPS in that order; gate each as it finishes",
+ "order": "ultra as soon as T13 ends (no wait for the T10 re-encode): train t12a, t12b, t12s on MPS in that order; gate each once the T10 re-encode has finished (its test split stays a gated test)",
  "stage2_note": "The unified encoder (Codex lane, #84/#85) trains on the same value-v2-t10 and value-data-t13 roots in its own declaration and is gated on the same T13 test split against T9 and the selected T12 arm; the selected arm is its distillation teacher.",
  "note": "Predeclared 2026-12-10 before any re-encoding or training on T10/T11; amended 2026-12-10 (T11 deleted, replaced by T13) before any training or test read on T10/T13. T13 is produced in one pass by scripts/direct_shards.py (encoder-v2 end_turn rows, stride 3, shards of 5,000 games, the declaration itself as DONE.json config), so its declaration is both the data and the shard declaration. Weights stay local (no committed weights).",
  "step0_parity": {
@@ -127,5 +123,12 @@
   "tolerance": 1e-05,
   "note": "t12b only: before any optimizer step, the grown net and the pinned T9 (its own standardization) score the first 4,096 rows of the T13 test split (stored order) on the training device; max |logit difference| must be <= 1e-5 or training refuses to start. The evidence (rows sha256, split identity, error) is saved in the checkpoint and train receipt; the gate requires it (Codex HOLD @ba6db8b). Not used for fitting or selection."
  },
- "memory_note": "Codex HOLD @ba6db8b: about 16.5M train rows x 1,324 float16 features = ~43.6 GB. Unchanged by the T11->T13 swap: T13 has the same 380,000 train games, point end_turn and stride 3 as T11, so ~9.4M T13 train rows (380,000 games x ~24.8 rows/game, the rate implied by the 16.5M over the four roots' 665,000 train games; value-data-t11.json's '500k games about 12M rows' gives 24/game and ~9.1M). The exact count is the sum of the T13 train sidecars' rows (value_arms.shard_rows). value_arms.load fills one preallocated array shard by shard (one shard held beyond it), so the peak is about the data once plus training, against ultra's 96 GiB; peak RSS is recorded."
+ "memory_note": "Codex HOLD @ba6db8b: about 16.5M train rows x 1,324 float16 features = ~43.6 GB. Unchanged by the T11->T13 swap: T13 has the same 380,000 train games, point end_turn and stride 3 as T11, so ~9.4M T13 train rows (380,000 games x ~24.8 rows/game, the rate implied by the 16.5M over the four roots' 665,000 train games; value-data-t11.json's '500k games about 12M rows' gives 24/game and ~9.1M). The exact count is the sum of the T13 train sidecars' rows (value_arms.shard_rows). value_arms.load fills one preallocated array shard by shard (one shard held beyond it), so the peak is about the data once plus training, against ultra's 96 GiB; peak RSS is recorded. Amended 2026-12-10: without t10, about 16.5M minus the T10 train rows (~95,000 games x ~24.8 = ~2.4M) = ~14.1M rows, ~37 GB.",
+ "amendments": [
+  {
+   "date": "2026-12-10",
+   "games_trained": 0,
+   "change": "Training data and epoch-selection roots drop t10 (now original, onpolicy, t13) so training starts when T13 ends instead of after the T10 re-encode (Jerry 2026-12-10: \"Let's train on 400k first\"). The T10 root stays declared and its test split stays a gated test (gate.tests t10 -0.005), read only by the gate after the re-encode finishes. Arms, recipe, bars, gain root t13 and step-zero parity unchanged."
+  }
+ ]
 }
