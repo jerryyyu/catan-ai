@@ -1,0 +1,19 @@
+{
+  "kind": "openhex-catanrl-selfplay",
+  "status": "ready",
+  "seeds": [
+    9924000,
+    256
+  ],
+  "seed_check": "94 distinct origin heads, 261 unique experiment blobs plus current tree, no overlaps.",
+  "workers": "all",
+  "shard_games": 256,
+  "max_actions": 5000,
+  "audit_games_per_shard": 4,
+  "qualification": {
+    "minimum_completed_fraction": 1.0,
+    "max_rejected_actions": 0
+  },
+  "purpose": "Test packaged native graph aggregation against shared dense on the same fresh Cython self-play seeds. Require exact behavior and at least 5% end-to-end throughput improvement before adoption.",
+  "variant": "openhex-v2-shared-topology"
+}

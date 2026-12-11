@@ -29,10 +29,16 @@ def compare(reference_config, reference_dir, candidate_config, candidate_dir):
     cfg_fields = ('seeds', 'max_actions', 'audit_games_per_shard')
     if any(base[k] != cand[k] for k in fields) or any(base_cfg[k] != cand_cfg[k] for k in cfg_fields):
         raise ValueError('performance arms differ in producer, engine, worker count or seed block')
-    if ({k: v for k, v in base['comparator'].items() if k != 'variant'}
-            != {k: v for k, v in cand['comparator'].items() if k != 'variant'}):
+    for config, arm in ((base_cfg, base), (cand_cfg, cand)):
+        if config.get('graph_kernel') != arm['comparator'].get('graph_kernel'):
+            raise ValueError('performance arm graph kernel differs from its declaration')
+    variant_fields = {'variant', 'graph_kernel'}
+    if ({k: v for k, v in base['comparator'].items() if k not in variant_fields}
+            != {k: v for k, v in cand['comparator'].items() if k not in variant_fields}):
         raise ValueError('performance arms differ in weights or native engine')
     keys = ('seed', 'healthy', 'truncated', 'rejected', 'crash', 'winner_position', 'action_trace_sha256')
+    if 'graph_kernel' in cand_cfg:
+        keys += ('native_fallbacks',)
     equal = sum(all(a[k] == b[k] for k in keys) for a, b in zip(base['games'], cand['games'], strict=True))
     games = len(base['games'])
     spec = cand_cfg['comparison']
