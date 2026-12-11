@@ -78,6 +78,30 @@ def bound_declaration(tmp_path, arm, meta):
     return path
 
 
+@pytest.fixture
+def active_binding(tmp_path, monkeypatch):
+    """A backend-appropriate served economic binding (Codex HOLD on #117 @6c9f85a): under Python the committed
+    checkpoint; under Cython a temporary parity-bound copy (committed weights, active source) with its bind
+    receipt, selected explicitly, so the bare native pytest job needs no launcher-written local bind."""
+    from catan_ai.engine import BACKEND
+    monkeypatch.delenv('CATAN_PARAMETER_MODEL', raising=False)
+    if BACKEND != 'cython':
+        return None
+    from catan_ai import local_checkpoint
+    from catan_ai.experiments import source_files
+    from catan_ai.parameter_planner import SERVED_CHECKPOINT
+    raw = Path(SERVED_CHECKPOINT).read_bytes()
+    data = dict(json.loads(raw), source=source_files())
+    path = tmp_path / 'planner_parameter.cython.json'
+    path.write_text(json.dumps(data))
+    path.with_suffix('.receipt.json').write_text(json.dumps({
+        'python_checkpoint_sha256': hashlib.sha256(raw).hexdigest(), 'checkpoint_sha256': _sha(path),
+        'weights_identical': True, 'checkpoint': str(path)}))
+    monkeypatch.setattr(local_checkpoint, 'CYTHON_PARAMETER_CHECKPOINT', path)
+    monkeypatch.setenv('CATAN_PARAMETER_MODEL', str(path))
+    return path
+
+
 def test_dev_arm_loads_only_its_declared_digest(tmp_path):
     from catan_ai.dev_value_arms import load_dev_net
     meta, _ = synthetic_export(tmp_path / 'a', 1)
@@ -162,7 +186,7 @@ def test_grown_net_with_zero_residuals_equals_its_base(tmp_path):
     assert DevTilesValueNet(tmp_path / 'live').layers == 6  # its own parity probe passed at depth 6
 
 
-def test_dev_planner_switches_equal_t9_on_the_same_weights(tmp_path):
+def test_dev_planner_switches_equal_t9_on_the_same_weights(tmp_path, active_binding):
     """Bound to the bytes the control serves, the DEV candidate makes every decision the T9 planner makes."""
     import random
     from catan_ai.engine import Game
@@ -227,7 +251,7 @@ def test_multiplicity_sets_the_evaluator_alpha():
         family_multiplicity({'multiplicity': 0})
 
 
-def test_evaluator_identity_pins_the_dev_artifact(tmp_path, monkeypatch):
+def test_evaluator_identity_pins_the_dev_artifact(tmp_path, monkeypatch, active_binding):
     from catan_ai import dev_value_arms
     from catan_ai.search_eval import model_identity
     config = json.loads((ROOT / 'experiments' / 't12-self-screen-t12s.json').read_text())
