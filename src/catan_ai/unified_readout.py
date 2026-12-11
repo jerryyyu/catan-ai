@@ -1,7 +1,6 @@
 """A shared public-history encoder with a batched candidate-afterstate readout."""
 
 import hashlib
-import json
 
 import torch
 from torch import nn
@@ -11,25 +10,9 @@ from catan_ai.observation import Observation
 from catan_ai.purchase_scoring import purchase_variants
 from catan_ai.pv_search import _replay, candidate_sequences
 
-HISTORY = 48
-VOCAB = 4096
+from .unified_history import HISTORY, VOCAB, history_ids as history_ids
+
 WIDTH = 64
-
-
-def history_ids(events, seat):
-    """Tokenize visible event fields and retain their order and actor-relative seat."""
-    tokens = []
-    for event in events[-HISTORY:]:
-        action = event['action']
-        # Discards hide the resource even in the player's own observation.
-        if action['type'] == 'discard':
-            action = {'type': 'discard'}
-        key = json.dumps([(event['seat'] - seat) % 4, action, event.get('rolled')],
-                         sort_keys=True, separators=(',', ':'))
-        digest = hashlib.blake2s(key.encode(), digest_size=4).digest()
-        tokens.append(1 + int.from_bytes(digest, 'little') % (VOCAB - 1))
-    return [0] * (HISTORY - len(tokens)) + tokens
-
 
 class UnifiedReadout(nn.Module):
     def __init__(self):

@@ -72,7 +72,7 @@ def read_shard(source, index, models, device, config):
                 policy_rows.append((seed, PHASES.index(row['phase']), eligible, *labels[0], *labels[1]))
         batch.clear()
 
-    for record in records(source, 'test', index):
+    for record in records(source, 'test', index, allow_test=True):
         policy = set(training_indices(record))
         value = value_indices(record, 3)
         for example in decisions(record, policy | value):

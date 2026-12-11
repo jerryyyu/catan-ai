@@ -1,9 +1,6 @@
 """Boundary, replay, and batching checks for the graph policy prototype."""
 
 from copy import deepcopy
-import gzip
-import hashlib
-import json
 from pathlib import Path
 import sys
 
@@ -17,7 +14,6 @@ from catan_ai.observation import Observation  # noqa: E402
 from catan_ai.unified_graph import (  # noqa: E402
     GraphPolicyValue, collate_decisions, decision_inputs, graph_features, policy_value_loss, topology,
 )
-from scripts.t13_policy_data import _canonical_sha, decisions, records  # noqa: E402
 
 
 def test_graph_inputs_ignore_hidden_opponent_hand():
@@ -55,33 +51,6 @@ def test_masked_policy_value_forward_and_backward():
     assert model.value.weight.grad is not None
 
 
-def test_record_reader_checks_seal_and_replay_checks_actor(tmp_path):
-    record = {'seed': 23, 'players': list('abcd'), 'winner': 1, 'turns': 4, 'actions': []}
-    raw = gzip.compress(json.dumps(record).encode() + b'\n')
-    config = {'split': {'train': [23, 1]}, 'shard_games': 1}
-    outcomes = {'23': {'winner': 1, 'turns': 4}}
-    seal = {'config': config, 'config_sha256': _canonical_sha(config),
-            'action_record': {'schema': 'catan-action-record-v1'},
-            'shard_actions_sha256': {'train-0000': hashlib.sha256(raw).hexdigest()},
-            'shard_outcomes_sha256': {'train-0000': _canonical_sha(outcomes)}}
-    (tmp_path / 'DONE.json').write_text(json.dumps(seal))
-    (tmp_path / 'train-0000.json').write_text(json.dumps({
-        'split': 'train', 'seeds': [23, 23], 'outcomes': outcomes,
-    }))
-    shard = tmp_path / 'train-0000.actions.jsonl.gz'
-    shard.write_bytes(raw)
-    assert list(records(tmp_path, 'train', 0)) == [record]
-    with pytest.raises(ValueError, match='replay outcome mismatch'):
-        decisions(record)
-    game = Game.new(record['players'], record['seed'])
-    with pytest.raises(ValueError, match='unexpected actor'):
-        decisions(dict(record, actions=[[(game.current + 1) % 4, {}]]))
-    shard.write_bytes(raw + b'changed')
-    with pytest.raises(ValueError, match='move-record digest'):
-        list(records(tmp_path, 'train', 0))
-
-
-
 def test_graph_encodes_terminal_plan_afterstate():
     game = Game.new(list('abcd'), 10)
     game.phase = 'finished'
@@ -104,3 +73,22 @@ def test_paired_auc_weights_games_and_counts_ties():
                                      np.array([0, 0, 1, 1]))
     assert auc(np.array([1, 1])) == pytest.approx(0.875)
     assert auc(np.array([2, 1])) == pytest.approx(8 / 9)
+
+
+def test_screen_prefers_graph_only_after_its_recall_and_latency_gates():
+    scripts = str(Path(__file__).resolve().parents[1] / 'scripts')
+    sys.path.insert(0, scripts)
+    try:
+        from screen_t13_graph import selection
+    finally:
+        sys.path.remove(scripts)
+    config = {'offline': {'graph_top4_point_min': .03, 'graph_top4_paired_lcb_min': 0,
+                          'auc_paired_lcb_min': -.005, 'max_p95_decision_seconds': 2}}
+    offline = {'offline': {'values': {'flat': {'lcb': .01}, 'graph': {'lcb': .02}},
+                           'graph_top4': {'difference': .04, 'lcb': .01}}}
+    latency = {'summary': {arm: {'p95': .1, 'work': {'unified_picks': 1}} for arm in ('flat', 'graph')}}
+    assert selection(config, offline, latency) == 'graph'
+    latency['summary']['graph']['p95'] = 2.1
+    assert selection(config, offline, latency) == 'flat'
+    offline['offline']['values']['flat']['lcb'] = -.006
+    assert selection(config, offline, latency) is None

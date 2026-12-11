@@ -9,7 +9,8 @@ import random
 
 from catan_ai.engine import Game
 from catan_ai.observation import Observation
-from catan_ai.unified_graph import DETERMINISTIC_PLAN_ACTIONS, HISTORY, decision_inputs, graph_features, topology
+from catan_ai.unified_graph_features import DETERMINISTIC_PLAN_ACTIONS, decision_inputs, graph_features, topology
+from catan_ai.unified_history import HISTORY
 
 
 def _canonical_sha(value):
@@ -17,12 +18,20 @@ def _canonical_sha(value):
     return hashlib.sha256(raw).hexdigest()
 
 
-def records(root, split, index):
+T13_DECLARATION = Path(__file__).resolve().parents[1] / 'experiments' / 'value-data-t13.json'
+
+
+def records(root, split, index, *, allow_test=False):
     """Verify one compressed move shard against the seal and its outcome inventory."""
+    if split != 'train' and not (split == 'test' and allow_test):
+        raise ValueError('held-out T13 records require explicit test access')
     root = Path(root)
     seal = json.loads((root / 'DONE.json').read_bytes())
     if _canonical_sha(seal['config']) != seal['config_sha256']:
         raise ValueError('configuration digest does not match the seal')
+    declared = json.loads(T13_DECLARATION.read_text())
+    if seal['config']['split'] != declared['split']:
+        raise ValueError('source seed blocks differ from the T13 declaration')
     start, count = seal['config']['split'][split]
     shard_games = seal['config']['shard_games']
     if not 0 <= index < (count + shard_games - 1) // shard_games:
@@ -143,10 +152,10 @@ def decisions(record, indices=None, *, afterstates=False):
     return examples
 
 
-def game_batches(root, split, indices):
+def game_batches(root, split, indices, *, allow_test=False):
     """Yield verified examples by game so callers can keep game-level splits."""
     for index in indices:
-        for record in records(root, split, index):
+        for record in records(root, split, index, allow_test=allow_test):
             yield record['seed'], decisions(record)
 
 

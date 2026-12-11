@@ -41,3 +41,9 @@ The contract now lives in `experiments/unified-t13-encoder-v1.json`. The flat-to
 - `scripts/bench_t13_planner.py` times the actual registered DEV policy on a fixed training sample. The policy uses the incumbent OpenHex planner for setup, trades and stochastic actions. On eligible decisions it keeps the incumbent and end-turn options, proposes up to four new legal starts and compares deterministic afterstates in one batch.
 
 The 16-worker cache on Ultra is `runs/unified-t13-train-cache-v2`, produced at `b523593`. It contains 1,520,000 examples over all 380,000 games and has zero truncations. The matched MPS trainer writes `runs/unified-t13-flat-v1` and `runs/unified-t13-graph-v1`. Scratch executions using untrained weights establish that the policy runs through the real planner. They carry no strength or trained-model latency claim.
+
+## Strength screen admission
+
+`experiments/unified-t13-openhex-dev-v1.json` reserves the fresh paired comparison against three copies of the P1+E+T control. It fixes 256 boards with four rotations and a +3 percentage-point point bar with a positive one-sided 95% lower bound. At +5 pp and planning SD .30, the arena power reader reports 0.8466. If a stronger policy is approved before the screen, the comparator must be updated and pinned before any games.
+
+`scripts/screen_t13_graph.py` binds the offline and actual-policy latency receipts to both evaluated checkpoints. It takes the graph arm if value, recall and latency pass, otherwise the flat arm if its value and latency pass. It writes a no-pass result without opening the OpenHex arena when neither qualifies. For a selected arm the script checks that the loaded model matches the bound checkpoint before play, records the resolved comparison and seals raw receipts and the paired verdict.
