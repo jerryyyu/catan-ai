@@ -211,7 +211,7 @@ def check_invariants(oh, s) -> None:
             raise FoldError(f'{card.value}: deck + held + played != {n}')
 
 
-def fold(replay: dict):
+def fold(replay: dict, *, keep_turns=None):
     """Replay the log in the reference engine. Returns (snapshots, final state); a snapshot is
     (turn number, state JSON before the turn-ending action, colors whose rows are taken)."""
     oh = reference()
@@ -242,7 +242,7 @@ def fold(replay: dict):
         if made != logged:
             raise FoldError(f'event {i}: engine emitted {made[:4]}, the log has {logged[:4]}')
         ended = [ev for ev in made if ev['type'] == 'turnEnded']
-        if ended:
+        if ended and (keep_turns is None or ended[0]['turnNumber'] in keep_turns):
             before = to_json(state)
             before['trades'] = []       # the turn-ending action closes every standing offer first
             before['pendingAction'] = None
@@ -295,9 +295,9 @@ def seat_row(state_json: dict, color: str, board: dict, world_of):
     return ctx['seat'], encode(obs, world_of(obs))
 
 
-def game_rows(replay: dict):
+def game_rows(replay: dict, *, keep_turns=None):
     """(rows, stats) for one replay; rows are (turn, seat, color, features, won)."""
-    snapshots, final = fold(replay)
+    snapshots, final = fold(replay, keep_turns=keep_turns)
     winner = final.winner.value
     bots = {p['color']: p['botId'] for p in replay['players']}
     if bots.get(winner) != replay['winnerBotId']:

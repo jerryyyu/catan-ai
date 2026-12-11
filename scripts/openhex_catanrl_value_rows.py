@@ -7,6 +7,7 @@ import hashlib
 from itertools import islice
 import json
 import multiprocessing
+from random import Random
 from pathlib import Path
 import sys
 from time import perf_counter
@@ -28,10 +29,18 @@ from tools.openhex.arena import resolve_workers, source_revision  # noqa: E402
 SEAT_BOTS = {f'greedy-seat-{seat}': seat for seat in range(4)}
 
 
-def fold_job(job):
+def sampled_turns(replay, count):
+    turns = [event['turnNumber'] for event in replay['events'] if event['type'] == 'turnEnded']
+    return set(Random(replay['seed']).sample(turns, min(count, len(turns))))
+
+
+def fold_job(job, turns_per_game=None):
     record, raw = job
     replay = json.loads(raw)
-    rows, stats = game_rows(replay)
+    selected = sampled_turns(replay, turns_per_game) if turns_per_game is not None else None
+    rows, stats = game_rows(replay, keep_turns=selected)
+    if selected is not None and {row[0] for row in rows} != selected:
+        raise ValueError(f'{record["id"]}: sampled turns differ from the verified replay')
     turns = stats['turns_ended']
     if not turns or len(rows) != 4 * turns or sum(row[-1] for row in rows) != turns:
         raise ValueError(f'{record["id"]}: a fold lost a seat, turn, or winner label')
@@ -73,16 +82,16 @@ def jobs(corpus, shards, manifest):
             raise ValueError('corpus index is incomplete or has surplus games')
 
 
-def value_shard(out, split, number, first, batch):
+def value_shard(out, split, number, first, batch, turns_per_game):
     # Fold and compress in the same worker. The parent receives only the
     # sidecar counts and hash, so feature arrays never cross the process pipe.
-    results = [fold_job(job) for job in batch]
+    results = [fold_job(job, turns_per_game) for job in batch]
     block = (first, first + len(batch) - 1)
     sidecar = write_shard(np, out, split, number, block, results, SEAT_BOTS, compressed=True)
     return f'{split}-{number:04d}', sidecar['npz_sha256'], sidecar['rows']
 
 
-def run_split(pool, pending, out, name, interval, shard_games, workers):
+def run_split(pool, pending, out, name, interval, shard_games, workers, turns_per_game):
     low, size = interval
     running = set()
     written = {}
@@ -102,14 +111,14 @@ def run_split(pool, pending, out, name, interval, shard_games, workers):
         batch = list(islice(pending, count))
         if len(batch) != count or any(record['split'] != name for record, _ in batch):
             raise ValueError(f'{name}: missing or cross-split replay inventory')
-        running.add(pool.submit(value_shard, out, name, start // shard_games, low + start, batch))
+        running.add(pool.submit(value_shard, out, name, start // shard_games, low + start, batch, turns_per_game))
         if len(running) == workers:
             running = collect(concurrent.futures.FIRST_COMPLETED)
     collect(concurrent.futures.ALL_COMPLETED)
     return dict(sorted(written.items())), rows
 
 
-def convert(corpus, shards, out, *, workers, shard_games):
+def convert(corpus, shards, out, *, workers, shard_games, turns_per_game=None):
     started = perf_counter()
     manifest_path = corpus / 'DONE.json'
     manifest_bytes = manifest_path.read_bytes()
@@ -123,7 +132,8 @@ def convert(corpus, shards, out, *, workers, shard_games):
     split = manifest['split']
     if (split['train'][0] != 0 or split['test'][0] != split['train'][1]
             or sum(interval[1] for interval in split.values()) != manifest['selected']
-            or not 1 <= shard_games <= 128 or workers < 1):
+            or not 1 <= shard_games <= 128 or workers < 1
+            or (turns_per_game is not None and turns_per_game < 1)):
         raise ValueError('invalid split or conversion parameters')
     out.mkdir(parents=True, exist_ok=False)
     pending = jobs(corpus, shards, manifest)
@@ -131,7 +141,7 @@ def convert(corpus, shards, out, *, workers, shard_games):
     with (single_thread_blas(workers),
           concurrent.futures.ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context('spawn')) as pool):
         for name in ('train', 'test'):
-            hashes, counts[name] = run_split(pool, pending, out, name, split[name], shard_games, workers)
+            hashes, counts[name] = run_split(pool, pending, out, name, split[name], shard_games, workers, turns_per_game)
             written.update(hashes)
     if (next(pending, None) is not None or source_revision() != source or verify() != engine
             or manifest_path.read_bytes() != manifest_bytes or sha256(corpus / 'games.jsonl') != manifest['index_sha256']):
@@ -140,6 +150,9 @@ def convert(corpus, shards, out, *, workers, shard_games):
             'corpus_sha256': hashlib.sha256(manifest_bytes).hexdigest(), 'rows': counts, 'shards': written,
             'config': {'split': split, 'shard_games': shard_games, 'point': 'end_turn', 'stride': 1},
             'elapsed_s': perf_counter() - started}
+    if turns_per_game is not None:
+        done['config']['turns_per_game'] = turns_per_game
+    done['arrays_sha256'] = hashlib.sha256(''.join(written[k] for k in sorted(written)).encode()).hexdigest()
     publish(out / 'DONE.json', lambda path: path.write_text(json.dumps(done, indent=2) + '\n'))
     return done
 
@@ -151,8 +164,10 @@ def main():
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--workers', type=resolve_workers, default=4)
     parser.add_argument('--shard-games', type=int, default=64)
+    parser.add_argument('--turns-per-game', type=int, help='encode only this many seeded turn-end snapshots per game')
     args = parser.parse_args()
-    done = convert(args.corpus, args.shards, args.out, workers=args.workers, shard_games=args.shard_games)
+    done = convert(args.corpus, args.shards, args.out, workers=args.workers, shard_games=args.shard_games,
+                   turns_per_game=args.turns_per_game)
     print(json.dumps({'rows': done['rows'], 'elapsed_s': done['elapsed_s']}, indent=2))
 
 
