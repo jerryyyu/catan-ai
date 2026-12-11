@@ -2,9 +2,10 @@
 
 Last reconciled: **2026-12-10**.
 
-**Served default: `planner_pv2_tiles_va_p1`** (promoted by Jerry 2026-12-10; ladder row 10 in [POLICIES.md](POLICIES.md)).
-Its 16-game trace hash is `47d11f5501fa9d24424d2f975cf602ee54a433c1ecfb1c8b553988b9b1b961e0`. Fallbacks:
-`planner_pv2_tiles_va_t9` (row 9, trace `6eae37ea…` at its serving source; `f1226037…` on source since #99, which
+**Served default: `planner_pv2_tiles_va_p1_oh_et`** (P1+E+T, promoted by Jerry 2026-12-10 on a DEV pass with no
+held-out; ladder row 11 in [POLICIES.md](POLICIES.md)). Its 16-game trace hash is
+`b0c67c490542d06d2746746a245127d9de245238360dcea2e35f14576310272c`. Fallbacks: `planner_pv2_tiles_va_p1` (row 10,
+trace `47d11f55…`, when the pinned trade-acceptance table is missing or changed), then `planner_pv2_tiles_va_t9` (row 9, trace `6eae37ea…` at its serving source; `f1226037…` on source since #99, which
 changed one discard choice in those 16 games), then `planner_pv2_tiles` (row 8, trace `c7d07a76…`), then
 `planner_offer_accept` (row 7), then Tactical. Every production release is logged in
 [Production releases](#production-releases) below.
@@ -17,6 +18,7 @@ rollback or fallback event gets its own row. Detail per release: the ladder in [
 
 | # | served from | policy | what changed | evidence the release rests on | PR | trace |
 |---|---|---|---|---|---|---|
+| 11 | 2026-12-10 | `planner_pv2_tiles_va_p1_oh_et` | row 10 plus the OpenHex switches E (expansion: settlement sequences played unless an alternative is better by > 0.25 logits; road race bias) and T (trade offers weighted by the OpenHex acceptance table, `experiments/openhex-trade-acceptance.json`, pinned 55cee68d…); no clone accept head. Same weights as row 10 | **DEV only, no separate held-out confirmation; Jerry approved the promotion on it.** OpenHex arena DEV vs three row-10 copies (experiments/openhex-p1-et-dev.json): 300/960 vs row 10's 240/960, paired **+6.25 pp** (one-sided LCB +3.60 pp; bar point ≥ +3 pp, LCB > 0), 240 seeds 9720000+ × 4 rotations, 0 truncated, unhealthy or rejected games, p95 10.3 ms (Cython). Single switches reported: E +1.35 pp, T +1.88 pp. Earlier E+T+A on T9 vs 3×T9 +3.13 pp, LCB +0.22 pp (experiments/openhex-tuned-dev.json). Receipts (local `catan-receipts/openhex-p1-et-dev-v1/`): f1-p1-et 501684a3…, f1-p1 41ae3a76…, f1-p1-e d4d85e1c…, f1-p1-t e8de3b18…, summary 7aeda3ec… | #108 (switches), #115 (P1 composition, DEV), #118 (DEV launch), this PR (serving) | `b0c67c49…` |
 | 10 | 2026-12-10 | `planner_pv2_tiles_va_p1` | row 9 with only its two setup settlements chosen by the P1 placement value net over afterstates (T9 plus setup rows) | held-out self table vs three T9 copies: **+4.79 pp** (one-sided seed LCB +3.12 pp; 512 fresh seeds = 2,048 paired games; 0 truncations; decision p95 12 ms); DEV self +4.94 pp (1,600 pairs), paired JSettlers +5.66 pp (539 vs 481 of 1,024, CI +1.8…+9.6). The held-out JSettlers table was withdrawn before any game (Jerry) | #70 (bot), #75, #90 (evaluation), this PR (serving) | `47d11f55…` |
 | 9 | 2026-11-11 | `planner_pv2_tiles_va_t9` | value transformer retrained on original + on-policy self-play (T9) + buyfix purchase scoring | held-out vs row 8: self table **+.035** (seed LCB +.024, 896 seeds), paired seeded JSettlers **+.026** (LCB +.012, 5,120 games); DEV +.046 / +.027 | #67–#69, #73 (evaluation), this PR (serving) | `6eae37ea…` |
 | 8 | 2026-11-09 | `planner_pv2_tiles` | PV search scored by the tile-token value transformer | held-out vs row 7: internal +.046 / +.040 / +.096; JSettlers re-test +.061 (LCB +.032) | #34, #45 | `c7d07a76…` |

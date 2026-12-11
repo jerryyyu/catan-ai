@@ -388,7 +388,11 @@ def bridge_identity(policy: str) -> dict:
              for p in [ROOT / 'scripts' / 'jsettlers_bridge.py',
                        *sorted((ROOT / 'tools' / 'jsettlers' / 'jsbridge').glob('*.py'))]}
     _, model_hash, path = load_parameters()
-    return {'policy': policy, 'files': files, 'files_digest': jsettlers_build.digest(files),
+    artifact = {}
+    if policy.startswith('planner_unified_readout_'):
+        from catan_ai.unified_readout import weights_identity
+        artifact['readout'] = weights_identity()
+    return {**artifact, 'policy': policy, 'files': files, 'files_digest': jsettlers_build.digest(files),
             'checkpoint': str(path), 'checkpoint_model_hash': model_hash, 'engine_backend': BACKEND,
             'python': sys.executable, 'python_version': platform.python_version(),
             'parameter_model_env': os.environ.get('CATAN_PARAMETER_MODEL')}

@@ -103,12 +103,13 @@ def load_session(game_id):
 # Policies that load the source-pinned fitted checkpoint; their games record its SHA256.
 CHECKPOINT_POLICIES = ('planner_parameter', 'planner_devfix', 'planner_unified', 'planner_unified_offer',
                        'planner_offer_guard', 'planner_offer_accept', 'planner_pv2_tiles',
-                       'planner_pv2_tiles_va_t9', 'planner_pv2_tiles_va_p1')
+                       'planner_pv2_tiles_va_t9', 'planner_pv2_tiles_va_p1', 'planner_pv2_tiles_va_p1_oh_et')
 # Policies that also load local value-net weights (never committed; pinned by the
 # SHA256 in their .meta.json); their games record that SHA256 too.
-VALUE_WEIGHT_POLICIES = ('planner_pv2_tiles', 'planner_pv2_tiles_va_t9', 'planner_pv2_tiles_va_p1')
+VALUE_WEIGHT_POLICIES = ('planner_pv2_tiles', 'planner_pv2_tiles_va_t9', 'planner_pv2_tiles_va_p1',
+                         'planner_pv2_tiles_va_p1_oh_et')
 # Policies that also load local placement-value weights (P1); their games record that SHA256 as well.
-PLACEMENT_WEIGHT_POLICIES = ('planner_pv2_tiles_va_p1',)
+PLACEMENT_WEIGHT_POLICIES = ('planner_pv2_tiles_va_p1', 'planner_pv2_tiles_va_p1_oh_et')
 
 
 def value_weights_hash(bot) -> str:
@@ -127,7 +128,8 @@ class NewGame(BaseModel):
     opponent: Literal['heuristic', 'mc', 'tactical', 'mc_mean', 'learned', 'planner_parameter',
                       'planner_devfix', 'planner_unified', 'planner_unified_offer',
                       'planner_offer_guard', 'planner_offer_accept', 'planner_pv2_tiles',
-                      'planner_pv2_tiles_va_t9', 'planner_pv2_tiles_va_p1'] | None = None
+                      'planner_pv2_tiles_va_t9', 'planner_pv2_tiles_va_p1',
+                      'planner_pv2_tiles_va_p1_oh_et'] | None = None
 
 
 # Since 2026-11-01 (owner-approved): the shared-score planner plus trade offers.
@@ -159,13 +161,22 @@ class NewGame(BaseModel):
 # are their own local file pinned by SHA256 and by the gate-scored .pt SHA256
 # (value_arms_serving.PLACEMENT_ARMS['p1']); without them new games fall back to
 # planner_pv2_tiles_va_t9, then as above.
+# Since 2026-12-10 (owner promotion, Jerry, on a DEV pass with no separate held-out): the served
+# P1 plus the OpenHex expansion (E) and acceptance-weighted trading (T) switches, no clone accept
+# head (planner_pv2_tiles_va_p1_oh_et, openhex_tuned.OpenHexTunedP1Planner; OpenHex arena DEV vs
+# three P1 copies +6.25 pp, one-sided LCB +3.60 pp, 960 games, experiments/openhex-p1-et-dev.json).
+# It needs exactly P1's weights plus the committed trade-acceptance table, pinned by
+# openhex_tuned.ACCEPTANCE_TABLE_SHA256; without the table new games fall back to
+# planner_pv2_tiles_va_p1, then as above.
 # History: docs/POLICIES.md.
-SERVED_POLICY = 'planner_pv2_tiles_va_p1'
+SERVED_POLICY = 'planner_pv2_tiles_va_p1_oh_et'
+TUNED_FALLBACK_POLICY = 'planner_pv2_tiles_va_p1'
 PLACEMENT_FALLBACK_POLICY = 'planner_pv2_tiles_va_t9'
 VALUE_FALLBACK_POLICY = 'planner_pv2_tiles'
 CHECKPOINT_FALLBACK_POLICY = 'planner_offer_accept'
 FALLBACK_POLICY = 'tactical'
 CHECKPOINT_UNBOUND = 'Trained planner checkpoint is not bound to this server version'
+ACCEPTANCE_UNAVAILABLE = 'OpenHex trade-acceptance table missing or unverified'
 P1_WEIGHTS_UNAVAILABLE = 'P1 placement weights missing or unverified'
 T9_WEIGHTS_UNAVAILABLE = 'T9 value weights missing or unverified'
 VALUE_WEIGHTS_UNAVAILABLE = 'Tiles value weights missing or unverified'
@@ -210,9 +221,20 @@ def _p1_weights():
 
 
 # Policy -> () -> (weights stem, verifier that raises on a bad export). The P1 entry
-# checks only the placement net; planner_pv2_tiles_va_p1 also needs the T9 entry.
+# checks only the placement net; planner_pv2_tiles_va_p1 also needs the T9 entry, and the
+# served P1+E+T needs both plus acceptance_table_status().
 _VALUE_WEIGHTS = {'planner_pv2_tiles': _tiles_weights, 'planner_pv2_tiles_va_t9': _t9_weights,
                   'planner_pv2_tiles_va_p1': _p1_weights}
+
+
+def acceptance_table_status() -> tuple[bool, str | None]:
+    """(available, detail) for the committed OpenHex trade-acceptance table the T switch reads; never raises."""
+    try:
+        from .openhex_tuned import load_acceptance
+        load_acceptance()  # checks the pinned SHA256, as the bot does when it is built
+    except Exception as exc:
+        return False, type(exc).__name__ + ': ' + str(exc)
+    return True, None
 
 
 def _stat_key(path: Path):
@@ -260,10 +282,11 @@ def public_detail(detail: str | None) -> str | None:
 def serving_status() -> tuple[str, str | None, str | None]:
     """The policy a new game gets when none is named, and why if it fell back.
 
-    Returns (policy, reason, detail). ``planner_pv2_tiles_va_p1`` is served when the
+    Returns (policy, reason, detail). ``planner_pv2_tiles_va_p1_oh_et`` is served when the
     source-pinned parameter checkpoint loads on this server (pure-Python engine,
-    matching source) and its local T9 value weights and P1 placement weights load and
-    verify. Without the P1 weights new games use ``planner_pv2_tiles_va_t9``; without
+    matching source), its local T9 value weights and P1 placement weights load and
+    verify, and the committed trade-acceptance table matches its pin. Without the table
+    new games use ``planner_pv2_tiles_va_p1``; without the P1 weights ``planner_pv2_tiles_va_t9``; without
     the T9 weights ``planner_pv2_tiles`` (its own tiles weights); without those (or
     NumPy) ``planner_offer_accept``; without the checkpoint Tactical. Each fallback
     has its own reason so it is visible.
@@ -274,9 +297,12 @@ def serving_status() -> tuple[str, str | None, str | None]:
         return FALLBACK_POLICY, CHECKPOINT_UNBOUND, detail
     available, t9_detail = value_weights_status(PLACEMENT_FALLBACK_POLICY)
     if available:
-        available, p1_detail = value_weights_status(SERVED_POLICY)
+        available, p1_detail = value_weights_status(TUNED_FALLBACK_POLICY)
         if available:
-            return SERVED_POLICY, None, None
+            available, table_detail = acceptance_table_status()
+            if available:
+                return SERVED_POLICY, None, None
+            return TUNED_FALLBACK_POLICY, ACCEPTANCE_UNAVAILABLE, table_detail
         return PLACEMENT_FALLBACK_POLICY, P1_WEIGHTS_UNAVAILABLE, p1_detail
     available, detail = value_weights_status(VALUE_FALLBACK_POLICY)
     if available:
@@ -320,7 +346,10 @@ def bots_info() -> dict:
     return {"default": policy, "served": SERVED_POLICY, "served_available": reason is None,
             "fallback_reason": reason, "fallback_detail": public_detail(detail),
             "checkpoint_available": checkpoint_available,
-            # Whether the previous default (planner_pv2_tiles_va_t9) can still be chosen by name.
+            # Whether the previous default (planner_pv2_tiles_va_p1) can still be chosen by name.
+            "p1_available": checkpoint_available and value_weights_status(PLACEMENT_FALLBACK_POLICY)[0]
+            and value_weights_status(TUNED_FALLBACK_POLICY)[0],
+            # Whether planner_pv2_tiles_va_t9 (the default before P1) can still be chosen by name.
             "t9_available": checkpoint_available and value_weights_status(PLACEMENT_FALLBACK_POLICY)[0],
             # Whether planner_pv2_tiles (the default before T9) can still be chosen by name.
             "tiles_available": checkpoint_available and value_weights_status(VALUE_FALLBACK_POLICY)[0]}
