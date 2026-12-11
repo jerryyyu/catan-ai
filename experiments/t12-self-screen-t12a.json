@@ -1,0 +1,46 @@
+{
+  "name": "t12-self-screen-t12a",
+  "stage": "dev",
+  "status": "predeclared",
+  "candidate": "planner_pv2_tiles_t12dev_t12a",
+  "control": "planner_pv2_tiles_va_t9",
+  "requires_search": false,
+  "seeds_per_panel": 768,
+  "max_turns": 1000,
+  "panels": [
+    {
+      "name": "self_served",
+      "seed": 5000000,
+      "opponents": [
+        "planner_pv2_tiles_va_t9",
+        "planner_pv2_tiles_va_t9",
+        "planner_pv2_tiles_va_t9"
+      ]
+    }
+  ],
+  "gates": {
+    "maximum_match_truncations": 0,
+    "minimum_paired_win_lift": 0.0,
+    "minimum_paired_lcb": 0.0,
+    "maximum_p95_decision_seconds": 2,
+    "maximum_step_seconds": 5,
+    "maximum_turn_seconds": 20
+  },
+  "inference": "paired_normal",
+  "variance_floor": 0.1,
+  "multiplicity": 3,
+  "power": {
+    "alternative_effect": 0.025,
+    "planning_sigma": 0.23,
+    "power": 0.8,
+    "note": "check_design (paired_normal, 1 panel, multiplicity 3 -> one-sided alpha .05/3, variance_floor .10): 768 seeds -> pass threshold +.0177, power .812; 747 required, 746 refused (.800). Sigma .23 = the largest recorded cluster SD of the comparable self tables (P1 DEV vs 3x T9 .229, ultra runs/p1-self-screen-v1.json; value-arms T9/T8 DEV .202/.192). Alternative +.025: the low end of past self-table value-net gains (T8 DEV +.026, T9 DEV +.046 and held-out +.035, both vs planner_pv2_tiles); a T12 arm is measured against the stronger T9, so the lower end is planned for."
+  },
+  "artifact": {
+    "arm": "t12a",
+    "pt_sha256": null,
+    "npz_sha256": null,
+    "stem": "checkpoints/value_tiles_dev_t12a",
+    "bind_rule": "Null until the arm's checkpoint exists. scripts/export_t12_dev.py --arm t12a --pt <value-t12-v1/t12a.pt> prints both digests; they are written here in a commit that changes nothing else, before any game of this arm. pt_sha256 must equal the model_sha256 of the arm's value-t12 train receipt. The loader (src/catan_ai/dev_value_arms.py) refuses to play while unbound, on any other npz, and on a release npz."
+  },
+  "note": "T12 DEV self table for t12a (T9 warm start fine-tuned on original + on-policy + T13 (value-t12 arm A, #92)) under the umbrella experiments/t12-dev.json. Candidate = the served T9 policy (planner_pv2_tiles_va_t9: planner_pv2_tiles_buyfix scoring) with only its actions-phase value net replaced by t12a; control and the three opponents are the served T9. Gate: paired-normal seed-cluster LCB > 0 at one-sided alpha .05/3 (Bonferroni over the three arms), point lift >= 0, 0 truncations, p95 decision <= 2 s, step <= 5 s, turn <= 20 s. Seeds 5000000-5000767, shared by all three arms (paired across arms; scripts/check_seed_blocks.py on every remote branch after git fetch: 0 overlaps). Whether the verdict is a gated claim or descriptive is fixed by the arm's value-t12 offline gate, read and recorded before this screen's summary (t12-dev.json). Cython via scripts/cython_run.py, Mac mini, --process-cap 4. Predeclared 2026-12-10 before any game."
+}

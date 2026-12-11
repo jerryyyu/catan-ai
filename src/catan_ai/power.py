@@ -71,8 +71,11 @@ def panel_differences(rows, panel):
     return [sum(v) / len(v) for _, v in sorted(by_seed.items())]
 
 
-def gate_threshold(gates, inference, panels, clusters, sigma, sd_floor=.25):
+def gate_threshold(gates, inference, panels, clusters, sigma, sd_floor=.25, multiplicity=1):
     """The point-estimate value a panel's lift must reach to pass every lift gate.
+
+    The LCB's one-sided alpha is ``.05 / (panels * multiplicity)``: Bonferroni over the panels and over
+    ``multiplicity`` declared sibling hypotheses (e.g. one screen per candidate arm of a family).
 
     The point bar applies directly. An LCB gate ``lcb > L`` becomes ``lift > L +
     margin``: Hoeffding's margin is fixed by the cluster count, and the paired
@@ -82,9 +85,9 @@ def gate_threshold(gates, inference, panels, clusters, sigma, sd_floor=.25):
     threshold = _finite('minimum_paired_win_lift', gates['minimum_paired_win_lift'], -1, 1)
     if 'minimum_paired_lcb' in gates:
         floor = _finite('minimum_paired_lcb', gates['minimum_paired_lcb'], -1, 1)
-        alpha = .05 / panels
+        alpha = .05 / (panels * multiplicity)
         if inference == 'hoeffding':
-            margin = math.sqrt(2 * math.log(panels / .05) / clusters)
+            margin = math.sqrt(2 * math.log(panels * multiplicity / .05) / clusters)
         elif inference == 'paired_normal':
             margin = _N.inv_cdf(1 - alpha) * max(sd_floor, sigma) / math.sqrt(clusters)
         else:
@@ -95,14 +98,22 @@ def gate_threshold(gates, inference, panels, clusters, sigma, sd_floor=.25):
     return threshold
 
 
-def family_pass_probability(alternative, sigma, clusters, gates, inference, panels, sd_floor=.25):
+def family_pass_probability(alternative, sigma, clusters, gates, inference, panels, sd_floor=.25, multiplicity=1):
     """Probability that all ``panels`` independent panels pass at true lift ``alternative``."""
-    threshold = gate_threshold(gates, inference, panels, clusters, sigma, sd_floor)
+    threshold = gate_threshold(gates, inference, panels, clusters, sigma, sd_floor, multiplicity)
     if sigma == 0:
         panel = 1.0 if alternative >= threshold else 0.0
     else:
         panel = _N.cdf((alternative - threshold) * math.sqrt(clusters) / sigma)
     return panel ** panels, panel, threshold
+
+
+def family_multiplicity(config):
+    """Declared number of sibling hypotheses sharing the .05 family alpha (default 1: this screen alone)."""
+    value = config.get('multiplicity', 1)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError('multiplicity must be a positive integer')
+    return value
 
 
 def check_design(config):
@@ -138,14 +149,16 @@ def check_design(config):
     if inference == 'paired_normal' and clusters < min_clusters:
         raise ValueError(f'variance_floor {sd_floor} below {DEFAULT_SD_FLOOR} needs at least '
                          f'{MIN_SEEDS_BELOW_DEFAULT_FLOOR} seeds per panel')
+    multiplicity = family_multiplicity(config)
     achieved, per_panel, threshold = family_pass_probability(alternative, sigma, clusters, gates, inference, panels,
-                                                             sd_floor)
+                                                             sd_floor, multiplicity)
     needed = None
     for n in _doubling_search(lambda n: n >= min_clusters and family_pass_probability(
-            alternative, sigma, n, gates, inference, panels, sd_floor)[0] >= target):
+            alternative, sigma, n, gates, inference, panels, sd_floor, multiplicity)[0] >= target):
         needed = n
     record = {'alternative_effect': alternative, 'planning_sigma': sigma, 'power': target,
               'inference': inference, 'panels': panels, 'clusters': clusters, 'variance_floor': sd_floor,
+              'multiplicity': multiplicity,
               'pass_threshold': threshold, 'panel_pass_probability': per_panel,
               'family_pass_probability': achieved, 'required_clusters': needed}
     if achieved < target:
