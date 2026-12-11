@@ -2,7 +2,7 @@
  "kind": "openhex-arena",
  "name": "openhex-t9-in-prod-dev",
  "role": "dev",
- "status": "predeclared",
+ "status": "ready",
  "status_note": "The arena refuses any status but 'ready'. Jerry flips status to 'ready' (no other field changes) to launch; until then no game under this declaration exists or may be produced.",
  "stage": "dev (paired OpenHex arena MIRROR screen: one seat vs 3x the production policy; does production beat T9 when the rest of the table is production?)",
  "declared": "2026-12-11, before any game of this declaration. Sizing uses the completed openhex-prod-t9-dev-v1, openhex-p1-et-dev-v1 and openhex-tuned-dev-v1 receipts.",

@@ -2,7 +2,7 @@
  "kind": "openhex-arena",
  "name": "openhex-t9-oh1a-dev",
  "role": "dev",
- "status": "predeclared",
+ "status": "ready",
  "status_note": "The arena refuses any status but 'ready'. Launch is one commit by Jerry that flips status to 'ready' and changes no other field. Until then no game under this declaration exists or may be produced.",
  "stage": "dev (paired OpenHex arena STRENGTH screen B of 2: T9 on oh1a vs 3x T9; control = T9)",
  "declared": "2026-12-11, before any game of this declaration or of its sibling. Upstream results known at declaration: the value-oh1 offline gate (below). No smoke was played; sizing uses the completed openhex-p1-et-dev-v1 and openhex-tuned-dev-v1 receipts.",
