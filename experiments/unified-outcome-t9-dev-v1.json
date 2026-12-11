@@ -1,0 +1,35 @@
+{
+  "name": "unified-outcome-t9-dev-v1",
+  "stage": "dev",
+  "candidate": "planner_unified_readout_4",
+  "control": "planner_pv2_tiles_va_t9",
+  "requires_search": false,
+  "seeds_per_panel": 48,
+  "max_turns": 1000,
+  "panels": [
+    {
+      "name": "self_t9",
+      "seed": 3642000,
+      "opponents": [
+        "planner_pv2_tiles_va_t9",
+        "planner_pv2_tiles_va_t9",
+        "planner_pv2_tiles_va_t9"
+      ]
+    }
+  ],
+  "gates": {
+    "maximum_match_truncations": 0,
+    "minimum_paired_win_lift": 0.02,
+    "maximum_p95_decision_seconds": 2,
+    "maximum_step_seconds": 5,
+    "maximum_turn_seconds": 20
+  },
+  "power": {
+    "alternative_effect": 0.06,
+    "planning_sigma": 0.25,
+    "power": 0.8
+  },
+  "compute_budget_seconds": 1200,
+  "purpose": "Evaluate the archive outcome warm start with the existing width-4 readout serving path. A cheap point-gated DEV screen before ranking fine-tuning.",
+  "checkpoint_sha256": "f533945388eabddbaf499e4704c9b3c355fb713ef41da0d24607ea18c7c034f6"
+}
