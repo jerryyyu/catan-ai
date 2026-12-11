@@ -47,6 +47,9 @@ def compare(reference_config, reference_dir, candidate_config, candidate_dir):
     rejected = sum(sum(g['rejected']) for arm in (base, cand) for g in arm['games'])
     healthy = (complete / games >= cand_cfg['qualification']['minimum_completed_fraction']
                and rejected <= cand_cfg['qualification']['max_rejected_actions'])
+    maximum_truncated = cand_cfg['qualification'].get('max_truncated_games')
+    if maximum_truncated is not None:
+        healthy = healthy and max(base['truncated_games'], cand['truncated_games']) <= maximum_truncated
     parity = all(fraction >= spec[key] for key in ('required_equal_action_traces', 'required_equal_outcomes'))
     rates = [arm['completed_games'] * 60 / arm['elapsed_s'] for arm in (base, cand)]
     ratio = rates[1] / rates[0] if rates[0] else None

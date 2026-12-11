@@ -1,0 +1,20 @@
+{
+  "kind": "openhex-catanrl-selfplay",
+  "status": "ready",
+  "seeds": [
+    9928000,
+    128
+  ],
+  "seed_check": "177 distinct origin and local heads, 276 unique experiment blobs, zero overlaps.",
+  "workers": "all",
+  "shard_games": 128,
+  "max_actions": 5000,
+  "audit_games_per_shard": 4,
+  "qualification": {
+    "minimum_completed_fraction": 0.98,
+    "max_rejected_actions": 0,
+    "max_truncated_games": 0
+  },
+  "purpose": "Hold the v1 rules, weights and lean seat views fixed. Compare the current tight-batch critic with the native sparse kernel. Require exact traces and at least 5% higher completed-game throughput.",
+  "variant": "openhex-v1-tight-batch"
+}
