@@ -1,0 +1,51 @@
+{
+  "name": "unified-t13-encoder-v1",
+  "t13_done_sha256": "bbed2a2f5146c31ad2e3e3852102d362af9c8f769c3e0e50ba31b86fd2d8f5ea",
+  "source_train": [4500000, 380000],
+  "fit": [4500000, 375000],
+  "validation": [4875000, 5000],
+  "test": [4880000, 20000],
+  "sampling": "One seed-uniform decision per available bucket: setup, stride-three end-turn, deterministic construction or bank trade, and other. Omit truncated games. Keep open-ended offers as value-only. Afterstate labels use the observed deterministic same-turn build or bank-trade prefix, at most four actions.",
+  "extraction": {"workers": 16, "max_seconds": 10800},
+  "arms": ["flat", "graph"],
+  "comparison": "Both arms use identical observation tokens, width, learned positions, history, and policy/root-value/afterstate heads. In the first two layers, the flat-token encoder attends globally and the graph encoder uses board incidence. Both have the same third layer over graph and public history.",
+  "train": {
+    "seed": 51121,
+    "epochs": 2,
+    "width": 64,
+    "batch_size": 128,
+    "learning_rate": 0.0003,
+    "weight_decay": 0.01,
+    "afterstate_loss_weight": 1.0,
+    "max_seconds_per_arm": 28800,
+    "device": "mps"
+  },
+  "selection": "Lowest mean validation policy CE + relative-winner CE + afterstate relative-winner CE over the fixed training-block validation sample. Earliest epoch on ties. Both arms must complete two epochs to be compared.",
+  "reference": {
+    "arm": "t12s",
+    "gate_sha256": "18c7c3fb21f65340c1a9a56919ef199a6650475d87a2eeb20374ecb19bba4445",
+    "pt_sha256": "570f2b3db7d51c02ab67ecb16c890b06bd8507a0e1f186b05d332f42d89bbb6e",
+    "selection": "Highest T13 AUC among T12 arms passing their offline gates and self-screens."
+  },
+  "offline": {
+    "bootstrap_seed": 51122,
+    "bootstrap_repeats": 1000,
+    "auc_paired_lcb_min": -0.005,
+    "graph_top4_point_min": 0.03,
+    "graph_top4_paired_lcb_min": 0,
+    "alpha": 0.05,
+    "proposal_budget": 4,
+    "max_p95_decision_seconds": 2,
+    "value_measurement": "Compare observer win AUC against the pinned T12s weights on identical sealed T13 stride-three end-turn rows, pairing by game.",
+    "policy_measurement": "Measure agreement with the recorded finite engine action and coverage by phase. Compare flat and graph at top four. Point and bootstrap comparisons use the same held-out games and decisions."
+  },
+  "strength": {
+    "point_lift_min": 0.03,
+    "lcb_min": 0,
+    "alpha": 0.05,
+    "max_p95_decision_seconds": 2,
+    "max_truncations": 0,
+    "max_rejected_actions": 0,
+    "note": "Use a separate powered OpenHex declaration and fresh seeds before any games. Compare one selected offline passer against the strongest approved bot with three copies of that bot as opponents. Keep the belief sampler fixed."
+  }
+}

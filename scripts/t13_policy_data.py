@@ -5,10 +5,11 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import random
 
 from catan_ai.engine import Game
 from catan_ai.observation import Observation
-from catan_ai.unified_graph import HISTORY, decision_inputs, topology
+from catan_ai.unified_graph import HISTORY, decision_inputs, graph_features, topology
 
 
 def _canonical_sha(value):
@@ -52,7 +53,44 @@ def records(root, split, index):
             raise ValueError(f'{stem}: extra move records')
 
 
-def decisions(record):
+DETERMINISTIC_PLAN_ACTIONS = frozenset({'build_settlement', 'build_city', 'build_road', 'bank_trade'})
+SETUP_DECISIONS = 16
+
+
+def training_indices(record, stride=3):
+    """Sample every game with a fixed game-local RNG; never condition on who won."""
+    groups = [[], [], [], []]
+    end_turns = 0
+    for index, (_, action) in enumerate(record['actions']):
+        kind = action['type']
+        if index < SETUP_DECISIONS:
+            groups[0].append(index)
+        elif kind == 'end_turn':
+            if end_turns % stride == record['seed'] % stride:
+                groups[1].append(index)
+            end_turns += 1
+        elif kind in DETERMINISTIC_PLAN_ACTIONS:
+            groups[2].append(index)
+        else:
+            groups[3].append(index)
+    rng = random.Random(record['seed'])
+    return sorted(rng.choice(group) for group in groups if group)
+
+
+def _plan_endpoint(actions, step, seat, phase):
+    """The endpoint of up to four observed, deterministic own-turn actions."""
+    if phase != 'actions' or actions[step][1]['type'] not in DETERMINISTIC_PLAN_ACTIONS:
+        return None
+    endpoint = step
+    for index in range(step + 1, min(step + 4, len(actions))):
+        actor, action = actions[index]
+        if actor != seat or action['type'] not in DETERMINISTIC_PLAN_ACTIONS:
+            break
+        endpoint = index
+    return endpoint
+
+
+def decisions(record, indices=None, *, afterstates=False):
     """Return one whole game's verified examples. Open-ended offers are value-only."""
     seat_count = len(record['players'])
     if seat_count != 4:
@@ -62,27 +100,45 @@ def decisions(record):
     seed = record['seed']
     game = Game.new(record['players'], seed)
     examples = []
-    for step, (seat, action) in enumerate(record['actions']):
+    selected = None if indices is None else set(indices)
+    pending = {}
+    end_turns = 0
+    actions = record['actions']
+    for step, (seat, action) in enumerate(actions):
         if game.winner is not None or seat != game.current:
             raise ValueError(f'{seed}: unexpected actor or terminal state at decision {step}')
-        view = Observation.from_game(game, seat, include_events=False)
-        if action['type'] == 'offer_trade':
-            # Engine offers have open-ended payloads; a chosen offer must never be
-            # inserted into the inputs as a synthetic legal candidate.
-            target = -100
-        else:
-            try:
-                target = view.actions.index(action)
-            except ValueError as exc:
-                raise ValueError(f'{seed}: recorded action absent from legal set at decision {step}') from exc
-        prior = [event['public'] for event in game.events[-HISTORY:]]
-        examples.append({
-            'inputs': decision_inputs(view, prior),
-            'policy_target': target,
-            'value_target': (record['winner'] - seat) % seat_count,
-            'phase': view.phase,
-        })
+        end_turn = game.phase == 'actions' and action['type'] == 'end_turn'
+        value_point = end_turn and end_turns % 3 == seed % 3
+        end_turns += int(end_turn)
+        if selected is None or step in selected:
+            view = Observation.from_game(game, seat, include_events=False)
+            if action['type'] == 'offer_trade':
+                # Open-ended offers are not a finite candidate in this prototype.
+                target = -100
+            else:
+                try:
+                    target = view.actions.index(action)
+                except ValueError as exc:
+                    raise ValueError(f'{seed}: recorded action absent from legal set at decision {step}') from exc
+            prior = [event['public'] for event in game.events[-HISTORY:]]
+            example = {
+                'inputs': decision_inputs(view, prior),
+                'policy_target': target,
+                'value_target': (record['winner'] - seat) % seat_count,
+                'phase': view.phase,
+                'value_point': value_point,
+                'step': step,
+            }
+            examples.append(example)
+            if afterstates:
+                endpoint = _plan_endpoint(actions, step, seat, view.phase)
+                if endpoint is not None:
+                    pending.setdefault(endpoint, []).append(example)
         game.apply(seat, action)
+        if step in pending:
+            after = graph_features(Observation.from_game(game, seat, include_events=False))
+            for example in pending.pop(step):
+                example['afterstate'] = after
     if (game.winner, game.turn) != (record['winner'], record['turns']):
         raise ValueError(f'{seed}: replay outcome mismatch')
     return examples

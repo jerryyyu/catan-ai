@@ -132,11 +132,13 @@ def decision_inputs(view, public_events):
 class GraphPolicyValue(nn.Module):
     """Share one graph encoding across the masked policy and seat-value heads."""
 
-    def __init__(self, layout, width=64):
+    def __init__(self, layout, width=64, *, graph=True):
         super().__init__()
         self.register_buffer('local_mask', adjacency(layout), persistent=False)
         node_types = [0] * HEXES + [1] * VERTICES + [2] * EDGES + [3] * PLAYERS + [4]
         self.register_buffer('node_types', torch.tensor(node_types), persistent=False)
+        self.use_graph = graph
+        self.node_position = nn.Parameter(torch.zeros(GLOBAL + 1, width))
         self.project = nn.Linear(FEATURES, width)
         self.kind = nn.Embedding(5, width)
         self.history = nn.Embedding(VOCAB, width, padding_idx=0)
@@ -152,21 +154,39 @@ class GraphPolicyValue(nn.Module):
         self.card = nn.Embedding(len(CARDS) + 1, width, padding_idx=0)
         self.policy = nn.Sequential(nn.Linear(width * 2, width), nn.GELU(), nn.Linear(width, 1))
         self.value = nn.Linear(width, PLAYERS)
+        self.after_delta = nn.Linear(FEATURES, width, bias=False)
+        self.after_value = nn.Sequential(nn.Linear(width * 2, width), nn.GELU(), nn.Linear(width, PLAYERS))
 
-    def forward(self, graph, history, actions, legal_mask):
-        nodes = self.project(graph) + self.kind(self.node_types)
+    def encode(self, graph, history):
+        nodes = self.project(graph) + self.kind(self.node_types) + self.node_position
         for layer in self.local:
-            nodes = layer(nodes, src_mask=self.local_mask)
+            nodes = layer(nodes, src_mask=self.local_mask if self.use_graph else None)
         events = self.history(history) + self.history_position
         padding = F.pad(history.eq(0), (GLOBAL + 1, 0), value=False)
         tokens = self.global_attention(torch.cat((nodes, events), dim=1), src_key_padding_mask=padding)
+        return tokens[:, :GLOBAL + 1]
+
+    def policy_logits(self, tokens, actions, legal_mask):
         global_token = tokens[:, GLOBAL]
         node, kind, first, second, card = actions.unbind(-1)
         selected = tokens.gather(1, node.unsqueeze(-1).expand(-1, -1, tokens.size(-1)))
         action = selected + self.action_kind(kind) + self.resources(first) + self.second_resource(second) + self.card(card)
         context = global_token.unsqueeze(1).expand_as(action)
         policy = self.policy(torch.cat((action, context), dim=-1)).squeeze(-1)
-        return policy.masked_fill(~legal_mask, torch.finfo(policy.dtype).min), self.value(global_token)
+        return policy.masked_fill(~legal_mask, torch.finfo(policy.dtype).min)
+
+    def plan_values(self, tokens, root, afterstates):
+        """Score a batch of afterstates from one encoding of each root."""
+        difference = afterstates - root.unsqueeze(1)
+        changed = difference.ne(0).any(-1, keepdim=True)
+        delta = self.after_delta(difference)
+        pooled = ((delta + tokens.unsqueeze(1)) * changed).sum(-2) / changed.sum(-2).clamp_min(1)
+        global_token = tokens[:, GLOBAL].unsqueeze(1).expand_as(pooled)
+        return self.after_value(torch.cat((global_token, pooled), dim=-1))
+
+    def forward(self, graph, history, actions, legal_mask):
+        tokens = self.encode(graph, history)
+        return self.policy_logits(tokens, actions, legal_mask), self.value(tokens[:, GLOBAL])
 
 
 def collate_decisions(decisions):
