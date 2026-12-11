@@ -536,7 +536,7 @@ def _dev_config(tmp_path, monkeypatch, seeds=1500, specs=None, status='ready'):
 
 def test_dev_declaration_is_a_powered_predeclared_safety_screen():
     config, _ = arena.load_config(DEV)
-    assert config['role'] == arena.DEV_ROLE and config['status'] != 'ready'
+    assert config['role'] == arena.DEV_ROLE and config['status'] in ('predeclared', 'ready')  # launch flips only status
     assert [g['field'] for g in config['gates']] == ['F1']
     gate = config['gates'][0]
     assert (gate['min_point'], gate['min_lcb'], gate['max_rejected']) == (.03, 0.0, 0) and gate['max_p95_ms'] == 2000
@@ -547,6 +547,16 @@ def test_dev_declaration_is_a_powered_predeclared_safety_screen():
     assert power['joint'] >= config['power']['power'] and power['seeds'] == 200
     smoke, _ = arena.load_config(ROOT / 'experiments' / 'openhex-tuned-smoke.json')
     assert 'gates' not in smoke and smoke.get('role') != arena.DEV_ROLE and smoke['seeds'][0] != config['seeds'][0]
+
+
+def test_a_predeclared_dev_copy_is_refused_before_any_game(tmp_path):
+    from scripts import openhex_arena as cli
+    data = json.loads(DEV.read_text())
+    data['status'] = 'predeclared'
+    copy = tmp_path / 'dev.json'
+    copy.write_text(json.dumps(data))
+    assert cli.run(copy, tmp_path / 'out', 1, (0, 1), None, True) == 2
+    assert not (tmp_path / 'out').exists()
 
 
 @pytest.mark.parametrize('seeds', [1, 127, 150])
@@ -589,7 +599,7 @@ def test_admission_record_for_plain_seats(tmp_path, monkeypatch):
 
 
 def test_cli_refuses_an_underpowered_ready_dev_config_before_any_game(tmp_path, monkeypatch):
-    import openhex_arena as cli
+    from scripts import openhex_arena as cli
     monkeypatch.setenv(arena.STRICT_ENV, '0')   # teardown removes what admit() sets
     config, _ = _dev_config(tmp_path, monkeypatch, seeds=4)
     path = tmp_path / 'dev.json'
