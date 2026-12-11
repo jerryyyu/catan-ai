@@ -1,0 +1,32 @@
+{
+ "name": "t12-dev",
+ "stage": "dev (2026-11-10 evaluation policy, self table only)",
+ "status": "predeclared",
+ "decision": "Jerry 2026-12-10: 'when we get models, can we start screening them vs t9 on mini?' Each T12 arm's screen may start as soon as its checkpoint is exported and pinned, in parallel with its offline gate. experiments/value-t12.json gate.on_pass names a DEV under the 2026-11-10 policy (self 3x served T9 + paired JSettlers); JSettlers is retired as a gate, so this DEV is the self table only.",
+ "parent": "experiments/value-t12.json (unchanged)",
+ "candidates": {
+  "t12a": "planner_pv2_tiles_t12dev_t12a: T9 warm start fine-tuned on original + on-policy + T13 (value-t12 arm A, #92)",
+  "t12b": "planner_pv2_tiles_t12dev_t12b: T9 warm start plus 2 zero-initialized encoder layers (6 layers; identical to T9 at step 0; value-t12 arm B, #92)",
+  "t12s": "planner_pv2_tiles_t12dev_t12s: the T9 recipe from scratch on original + on-policy + T13 (value-t12 control arm)"
+ },
+ "tables": {
+  "t12a": "experiments/t12-self-screen-t12a.json",
+  "t12b": "experiments/t12-self-screen-t12b.json",
+  "t12s": "experiments/t12-self-screen-t12s.json"
+ },
+ "control": "planner_pv2_tiles_va_t9 (served T9; release npz a20be3e1...)",
+ "seed_block": [
+  5000000,
+  768
+ ],
+ "claims": {
+  "gated": "An arm's screen is a gated claim only if that arm's value-t12 offline gate PASSes. The gate receipt is sealed and its verdict recorded on board issue #1 before the screen summary (the last stdout block of the run log and the receipt's summary) is read. A gated arm PASSes this DEV iff its receipt summary.pass is true under its declared gates.",
+  "descriptive": "An arm whose offline gate FAILs (value-t12 on_fail: 'no screen for that arm', overridden here by the owner's request to screen every arm) is still run on the same seeds, but its lift and LCB are reported as descriptive only: no PASS/FAIL claim, no promotion, no held-out from it.",
+  "selection": "value-t12 gate.selection is unchanged: among offline passers, the highest T13-test AUC arm is the one whose DEV fulfils value-t12 on_pass. A gated DEV PASS of a non-selected passer is reported as such; promotion and any held-out remain the owner's call.",
+  "order": "The offline gate verdict of an arm is fixed before its screen verdict is read; never the reverse."
+ },
+ "multiplicity": "Bonferroni over the three arms: each table runs at one-sided alpha .05/3 (config key 'multiplicity': 3, applied by search_eval.summarize and power.check_design). It holds the family-wise error of the gated claims at .05 whichever subset of arms passes offline and however the shared seeds correlate the arms. Fixed-sequence testing (value-arms held-out precedent) was not chosen: the arms arrive and finish in an order set by training, not by a predeclared priority.",
+ "power": "Per arm: alternative +.025, sigma .23, power .8 -> 747 seeds required; 768 declared (.812). Cost: 768 seeds x 8 games (4 seats x candidate/baseline) = 6,144 games; at ~1.1 core-s per T9 self-play game about 28 min per arm at --process-cap 4 (t12b's six layers make its value calls ~1.5x; < 1 h). At most two arms at once on the mini (8 workers of 10 cores).",
+ "launch": "On the mini, in a clean checkout of the commit that binds the arm's artifact pin, with checkpoints/value_tiles_dev_<arm>.{npz,meta.json} and the served T9 weights present: uv run --group native --with numpy python scripts/cython_run.py -- python scripts/parallel_search_eval.py --config experiments/t12-self-screen-<arm>.json --output runs/t12-self-screen-<arm>-v1.json --host \"$(python3 -c 'import platform; print(platform.node())')\" --process-cap 4 > runs/t12-self-screen-<arm>-v1.log 2>&1",
+ "note": "Predeclared 2026-12-10 before any T12 checkpoint, export or game. Weights stay local; only metadata and digests are committed."
+}
