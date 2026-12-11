@@ -124,15 +124,32 @@ def test_dev_arm_loads_only_its_declared_digest(tmp_path):
         load_dev_net('t12b', declaration=decl, stem=tmp_path / 'a')
 
 
+BOUND_PINS = {  # bound 2026-12-11 before any game (PR #122): pt_sha256 = each arm's value-t12-v1 train receipt
+    't12a': ('9f05ae03da7e70cc2f079c343008c35c960df9759837a3c76b510ab5a235d362',
+             '2b3ea011844e6c386f295a58a4f9fdfafe80e9af6988a801a83c5f6201a78937'),
+    't12b': ('9c46eb63de88426617148f2636a4a9d51a010f092b9d042c72d74217d65289f2',
+             '3c80bca27d2985f9841ffa62b27184fcc0f12e391660895a7e6a54d94e81b7d4'),
+    't12s': ('570f2b3db7d51c02ab67ecb16c890b06bd8507a0e1f186b05d332f42d89bbb6e',
+             'ce4d40a8f3fced3ef6fee01082f67c4a50dfc12e1e3374818588cbcad26a7b3e')}
+
+
 @pytest.mark.parametrize('arm', ARMS)
-def test_committed_declarations_are_unbound_and_fail_closed(arm):
-    from catan_ai.dev_value_arms import identity, load_dev_net, make
+def test_committed_declarations_carry_their_bound_pins(arm):
     config = json.loads((ROOT / 'experiments' / f't12-self-screen-{arm}.json').read_text())
+    pt, npz = BOUND_PINS[arm]
     assert config['status'] == 'predeclared' and config['artifact'] == {**config['artifact'], 'arm': arm,
-                                                                         'pt_sha256': None, 'npz_sha256': None}
-    for build in (lambda: load_dev_net(arm), lambda: identity(arm), lambda: make(arm)):
-        with pytest.raises(ValueError, match='not bound'):
-            build()
+                                                                         'pt_sha256': pt, 'npz_sha256': npz}
+
+
+@pytest.mark.parametrize('arm', ARMS)
+def test_an_unbound_declaration_fails_closed(arm, tmp_path):
+    from catan_ai.dev_value_arms import load_dev_net
+    config = json.loads((ROOT / 'experiments' / f't12-self-screen-{arm}.json').read_text())
+    config['artifact'].update(pt_sha256=None, npz_sha256=None)
+    decl = tmp_path / f't12-self-screen-{arm}.json'
+    decl.write_text(json.dumps(config))
+    with pytest.raises(ValueError, match='not bound'):
+        load_dev_net(arm, declaration=decl, stem=tmp_path / f'value_tiles_dev_{arm}')
 
 
 def test_a_release_npz_is_never_a_dev_arm(tmp_path):
@@ -255,6 +272,10 @@ def test_evaluator_identity_pins_the_dev_artifact(tmp_path, monkeypatch, active_
     from catan_ai import dev_value_arms
     from catan_ai.search_eval import model_identity
     config = json.loads((ROOT / 'experiments' / 't12-self-screen-t12s.json').read_text())
+    unbound = copy.deepcopy(config)
+    unbound['artifact'].update(pt_sha256=None, npz_sha256=None)
+    (tmp_path / 'unbound.json').write_text(json.dumps(unbound))
+    monkeypatch.setattr(dev_value_arms, 'declaration_path', lambda arm: tmp_path / 'unbound.json')
     with pytest.raises(ValueError, match='not bound'):
         model_identity(config)
     meta, _ = synthetic_export(tmp_path / 'value_tiles_dev_t12s', 8, arm='t12s')
