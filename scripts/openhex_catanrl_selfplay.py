@@ -19,7 +19,7 @@ from catan_ai.engine import BACKEND  # noqa: E402
 from scripts.artifact_guard import publish, refuse_existing, sha256  # noqa: E402
 from scripts.openhex_build import verify  # noqa: E402
 from scripts.openhex_replay_rows import game_rows  # noqa: E402
-from tools.openhex.arena import source_revision  # noqa: E402
+from tools.openhex.arena import external_poll_summary, source_revision  # noqa: E402
 from tools.openhex.catanrl import identity, probe  # noqa: E402
 from tools.openhex.catanrl_selfplay import SELFPLAY_VARIANT, generate_game  # noqa: E402
 
@@ -52,6 +52,7 @@ def main():
     receipt = {'kind': 'openhex-catanrl-selfplay-shard-v1', 'source': source, 'config': config,
                'config_sha256': config_digest, 'comparator': comparator, 'openhex': openhex,
                'shard': args.shard, 'engine_backend': BACKEND, 'games': []}
+    diagnostics = []
     started = perf_counter()
 
     def write(path):
@@ -62,6 +63,9 @@ def main():
             for index, (row, replay) in enumerate(results):
                 record = {k: row[k] for k in ('seed', 'winner_position', 'turns', 'actions', 'healthy', 'truncated',
                                              'crash', 'rejected', 'action_trace_sha256')}
+                plugin = row.get('plugin_diagnostics', {})
+                diagnostics.append({'plugin_diagnostics': plugin})
+                record['native_fallbacks'] = sum(p['native_fallbacks'] for p in plugin.values())
                 if replay is not None:
                     if index < config['audit_games_per_shard']:
                         rows, stats = game_rows(replay)
@@ -77,6 +81,8 @@ def main():
 
     publish(data_path, write)
     receipt['elapsed_s'] = perf_counter() - started
+    receipt['external_poll_ms'] = external_poll_summary(diagnostics)
+    receipt['compressed_bytes'] = data_path.stat().st_size
     receipt['data_sha256'] = sha256(data_path)
     receipt['completed_games'] = sum(g['exported'] for g in receipt['games'])
     receipt['truncated_games'] = sum(g['truncated'] for g in receipt['games'])

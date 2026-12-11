@@ -1,0 +1,21 @@
+{
+  "kind": "openhex-catanrl-selfplay",
+  "status": "ready",
+  "seeds": [11510000, 256],
+  "seed_check": "115 origin refs plus the producer checkout, 254 distinct experiment configs, 359 declared intervals, zero overlaps with [11510000, 11510255].",
+  "completed_games_target": 254,
+  "shard_games": 256,
+  "workers": 8,
+  "max_actions": 5000,
+  "audit_games_per_shard": 16,
+  "selection": {
+    "train_completed_games": 244,
+    "held_out_completed_games": 10
+  },
+  "qualification": {
+    "minimum_completed_fraction": 0.99,
+    "max_rejected_actions": 0,
+    "require_replay_fold": true
+  },
+  "purpose": "Qualify sustained four-seat greedy self-play with domestic trades. Run on an idle host and measure completed games per minute, p95 external poll latency, compressed bytes per completed game, reason counts and replay audits. Qualification games stay outside the production corpus."
+}

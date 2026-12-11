@@ -242,3 +242,11 @@ suggests about 2.1 GiB of replay shards and 11.2 GiB of compressed features
 and labels for 500,000 games, before receipts, indices and metadata. These
 are storage estimates from four games. Capacity planning should use a
 larger isolated self-play sample and stream compressed feature shards.
+
+The qualification declaration uses a separate 256-game block, with at least
+254 completed games, zero action rejections and replay audits on the first
+16 attempts that are eligible within that prefix. Capture throughput, poll
+latency, fallback counts and bytes per game on an idle host. Keep this sample
+outside training and held-out splits. The same shard launcher runs it with
+`experiments/openhex-catanrl-selfplay-qualification-v1.json`; the corpus
+verifier seals its health verdict with that same declaration.
