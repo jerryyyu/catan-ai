@@ -18,18 +18,21 @@ React table for solo play and private rooms. Target: Colonist ranked four-player
 | [docs/ENGINE.md](docs/ENGINE.md) | Rules coverage, privacy, search methods, rules validation |
 | [docs/PLAYING.md](docs/PLAYING.md) | Pilots, replays, private rooms, audits |
 
-Served solo bot: `planner_pv2_tiles_va_p1` (owner promotion 2026-12-10; fallbacks `planner_pv2_tiles_va_t9`, then
-`planner_pv2_tiles`, then `planner_offer_accept`). The three nets are local files, never committed; install all three:
+Served solo bot: `planner_pv2_tiles_va_p1_oh_et` (P1 + expansion + trading, owner promotion 2026-12-10; fallbacks
+`planner_pv2_tiles_va_p1`, then `planner_pv2_tiles_va_t9`, then `planner_pv2_tiles`, then `planner_offer_accept`). It
+uses P1's nets plus the committed `experiments/openhex-trade-acceptance.json`. The three nets are local files, never
+committed; install all three:
 
 ```bash
 cp /path/to/value_tiles_va_p1.npz checkpoints/   # sha256 must equal npz_sha256 in checkpoints/value_tiles_va_p1.meta.json
 cp /path/to/value_tiles_va_t9.npz checkpoints/   # sha256 must equal npz_sha256 in checkpoints/value_tiles_va_t9.meta.json
 cp /path/to/value_tiles_v1.npz checkpoints/      # sha256 must equal npz_sha256 in checkpoints/value_tiles_v1.meta.json
 shasum -a 256 checkpoints/value_tiles_va_p1.npz checkpoints/value_tiles_va_t9.npz checkpoints/value_tiles_v1.npz
-uv run python -c "from catan_ai.api import bots_info; print(bots_info())"   # expect 'default': 'planner_pv2_tiles_va_p1'
+uv run python -c "from catan_ai.api import bots_info; print(bots_info())"   # expect 'default': 'planner_pv2_tiles_va_p1_oh_et'
 ```
 
-If the P1 placement weights are missing or unverified, new games use `planner_pv2_tiles_va_t9`; if the T9 weights are
+If the trade-acceptance table is missing or differs from its pin, new games use `planner_pv2_tiles_va_p1`; if the P1
+placement weights are missing or unverified, `planner_pv2_tiles_va_t9`; if the T9 weights are
 too, `planner_pv2_tiles` (P1 needs T9 as well); if the tiles weights (or NumPy) are also missing,
 `planner_offer_accept`; if the fitted checkpoint is unbound, Tactical. `GET /api/bots` names the policy
 in use and the reason ([docs/PLAYING.md](docs/PLAYING.md)).

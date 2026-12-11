@@ -77,3 +77,49 @@ This establishes a representation difference and measurable sensitivity. The nat
 Keep T9 in production. Advance the candidate value head first by training on outcomes from matched continuations for the same width-4 plan lists. Compare the frozen distillation checkpoint, an outcome-trained snapshot-only model, and an outcome-trained model with the same ordered public event representation on both clients. Keep proposals and evaluation seeds fixed across comparisons, and use held-out games to determine whether outcome supervision and history improve plan ranking before a fresh strength screen.
 
 Defer the policy prior, belief head, reply head and deeper search. The isolated scorer showed a speedup, but this checkpoint lost strength in both tables and extra width failed its own gate. These experiments did not measure whether belief or reply modeling would help. A controlled value comparison will show whether the existing candidate list and observation can support a stronger scorer before adding those components.
+
+## Archive outcome pretraining
+
+The follow-up uses the end-of-turn outcome snapshots from both archived self-play corpora. It warm-starts the shared readout weights and scores a single board token with no events and a zero plan delta. The one-token path matches the same model with all 48 event slots masked. This fits board and value parameters from game outcomes. Learning to score a candidate delta or use history requires a separate decision-level stage.
+
+The corpus directory must contain both `value-v2-100k-shards` and `value-v2-tiles-shards`, including their sidecars and seal records. Keep the raw `value100k-v1` and `value100k-v1b` source directories beside them so the trainer can audit every legacy terminal outcome against the sealed source hashes. The original 95,000 training and 5,000 test games per corpus remain in their declared splits. The initial weights are the frozen margin-fit checkpoint described above.
+
+```sh
+uv run --group native --with torch python scripts/cython_run.py -- \
+  python scripts/unified_outcome_pretrain.py \
+  --config experiments/unified-outcome-pretrain-v1.json \
+  --runs /path/to/archive/runs --initial /path/to/margin-fit/readout.pt \
+  --output /path/to/new/unified-outcome-pretrain-v1
+```
+
+The one-epoch offline screen compares win-label binary cross-entropy against the frozen initial weights in the same snapshot mode. Each corpus needs at least 0.005 improvement and a positive lower bound from a paired 95% bootstrap over games. The run budget is 3,600 seconds. This screen measures snapshot value on archived outcomes. The output is an initialization for a future candidate-ranking experiment.
+
+The Cython-bound screen at `8520ac0` passed in 72.6 seconds. Training used all 4,717,514 snapshots from the 190,000 declared training games. Both test splits completed, with zero truncated games across training and test.
+
+| Held-out corpus | Games | Snapshots | Initial BCE | Outcome-trained BCE | BCE improvement (95% game bootstrap) |
+|---|---:|---:|---:|---:|---:|
+| Offer Accept | 5,000 | 124,546 | 0.60786 | 0.47863 | 0.12923 (0.12291–0.13614) |
+| Tiles | 5,000 | 123,217 | 0.60097 | 0.47627 | 0.12470 (0.11807–0.13148) |
+
+The sealed run is `ultra:~/catan-rank/runs/unified-outcome-pretrain-v1/`. Receipt SHA-256 is `2a3f84f9edbdb820fd1edff1e6e35d56ceb422750fe992a4105dc0b4860f183a` and checkpoint SHA-256 is `f533945388eabddbaf499e4704c9b3c355fb713ef41da0d24607ea18c7c034f6`.
+
+The read-only PV2b training inventory found 6,575 decisions and 30,770 candidates across 1,200 completed games. Logged features have the expected width. The 204 immediate-win candidates have no afterstate tensor. The 246,144 logged continuations include 16 illegal outcomes, and the legacy records lack per-candidate truncation counts. Treat these labels as training data after auditing the affected rows and proposal alignment. Preserve the separate PV2 test set with truncation-aware receipts for evaluation.
+
+## Archive checkpoint candidate evaluation
+
+The held-out `pv2-test-v2` diagnostic scored the same archived plan list with T9, the distilled readout, and the archive-trained readout. The archive-trained checkpoint was scored both with root and plan-delta inputs and by scoring each afterstate as a snapshot. History was masked because the dataset has no ordered events. The manifest's encoder hash matched the runtime encoder. The diagnostic retained immediate-win priority and excluded one decision with incomplete or invalid continuations, leaving 1,365 decisions across 248 games with eligible decisions. Each candidate's label was its win rate over 24 stored continuations.
+
+| Scorer | Picked plan's win rate | Paired difference versus T9 (95% game bootstrap) |
+|---|---:|---:|
+| T9 | 27.89% | reference |
+| Distilled readout, delta | 27.05% | −0.84 pp (−1.21 to −0.50) |
+| Archive-trained readout, delta | 27.10% | −0.79 pp (−1.19 to −0.40) |
+| Archive-trained readout, afterstate snapshot | 26.98% | −0.91 pp (−1.28 to −0.55) |
+
+The archive-trained and distilled delta readouts were 0.05 points apart, with a direct paired interval of −0.18 to +0.30 points. The dataset uses archived proposals, purchase encodings and continuation bots. These results measure rankings in the archive and do not estimate live win rates. The receipt preserves per-decision picks and outcomes at `ultra:~/catan-rank/runs/unified-outcome-pv2-diagnostic-v1.json`, SHA-256 `2d2a8b0dac41355dfd987416869e8b379adb05486d13f0012372cfdba4d44c52`.
+
+The fresh four-player comparison uses `experiments/unified-outcome-t9-dev-v1.json` at `ffe223b`. The existing runtime uses its ordinary history and plan-delta inputs with the archive-trained weights. The experiment rotates each policy through all four seats on 48 fresh seeds against three T9 opponents. The passing bar is a +2-point paired estimate with zero match truncations and the declared timing limits. Under a +6-point lift and a seed-cluster standard deviation of 0.25, planned pass probability is 86.6%. The full launcher budget is 1,200 seconds. To reproduce, use the Cython launcher and archive checkpoint SHA above with `scripts/parallel_search_eval.py --config experiments/unified-outcome-t9-dev-v1.json --output … --host … --process-cap 4`.
+
+The archive-trained readout won **31 of 192 paired seats (16.15%)** and T9 won **48 (25.00%)**. The paired difference was **−8.85 points** with a descriptive 95% seed-cluster bootstrap interval of **−13.02 to −4.69 points** (20,000 draws, Python seed 77). The DEV strength gate failed. There were zero game truncations, candidate decision p95 was 12.4 ms, and the latency gates passed. The Cython launcher completed in 272.61 seconds. The receipt is `ultra:~/catan-rank/runs/unified-outcome-t9-dev-v1.json`, SHA-256 `c1d451088f804ce5350dac2241564455bcaaf95a9545472ae561fe2d3fd651dd`. Recomputing the summary from the individual outcomes reproduced the sealed verdict.
+
+Keep T9 in production. Use the archive-trained weights to initialize candidate-ranking fine-tuning. Snapshot pretraining improved win prediction on archived positions, but the paired PV2 diagnostic showed little change in the quality of selected plans. The two live transformer checkpoints ran on different seeds and do not form a paired head-to-head comparison.
