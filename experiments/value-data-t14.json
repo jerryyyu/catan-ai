@@ -2,7 +2,7 @@
  "name": "value-data-t14",
  "stage": "data-generation",
  "schema": 2,
- "status": "predeclared",
+ "status": "ready",
  "status_note": "scripts/direct_shards.py refuses any status but 'ready'. Jerry flips status to 'ready' (no other field changes) to launch; until then no game under this declaration exists or may be produced.",
  "producer": "scripts/direct_shards.py",
  "selected_policy": "planner_pv2_tiles_p1et_t12dev_explore",
