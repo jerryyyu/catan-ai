@@ -103,3 +103,21 @@ across worker counts on the shard. Four-worker receipt SHA-256
 `e99d2d3c595ad28568632cb951217c62f749c373a5a9602df6076f88fb317605`.
 Eight-worker receipt SHA-256
 `01a462d5100d27c5bac626eca0218b99b1c95c7d9ee401dbdf36e3d7cdc56bbe`.
+
+The first four-worker run overlapped the regression replay job. A sequential
+repeat gives the cleaner scaling comparison. The same 16 action traces and
+winners matched again. Four workers took 19.08 seconds at 46.81 ms p95.
+Eight took 18.37 seconds at 91.81 ms p95. Eight workers shaved 4% off
+wall time on this shard while nearly doubling p95. The four- and eight-worker
+sequential receipts have SHA-256
+`6977f4b52f75cbee6fa8b0a4c68a8ec2be3beeb536061c59fe8fa8fe9245cd49` and
+`a2f8df6d2545b0c6e4e144b920e95fc9336cf92af9a8f0b768d56da1f31954fe`.
+
+In the four premature-terminal replays, the acting seat had two more public
+VP in catanrl's replay than in OpenHex, while a different seat had two fewer.
+The award remains on another player in OpenHex. The longest-road rules have
+different tie handling after road cuts: OpenHex preserves a tied incumbent
+and otherwise withholds the award, while cppanatron's cut code selects the
+first maximum in its road order. Isolating the first divergent award will
+identify whether this tie rule or a different road-length calculation caused
+each replay.
