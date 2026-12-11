@@ -1,0 +1,19 @@
+{
+  "kind": "openhex-catanrl-selfplay",
+  "status": "ready",
+  "seeds": [
+    9908000,
+    128
+  ],
+  "seed_check": "122 origin refs, 258 distinct experiment configs, 363 intervals, 0 overlaps before reservation.",
+  "shard_games": 128,
+  "workers": "all",
+  "max_actions": 5000,
+  "audit_games_per_shard": 4,
+  "qualification": {
+    "minimum_completed_fraction": 1.0,
+    "max_rejected_actions": 0
+  },
+  "purpose": "Prospective Cython DEV throughput comparison on the same 128 four-player seeds. Keep the pinned full domestic trading and compare exact actions and winners before any adoption. The 500k production corpus retains its own independent producer.",
+  "variant": "openhex-v2-tight-batch"
+}

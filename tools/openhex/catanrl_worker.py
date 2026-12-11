@@ -1,6 +1,7 @@
 """Line-oriented worker executed in catanrl's own pinned Python environment."""
 
-from contextlib import redirect_stdout
+from contextlib import contextmanager, nullcontext, redirect_stdout
+from dataclasses import fields
 import json
 from pathlib import Path
 import sys
@@ -24,7 +25,35 @@ def check_compatibility(expected_core):
         raise RuntimeError('native engine failed the OpenHex road endpoint fixture')
 
 
-def value_only_judge(native, *, tight_batch=False):
+@contextmanager
+def reuse_graph_topology():
+    """Compute the graph once when every row has identical topology inputs."""
+    import torch
+    from catanrl.models import graph
+
+    full_topology = graph.topology
+
+    def shared_topology(rows, valid):
+        size = len(rows.nodes)
+        parts = (rows.nodes[..., valid['nodes']], rows.tiles[..., valid['tiles']],
+                 rows.edges[..., valid['edges']], rows.edge_nodes, rows.tile_nodes)
+        if size <= 1 or not all(torch.equal(x, x[:1].expand_as(x)) for x in parts):
+            return full_topology(rows, valid)
+        first = type(rows)(*(getattr(rows, attr.name)[:1] for attr in fields(rows)))
+        topology = full_topology(first, valid)
+        tensors = (getattr(topology, attr.name) for attr in fields(topology))
+        return type(topology)(*(x.expand(size, *x.shape[1:]) for x in tensors))
+
+    # The worker handles one request at a time and owns its model. Leave the
+    # policy head and all other call sites on the original implementation.
+    graph.topology = shared_topology
+    try:
+        yield
+    finally:
+        graph.topology = full_topology
+
+
+def value_only_judge(native, *, tight_batch=False, shared_topology=False):
     import numpy as np
     import torch
     from catanrl.bridge.trading import TradeJudge
@@ -37,7 +66,8 @@ def value_only_judge(native, *, tight_batch=False):
         def _forward(self, obs, state=None):
             model = self.model
             rows = model.backbone.reader(obs)
-            features = model.backbone(obs, rows)
+            with reuse_graph_topology() if shared_topology else nullcontext():
+                features = model.backbone(obs, rows)
             present = model._present(rows)
             values = torch.sigmoid(model.value_head(features, present)) * present
             return values.new_empty((len(obs), 0)), values
@@ -100,9 +130,10 @@ def main(spec, expected_core=None, variant=None, overlay=None):
     torch.set_num_threads(1)
     torch.set_num_interop_threads(1)
     native, label = openhex.native_for(spec, device='cpu')
-    tight_batch = variant in ('openhex-v1-tight-batch', 'openhex-v2-tight-batch')
+    shared_topology = variant == 'openhex-v2-shared-topology'
+    tight_batch = shared_topology or variant in ('openhex-v1-tight-batch', 'openhex-v2-tight-batch')
     value_only = tight_batch or variant == 'openhex-v1-value-only'
-    judge = (value_only_judge(native, tight_batch=tight_batch)
+    judge = (value_only_judge(native, tight_batch=tight_batch, shared_topology=shared_topology)
              if value_only else TradeJudge(native, device='cpu'))
     seats, clocks = {}, {}
     now = 0

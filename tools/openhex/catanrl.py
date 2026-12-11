@@ -25,7 +25,7 @@ CPPANATRON = 'ec0792b470b0d42f46dac140bf46cc4b93a44445'
 COMPAT_ROOT = ROOT / 'runs/external/catanrl-openhex-v1'
 COMPAT_BOARD_SHA = 'b341dcbf4b1bd6b4c7581098a1679a0bb047cb437447d88510033c25c982f2c7'
 V2_ROOT = ROOT / 'runs/external/catanrl-openhex-v2'
-V2_VARIANTS = ('openhex-v2', 'openhex-v2-tight-batch')
+V2_VARIANTS = ('openhex-v2', 'openhex-v2-tight-batch', 'openhex-v2-shared-topology')
 VARIANTS = (None, 'openhex-v1', 'openhex-v1-value-only', 'openhex-v1-tight-batch', *V2_VARIANTS)
 WORKER = Path(__file__).with_name('catanrl_worker.py')
 
