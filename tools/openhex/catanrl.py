@@ -24,7 +24,10 @@ LABEL = 'POLICY:ppo-4p/main@e3650'
 SEAT_SPEC = 'plugin:tools.openhex.catanrl:make'
 COMPAT_ROOT = ROOT / 'runs/external/catanrl-openhex-v1'
 COMPAT_BOARD_SHA = 'b341dcbf4b1bd6b4c7581098a1679a0bb047cb437447d88510033c25c982f2c7'
-VARIANTS = (None, 'openhex-v1')
+LOCAL_CRITIC_VARIANTS = ('openhex-v1-value-only', 'openhex-v1-tight-batch')
+LOCAL_CRITIC = ROOT / 'runs/catanrl-local-critics/critic-v1.py'
+LOCAL_CRITIC_SHA256 = '353ef9e0e3c54544781ab83893252e1e92a3d14bc76e5a264e5614351565ae96'
+VARIANTS = (None, 'openhex-v1', *LOCAL_CRITIC_VARIANTS)
 WORKER = Path(__file__).with_name('catanrl_worker.py')
 
 
@@ -66,6 +69,10 @@ def identity(root, variant):
             raise ValueError('unexpected catanrl compatibility source')
         pin.update(variant=variant, board_sha256=COMPAT_BOARD_SHA,
                    native_sha256=hashlib.sha256(compatibility_core().read_bytes()).hexdigest())
+    if variant in LOCAL_CRITIC_VARIANTS:
+        if not LOCAL_CRITIC.is_file() or hashlib.sha256(LOCAL_CRITIC.read_bytes()).hexdigest() != LOCAL_CRITIC_SHA256:
+            raise ValueError('install the hash-pinned local CatanRL v1 critic')
+        pin['local_critic_sha256'] = LOCAL_CRITIC_SHA256
     return pin
 
 
@@ -78,6 +85,8 @@ class Runtime:
         args = [str(interpreter), '-P', '-s', str(WORKER), SPEC]
         if variant:
             args.append(str(compatibility_core()))
+        if variant in LOCAL_CRITIC_VARIANTS:
+            args.extend((str(LOCAL_CRITIC), self.identity['local_critic_sha256'], variant))
         env = {key: value for key, value in os.environ.items() if not key.startswith('PYTHON')}
         env.update(PYTHONHASHSEED='0', OPENBLAS_NUM_THREADS='1',
                    VECLIB_MAXIMUM_THREADS='1', OMP_NUM_THREADS='1')

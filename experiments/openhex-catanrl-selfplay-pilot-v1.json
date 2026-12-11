@@ -1,0 +1,10 @@
+{
+  "kind": "openhex-catanrl-selfplay",
+  "status": "ready",
+  "seeds": [13400, 4],
+  "shard_games": 4,
+  "workers": 1,
+  "max_actions": 5000,
+  "audit_games_per_shard": 4,
+  "purpose": "Data format and exact OpenHex value-fold fixture. This seed block is excluded from the production corpus."
+}

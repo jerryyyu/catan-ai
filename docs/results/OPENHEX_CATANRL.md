@@ -186,3 +186,133 @@ The historical compatibility and paired declarations are archived here.
 Their original configuration bytes, reports and receipts stay associated with
 their original producer and seeds. Test or screen a future build under a
 fresh declaration and seed block.
+
+## Self-play training data
+
+The 500,000-game v1 declaration and qualification receipts describe the
+original producer at `2e3e4edc3d041973bccd98e3ed9ff40fcf07bd8e`. Use that
+revision to resume its run. A clean-checkout run with an optimized critic
+records a new comparator identity and needs a fresh declaration and
+qualification. The corpus reader can verify either lineage.
+
+`scripts/openhex_catanrl_selfplay.py` runs four complete greedy policies in
+the authoritative OpenHex arena. Each shard stores compressed, seeded replays
+with unique seat identities, the winner, successful actions, chance outcomes,
+and negotiation events. The receipt inventories every attempt, including
+errors and truncations. The existing OpenHex value converter folds the events
+against the reference engine and derives features from each seat's filtered
+view. The action log is retained for a later policy-label conversion.
+
+The production declaration reserves 510,000 attempts for a corpus of exactly
+500,000 completed games, including 20,000 held out by game. The declaration
+stays unarmed until the self-play health and capacity qualification passes.
+The four-game fixture uses a separate seed block.
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
+  uv run --group native --with numpy python scripts/cython_run.py -- \
+  uv run --group native --with numpy python scripts/openhex_catanrl_selfplay.py \
+  --config experiments/openhex-catanrl-selfplay-pilot-v1.json \
+  --out runs/openhex-catanrl-selfplay-pilot-v1 --shard 0
+```
+
+The sealed pilot exported four completed games with 67 domestic trades and
+1,072 audited value rows. Each action log agrees with its declared trajectory
+hash. The compressed shard SHA-256 is
+`2942e03932abb45786a2f521a766aca19ada4d0a31bf05b4cb51c7efbf55562a`.
+The single-worker fixture overlapped the arena benchmark and does not
+establish capacity for the 500,000-game run.
+
+`scripts/openhex_catanrl_corpus.py` verifies each compressed shard against
+its producer receipt, checks that every exported replay matches the accepted
+action trace, and walks the declared attempt sequence in order. It writes a
+game index and publishes `DONE.json` only when both split sizes and the
+declared quality thresholds pass. Later converters can read the selected
+records by shard and line number, with the per-game SHA-256 in the index.
+
+On the four-game fixture, the compressed raw replay shard was 18,057 bytes.
+The 1,072 value rows took 2,839,728 bytes for features and labels in memory
+and 96,469 bytes in a compressed NumPy archive. A linear extrapolation
+suggests about 2.1 GiB of replay shards and 11.2 GiB of compressed features
+and labels for 500,000 games, before receipts, indices and metadata. These
+are storage estimates from four games. Capacity planning should use a
+larger isolated self-play sample and stream compressed feature shards.
+
+The qualification declaration uses a separate 256-game block, with at least
+254 completed games, zero action rejections and replay audits on the first
+16 attempts that are eligible within that prefix. Capture throughput, poll
+latency, fallback counts and bytes per game on an idle host. Keep this sample
+outside training and held-out splits. The same shard launcher runs it with
+`experiments/openhex-catanrl-selfplay-qualification-v1.json`; the corpus
+verifier seals its health verdict with that same declaration.
+
+After the corpus is sealed, convert it to the standard value trainer's
+compressed NPZ shards. The converter reads one bounded batch of games at a
+time, verifies each selected raw replay against its index entry, folds every
+game against the same OpenHex engine, and seals a trainer-compatible
+`DONE.json`. Chance outcomes and raw opponent cards stay in the replay
+archive. Features come from each seat's filtered view.
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
+  uv run --group native --with numpy python scripts/cython_run.py -- \
+  uv run --group native --with numpy python scripts/openhex_catanrl_value_rows.py \
+  --corpus runs/catanrl-selfplay-corpus --shards runs/catanrl-selfplay-replays \
+  --out runs/catanrl-selfplay-value --workers 4 --shard-games 64
+```
+
+The end-to-end fixture used copies of the four verified raw replays with
+a fixture-only three-game training split and one-game holdout. The standard
+trainer loader verified 808 training rows and 264 holdout rows, all 1,324
+features per row, the winner labels, and disjoint game IDs.
+
+## All-core performance work
+
+The clean loader's opt-in value-only and tight-batch variants require the
+separately supplied local v1 critic at
+`runs/catanrl-local-critics/critic-v1.py`, SHA-256
+`353ef9e0e3c54544781ab83893252e1e92a3d14bc76e5a264e5614351565ae96`.
+The producer records the artifact digest and the worker checks it again
+before loading the factory. The full-critic variants use the upstream
+release directly.
+
+New self-play declarations accept `"workers": "all"`, and new arena launches
+can pass `--workers all`. The worker count resolves on the executing host and
+is recorded in the receipt. The mini reports 10 available CPUs. Ultra reports
+30. Per-worker BLAS is single-threaded by default, and the catanrl subprocess
+pins Torch to one thread. Keep an explicit worker count when reproducing a
+sealed experiment.
+
+The next benchmark compares the full critic with `openhex-v1-tight-batch` on
+the same 256 self-play seeds, sequentially on one idle host with all cores.
+The candidate combines the value-only critic and exact-size, unpadded
+batches. All four pilot self-play action traces matched the full critic.
+Across 32 real trade-critic batches, the unpadded value-only forward reduced
+the sum of batch medians from 1.108 to 0.745 seconds (1.49×), with a maximum
+per-seat value change of 1.49e-8. This measures the critic only. A topology
+cache prototype was slower across two whole games, so it was dropped.
+
+Compare the sealed arms with `scripts/openhex_catanrl_selfplay_perf.py`. It
+reports completed games per minute, game and outcome parity, and whether
+the change improves wall-clock throughput. The 10× target is measured
+against full-critic self-play on the same host, separately from the benefit
+of distributing work across more cores. Beyond CPU batching, profile the
+remaining per-game cost before testing shared accelerator inference across
+games.
+
+### Ultra qualification
+
+Both 30-worker arms completed all 256 games with no crashes, truncations,
+or rejected moves, and action traces matched for all games. The full
+critic ran at 191.75 games/min with 86.07 ms poll p95. The tight-batch
+critic ran at 316.94 games/min with 49.40 ms p95, a 1.65× end-to-end gain
+on the same hardware. The [verified performance follow-up](https://github.com/jerryyyu/catan-ai/issues/138#issuecomment-7623803186)
+records the experiment. The final performance receipt SHA-256 is
+`62712576ccb4bab36db2fe2d33c8c14c3e6e55671a0f506f6b44828c3fc7b6c3`.
+
+The 500,000-game declaration selects the verified tight-batch arm and all
+30 cores. The sequential runner checks the matching native build and
+qualification before generating, seals every shard, verifies completed
+shards before resuming, and stops once it can seal the declared corpus.
+Larger 2,048-game shards amortize process startup. The audit fraction
+stays at 16 per 2,048 attempts.

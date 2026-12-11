@@ -1,0 +1,32 @@
+{
+  "kind": "openhex-catanrl-selfplay",
+  "status": "ready",
+  "seeds": [
+    11510000,
+    256
+  ],
+  "seed_check": "115 origin refs plus the producer checkout, 254 distinct experiment configs, 359 declared intervals, zero overlaps with [11510000, 11510255].",
+  "completed_games_target": 254,
+  "shard_games": 256,
+  "workers": "all",
+  "max_actions": 5000,
+  "audit_games_per_shard": 16,
+  "selection": {
+    "train_completed_games": 244,
+    "held_out_completed_games": 10
+  },
+  "qualification": {
+    "minimum_completed_fraction": 0.99,
+    "max_rejected_actions": 0,
+    "require_replay_fold": true
+  },
+  "purpose": "Exact parity/performance trial on the same qualification seeds, run sequentially on the same idle host. Reuse is intentional; these games stay outside the production corpus.",
+  "variant": "openhex-v1-tight-batch",
+  "cpu_policy": "One worker for every core available to the process. Each worker binds BLAS and Torch to one thread.",
+  "comparison": {
+    "reference": "openhex-catanrl-selfplay-qualification-v1.json",
+    "required_equal_action_traces": 1.0,
+    "required_equal_outcomes": 1.0,
+    "target_games_per_minute_ratio": 10.0
+  }
+}

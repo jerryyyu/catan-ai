@@ -34,7 +34,7 @@ sys.path.insert(0, str(ROOT / 'src'))
 
 from scripts.artifact_guard import publish, refuse_existing  # noqa: E402
 from tools.openhex.arena import (AdmissionRefused, PairingRefused, admit, load_config, merge, pair,  # noqa: E402
-                                 run_matchup, verdict)
+                                 resolve_workers, run_matchup, verdict)
 
 SUMMARY_KEYS = ('games', 'truncated', 'crashes', 'unhealthy', 'healthy', 'rejected_actions', 'bridge_errors',
                 'fallbacks', 'defaults', 'candidate', 'opponent_wins_by_slot', 'mean_turns', 'elapsed_s',
@@ -80,7 +80,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--config', type=Path)
     parser.add_argument('--out', type=Path)
-    parser.add_argument('--workers', type=int, default=1)
+    parser.add_argument('--workers', type=resolve_workers, default=1, help='positive count or all available cores')
     parser.add_argument('--shard', default='0/1', help='K/N: play seed indices i with i %% N == K')
     parser.add_argument('--matchup', action='append', help='run only this matchup (repeatable)')
     parser.add_argument('--pair', nargs=2, type=Path, metavar=('CANDIDATE', 'CONTROL'))
