@@ -552,6 +552,7 @@ class LocalTable:
         self.actions = 0
         self.max_actions = max_actions
         self.log: list[dict] = []
+        self._events: list[dict] | None = None
         self._responding = False
 
     @property
@@ -594,6 +595,9 @@ class LocalTable:
             return {'success': False, 'events': [], 'error': result.error}
         self.state = result.state
         self.actions += 1
+        if self._events is not None:
+            from openhex.json_codec import _event_to_json
+            self._events.extend(_event_to_json(event) for event in result.events)
         return {'success': True, 'events': [{'event': {'type': e.type}} for e in result.events], 'error': None}
 
     def respond(self, proposer: str) -> None:
@@ -646,6 +650,28 @@ class LocalClient:
 
     def action_log(self, game_id: str) -> list[dict]:
         return [{'bot_id': e['color'], 'action': e['action'], 'success': e['success']} for e in self.table.log]
+
+    def enable_events(self) -> None:
+        if self.table._events is None:
+            if self.table.actions:
+                raise RuntimeError('the event stream must be enabled before the first action')
+            self.table._events = []
+
+    def get_events(self, after: int) -> list[dict]:
+        from openhex.json_codec import convert_event_field_names
+
+        events = self.table._events
+        if events is None:
+            raise RuntimeError('the event stream is disabled')
+        start = max(0, after + 1)
+        return [
+            {'seq': index, 'event': convert_event_field_names(
+                hidden_info().filter_event_for_player(events[index], self.color))}
+            for index in range(start, len(events))
+        ]
+
+    def event_cursor(self) -> int:
+        return len(self.table._events or ()) - 1
 
     def sleep(self, seconds: float) -> None:
         self.table.respond(self.color)
