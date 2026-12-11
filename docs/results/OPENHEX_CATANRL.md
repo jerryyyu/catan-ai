@@ -219,3 +219,18 @@ hash. The compressed shard SHA-256 is
 `2942e03932abb45786a2f521a766aca19ada4d0a31bf05b4cb51c7efbf55562a`.
 The single-worker fixture overlapped the arena benchmark and does not
 establish capacity for the 500,000-game run.
+
+`scripts/openhex_catanrl_corpus.py` verifies each compressed shard against
+its producer receipt, checks that every exported replay matches the accepted
+action trace, and walks the declared attempt sequence in order. It writes a
+game index and publishes `DONE.json` only when both split sizes and the
+declared quality thresholds pass. Later converters can read the selected
+records by shard and line number, with the per-game SHA-256 in the index.
+
+On the four-game fixture, the compressed raw replay shard was 18,057 bytes.
+The 1,072 value rows took 2,839,728 bytes for features and labels in memory
+and 96,469 bytes in a compressed NumPy archive. A linear extrapolation
+suggests about 2.1 GiB of replay shards and 11.2 GiB of compressed features
+and labels for 500,000 games, before receipts, indices and metadata. These
+are storage estimates from four games. Capacity planning should use a
+larger isolated self-play sample and stream compressed feature shards.
