@@ -50,3 +50,38 @@ def test_catanrl_seat_submits_only_the_workers_actions_and_refuses_rejection():
         seat.step()
     assert seat.stats['errors'] == 1
     assert table.actions == 0
+
+
+def test_v2_overlay_checks_package_inventory_and_unmodified_modules(tmp_path, monkeypatch):
+    from hashlib import sha256
+
+    from tools.openhex import catanrl
+
+    release = tmp_path / 'release'
+    stock = release / 'src/catanrl'
+    target = tmp_path / 'v2'
+    overlay = target / 'upstream/catanrl'
+    for package in (stock, overlay):
+        (package / 'bridge').mkdir(parents=True)
+        (package / '__init__.py').write_text('')
+        (package / 'bridge/openhex.py').write_text('# pinned\n')
+    (overlay / 'bridge/openhex.py').write_text('# compatible\n')
+    bridge_sha = sha256(b'# compatible\n').hexdigest()
+    monkeypatch.setattr(catanrl, 'V2_ROOT', target)
+
+    assert len(catanrl.verify_v2_overlay(release, bridge_sha)) == 64
+
+    (overlay / '__init__.py').write_text('# edited\n')
+    with pytest.raises(ValueError, match='package source: __init__'):
+        catanrl.verify_v2_overlay(release, bridge_sha)
+
+    (overlay / 'unexpected.py').touch()
+    with pytest.raises(ValueError, match='package file inventory'):
+        catanrl.verify_v2_overlay(release, bridge_sha)
+
+
+def test_rule_rewriter_rejects_source_outside_the_declared_release():
+    from tools.openhex.catanrl_rules import corrected_source
+
+    with pytest.raises(ValueError, match='unexpected upstream source'):
+        corrected_source('cppanatron/src/board.cpp', b'other release')

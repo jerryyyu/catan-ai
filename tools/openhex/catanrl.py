@@ -9,8 +9,7 @@ import select
 import subprocess
 from time import perf_counter
 
-from .client import ROOT
-
+ROOT = Path(__file__).resolve().parents[2]
 
 COMMIT = '03037f56d5337ff14112c8ba5eab026f8ce20433'
 CHECKPOINT = Path('runs/ppo-4p/main/checkpoints/e003650.pt')
@@ -22,9 +21,12 @@ MANIFEST_SHA = {
 SPEC = 'POLICY:ckpt=ppo-4p/main@e3650#813b2c61338f'
 LABEL = 'POLICY:ppo-4p/main@e3650'
 SEAT_SPEC = 'plugin:tools.openhex.catanrl:make'
+CPPANATRON = 'ec0792b470b0d42f46dac140bf46cc4b93a44445'
 COMPAT_ROOT = ROOT / 'runs/external/catanrl-openhex-v1'
 COMPAT_BOARD_SHA = 'b341dcbf4b1bd6b4c7581098a1679a0bb047cb437447d88510033c25c982f2c7'
-VARIANTS = (None, 'openhex-v1', 'openhex-v1-value-only', 'openhex-v1-tight-batch')
+V2_ROOT = ROOT / 'runs/external/catanrl-openhex-v2'
+V2_VARIANTS = ('openhex-v2', 'openhex-v2-tight-batch')
+VARIANTS = (None, 'openhex-v1', 'openhex-v1-value-only', 'openhex-v1-tight-batch', *V2_VARIANTS)
 WORKER = Path(__file__).with_name('catanrl_worker.py')
 
 
@@ -56,11 +58,49 @@ def compatibility_core():
     return libraries[0]
 
 
+def v2_core():
+    libraries = list((V2_ROOT / 'native/cppanatron').glob('_core.*.so'))
+    if len(libraries) != 1:
+        raise ValueError('build the isolated CatanRL OpenHex v2 compatibility environment')
+    return libraries[0]
+
+
+def verify_v2_overlay(stock: Path, bridge_sha: str) -> str:
+    original = stock / 'src/catanrl'
+    overlay = V2_ROOT / 'upstream/catanrl'
+    expected_paths = sorted(path.relative_to(original) for path in original.rglob('*.py'))
+    actual_paths = sorted(path.relative_to(overlay) for path in overlay.rglob('*.py'))
+    if actual_paths != expected_paths:
+        raise ValueError('CatanRL v2 package file inventory differs from the pinned release')
+    hashes = {}
+    for path in actual_paths:
+        name = path.as_posix()
+        expected = bridge_sha if name == 'bridge/openhex.py' else hashlib.sha256(
+            (original / path).read_bytes()).hexdigest()
+        digest = hashlib.sha256((overlay / path).read_bytes()).hexdigest()
+        if digest != expected:
+            raise ValueError(f'unexpected CatanRL v2 package source: {name}')
+        hashes[name] = digest
+    return hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()
+
+
 def identity(root, variant):
     if variant not in VARIANTS:
         raise ValueError(f'unknown catanrl arena variant {variant!r}')
     pin = verify(root)
-    if variant is not None:
+    if variant in V2_VARIANTS:
+        from .catanrl_rules_pin import RULE_SOURCES
+
+        files = {}
+        for path, (_, expected) in RULE_SOURCES.items():
+            actual = hashlib.sha256((V2_ROOT / path).read_bytes()).hexdigest()
+            if actual != expected:
+                raise ValueError(f'unexpected CatanRL v2 compatibility source: {path}')
+            files[path] = actual
+        pin.update(variant=variant, rule_sources_sha256=files,
+                   overlay_sha256=verify_v2_overlay(root, files['upstream/catanrl/bridge/openhex.py']),
+                   native_sha256=hashlib.sha256(v2_core().read_bytes()).hexdigest())
+    elif variant is not None:
         board = COMPAT_ROOT / 'cppanatron/src/board.cpp'
         if hashlib.sha256(board.read_bytes()).hexdigest() != COMPAT_BOARD_SHA:
             raise ValueError('unexpected catanrl compatibility source')
@@ -76,11 +116,15 @@ class Runtime:
         self.identity = identity(root, variant)
         interpreter = (COMPAT_ROOT if variant else root) / '.venv/bin/python'
         args = [str(interpreter), '-P', '-s', str(WORKER), SPEC]
-        if variant:
+        if variant in V2_VARIANTS:
+            args.extend([str(v2_core()), variant, str(V2_ROOT)])
+        elif variant:
             args.extend([str(compatibility_core()), variant])
         env = {key: value for key, value in os.environ.items() if not key.startswith('PYTHON')}
         env.update(PYTHONHASHSEED='0', OPENBLAS_NUM_THREADS='1',
                    VECLIB_MAXIMUM_THREADS='1', OMP_NUM_THREADS='1')
+        if variant in V2_VARIANTS:
+            env['CATANRL_RUNS_DIR'] = str(root / 'runs')
         self.process = subprocess.Popen(
             args, cwd=root, env=env,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1,
