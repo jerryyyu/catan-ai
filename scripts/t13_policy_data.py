@@ -9,7 +9,7 @@ import random
 
 from catan_ai.engine import Game
 from catan_ai.observation import Observation
-from catan_ai.unified_graph import HISTORY, decision_inputs, graph_features, topology
+from catan_ai.unified_graph import DETERMINISTIC_PLAN_ACTIONS, HISTORY, decision_inputs, graph_features, topology
 
 
 def _canonical_sha(value):
@@ -53,7 +53,6 @@ def records(root, split, index):
             raise ValueError(f'{stem}: extra move records')
 
 
-DETERMINISTIC_PLAN_ACTIONS = frozenset({'build_settlement', 'build_city', 'build_road', 'bank_trade'})
 SETUP_DECISIONS = 16
 
 

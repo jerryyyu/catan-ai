@@ -89,3 +89,18 @@ def test_graph_encodes_terminal_plan_afterstate():
     graph = graph_features(Observation.from_game(game, game.current))
     assert graph[-1][34] == 1
     assert sum(graph[-1][:9]) == 0
+
+
+def test_paired_auc_weights_games_and_counts_ties():
+    import numpy as np
+    scripts = str(Path(__file__).resolve().parents[1] / 'scripts')
+    sys.path.insert(0, scripts)
+    try:
+        import gate_t13_graph
+    finally:
+        sys.path.remove(scripts)
+
+    auc = gate_t13_graph.weighted_auc(np.array([0.1, 0.5, 0.5, 0.9]), np.array([0, 1, 0, 1]),
+                                     np.array([0, 0, 1, 1]))
+    assert auc(np.array([1, 1])) == pytest.approx(0.875)
+    assert auc(np.array([2, 1])) == pytest.approx(8 / 9)

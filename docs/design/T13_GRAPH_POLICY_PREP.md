@@ -30,3 +30,14 @@ Source snapshot: Shengji `f628deb7a`. Its production search numbers describe a f
 4. **Refine close calls and reserve independent confirmation for challengers.** Shengji's S213 shortlist refinement plus held-out lead confirmation passed a 3,920-deal screen, with about 2.7× the production play p90 on the duel host. Catan already has paired contender refinement in `paired_search.py`. Reuse it after the graph scorer passes its offline gate. Share worlds across candidates within a comparison and reserve fresh worlds before overriding the incumbent on a close or high-impact choice. Time the entire decision at a fixed budget and measure challenger regret before a powered gameplay screen. [S213 result and timing](https://github.com/jerryyyu/shengji/issues/1263#issuecomment-7576320428)
 
 The immediate build is a matched flat-versus-graph policy/value baseline on the same T13 rows. The next implementation after that is the batched afterstate readout and the small paired teacher-label pipeline. Belief and optional reply prediction follow as individually measured changes.
+
+## Matched training and gate commands
+
+The contract now lives in `experiments/unified-t13-encoder-v1.json`. The flat-token arm and graph arm share the same inputs, positional embeddings, action and value heads, and training order. The experimental difference is the incidence mask in the first two layers. The afterstate head trains on observed deterministic prefixes of up to four builds and bank trades.
+
+- `scripts/build_t13_graph_data.py` builds and seals the training-only cache through the Cython launcher. The final 5,000 games of this block are used for checkpoint selection and are excluded from gradient updates.
+- `scripts/train_t13_graph.py` runs each model on that cache and seals the minimum-validation-loss checkpoint after both declared epochs.
+- `scripts/gate_t13_graph.py` opens the held-out games only after both model receipts exist. It aligns replayed end-turn rows with T12s' sealed value arrays and reports paired AUC, policy coverage by phase, and paired top-four recall.
+- `scripts/bench_t13_planner.py` times the actual registered DEV policy on a fixed training sample. The policy uses the incumbent OpenHex planner for setup, trades and stochastic actions. On eligible decisions it keeps the incumbent and end-turn options, proposes up to four new legal starts and compares deterministic afterstates in one batch.
+
+The 16-worker cache on Ultra is `runs/unified-t13-train-cache-v2`, produced at `b523593`. It contains 1,520,000 examples over all 380,000 games and has zero truncations. The matched MPS trainer writes `runs/unified-t13-flat-v1` and `runs/unified-t13-graph-v1`. Scratch executions using untrained weights establish that the policy runs through the real planner. They carry no strength or trained-model latency claim.

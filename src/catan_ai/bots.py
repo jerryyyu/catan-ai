@@ -218,6 +218,9 @@ def make_policy(name: str, seed: int) -> Policy:
     if name in ('planner_unified_readout_4', 'planner_unified_readout_8'):
         from .unified_readout_policy import UnifiedReadoutPlanner
         return UnifiedReadoutPlanner(name, rng)
+    if name in ('planner_unified_t13_flat', 'planner_unified_t13_graph'):
+        from .unified_t13_policy import PREFIX, UnifiedT13Planner
+        return UnifiedT13Planner(name[len(PREFIX):], rng)
     if name == 'planner_pv2_tiles_buyfix':
         from .purchase_scoring import PVSearchTilesBuyFixPlanner
         return PVSearchTilesBuyFixPlanner(rng)

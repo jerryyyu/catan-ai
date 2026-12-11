@@ -22,6 +22,7 @@ CARDS = ('knight', 'road_building', 'monopoly', 'year_of_plenty', 'victory_point
 PHASES = ('setup_settlement', 'setup_road', 'roll', 'actions', 'trade_response',
           'free_roads', 'discard', 'steal', 'robber')
 RESOURCE_ID = {resource.value: index + 1 for index, resource in enumerate(RESOURCES)}
+DETERMINISTIC_PLAN_ACTIONS = frozenset({'build_settlement', 'build_city', 'build_road', 'bank_trade'})
 
 
 def topology(board):
