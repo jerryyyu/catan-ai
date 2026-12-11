@@ -1,7 +1,9 @@
-"""planner_pv2_tiles_va_p1_oh_et (P1 + expansion + acceptance-weighted trading, no clone accept head) is the served
-default since 2026-12-10 (owner promotion, Jerry, on the OpenHex arena DEV experiments/openhex-p1-et-dev.json).
+"""planner_pv2_tiles_va_p1_oh_et (P1 + expansion + acceptance-weighted trading, no clone accept head) was the served
+default from 2026-12-10 (owner promotion, Jerry, on the OpenHex arena DEV experiments/openhex-p1-et-dev.json) until
+P1+E+T+t12s (2026-12-11, tests/test_serve_p1et_t12s.py); it is now the first fallback (t12s weights missing or
+unverified) and stays selectable by name.
 
-Chain: P1+E+T -> planner_pv2_tiles_va_p1 (trade-acceptance table missing or unverified) -> planner_pv2_tiles_va_t9 ->
+Chain: P1+E+T+t12s -> P1+E+T -> planner_pv2_tiles_va_p1 (trade-acceptance table missing or unverified) -> planner_pv2_tiles_va_t9 ->
 planner_pv2_tiles -> planner_offer_accept -> Tactical. P1+E+T needs exactly P1's weights plus the committed table
 (pinned by openhex_tuned.ACCEPTANCE_TABLE_SHA256); it never loads the daddy-o clone. The P1-link tests live in
 tests/test_p1_t10_serving.py; with E and T off the planner is P1 action for action
@@ -27,7 +29,8 @@ import test_p1_t10_serving as p1_serving  # noqa: E402
 _client = p1_serving._client
 served_tmp = p1_serving.served_tmp  # the P1 serving fixture: synthetic tiles, T9 and P1 exports, released
 
-SERVED = 'planner_pv2_tiles_va_p1_oh_et'
+SERVED = 'planner_pv2_tiles_va_p1_oh_et'   # the previous default; tests below name it explicitly
+NEW_SERVED = 'planner_pv2_tiles_va_p1_oh_et_t12s'
 P1 = 'planner_pv2_tiles_va_p1'
 TABLE_REASON = 'OpenHex trade-acceptance table missing or unverified'
 # experiments/openhex-trade-acceptance.json as the DEV scored it (acceptance_table_sha256 in the
@@ -41,9 +44,9 @@ needs_weights = pytest.mark.skipif(not WEIGHTS, reason='local T9 + P1 weights ab
 
 
 # ------------------------------------------------------------------------------------------------ pure
-def test_p1_et_is_the_served_default():
+def test_p1_et_is_the_first_fallback_of_the_served_default():
     from catan_ai import api
-    assert api.SERVED_POLICY == SERVED and api.TUNED_FALLBACK_POLICY == P1
+    assert api.SERVED_POLICY == NEW_SERVED and api.ET_FALLBACK_POLICY == SERVED and api.TUNED_FALLBACK_POLICY == P1
     assert api.PLACEMENT_FALLBACK_POLICY == 'planner_pv2_tiles_va_t9' and api.ACCEPTANCE_UNAVAILABLE == TABLE_REASON
     for group in (api.CHECKPOINT_POLICIES, api.VALUE_WEIGHT_POLICIES, api.PLACEMENT_WEIGHT_POLICIES):
         assert SERVED in group
@@ -84,13 +87,13 @@ def test_p1_et_served_when_weights_and_table_verify_and_never_loads_the_clone(se
     client = _client()
     info = client.get('/api/bots').json()
     assert (info['default'], info['served'], info['served_available'], info['fallback_reason']) == (
-        SERVED, SERVED, True, None)
-    assert info['p1_available'] is True and info['t9_available'] is True
-    created = client.post('/api/games', json={'seed': 4}).json()
+        NEW_SERVED, NEW_SERVED, True, None)
+    assert info['p1et_available'] is True and info['p1_available'] is True and info['t9_available'] is True
+    created = client.post('/api/games', json={'seed': 4, 'opponent': SERVED}).json()
     assert created['opponent'] == SERVED
     session = api.sessions[created['game_id']]
     for bot in session.bots.values():
-        assert isinstance(bot, ot.OpenHexTunedP1Planner) and (bot.E, bot.T, bot.A) == (True, True, False)
+        assert type(bot).__name__ == 'OpenHexTunedP1_ET' and (bot.E, bot.T, bot.A) == (True, True, False)
         assert bot.clone_status == 'off' and not hasattr(bot, 'clone')
     assert session.metadata['value_sha256'] == shas['t9'] and session.metadata['placement_sha256'] == shas['p1']
 
@@ -106,15 +109,16 @@ def test_unverified_table_falls_back_to_p1_visibly(served_tmp, monkeypatch, tmp_
     client = _client()
     info = client.get('/api/bots').json()
     assert (info['default'], info['served'], info['served_available'], info['fallback_reason']) == (
-        P1, SERVED, False, TABLE_REASON)
-    assert info['p1_available'] is True and str(tmp_path) not in info['fallback_detail']
+        P1, NEW_SERVED, False, TABLE_REASON)
+    assert info['p1_available'] is True and info['p1et_available'] is False and str(tmp_path) not in info['fallback_detail']
     assert info['fallback_detail'].startswith('FileNotFoundError' if damage == 'missing' else 'ValueError')
     created = client.post('/api/games', json={'seed': 4}).json()
     assert created['opponent'] == P1
     assert all(type(bot) is vas.PlacementValuePlanner for bot in api.sessions[created['game_id']].bots.values())
     records = tmp_path / 'records'
     count = len(list(records.glob('*.json')))
-    assert client.post('/api/games', json={'seed': 4, 'opponent': SERVED}).status_code == 503
+    for name in (NEW_SERVED, SERVED):
+        assert client.post('/api/games', json={'seed': 4, 'opponent': name}).status_code == 503
     assert len(list(records.glob('*.json'))) == count
 
 
@@ -122,7 +126,7 @@ def test_unverified_table_falls_back_to_p1_visibly(served_tmp, monkeypatch, tmp_
 def test_restart_recovery_replays_a_served_game(served_tmp):
     from catan_ai import api
     client = _client()
-    created = client.post('/api/games', json={'seed': 9, 'human_seat': 3}).json()
+    created = client.post('/api/games', json={'seed': 9, 'human_seat': 3, 'opponent': SERVED}).json()
     game_id = created['game_id']
     record = api.pilot_store.load(game_id)
     assert record['opponent'] == SERVED and len(record['trace']) > 0
@@ -134,7 +138,7 @@ def test_restart_recovery_replays_a_served_game(served_tmp):
 @python_only
 @needs_weights
 def test_real_weights_serve_the_arena_bot(tmp_path, monkeypatch):
-    """The API's default new game gets exactly the arena's planner_pv2_tiles_va_p1_oh_et (class, switches, nets)."""
+    """A new API game naming planner_pv2_tiles_va_p1_oh_et gets exactly the arena's bot (class, switches, nets)."""
     from catan_ai import api
     from catan_ai.bots import make_policy
     monkeypatch.setenv('CATAN_PILOT_DIR', str(tmp_path / 'records'))
@@ -143,8 +147,8 @@ def test_real_weights_serve_the_arena_bot(tmp_path, monkeypatch):
     try:
         client = _client()
         info = client.get('/api/bots').json()
-        assert info['default'] == SERVED and info['served_available'] is True
-        created = client.post('/api/games', json={'seed': 4}).json()
+        assert info['default'] in (NEW_SERVED, SERVED) and info['p1et_available'] is True
+        created = client.post('/api/games', json={'seed': 4, 'opponent': SERVED}).json()
         assert created['opponent'] == SERVED
         session = api.sessions[created['game_id']]
         assert (session.metadata['value_sha256'], session.metadata['placement_sha256']) == (RELEASED['t9'], RELEASED['p1'])

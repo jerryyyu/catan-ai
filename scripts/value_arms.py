@@ -6,7 +6,8 @@ as its declaration says:
 
 * ``data``: the declared shard roots it trains on (each bound to its data declaration; see ``check_roots``);
 * ``size``: tiles {d, heads, mlp, layers, dropout} (T7);
-* ``init_from: reference`` warm-starts from the served checkpoint and keeps its standardization (T8);
+* ``init_from: reference`` warm-starts from the declared reference checkpoint (the served T9 for T8/T12/OH1; a T12
+  arm for OH2) at that checkpoint's own size and keeps its standardization;
 * ``grow``: with ``init_from``, appends that many encoder layers whose attention output projection and second
   feed-forward linear start at zero, so the grown net computes exactly the reference at step 0 (pre-norm
   residual blocks; issue #92, the zero-init expansion borrowed from Qatan's method);
@@ -236,6 +237,32 @@ def step0_parity(torch, cfg, reference, net, runs, device):
     return out
 
 
+def init_net(torch, cfg, spec, runs, board, use_phase=False):
+    """(net, reference checkpoint or None, size) for one arm, on the CPU, before any optimizer step.
+
+    ``init_from: reference`` loads the pinned ``cfg['reference']`` checkpoint. Without ``grow`` the net is built at
+    the reference's own saved size, so a deeper reference (OH2: t12b, 6 layers after its T12 growth) loads exactly
+    as saved, with no re-growth; with ``grow`` it appends zero-initialized layers to the reference's depth."""
+    size, reference = spec.get('size'), None
+    if spec.get('init_from') == 'reference':
+        ref_path = Path(runs) / cfg['reference']['pt']
+        if sha256(ref_path) != cfg['reference']['pt_sha256']:
+            raise ValueError('reference checkpoint differs from the declared served checkpoint')
+        reference = torch.load(ref_path, weights_only=False, map_location='cpu')
+        base_layers = (reference.get('size') or {}).get('layers', ab.TILES_LAYERS)
+        if spec.get('grow'):
+            size = {**(reference.get('size') or {}), 'layers': base_layers + int(spec['grow'])}
+        elif size is None:
+            size = reference.get('size')
+    net = ab.make_net(torch, 'tiles', board, size=size, phase=use_phase)
+    if reference is not None:
+        if spec.get('grow'):
+            grow_from(torch, net, reference['state'], base_layers)
+        else:
+            net.load_state_dict(reference['state'])
+    return net, reference, size
+
+
 def train(args, cfg):
     import torch
     common, spec = arm_spec(cfg, args.arm)
@@ -250,22 +277,8 @@ def train(args, cfg):
         raise ValueError('empty fit or selection-validation rows')
     perms_cpu = symmetry_index(torch)
     use_phase = bool(spec.get('phase'))
-    size = spec.get('size')
-    reference = None
-    if spec.get('init_from') == 'reference':
-        ref_path = Path(args.runs) / cfg['reference']['pt']
-        if sha256(ref_path) != cfg['reference']['pt_sha256']:
-            raise ValueError('reference checkpoint differs from the declared served checkpoint')
-        reference = torch.load(ref_path, weights_only=False, map_location='cpu')
-        base_layers = (reference.get('size') or {}).get('layers', ab.TILES_LAYERS)
-        if spec.get('grow'):
-            size = {**(reference.get('size') or {}), 'layers': base_layers + int(spec['grow'])}
-    net = ab.make_net(torch, 'tiles', board, size=size, phase=use_phase)
+    net, reference, size = init_net(torch, cfg, spec, args.runs, board, use_phase)
     if reference is not None:
-        if spec.get('grow'):
-            grow_from(torch, net, reference['state'], base_layers)
-        else:
-            net.load_state_dict(reference['state'])
         mean, sd = reference['mean'], reference['sd']
     else:
         mean, sd = ab.standardization(torch, x, fit_rows, perms_cpu)

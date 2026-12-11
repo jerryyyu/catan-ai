@@ -7,8 +7,38 @@ and top-level receipts plus run-directory summaries and readouts are indexed in
 
 ## Served default
 
-- **Policy:** `planner_pv2_tiles_va_p1_oh_et` (P1+E+T) for new solo web and API games, promoted by the owner (Jerry) on
-  2026-12-10 ("yea im good to promote it"). It is `planner_pv2_tiles_va_p1` (the previous default, below) with two
+- **Policy:** `planner_pv2_tiles_va_p1_oh_et_t12s` (P1+E+T+t12s) for new solo web and API games, promoted by the owner
+  (Jerry) on 2026-12-11 ("Yes let's mark as default based on the 2.7 lift"). It is `planner_pv2_tiles_va_p1_oh_et`
+  (the previous default, below) with only its actions-phase value net replaced by the T12 arm t12s (a 4-layer tiles
+  net retrained on T9 + T10/T13 self-play, experiments/value-t12.json; `openhex_tuned.OpenHexTunedP1T12sPlanner`,
+  switches `ET`, A off). Setup placements stay P1's, the E/T constants and trade table are unchanged. It is the arena's
+  DEV candidate `planner_pv2_tiles_p1et_t12dev` with arm t12s on the same npz bytes, decision for decision
+  (tests/test_serve_p1et_t12s.py, two full seeded games in lockstep).
+- **Evidence:** one predeclared DEV in the seeded OpenHex arena (experiments/openhex-p1et-t12-dev.json, PRs #120, #125;
+  launch source 798dde9; Cython): vs three P1+E+T copies, P1+E+T+t12s won **266/960** against P1+E+T's 240/960,
+  **+2.71 pp**, one-sided LB **+0.05 pp**, 240 seeds × 4 seat rotations, 0 truncated, crashed, unhealthy or rejected
+  games (1 recorded arena fallback in the candidate matchup), decision p95 11.5 ms. **The predeclared gate FAILED:**
+  its point bar was ≥ +3 pp (LB > 0 was met). Before it, the T12 self screen (PR #122): t12s alone on T9 vs three T9
+  copies +1.56 pp, LB +0.06 pp at alpha .05/3. **This is an owner promotion on a lift whose predeclared gate was
+  missed, with no held-out confirmation and no JSettlers or self-table run.** Receipts (local,
+  `/Users/jerryyu/catan-receipts/openhex-p1et-t12-dev-v1/`): `f1-p1et-t12.json` 3044673a…, `f1-p1et.json` 0ad64e3c…, `summary.json` 380bdd25….
+- **Fallback chain:** t12s weights missing or unverified -> `planner_pv2_tiles_va_p1_oh_et` (below) -> (trade table)
+  `planner_pv2_tiles_va_p1` -> (P1 weights) `planner_pv2_tiles_va_t9` -> (T9 weights) `planner_pv2_tiles` -> (tiles
+  weights or NumPy) `planner_offer_accept` -> (checkpoint unbound) Tactical, each with its reason shown by
+  `/api/bots`.
+- **Identity:** the 16-game trace hash of `planner_pv2_tiles_va_p1_oh_et_t12s` (`scripts/trace_hash.py --seed 2690000
+  --games 16 --policy planner_pv2_tiles_va_p1_oh_et_t12s`, pure-Python engine) is
+  8cbf601d5fba8a79a626a1828c93e7bf3ce64a6a2e475d05a111e7238fa4c95e on this source;
+  P1+E+T's stays b0c67c49…. It needs P1+E+T's local weights and table plus `checkpoints/value_tiles_va_t12s.npz`
+  (local, never committed), pinned by `checkpoints/value_tiles_va_t12s.meta.json` (pt 570f2b3d…, the .pt the T12
+  self screen pinned; `value_arms_serving.T12_ARMS`) and by `value_arms_serving.RELEASE_NPZ['t12s']` (ce4d40a8…).
+  The release export (`scripts/export_tiles_npz.py`) is byte-identical to the DEV export `value_tiles_dev_t12s.npz`
+  (NumPy-vs-torch probe parity 1.6e-6 on 456 rows). The default is active only when that file is present.
+
+### Previous default (first fallback)
+
+- **Policy:** `planner_pv2_tiles_va_p1_oh_et` (P1+E+T), served 2026-12-10 to 2026-12-11, promoted by the owner (Jerry) on
+  2026-12-10 ("yea im good to promote it"). It is `planner_pv2_tiles_va_p1` (below) with two
   switches of `src/catan_ai/openhex_tuned.py` on (`OpenHexTunedP1Planner`, switches `ET`, composition only): **E**
   (expansion: in the actions phase a settlement sequence, including one opened by a road or completed by one or two
   bank/port trades, is played unless the best alternative's PV logit is higher by more than 0.25; otherwise road
@@ -24,9 +54,7 @@ and top-level receipts plus run-directory summaries and readouts are indexed in
   **This is a DEV pass with no separate held-out confirmation and no JSettlers or self-table run;** Jerry approved
   the promotion on it. Receipts (local, `/Users/jerryyu/catan-receipts/openhex-p1-et-dev-v1/`): `f1-p1-et.json`
   501684a3…, `f1-p1.json` 41ae3a76…, `f1-p1-e.json` d4d85e1c…, `f1-p1-t.json` e8de3b18…, `summary.json` 7aeda3ec….
-- **Fallback chain:** trade-acceptance table missing or unverified -> `planner_pv2_tiles_va_p1` (below) -> (P1
-  weights) `planner_pv2_tiles_va_t9` -> (T9 weights) `planner_pv2_tiles` -> (tiles weights or NumPy)
-  `planner_offer_accept` -> (checkpoint unbound) Tactical, each with its reason shown by `/api/bots`.
+- **Fallback:** trade-acceptance table missing or unverified -> `planner_pv2_tiles_va_p1` (below).
 - **Identity:** the 16-game trace hash of `planner_pv2_tiles_va_p1_oh_et` (`scripts/trace_hash.py --seed 2690000 --games
   16 --policy planner_pv2_tiles_va_p1_oh_et`, pure-Python engine) is
   b0c67c490542d06d2746746a245127d9de245238360dcea2e35f14576310272c on this source; P1's stays 47d11f55…. It needs
@@ -34,7 +62,7 @@ and top-level receipts plus run-directory summaries and readouts are indexed in
   6220b36f…, `value_arms_serving.RELEASE_NPZ`) plus the committed table, pinned by
   `openhex_tuned.ACCEPTANCE_TABLE_SHA256` (55cee68d…, the digest the DEV receipts record). No clone file.
 
-### Previous default (first fallback)
+### Earlier default (second fallback)
 
 - **Policy:** `planner_pv2_tiles_va_p1`, served 2026-12-10 until P1+E+T the same day, promoted by the owner (Jerry) on
   2026-12-10. It is `planner_pv2_tiles_va_t9` (below) with only its two setup settlements chosen by the P1 placement
@@ -52,7 +80,7 @@ and top-level receipts plus run-directory summaries and readouts are indexed in
   this source. It needs both `checkpoints/value_tiles_va_t9.npz` and `checkpoints/value_tiles_va_p1.npz` (local,
   pinned by `checkpoints/value_tiles_va_p1.meta.json`: pt 95571cf5…, the checkpoint the placement gate scored).
 
-### Earlier default (second fallback)
+### Earlier default (third fallback)
 
 - **Policy:** `planner_pv2_tiles_va_t9`, served 2026-11-11 to 2026-12-10, promoted by the owner (Jerry) on 2026-11-11.
   It is `planner_pv2_tiles` with its value transformer retrained on the original 100k self-play games plus 100k
@@ -67,7 +95,7 @@ and top-level receipts plus run-directory summaries and readouts are indexed in
   (`checkpoints/value_tiles_va_t9.npz`) are local, pinned by `checkpoints/value_tiles_va_t9.meta.json` (pt
   db4bc28e…, the checkpoint the offline gate scored).
 
-### Earlier default (third fallback)
+### Earlier default (fourth fallback)
 
 - **Policy:** `planner_pv2_tiles`, served 2026-11-09 to 2026-11-11, promoted by
   the owner (Jerry) on 2026-11-08 and served since 2026-11-09 (PR #45). It is `planner_offer_accept` (below)

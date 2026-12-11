@@ -103,13 +103,15 @@ def load_session(game_id):
 # Policies that load the source-pinned fitted checkpoint; their games record its SHA256.
 CHECKPOINT_POLICIES = ('planner_parameter', 'planner_devfix', 'planner_unified', 'planner_unified_offer',
                        'planner_offer_guard', 'planner_offer_accept', 'planner_pv2_tiles',
-                       'planner_pv2_tiles_va_t9', 'planner_pv2_tiles_va_p1', 'planner_pv2_tiles_va_p1_oh_et')
+                       'planner_pv2_tiles_va_t9', 'planner_pv2_tiles_va_p1', 'planner_pv2_tiles_va_p1_oh_et',
+                       'planner_pv2_tiles_va_p1_oh_et_t12s')
 # Policies that also load local value-net weights (never committed; pinned by the
 # SHA256 in their .meta.json); their games record that SHA256 too.
 VALUE_WEIGHT_POLICIES = ('planner_pv2_tiles', 'planner_pv2_tiles_va_t9', 'planner_pv2_tiles_va_p1',
-                         'planner_pv2_tiles_va_p1_oh_et')
+                         'planner_pv2_tiles_va_p1_oh_et', 'planner_pv2_tiles_va_p1_oh_et_t12s')
 # Policies that also load local placement-value weights (P1); their games record that SHA256 as well.
-PLACEMENT_WEIGHT_POLICIES = ('planner_pv2_tiles_va_p1', 'planner_pv2_tiles_va_p1_oh_et')
+PLACEMENT_WEIGHT_POLICIES = ('planner_pv2_tiles_va_p1', 'planner_pv2_tiles_va_p1_oh_et',
+                             'planner_pv2_tiles_va_p1_oh_et_t12s')
 
 
 def value_weights_hash(bot) -> str:
@@ -129,7 +131,7 @@ class NewGame(BaseModel):
                       'planner_devfix', 'planner_unified', 'planner_unified_offer',
                       'planner_offer_guard', 'planner_offer_accept', 'planner_pv2_tiles',
                       'planner_pv2_tiles_va_t9', 'planner_pv2_tiles_va_p1',
-                      'planner_pv2_tiles_va_p1_oh_et'] | None = None
+                      'planner_pv2_tiles_va_p1_oh_et', 'planner_pv2_tiles_va_p1_oh_et_t12s'] | None = None
 
 
 # Since 2026-11-01 (owner-approved): the shared-score planner plus trade offers.
@@ -168,14 +170,23 @@ class NewGame(BaseModel):
 # It needs exactly P1's weights plus the committed trade-acceptance table, pinned by
 # openhex_tuned.ACCEPTANCE_TABLE_SHA256; without the table new games fall back to
 # planner_pv2_tiles_va_p1, then as above.
+# Since 2026-12-11 (owner promotion, Jerry, on a +2.71 pp lift whose predeclared +3 pp gate was missed;
+# no held-out confirmation): P1+E+T with its actions-phase value net replaced by the released T12
+# arm t12s (planner_pv2_tiles_va_p1_oh_et_t12s, openhex_tuned.OpenHexTunedP1T12sPlanner; OpenHex
+# arena DEV vs three P1+E+T copies 266/960 vs 240/960, one-sided LB +0.05 pp,
+# experiments/openhex-p1et-t12-dev.json). It needs P1+E+T's weights and table plus the local t12s
+# export value_tiles_va_t12s (value_arms_serving.T12_ARMS, RELEASE_NPZ['t12s']); without it new
+# games fall back to planner_pv2_tiles_va_p1_oh_et, then as above.
 # History: docs/POLICIES.md.
-SERVED_POLICY = 'planner_pv2_tiles_va_p1_oh_et'
+SERVED_POLICY = 'planner_pv2_tiles_va_p1_oh_et_t12s'
+ET_FALLBACK_POLICY = 'planner_pv2_tiles_va_p1_oh_et'
 TUNED_FALLBACK_POLICY = 'planner_pv2_tiles_va_p1'
 PLACEMENT_FALLBACK_POLICY = 'planner_pv2_tiles_va_t9'
 VALUE_FALLBACK_POLICY = 'planner_pv2_tiles'
 CHECKPOINT_FALLBACK_POLICY = 'planner_offer_accept'
 FALLBACK_POLICY = 'tactical'
 CHECKPOINT_UNBOUND = 'Trained planner checkpoint is not bound to this server version'
+T12S_WEIGHTS_UNAVAILABLE = 't12s value weights missing or unverified'
 ACCEPTANCE_UNAVAILABLE = 'OpenHex trade-acceptance table missing or unverified'
 P1_WEIGHTS_UNAVAILABLE = 'P1 placement weights missing or unverified'
 T9_WEIGHTS_UNAVAILABLE = 'T9 value weights missing or unverified'
@@ -220,11 +231,26 @@ def _p1_weights():
     return stem, verify
 
 
+def _t12s_weights():
+    from . import tiles_value, value_arms_serving
+    stem = value_arms_serving.CHECKPOINTS / 'value_tiles_va_t12s'
+
+    def verify(path):
+        # The same pins OpenHexTunedP1T12sPlanner enforces when it builds the served bot.
+        net = tiles_value.TilesValueNet(path)
+        if (net.meta.get('pt_sha256') != value_arms_serving.T12_ARMS['t12s']
+                or net.meta.get('value_arm') != 't12s'):
+            raise ValueError('t12s value weights were not exported from the DEV-pinned checkpoint')
+        value_arms_serving.check_release(net, 't12s')  # the approved bytes, as the bot enforces
+    return stem, verify
+
+
 # Policy -> () -> (weights stem, verifier that raises on a bad export). The P1 entry
-# checks only the placement net; planner_pv2_tiles_va_p1 also needs the T9 entry, and the
-# served P1+E+T needs both plus acceptance_table_status().
+# checks only the placement net; planner_pv2_tiles_va_p1 also needs the T9 entry, P1+E+T
+# needs both plus acceptance_table_status(), and the served P1+E+T+t12s entry checks only
+# the t12s net (it needs all of P1+E+T's as well).
 _VALUE_WEIGHTS = {'planner_pv2_tiles': _tiles_weights, 'planner_pv2_tiles_va_t9': _t9_weights,
-                  'planner_pv2_tiles_va_p1': _p1_weights}
+                  'planner_pv2_tiles_va_p1': _p1_weights, 'planner_pv2_tiles_va_p1_oh_et_t12s': _t12s_weights}
 
 
 def acceptance_table_status() -> tuple[bool, str | None]:
@@ -282,11 +308,12 @@ def public_detail(detail: str | None) -> str | None:
 def serving_status() -> tuple[str, str | None, str | None]:
     """The policy a new game gets when none is named, and why if it fell back.
 
-    Returns (policy, reason, detail). ``planner_pv2_tiles_va_p1_oh_et`` is served when the
+    Returns (policy, reason, detail). ``planner_pv2_tiles_va_p1_oh_et_t12s`` is served when the
     source-pinned parameter checkpoint loads on this server (pure-Python engine,
-    matching source), its local T9 value weights and P1 placement weights load and
-    verify, and the committed trade-acceptance table matches its pin. Without the table
-    new games use ``planner_pv2_tiles_va_p1``; without the P1 weights ``planner_pv2_tiles_va_t9``; without
+    matching source), its local T9 value weights, P1 placement weights and t12s value
+    weights load and verify, and the committed trade-acceptance table matches its pin.
+    Without the t12s weights new games use ``planner_pv2_tiles_va_p1_oh_et``; without the
+    table ``planner_pv2_tiles_va_p1``; without the P1 weights ``planner_pv2_tiles_va_t9``; without
     the T9 weights ``planner_pv2_tiles`` (its own tiles weights); without those (or
     NumPy) ``planner_offer_accept``; without the checkpoint Tactical. Each fallback
     has its own reason so it is visible.
@@ -301,7 +328,10 @@ def serving_status() -> tuple[str, str | None, str | None]:
         if available:
             available, table_detail = acceptance_table_status()
             if available:
-                return SERVED_POLICY, None, None
+                available, t12s_detail = value_weights_status(SERVED_POLICY)
+                if available:
+                    return SERVED_POLICY, None, None
+                return ET_FALLBACK_POLICY, T12S_WEIGHTS_UNAVAILABLE, t12s_detail
             return TUNED_FALLBACK_POLICY, ACCEPTANCE_UNAVAILABLE, table_detail
         return PLACEMENT_FALLBACK_POLICY, P1_WEIGHTS_UNAVAILABLE, p1_detail
     available, detail = value_weights_status(VALUE_FALLBACK_POLICY)
@@ -346,7 +376,10 @@ def bots_info() -> dict:
     return {"default": policy, "served": SERVED_POLICY, "served_available": reason is None,
             "fallback_reason": reason, "fallback_detail": public_detail(detail),
             "checkpoint_available": checkpoint_available,
-            # Whether the previous default (planner_pv2_tiles_va_p1) can still be chosen by name.
+            # Whether the previous default (planner_pv2_tiles_va_p1_oh_et) can still be chosen by name.
+            "p1et_available": checkpoint_available and value_weights_status(PLACEMENT_FALLBACK_POLICY)[0]
+            and value_weights_status(TUNED_FALLBACK_POLICY)[0] and acceptance_table_status()[0],
+            # Whether planner_pv2_tiles_va_p1 (the default before P1+E+T) can still be chosen by name.
             "p1_available": checkpoint_available and value_weights_status(PLACEMENT_FALLBACK_POLICY)[0]
             and value_weights_status(TUNED_FALLBACK_POLICY)[0],
             # Whether planner_pv2_tiles_va_t9 (the default before P1) can still be chosen by name.
