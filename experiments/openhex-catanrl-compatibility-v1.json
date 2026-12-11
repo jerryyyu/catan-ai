@@ -1,0 +1,42 @@
+{
+  "kind": "openhex-arena",
+  "name": "openhex-catanrl-compatibility-v1",
+  "status": "archived",
+  "role": "external-descriptive",
+  "seeds": [
+    9790000,
+    64
+  ],
+  "max_actions": 5000,
+  "matchups": [
+    {
+      "name": "t9-vs-openhex-v1",
+      "candidate": "ours:planner_pv2_tiles_va_t9",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v1",
+        "plugin:tools.openhex.catanrl:make:openhex-v1",
+        "plugin:tools.openhex.catanrl:make:openhex-v1"
+      ]
+    },
+    {
+      "name": "t9-vs-openhex-v1-value-only",
+      "candidate": "ours:planner_pv2_tiles_va_t9",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v1-value-only",
+        "plugin:tools.openhex.catanrl:make:openhex-v1-value-only",
+        "plugin:tools.openhex.catanrl:make:openhex-v1-value-only"
+      ]
+    }
+  ],
+  "acceptance": {
+    "max_rejected_actions": 0,
+    "max_bridge_errors": 0,
+    "max_truncations": 0,
+    "max_unhealthy": 0,
+    "external_poll_p95_ms": 150,
+    "min_optimization_throughput_ratio": 1.2,
+    "required_identical_action_trace_fraction": 1.0
+  },
+  "purpose": "Re-use the diagnostic block for regression and inference equivalence. The two matchups share the same patched engine and vary only trade-critic execution. Compare matching seed/rotation action_trace_sha256 values and outcomes. Measure wall time and poll latency sequentially at the same worker count. This block is excluded from the fresh production-vs-T9 comparison.",
+  "historical_source": "d857abe24d54d5c1f21e78eb37aa1bd3b09d8f4c"
+}

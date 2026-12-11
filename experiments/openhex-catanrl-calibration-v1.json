@@ -1,0 +1,35 @@
+{
+  "kind": "openhex-arena",
+  "name": "openhex-catanrl-calibration-v1",
+  "status": "ready",
+  "role": "external-descriptive",
+  "seeds": [9790000, 64],
+  "max_actions": 5000,
+  "matchups": [
+    {
+      "name": "t9-vs-three-catanrl",
+      "candidate": "ours:planner_pv2_tiles_va_t9",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make",
+        "plugin:tools.openhex.catanrl:make",
+        "plugin:tools.openhex.catanrl:make"
+      ]
+    }
+  ],
+  "reference": {
+    "summary_inventory_sha256": "1b3445ebe7c4101e02c5b232436b4ccbe53ddd54fb6d344d4b436ce071f68b87",
+    "mixed_ladder_games": 40,
+    "catanrl_seats_per_game": 1,
+    "t9_wins": 1,
+    "catanrl_wins": 12
+  },
+  "acceptance": {
+    "max_rejected_actions": 0,
+    "max_bridge_errors": 0,
+    "max_truncations": 0,
+    "max_unhealthy": 0,
+    "external_poll_p95_ms": 150,
+    "budget_wall_seconds_at_8_workers": 480
+  },
+  "analysis_note": "Report win share and mean post-setup settlements and domestic trades with 95% percentile bootstrap intervals by resampling whole seed blocks (10000 draws, RNG seed 134). This field is descriptive and cannot pass a ladder calibration gate: the reference has mixed opponents with only one catanrl seat."
+}

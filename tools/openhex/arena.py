@@ -365,6 +365,7 @@ def play_game(seed: int, rotation: int, specs: list[str], max_actions: int = 500
     defaults = [0] * 4
     audit_failures = 0
     diagnostics: list[list[dict]] = [[] for _ in range(4)]
+    plugin_diagnostics = {}
     reply_fallbacks = [0] * 4
     think: list[float] = []
     for position, color in enumerate(colors):
@@ -382,6 +383,15 @@ def play_game(seed: int, rotation: int, specs: list[str], max_actions: int = 500
             seat.bridge.end_game(seat.game_id)
         else:
             errors[position] = int((getattr(seat, 'stats', None) or {}).get('errors', 0))
+            details = getattr(seat, 'arena_diagnostics', None)
+            if callable(details):
+                plugin_diagnostics[str(position)] = details()
+            close = getattr(seat, 'close', None)
+            if callable(close):
+                try:
+                    close()
+                except Exception as exc:  # noqa: BLE001 (capture failures without losing the game outcome)
+                    crash = crash or f'{type(exc).__name__}: {exc}'
     winner = outcome['winner']
     winner_position = colors.index(winner) if winner else None
     row = {
@@ -395,6 +405,19 @@ def play_game(seed: int, rotation: int, specs: list[str], max_actions: int = 500
         'decisions_ours': len(think), 'reply_fallbacks': reply_fallbacks, 'diagnostics': diagnostics,
     }
     row['healthy'] = not (sum(rejected) or sum(errors) or audit_failures or crash)
+    if plugin_diagnostics:
+        row['plugin_diagnostics'] = plugin_diagnostics
+    if table._events is not None:
+        events = table.client(colors[rotation]).get_events(-1)
+        color = colors[rotation]
+        row['action_trace_sha256'] = hashlib.sha256(
+            json.dumps(table.log, sort_keys=True, separators=(',', ':')).encode()
+        ).hexdigest()
+        row['candidate_builds_and_trades'] = {
+            'settlements': sum(e['event']['type'] == 'settlementBuilt' and e['event'].get('player') == color for e in events),
+            'completed_trades': sum(e['event']['type'] == 'tradeExecuted'
+                                    and color in (e['event'].get('player'), e['event'].get('partner')) for e in events),
+        }
     row['seconds'] = round(time.perf_counter() - t0, 3)
     return row, think
 
@@ -489,6 +512,10 @@ def run_matchup(config: dict, config_sha256: str, matchup: dict, *, workers: int
     from .client import LADDER_4P
     pinned = verify()
     specs = [matchup['candidate'], *matchup['opponents']]
+    from . import catanrl
+    external_specs = sorted({spec for spec in specs if spec == catanrl.SEAT_SPEC
+                             or spec.startswith(catanrl.SEAT_SPEC + ':')})
+    external = {spec: catanrl.probe(parse_seat(spec)['arg']) for spec in external_specs}
     max_actions = int(config.get('max_actions', 5000))
     seeds = shard_seeds(config['seeds'], shard)
     tasks = [(s, r, specs, max_actions) for s in seeds for r in range(4)]
@@ -518,11 +545,27 @@ def run_matchup(config: dict, config_sha256: str, matchup: dict, *, workers: int
         'per_game': rows,
     }
     receipt.update(summarize(rows))
+    if external:
+        stock_root = ROOT / 'runs/external/catanrl'
+        if any(catanrl.identity(stock_root, parse_seat(spec)['arg']) != pin for spec, pin in external.items()):
+            raise AdmissionRefused('catanrl identity changed during the matchup')
+        # Preserve the released stock comparator's receipt shape.
+        receipt['catanrl'] = external[catanrl.SEAT_SPEC] if list(external) == [catanrl.SEAT_SPEC] else external
+        receipt['external_poll_ms'] = external_poll_summary(rows)
     if config.get('role') == DEV_ROLE:
         if check_artifacts(config) != admission['artifacts']:
             raise AdmissionRefused('a pinned artifact changed while the matchup ran; the receipt is not written')
         receipt['admission'] = admission
     return receipt
+
+
+def external_poll_summary(rows: list[dict]) -> dict:
+    polls = [p for row in rows for p in row.get('plugin_diagnostics', {}).values()]
+    summary = {}
+    for key in ('poll_ms', 'upstream_ms'):
+        values = [ms for poll in polls for ms in poll[key]]
+        summary[key] = {'n': len(values), 'p50': percentile(values, .5), 'p95': percentile(values, .95)}
+    return summary
 
 
 def summarize(rows: list[dict]) -> dict:
@@ -556,7 +599,7 @@ class PairingRefused(ValueError):
 
 
 # Producer identity two receipts must share to be merged or paired (Codex HOLD on #101).
-IDENTITY_KEYS = ('source', 'engine_backend', 'openhex', 'seeds', 'ladder_config', 'max_actions')
+IDENTITY_KEYS = ('source', 'engine_backend', 'openhex', 'seeds', 'ladder_config', 'max_actions', 'catanrl')
 
 
 def row_healthy(row: dict) -> bool:
@@ -626,6 +669,8 @@ def merge(receipts: list[dict]) -> dict:
                 'games_per_minute': round(60 * len(rows) / elapsed, 2) if elapsed else None,
                 'think_ms_ours': {'per_shard': [r['think_ms_ours'] for r in receipts]}, 'per_game': rows})
     out.update(summarize(rows))
+    if out.get('catanrl'):
+        out['external_poll_ms'] = external_poll_summary(rows)
     verify_inventory(out, 'merged receipt')
     return out
 
