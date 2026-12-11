@@ -55,10 +55,10 @@ def select_arm(results):
     return max(ok)[2] if ok else None
 
 
-def by_round(np, ab, p_new, p_ref, y, decision):
-    """OpenHex setup AUC of each net on first-round (decisions 0-3) and second-round (4-7) settlements."""
+def by_round(np, ab, p_new, p_ref, y, setup_round):
+    """OpenHex setup AUC of each net on first- and second-round settlements (the shards' ``setup_round``)."""
     out = {}
-    for name, mask in (('first_round', decision < 4), ('second_round', decision >= 4)):
+    for name, mask in (('first_round', setup_round == 1), ('second_round', setup_round == 2)):
         out[name] = {'rows': int(mask.sum()), 'auc_new': ab.fast_auc(p_new[mask], y[mask]),
                      'auc_ref': ab.fast_auc(p_ref[mask], y[mask])}
     return out
@@ -104,7 +104,8 @@ def main(argv=None):
     va.check_training(cfg, args.arm, new, args.runs)
     parts, rounds = {}, None
     for label, (path, split) in va.check_roots(cfg, args.runs, list(gate['tests'])).items():
-        test = ab.subsample(shards(path, 'test'), args.max_rows, 0)
+        extra = ('setup_round',) if label == GAIN_ROOT else ()
+        test = ab.subsample(shards(path, 'test', extra), args.max_rows, 0)
         lo, n = split['test']
         if test['game'].min() < lo or test['game'].max() >= lo + n:
             raise ValueError(f'{label}: test rows outside the declared test split')
@@ -115,7 +116,7 @@ def main(argv=None):
         parts[label] = {**paired_auc(preds['new'], preds['ref'], y, test['game']),
                         'test_identity': test['identity'], 'test_arrays_sha256': test['arrays_sha256']}
         if label == GAIN_ROOT:
-            rounds = by_round(np, ab, preds['new'], preds['ref'], y, np.asarray(test['turn']))
+            rounds = by_round(np, ab, preds['new'], preds['ref'], y, np.asarray(test['setup_round']))
     placement = None
     if args.placetest is not None:
         from placement_value_gate import load_placetest, placement_metric, score_decisions

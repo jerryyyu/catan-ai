@@ -343,6 +343,8 @@ def write_shard(np, out: Path, split: str, number: int, block, results, bot_ids)
               'seat': np.asarray([row[1] for _, row in rows], dtype=np.int8),
               'turn': np.asarray([row[0] for _, row in rows], dtype=np.int16),
               'bot': np.asarray([bot_ids[row[2]] for _, row in rows], dtype=np.int16)}
+    if rows and len(rows[0][1]) > 5:  # setup rows (openhex_setup_rows.py) carry their setup round
+        arrays['setup_round'] = np.asarray([row[5] for _, row in rows], dtype=np.int8)
     name = out / f'{split}-{number:04d}.npz'
     with name.open('xb') as stream:
         np.savez(stream, **arrays)

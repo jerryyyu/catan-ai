@@ -15,7 +15,7 @@ are not rows; their count is kept (``legal``). A seat that leaves during setup k
 openhex-rows-v1 keeps a leaver's rows until it leaves), so such a game has fewer than 8 rows (``setup_rows`` stats).
 
 Output: ``reencode_v2.py``'s shard format through ``openhex_replay_rows.write_shard`` (``turn`` holds the setup
-decision index 0..7, ``seat`` the engine seat, ``bot`` the bot id), sidecars with every replay's SHA-256, ``DONE.json``.
+decision index 0..7, ``seat`` the engine seat, ``bot`` the bot id, ``setup_round`` OpenHex's ``setupRound`` 1/2), sidecars with every replay's SHA-256, ``DONE.json``.
 
     openhex_setup_rows.py --archive <archive> --config experiments/openhex-setup-rows-v1.json --out runs/openhex-setup-rows-v1
 """
@@ -61,19 +61,25 @@ def served_setup_bot():
 
 
 def setup_snapshots(replay: dict):
-    """(snapshots, final state); a snapshot is (decision index, state JSON before the placement, color, vertex JSON)."""
-    snaps = []
+    """(snapshots, final state); a snapshot is (decision index, state JSON before the placement, color, vertex JSON,
+    setup round 1/2 from the reference state's ``setupRound``, checked against the placement order)."""
+    snaps, rounds = [], []
 
     def before(state, action, event):
         if action.type == 'placeInitialSettlement':
             from openhex.json_codec import to_json  # importable once fold has loaded the pinned reference
             snaps.append((len(snaps), to_json(state), action.player.value, event['vertex']))
+            rounds.append(int(state.setup_round))
 
     _, final = ohr.fold(replay, on_action=before)
     colors = [c for _, _, c, _ in snaps]
     if not 0 < len(snaps) <= SETUP_DECISIONS or any(colors.count(c) > 2 for c in colors):
         raise FoldError(f'{len(snaps)} setup settlements ({colors})')
-    return snaps, final
+    by_index = [1 + (k >= 4) for k in range(len(snaps))]
+    by_count = [1 + colors[:k].count(c) for k, c in enumerate(colors)]
+    if rounds != by_count or (len(snaps) == SETUP_DECISIONS and rounds != by_index):
+        raise FoldError(f'OpenHex setupRound {rounds} disagrees with the placement order')
+    return [(*snap, r) for snap, r in zip(snaps, rounds)], final
 
 
 def setup_row(state_json: dict, color: str, vertex: dict, board: dict, bot):
@@ -102,9 +108,9 @@ def game_rows(replay: dict):
         raise FoldError(f'engine winner {winner} is not the logged winner bot {replay["winnerBotId"]}')
     board, bot = ohr.static_board(replay), served_setup_bot()
     rows, legal = [], []
-    for k, state_json, color, vertex in snaps:
+    for k, state_json, color, vertex, rnd in snaps:
         seat, x, n, _ = setup_row(state_json, color, vertex, board, bot)
-        rows.append((k, seat, color, x, int(color == winner)))
+        rows.append((k, seat, color, x, int(color == winner), rnd))
         legal.append(n)
     if sum(r[4] for r in rows) != 2:
         raise FoldError('the winner does not own exactly two setup rows')
@@ -126,7 +132,7 @@ def convert(job):
     players = {p['color']: p['botId'] for p in replay['players']}
     names = {p['botId']: p['name'] for p in replay['players']}
     return {'index': index, 'id': gid, 'sha256': digest, 'skip': None, 'stats': stats, 'names': names,
-            'rows': [(k, seat, players[color], x, y) for k, seat, color, x, y in rows]}
+            'rows': [(k, seat, players[color], x, y, r) for k, seat, color, x, y, r in rows]}
 
 
 def run(archive: Path, cfg: dict, out: Path, workers: int = 1, limit_ids=None, log=print) -> dict:
