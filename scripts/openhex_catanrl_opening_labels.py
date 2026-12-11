@@ -139,34 +139,34 @@ def export(corpus, shards, out, *, workers, verify_masks):
     pending = eligibility(jobs(corpus, shards, manifest), shards, manifest)
     report = {'kind': 'openhex-catanrl-opening-labels-v1', 'source': producer, 'openhex': engine,
               'corpus_sha256': sha256(raw_manifest).hexdigest(), 'verify_masks': verify_masks,
-              'workers': workers, 'splits': {}}
+              'workers': workers, 'splits': {},
+              'selection_note': 'Excluding games with native fallbacks can change the policy-label distribution.'}
 
     with (single_thread_blas(workers),
           ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context('spawn')) as pool):
-        for split in ('train', 'test'):
-            expected = manifest['split'][split][1]
+        def write(destination, name, expected, stats):
+            with destination.open('wb') as raw, gzip.GzipFile(filename='', fileobj=raw, mode='wb', mtime=0) as stream:
+                for offset in range(0, expected, workers * 4):
+                    n = min(expected - offset, workers * 4)
+                    batch = list(islice(pending, n))
+                    if len(batch) != n or any(task[0]['split'] != name for task in batch):
+                        raise ValueError(f'{name}: wrong replay inventory')
+                    for row in pool.map(partial(label, verify_masks=verify_masks), batch):
+                        if row is None:
+                            stats['excluded_with_fallback'] += 1
+                            continue
+                        stream.write(json.dumps(row, separators=(',', ':')).encode() + b'\n')
+                        stats['games'] += 1
+                        stats['decisions'] += len(row['decisions'])
+
+        for name in ('train', 'test'):
+            expected = split[name][1]
             stats = {'games': 0, 'excluded_with_fallback': 0, 'decisions': 0}
-
-            def write(destination):
-                with destination.open('wb') as raw, gzip.GzipFile(filename='', fileobj=raw, mode='wb', mtime=0) as stream:
-                    for offset in range(0, expected, workers * 4):
-                        n = min(expected - offset, workers * 4)
-                        batch = list(islice(pending, n))
-                        if len(batch) != n or any(task[0]['split'] != split for task in batch):
-                            raise ValueError(f'{split}: wrong replay inventory')
-                        for row in pool.map(partial(label, verify_masks=verify_masks), batch):
-                            if row is None:
-                                stats['excluded_with_fallback'] += 1
-                                continue
-                            stream.write(json.dumps(row, separators=(',', ':')).encode() + b'\n')
-                            stats['games'] += 1
-                            stats['decisions'] += len(row['decisions'])
-
-            target = out / f'{split}.jsonl.gz'
-            publish(target, write)
+            target = out / f'{name}.jsonl.gz'
+            publish(target, partial(write, name=name, expected=expected, stats=stats))
             with target.open('rb') as stream:
                 digest = file_digest(stream, 'sha256').hexdigest()
-            report['splits'][split] = {**stats, 'replay_count': expected, 'sha256': digest}
+            report['splits'][name] = {**stats, 'replay_count': expected, 'sha256': digest}
     if (next(pending, None) is not None or path.read_bytes() != raw_manifest
             or verify() != engine or source_revision() != producer):
         raise ValueError('corpus or producer changed during the export')
