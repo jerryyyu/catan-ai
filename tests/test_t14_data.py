@@ -226,7 +226,7 @@ def test_explore_flags_mark_exactly_the_exploring_actions(tmp_path, monkeypatch)
         for d in dr.decision_rows(record):
             if d.explore:
                 n += 1
-                assert _eligible(d) and d.action['type'] in ('end_turn', 'offer_trade', 'play_development')
+                assert _eligible(d) and d.executed_action['type'] in ('end_turn', 'offer_trade', 'play_development')
         assert n == record['explored']
         flagged += n
     assert flagged > 0
@@ -341,11 +341,13 @@ def test_decision_rows_on_two_real_games(tmp_path, monkeypatch):
     for record in records:
         n = offers = 0
         for d in dr.decision_rows(record):
-            assert d.legal[d.chosen]['type'] == record['actions'][d.index][1]['type']
-            assert dr._key(d.legal[d.chosen]) == dr._key(record['actions'][d.index][1])
-            if d.action['type'] != 'offer_trade':
-                assert d.chosen < len(d.game.legal_actions(d.seat))
+            assert d.executed_action == record['actions'][d.index][1]
+            assert d.legal == d.game.legal_actions(d.seat)  # the engine's slate, never extended
+            if d.executed_action['type'] != 'offer_trade':
+                assert d.policy_target and dr._key(d.legal[d.chosen_index]) == dr._key(d.executed_action)
             else:
+                assert d.chosen_index is None and not d.policy_target
+                assert all(a['type'] != 'offer_trade' for a in d.legal)
                 offers += 1
             assert d.explore == bool(record['actions'][d.index][2].get('explore'))
             assert d.winner == record['winner'] and d.seat == d.game.current
@@ -354,6 +356,35 @@ def test_decision_rows_on_two_real_games(tmp_path, monkeypatch):
             assert [p.resources is not None for p in view.players] == [i == d.seat for i in range(4)]
             n += 1
         assert n == len(record['actions']) and record['winner'] is not None
+    assert offers > 0
+
+
+@needs_served
+def test_offer_row_slate_is_the_acting_seats_observation(tmp_path):
+    """Codex HOLD on #123 @24840aa: seed 5100006 decision 17 is an offer with one legal action in the acting seat's
+    observation; the reader appended the offer (slate of 2, chosen index 1). The slate must be the observation's."""
+    _served()
+    out = _produce(tmp_path, _ready(train=[5100006, 1]), 'offer_row')
+    record = direct_shards.read_action_records(out / 'train-0000.actions.jsonl.gz')[0]
+    seen, d17 = 0, None
+    for d in dr.decision_rows(record):  # the game is live: compare during iteration
+        kind = record['actions'][d.index][1]['type']
+        assert d.legal == d.observation().legal_actions(d.seat), (d.index, kind)
+        if kind == 'offer_trade':
+            assert d.chosen_index is None and d.executed_action == record['actions'][d.index][1]
+            seen += 1
+        if d.index == 17:
+            d17 = (kind, list(d.legal), d.chosen_index)
+    assert seen > 0
+    assert d17[0] == 'offer_trade' and len(d17[1]) == 1 and d17[2] is None
+    # the cited row, re-derived: rebuild state up to decision 17 and compare to a fresh observation
+    from catan_ai.engine import Game
+    from catan_ai.observation import Observation
+    game = Game.new(record['players'], record['seed'])
+    for seat, action, _ in record['actions'][:17]:
+        game.apply(seat, action)
+    slate = Observation.for_policy(game, game.current, None).legal_actions(game.current)
+    assert slate == d17[1]
 
 
 def test_decision_observation_is_observation_for_policy(monkeypatch):

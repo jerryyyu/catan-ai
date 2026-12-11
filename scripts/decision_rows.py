@@ -2,7 +2,7 @@
 
     from decision_rows import decision_rows
     for d in decision_rows(record):          # record: one line of a <split>-NNNN.actions.jsonl.gz side file
-        d.game, d.seat, d.legal, d.chosen, d.explore, d.winner, d.observation()
+        d.game, d.seat, d.legal, d.chosen_index, d.executed_action, d.explore, d.winner, d.observation()
 
 This is a reference for the unified-transformer and graph-encoder work, not a training-format commitment: it shows how
 policy, value and belief targets come out of a record (T13 v1 or T14 v2) and what each field means. The training
@@ -15,10 +15,15 @@ Per decision, in game order:
   it. **It holds every seat's true hand and the development deck.** Those are hidden information: an encoder must
   build its inputs only from ``observation()`` and may use the true hands only as belief targets.
 - ``seat``: the acting seat.
-- ``legal``: ``game.legal_actions(seat)``, the engine's enumerated legal actions, in engine order. A player trade
-  offer (``offer_trade``) is an open action the engine validates but does not enumerate; when one was chosen it is
-  appended, so ``legal[chosen]`` is always the recorded action.
-- ``chosen``: the index of the recorded action in ``legal`` (edges compared sorted, as the engine does).
+- ``legal``: ``game.legal_actions(seat)``, unchanged: the engine's enumerated legal actions in engine order, equal to
+  what the acting seat's ``observation().legal_actions(seat)`` exposes (the policy's input slate).
+- ``chosen_index``: the index of the recorded action in ``legal`` (edges compared sorted, as the engine does), or
+  ``None`` when the recorded action is not in the slate. That happens only for a player trade offer
+  (``offer_trade``), an open action the engine validates but does not enumerate. Such a row is **value-only**: mask
+  its policy target (e.g. -100, as #121 does) and never add the offer to the slate, which would hand the policy its
+  answer and give a target index the inference slate does not have (Codex HOLD on #123 @24840aa).
+- ``executed_action``: the recorded action payload, always (for replay, a value target, or a separately supplied
+  candidate slate).
 - ``explore``: True when the producer's seeded end-turn exploration chose the action (mask it from policy losses),
   False when the policy chose it, None in v1 (T13) records, which did not flag it.
 - ``winner``: the game's final winner (None for a truncated game); the value target of seat s is ``winner == s``.
@@ -42,15 +47,17 @@ def _key(action):
 
 
 class Decision:
-    __slots__ = ('game', 'seat', 'legal', 'chosen', 'explore', 'winner', 'index')
+    __slots__ = ('game', 'seat', 'legal', 'chosen_index', 'executed_action', 'explore', 'winner', 'index')
 
-    def __init__(self, game, seat, legal, chosen, explore, winner, index):
-        self.game, self.seat, self.legal, self.chosen = game, seat, legal, chosen
+    def __init__(self, game, seat, legal, chosen_index, executed_action, explore, winner, index):
+        self.game, self.seat, self.legal = game, seat, legal
+        self.chosen_index, self.executed_action = chosen_index, executed_action
         self.explore, self.winner, self.index = explore, winner, index
 
     @property
-    def action(self):
-        return self.legal[self.chosen]
+    def policy_target(self):
+        """True when the row has a policy target in ``legal`` (False: an offer row, value-only)."""
+        return self.chosen_index is not None
 
     def observation(self):
         """The acting seat's policy view: public state and its own hand only (never other seats' hands)."""
@@ -72,14 +79,14 @@ def decision_rows(record):
         keys = [_key(a) for a in legal]
         want = _key(action)
         if want in keys:
-            chosen = keys.index(want)
+            chosen_index = keys.index(want)
         elif action.get('type') == 'offer_trade':
-            legal.append(json.loads(json.dumps(action)))
-            chosen = len(legal) - 1
+            chosen_index = None  # open action outside the slate: value-only row, the slate stays the engine's
         else:
             raise ValueError(f'seed {seed} action {index}: recorded {action} is not among the legal actions')
         explore = None if flags is None else bool(flags.get('explore'))
-        yield Decision(game, seat, legal, chosen, explore, record['winner'], index)
+        yield Decision(game, seat, legal, chosen_index, json.loads(json.dumps(action)), explore, record['winner'],
+                       index)
         game.apply(seat, json.loads(json.dumps(action)))
     if (game.winner, game.turn) != (record['winner'], record['turns']):
         raise ValueError(f'seed {seed}: the move record does not end where the game did')
