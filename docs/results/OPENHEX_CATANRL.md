@@ -122,6 +122,26 @@ first maximum in its road order. Isolating the first divergent award will
 identify whether this tie rule or a different road-length calculation caused
 each replay.
 
+## Compatibility health and performance
+
+The corrected engine completed all 256 diagnostic games with zero
+crashes, rejections or truncations. The value-only variant completed the same
+block with identical action traces and winners in all 256 games. Both used
+eight workers and the same Cython producer revision
+`e116eded9d17c32bdfa46ae43adc6b1a0cf2142e`.
+
+| Variant | Wall time | Games per minute | External poll p95 |
+| --- | ---: | ---: | ---: |
+| Full critic | 292.32 s | 52.54 | 105.09 ms |
+| Value-only critic | 245.18 s | 62.65 | 86.82 ms |
+
+The value-only arm improved observed throughput by 19.2%.
+It missed the predeclared 20% target. The paired T9 and production benchmark
+uses the corrected engine with the full critic and fresh seeds.
+
+SHA-256 of the full-critic receipt `8febc0a1d37c7e33fd96b1be4c47e26a8cb9895e7e3290e72d98df3bca32d8bb`.
+SHA-256 of the value-only receipt `be837311ebfa2adb0024febeaf331638db4782f4eabec27466d10288815e089f`.
+
 ## Compatibility variant
 
 `openhex-v1` uses the same catanrl checkpoint and trade policy with a separately
