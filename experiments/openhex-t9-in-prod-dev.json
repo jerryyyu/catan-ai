@@ -115,9 +115,9 @@
   "enforced_by": "scripts/openhex_arena.py -> tools/openhex/arena.admit before any game (rc 2 on refusal)",
   "checks": "no artifacts are declared (no A arm, no plugin seat); every ours seat loads under CATAN_ARENA_STRICT=1, with its value net (and, for P1-based seats, the P1 placement net) checked against value_arms_serving.RELEASE_NPZ by the bot itself; the seed count reaches power.power",
   "sealed": "the admission record (economic binding, per-seat identities incl. value_npz_sha256 and, for P1-based seats, setup_npz_sha256, power) is written into every receipt, re-checked after each matchup, and must agree between paired receipts",
-  "admit_only": "uv run --group native --with numpy python scripts/cython_run.py -- uv run --group native --with numpy python scripts/openhex_arena.py --admit-only experiments/openhex-prod-t9-dev.json",
-  "launch": "uv run --group native --with numpy python scripts/cython_run.py -- uv run --group native --with numpy python scripts/openhex_arena.py --config experiments/openhex-prod-t9-dev.json --out runs/openhex-prod-t9-dev-v1 --workers 8",
-  "verdict": "python scripts/openhex_arena.py --verdict experiments/openhex-prod-t9-dev.json runs/openhex-prod-t9-dev-v1 --out runs/openhex-prod-t9-dev-v1/verdict.json",
+  "admit_only": "uv run --group native --with numpy python scripts/cython_run.py -- uv run --group native --with numpy python scripts/openhex_arena.py --admit-only experiments/openhex-t9-in-prod-dev.json",
+  "launch": "uv run --group native --with numpy python scripts/cython_run.py -- uv run --group native --with numpy python scripts/openhex_arena.py --config experiments/openhex-t9-in-prod-dev.json --out runs/openhex-t9-in-prod-dev-v1 --workers 30",
+  "verdict": "python scripts/openhex_arena.py --verdict experiments/openhex-t9-in-prod-dev.json runs/openhex-t9-in-prod-dev-v1 --out runs/openhex-t9-in-prod-dev-v1/verdict.json",
   "economic": "As experiments/openhex-tuned-dev.json: every ours seat loads the served economic checkpoint (Cython: the parity-bound local copy cython_run binds at launch); its model_hash is sealed."
  },
  "latency": {

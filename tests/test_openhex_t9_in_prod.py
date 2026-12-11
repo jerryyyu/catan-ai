@@ -90,3 +90,10 @@ def test_admission_seals_every_seats_nets(monkeypatch):
         assert record['policies'][spec]['setup_npz_sha256'] == RELEASE_NPZ['p1']
     assert 'setup_npz_sha256' not in record['policies'][T9]
     assert record['policies'][PROD]['switches'] == 'ET'
+
+
+def test_admission_commands_target_this_declaration():
+    import json
+    text = json.dumps(json.loads(DECL.read_text())['admission'])
+    assert 'openhex-prod-t9-dev' not in text
+    assert 'experiments/openhex-t9-in-prod-dev.json' in text and 'runs/openhex-t9-in-prod-dev-v1' in text
