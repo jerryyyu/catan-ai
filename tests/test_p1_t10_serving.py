@@ -158,32 +158,39 @@ def test_projected_setup_afterstates_match_the_engine(index):
     assert (naive_differs > 0) == (index >= 4)  # second placements lose their starting hand without the fix
 
 
-# --- Serving: planner_pv2_tiles_va_p1 is the served default since 2026-12-10 (owner promotion, Jerry) ---------------
-# Chain: P1 -> planner_pv2_tiles_va_t9 -> planner_pv2_tiles -> planner_offer_accept -> Tactical, each with its reason.
+# --- Serving: planner_pv2_tiles_va_p1 was the served default from 2026-12-10 (owner promotion, Jerry) until P1+E+T
+# (tests/test_serve_p1_et.py) the same day, then P1+E+T+t12s (2026-12-11); it is now the second fallback and needs
+# the same T9 + P1 weights.
+# Chain: P1+E+T+t12s -> P1+E+T -> P1 -> planner_pv2_tiles_va_t9 -> planner_pv2_tiles -> planner_offer_accept -> Tactical, each with its reason.
 # The synthetic exports (tests/test_serve_tiles.write_synthetic_tiles) carry the real layout and the gate-scored pins.
 
 P1_REASON = 'P1 placement weights missing or unverified'
 T9_REASON = 'T9 value weights missing or unverified'
 TILES_REASON = 'Tiles value weights missing or unverified'
 UNBOUND_REASON = 'Trained planner checkpoint is not bound to this server version'
-SERVED = 'planner_pv2_tiles_va_p1'
+SERVED = 'planner_pv2_tiles_va_p1_oh_et_t12s'  # the served P1+E+T+t12s (tests/test_serve_p1et_t12s.py); P1's links below are unchanged
+P1ET = 'planner_pv2_tiles_va_p1_oh_et'  # the previous default, first fallback (tests/test_serve_p1_et.py)
+P1 = 'planner_pv2_tiles_va_p1'
 
 
 @pytest.fixture
 def served_tmp(tmp_path, monkeypatch):
-    """Every value stem in a temporary directory, with synthetic tiles, T9 and P1 exports; returns their stems/shas."""
+    """Every value stem in a temporary directory, with synthetic tiles, T9, P1 and t12s exports; returns their
+    stems/shas."""
     from catan_ai import api, tiles_value
-    from test_serve_tiles import REAL_P1_STEM, REAL_T9_STEM, write_synthetic_tiles
+    from test_serve_tiles import REAL_P1_STEM, REAL_T9_STEM, REAL_T12S_STEM, write_synthetic_tiles
     monkeypatch.setenv('CATAN_PILOT_DIR', str(tmp_path / 'records'))
     ck = tmp_path / 'ck'
     ck.mkdir()
     monkeypatch.setattr(vas, 'CHECKPOINTS', ck)
-    stems = {'tiles': tmp_path / 'value_tiles_synthetic', 't9': ck / 'value_tiles_va_t9', 'p1': ck / 'value_tiles_va_p1'}
+    stems = {'tiles': tmp_path / 'value_tiles_synthetic', 't9': ck / 'value_tiles_va_t9', 'p1': ck / 'value_tiles_va_p1',
+             't12s': ck / 'value_tiles_va_t12s'}
     monkeypatch.setattr(tiles_value, 'TILES_V1', stems['tiles'])
     shas = {'tiles': write_synthetic_tiles(stems['tiles']),
             't9': write_synthetic_tiles(stems['t9'], seed=7, meta_from=REAL_T9_STEM),
-            'p1': write_synthetic_tiles(stems['p1'], seed=11, meta_from=REAL_P1_STEM)}
-    for arm in ('t9', 'p1'):  # the synthetic exports stand in for the released ones
+            'p1': write_synthetic_tiles(stems['p1'], seed=11, meta_from=REAL_P1_STEM),
+            't12s': write_synthetic_tiles(stems['t12s'], seed=13, meta_from=REAL_T12S_STEM)}
+    for arm in ('t9', 'p1', 't12s'):  # the synthetic exports stand in for the released ones
         monkeypatch.setitem(vas.RELEASE_NPZ, arm, shas[arm])
     api._value_weights_cache.clear()
     api.sessions.clear()
@@ -204,11 +211,12 @@ def _corrupt(stem):
     Path(f'{stem}.npz').write_bytes(bytes(raw))
 
 
-def test_p1_is_the_served_default():
+def test_p1_is_the_first_fallback_of_the_served_default():
     from catan_ai import api
-    assert api.SERVED_POLICY == SERVED and api.PLACEMENT_FALLBACK_POLICY == 'planner_pv2_tiles_va_t9'
-    assert SERVED in api.CHECKPOINT_POLICIES and SERVED in api.VALUE_WEIGHT_POLICIES
-    assert api.PLACEMENT_WEIGHT_POLICIES == (SERVED,) and api.P1_WEIGHTS_UNAVAILABLE == P1_REASON
+    assert api.SERVED_POLICY == SERVED and api.TUNED_FALLBACK_POLICY == P1
+    assert api.PLACEMENT_FALLBACK_POLICY == 'planner_pv2_tiles_va_t9'
+    assert {SERVED, P1ET, P1} <= set(api.CHECKPOINT_POLICIES) and {SERVED, P1ET, P1} <= set(api.VALUE_WEIGHT_POLICIES)
+    assert api.PLACEMENT_WEIGHT_POLICIES == (P1, P1ET, SERVED) and api.P1_WEIGHTS_UNAVAILABLE == P1_REASON
 
 
 def test_p1_served_when_t9_and_p1_weights_verify(served_tmp):
@@ -219,12 +227,16 @@ def test_p1_served_when_t9_and_p1_weights_verify(served_tmp):
     client = _client()
     assert client.get('/api/bots').json() == {
         'default': SERVED, 'served': SERVED, 'served_available': True, 'fallback_reason': None,
-        'fallback_detail': None, 'checkpoint_available': True, 't9_available': True, 'tiles_available': True}
+        'fallback_detail': None, 'checkpoint_available': True, 'p1et_available': True, 'p1_available': True,
+        't9_available': True, 'tiles_available': True}
     created = client.post('/api/games', json={'seed': 4})
     assert created.status_code == 200 and created.json()['opponent'] == SERVED
     session = api.sessions[created.json()['game_id']]
-    assert all(type(bot) is vas.PlacementValuePlanner for bot in session.bots.values())
-    assert session.metadata['value_sha256'] == shas['t9'] and session.metadata['placement_sha256'] == shas['p1']
+    assert all(isinstance(bot, vas.PlacementValuePlanner) for bot in session.bots.values())
+    assert session.metadata['value_sha256'] == shas['t12s'] and session.metadata['placement_sha256'] == shas['p1']
+    p1 = client.post('/api/games', json={'seed': 4, 'opponent': P1}).json()
+    assert p1['opponent'] == P1
+    assert all(type(bot) is vas.PlacementValuePlanner for bot in api.sessions[p1['game_id']].bots.values())
     for name in ('planner_pv2_tiles_va_t9', 'planner_pv2_tiles'):  # the fallbacks stay selectable by name
         assert client.post('/api/games', json={'seed': 4, 'opponent': name}).json()['opponent'] == name
 
@@ -331,7 +343,11 @@ def test_real_local_p1_weights_are_served(tmp_path, monkeypatch):
         pytest.skip('the served binding is for the pure-Python engine')
     from catan_ai import api
     monkeypatch.setenv('CATAN_PILOT_DIR', str(tmp_path / 'records'))
-    metas = {a: json.loads((ROOT / 'checkpoints' / f'value_tiles_va_{a}.meta.json').read_text()) for a in ('t9', 'p1')}
+    metas = {a: json.loads((ROOT / 'checkpoints' / f'value_tiles_va_{a}.meta.json').read_text())
+             for a in ('t9', 'p1', 't12s')}
+    # the served P1+E+T+t12s also needs the local t12s export; without it P1+E+T (same T9 + P1 weights) is the default
+    t12s = (ROOT / 'checkpoints' / 'value_tiles_va_t12s.npz').exists()
+    default, value = (SERVED, metas['t12s']['npz_sha256']) if t12s else (P1ET, metas['t9']['npz_sha256'])
     assert metas['p1']['npz_sha256'] == '6220b36f8ee2d1181c2aa17a0d943ad2344aa5a308012fe58f735a8aa3b67655'
     assert metas['t9']['npz_sha256'] == 'a20be3e112c900653f73ec71aeda384f5ba6bcf36303fc189dcc7832fe8891a5'
     api._value_weights_cache.clear()
@@ -339,18 +355,20 @@ def test_real_local_p1_weights_are_served(tmp_path, monkeypatch):
     try:
         client = _client()
         info = client.get('/api/bots').json()
-        assert info['default'] == SERVED and info['served_available'] is True and info['t9_available'] is True
+        assert info['default'] == default and info['served_available'] is t12s and info['t9_available'] is True
+        assert info['p1_available'] is True and info['p1et_available'] is True
         created = client.post('/api/games', json={'seed': 4}).json()
-        assert created['opponent'] == SERVED
+        assert created['opponent'] == default
         meta = api.sessions[created['game_id']].metadata
-        assert (meta['value_sha256'], meta['placement_sha256']) == (metas['t9']['npz_sha256'], metas['p1']['npz_sha256'])
+        assert (meta['value_sha256'], meta['placement_sha256']) == (value, metas['p1']['npz_sha256'])
     finally:
         api.sessions.clear()
         api._value_weights_cache.clear()
 
 
 RELEASED = {'t9': 'a20be3e112c900653f73ec71aeda384f5ba6bcf36303fc189dcc7832fe8891a5',
-            'p1': '6220b36f8ee2d1181c2aa17a0d943ad2344aa5a308012fe58f735a8aa3b67655'}
+            'p1': '6220b36f8ee2d1181c2aa17a0d943ad2344aa5a308012fe58f735a8aa3b67655',
+            't12s': 'ce4d40a8f3fced3ef6fee01082f67c4a50dfc12e1e3374818588cbcad26a7b3e'}
 
 
 def test_release_pins_are_the_approved_exports():
@@ -382,10 +400,12 @@ def test_self_consistent_export_with_another_digest_is_refused(served_tmp, monke
     assert all(not hasattr(bot, 'setup_net') for bot in api.sessions[created['game_id']].bots.values())
     records = tmp_path / 'records'
     count = len(list(records.glob('*.json')))
-    named = [SERVED] + (['planner_pv2_tiles_va_t9'] if arm == 't9' else [])
+    named = [SERVED, P1ET, P1] + (['planner_pv2_tiles_va_t9'] if arm == 't9' else [])
     for name in named:
         assert client.post('/api/games', json={'seed': 4, 'opponent': name}).status_code == 503
     assert len(list(records.glob('*.json'))) == count
     with pytest.raises(ValueError, match='is not the released export'):
         from catan_ai.bots import make_policy
         make_policy(SERVED, 1)
+    with pytest.raises(ValueError, match='is not the released export'):
+        make_policy(P1, 1)

@@ -5,12 +5,14 @@ test('new games start from the server default and show its fallback reason', asy
   await page.goto('/');
   const select = page.getByLabel('Opponents');
   await expect(select).toHaveValue(info.default);
-  expect(info.served).toBe('planner_pv2_tiles_va_p1');
-  await expect(page.locator('option[value="planner_pv2_tiles_va_p1"]')).toHaveText('Trained planner, learned opening placement (served default)');
-  await expect(page.locator('option[value="planner_pv2_tiles_va_t9"]')).toHaveText('Trained planner, retrained value net (previous default)');
+  expect(info.served).toBe('planner_pv2_tiles_va_p1_oh_et_t12s');
+  await expect(page.locator('option[value="planner_pv2_tiles_va_p1_oh_et_t12s"]')).toHaveText('Trained planner, expansion, trade offers and newer value net (served default)');
+  await expect(page.locator('option[value="planner_pv2_tiles_va_p1_oh_et"]')).toHaveText('Trained planner, expansion and trade offers (previous default)');
+  await expect(page.locator('option[value="planner_pv2_tiles_va_p1"]')).toHaveText('Trained planner, learned opening placement');
+  await expect(page.locator('option[value="planner_pv2_tiles_va_t9"]')).toHaveText('Trained planner, retrained value net');
   await expect(page.locator('option[value="planner_pv2_tiles"]')).toHaveText('Trained planner with value search');
   // Playwright's toBeDisabled does not read a native <option>'s disabled attribute; assert the attribute itself.
-  for (const [value, available] of [['planner_pv2_tiles_va_t9', info.t9_available], ['planner_pv2_tiles', info.tiles_available]] as const) {
+  for (const [value, available] of [['planner_pv2_tiles_va_p1_oh_et', info.p1et_available], ['planner_pv2_tiles_va_p1', info.p1_available], ['planner_pv2_tiles_va_t9', info.t9_available], ['planner_pv2_tiles', info.tiles_available]] as const) {
     const option = page.locator(`option[value="${value}"]`);
     if (available) await expect(option).not.toHaveAttribute('disabled'); else await expect(option).toHaveAttribute('disabled', '');
   }

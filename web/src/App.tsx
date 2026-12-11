@@ -26,6 +26,8 @@ function Pilot() {
   const [opponent, setOpponent] = useState('');
   const [servedAvailable, setServedAvailable] = useState<boolean | null>(null);
   const [checkpointAvailable, setCheckpointAvailable] = useState<boolean | null>(null);
+  const [p1etAvailable, setP1etAvailable] = useState<boolean | null>(null);
+  const [p1Available, setP1Available] = useState<boolean | null>(null);
   const [t9Available, setT9Available] = useState<boolean | null>(null);
   const [tilesAvailable, setTilesAvailable] = useState<boolean | null>(null);
   const [fallbackReason, setFallbackReason] = useState<string | null>(null);
@@ -38,13 +40,15 @@ function Pilot() {
       if (!active) return;
       setServedAvailable(Boolean(data?.served_available));
       setCheckpointAvailable(Boolean(data?.checkpoint_available ?? data?.served_available));
+      setP1etAvailable(Boolean(data?.p1et_available ?? data?.served_available));
+      setP1Available(Boolean(data?.p1_available ?? data?.served_available));
       setT9Available(Boolean(data?.t9_available ?? data?.served_available));
       setTilesAvailable(Boolean(data?.tiles_available ?? data?.served_available));
       setFallbackReason(typeof data?.fallback_reason === 'string' ? data.fallback_reason : null);
       setOpponent(current => current || (typeof data?.default === 'string' ? data.default : 'tactical'));
     }).catch(() => {
       if (!active) return;
-      setServedAvailable(false); setCheckpointAvailable(false); setT9Available(false); setTilesAvailable(false);
+      setServedAvailable(false); setCheckpointAvailable(false); setP1etAvailable(false); setP1Available(false); setT9Available(false); setTilesAvailable(false);
       setFallbackReason('Bot list unavailable');
       setOpponent(current => current || 'tactical');
     });
@@ -92,9 +96,9 @@ function Pilot() {
     finally { setBusy(false); }
   }
 
-  if (!state) return <main className="landing"><div className="eyebrow">A reproducible game lab</div><h1>Catan<br/><em>AI</em></h1><p>Play the bots. Measure the next idea. Keep the engine honest.</p><label>Opponents <select aria-label="Opponents" value={opponent} onChange={e => setOpponent(e.target.value)} disabled={busy}><option value="heuristic">Heuristic</option><option value="mc">Monte Carlo LCB (experimental)</option><option value="planner_pv2_tiles_va_p1" disabled={servedAvailable === false}>Trained planner, learned opening placement (served default)</option><option value="planner_pv2_tiles_va_t9" disabled={t9Available === false}>Trained planner, retrained value net (previous default)</option><option value="planner_pv2_tiles" disabled={tilesAvailable === false}>Trained planner with value search</option><option value="planner_offer_accept" disabled={checkpointAvailable === false}>Trained planner, no value search</option><option value="planner_offer_guard" disabled={checkpointAvailable === false}>Trained planner, offers ignore refusals</option><option value="planner_unified_offer" disabled={checkpointAvailable === false}>Trained planner, unguarded offers</option><option value="planner_unified" disabled={checkpointAvailable === false}>Trained planner, no trade offers</option><option value="planner_devfix" disabled={checkpointAvailable === false}>Trained planner, build search only</option><option value="planner_parameter" disabled={checkpointAvailable === false}>Trained planner, before the card fix</option><option value="tactical">Tactical (fallback)</option><option value="mc_mean">Monte Carlo mean (experimental, slower)</option><option value="learned">Learned baseline (experimental)</option></select></label><label>Your seat <select aria-label="Your seat" value={humanSeat} onChange={e => setHumanSeat(Number(e.target.value))} disabled={busy}>{[0, 1, 2, 3].map(seat => <option key={seat} value={seat}>Seat {seat + 1}</option>)}</select></label><button onClick={newGame} disabled={busy || !opponent}>Start a game</button>{checkpointAvailable === false
+  if (!state) return <main className="landing"><div className="eyebrow">A reproducible game lab</div><h1>Catan<br/><em>AI</em></h1><p>Play the bots. Measure the next idea. Keep the engine honest.</p><label>Opponents <select aria-label="Opponents" value={opponent} onChange={e => setOpponent(e.target.value)} disabled={busy}><option value="heuristic">Heuristic</option><option value="mc">Monte Carlo LCB (experimental)</option><option value="planner_pv2_tiles_va_p1_oh_et_t12s" disabled={servedAvailable === false}>Trained planner, expansion, trade offers and newer value net (served default)</option><option value="planner_pv2_tiles_va_p1_oh_et" disabled={p1etAvailable === false}>Trained planner, expansion and trade offers (previous default)</option><option value="planner_pv2_tiles_va_p1" disabled={p1Available === false}>Trained planner, learned opening placement</option><option value="planner_pv2_tiles_va_t9" disabled={t9Available === false}>Trained planner, retrained value net</option><option value="planner_pv2_tiles" disabled={tilesAvailable === false}>Trained planner with value search</option><option value="planner_offer_accept" disabled={checkpointAvailable === false}>Trained planner, no value search</option><option value="planner_offer_guard" disabled={checkpointAvailable === false}>Trained planner, offers ignore refusals</option><option value="planner_unified_offer" disabled={checkpointAvailable === false}>Trained planner, unguarded offers</option><option value="planner_unified" disabled={checkpointAvailable === false}>Trained planner, no trade offers</option><option value="planner_devfix" disabled={checkpointAvailable === false}>Trained planner, build search only</option><option value="planner_parameter" disabled={checkpointAvailable === false}>Trained planner, before the card fix</option><option value="tactical">Tactical (fallback)</option><option value="mc_mean">Monte Carlo mean (experimental, slower)</option><option value="learned">Learned baseline (experimental)</option></select></label><label>Your seat <select aria-label="Your seat" value={humanSeat} onChange={e => setHumanSeat(Number(e.target.value))} disabled={busy}>{[0, 1, 2, 3].map(seat => <option key={seat} value={seat}>Seat {seat + 1}</option>)}</select></label><button onClick={newGame} disabled={busy || !opponent}>Start a game</button>{checkpointAvailable === false
     ? <p className="error">Trained planner unavailable on this server version. Using Tactical.{fallbackReason && ` (${fallbackReason})`}</p>
-    : servedAvailable === false && fallbackReason && <p className="error">{fallbackReason}. {t9Available ? 'Using the trained planner with its previous opening placement.' : tilesAvailable ? 'Using the trained planner with the previous value net.' : 'Using the trained planner without value search.'}</p>}{error && <p className="error">{error}</p>}</main>;
+    : servedAvailable === false && fallbackReason && <p className="error">{fallbackReason}. {p1etAvailable ? 'Using the trained planner with its previous value net.' : p1Available ? 'Using the trained planner without its expansion and trade-offer changes.' : t9Available ? 'Using the trained planner with its previous opening placement.' : tilesAvailable ? 'Using the trained planner with the previous value net.' : 'Using the trained planner without value search.'}</p>}{error && <p className="error">{error}</p>}</main>;
 
   if (showReplay && gameId) return <Replay gameId={gameId} close={() => setShowReplay(false)}/>;
   const self = state.players.find(p => p.resources !== null)!;

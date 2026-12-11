@@ -1,0 +1,113 @@
+{
+ "name": "value-oh2b",
+ "stage": "offline DEV transfer screen (OH2, arm oh2b: the T12 value net t12b fine-tuned on OpenHex 4p games with oh1a's passing recipe)",
+ "decision": "Jerry 2026-12-11: 'Yes use oH fine tune on latest models'. OH2 repeats OH1's passing arm (oh1a: OpenHex rows + an equal-size seeded on-policy sample, PASS 2026-12-11; oh1b, OpenHex only, FAILed on forgetting) on the latest value nets, t12s and t12b, each in its own declaration because value_arms_gate compares an arm to one cfg['reference'] and the question per arm is whether OpenHex fine-tuning helps that net.",
+ "pair": {
+  "declarations": [
+   "value-oh2s.json",
+   "value-oh2b.json"
+  ],
+  "this_arm": "oh2b",
+  "other_arm": "oh2s"
+ },
+ "reference": {
+  "pt": "value-t12-v1/t12b.pt",
+  "pt_sha256": "9c46eb63de88426617148f2636a4a9d51a010f092b9d042c72d74217d65289f2",
+  "note": "T12 arm t12b (T9 warm start + 2 zero-initialized layers, fine-tuned on original + on-policy + T13; 6 layers, saved size {layers: 6}; T13 test AUC .7617, self screen vs 3x T9 +2.34 pp). Digest = the model_sha256 of the t12b value-t12 train receipt on ultra (runs/value-t12-v1/t12b-train.json), as pinned in experiments/openhex-p1et-t12-dev.json arm_pins. The arm's init AND its gate reference: the gate scores oh2b against this same checkpoint on the same rows."
+ },
+ "out_dir": "value-oh2-v1",
+ "roots": {
+  "openhex": {
+   "shards": "openhex-rows-v1",
+   "declaration": "openhex-rows-v1.json",
+   "validation_games": 200,
+   "pin": {
+    "arrays_sha256": "1596eefea8f454a5caa01bf8e014355d34e8f997eafc790004f6037bb3fad552",
+    "openhex_commit": "77febb9ff7c16335ec4e2d79009129a834ca400d"
+   }
+  },
+  "original": {
+   "shards": "value-v2-100k-shards",
+   "declaration": "value-v2-100k.json"
+  },
+  "onpolicy": {
+   "shards": "value-v2-tiles-shards",
+   "declaration": "value-v2-tiles.json"
+  },
+  "t13": {
+   "shards": "value-data-t13-shards",
+   "declaration": "value-data-t13.json"
+  }
+ },
+ "selection": [
+  "openhex"
+ ],
+ "common": {
+  "optimizer": "adamw",
+  "learning_rate": 0.0001,
+  "weight_decay": 0.05,
+  "schedule": "cosine",
+  "warmup_fraction": 0.03,
+  "augment": "one of the 12 hex symmetries per row per batch (encoder-v2 permutation applied before any structuring)",
+  "epochs": 6,
+  "batch": 4096,
+  "validation_games": 5000,
+  "seed": 0,
+  "epoch_selection": "lowest validation BCE of P(I win) on the last 200 train games of the openhex root (its own validation_games); never test"
+ },
+ "arms": {
+  "oh2b": {
+   "purpose": "t12b warm start (weights, standardization and its saved size) fine-tuned on every OpenHex train row (414,016) plus an equal-size seeded sample (414,016 rows, seed 0) of T13 train rows (anti-forgetting on the newest on-policy data, which t12b trained on); oh1a's recipe with T13 in place of the on-policy root",
+   "data": [
+    "openhex",
+    "t13"
+   ],
+   "init_from": "reference",
+   "sample": {
+    "t13": 414016
+   }
+  }
+ },
+ "gate": {
+  "reference_note": "oh2b vs its own init t12b on the same test rows; game-clustered bootstrap, 1000 resamples, seed 31; one-sided 1st-percentile lower bound (Bonferroni over the 2 OH2 arms at .05 is .025; the 1st percentile is stricter, as in OH1)",
+  "evidence": "DEV transfer screen, not confirmation (Codex HOLD @e5f5b3e on PR #127): the OH2 recipe was chosen because oh1a PASSed on these same 304 OpenHex test games (openhex-rows-v1 test split), and OH2 reuses that split. The 2-arm correction covers the two OH2 comparisons, not that earlier recipe selection, so an OpenHex PASS here only selects an arm for further screening. Thresholds stay as declared. Any claim that the fine-tune generalizes to OpenHex play needs independent confirmation: a separately predeclared evaluation on OpenHex games collected after 2026-12-11 (not in openhex-rows-v1), or the arena/ladder screens under their own declarations. The original, on-policy and T13 non-inferiority tests are not reused for any recipe choice.",
+  "tests": {
+   "openhex": 0.0,
+   "original": -0.01,
+   "onpolicy": -0.01,
+   "t13": -0.01
+  },
+  "all_arms": {
+   "original_test_lcb_gt": -0.01,
+   "onpolicy_test_lcb_gt": -0.01,
+   "xeval_margin": 0.002,
+   "xeval": "scripts/cross_eval_arch.py on runs/pv2-test-v2 (both receipts from this tree, no TTA, corpus recomputed): new pick - served >= reference (t12b) pick - served - margin, new receipt eligible"
+  },
+  "capacity_arms": {
+   "arms": [
+    "oh2b"
+   ],
+   "gain_root": "openhex",
+   "gain_lcb_gt": 0.0
+  },
+  "margin_note": "original/on-policy/T13 non-inferiority at -0.01, OH1's margin (OpenHex opponents and rules differ from our self-play; some drift on our own distributions is the expected price of the gain). The T13 test (4880000+20000) is added because T13 is what both inits trained on most recently.",
+  "selection": "among the passing OH2 arms (this declaration and its pair), the higher OpenHex-test AUC point; ties to oh2b (t12b had the larger self screen vs 3x T9)",
+  "reported": [
+   "test AUC, log loss, ECE10 on openhex (test split), original, on-policy and T13 tests",
+   "chosen epoch, train seconds, peak RSS"
+  ],
+  "on_fail": "recorded; that arm goes no further",
+  "on_pass": "the selected OH2 arm joins the separately predeclared OpenHex arena screens (built for oh1a on another branch) under its own declaration, written before any game of it; registering an OpenHex ladder bot version is a separate owner decision (Jerry)"
+ },
+ "power": {
+  "data": "openhex-rows-v1 DONE.json: 1,870 games selected; 1,868 converted (2 skipped: server log anomalies, listed); train 414,016 rows / 1,564 games; test 80,084 rows / 304 games; 33 bots; arrays_sha256 1596eefea8f454a5caa01bf8e014355d34e8f997eafc790004f6037bb3fad552",
+  "bar": "openhex test AUC(oh2b) - AUC(t12b) one-sided 1st-percentile lower bound > 0 (z = 2.326) (DEV transfer screen on the reused OH1 test split; see gate.evidence)",
+  "alternative_effect": 0.014,
+  "planning_sigma": 0.0043,
+  "power": 0.82,
+  "smoke": "No T12 smoke on OpenHex rows (no ultra access while declaring). Planning sigma is OH1's realized paired SE, the larger of the two available estimates: oh1a vs T9 on the same 304 OpenHex test games gave +.0110 with 1st-percentile LB +.0011, so SE ~ (.0110 - .0011)/2.326 = .0043 (OH1 planned .0037 from perturbation smokes). power = Phi(0.014/0.0043 - 2.326) = Phi(0.93) = 0.82.",
+  "note": "The test set is fixed (304 OpenHex test games), so power is set by the alternative, not by sample size. At OH1's observed gain (.011) power is Phi(.011/.0043 - 2.326) = 0.59: a gain the size of oh1a's on T9 may miss the bar; a FAIL is recorded as a result and the bar is not retuned. The non-inferiority tests use the existing original, on-policy and T13 test splits (T13: 20,000 games), already powered at -0.005 in value-t12.json, so -0.01 is looser."
+ },
+ "order": "ultra, after the current T14 decision. One snapshot (a checkout of this declaration's commit) for everything: (1) train on MPS, about 20 min per arm: scripts/value_arms.py --config experiments/value-oh2b.json --arm oh2b --runs runs --out runs/value-oh2-v1 --device mps (oh2b and oh2s in either order); (2) from the same snapshot, scripts/cross_eval_arch.py on runs/pv2-test-v2 for runs/value-oh2-v1/oh2b.pt and for its reference runs/value-t12-v1/t12b.pt, then scripts/value_arms_gate.py --config experiments/value-oh2b.json --arm oh2b --runs runs --xeval runs/value-oh2-v1/oh2b-xeval.json --reference-xeval runs/value-oh2-v1/t12b-xeval.json --pv2-data runs/pv2-test-v2 --out runs/value-oh2-v1/oh2b-gate.json. Precedent: ~/catan-rank/runs/value-oh1-gate.sh (same sequence for oh1a/oh1b). Offline training and scoring play no games, so they do not go through scripts/cython_run.py.",
+ "note": "Predeclared 2026-12-11 before any OH2 training. Deviations from OH1: the anti-forgetting sample is drawn from T13 (the init's newest training distribution) instead of the on-policy root; the T13 test is added to the non-inferiority tests; the reference is the arm's own init (t12b), not served T9; planning sigma uses OH1's realized SE. Code: value_arms.init_net builds a non-grow warm start at the reference's saved size, so t12b's 6-layer state loads as saved and is never re-grown (tests/test_value_oh2.py). Weights stay local (no committed weights)."
+}

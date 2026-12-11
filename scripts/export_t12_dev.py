@@ -1,4 +1,5 @@
-"""Export one T12 arm (experiments/value-t12.json, ``scripts/value_arms.py`` -> ``<out>/<arm>.pt``) for its DEV screen.
+"""Export one T12 or OH1 arm (experiments/value-t12.json or value-oh1.json, ``scripts/value_arms.py`` ->
+``<out>/<arm>.pt``) for its DEV screens.
 
 Reuses ``export_tiles_npz.py`` (same arrays, probe, fixed-timestamp npz, private staging, no clobber, publish by
 hard link) with two differences: the depth may exceed T9's four encoder layers (t12b grows two; width, heads and
@@ -8,7 +9,12 @@ metadata names the DEV declaration (``dev_screen``) the loader requires. The out
 release npz is refused. Weights stay local; only the printed digests are bound into the declaration's ``artifact``
 pin (before any game of that arm), and the meta may be committed.
 
+An OH1 arm (``dev_value_arms.OH1_ARMS``) has no self-screen: its ``dev_screen`` is ``value-oh1`` and its digests are
+bound into the ``arm_pins`` of the OpenHex arena declarations that select it.
+
     uv run --with torch python scripts/export_t12_dev.py --arm t12a --pt ~/catan-rank/runs/value-t12-v1/t12a.pt
+    uv run --with torch python scripts/export_t12_dev.py --arm oh1a --pt ~/catan-receipts/oh1-models/oh1a.pt \
+        --source-run 'runs/value-oh1-v1 (ultra)'
 """
 import argparse
 import json
@@ -26,17 +32,18 @@ sys.path.insert(0, str(ROOT / 'src'))
 from artifact_guard import publish, refuse_existing  # noqa: E402
 import export_tiles_npz as ex  # noqa: E402
 
-T12 = ROOT / 'experiments' / 'value-t12.json'
 
 
 def check_checkpoint(ckpt, arm, declaration):
-    """Refuse anything but a full T12 checkpoint of ``arm`` at the served width."""
+    """Refuse anything but a full T12 or OH1 checkpoint of ``arm`` at the served width."""
     import arch_bakeoff as ab
+    from catan_ai.dev_value_arms import DEV_ARMS, arm_source
     if ckpt.get('arm') != 'tiles' or ckpt.get('smoke') or ckpt.get('value_arm') != arm:
         raise ValueError(f'not a full (non-smoke) tiles checkpoint of {arm}')
-    spec = json.loads(T12.read_text())
+    source, dev_screen = arm_source(arm)
+    spec = json.loads(source.read_text())
     if arm not in spec['arms']:
-        raise ValueError(f'{arm} is not a value-t12 arm')
+        raise ValueError(f'{arm} is not a {spec["name"]} arm')
     defaults = {'d': ab.TILES_D, 'heads': ab.TILES_HEADS, 'mlp': ab.TILES_MLP, 'dropout': ab.TILES_DROPOUT}
     size = ckpt.get('size') or {}
     if set(size) - {'layers', *defaults} or any(size[k] != v for k, v in defaults.items() if k in size):
@@ -49,6 +56,10 @@ def check_checkpoint(ckpt, arm, declaration):
         raise ValueError(f'{arm}: init_from_sha256 {ckpt.get("init_from_sha256")}, declared {reference}')
     if grow and not ckpt.get('step0_parity'):
         raise ValueError(f'{arm}: grown checkpoint without its step-zero parity evidence')
+    if arm not in DEV_ARMS:   # OH1: pinned in its arena declarations; the export names the offline experiment
+        if declaration is not None:
+            raise ValueError(f'{arm} has no self-screen declaration; its dev_screen is {dev_screen}')
+        return dev_screen
     config = json.loads(Path(declaration).read_text())
     if config.get('artifact', {}).get('arm') != arm:
         raise ValueError(f'{declaration} is not the DEV declaration of {arm}')
@@ -58,7 +69,7 @@ def check_checkpoint(ckpt, arm, declaration):
 def load_torch_net(torch, ckpt):
     import arch_bakeoff as ab
     if 'phase_vec' in ckpt['state']:
-        raise ValueError('T12 arms have no phase vector')
+        raise ValueError('T12 and OH1 arms have no phase vector')
     net = ab.make_net(torch, 'tiles', ab.layout(), size=ckpt.get('size'))
     net.load_state_dict(ckpt['state'])
     net.eval()
@@ -72,13 +83,13 @@ def validate(stem):
 
 def main(argv=None):
     import torch
-    from catan_ai.dev_value_arms import DEV_ARMS, checkpoint_stem, declaration_path
+    from catan_ai.dev_value_arms import DEV_ARMS, KNOWN_ARMS, checkpoint_stem, declaration_path
     from catan_ai.value_arms_serving import RELEASE_NPZ
     parser = argparse.ArgumentParser()
-    parser.add_argument('--arm', choices=DEV_ARMS, required=True)
+    parser.add_argument('--arm', choices=KNOWN_ARMS, required=True)
     parser.add_argument('--pt', type=Path, required=True)
     parser.add_argument('--stem', type=Path, help='output stem (default checkpoints/value_tiles_dev_<arm>)')
-    parser.add_argument('--declaration', type=Path, help='default experiments/t12-self-screen-<arm>.json')
+    parser.add_argument('--declaration', type=Path, help='T12 only; default experiments/t12-self-screen-<arm>.json')
     parser.add_argument('--source-run', default='runs/value-t12-v1 (ultra)')
     args = parser.parse_args(argv)
     stem = args.stem or checkpoint_stem(args.arm)
@@ -87,7 +98,8 @@ def main(argv=None):
     npz, meta_path = Path(f'{stem}.npz'), Path(f'{stem}.meta.json')
     refuse_existing(npz, meta_path)
     ckpt = torch.load(args.pt, map_location='cpu', weights_only=False)
-    declaration = check_checkpoint(ckpt, args.arm, args.declaration or declaration_path(args.arm))
+    declaration = check_checkpoint(ckpt, args.arm, args.declaration or (declaration_path(args.arm)
+                                                                        if args.arm in DEV_ARMS else None))
     net = load_torch_net(torch, ckpt)
     mean, sd = ckpt['mean'].numpy().astype(np.float32), ckpt['sd'].numpy().astype(np.float32)
     arrays = {'mean': mean, 'sd': sd}
