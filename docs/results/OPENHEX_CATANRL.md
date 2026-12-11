@@ -296,3 +296,20 @@ against full-critic self-play on the same host, separately from the benefit
 of distributing work across more cores. Beyond CPU batching, profile the
 remaining per-game cost before testing shared accelerator inference across
 games.
+
+### Ultra qualification
+
+Both 30-worker arms completed all 256 games with no crashes, truncations,
+or rejected moves, and action traces matched for all games. The full
+critic ran at 191.75 games/min with 86.07 ms poll p95. The tight-batch
+critic ran at 316.94 games/min with 49.40 ms p95, a 1.65× end-to-end gain
+on the same hardware. The [verified performance follow-up](https://github.com/jerryyyu/catan-ai/issues/138#issuecomment-7623803186)
+records the experiment. The final performance receipt SHA-256 is
+`62712576ccb4bab36db2fe2d33c8c14c3e6e55671a0f506f6b44828c3fc7b6c3`.
+
+The 500,000-game declaration selects the verified tight-batch arm and all
+30 cores. The sequential runner checks the matching native build and
+qualification before generating, seals every shard, verifies completed
+shards before resuming, and stops once it can seal the declared corpus.
+Larger 2,048-game shards amortize process startup. The audit fraction
+stays at 16 per 2,048 attempts.

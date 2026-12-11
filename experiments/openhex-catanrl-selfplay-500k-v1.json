@@ -1,16 +1,16 @@
 {
   "kind": "openhex-catanrl-selfplay",
-  "status": "awaiting self-play health and capacity qualification",
+  "status": "ready",
   "seeds": [
     11000000,
     510000
   ],
   "seed_check": "113 origin refs plus the producer checkout, 250 distinct experiment configs, 358 declared intervals, zero overlaps with [11000000, 11509999].",
   "completed_games_target": 500000,
-  "shard_games": 512,
+  "shard_games": 2048,
   "workers": "all",
   "max_actions": 5000,
-  "audit_games_per_shard": 4,
+  "audit_games_per_shard": 16,
   "selection": {
     "rule": "Select the first 500000 exported healthy completed games in ascending seed order, independently of winner and game length. Keep the attempt and fault inventory. The remaining 10000 seeds are declared reserve capacity.",
     "train_completed_games": 480000,
@@ -22,7 +22,9 @@
     "require_replay_fold": true,
     "require_identical_traces_for_any_inference_optimization": true
   },
-  "purpose": "Prepare a 500000 completed-game full catanrl greedy self-play corpus. Every game runs four OpenHex-compatible frozen catanrl seats with stock trading. Produce compressed reference replays and preserve all successful actions for later policy conversion.",
-  "variant": "openhex-v1",
-  "cpu_policy": "One worker for every core available to the process. Select an accelerated variant only after self-play trace parity and wall-clock measurement."
+  "purpose": "Prepare a 500000 completed-game full catanrl greedy self-play corpus. Every game runs four OpenHex-compatible frozen catanrl seats with full domestic trading and qualified value-only, unpadded critic execution. Produce compressed reference replays and preserve all successful actions for later policy conversion.",
+  "variant": "openhex-v1-tight-batch",
+  "cpu_policy": "One worker for every core available to the process. Select an accelerated variant only after self-play trace parity and wall-clock measurement.",
+  "qualification_receipt_sha256": "057fc5448c0cc771fbefebc7220bb4292467631aac47283efe3fe5640eaee566",
+  "performance_receipt_sha256": "62712576ccb4bab36db2fe2d33c8c14c3e6e55671a0f506f6b44828c3fc7b6c3"
 }

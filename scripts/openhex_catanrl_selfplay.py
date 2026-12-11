@@ -25,26 +25,21 @@ from tools.openhex.catanrl import identity, probe  # noqa: E402
 from tools.openhex.catanrl_selfplay import SELFPLAY_VARIANT, generate_game  # noqa: E402
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--config', type=Path, required=True)
-    parser.add_argument('--out', type=Path, required=True)
-    parser.add_argument('--shard', type=int, required=True)
-    args = parser.parse_args()
-    config_digest = sha256(args.config)
-    config = json.loads(args.config.read_text())
+def generate_shard(config_path, out, shard):
+    config_digest = sha256(config_path)
+    config = json.loads(config_path.read_text())
     source = source_revision()
     if (config['kind'] != 'openhex-catanrl-selfplay' or config['status'] != 'ready'
             or BACKEND != 'cython' or source['dirty']):
         raise SystemExit('a clean Cython producer and ready self-play declaration are required')
     first, count = config['seeds']
     size = config['shard_games']
-    start = args.shard * size
+    start = shard * size
     if not 0 <= start < count:
         raise SystemExit('shard is outside the declared seed block')
     seeds = range(first + start, first + min(start + size, count))
-    data_path = args.out / f'shard-{args.shard:05d}.jsonl.gz'
-    receipt_path = args.out / f'shard-{args.shard:05d}.receipt.json'
+    data_path = out / f'shard-{shard:05d}.jsonl.gz'
+    receipt_path = out / f'shard-{shard:05d}.receipt.json'
     refuse_existing(data_path, receipt_path)
     variant = config.get('variant', SELFPLAY_VARIANT)
     if not variant:
@@ -52,11 +47,11 @@ def main():
     workers = min(resolve_workers(config['workers']), len(seeds))
     comparator = probe(variant)
     openhex = verify()
-    args.out.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
     os.environ['PYTHONHASHSEED'] = '0'
     receipt = {'kind': 'openhex-catanrl-selfplay-shard-v1', 'source': source, 'config': config,
                'config_sha256': config_digest, 'comparator': comparator, 'openhex': openhex,
-               'shard': args.shard, 'engine_backend': BACKEND, 'workers': workers, 'games': []}
+               'shard': shard, 'engine_backend': BACKEND, 'workers': workers, 'games': []}
     diagnostics = []
     started = perf_counter()
 
@@ -81,7 +76,7 @@ def main():
                 record['exported'] = replay is not None
                 receipt['games'].append(record)
         if (identity(ROOT / 'runs/external/catanrl', variant) != comparator
-                or verify() != openhex or source_revision() != source or sha256(args.config) != config_digest):
+                or verify() != openhex or source_revision() != source or sha256(config_path) != config_digest):
             raise SystemExit('self-play producer identity changed during the shard')
 
     publish(data_path, write)
@@ -97,6 +92,14 @@ def main():
                                              'elapsed_s', 'data_sha256')}, indent=2))
     return int(receipt['completed_games'] != len(seeds))
 
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--config', type=Path, required=True)
+    parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--shard', type=int, required=True)
+    args = parser.parse_args()
+    return generate_shard(args.config, args.out, args.shard)
 
 if __name__ == '__main__':
     sys.exit(main())
