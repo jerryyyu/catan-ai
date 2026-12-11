@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 
 from .experiments import source_files
+from .numeric import csum
 from .planner import (
     _BIT,
     _R_BRICK,
@@ -65,23 +66,23 @@ class ParameterPlanner(ProductionRobberPlanner):
         income = self._income_readonly(game, seat) if hasattr(self, '_income_readonly') else self._income(game, seat)
         ib, il, iw, ig, io = income[_R_BRICK], income[_R_LUMBER], income[_R_WOOL], income[_R_GRAIN], income[_R_ORE]
         sqrt = math.sqrt
-        production = (
-            1.0 * (ib + w7 * sqrt(ib))
-            + 1.0 * (il + w7 * sqrt(il))
-            + .8 * (iw + w7 * sqrt(iw))
-            + 1.3 * (ig + w7 * sqrt(ig))
-            + 1.5 * (io + w7 * sqrt(io))
-        )
+        production = csum((
+            1.0 * (ib + w7 * sqrt(ib)),
+            1.0 * (il + w7 * sqrt(il)),
+            .8 * (iw + w7 * sqrt(iw)),
+            1.3 * (ig + w7 * sqrt(ig)),
+            1.5 * (io + w7 * sqrt(io)),
+        ))  # builtin sum(): compensated since Python 3.12, as the pre-#99 reference
         res = player.resources
         rb, rl, rw, rg, ro = res[_R_BRICK], res[_R_LUMBER], res[_R_WOOL], res[_R_GRAIN], res[_R_ORE]
-        hand = (
-            1.0 * (1.6 * (rb if rb < 3 else 3) + .45 * (rb - 3 if rb > 3 else 0))
-            + 1.0 * (1.6 * (rl if rl < 3 else 3) + .45 * (rl - 3 if rl > 3 else 0))
-            + .8 * (1.6 * (rw if rw < 3 else 3) + .45 * (rw - 3 if rw > 3 else 0))
-            + 1.3 * (1.6 * (rg if rg < 3 else 3) + .45 * (rg - 3 if rg > 3 else 0))
-            + 1.5 * (1.6 * (ro if ro < 3 else 3) + .45 * (ro - 3 if ro > 3 else 0))
-        )
-        total_cards = rb + rl + rw + rg + ro
+        hand = csum((
+            1.0 * (1.6 * (rb if rb < 3 else 3) + .45 * (rb - 3 if rb > 3 else 0)),
+            1.0 * (1.6 * (rl if rl < 3 else 3) + .45 * (rl - 3 if rl > 3 else 0)),
+            .8 * (1.6 * (rw if rw < 3 else 3) + .45 * (rw - 3 if rw > 3 else 0)),
+            1.3 * (1.6 * (rg if rg < 3 else 3) + .45 * (rg - 3 if rg > 3 else 0)),
+            1.5 * (1.6 * (ro if ro < 3 else 3) + .45 * (ro - 3 if ro > 3 else 0)),
+        ))  # builtin sum(): compensated since Python 3.12, as the pre-#99 reference
+        total_cards = csum((rb, rl, rw, rg, ro))
         discard = .5 * (total_cards - 7 if total_cards > 7 else 0)
         ports = 0.0
         if ib > 5 or il > 5 or iw > 5 or ig > 5 or io > 5:
@@ -92,16 +93,18 @@ class ParameterPlanner(ProductionRobberPlanner):
             for v in player.cities:
                 bmask |= _BIT[v]
             gen = 3 if (bmask & pm[None]) else 4
+            port_terms = []
             if ib > 5:
-                ports += (ib - 5) * (4 / (2 if (bmask & pm[_R_BRICK]) else gen) - 1)
+                port_terms.append((ib - 5) * (4 / (2 if (bmask & pm[_R_BRICK]) else gen) - 1))
             if il > 5:
-                ports += (il - 5) * (4 / (2 if (bmask & pm[_R_LUMBER]) else gen) - 1)
+                port_terms.append((il - 5) * (4 / (2 if (bmask & pm[_R_LUMBER]) else gen) - 1))
             if iw > 5:
-                ports += (iw - 5) * (4 / (2 if (bmask & pm[_R_WOOL]) else gen) - 1)
+                port_terms.append((iw - 5) * (4 / (2 if (bmask & pm[_R_WOOL]) else gen) - 1))
             if ig > 5:
-                ports += (ig - 5) * (4 / (2 if (bmask & pm[_R_GRAIN]) else gen) - 1)
+                port_terms.append((ig - 5) * (4 / (2 if (bmask & pm[_R_GRAIN]) else gen) - 1))
             if io > 5:
-                ports += (io - 5) * (4 / (2 if (bmask & pm[_R_ORE]) else gen) - 1)
+                port_terms.append((io - 5) * (4 / (2 if (bmask & pm[_R_ORE]) else gen) - 1))
+            ports = csum(port_terms)  # builtin csum(): compensated since Python 3.12, as the pre-#99 reference
         development = 0
         for card, _ in player.development:
             development += 6 if card == 'victory_point' else 3

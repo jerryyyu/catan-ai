@@ -439,6 +439,14 @@ def validate_config(config: dict) -> None:
             parse_seat(spec)
     if not names:
         raise ValueError('at least one matchup required')
+    if 'gates' in config and config.get('role') != DEV_ROLE:
+        raise ValueError(f'a config with gates must declare role {DEV_ROLE!r}')
+    for gate in config.get('gates') or []:
+        for key in ('candidate', 'control'):
+            if gate.get(key) not in names:
+                raise ValueError(f'gate {gate.get("field")}: {key} {gate.get(key)!r} is not a matchup')
+        if gate.get('candidate') == gate.get('control'):
+            raise ValueError(f'gate {gate.get("field")}: candidate and control are the same matchup')
     analysis = config.get('analysis', {})
     floor = analysis.get('variance_floor', SD_FLOOR)
     if not 0 <= floor <= 1 or not 0 < analysis.get('alpha', .05) < 1:
@@ -471,8 +479,10 @@ def run_games(tasks: list[tuple], workers: int) -> list[tuple[dict, list[float]]
 
 
 def run_matchup(config: dict, config_sha256: str, matchup: dict, *, workers: int = 1,
-                shard: tuple[int, int] = (0, 1), log=None) -> dict:
+                shard: tuple[int, int] = (0, 1), log=None, admission: dict | None = None) -> dict:
     """Play one matchup over the config's seed block (or one shard of it) and return its receipt."""
+    if config.get('role') == DEV_ROLE and admission is None:
+        raise AdmissionRefused('a DEV config runs only after admit() (scripts/openhex_arena.py)')
     from scripts.openhex_build import verify
     from .client import LADDER_4P
     pinned = verify()
@@ -506,6 +516,10 @@ def run_matchup(config: dict, config_sha256: str, matchup: dict, *, workers: int
         'per_game': rows,
     }
     receipt.update(summarize(rows))
+    if config.get('role') == DEV_ROLE:
+        if check_artifacts(config) != admission['artifacts']:
+            raise AdmissionRefused('a pinned artifact changed while the matchup ran; the receipt is not written')
+        receipt['admission'] = admission
     return receipt
 
 
@@ -595,7 +609,7 @@ def merge(receipts: list[dict]) -> dict:
     named = [(f'shard {r.get("shard")}', r) for r in receipts]
     for name, r in named:
         verify_inventory(r, name)
-    _same_identity(named, IDENTITY_KEYS + ('config_sha256', 'matchup'))
+    _same_identity(named, IDENTITY_KEYS + ('config_sha256', 'matchup', 'admission'))
     shards = sorted(tuple(r['shard']) for r in receipts)
     n = shards[0][1]
     if shards != [(k, n) for k in range(n)]:
@@ -669,6 +683,20 @@ def pair(candidate: dict, control: dict) -> dict:
                 'win_share': s['candidate']['win_share'], 'wilson95': wilson(wins, s['games']),
                 'seed_mean': round(mean(seed_shares(rows[name]).values()), 4), 'truncated': s['truncated'],
                 'unhealthy': s['unhealthy'], 'config_sha256': r['config_sha256'], 'source': r['source']}
+    dev = DEV_ROLE in (candidate['config'].get('role'), control['config'].get('role'))
+    if dev:
+        for name, r in (('candidate', candidate), ('control', control)):
+            check_declared(r, label=name)
+        if candidate['matchup']['name'] == control['matchup']['name']:
+            raise PairingRefused('candidate and control are the same declared matchup')
+        seals = [r.get('admission') for r in (candidate, control)]
+        if any(seal is None for seal in seals):
+            raise PairingRefused('a DEV receipt without its sealed admission record')
+        if seals[0] != seals[1]:
+            differ = sorted(k for k in set(seals[0]) | set(seals[1]) if seals[0].get(k) != seals[1].get(k))
+            raise PairingRefused(f'candidate and control sealed different admissions (differ in {differ}); a DEV '
+                                 'declaration is paired only within one admission (artifacts, economic binding, '
+                                 'per-seat checkpoints, power)')
     clean = not candidate['source'].get('dirty', True) and not control['source'].get('dirty', True)
     eligible = n >= MIN_LCB_SEEDS and clean
     return {
@@ -683,3 +711,265 @@ def pair(candidate: dict, control: dict) -> dict:
                    f'{n} seeds < {MIN_LCB_SEEDS}: descriptive only (catan_ai.inference.paired_normal_lcb)'
                    if clean else 'a dirty source tree: descriptive only'},
     }
+
+
+# ---------------------------------------------------------------------------------------------
+# DEV declarations: admission (pinned artifacts, policy identities, power) and the joint verdict
+# ---------------------------------------------------------------------------------------------
+#
+# A config with ``role: "dev"`` is a predeclared screen. Besides the arena fields it declares:
+#
+# * ``artifacts``: {name: {stem, npz_sha256, meta_sha256}} (stems relative to the repo root). Every plugin seat
+#   must name one of these stems as its argument.
+# * ``gates``: [{field, candidate, control, min_lcb, min_point (or null), max_p95_ms, max_rejected,
+#   alternative, planning_sigma}] (matchup names); every gate must pass for a PASS.
+# * ``reported``: [{field, candidate, control}] pairs reported descriptively, never gated.
+# * ``power``: {power}: the joint probability, over the gates, of passing at each gate's ``alternative``.
+#
+# ``admit`` runs before any game. It pins the served economic (fitted) checkpoint: an explicit
+# ``CATAN_PARAMETER_MODEL`` other than the served binding is refused, the variable is cleared and the served one
+# selected, and every seat's loaded ``model_hash`` must equal it. It refuses unless every artifact matches its
+# pins, every policy seat loads (a policy may expose ``admission_identity()``; it raises when a declared component
+# is missing) and the seed count reaches the declared power. It sets ``STRICT_ENV`` so spawned workers fail closed
+# too. The record (artifacts, economic binding, per-seat model/value/clone hashes, power) is sealed into each
+# receipt, re-checked after the games, and must be identical across every receipt paired or judged together.
+
+DEV_ROLE = 'dev'
+STRICT_ENV = 'CATAN_ARENA_STRICT'
+
+
+class AdmissionRefused(ValueError):
+    pass
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def check_artifacts(config: dict) -> dict:
+    """{name: {stem, npz_sha256, meta_sha256}} as found on disk; refuses a missing or unpinned file."""
+    out = {}
+    for name, pin in sorted((config.get('artifacts') or {}).items()):
+        stem = ROOT / pin['stem']
+        npz, meta = Path(f'{stem}.npz'), Path(f'{stem}.meta.json')
+        if not (npz.exists() and meta.exists()):
+            raise AdmissionRefused(f'artifact {name}: {pin["stem"]}.npz or .meta.json is missing')
+        got = {'stem': pin['stem'], 'npz_sha256': _sha256(npz), 'meta_sha256': _sha256(meta)}
+        if got['npz_sha256'] != pin['npz_sha256'] or got['meta_sha256'] != pin['meta_sha256']:
+            raise AdmissionRefused(f'artifact {name}: sha256 {got} differs from the declared pins')
+        if json.loads(meta.read_text()).get('npz_sha256') != pin['npz_sha256']:
+            raise AdmissionRefused(f'artifact {name}: its metadata names other weights')
+        out[name] = got
+    return out
+
+
+def check_power(config: dict) -> dict:
+    """Joint pass probability of the declared gates at the declared alternatives; refuses below ``power.power``."""
+    from catan_ai.power import family_pass_probability
+    gates, block = config.get('gates') or [], config.get('power') or {}
+    target = block.get('power')
+    if not gates or not isinstance(target, (int, float)):
+        raise AdmissionRefused('a DEV config needs gates and power.power')
+    analysis = config.get('analysis', {})
+    if analysis.get('alpha', .05) != .05:
+        raise AdmissionRefused('DEV power is planned at one-sided alpha .05 (catan_ai.power)')
+    floor = analysis.get('variance_floor', SD_FLOOR)
+    seeds = config['seeds'][1]
+    if seeds < MIN_LCB_SEEDS:
+        raise AdmissionRefused(f'{seeds} seeds < {MIN_LCB_SEEDS}: no gate can be eligible')
+    per_gate, joint = {}, 1.0
+    for g in gates:
+        rule = {'minimum_paired_win_lift': -1.0 if g.get('min_point') is None else g['min_point'],
+                'minimum_paired_lcb': g['min_lcb']}
+        prob, _, threshold = family_pass_probability(g['alternative'], g['planning_sigma'], seeds, rule,
+                                                     'paired_normal', 1, floor)
+        per_gate[g['field']] = {'pass_probability': round(prob, 4), 'point_threshold': round(threshold, 5)}
+        joint *= prob
+    if joint < target:
+        raise AdmissionRefused(f'underpowered: {seeds} seeds pass every gate with probability {joint:.3f} '
+                               f'< the declared {target}')
+    return {'seeds': seeds, 'target': target, 'joint': round(joint, 4), 'gates': per_gate}
+
+
+ECONOMIC_ENV = 'CATAN_PARAMETER_MODEL'
+
+
+def served_economic_binding() -> dict:
+    """The fitted (economic) checkpoint this snapshot serves on the running engine, with its sha256.
+
+    Python engine: the committed checkpoint ``checkpoints/planner_parameter.json``, validated by ``load_parameters``
+    (it is bound to the Python engine's source). Cython engine: the committed checkpoint is only hashed (it cannot
+    load against the Cython source identity); the served one is the local copy ``scripts/bind_cython_checkpoint.py``
+    wrote, which must load under ``load_parameters`` here, carry exactly the committed weight vector, and be the
+    copy its bind receipt names, against the committed checkpoint's current hash, with identical weights."""
+    from catan_ai.engine import BACKEND
+    from catan_ai.local_checkpoint import CYTHON_PARAMETER_CHECKPOINT
+    from catan_ai.parameter_planner import SERVED_CHECKPOINT, load_parameters
+    if BACKEND != 'cython':
+        try:
+            _, served, _ = load_parameters(SERVED_CHECKPOINT)
+        except (OSError, ValueError) as exc:
+            raise AdmissionRefused(f'served economic checkpoint does not load: {exc}') from exc
+        return {'backend': BACKEND, 'checkpoint': 'checkpoints/planner_parameter.json', 'model_hash': served}
+    committed_raw = Path(SERVED_CHECKPOINT).read_bytes()
+    served = hashlib.sha256(committed_raw).hexdigest()
+    committed_weights = json.loads(committed_raw)['weights']
+    path = Path(CYTHON_PARAMETER_CHECKPOINT)
+    receipt_path = path.with_suffix('.receipt.json')
+    if not (path.exists() and receipt_path.exists()):
+        raise AdmissionRefused('no Cython-bound economic checkpoint (launch through scripts/cython_run.py)')
+    try:
+        local_weights, local, _ = load_parameters(path)
+    except (OSError, ValueError) as exc:
+        raise AdmissionRefused(f'the Cython-bound economic checkpoint does not load on this engine: {exc}') from exc
+    if list(local_weights) != list(committed_weights):
+        raise AdmissionRefused('the Cython-bound economic checkpoint carries other weights than the committed one')
+    receipt = json.loads(receipt_path.read_text())
+    if (receipt.get('python_checkpoint_sha256') != served or receipt.get('checkpoint_sha256') != local
+            or receipt.get('weights_identical') is not True
+            or Path(receipt.get('checkpoint', '')).resolve() != path.resolve()):
+        raise AdmissionRefused('the Cython-bound economic checkpoint is not parity-bound to the served one '
+                               '(rebind through scripts/cython_run.py)')
+    return {'backend': 'cython', 'checkpoint': 'checkpoints/planner_parameter.cython.json', 'model_hash': local,
+            'python_checkpoint_sha256': served, 'compatibility_trace_sha256': receipt.get('compatibility_trace_sha256')}
+
+
+def _pin_economic_binding() -> dict:
+    """Refuse any explicit economic-checkpoint override other than the served binding, then select the served one."""
+    binding = served_economic_binding()
+    override = os.environ.get(ECONOMIC_ENV)
+    if override:
+        try:
+            got = _sha256(Path(override))
+        except OSError as exc:
+            raise AdmissionRefused(f'{ECONOMIC_ENV}={override} is unreadable') from exc
+        if got != binding['model_hash']:
+            raise AdmissionRefused(f'{ECONOMIC_ENV}={override} (sha256 {got[:12]}) is not the served economic binding '
+                                   f'{binding["model_hash"][:12]}; a DEV screen plays only the served checkpoint')
+    os.environ.pop(ECONOMIC_ENV, None)          # cleared; make_policy selects the served binding again
+    from catan_ai.local_checkpoint import select_parameter_checkpoint
+    select_parameter_checkpoint()
+    return binding
+
+
+def admit(config: dict) -> dict | None:
+    """The sealed admission record of a DEV config (None for any other config); refuses before any game."""
+    if config.get('role') != DEV_ROLE:
+        return None
+    os.environ[STRICT_ENV] = '1'   # spawned workers inherit it: a policy never falls back during the screen
+    economic = _pin_economic_binding()
+    artifacts = check_artifacts(config)
+    power = check_power(config)
+    stems = {a['stem']: name for name, a in artifacts.items()}
+    pinned_npz = {a['npz_sha256'] for a in artifacts.values()}
+    specs = sorted({spec for m in config['matchups'] for spec in [m['candidate'], *m['opponents']]})
+    policies = {}
+    for spec in specs:
+        seat = parse_seat(spec)
+        if seat['kind'] == 'plugin':
+            if seat['arg'] not in stems:
+                raise AdmissionRefused(f'{spec}: plugin argument is not a declared artifact stem')
+            if seat['module'] == 'tools.openhex.clone':
+                from .clone import CloneModel
+                CloneModel(ROOT / seat['arg'])   # schema, T9 pin and parity probe
+            policies[spec] = {'artifact': stems[seat['arg']]}
+        elif seat['kind'] == 'ours':
+            from catan_ai.bots import make_policy
+            try:
+                policy = make_policy(seat['policy'], 0)
+                ident = getattr(policy, 'admission_identity', None)
+                ident = dict(ident() if callable(ident) else {})
+                meta = getattr(getattr(policy, 'net', None), 'meta', None) or {}
+                if meta.get('npz_sha256'):
+                    ident['value_npz_sha256'] = meta['npz_sha256']
+                model_hash = getattr(policy, 'model_hash', None)
+                if model_hash is not None and model_hash != economic['model_hash']:
+                    raise AdmissionRefused(f'{spec}: loaded economic checkpoint {model_hash[:12]}, not the served '
+                                           f'binding {economic["model_hash"][:12]}')
+                ident['model_hash'] = model_hash
+            except (OSError, ValueError) as exc:
+                raise AdmissionRefused(f'{spec}: {exc}') from exc
+            clone = ident.get('clone_npz_sha256')
+            if clone is not None and clone not in pinned_npz:
+                raise AdmissionRefused(f'{spec}: loads clone {clone}, not a declared artifact')
+            policies[spec] = {'policy': seat['policy'], **ident}
+        else:
+            policies[spec] = {'native': seat['bot']}
+    return {'artifacts': artifacts, 'economic': economic, 'policies': policies, 'power': power}
+
+
+def check_declared(receipt: dict, name: str | None = None, config: dict | None = None, label: str = 'receipt') -> None:
+    """Refuse a DEV receipt unless its sealed matchup is exactly the declaration's entry of that name.
+
+    The name (and ``name``, the key it is filed under, when given), the full candidate and opponent specs, the
+    seed block and every game row's seating (``seat_assignment`` of the declared specs) must all match, so a
+    receipt of one arm can never be credited to another (Codex HOLD @768e972)."""
+    config = receipt.get('config') if config is None else config
+    sealed = receipt.get('matchup') or {}
+    if name is not None and sealed.get('name') != name:
+        raise PairingRefused(f'{label}: filed as {name!r} but its sealed matchup is {sealed.get("name")!r}')
+    declared = {m['name']: m for m in (config or {}).get('matchups') or []}.get(sealed.get('name'))
+    if declared is None:
+        raise PairingRefused(f'{label}: matchup {sealed.get("name")!r} is not in the declaration')
+    want = {'name': declared['name'], 'candidate': declared['candidate'], 'opponents': list(declared['opponents'])}
+    if sealed != want:
+        raise PairingRefused(f'{label}: sealed matchup {sealed} differs from the declared {want}')
+    if receipt.get('seeds') != config['seeds'] or (receipt.get('config') or {}).get('seeds') != config['seeds']:
+        raise PairingRefused(f'{label}: seed block {receipt.get("seeds")} differs from the declared {config["seeds"]}')
+    specs = [want['candidate'], *want['opponents']]
+    for row in receipt.get('per_game') or []:
+        if row.get('seats') != seat_assignment(specs, row['rotation']):
+            raise PairingRefused(f'{label}: game ({row.get("seed")}, {row.get("rotation")}) seated {row.get("seats")}, '
+                                 f'not the declared matchup')
+
+
+def receipt_p95(receipt: dict) -> float | None:
+    """Our seats' per-decision p95 (ms); a merged receipt reports the largest shard p95, an upper bound."""
+    think = receipt.get('think_ms_ours') or {}
+    if 'per_shard' in think:
+        values = [t.get('p95') for t in think['per_shard']]
+        return None if any(v is None for v in values) else max(values)
+    return think.get('p95')
+
+
+def verdict(config: dict, receipts: dict[str, dict]) -> dict:
+    """PASS only if every declared gate passes on its paired receipts (lift, LCB, eligibility, latency, health)."""
+    if config.get('role') != DEV_ROLE:
+        raise PairingRefused('verdicts are for DEV declarations')
+    for name, receipt in receipts.items():
+        if receipt.get('config') != config:
+            raise PairingRefused(f'{name}: receipt config differs from the declaration')
+        check_declared(receipt, name=name, config=config, label=name)
+    seals = [r.get('admission') for r in receipts.values()]
+    if any(seal is None for seal in seals) or any(seal != seals[0] for seal in seals):
+        raise PairingRefused('the receipts of a DEV verdict must share one sealed admission')
+    gates = {}
+    for g in config['gates']:
+        try:
+            cand, ctrl = receipts[g['candidate']], receipts[g['control']]
+        except KeyError as exc:
+            raise PairingRefused(f'gate {g["field"]}: receipt {exc} missing') from exc
+        paired = pair(cand, ctrl)
+        p = paired['paired']
+        p95 = receipt_p95(cand)
+        checks = {
+            'gate_eligible': bool(p['gate_eligible']),
+            'lcb': p['lcb'] > g['min_lcb'],
+            'point': g.get('min_point') is None or p['point'] >= g['min_point'],
+            'p95_ms': p95 is not None and p95 <= g['max_p95_ms'],
+            'rejected_actions': cand['rejected_actions'] <= g.get('max_rejected', 0),
+        }
+        gates[g['field']] = {'candidate': g['candidate'], 'control': g['control'], 'point': p['point'],
+                             'lcb': p['lcb'], 'p95_ms': p95, 'rejected_actions': cand['rejected_actions'],
+                             'checks': checks, 'pass': all(checks.values())}
+    reported = {}
+    for r in config.get('reported') or []:
+        key = f'{r["field"]}:{r["candidate"]}'
+        try:
+            paired = pair(receipts[r['candidate']], receipts[r['control']])
+            reported[key] = {'point': paired['paired']['point'], 'lcb': paired['paired']['lcb'],
+                             'p95_ms': receipt_p95(receipts[r['candidate']])}
+        except (KeyError, PairingRefused) as exc:
+            reported[key] = {'error': str(exc)}
+    return {'kind': 'openhex-arena-verdict', 'name': config.get('name'), 'gates': gates, 'reported': reported,
+            'verdict': 'PASS' if gates and all(g['pass'] for g in gates.values()) else 'FAIL'}

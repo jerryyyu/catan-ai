@@ -1,0 +1,428 @@
+{
+ "name": "openhex-trade-acceptance",
+ "recipe": {
+  "script": "scripts/openhex_trade_acceptance.py",
+  "script_sha256": "954fe005b259ede6f49e384c05e0a807131943c8ec6a71dfb5947f24b6733680",
+  "selection": "scripts/openhex_replay_rows.select with experiments/openhex-rows-v1.json (4p, ladder config, completed, replay present; train + test)",
+  "offer": "tradeProposed without counterTo; executed iff a tradeExecuted carries its tradeId",
+  "shape": "offering counts high to low \":\" requesting counts; shapes with fewer than 50 offers pooled into \"other\"",
+  "cell": "(shape, requested resource) for one-card requests: Beta-binomial mean shrunk to the shape rate with 20 virtual offers",
+  "lookup": "planner reads table[shape].by_get[resource].p, else table[shape].p, else table.other.p"
+ },
+ "games": 1870,
+ "game_ids_sha256": "93083d55b69b6a3123ed472cc85d286ded4bdbec968f58adbb05d3707bdcfb5b",
+ "excluded_games": 16,
+ "offers": 172487,
+ "executed": 15702,
+ "pooled_p": 0.09103,
+ "table": {
+  "1:1": {
+   "offers": 92743,
+   "executed": 8108,
+   "p": 0.08742,
+   "wilson95": [
+    0.0856,
+    0.0893
+   ],
+   "by_get": {
+    "brick": {
+     "offers": 13421,
+     "executed": 1330,
+     "p": 0.09908
+    },
+    "grain": {
+     "offers": 26722,
+     "executed": 1969,
+     "p": 0.07369
+    },
+    "lumber": {
+     "offers": 10783,
+     "executed": 1495,
+     "p": 0.13855
+    },
+    "ore": {
+     "offers": 27926,
+     "executed": 1668,
+     "p": 0.05975
+    },
+    "wool": {
+     "offers": 13891,
+     "executed": 1646,
+     "p": 0.11845
+    }
+   }
+  },
+  "1:1+1": {
+   "offers": 18882,
+   "executed": 86,
+   "p": 0.00455,
+   "wilson95": [
+    0.0037,
+    0.0056
+   ],
+   "by_get": {}
+  },
+  "2:1": {
+   "offers": 16268,
+   "executed": 3895,
+   "p": 0.23943,
+   "wilson95": [
+    0.2329,
+    0.246
+   ],
+   "by_get": {
+    "brick": {
+     "offers": 2233,
+     "executed": 587,
+     "p": 0.26267
+    },
+    "grain": {
+     "offers": 4784,
+     "executed": 1094,
+     "p": 0.22872
+    },
+    "lumber": {
+     "offers": 1503,
+     "executed": 477,
+     "p": 0.31634
+    },
+    "ore": {
+     "offers": 5696,
+     "executed": 1113,
+     "p": 0.19555
+    },
+    "wool": {
+     "offers": 2052,
+     "executed": 624,
+     "p": 0.30347
+    }
+   }
+  },
+  "1:2": {
+   "offers": 12754,
+   "executed": 127,
+   "p": 0.00996,
+   "wilson95": [
+    0.0084,
+    0.0118
+   ],
+   "by_get": {}
+  },
+  "1+1:1": {
+   "offers": 9069,
+   "executed": 2480,
+   "p": 0.27346,
+   "wilson95": [
+    0.2644,
+    0.2827
+   ],
+   "by_get": {
+    "brick": {
+     "offers": 1328,
+     "executed": 391,
+     "p": 0.29412
+    },
+    "grain": {
+     "offers": 3349,
+     "executed": 866,
+     "p": 0.25867
+    },
+    "lumber": {
+     "offers": 814,
+     "executed": 276,
+     "p": 0.33749
+    },
+    "ore": {
+     "offers": 2396,
+     "executed": 556,
+     "p": 0.2324
+    },
+    "wool": {
+     "offers": 1182,
+     "executed": 391,
+     "p": 0.32984
+    }
+   }
+  },
+  "2:1+1": {
+   "offers": 5120,
+   "executed": 105,
+   "p": 0.02051,
+   "wilson95": [
+    0.017,
+    0.0248
+   ],
+   "by_get": {}
+  },
+  "1+1:1+1": {
+   "offers": 3950,
+   "executed": 88,
+   "p": 0.02228,
+   "wilson95": [
+    0.0181,
+    0.0274
+   ],
+   "by_get": {}
+  },
+  "2:2": {
+   "offers": 3944,
+   "executed": 167,
+   "p": 0.04234,
+   "wilson95": [
+    0.0365,
+    0.0491
+   ],
+   "by_get": {}
+  },
+  "1+1:2": {
+   "offers": 2643,
+   "executed": 86,
+   "p": 0.03254,
+   "wilson95": [
+    0.0264,
+    0.04
+   ],
+   "by_get": {}
+  },
+  "2+1:1+1": {
+   "offers": 1892,
+   "executed": 104,
+   "p": 0.05497,
+   "wilson95": [
+    0.0456,
+    0.0662
+   ],
+   "by_get": {}
+  },
+  "3:1+1": {
+   "offers": 1426,
+   "executed": 99,
+   "p": 0.06942,
+   "wilson95": [
+    0.0574,
+    0.0838
+   ],
+   "by_get": {}
+  },
+  "2+1:2": {
+   "offers": 1227,
+   "executed": 84,
+   "p": 0.06846,
+   "wilson95": [
+    0.0556,
+    0.084
+   ],
+   "by_get": {}
+  },
+  "2+1:1": {
+   "offers": 666,
+   "executed": 71,
+   "p": 0.10661,
+   "wilson95": [
+    0.0854,
+    0.1323
+   ],
+   "by_get": {
+    "brick": {
+     "offers": 92,
+     "executed": 11,
+     "p": 0.11725
+    },
+    "grain": {
+     "offers": 233,
+     "executed": 25,
+     "p": 0.10724
+    },
+    "lumber": {
+     "offers": 56,
+     "executed": 4,
+     "p": 0.08069
+    },
+    "ore": {
+     "offers": 213,
+     "executed": 24,
+     "p": 0.11216
+    },
+    "wool": {
+     "offers": 72,
+     "executed": 7,
+     "p": 0.09926
+    }
+   }
+  },
+  "3:2": {
+   "offers": 659,
+   "executed": 62,
+   "p": 0.09408,
+   "wilson95": [
+    0.0741,
+    0.1188
+   ],
+   "by_get": {}
+  },
+  "3:1": {
+   "offers": 525,
+   "executed": 98,
+   "p": 0.18667,
+   "wilson95": [
+    0.1557,
+    0.2222
+   ],
+   "by_get": {
+    "brick": {
+     "offers": 73,
+     "executed": 11,
+     "p": 0.15842
+    },
+    "grain": {
+     "offers": 177,
+     "executed": 29,
+     "p": 0.16616
+    },
+    "lumber": {
+     "offers": 52,
+     "executed": 11,
+     "p": 0.20463
+    },
+    "ore": {
+     "offers": 161,
+     "executed": 32,
+     "p": 0.19742
+    },
+    "wool": {
+     "offers": 62,
+     "executed": 15,
+     "p": 0.22846
+    }
+   }
+  },
+  "1+1+1:2": {
+   "offers": 258,
+   "executed": 10,
+   "p": 0.03876,
+   "wilson95": [
+    0.0212,
+    0.0699
+   ],
+   "by_get": {}
+  },
+  "1+1+1:1+1": {
+   "offers": 209,
+   "executed": 8,
+   "p": 0.03828,
+   "wilson95": [
+    0.0195,
+    0.0737
+   ],
+   "by_get": {}
+  },
+  "1+1+1:1": {
+   "offers": 91,
+   "executed": 8,
+   "p": 0.08791,
+   "wilson95": [
+    0.0452,
+    0.164
+   ],
+   "by_get": {
+    "brick": {
+     "offers": 10,
+     "executed": 0,
+     "p": 0.05861
+    },
+    "grain": {
+     "offers": 29,
+     "executed": 4,
+     "p": 0.11752
+    },
+    "lumber": {
+     "offers": 2,
+     "executed": 0,
+     "p": 0.07992
+    },
+    "ore": {
+     "offers": 34,
+     "executed": 3,
+     "p": 0.08812
+    },
+    "wool": {
+     "offers": 16,
+     "executed": 1,
+     "p": 0.07662
+    }
+   }
+  },
+  "other": {
+   "offers": 161,
+   "executed": 16,
+   "p": 0.09938,
+   "wilson95": [
+    0.0621,
+    0.1553
+   ],
+   "by_get": {}
+  }
+ },
+ "top_proposers": {
+  "HexN": {
+   "offers": 60762,
+   "executed": 1745,
+   "p": 0.0287
+  },
+  "2s-Rules-L13": {
+   "offers": 15704,
+   "executed": 1555,
+   "p": 0.099
+  },
+  "Rehex": {
+   "offers": 13717,
+   "executed": 810,
+   "p": 0.0591
+  },
+  "2s-Rules-L12": {
+   "offers": 12851,
+   "executed": 924,
+   "p": 0.0719
+  },
+  "catanrl-4p-greedy-v2": {
+   "offers": 11279,
+   "executed": 3286,
+   "p": 0.2913
+  },
+  "daddy-o-0.5": {
+   "offers": 10890,
+   "executed": 1190,
+   "p": 0.1093
+  },
+  "daddy-o-0.9": {
+   "offers": 7411,
+   "executed": 1100,
+   "p": 0.1484
+  },
+  "daddy-o-0.8": {
+   "offers": 7253,
+   "executed": 859,
+   "p": 0.1184
+  },
+  "daddy-o-lite": {
+   "offers": 6984,
+   "executed": 817,
+   "p": 0.117
+  },
+  "2s-NN-Tiny-Greedy": {
+   "offers": 6307,
+   "executed": 825,
+   "p": 0.1308
+  },
+  "daddy-o-0.6": {
+   "offers": 4505,
+   "executed": 377,
+   "p": 0.0837
+  },
+  "2s-NN-Small-Greedy": {
+   "offers": 4297,
+   "executed": 747,
+   "p": 0.1738
+  }
+ }
+}
