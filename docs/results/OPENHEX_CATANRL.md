@@ -375,3 +375,11 @@ Bind the continuation to the sealed passing performance and candidate
 receipts in a new committed declaration. The continuation is staged as a
 draft until those pins exist. If the candidate misses the gate, continue
 with the original producer.
+
+After both producers are sealed, use
+`scripts/openhex_catanrl_combined.py` with the two corpus and raw shard
+directories plus the committed continuation config. It verifies every
+selected replay against its original index and producer. The resulting
+receipt describes 475,000 training games, 5,000 milestone validation
+games, and 20,000 final test games. It references the two existing
+manifests by hash, so either feature export can use its own verified input.

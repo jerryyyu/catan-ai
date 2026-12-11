@@ -5,13 +5,17 @@ import json
 
 import pytest
 
+from scripts.openhex_catanrl_combined import certify
 from scripts.openhex_catanrl_corpus import seal
 
 
-def fixture(tmp_path):
-    cfg = {'kind': 'openhex-catanrl-selfplay', 'seeds': [91, 4], 'shard_games': 2, 'audit_games_per_shard': 1,
+def fixture(tmp_path, *, first=91, comparator=None):
+    cfg = {'kind': 'openhex-catanrl-selfplay', 'status': 'ready', 'seeds': [first, 4], 'shard_games': 2, 'audit_games_per_shard': 1,
            'completed_games_target': 3, 'selection': {'train_completed_games': 2, 'held_out_completed_games': 1},
            'qualification': {'minimum_completed_fraction': .75, 'max_rejected_actions': 0}}
+    comparator = comparator or {}
+    if 'graph_kernel' in comparator:
+        cfg['graph_kernel'] = comparator['graph_kernel']
     config = tmp_path / 'config.json'
     config.write_text(json.dumps(cfg))
     players = [{'seat': i, 'color': color, 'botId': str(i)} for i, color in enumerate(('red', 'blue', 'orange', 'white'))]
@@ -19,12 +23,12 @@ def fixture(tmp_path):
     trace = hashlib.sha256(json.dumps(action_log, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     game = {'winner_position': 1, 'actions': 1, 'healthy': True, 'truncated': False, 'crash': None, 'rejected': [0] * 4,
             'exported': True, 'action_trace_sha256': trace, 'audited_value_rows': 4}
-    for shard, seeds in enumerate(((91, 92), (93, 94))):
+    for shard, seeds in enumerate(((first, first + 1), (first + 2, first + 3))):
         data_path = tmp_path / f'shard-{shard:05d}.jsonl.gz'
         rows, records = [], []
         for seed in seeds:
             record = dict(game, seed=seed)
-            if seed == 92:
+            if seed == first + 1:
                 record.update(winner_position=None, truncated=True, exported=False)
             else:
                 rows.append({'gameId': f'catanrl-selfplay-v1-{seed}', 'seed': seed, 'mode': '4p', 'status': 'completed',
@@ -34,7 +38,7 @@ def fixture(tmp_path):
         data_path.write_bytes(gzip.compress(''.join(json.dumps(r) + '\n' for r in rows).encode()))
         receipt = {'kind': 'openhex-catanrl-selfplay-shard-v1', 'shard': shard, 'config': cfg,
                    'config_sha256': hashlib.sha256(config.read_bytes()).hexdigest(), 'engine_backend': 'cython',
-                   'source': {'head': 'a' * 40, 'dirty': False}, 'openhex': {}, 'comparator': {},
+                   'source': {'head': 'a' * 40, 'dirty': False}, 'openhex': {}, 'comparator': comparator,
                    'games': deepcopy(records), 'completed_games': len(rows), 'unhealthy_games': 0,
                    'truncated_games': 2 - len(rows), 'data_sha256': hashlib.sha256(data_path.read_bytes()).hexdigest()}
         (tmp_path / f'shard-{shard:05d}.receipt.json').write_text(json.dumps(receipt))
@@ -62,3 +66,44 @@ def test_seal_rejects_changed_replay_before_publishing(tmp_path):
         seal(tmp_path, config, out)
     assert not (out / 'DONE.json').exists()
     assert not (out / 'games.jsonl').exists()
+
+
+def handoff_source(folder, seed, early):
+    folder.mkdir()
+    name = 'openhex-v1-tight-batch' if early else 'openhex-v1-native-graph'
+    comparator = {'variant': name, 'native_sha256': 'a' * 64, 'checkpoint_sha256': 'b' * 64}
+    if not early:
+        comparator['graph_kernel'] = {'binary_sha256': 'c' * 64}
+    cfg = fixture(folder, first=seed, comparator=comparator)
+    corpus = folder / 'corpus'
+    manifest = seal(folder, cfg, corpus)
+    if early:
+        manifest['selection_kind'] = 'early-training-prefix'
+        (corpus / 'DONE.json').write_text(json.dumps(manifest))
+    return corpus, folder, cfg
+
+
+def test_combined_corpus_preserves_original_inventories(tmp_path):
+    prefix = handoff_source(tmp_path / 'prefix', 91, True)
+    continuation = handoff_source(tmp_path / 'rest', 98, False)
+    inputs = [part[0] / 'DONE.json' for part in (prefix, continuation)]
+    before = [file.read_bytes() for file in inputs]
+    report = certify(prefix, continuation, tmp_path / 'COMBINED.json', expected=((2, 1), (2, 1)))
+    assert report['selected'] == 6
+    assert report['counts'] == {'train': 4, 'milestone_validation': 1, 'final_test': 1}
+    assert report['parts'][0]['roles'] == {'train': [0, 2], 'milestone_validation': [2, 1]}
+    assert report['parts'][1]['roles'] == {'train': [0, 2], 'final_test': [2, 1]}
+    assert before == [file.read_bytes() for file in inputs]
+
+
+def test_combined_corpus_rejects_overlap_and_tampering(tmp_path):
+    prefix = handoff_source(tmp_path / 'prefix', 91, True)
+    overlap = handoff_source(tmp_path / 'overlap', 94, False)
+    valid = handoff_source(tmp_path / 'valid', 99, False)
+    output = tmp_path / 'COMBINED.json'
+    with pytest.raises(ValueError, match='overlaps'):
+        certify(prefix, overlap, output, expected=((2, 1), (2, 1)))
+    (valid[1] / 'shard-00000.jsonl.gz').write_bytes(b'altered')
+    with pytest.raises(ValueError, match='unexpected receipt or shard inventory'):
+        certify(prefix, valid, output, expected=((2, 1), (2, 1)))
+    assert not output.exists()
