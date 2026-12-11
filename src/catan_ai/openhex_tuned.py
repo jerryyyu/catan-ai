@@ -241,7 +241,7 @@ class OpenHexTunedPlanner(ValueArmPlanner):
             self.stats['accept_fallback'] += 1
         if (self.E and view.phase == 'actions' and any(a['type'] == 'end_turn' for a in view.actions)):
             forced = self._expansion(view, seat)
-            if forced is not None:
+            if forced is not None and forced in view.legal_actions(seat):
                 return forced
         return super().choose(view, seat)
 
@@ -320,7 +320,10 @@ class OpenHexTunedPlanner(ValueArmPlanner):
             for trades in self._completions(view, hand, missing):
                 for v in spots:
                     seqs.append(list(trades) + [{'type': 'build_settlement', 'vertex': v}])
-        return seqs
+        # The replay runs on the card-counted world, whose bank is 19 minus *estimated* hands: a trade for a
+        # resource the real bank has run out of can look legal there (seed 5151598: 0 brick in the bank, 0.76
+        # in the estimate). Keep only sequences whose executed first step is legal in the real position.
+        return [seq for seq in seqs if seq[0] in legal]
 
     @staticmethod
     def _completions(view, hand, missing):
