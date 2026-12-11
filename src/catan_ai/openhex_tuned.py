@@ -2,6 +2,9 @@
 
 ``planner_pv2_tiles_va_t9_oh*`` (experiments/openhex-tuned-dev.json). Each switch changes only its own
 decisions; with every switch off the planner is the served ``planner_pv2_tiles_va_t9`` action for action.
+``planner_pv2_tiles_va_p1_oh*`` (experiments/openhex-p1-et-dev.json) compose the same switches, with the same
+constants, onto the served P1 (``planner_pv2_tiles_va_p1``: T9 play, setup settlements by the P1 net); with every
+switch off that planner is P1 action for action.
 
 * **E (expansion).** In the actions phase, every sequence that builds a settlement this turn (a legal
   settlement; a road then a settlement on the spot it opens; one or two bank/port trades that complete the
@@ -39,7 +42,7 @@ from .purchase_scoring import _sigmoid, deck_prior, purchase_variants
 from .pv_search import _replay, candidate_sequences
 from .encoding import encode_world
 from .unified_planner import HELP_WEIGHT, LAMBDA, LEADER_POINTS
-from .value_arms_serving import ValueArmPlanner
+from .value_arms_serving import PlacementValuePlanner, ValueArmPlanner
 
 ROOT = Path(__file__).resolve().parents[2]
 ACCEPTANCE_TABLE = ROOT / 'experiments' / 'openhex-trade-acceptance.json'
@@ -490,10 +493,22 @@ class OpenHexTunedPlanner(ValueArmPlanner):
         return '+'.join(map(str, counts)) + ':1'
 
 
-def make(switches, rng=None, **kw):
-    """The planner with the switches in ``switches`` (a string over 'E', 'T', 'A') on."""
+class OpenHexTunedP1Planner(OpenHexTunedPlanner, PlacementValuePlanner):
+    """``planner_pv2_tiles_va_p1`` with the switches ``E``, ``T``, ``A``. Composition only: the switches act in the
+    actions and trade phases exactly as on T9; setup settlements fall through to ``PlacementValuePlanner`` (P1 net),
+    everything else to the served T9 path."""
+
+
+BASES = {'t9': OpenHexTunedPlanner, 'p1': OpenHexTunedP1Planner}
+
+
+def make(switches, rng=None, *, base='t9', **kw):
+    """The planner on ``base`` ('t9' or 'p1') with the switches in ``switches`` (a string over 'E', 'T', 'A') on."""
     flags = {k: k in switches for k in 'ETA'}
     if set(switches) - set('ETA'):
         raise ValueError(f'unknown switches {switches!r}')
-    name = 'OpenHexTuned_' + (''.join(k for k in 'ETA' if flags[k]) or 'off')
-    return type(name, (OpenHexTunedPlanner,), flags)(rng, **kw)
+    if base not in BASES:
+        raise ValueError(f'unknown base {base!r}')
+    name = ('OpenHexTuned_' if base == 't9' else f'OpenHexTuned{base.upper()}_') + (
+        ''.join(k for k in 'ETA' if flags[k]) or 'off')
+    return type(name, (BASES[base],), flags)(rng, **kw)

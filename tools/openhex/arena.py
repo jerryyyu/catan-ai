@@ -731,8 +731,9 @@ def pair(candidate: dict, control: dict) -> dict:
 # selected, and every seat's loaded ``model_hash`` must equal it. It refuses unless every artifact matches its
 # pins, every policy seat loads (a policy may expose ``admission_identity()``; it raises when a declared component
 # is missing) and the seed count reaches the declared power. It sets ``STRICT_ENV`` so spawned workers fail closed
-# too. The record (artifacts, economic binding, per-seat model/value/clone hashes, power) is sealed into each
-# receipt, re-checked after the games, and must be identical across every receipt paired or judged together.
+# too. The record (artifacts, economic binding, per-seat model/value/clone hashes, power; a P1 seat also seals its
+# placement net as ``setup_npz_sha256``) is sealed into each receipt, re-checked after the games, and must be
+# identical across every receipt paired or judged together.
 
 DEV_ROLE = 'dev'
 STRICT_ENV = 'CATAN_ARENA_STRICT'
@@ -882,6 +883,9 @@ def admit(config: dict) -> dict | None:
                 meta = getattr(getattr(policy, 'net', None), 'meta', None) or {}
                 if meta.get('npz_sha256'):
                     ident['value_npz_sha256'] = meta['npz_sha256']
+                setup = getattr(getattr(policy, 'setup_net', None), 'meta', None) or {}
+                if setup.get('npz_sha256'):     # P1 seats: the placement net is sealed next to the play net
+                    ident['setup_npz_sha256'] = setup['npz_sha256']
                 model_hash = getattr(policy, 'model_hash', None)
                 if model_hash is not None and model_hash != economic['model_hash']:
                     raise AdmissionRefused(f'{spec}: loaded economic checkpoint {model_hash[:12]}, not the served '
