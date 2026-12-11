@@ -2,12 +2,61 @@
 
 from contextlib import redirect_stdout
 import json
+from pathlib import Path
 import sys
 from time import perf_counter
 from types import SimpleNamespace
 
 
-def main(spec):
+def check_compatibility(expected_core):
+    from cppanatron import Action, ActionType, Game, MapType, PlayerSetup, _core
+
+    if Path(_core.__file__).resolve() != Path(expected_core).resolve():
+        raise RuntimeError('catanrl imported an unexpected native extension')
+    game = Game(2, map_type=MapType.TOURNAMENT, seed=3)
+    game.apply_setup([
+        PlayerSetup(settlements=[1], roads=[(1, 6), (6, 7), (7, 8), (8, 9)], resources=(1, 1, 0, 0, 0)),
+        PlayerSetup(settlements=[10]),
+    ], current_player=0, has_rolled=True)
+    color = game.colors[0]
+    game.execute(Action(color, ActionType.BUILD_ROAD, (9, 10)))
+    if game.board.longest_road(color) != 5 or game.board.longest_road_color != color:
+        raise RuntimeError('native engine failed the OpenHex road endpoint fixture')
+
+
+def value_only_judge(native):
+    import numpy as np
+    import torch
+    from catanrl.bridge.trading import TradeJudge
+    from catanrl.search.evaluator import BatchEvaluator
+
+    class Critic(BatchEvaluator):
+        def _forward(self, obs, state=None):
+            model = self.model
+            rows = model.backbone.reader(obs)
+            features = model.backbone(obs, rows)
+            present = model._present(rows)
+            values = torch.sigmoid(model.value_head(features, present)) * present
+            return values.new_empty((len(obs), 0)), values
+
+    class Judge(TradeJudge):
+        def _values(self, rows):
+            model = self.native.model
+            if self._critic_model is not model:
+                if not model.shared or model.recurrent:
+                    raise ValueError('value-only trade batching requires the pinned shared stateless model')
+                self._critic = Critic(model, device=self.device, infer_rows=self.infer_rows, mode='fast')
+                self._critic.num_actions = 0
+                self._critic_model = model
+            self.stats['critic_rows'] += len(rows)
+            return np.asarray(self._critic(rows)[1], dtype=np.float64)
+
+    return Judge(native, device='cpu')
+
+
+def main(spec, expected_core=None, variant=None):
+    if expected_core:
+        check_compatibility(expected_core)
     import torch
     from catanrl.bridge import openhex
     from catanrl.bridge.trading import TradeJudge
@@ -15,7 +64,7 @@ def main(spec):
     torch.set_num_threads(1)
     torch.set_num_interop_threads(1)
     native, label = openhex.native_for(spec, device='cpu')
-    judge = TradeJudge(native, device='cpu')
+    judge = value_only_judge(native) if variant == 'openhex-v1-value-only' else TradeJudge(native, device='cpu')
     seats, clocks = {}, {}
     now = 0
     # One virtual second per poll matches the upstream daemon's default poll interval.
@@ -69,4 +118,4 @@ def main(spec):
 if __name__ == '__main__':
     wire = sys.stdout
     with redirect_stdout(sys.stderr):
-        main(sys.argv[1])
+        main(*sys.argv[1:])

@@ -22,6 +22,9 @@ MANIFEST_SHA = {
 SPEC = 'POLICY:ckpt=ppo-4p/main@e3650#813b2c61338f'
 LABEL = 'POLICY:ppo-4p/main@e3650'
 SEAT_SPEC = 'plugin:tools.openhex.catanrl:make'
+COMPAT_ROOT = ROOT / 'runs/external/catanrl-openhex-v1'
+COMPAT_BOARD_SHA = 'b341dcbf4b1bd6b4c7581098a1679a0bb047cb437447d88510033c25c982f2c7'
+VARIANTS = (None, 'openhex-v1', 'openhex-v1-value-only')
 WORKER = Path(__file__).with_name('catanrl_worker.py')
 
 
@@ -45,16 +48,41 @@ def verify(root):
             'submodule_commits': [line.split()[0] for line in submodules]}
 
 
+def compatibility_core():
+    package_dirs = list((COMPAT_ROOT / '.venv/lib').glob('python*/site-packages/cppanatron'))
+    libraries = [lib for package in package_dirs for lib in package.glob('_core.*.so')]
+    if len(libraries) != 1:
+        raise ValueError('install the isolated catanrl OpenHex compatibility environment')
+    return libraries[0]
+
+
+def identity(root, variant):
+    if variant not in VARIANTS:
+        raise ValueError(f'unknown catanrl arena variant {variant!r}')
+    pin = verify(root)
+    if variant is not None:
+        board = COMPAT_ROOT / 'cppanatron/src/board.cpp'
+        if hashlib.sha256(board.read_bytes()).hexdigest() != COMPAT_BOARD_SHA:
+            raise ValueError('unexpected catanrl compatibility source')
+        pin.update(variant=variant, board_sha256=COMPAT_BOARD_SHA,
+                   native_sha256=hashlib.sha256(compatibility_core().read_bytes()).hexdigest())
+    return pin
+
+
 class Runtime:
     """One upstream Python process per arena worker, retaining one shared network."""
 
-    def __init__(self, root):
-        self.identity = verify(root)
+    def __init__(self, root, variant=None):
+        self.identity = identity(root, variant)
+        interpreter = (COMPAT_ROOT if variant else root) / '.venv/bin/python'
+        args = [str(interpreter), '-P', '-s', str(WORKER), SPEC]
+        if variant:
+            args.extend([str(compatibility_core()), variant])
         env = {key: value for key, value in os.environ.items() if not key.startswith('PYTHON')}
         env.update(PYTHONHASHSEED='0', OPENBLAS_NUM_THREADS='1',
                    VECLIB_MAXIMUM_THREADS='1', OMP_NUM_THREADS='1')
         self.process = subprocess.Popen(
-            [str(root / '.venv/bin/python'), '-P', '-s', str(WORKER), SPEC], cwd=root, env=env,
+            args, cwd=root, env=env,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1,
         )
         atexit.register(self.close)
@@ -92,22 +120,22 @@ class Runtime:
         atexit.unregister(self.close)
 
 
-def probe():
-    worker = Runtime(ROOT / 'runs/external/catanrl')
+def probe(variant=None):
+    worker = Runtime(ROOT / 'runs/external/catanrl', variant)
     try:
         return worker.identity
     finally:
         worker.close()
 
 
-_runtime = None
+_runtimes = {}
 
 
-def runtime():
-    global _runtime
-    if _runtime is None or _runtime.process.poll() is not None:
-        _runtime = Runtime(ROOT / 'runs/external/catanrl')
-    return _runtime
+def runtime(variant):
+    worker = _runtimes.get(variant)
+    if worker is None or worker.process.poll() is not None:
+        worker = _runtimes[variant] = Runtime(ROOT / 'runs/external/catanrl', variant)
+    return worker
 
 
 class CatanRLSeat:
@@ -179,6 +207,4 @@ class CatanRLSeat:
 
 
 def make(*, client, color, seed, arg=None):
-    if arg is not None:
-        raise ValueError('catanrl only runs the pinned local release')
-    return CatanRLSeat(client, color, seed, runtime())
+    return CatanRLSeat(client, color, seed, runtime(arg))

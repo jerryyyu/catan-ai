@@ -1,0 +1,19 @@
+diff --git a/src/board.cpp b/src/board.cpp
+index 0b5eba1..329015b 100644
+--- a/src/board.cpp
++++ b/src/board.cpp
+@@ -328,8 +328,12 @@ int Board::longest_acyclic_path(
+         bool able_to_navigate = false;
+         for (int neighbor : neighbors(node)) {
+             const Edge edge = Edge{node, neighbor}.normalized();
+-            if (!is_friendly_road(edge, color) ||
+-                is_enemy_node(neighbor, color) || used.contains(edge)) {
++            if (!is_friendly_road(edge, color) || used.contains(edge)) {
++                continue;
++            }
++            if (is_enemy_node(neighbor, color)) {
++                // The terminating road counts, but the settlement blocks continuation.
++                best = std::max(best, length + 1);
+                 continue;
+             }
+             used.insert(edge);

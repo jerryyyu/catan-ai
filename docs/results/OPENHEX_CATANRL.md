@@ -121,3 +121,40 @@ and otherwise withholds the award, while cppanatron's cut code selects the
 first maximum in its road order. Isolating the first divergent award will
 identify whether this tie rule or a different road-length calculation caused
 each replay.
+
+## Compatibility variant
+
+`openhex-v1` uses the same catanrl checkpoint and trade policy with a separately
+built cppanatron engine. It counts the last road segment into an opponent's
+settlement and stops traversal at that settlement. The official OpenHex
+engine remains authoritative. Compatibility receipts bind the patched board
+source and loaded native binary hashes. The runtime also runs the endpoint
+fixture at admission. The optional `openhex-v1-value-only` variant skips the
+unused policy head during the trade critic's batched scoring.
+
+Build the compatibility environment from the Catan AI root after installing
+the stock release above. The small patch targets cppanatron, whose submodule
+includes its own GPL-3.0-or-later license.
+
+```sh
+project_dir="$PWD"
+stock_dir="$project_dir/runs/external/catanrl"
+compat_dir="$project_dir/runs/external/catanrl-openhex-v1"
+mkdir -p "$compat_dir"
+git -C "$stock_dir/engine/cppanatron" worktree add --detach \
+  "$compat_dir/cppanatron" ec0792b470b0d42f46dac140bf46cc4b93a44445
+git -C "$compat_dir/cppanatron" apply \
+  "$project_dir/tools/openhex/patches/cppanatron-openhex-road-endpoint.patch"
+(cd "$stock_dir" && UV_PROJECT_ENVIRONMENT="$compat_dir/.venv" uv sync --frozen --python 3.11)
+uv pip install --python "$compat_dir/.venv/bin/python" \
+  --reinstall --no-deps "$compat_dir/cppanatron"
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
+  uv run --group native --with numpy python scripts/cython_run.py -- \
+  uv run --group native --with numpy python scripts/openhex_arena.py \
+  --config experiments/openhex-catanrl-compatibility-v1.json \
+  --out runs/openhex-catanrl-compatibility-v1 --workers 4 --quiet
+```
+
+The compatibility declaration reuses the diagnostic block to test health and
+compare stock-critic and value-only action traces. A fresh seed block is
+required for the paired T9 and production strength comparison.

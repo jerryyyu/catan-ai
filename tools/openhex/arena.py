@@ -513,9 +513,9 @@ def run_matchup(config: dict, config_sha256: str, matchup: dict, *, workers: int
     pinned = verify()
     specs = [matchup['candidate'], *matchup['opponents']]
     from . import catanrl
-    external = None
-    if catanrl.SEAT_SPEC in specs:
-        external = catanrl.probe()
+    external_specs = sorted({spec for spec in specs if spec == catanrl.SEAT_SPEC
+                             or spec.startswith(catanrl.SEAT_SPEC + ':')})
+    external = {spec: catanrl.probe(parse_seat(spec)['arg']) for spec in external_specs}
     max_actions = int(config.get('max_actions', 5000))
     seeds = shard_seeds(config['seeds'], shard)
     tasks = [(s, r, specs, max_actions) for s in seeds for r in range(4)]
@@ -545,10 +545,12 @@ def run_matchup(config: dict, config_sha256: str, matchup: dict, *, workers: int
         'per_game': rows,
     }
     receipt.update(summarize(rows))
-    if external is not None:
-        if catanrl.verify(ROOT / 'runs/external/catanrl') != external:
+    if external:
+        stock_root = ROOT / 'runs/external/catanrl'
+        if any(catanrl.identity(stock_root, parse_seat(spec)['arg']) != pin for spec, pin in external.items()):
             raise AdmissionRefused('catanrl identity changed during the matchup')
-        receipt['catanrl'] = external
+        # Preserve the released stock comparator's receipt shape.
+        receipt['catanrl'] = external[catanrl.SEAT_SPEC] if list(external) == [catanrl.SEAT_SPEC] else external
         receipt['external_poll_ms'] = external_poll_summary(rows)
     if config.get('role') == DEV_ROLE:
         if check_artifacts(config) != admission['artifacts']:
