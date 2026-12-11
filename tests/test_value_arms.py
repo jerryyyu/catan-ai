@@ -188,14 +188,15 @@ def test_t12_declaration_binds_its_roots_and_arms():
     cfg = json.loads((ROOT / 'experiments' / 'value-t12.json').read_text())
     for arm in cfg['arms']:
         va.arm_spec(cfg, arm)
-    for name in ('t10', 't13'):
+    assert 't10' not in cfg['roots'] and 't10' not in cfg['gate']['tests']  # amended 2026-12-10
+    for name in ('t13',):
         shard = json.loads((ROOT / 'experiments' / cfg['roots'][name]['declaration']).read_text())
         data = json.loads((ROOT / 'experiments' / f'value-data-{name}.json').read_text())
         assert shard['split'] == data['split'] and shard['point'] == 'end_turn' and shard['stride'] == 3
     # T11 was deleted and regenerated as T13 (Jerry 2026-12-10): T13 is its own shard declaration (direct_shards)
     assert 't11' not in cfg['roots'] and cfg['roots']['t13'] == {'shards': 'value-data-t13-shards',
                                                                  'declaration': 'value-data-t13.json'}
-    assert cfg['selection'] == ['original', 'onpolicy', 't10', 't13']
+    assert cfg['selection'] == ['original', 'onpolicy', 't13']
     assert all(spec['data'] == cfg['selection'] for spec in cfg['arms'].values())
     assert cfg['gate']['tests']['t13'] == 0.0 and cfg['step0_parity']['root'] == 't13'
     serving = json.loads((ROOT / 'checkpoints' / 'value_tiles_va_t9.meta.json').read_text())
@@ -231,10 +232,10 @@ def test_grown_net_computes_exactly_the_reference_at_step_zero():
 def test_gate_reads_its_tests_and_gain_root_from_the_declaration():
     import value_arms_gate as g
     cfg = json.loads((ROOT / 'experiments' / 'value-t12.json').read_text())
-    parts = {k: {'lcb_1pct': 0.001} for k in ('original', 'onpolicy', 't10', 't13')}
+    parts = {k: {'lcb_1pct': 0.001} for k in ('original', 'onpolicy', 't13')}
     xe = {'eligible_for_next_gate': True, 'pick_minus_served': 0.0}
     checks, passed = g.verdict('t12a', cfg['gate'], parts, xe, {'pick_minus_served': 0.0}, [])
-    assert set(checks) == {'original_auc', 'onpolicy_auc', 't10_auc', 't13_auc', 'xeval', 't13_gain'} and passed
+    assert set(checks) == {'original_auc', 'onpolicy_auc', 't13_auc', 'xeval', 't13_gain'} and passed
     checks, passed = g.verdict('t12a', cfg['gate'], {**parts, 't13': {'lcb_1pct': -0.0001}}, xe,
                                {'pick_minus_served': 0.0}, [])
     assert checks['t13_auc'] is False and checks['t13_gain'] is False and passed is False
