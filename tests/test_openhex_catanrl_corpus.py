@@ -62,3 +62,29 @@ def test_seal_rejects_changed_replay_before_publishing(tmp_path):
         seal(tmp_path, config, out)
     assert not (out / 'DONE.json').exists()
     assert not (out / 'games.jsonl').exists()
+
+
+def test_early_snapshot_keeps_producer_pin_and_final_holdout(tmp_path):
+    config = fixture(tmp_path)
+    out = tmp_path / 'early'
+    manifest = seal(tmp_path, config, out, snapshot=(1, 1))
+    assert manifest['selection_kind'] == 'early-training-prefix'
+    assert manifest['config'] == json.loads(config.read_text())
+    assert manifest['config_sha256'] == hashlib.sha256(config.read_bytes()).hexdigest()
+    assert manifest['split'] == {'train': [0, 1], 'test': [1, 1]}
+    rows = [json.loads(line) for line in (out / 'games.jsonl').read_text().splitlines()]
+    assert [(row['seed'], row['split']) for row in rows] == [(91, 'train'), (93, 'test')]
+    full = seal(tmp_path, config, tmp_path / 'full')
+    assert full['split']['test'] == [2, 1]
+    with pytest.raises(ValueError, match='original training block'):
+        seal(tmp_path, config, tmp_path / 'overlap', snapshot=(2, 1))
+
+
+def test_early_snapshot_waits_without_publishing(tmp_path):
+    config = fixture(tmp_path)
+    (tmp_path / 'shard-00001.receipt.json').unlink()
+    out = tmp_path / 'early'
+    with pytest.raises(ValueError, match='1/2 available'):
+        seal(tmp_path, config, out, snapshot=(1, 1))
+    assert not (out / 'DONE.json').exists()
+    assert not (out / 'games.jsonl').exists()
