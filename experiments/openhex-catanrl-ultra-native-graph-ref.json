@@ -1,0 +1,20 @@
+{
+  "kind": "openhex-catanrl-selfplay",
+  "status": "ready",
+  "seeds": [
+    9932000,
+    256
+  ],
+  "seed_check": "183 origin and local revisions, 282 distinct experiment blobs, no overlaps.",
+  "workers": 30,
+  "shard_games": 256,
+  "max_actions": 5000,
+  "audit_games_per_shard": 4,
+  "qualification": {
+    "minimum_completed_fraction": 0.99,
+    "max_rejected_actions": 0,
+    "max_truncated_games": 0
+  },
+  "purpose": "Ultra DEV: use v1 rules and checkpoint in both arms. Require exact action/outcome/fallback parity, zero truncations and rejections, and at least 5% higher completed-game throughput at 30 workers.",
+  "variant": "openhex-v1-tight-batch"
+}

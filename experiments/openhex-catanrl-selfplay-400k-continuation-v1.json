@@ -1,0 +1,35 @@
+{
+  "kind": "openhex-catanrl-selfplay",
+  "status": "draft",
+  "seeds": [
+    11600000,
+    408000
+  ],
+  "seed_check": "183 origin and local revisions, 282 distinct experiment blobs, no overlaps, including the full v1 reserve.",
+  "completed_games_target": 400000,
+  "shard_games": 2048,
+  "workers": 30,
+  "max_actions": 5000,
+  "audit_games_per_shard": 16,
+  "selection": {
+    "rule": "Select the first 400000 healthy completed games in ascending seed order. Train on the first 380000 and reserve the last 20000 as the final test.",
+    "train_completed_games": 380000,
+    "held_out_completed_games": 20000
+  },
+  "qualification": {
+    "minimum_completed_fraction": 0.99,
+    "max_rejected_actions": 0,
+    "require_replay_fold": true,
+    "require_identical_traces_for_any_inference_optimization": true,
+    "require_performance_target": true
+  },
+  "purpose": "Prepare the next 400,000 completed four-player games after the verified 100,000-game milestone. This is a separately sealed continuation. The original data and reserves remain separate.",
+  "variant": "openhex-v1-native-graph",
+  "cpu_policy": "One worker for every core available to the process. Select an accelerated variant only after self-play trace parity and wall-clock measurement.",
+  "qualification_receipt_sha256": "UNBOUND",
+  "performance_receipt_sha256": "UNBOUND",
+  "graph_kernel": {
+    "source_sha256": "1213b6852f2f9323116b7e0217ed71b67395e9bef56e5c7bc901eb3a87cf4274",
+    "binary_sha256": "cbc2b96bca4e89cf23c19ce3140c911af858d49a9e886f85c9bcac88c74fe2e9"
+  }
+}

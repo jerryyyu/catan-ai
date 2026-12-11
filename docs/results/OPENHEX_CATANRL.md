@@ -358,3 +358,20 @@ action traces and winners match, and tight improves throughput by at
 least 20%. A production-strength comparison still requires a separate
 fresh seed block and the exact admitted comparator. The existing 500,000
 game corpus keeps its original producer.
+
+### Producer handoff at 100,000 completed games
+
+Seal the original producer's first 100,000 healthy games as a 95,000 / 5,000
+training and milestone validation snapshot. Preserve all its receipts,
+including games after the selected prefix. The continuation has its own
+configuration, fresh seeds, replay shards and 380,000 / 20,000 training and
+final-test split. A later fit uses the two training roots and keeps both
+validation and final-test games out of training.
+
+Before transferring the 30-core host, compare both v1 critic variants using
+the two Ultra qualification declarations on an uncontended host. Require
+the declared exact gameplay parity, health and at least 5% throughput gain.
+Bind the continuation to the sealed passing performance and candidate
+receipts in a new committed declaration. The continuation is staged as a
+draft until those pins exist. If the candidate misses the gate, continue
+with the original producer.

@@ -24,6 +24,8 @@ def check_qualification(cfg, perf_path, qualification_path):
         raise ValueError('the performance or qualification receipt differs from the production declaration')
     perf = json.loads(perf_path.read_text())
     qualified = json.loads(qualification_path.read_text())
+    if cfg['qualification'].get('require_performance_target') and not perf.get('target_met'):
+        raise ValueError('the candidate did not meet the declared throughput target')
     if (not perf['eligible_for_rollout'] or perf['identical_games'] != perf['games_per_arm']
             or perf['candidate']['receipt_sha256'] != cfg['qualification_receipt_sha256']
             or qualified['comparator'] != identity(ROOT / 'runs/external/catanrl', cfg['variant'])
