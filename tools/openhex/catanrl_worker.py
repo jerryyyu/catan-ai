@@ -58,7 +58,7 @@ def reuse_graph_topology(sparse=None):
         graph.topology = full_topology
 
 
-def value_only_judge(native, *, tight_batch=False, shared_topology=False, sparse=None):
+def value_only_judge(native, *, tight_batch=False, shared_topology=False, sparse=None, residual=None):
     import numpy as np
     import torch
     from catanrl.bridge.trading import TradeJudge
@@ -71,7 +71,8 @@ def value_only_judge(native, *, tight_batch=False, shared_topology=False, sparse
         def _forward(self, obs, state=None):
             model = self.model
             rows = model.backbone.reader(obs)
-            with reuse_graph_topology(sparse) if shared_topology else nullcontext():
+            with (reuse_graph_topology(sparse) if shared_topology else nullcontext(),
+                  residual.forward() if residual is not None else nullcontext()):
                 features = model.backbone(obs, rows)
             present = model._present(rows)
             values = torch.sigmoid(model.value_head(features, present)) * present
@@ -118,15 +119,15 @@ def check_v2_rules():
         raise RuntimeError('native engine failed the active-turn victory fixture')
 
 
-def load_graph_kernel(path):
-    filename = Path(__file__).with_name('catanrl_native_graph.py')
-    spec = importlib.util.spec_from_file_location('catanrl_native_graph', filename)
+def load_kernel(path, module_name, class_name):
+    filename = Path(__file__).with_name(f'{module_name}.py')
+    spec = importlib.util.spec_from_file_location(module_name, filename)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.SparseAggregation(Path(path))
+    return getattr(module, class_name)(Path(path))
 
 
-def main(spec, expected_core=None, variant=None, overlay=None, graph_kernel=None):
+def main(spec, expected_core=None, variant=None, overlay=None, graph_kernel=None, residual_kernel=None):
     if overlay:
         root = Path(overlay).resolve()
         sys.path[:0] = [str(root / 'native'), str(root / 'upstream')]
@@ -143,11 +144,13 @@ def main(spec, expected_core=None, variant=None, overlay=None, graph_kernel=None
     torch.set_num_threads(1)
     torch.set_num_interop_threads(1)
     native, label = openhex.native_for(spec, device='cpu')
-    sparse = load_graph_kernel(graph_kernel) if graph_kernel else None
+    sparse = load_kernel(graph_kernel, 'catanrl_native_graph', 'SparseAggregation') if graph_kernel else None
+    residual = load_kernel(residual_kernel, 'catanrl_residual', 'FusedResidual') if residual_kernel else None
     shared_topology = sparse is not None or variant == 'openhex-v2-shared-topology'
     tight_batch = shared_topology or variant in ('openhex-v1-tight-batch', 'openhex-v2-tight-batch')
     value_only = tight_batch or variant == 'openhex-v1-value-only'
-    judge = (value_only_judge(native, tight_batch=tight_batch, shared_topology=shared_topology, sparse=sparse)
+    judge = (value_only_judge(native, tight_batch=tight_batch, shared_topology=shared_topology,
+                             sparse=sparse, residual=residual)
              if value_only else TradeJudge(native, device='cpu'))
     seats, clocks = {}, {}
     now = 0

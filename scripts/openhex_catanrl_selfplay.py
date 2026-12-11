@@ -48,6 +48,8 @@ def generate_shard(config_path, out, shard):
     comparator = probe(variant)
     if comparator.get('graph_kernel') != config.get('graph_kernel'):
         raise SystemExit('the graph kernel build differs from the self-play declaration')
+    if comparator.get('residual_kernel') != config.get('residual_kernel'):
+        raise SystemExit('the residual kernel build differs from the self-play declaration')
     openhex = verify()
     out.mkdir(parents=True, exist_ok=True)
     os.environ['PYTHONHASHSEED'] = '0'

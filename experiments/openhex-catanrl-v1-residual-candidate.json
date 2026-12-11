@@ -1,0 +1,32 @@
+{
+  "kind": "openhex-catanrl-selfplay",
+  "status": "ready",
+  "seeds": [
+    9933000,
+    64
+  ],
+  "workers": "all",
+  "shard_games": 64,
+  "max_actions": 5000,
+  "audit_games_per_shard": 4,
+  "qualification": {
+    "minimum_completed_fraction": 1.0,
+    "max_rejected_actions": 0,
+    "max_truncated_games": 0
+  },
+  "purpose": "Compare ordered native residual fusion against the same v1 native graph critic. Require full replay parity, 64 healthy games per arm, and at least 5% higher throughput.",
+  "variant": "openhex-v1-fused-residual",
+  "graph_kernel": {
+    "source_sha256": "1213b6852f2f9323116b7e0217ed71b67395e9bef56e5c7bc901eb3a87cf4274",
+    "binary_sha256": "847a7ae196dd5b97411d00beec36b8b232e826d60033cfd18b1751e3180b2ac8"
+  },
+  "comparison": {
+    "required_equal_action_traces": 1.0,
+    "required_equal_outcomes": 1.0,
+    "target_games_per_minute_ratio": 1.05
+  },
+  "residual_kernel": {
+    "source_sha256": "c4ee50bf833c0f258bc66cc06c2f9741f92c3fc3a50de61c474ac8cdb7572e54",
+    "binary_sha256": "832a1febd2f0aed4bf9166ff1e6cffcee1897fa95df21e4731d87c3d6632196a"
+  }
+}

@@ -26,10 +26,12 @@ COMPAT_ROOT = ROOT / 'runs/external/catanrl-openhex-v1'
 COMPAT_BOARD_SHA = 'b341dcbf4b1bd6b4c7581098a1679a0bb047cb437447d88510033c25c982f2c7'
 V2_ROOT = ROOT / 'runs/external/catanrl-openhex-v2'
 V1_SPARSE_VARIANT = 'openhex-v1-native-graph'
+V1_FUSED_VARIANT = 'openhex-v1-fused-residual'
 V2_SPARSE_VARIANT = 'openhex-v2-native-graph'
-SPARSE_VARIANTS = (V1_SPARSE_VARIANT, V2_SPARSE_VARIANT)
+SPARSE_VARIANTS = (V1_SPARSE_VARIANT, V1_FUSED_VARIANT, V2_SPARSE_VARIANT)
 V2_VARIANTS = ('openhex-v2', 'openhex-v2-tight-batch', 'openhex-v2-shared-topology', V2_SPARSE_VARIANT)
-VARIANTS = (None, 'openhex-v1', 'openhex-v1-value-only', 'openhex-v1-tight-batch', V1_SPARSE_VARIANT, *V2_VARIANTS)
+VARIANTS = (None, 'openhex-v1', 'openhex-v1-value-only', 'openhex-v1-tight-batch',
+            V1_SPARSE_VARIANT, V1_FUSED_VARIANT, *V2_VARIANTS)
 WORKER = Path(__file__).with_name('catanrl_worker.py')
 
 
@@ -113,6 +115,10 @@ def identity(root, variant):
         from .catanrl_native_graph import DEFAULT, verify as verify_graph
 
         _, pin['graph_kernel'] = verify_graph(DEFAULT)
+    if variant == V1_FUSED_VARIANT:
+        from .catanrl_residual import verify as verify_residual
+
+        _, pin['residual_kernel'] = verify_residual()
     return pin
 
 
@@ -130,9 +136,13 @@ class Runtime:
         if variant in SPARSE_VARIANTS:
             from .catanrl_native_graph import DEFAULT
 
-            if variant == V1_SPARSE_VARIANT:
+            if variant not in V2_VARIANTS:
                 args.append('')
             args.append(str(DEFAULT))
+        if variant == V1_FUSED_VARIANT:
+            from .catanrl_residual import DEFAULT as RESIDUAL
+
+            args.append(str(RESIDUAL))
         env = {key: value for key, value in os.environ.items() if not key.startswith('PYTHON')}
         env.update(PYTHONHASHSEED='0', OPENBLAS_NUM_THREADS='1',
                    VECLIB_MAXIMUM_THREADS='1', OMP_NUM_THREADS='1')

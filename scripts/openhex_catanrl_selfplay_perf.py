@@ -1,6 +1,7 @@
 """Compare exact game traces and throughput for two sealed self-play arms."""
 
 import argparse
+import gzip
 import hashlib
 import json
 from pathlib import Path
@@ -22,6 +23,16 @@ def load(config, directory):
     return cfg, receipt, digest
 
 
+def replay_payloads(directory, variant):
+    with gzip.open(directory / 'shard-00000.jsonl.gz', 'rb') as stream:
+        for line in stream:
+            game = json.loads(line)
+            for player in game['players']:
+                if player.pop('name') != f'catanrl-4p-greedy-v2-{variant}':
+                    raise ValueError('replay unexpectedly names a different self-play policy')
+            yield game
+
+
 def compare(reference_config, reference_dir, candidate_config, candidate_dir):
     base_cfg, base, base_sha = load(reference_config, reference_dir)
     cand_cfg, cand, cand_sha = load(candidate_config, candidate_dir)
@@ -32,7 +43,11 @@ def compare(reference_config, reference_dir, candidate_config, candidate_dir):
     for config, arm in ((base_cfg, base), (cand_cfg, cand)):
         if config.get('graph_kernel') != arm['comparator'].get('graph_kernel'):
             raise ValueError('performance arm graph kernel differs from its declaration')
-    variant_fields = {'variant', 'graph_kernel'}
+        if config.get('residual_kernel') != arm['comparator'].get('residual_kernel'):
+            raise ValueError('performance arm residual kernel differs from its declaration')
+    if cand_cfg.get('residual_kernel') and base_cfg.get('graph_kernel') != cand_cfg.get('graph_kernel'):
+        raise ValueError('a residual comparison must use the same graph kernel in both arms')
+    variant_fields = {'variant', 'graph_kernel', 'residual_kernel'}
     if ({k: v for k, v in base['comparator'].items() if k not in variant_fields}
             != {k: v for k, v in cand['comparator'].items() if k not in variant_fields}):
         raise ValueError('performance arms differ in weights or native engine')
@@ -51,6 +66,10 @@ def compare(reference_config, reference_dir, candidate_config, candidate_dir):
     if maximum_truncated is not None:
         healthy = healthy and max(base['truncated_games'], cand['truncated_games']) <= maximum_truncated
     parity = all(fraction >= spec[key] for key in ('required_equal_action_traces', 'required_equal_outcomes'))
+    if cand_cfg.get('residual_kernel') and parity and healthy:
+        parity = (base['completed_games'] == cand['completed_games']
+                  and all(a == b for a, b in zip(replay_payloads(reference_dir, base_cfg['variant']),
+                                                replay_payloads(candidate_dir, cand_cfg['variant']), strict=True)))
     rates = [arm['completed_games'] * 60 / arm['elapsed_s'] for arm in (base, cand)]
     ratio = rates[1] / rates[0] if rates[0] else None
     return {'kind': 'catanrl-selfplay-perf-v1', 'workers': base['workers'], 'games_per_arm': games,
