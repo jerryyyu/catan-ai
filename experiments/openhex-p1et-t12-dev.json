@@ -5,7 +5,7 @@
  "status": "predeclared",
  "status_note": "The arena refuses any status but 'ready', and admission refuses while selected_arm is null. Launch is two commits: (1) set selected_arm only, by selection_rule, citing the three t12-self-screen receipts; (2) Jerry flips status to 'ready' (no other field changes). Until then no game under this declaration exists or may be produced.",
  "stage": "dev (paired OpenHex arena STRENGTH screen vs 3x P1+E+T; control = P1+E+T)",
- "declared": "2026-12-10, before any game of this declaration and before any t12-self-screen verdict was read. No smoke was played; sizing uses the completed openhex-p1-et-dev-v1 receipts.",
+ "declared": "2026-12-11, before any game of this declaration. Upstream results known at declaration: t12b's self screen PASS (+2.34 pp, LCB +0.83 pp) and t12a's non-significant self-screen result; t12s's self-screen result was not yet known. No smoke was played; sizing uses the completed openhex-p1-et-dev-v1 receipts.",
  "amendments": [],
  "decision": "Jerry 2026-12-10 ('yes'): after P1+E+T passed vs 3x P1 (experiments/openhex-p1-et-dev.json: +6.25 pp, LCB +3.60 pp, 240 seeds 9720000+) and was approved for promotion, screen whether a T12 value net stacks with E+T. E scores settle-now sequences with the value-net PV comparison, so a better net may improve it.",
  "question": "Does the selected T12 DEV value net, in place of T9 as P1+E+T's actions-phase value net, beat P1+E+T in a 3x P1+E+T field?",

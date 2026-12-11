@@ -261,3 +261,61 @@ def test_arena_admission_seals_the_dev_npz_and_the_release_opponents(no_arm_env)
     assert opp['value_npz_sha256'] == RELEASE_NPZ['t9'] and 'dev_arm' not in opp
     for seat in (cand, opp):
         assert seat['setup_npz_sha256'] == RELEASE_NPZ['p1'] and seat['model_hash'] == record['economic']['model_hash']
+
+
+# ------------------------------------------------------------------------------------------------ Codex HOLD #120
+def _mismatched(config, field='npz_sha256'):
+    """The submitted config, ready, selecting t12s, with ``arm_pins.t12s[field]`` replaced by all 1s."""
+    data = json.loads(json.dumps(config))
+    data.update(status='ready', selected_arm='t12s')
+    data['arm_pins']['t12s'][field] = '1' * 64
+    return data
+
+
+@needs_dev
+@pytest.mark.skipif(not _admission_runs_here(), reason='Cython without a fresh local bind: the real admission is run '
+                    'through scripts/cython_run.py -- ... --admit-only')
+@pytest.mark.parametrize('field', ['npz_sha256', 'pt_sha256'])
+def test_admission_refuses_a_submitted_pin_the_candidate_did_not_load(field, no_arm_env):
+    """Regression (Codex HOLD on #120 @6514a66): the policy loads the committed pin; a submitted config with another
+    pin for the selected arm must not be admitted with the committed bytes sealed under it."""
+    from tools.openhex import arena
+    with pytest.raises(arena.AdmissionRefused, match="not the config's arm_pins"):
+        arena.admit(_mismatched(json.loads(DEV.read_text()), field))
+
+
+def _seal(config, arm='t12s'):
+    pin = config['arm_pins'][arm]
+    return {'artifacts': {}, 'economic': {'model_hash': 'm'}, 'power': {}, 'selected_arm': arm,
+            'policies': {CAND: {'policy': pt.POLICY, 'dev_arm': arm, 'dev_npz_sha256': pin['npz_sha256'],
+                                'dev_pt_sha256': pin['pt_sha256'], 'value_npz_sha256': pin['npz_sha256']},
+                         P1ET: {'policy': 'planner_pv2_tiles_va_p1_oh_et', 'value_npz_sha256': RELEASE_NPZ['t9']}}}
+
+
+def _receipts(config, seal):
+    from test_openhex_arena import _dev_receipt
+    first, n = config['seeds']
+    shares = {s: .25 for s in range(first, first + n)}
+    return {name: _dev_receipt(config, name, shares, seal=seal) for name in ('f1-p1et-t12', 'f1-p1et')}
+
+
+@pytest.mark.parametrize('field', ['npz_sha256', 'pt_sha256'])
+def test_receipts_whose_seal_disagrees_with_their_config_pins_are_refused(field):
+    """Regression (Codex HOLD on #120 @6514a66): pair and verdict refuse a receipt whose sealed candidate identity is
+    not its own config's arm_pins[selected_arm]."""
+    from tools.openhex import arena
+    good = dict(json.loads(DEV.read_text()), status='ready', selected_arm='t12s')
+    ok = _receipts(good, _seal(good))
+    assert arena.pair(ok['f1-p1et-t12'], ok['f1-p1et'])['paired']['point'] == 0
+    bad = _mismatched(good, field)
+    receipts = _receipts(bad, _seal(good))   # the committed bytes sealed under the submitted, other pin
+    with pytest.raises(arena.PairingRefused, match="not the config's arm_pins"):
+        arena.pair(receipts['f1-p1et-t12'], receipts['f1-p1et'])
+    with pytest.raises(arena.PairingRefused, match="not the config's arm_pins"):
+        arena.verdict(bad, receipts)
+    other_arm = _receipts(good, dict(_seal(good, 't12a'), selected_arm='t12s'))
+    with pytest.raises(arena.PairingRefused, match="not the config's arm_pins"):
+        arena.pair(other_arm['f1-p1et-t12'], other_arm['f1-p1et'])
+    no_seat = _receipts(good, dict(_seal(good), policies={}))
+    with pytest.raises(arena.PairingRefused, match='no seat loaded'):
+        arena.pair(no_seat['f1-p1et-t12'], no_seat['f1-p1et'])

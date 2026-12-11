@@ -692,6 +692,11 @@ def pair(candidate: dict, control: dict) -> dict:
         seals = [r.get('admission') for r in (candidate, control)]
         if any(seal is None for seal in seals):
             raise PairingRefused('a DEV receipt without its sealed admission record')
+        for name, r in (('candidate', candidate), ('control', control)):
+            try:
+                check_selected_arm_seal(r['config'], r['admission'], PairingRefused)
+            except PairingRefused as exc:
+                raise PairingRefused(f'{name}: {exc}') from exc
         if seals[0] != seals[1]:
             differ = sorted(k for k in set(seals[0]) | set(seals[1]) if seals[0].get(k) != seals[1].get(k))
             raise PairingRefused(f'candidate and control sealed different admissions (differ in {differ}); a DEV '
@@ -873,6 +878,35 @@ def bind_selected_arm(config: dict) -> str | None:
     return arm
 
 
+def check_selected_arm_seal(config: dict, record: dict, refused=None) -> None:
+    """Refuse an admission record whose selected-arm seats did not load the submitted config's pin.
+
+    For a config with ``selected_arm``: the record names that arm, at least one seat loaded it, and every such seat
+    sealed ``dev_arm``, ``dev_npz_sha256``, ``dev_pt_sha256`` and ``value_npz_sha256`` equal to the config's
+    ``arm_pins[selected_arm]``. Without ``selected_arm`` no seat may carry a selected arm. Run by ``admit`` before
+    any game and by ``pair`` (so ``verdict``) on every DEV receipt (Codex HOLD on #120 @6514a66)."""
+    refused = refused or AdmissionRefused
+    policies = (record or {}).get('policies') or {}
+    dev = {spec: p for spec, p in policies.items() if isinstance(p, dict) and 'dev_arm' in p}
+    if 'selected_arm' not in config:
+        if dev or (record or {}).get('selected_arm') is not None:
+            raise refused('a selected-arm seat was sealed under a config without selected_arm')
+        return
+    arm = config['selected_arm']
+    pin = (config.get('arm_pins') or {}).get(arm) if isinstance(arm, str) else None
+    if not isinstance(pin, dict) or record.get('selected_arm') != arm:
+        raise refused(f'sealed selected_arm {record.get("selected_arm")!r} is not the config\'s {arm!r} '
+                      'with an arm_pins entry')
+    if not dev:
+        raise refused(f'no seat loaded the selected arm {arm!r}')
+    want = {'dev_arm': arm, 'dev_npz_sha256': pin.get('npz_sha256'), 'dev_pt_sha256': pin.get('pt_sha256'),
+            'value_npz_sha256': pin.get('npz_sha256')}
+    for spec, seat in sorted(dev.items()):
+        got = {k: seat.get(k) for k in want}
+        if got != want:
+            raise refused(f'{spec}: loaded {got}, not the config\'s arm_pins[{arm!r}] {want}')
+
+
 def admit(config: dict) -> dict | None:
     """The sealed admission record of a DEV config (None for any other config); refuses before any game."""
     if config.get('role') != DEV_ROLE:
@@ -923,6 +957,7 @@ def admit(config: dict) -> dict | None:
     record = {'artifacts': artifacts, 'economic': economic, 'policies': policies, 'power': power}
     if selected_arm is not None:
         record['selected_arm'] = selected_arm
+    check_selected_arm_seal(config, record)
     return record
 
 
