@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'src'))
 
 from scripts.artifact_guard import publish, refuse_existing  # noqa: E402
-from train_value_v2 import expected_shards, iter_shards  # noqa: E402
+from scripts.train_value_v2 import expected_shards, iter_shards  # noqa: E402
 
 
 def bind(corpus, value, out, draft, declaration):
