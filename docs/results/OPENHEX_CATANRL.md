@@ -383,3 +383,9 @@ selected replay against its original index and producer. The resulting
 receipt describes 475,000 training games, 5,000 milestone validation
 games, and 20,000 final test games. It references the two existing
 manifests by hash, so either feature export can use its own verified input.
+
+After a passing Ultra qualification, use
+`scripts/openhex_catanrl_bind_continuation.py --qualification <qualification-dir>
+--out <new-continuation-config>`. It recomputes the comparison against both
+sealed qualification shards before writing the ready configuration. Commit
+that new declaration to an isolated checkout before generating games.
