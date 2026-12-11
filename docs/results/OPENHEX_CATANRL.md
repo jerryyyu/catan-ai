@@ -86,3 +86,20 @@ surfaces replay termination explicitly, applies the upstream sustained
 mismatch check, and invokes the hosted daemon's own fallback for a planning
 exception. A replacement that invents legal moves or observes opponent cards
 would change the opponent and invalidate the baseline.
+
+The updated producer `517dfdba27f408bbc7a862f76810dbd01fbc0d80` reran the
+seven failing cases. The three tracker exceptions finished using the
+released fallback path, with four fallback actions in total. All four
+premature replay terminations reproduced and remain blockers. None had a
+player with ten authoritative VP at the point of failure. Targeted receipt
+`runs/openhex-catanrl-calibration-v1/replay-regression.json` SHA-256
+`f04beb2ef9f300670c796f2c9d714e7f07e34091c4cf39326bc7e137b2878079`.
+
+The four- and eight-worker runs of shard `0/16` both completed all 16 games
+with zero rejected moves and identical action trace hashes and winners.
+Eight workers reduced wall time by 22% (23.46 to 18.23 seconds), while
+p95 poll latency rose from 64.83 to 88.62 ms. These prove same-head parity
+across worker counts on the shard. Four-worker receipt SHA-256
+`e99d2d3c595ad28568632cb951217c62f749c373a5a9602df6076f88fb317605`.
+Eight-worker receipt SHA-256
+`01a462d5100d27c5bac626eca0218b99b1c95c7d9ee401dbdf36e3d7cdc56bbe`.
