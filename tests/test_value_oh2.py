@@ -41,10 +41,15 @@ def test_oh2_declarations_bind_roots_arms_and_t12_inits():
         from statistics import NormalDist
         assert abs(NormalDist().cdf(p['alternative_effect'] / p['planning_sigma'] - 2.326) - p['power']) < 0.01
         assert 'order' in cfg and 'value-oh1-gate.sh' in cfg['order']
+        # Codex HOLD @e5f5b3e: the OpenHex test split is reused from OH1 (which chose this recipe): DEV only
+        assert 'DEV transfer screen' in cfg['gate']['evidence'] and 'after 2026-12-11' in cfg['gate']['evidence']
+        assert 'DEV transfer screen' in cfg['stage']
+        assert not any('per-bot' in r for r in cfg['gate']['reported'])  # value_arms_gate emits aggregates only
     s, b = _load('value-oh2s.json'), _load('value-oh2b.json')
     assert s['out_dir'] == b['out_dir'] and s['reference'] != b['reference']
-    assert {k: v for k, v in s.items() if k not in ('name', 'stage', 'pair', 'reference', 'arms', 'gate', 'power', 'order', 'note')} == \
-        {k: v for k, v in b.items() if k not in ('name', 'stage', 'pair', 'reference', 'arms', 'gate', 'power', 'order', 'note')}
+    skip = ('name', 'stage', 'pair', 'reference', 'arms', 'gate', 'power', 'order', 'note')
+    assert {k: v for k, v in s.items() if k not in skip} == {k: v for k, v in b.items() if k not in skip}
+    assert s['gate']['evidence'] == b['gate']['evidence'] and s['gate']['tests'] == b['gate']['tests']
 
 
 def test_oh2_gate_verdict_names_every_declared_test():

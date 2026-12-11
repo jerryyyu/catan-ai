@@ -1,6 +1,6 @@
 {
  "name": "value-oh2b",
- "stage": "offline gate (OH2, arm oh2b: the T12 value net t12b fine-tuned on OpenHex 4p games with oh1a's passing recipe)",
+ "stage": "offline DEV transfer screen (OH2, arm oh2b: the T12 value net t12b fine-tuned on OpenHex 4p games with oh1a's passing recipe)",
  "decision": "Jerry 2026-12-11: 'Yes use oH fine tune on latest models'. OH2 repeats OH1's passing arm (oh1a: OpenHex rows + an equal-size seeded on-policy sample, PASS 2026-12-11; oh1b, OpenHex only, FAILed on forgetting) on the latest value nets, t12s and t12b, each in its own declaration because value_arms_gate compares an arm to one cfg['reference'] and the question per arm is whether OpenHex fine-tuning helps that net.",
  "pair": {
   "declarations": [
@@ -70,6 +70,7 @@
  },
  "gate": {
   "reference_note": "oh2b vs its own init t12b on the same test rows; game-clustered bootstrap, 1000 resamples, seed 31; one-sided 1st-percentile lower bound (Bonferroni over the 2 OH2 arms at .05 is .025; the 1st percentile is stricter, as in OH1)",
+  "evidence": "DEV transfer screen, not confirmation (Codex HOLD @e5f5b3e on PR #127): the OH2 recipe was chosen because oh1a PASSed on these same 304 OpenHex test games (openhex-rows-v1 test split), and OH2 reuses that split. The 2-arm correction covers the two OH2 comparisons, not that earlier recipe selection, so an OpenHex PASS here only selects an arm for further screening. Thresholds stay as declared. Any claim that the fine-tune generalizes to OpenHex play needs independent confirmation: a separately predeclared evaluation on OpenHex games collected after 2026-12-11 (not in openhex-rows-v1), or the arena/ladder screens under their own declarations. The original, on-policy and T13 non-inferiority tests are not reused for any recipe choice.",
   "tests": {
    "openhex": 0.0,
    "original": -0.01,
@@ -93,7 +94,6 @@
   "selection": "among the passing OH2 arms (this declaration and its pair), the higher OpenHex-test AUC point; ties to oh2b (t12b had the larger self screen vs 3x T9)",
   "reported": [
    "test AUC, log loss, ECE10 on openhex (test split), original, on-policy and T13 tests",
-   "per-bot OpenHex test AUC (DONE.json bots; analysis only)",
    "chosen epoch, train seconds, peak RSS"
   ],
   "on_fail": "recorded; that arm goes no further",
@@ -101,7 +101,7 @@
  },
  "power": {
   "data": "openhex-rows-v1 DONE.json: 1,870 games selected; 1,868 converted (2 skipped: server log anomalies, listed); train 414,016 rows / 1,564 games; test 80,084 rows / 304 games; 33 bots; arrays_sha256 1596eefea8f454a5caa01bf8e014355d34e8f997eafc790004f6037bb3fad552",
-  "bar": "openhex test AUC(oh2b) - AUC(t12b) one-sided 1st-percentile lower bound > 0 (z = 2.326)",
+  "bar": "openhex test AUC(oh2b) - AUC(t12b) one-sided 1st-percentile lower bound > 0 (z = 2.326) (DEV transfer screen on the reused OH1 test split; see gate.evidence)",
   "alternative_effect": 0.014,
   "planning_sigma": 0.0043,
   "power": 0.82,
