@@ -1,0 +1,25 @@
+{
+  "kind": "catanrl-value-power-pilot-v1",
+  "source": {
+    "head": "0952882cdfb32ee3a1e8fa12516f907dceb84346",
+    "dirty": false
+  },
+  "corpus_sha256": "bf34bee4b6a9b5e55757b5a4c26c76d10d2bc7835d29c06d222b7e3ce8534ffe",
+  "export_sha256": "ae4d04e486dcf10ce5a0e7d8f0e38fafe0dd715bd431e88641961624fe509042",
+  "producer_config_sha256": "9f2b1231e2bc10574d6d520ee5e1708f7ef3d059bab0639da4154e405fdf2918",
+  "games": 1024,
+  "rows": 8192,
+  "test_games": 5000,
+  "seed": 31,
+  "resamples": 1000,
+  "checkpoint_sha256": {
+    "t9": "db4bc28e01b37dd74f963ff3b8cddd7789a0f22e8ace1a0bc73f99541cc60c12",
+    "t12s": "570f2b3db7d51c02ab67ecb16c890b06bd8507a0e1f186b05d332f42d89bbb6e"
+  },
+  "auc_t9": 0.7439941962560018,
+  "auc_t12s": 0.7474247614542643,
+  "planning_sigma": 0.00214262688649589,
+  "alternative_effect": 0.014,
+  "power": 0.9999871001378944,
+  "passed": true
+}

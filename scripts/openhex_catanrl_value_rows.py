@@ -22,7 +22,7 @@ from catan_ai.engine import BACKEND  # noqa: E402
 from scripts._worker_env import single_thread_blas  # noqa: E402
 from scripts.artifact_guard import publish, sha256  # noqa: E402
 from scripts.openhex_build import verify  # noqa: E402
-from scripts.openhex_catanrl_corpus import verify_shard  # noqa: E402
+from scripts.openhex_catanrl_corpus import corpus_usage, verify_shard  # noqa: E402
 from scripts.openhex_replay_rows import game_rows, write_shard  # noqa: E402
 from tools.openhex.arena import resolve_workers, source_revision  # noqa: E402
 from tools.openhex.fast_state_copy import TYPED_COPY, fast_engine_type  # noqa: E402
@@ -152,7 +152,8 @@ def convert(corpus, shards, out, *, workers, shard_games, turns_per_game=None, f
             or manifest_path.read_bytes() != manifest_bytes or sha256(corpus / 'games.jsonl') != manifest['index_sha256']):
         raise ValueError('the corpus or converter identity changed during conversion')
     done = {'kind': 'openhex-catanrl-value-shards-v1', 'source': source, 'openhex': engine,
-            'corpus_sha256': hashlib.sha256(manifest_bytes).hexdigest(), 'rows': counts, 'shards': written,
+            'corpus_sha256': hashlib.sha256(manifest_bytes).hexdigest(), 'corpus_usage': corpus_usage(manifest),
+            'rows': counts, 'shards': written,
             'config': {'split': split, 'shard_games': shard_games, 'point': 'end_turn', 'stride': 1},
             'elapsed_s': perf_counter() - started}
     if turns_per_game is not None:
