@@ -358,3 +358,45 @@ action traces and winners match, and tight improves throughput by at
 least 20%. A production-strength comparison still requires a separate
 fresh seed block and the exact admitted comparator. The existing 500,000
 game corpus keeps its original producer.
+
+### Sealed v2 offline comparison
+
+The 256-board comparator qualification passed. The full and tight-batch
+arms had identical action traces and winners, with zero crashes,
+rejections, or truncations. On 10 cores, tight batching took 177.39 s
+versus 288.10 s. The qualification SHA-256 is
+`625ec4ee8d081c6c1deca332003845952edb66be6934f2b405858f4609fe98b7`.
+
+The fresh paired benchmark then played 256 boards in four rotations per
+arm against three qualified v2 tight-batch CatanRL seats.
+
+| Policy | Wins | Win share | p95 decision |
+| --- | ---: | ---: | ---: |
+| T9 | 85 / 1,024 | 8.30% | 13.08 ms |
+| P1+E+T+t12s | 128 / 1,024 | 12.50% | 23.04 ms |
+
+Production gained 4.20 percentage points in this offline field. The
+seed-clustered paired 95% interval was +1.14 to +7.26 percentage points
+with the declared variance floor. All 2,048 games completed without
+crashes, rejected actions, or truncations. The run took 1,433.33 seconds
+on 10 Cython workers at source
+`cfd75cc814aa9c3024b05f6fd01342636e31f26f`, before the #146 legality fix.
+The sealed report SHA-256 is
+`6dd8bfb8a54ae1de4b966790713ea30c85e96e18683f4f10e38b7318697d01b0`.
+The archived declaration records the original config hash and source.
+A future run needs its own declaration and reserved seeds.
+[Verified results](https://github.com/jerryyyu/catan-ai/issues/138#issuecomment-7625865027)
+
+### Ladder reference comparison
+
+The 40 public T9 replays had one CatanRL seat each. Daddy-o-lite and
+GoodSettler were the other opponents in 18 games, and daddy-o-lite and
+Quid in 14. With the same event definitions used offline, T9 won 1/40,
+built 1.075 post-setup settlements per game, and participated in 8.15
+completed domestic trades per game. The sealed v2 three-copy T9 arm
+averaged 1.43 settlements and 5.70 trades. A completed trade involves T9
+as either actor or partner. The earlier provisional 0.75 and 0.9
+figures used different measures. Ladder calibration needs reproducible
+opponents matching the archived lineups and a separate prospective
+declaration.
+[Replay audit](https://github.com/jerryyyu/catan-ai/issues/138#issuecomment-7625632837)
