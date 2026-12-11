@@ -13,7 +13,7 @@ import time
 from .experiments import source_files
 from .sim import play_game
 from .inference import paired_normal_lcb, planned_seeds
-from .power import check_design, cluster_sigma, minimum_detectable_effect
+from .power import check_design, cluster_sigma, family_multiplicity, minimum_detectable_effect
 
 
 def _check_tiles_dtype(config):
@@ -34,6 +34,12 @@ def model_identity(config):
     _check_tiles_dtype(config)
     policies = [config.get('candidate', 'mc'), config.get('control', 'heuristic')]
     policies.extend(n for panel in config['panels'] for n in panel['opponents'])
+    dev = sorted({n for n in policies if n.startswith('planner_pv2_tiles_t12dev_')})
+    if dev:
+        if len(dev) > 1 or {'planner_parameter', 'learned', 'planner_value', 'planner_value_draw'} & set(policies):
+            raise ValueError('a T12 DEV arm is evaluated alone, without another pinned checkpoint family')
+        from .dev_value_arms import PREFIX, identity
+        return identity(dev[0][len(PREFIX):])
     if 'planner_parameter' in policies:
         if {'learned', 'planner_value', 'planner_value_draw'}.intersection(policies):
             raise ValueError('mixed learned checkpoint families require separate evaluations')
@@ -59,6 +65,7 @@ def model_identity(config):
 def summarize(config, rows):
     panels = {}
     gates = config['gates']
+    family = len(config['panels']) * family_multiplicity(config)
     for panel in config['panels']:
         selected = [r for r in rows if r['panel'] == panel['name']]
         expected = {(panel['seed'] + offset, seat) for offset in range(config['seeds_per_panel']) for seat in range(4)}
@@ -120,12 +127,12 @@ def summarize(config, rows):
         seeds = sorted({r['seed'] for r in selected})
         clusters = [sum(d for r, d in zip(selected, differences) if r['seed'] == seed) / 4 for seed in seeds]
         # Each seed's four-seat paired average lies in [-1, 1].
-        # Bonferroni covers the two predeclared opponent panels.
-        lcb = max(-1, lift - math.sqrt(2 * math.log(len(config['panels']) / .05)
+        # Bonferroni covers the predeclared opponent panels and any declared sibling hypotheses.
+        lcb = max(-1, lift - math.sqrt(2 * math.log(family / .05)
                                       / config['seeds_per_panel'])) if lift is not None else None
         method = config.get('inference', 'hoeffding')
         if method == 'paired_normal':
-            lcb = (paired_normal_lcb(clusters, .05 / len(config['panels']), config.get('variance_floor', .25))
+            lcb = (paired_normal_lcb(clusters, .05 / family, config.get('variance_floor', .25))
                    if lift is not None else None)
         elif method != 'hoeffding':
             raise ValueError('unknown inference method')
@@ -143,14 +150,14 @@ def summarize(config, rows):
                                'external_faults': external_faults,
                                'rollouts': rollouts, 'pass': passed}
         panels[panel['name']].update(inference=method, seed_cluster_differences=clusters,
-                                    suggested_heldout_seeds=planned_seeds(clusters, alpha=.05 / len(config['panels'])) if len(clusters) > 1 and lift is not None else None)
+                                    suggested_heldout_seeds=planned_seeds(clusters, alpha=.05 / family) if len(clusters) > 1 and lift is not None else None)
         if len(clusters) > 1:
             # Descriptive only: smallest lift a one-sided test against zero sees at 80%
             # power. It is not the power to clear this receipt's own pass bar.
             sigma = cluster_sigma(clusters)
             panels[panel['name']]['cluster_sd'] = sigma
             panels[panel['name']]['zero_null_mde_80'] = minimum_detectable_effect(
-                sigma, len(clusters), .05 / len(config['panels']))
+                sigma, len(clusters), .05 / family)
         for arm in ('candidate', 'baseline'):
             steps = sorted(t for r in selected for t in r[arm].get('step_seconds', [[], [], [], []])[r['seat']])
             turns = sorted(t['seconds'] for r in selected for t in r[arm].get('turn_timings', [])
@@ -180,7 +187,7 @@ def check_calibration(config, calibration, source):
     """A paired-normal held-out's calibration receipt must match this implementation, alpha and floor."""
     if not calibration['pass'] or calibration['source']['inference.py'] != source['inference.py']:
         raise ValueError('inference calibration does not match this implementation')
-    if calibration['alpha'] != .05 / len(config['panels']):
+    if calibration['alpha'] != .05 / (len(config['panels']) * family_multiplicity(config)):
         raise ValueError('inference calibration must match per-panel alpha')
     if calibration.get('sd_floor', .25) != config.get('variance_floor', .25):
         raise ValueError('inference calibration must match the declared variance_floor')

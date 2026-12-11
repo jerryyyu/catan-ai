@@ -246,6 +246,11 @@ collecting derived statistics without written consent.
   Historical 8- and 16-cluster screens had zero-null MDEs of 7 to 22 pp against
   a 5 pp bar; their failures stand, but an unchanged candidate may be
   rescreened under a new, powered, predeclared config.
+- **Multiplicity.** An optional integer `multiplicity` (default 1) declares how
+  many sibling screens share the family alpha (e.g. one per candidate arm,
+  `experiments/t12-dev.json`): the LCB's one-sided alpha becomes
+  `.05 / (panels * multiplicity)` in both `search_eval.summarize` and
+  `power.check_design`.
 - Hidden information never crosses the player boundary. Bots see their own hand,
   public counts and the observed event stream only. Adding private state
   requires a boundary test.

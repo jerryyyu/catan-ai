@@ -149,8 +149,9 @@ def validate(stem):
     return TilesValueNet(stem).parity_max_abs_diff
 
 
-def stage(torch, ckpt, arrays, probe, pt, npz, meta_path, source_run=SOURCE_RUN):
-    """Write the pair at the staging paths and validate it there."""
+def stage(torch, ckpt, arrays, probe, pt, npz, meta_path, source_run=SOURCE_RUN, validator=None, extra=None):
+    """Write the pair at the staging paths and validate it there (``validator(stem)`` -> parity, default
+    ``validate``; ``extra`` adds metadata fields, e.g. a DEV export's declaration)."""
     write_npz(npz, arrays)
     meta = {'schema': 'catan-value-tiles-v1', 'arm': 'tiles', 'pt_sha256': sha256(pt),
             'npz_sha256': sha256(npz), 'source_run': source_run,
@@ -167,8 +168,9 @@ def stage(torch, ckpt, arrays, probe, pt, npz, meta_path, source_run=SOURCE_RUN)
         meta.update(value_arm=ckpt['value_arm'], phase_vec_dropped='phase_vec' in ckpt['state'],
                     init_from_sha256=ckpt.get('init_from_sha256'),
                     producer_source_revision=(ckpt.get('provenance') or {}).get('source_revision'))
+    meta.update(extra or {})
     meta_path.write_text(json.dumps(meta, indent=1) + '\n')
-    diff = validate(str(npz)[:-len('.npz')])
+    diff = (validator or validate)(str(npz)[:-len('.npz')])
     meta['parity_max_abs_diff'] = diff
     meta_path.write_text(json.dumps(meta, indent=1) + '\n')
     return meta, diff
