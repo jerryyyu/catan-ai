@@ -39,7 +39,7 @@
   ],
   "launch": "A commit that changes only selected_arm (one of arm_pins), with the self-screen verdicts and the rule's arithmetic in its message, then the status flip to 'ready'."
  },
- "selected_arm": null,
+ "selected_arm": "t12s",
  "arm_pins": {
   "t12a": {
    "arm": "t12a",
