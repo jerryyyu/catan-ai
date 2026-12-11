@@ -12,9 +12,11 @@ Produces bit-for-bit identical ``x``, ``y``, ``game``, ``leaf``, and ``shared`` 
 loaded checkpoint/value-net identity on every worker and game and retaining a hash-bound
 per-game outcome inventory (winner, turns, sampled rows, truncation) in every shard sidecar.
 
-Every game's full move record (seat + action, in order) is also written, gzip-compressed, to a per-shard side file
-``<split>-<NNNN>.actions.jsonl.gz`` (one compact JSON line per game, ``ACTION_RECORD_SCHEMA``); its SHA-256 is in the
-shard sidecar and DONE.json. ``Game.new(players, seed)`` plus the recorded actions rebuilds every state with no policy
+Every game's full move record (seat + action + flags, in order) is also written, gzip-compressed, to a per-shard side
+file ``<split>-<NNNN>.actions.jsonl.gz`` (one compact JSON line per game, ``ACTION_RECORD_SCHEMA``); its SHA-256 is in
+the shard sidecar and DONE.json. Records of schema v2 (T14 on) also carry the policy name, the loaded bot identity
+(economic checkpoint, value-net and placement-net npz digests) and, per action, ``{"explore": true}`` when the
+policy's seeded end-turn exploration chose it; v1 records (T13) are ``[seat, action]`` pairs and still read. ``Game.new(players, seed)`` plus the recorded actions rebuilds every state with no policy
 decision (``rebuild_rows``), so no later consumer needs to replay the policy. Each worker re-applies its record to a
 fresh game before returning it, and the shard arrays are unchanged by the record.
 
@@ -40,10 +42,14 @@ from rank_data import canonical_sha  # noqa: E402
 from train_value_v2 import file_sha256, shard_stats  # noqa: E402
 
 VALID_POINTS = ('roll', 'end_turn', 'setup')
-ACTION_RECORD_SCHEMA = 'catan-action-record-v1'
-ACTION_RECORD_FORMAT = ('gzip (mtime 0) of one compact JSON line per game, in seed order: {"seed", "players", '
-                        '"winner", "turns", "actions": [[seat, action], ...]}; Game.new(players, seed) then '
-                        'game.apply(seat, action) for each entry reproduces the game')
+ACTION_RECORD_SCHEMA = 'catan-action-record-v2'
+ACTION_RECORD_SCHEMAS = ('catan-action-record-v1', ACTION_RECORD_SCHEMA)  # what read_action_records accepts
+ACTION_RECORD_FORMAT = ('gzip (mtime 0) of one compact JSON line per game, in seed order: {"format", "seed", '
+                        '"players", "policy", "bot_identity", "winner", "turns", "explored", "actions": [[seat, '
+                        'action, flags], ...]}; flags is {} or {"explore": true} (the seeded end-turn exploration '
+                        'chose this action: mask it from policy targets). Game.new(players, seed) then '
+                        'game.apply(seat, action) for each entry reproduces the game. v1 lines (T13) have no '
+                        '"format", "policy", "bot_identity" or "explored" and [seat, action] entries')
 
 
 def _loaded_bot_identity(bot):
@@ -101,9 +107,15 @@ def play_direct(args):
 
     players = [f'{policy}-{i}' for i in range(4)]
     game = Game.new(players, seed)
-    raw_rows, actions = _walk(game, seed, point, stride, max_turns, bots,
-                              lambda seat, view: bots[seat].choose(view, seat))
-    record = _verified_record(seed, players, game, actions)
+
+    def decide(seat, view):
+        bot = bots[seat]
+        before = getattr(bot, 'explored', 0)
+        action = bot.choose(view, seat)
+        return action, ({'explore': True} if getattr(bot, 'explored', 0) > before else {})
+
+    raw_rows, actions = _walk(game, seed, point, stride, max_turns, bots, decide)
+    record = _verified_record(seed, players, game, actions, policy, actual_bot_id)
     xs, ys, keys, outcome = _labelled(game, raw_rows)
     truncated = outcome['truncated']
     tag = f'direct:{policy}:{point}:{stride}:{seed}:{game.winner}:{game.turn}:{canonical_sha(actual_bot_id)}'
@@ -115,8 +127,9 @@ def _walk(game, seed, point, stride, max_turns, bots, decide):
     """Drive ``game`` to the end with ``decide(seat, view)``, sampling the strided rows at ``point``.
 
     Shared by the producer (``decide`` is the policy) and ``rebuild_rows`` (``decide`` reads the record), so both
-    select and encode exactly the same positions. Returns the raw rows (x, seat, turn, leaf, shared) and the
-    ``[seat, action]`` move list, each action serialized before it is applied."""
+    select and encode exactly the same positions. ``decide`` returns ``(action, flags)``. Returns the raw rows
+    (x, seat, turn, leaf, shared) and the ``[seat, action, flags]`` move list, each action serialized before it is
+    applied."""
     from catan_ai.encoding import encode
     from catan_ai.observation import Observation
     offset = seed % stride
@@ -135,7 +148,7 @@ def _walk(game, seed, point, stride, max_turns, bots, decide):
                 raw_rows.append((encode(view, world), seat, game.turn,
                                  bots[seat]._value(world, seat), bots[seat]._score(world, seat)))
             k += 1
-        action = decide(seat, view)
+        action, flags = decide(seat, view)
         if (point == 'end_turn' and game.phase == 'actions' and action['type'] == 'end_turn'
                 and (game.turn, seat) not in seen):
             seen.add((game.turn, seat))
@@ -145,7 +158,7 @@ def _walk(game, seed, point, stride, max_turns, bots, decide):
                                  bots[seat]._value(world, seat), bots[seat]._score(world, seat)))
             k += 1
         in_setup = point == 'setup' and game.phase in ('setup_settlement', 'setup_road')
-        actions.append([seat, json.loads(json.dumps(action))])
+        actions.append([seat, json.loads(json.dumps(action)), flags])
         game.apply(seat, action)
         if in_setup and action['type'] == 'build_settlement':
             if k % stride == offset:
@@ -156,24 +169,41 @@ def _walk(game, seed, point, stride, max_turns, bots, decide):
     return raw_rows, actions
 
 
-def _verified_record(seed, players, game, actions):
+def _verified_record(seed, players, game, actions, policy, bot_identity):
     """The game's compact JSON move record, after re-applying it to a fresh ``Game.new`` reproduces the game."""
     from catan_ai.engine import Game
     replay = Game.new(players, seed)
-    for seat, action in actions:
+    for seat, action, _flags in actions:
         if replay.current != seat:
             raise ValueError(f'seed {seed}: recorded seat {seat} is not the replay\'s current seat {replay.current}')
         replay.apply(seat, json.loads(json.dumps(action)))
     if (replay.winner, replay.turn) != (game.winner, game.turn):
         raise ValueError(f'seed {seed}: the move record does not reproduce the game')
-    return json.dumps({'seed': seed, 'players': players, 'winner': game.winner, 'turns': game.turn,
+    return json.dumps({'format': ACTION_RECORD_SCHEMA, 'seed': seed, 'players': players, 'policy': policy,
+                       'bot_identity': bot_identity, 'winner': game.winner, 'turns': game.turn,
+                       'explored': sum(1 for *_, flags in actions if flags.get('explore')),
                        'actions': actions}, separators=(',', ':'))
 
 
 def read_action_records(path):
-    """Every game record of one ``*.actions.jsonl.gz`` side file, in seed order."""
+    """Every game record of one ``*.actions.jsonl.gz`` side file, in seed order (v1 and v2 lines, as stored)."""
     with gzip.open(path, 'rt') as stream:
-        return [json.loads(line) for line in stream]
+        records = [json.loads(line) for line in stream]
+    for record in records:
+        if record.get('format', ACTION_RECORD_SCHEMAS[0]) not in ACTION_RECORD_SCHEMAS:
+            raise ValueError(f'{Path(path).name} seed {record.get("seed")}: unknown record format {record["format"]!r}')
+    return records
+
+
+def record_moves(record):
+    """``(seat, action, flags)`` for every recorded action; a v1 (T13) entry has no flags, given as ``None``
+    (exploration unknown), a v2 entry ``{}`` or ``{"explore": true}``."""
+    for entry in record['actions']:
+        if len(entry) == 2:
+            yield entry[0], entry[1], None
+        else:
+            seat, action, flags = entry
+            yield seat, action, flags
 
 
 def rebuild_rows(record, policy, point, stride, max_turns, tiles_dtype=None):
@@ -188,15 +218,15 @@ def rebuild_rows(record, policy, point, stride, max_turns, tiles_dtype=None):
     declared = resolve_dtype_name(tiles_dtype) if tiles_dtype is not None else None
     with use_tiles_dtype(declared or 'float64'):
         bots = [make_policy(policy, seed * 17 + i + 1) for i in range(4)]
-    moves = iter(record['actions'])
+    moves = record_moves(record)
 
     def decide(seat, view):
-        recorded_seat, action = next(moves, (None, None))
+        recorded_seat, action, flags = next(moves, (None, None, None))
         if action is None:
             raise ValueError(f'seed {seed}: the move record does not end where the game did (record exhausted)')
         if recorded_seat != seat:
             raise ValueError(f'seed {seed}: record seat {recorded_seat} at a decision of seat {seat}')
-        return action
+        return action, flags or {}
 
     game = Game.new(record['players'], seed)
     raw_rows, _ = _walk(game, seed, point, stride, max_turns, bots, decide)
@@ -262,8 +292,25 @@ def write_direct_shard(output, split, index, chunk, results, expected_bot_id):
 
 
 def build_effective_config(raw_cfg, *, point=None, stride=None, shard_games=None):
-    """Resolve effective shard declaration from config + optional CLI overrides."""
+    """Resolve effective shard declaration from config + optional CLI overrides.
+
+    A declaration with ``selected_policy`` (T14 on) plays that policy, which must be one of its ``policy_options``;
+    it refuses while ``selected_policy`` is null (the launch commit sets it, citing the selection receipt) and
+    unless its ``status`` is ``ready`` (the owner's go)."""
     cfg = dict(raw_cfg)
+    if 'selected_policy' in cfg:
+        selected, options = cfg['selected_policy'], cfg.get('policy_options') or {}
+        if selected is None:
+            raise ValueError(f'{cfg.get("name")}: selected_policy is null; the launch commit sets it by the declared '
+                             'selection_rule, citing the receipt, before any game')
+        if selected not in options.values():
+            raise ValueError(f'{cfg.get("name")}: selected_policy {selected!r} is not one of {sorted(options.values())}')
+        if cfg.get('policy', selected) != selected:
+            raise ValueError(f'{cfg.get("name")}: policy {cfg["policy"]!r} differs from selected_policy {selected!r}')
+        if cfg.get('status') != 'ready':
+            raise ValueError(f'{cfg.get("name")}: status is {cfg.get("status")!r}, not \'ready\'; no game may be '
+                             'produced under this declaration yet')
+        cfg['policy'] = selected
     if point is not None:
         cfg['point'] = point
     if stride is not None:

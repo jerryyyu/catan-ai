@@ -203,6 +203,10 @@ def make_policy(name: str, seed: int) -> Policy:
     if name == 'planner_pv2_tiles_va_t9_os':
         from .opening_search import OpeningSearchPlanner
         return OpeningSearchPlanner(rng)
+    if name.endswith('_explore'):
+        from .value_arms_serving import EXPLORE_POLICIES, compose_explore
+        if name in EXPLORE_POLICIES:  # T14 data: seeded end-turn exploration on a named base policy
+            return compose_explore(make_policy(EXPLORE_POLICIES[name], seed))
     if name in OPENHEX_TUNED:
         from .openhex_tuned import make as make_openhex_tuned
         return make_openhex_tuned(OPENHEX_TUNED[name], rng)
