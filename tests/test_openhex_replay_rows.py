@@ -227,3 +227,17 @@ def test_typed_state_copy_matches_reference_replay(gid):
 
     rep = replay(gid)
     assert ohr.fold(rep, engine_factory=fast_engine_type()) == ohr.fold(rep)
+
+
+def test_typed_state_copy_rejects_changed_board_schema(monkeypatch, tmp_path):
+    from tools.openhex.client import reference
+    from tools.openhex.fast_state_copy import fast_engine_type
+
+    reference()
+    from openhex import board
+
+    changed = tmp_path / 'board.py'
+    changed.write_text('# changed board schema\n')
+    monkeypatch.setattr(board, '__file__', str(changed))
+    with pytest.raises(ValueError, match='pinned OpenHex board module'):
+        fast_engine_type.__wrapped__()

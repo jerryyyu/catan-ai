@@ -7,7 +7,14 @@ from pathlib import Path
 from types import FunctionType, SimpleNamespace
 
 TYPED_COPY = 'typed-v1'
-ENGINE_SHA256 = '9596a6d262fd5be261517b899cd536dfa9f66fc3b717675d958322311303f1f2'
+OPENHEX_COPY_SOURCE = {
+    'board': 'b2fb705db001af1b66a80f83dc2c32dbf2ec46d0913409baa1de01ee9b11879a',
+    'dice': '145000e09660875f1946debed3cdf6ea578075ed8823b44d9f2ccadfd1f64cc9',
+    'engine': '9596a6d262fd5be261517b899cd536dfa9f66fc3b717675d958322311303f1f2',
+    'player': '9503b6b41cc206ef208b2848a6a2e6b1139cf0e96b94ccf8d70b98287187f32b',
+    'state': '47e9e7ee575a3b932ad61b13d06552ba9e5fae56a404ca1bc9c30c4c68e31d23',
+    'types': '29f3ffd6ef0c3c3730516a266a64481a41439055052f67f1318bf5be085393c0',
+}
 
 
 def clone(state):
@@ -59,12 +66,14 @@ def fast_engine_type():
     from .client import reference
 
     reference()
-    from openhex import engine
+    from openhex import board, dice, engine, player, state, types
 
     # Bind the pinned entry point to a private globals mapping. The reference
     # module, ordinary arena tables and every rules method stay untouched.
-    if sha256(Path(engine.__file__).read_bytes()).hexdigest() != ENGINE_SHA256:
-        raise ValueError('typed state copying requires its pinned OpenHex engine')
+    for module in (board, dice, engine, player, state, types):
+        name = module.__name__.rsplit('.', 1)[1]
+        if sha256(Path(module.__file__).read_bytes()).hexdigest() != OPENHEX_COPY_SOURCE[name]:
+            raise ValueError(f'typed state copying requires its pinned OpenHex {name} module')
     original = engine.OpenHexEngine.execute_action
     rules_globals = {**original.__globals__, 'copy': SimpleNamespace(deepcopy=clone)}
     run_action = FunctionType(original.__code__, rules_globals)
