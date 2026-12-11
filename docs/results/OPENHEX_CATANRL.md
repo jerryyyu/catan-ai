@@ -313,3 +313,29 @@ qualification before generating, seals every shard, verifies completed
 shards before resuming, and stops once it can seal the declared corpus.
 Larger 2,048-game shards amortize process startup. The audit fraction
 stays at 16 per 2,048 attempts.
+
+### Production corpus audit
+
+On the producer host, verify the contiguous published replay prefix with
+the original config and the producer revision. The audit reads sealed
+shards only and ignores temporary writes.
+
+```sh
+python scripts/openhex_catanrl_audit.py \
+  --config experiments/openhex-catanrl-selfplay-500k-v1.json \
+  --shards runs/openhex-catanrl-selfplay-500k-v1 \
+  --corpus runs/openhex-catanrl-selfplay-500k-corpus-v1 \
+  --expected-head 2e3e4edc3d041973bccd98e3ed9ff40fcf07bd8e
+```
+
+Once `DONE.json` exists, the same command verifies the selected game
+index, source and comparator identities, 480,000/20,000 game split,
+quality thresholds and per-shard hashes. A data file without a receipt
+can be transient because the producer publishes data first. Check the
+producer before treating that state as an interruption.
+
+If a stopped producer published the final index without `DONE.json`,
+add `--stage-index-recovery <new-directory>`. The helper re-seals from
+the original replay shards, verifies the staged manifest and requires
+the regenerated index to match the original index hash. Both the
+original directory and the replay shards remain available.

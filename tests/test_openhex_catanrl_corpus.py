@@ -62,3 +62,47 @@ def test_seal_rejects_changed_replay_before_publishing(tmp_path):
         seal(tmp_path, config, out)
     assert not (out / 'DONE.json').exists()
     assert not (out / 'games.jsonl').exists()
+
+
+def test_audit_ignores_inflight_data_and_checks_the_final_index(tmp_path):
+    from scripts.openhex_catanrl_audit import audit
+
+    config = fixture(tmp_path)
+    out = tmp_path / 'corpus'
+    (tmp_path / 'shard-00002.jsonl.gz.tmp-4321').write_bytes(b'incomplete')
+    report = audit(config, tmp_path, out, 'a' * 40)
+    assert report['corpus_state'] == 'not_sealed'
+    assert report['sealed_shards'] == 2
+    assert report['completed'] == 3
+    assert report['data_without_receipt'] == []
+    with pytest.raises(ValueError, match='wrong or mixed producer'):
+        audit(config, tmp_path, out, 'b' * 40)
+
+    seal(tmp_path, config, out)
+    report = audit(config, tmp_path, out, 'a' * 40)
+    assert report['corpus_state'] == 'sealed'
+    assert report['selected'] == 3
+    (out / 'games.jsonl').write_text('')
+    with pytest.raises(ValueError, match='manifest does not match'):
+        audit(config, tmp_path, out, 'a' * 40)
+
+
+def test_stage_index_recovery_keeps_original_index_and_requires_exact_match(tmp_path):
+    from scripts.openhex_catanrl_audit import stage_index_recovery
+
+    config = fixture(tmp_path)
+    original = tmp_path / 'corpus'
+    seal(tmp_path, config, original)
+    (original / 'DONE.json').unlink()
+    index = original / 'games.jsonl'
+    raw = index.read_bytes()
+    report = stage_index_recovery(config, tmp_path, original, 'a' * 40, tmp_path / 'recovered')
+    assert report['corpus_state'] == 'sealed'
+    assert index.read_bytes() == raw
+    assert not (original / 'DONE.json').exists()
+
+    index.write_bytes(b'changed')
+    with pytest.raises(ValueError, match='recomputed index differs'):
+        stage_index_recovery(config, tmp_path, original, 'a' * 40, tmp_path / 'rejected')
+    assert index.read_bytes() == b'changed'
+    assert not (original / 'DONE.json').exists()
