@@ -103,9 +103,12 @@ def eligibility(pending, root, manifest):
             content = path.read_bytes()
             if sha256(content).hexdigest() != manifest['shards'][shard]['receipt_sha256']:
                 raise ValueError('fallback audit receipt differs from the corpus manifest')
-            faults = {g['seed']: g['native_fallbacks'] for g in json.loads(content)['games']}
+            faults = {g['seed']: g.get('native_fallbacks') for g in json.loads(content)['games']}
             current = shard
-        yield record, raw, faults[record['seed']]
+        fallback_count = faults[record['seed']]
+        if type(fallback_count) is not int or fallback_count < 0:
+            raise ValueError(f"seed {record['seed']}: missing or invalid native fallback provenance")
+        yield record, raw, fallback_count
 
 
 def label(task, *, verify_masks):
