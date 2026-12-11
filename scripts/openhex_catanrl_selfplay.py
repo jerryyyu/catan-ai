@@ -1,0 +1,91 @@
+"""Generate one sealed shard of full four-seat catanrl self-play replays."""
+
+import argparse
+import concurrent.futures
+import gzip
+from itertools import repeat
+import json
+import multiprocessing
+import os
+from pathlib import Path
+import sys
+from time import perf_counter
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / 'src'))
+
+from catan_ai.engine import BACKEND  # noqa: E402
+from scripts.artifact_guard import publish, refuse_existing, sha256  # noqa: E402
+from scripts.openhex_build import verify  # noqa: E402
+from scripts.openhex_replay_rows import game_rows  # noqa: E402
+from tools.openhex.arena import source_revision  # noqa: E402
+from tools.openhex.catanrl import identity, probe  # noqa: E402
+from tools.openhex.catanrl_selfplay import SELFPLAY_VARIANT, generate_game  # noqa: E402
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--config', type=Path, required=True)
+    parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--shard', type=int, required=True)
+    args = parser.parse_args()
+    config_digest = sha256(args.config)
+    config = json.loads(args.config.read_text())
+    source = source_revision()
+    if (config['kind'] != 'openhex-catanrl-selfplay' or config['status'] != 'ready'
+            or BACKEND != 'cython' or source['dirty']):
+        raise SystemExit('a clean Cython producer and ready self-play declaration are required')
+    first, count = config['seeds']
+    size = config['shard_games']
+    start = args.shard * size
+    if not 0 <= start < count:
+        raise SystemExit('shard is outside the declared seed block')
+    seeds = range(first + start, first + min(start + size, count))
+    data_path = args.out / f'shard-{args.shard:05d}.jsonl.gz'
+    receipt_path = args.out / f'shard-{args.shard:05d}.receipt.json'
+    refuse_existing(data_path, receipt_path)
+    comparator = probe(SELFPLAY_VARIANT)
+    openhex = verify()
+    args.out.mkdir(parents=True, exist_ok=True)
+    os.environ['PYTHONHASHSEED'] = '0'
+    receipt = {'kind': 'openhex-catanrl-selfplay-shard-v1', 'source': source, 'config': config,
+               'config_sha256': config_digest, 'comparator': comparator, 'openhex': openhex,
+               'shard': args.shard, 'engine_backend': BACKEND, 'games': []}
+    started = perf_counter()
+
+    def write(path):
+        context = multiprocessing.get_context('spawn')
+        with (path.open('wb') as output, gzip.GzipFile(filename='', fileobj=output, mode='wb', mtime=0) as stream,
+              concurrent.futures.ProcessPoolExecutor(max_workers=config['workers'], mp_context=context) as pool):
+            results = pool.map(generate_game, seeds, repeat(config['max_actions']))
+            for index, (row, replay) in enumerate(results):
+                record = {k: row[k] for k in ('seed', 'winner_position', 'turns', 'actions', 'healthy', 'truncated',
+                                             'crash', 'rejected', 'action_trace_sha256')}
+                if replay is not None:
+                    if index < config['audit_games_per_shard']:
+                        rows, stats = game_rows(replay)
+                        if len(rows) != 4 * stats['turns_ended']:
+                            raise ValueError('a replay fold lost a seat or a turn')
+                        record['audited_value_rows'] = len(rows)
+                    stream.write(json.dumps(replay, separators=(',', ':')).encode() + b'\n')
+                record['exported'] = replay is not None
+                receipt['games'].append(record)
+        if (identity(ROOT / 'runs/external/catanrl', SELFPLAY_VARIANT) != comparator
+                or verify() != openhex or source_revision() != source or sha256(args.config) != config_digest):
+            raise SystemExit('self-play producer identity changed during the shard')
+
+    publish(data_path, write)
+    receipt['elapsed_s'] = perf_counter() - started
+    receipt['data_sha256'] = sha256(data_path)
+    receipt['completed_games'] = sum(g['exported'] for g in receipt['games'])
+    receipt['truncated_games'] = sum(g['truncated'] for g in receipt['games'])
+    receipt['unhealthy_games'] = sum(not g['healthy'] for g in receipt['games'])
+    publish(receipt_path, lambda path: path.write_text(json.dumps(receipt, indent=2) + '\n'))
+    print(json.dumps({k: receipt[k] for k in ('completed_games', 'truncated_games', 'unhealthy_games',
+                                             'elapsed_s', 'data_sha256')}, indent=2))
+    return int(receipt['completed_games'] != len(seeds))
+
+
+if __name__ == '__main__':
+    sys.exit(main())

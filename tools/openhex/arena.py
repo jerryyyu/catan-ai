@@ -327,7 +327,8 @@ def participant_seed(seed: int, rotation: int, slot: int) -> int:
 # One game
 # ---------------------------------------------------------------------------------------------
 
-def play_game(seed: int, rotation: int, specs: list[str], max_actions: int = 5000) -> tuple[dict, list[float]]:
+def play_game(seed: int, rotation: int, specs: list[str], max_actions: int = 5000, *,
+              capture_replay=None) -> tuple[dict, list[float]]:
     """Play one arena game; returns (per-game row, our seats' think times in ms)."""
     from .client import LocalTable, SeatDriver
     t0 = time.perf_counter()
@@ -418,6 +419,8 @@ def play_game(seed: int, rotation: int, specs: list[str], max_actions: int = 500
             'completed_trades': sum(e['event']['type'] == 'tradeExecuted'
                                     and color in (e['event'].get('player'), e['event'].get('partner')) for e in events),
         }
+    if capture_replay is not None and row['healthy'] and winner is not None:
+        capture_replay(table)
     row['seconds'] = round(time.perf_counter() - t0, 3)
     return row, think
 
