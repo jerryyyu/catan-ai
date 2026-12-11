@@ -30,6 +30,27 @@ def _check_tiles_dtype(config):
         )
 
 
+def served_economic_identity():
+    """The fitted (economic) checkpoint every seat actually loads, refused unless it is the snapshot's served
+    binding (Python: the committed checkpoint; Cython: the parity-bound local copy). Both the candidate and the
+    T9 seats load it through ``load_parameters``, so its digest is part of the receipt identity (Codex HOLD on
+    PR #117 @7a8f15c: a resume under other economic weights must not match)."""
+    import sys
+    root = str(Path(__file__).resolve().parents[2])
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    from tools.openhex.arena import served_economic_binding
+    from .local_checkpoint import select_parameter_checkpoint
+    from .parameter_planner import load_parameters
+    binding = served_economic_binding()
+    select_parameter_checkpoint()  # as bots.make_policy does before every bot
+    _, loaded, path = load_parameters()
+    if loaded != binding['model_hash']:
+        raise ValueError(f'economic checkpoint {path} (sha256 {loaded[:12]}) is not the served binding '
+                         f'{binding["model_hash"][:12]}; a T12 DEV screen plays only the served checkpoint')
+    return {**binding, 'loaded_sha256': loaded}
+
+
 def model_identity(config):
     _check_tiles_dtype(config)
     policies = [config.get('candidate', 'mc'), config.get('control', 'heuristic')]
@@ -39,7 +60,7 @@ def model_identity(config):
         if len(dev) > 1 or {'planner_parameter', 'learned', 'planner_value', 'planner_value_draw'} & set(policies):
             raise ValueError('a T12 DEV arm is evaluated alone, without another pinned checkpoint family')
         from .dev_value_arms import PREFIX, identity
-        return identity(dev[0][len(PREFIX):])
+        return {**identity(dev[0][len(PREFIX):]), 'economic': served_economic_identity()}
     if 'planner_parameter' in policies:
         if {'learned', 'planner_value', 'planner_value_draw'}.intersection(policies):
             raise ValueError('mixed learned checkpoint families require separate evaluations')

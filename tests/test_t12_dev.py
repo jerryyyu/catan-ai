@@ -289,3 +289,51 @@ def test_export_round_trips_a_value_arms_checkpoint(tmp_path, arm):
     torch.save({**torch.load(pt, weights_only=False), 'value_arm': 't12s'}, wrong)
     with pytest.raises(ValueError, match='tiles checkpoint of'):
         ex.main(['--arm', arm, '--pt', str(wrong), '--stem', str(tmp_path / 'x'), '--declaration', str(decl)])
+
+
+python_engine = pytest.mark.skipif(__import__('catan_ai.engine', fromlist=['BACKEND']).BACKEND != 'python',
+                                   reason='the committed economic checkpoint is bound to the Python engine')
+
+
+def _bound_dev_arm(tmp_path, monkeypatch, arm='t12a'):
+    from catan_ai import dev_value_arms
+    meta, _ = synthetic_export(tmp_path / f'value_tiles_dev_{arm}', 9, arm=arm)
+    decl = bound_declaration(tmp_path, arm, meta)
+    monkeypatch.setattr(dev_value_arms, 'declaration_path', lambda a: decl)
+    monkeypatch.setattr(dev_value_arms, 'checkpoint_stem', lambda a: tmp_path / f'value_tiles_dev_{a}')
+    return json.loads((ROOT / 'experiments' / f't12-self-screen-{arm}.json').read_text())
+
+
+def _other_economic_checkpoint(tmp_path):
+    """A valid, source-matched economic checkpoint differing from the served one in one weight."""
+    from catan_ai.parameter_planner import SERVED_CHECKPOINT, load_parameters
+    data = json.loads(Path(SERVED_CHECKPOINT).read_text())
+    data['weights'][0] = data['weights'][0] + 1
+    path = tmp_path / 'planner_parameter.other.json'
+    path.write_text(json.dumps(data))
+    load_parameters(path)  # loads: same source, in-bounds weights
+    return path
+
+
+@python_engine
+def test_dev_identity_binds_the_economic_checkpoint_every_seat_loads(tmp_path, monkeypatch):
+    """Codex HOLD on #117 @7a8f15c: other economic weights at the same source change the identity; an
+    explicit non-served override is refused."""
+    from catan_ai import parameter_planner
+    from catan_ai.bots import make_policy
+    from catan_ai.search_eval import model_identity
+    monkeypatch.delenv('CATAN_PARAMETER_MODEL', raising=False)
+    config = _bound_dev_arm(tmp_path, monkeypatch)
+    served = model_identity(config)
+    other = _other_economic_checkpoint(tmp_path)
+    # another snapshot whose served checkpoint carries other weights: a different identity
+    monkeypatch.setattr(parameter_planner, 'SERVED_CHECKPOINT', other)
+    assert model_identity(config) != served
+    monkeypatch.undo()
+    t9_hash = make_policy('planner_offer_accept', 1).model_hash  # T9's base class (AcceptanceOfferPlanner) loader
+    assert served['economic']['model_hash'] == served['economic']['loaded_sha256'] == t9_hash
+    # this snapshot with an explicit override to those weights: refused
+    config = _bound_dev_arm(tmp_path, monkeypatch)
+    monkeypatch.setenv('CATAN_PARAMETER_MODEL', str(other))
+    with pytest.raises(ValueError, match='not the served binding'):
+        model_identity(config)
