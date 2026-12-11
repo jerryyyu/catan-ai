@@ -69,6 +69,15 @@ def test_early_snapshot_keeps_producer_pin_and_final_holdout(tmp_path):
     out = tmp_path / 'early'
     manifest = seal(tmp_path, config, out, snapshot=(1, 1))
     assert manifest['selection_kind'] == 'early-training-prefix'
+    assert manifest['usage'] == {
+        'selection_kind': 'early-training-prefix',
+        'test_role': 'milestone-validation',
+        'exclude_from_later_training': {
+            'producer_config_sha256': manifest['config_sha256'],
+            'selection_index_sha256': manifest['index_sha256'],
+            'completed_game_interval': [1, 1],
+        },
+    }
     assert manifest['config'] == json.loads(config.read_text())
     assert manifest['config_sha256'] == hashlib.sha256(config.read_bytes()).hexdigest()
     assert manifest['split'] == {'train': [0, 1], 'test': [1, 1]}
@@ -76,6 +85,7 @@ def test_early_snapshot_keeps_producer_pin_and_final_holdout(tmp_path):
     assert [(row['seed'], row['split']) for row in rows] == [(91, 'train'), (93, 'test')]
     full = seal(tmp_path, config, tmp_path / 'full')
     assert full['split']['test'] == [2, 1]
+    assert full['usage'] == {'selection_kind': 'full-corpus', 'test_role': 'final-test'}
     with pytest.raises(ValueError, match='original training block'):
         seal(tmp_path, config, tmp_path / 'overlap', snapshot=(2, 1))
 
