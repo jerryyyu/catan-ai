@@ -13,7 +13,7 @@
       "declaration": "value-data-catanrl-100k.json",
       "validation_games": 1000,
       "pin": {
-        "arrays_sha256": null,
+        "arrays_sha256": "UNBOUND",
         "openhex_commit": "77febb9ff7c16335ec4e2d79009129a834ca400d"
       }
     },
@@ -90,5 +90,5 @@
     "power": 0.82,
     "note": "Provisional planning values borrowed from OH2, not measured on CatanRL. Verify power on the frozen milestone design before enabling training."
   },
-  "launch": "Bind pin.arrays_sha256 to the verified milestone export receipt first. The null draft pin intentionally fails trainer admission."
+  "launch": "Bind pin.arrays_sha256 to the verified milestone export receipt first. The UNBOUND draft pin intentionally fails trainer admission."
 }
