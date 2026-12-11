@@ -5,7 +5,7 @@
  "status": "predeclared",
  "status_note": "scripts/direct_shards.py refuses any status but 'ready'. Jerry flips status to 'ready' (no other field changes) to launch; until then no game under this declaration exists or may be produced.",
  "producer": "scripts/direct_shards.py",
- "selected_policy": null,
+ "selected_policy": "planner_pv2_tiles_p1et_t12dev_explore",
  "policy_options": {
   "p1et_t12dev": "planner_pv2_tiles_p1et_t12dev_explore",
   "served_p1et": "planner_pv2_tiles_va_p1_oh_et_explore"
