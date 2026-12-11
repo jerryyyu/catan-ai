@@ -1,6 +1,7 @@
 """Run and seal the fresh paired T9 versus production catanrl arena benchmark."""
 
 import argparse
+from hashlib import sha256 as digest
 import json
 import os
 from pathlib import Path
@@ -15,8 +16,9 @@ sys.path.insert(0, str(ROOT / 'src'))
 from catan_ai.engine import BACKEND  # noqa: E402
 from scripts.artifact_guard import refuse_existing, sha256  # noqa: E402
 from scripts.openhex_arena import _write, run  # noqa: E402
+from tools.openhex import catanrl  # noqa: E402
 from tools.openhex.arena import (  # noqa: E402
-    STRICT_ENV, _pin_economic_binding, check_artifacts, load_config, pair, source_revision, verify_inventory,
+    STRICT_ENV, _pin_economic_binding, check_artifacts, load_config, pair, parse_seat, source_revision, verify_inventory,
 )
 
 CONFIG = ROOT / 'experiments/openhex-catanrl-paired-v1.json'
@@ -25,7 +27,6 @@ HEALTH_RECEIPT = ROOT / 'runs/openhex-catanrl-compatibility-v1/t9-vs-openhex-v1.
 
 def check_compatibility_receipt(path, expected_sha):
     raw = path.read_bytes()
-    from hashlib import sha256 as digest
     if digest(raw).hexdigest() != expected_sha:
         raise SystemExit('the compatibility receipt does not match the declaration')
     receipt = json.loads(raw)
@@ -48,6 +49,9 @@ def main():
     if config['status'] != 'ready' or BACKEND != 'cython' or source['dirty']:
         raise SystemExit('a ready declaration and clean Cython producer are required')
     comparator = check_compatibility_receipt(args.compatibility_receipt, config['compatibility_receipt_sha256'])
+    for spec, pin in comparator.items():
+        if catanrl.identity(ROOT / 'runs/external/catanrl', parse_seat(spec)['arg']) != pin:
+            raise SystemExit('the installed comparator differs from the health-verified build')
     economic = _pin_economic_binding()
     if economic['python_checkpoint_sha256'] != config['economic_sha256']:
         raise SystemExit('the economic checkpoint differs from the declared release')

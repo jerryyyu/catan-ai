@@ -178,3 +178,14 @@ OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
 The compatibility declaration reuses the diagnostic block to test health and
 compare stock-critic and value-only action traces. A fresh seed block is
 required for the paired T9 and production strength comparison.
+
+The fresh paired benchmark accepts only the sealed passing compatibility
+receipt and its matching native build. Launch the benchmark under Cython
+with the shipped policy weights and a new output directory.
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
+  uv run --group native --with numpy python scripts/cython_run.py -- \
+  uv run --group native --with numpy python scripts/openhex_catanrl_benchmark.py \
+  --out runs/openhex-catanrl-paired-v1
+```
