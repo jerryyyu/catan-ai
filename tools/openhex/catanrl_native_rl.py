@@ -10,6 +10,7 @@ from hashlib import sha256
 import json
 from operator import index
 from pathlib import Path
+from subprocess import check_output
 from time import perf_counter
 
 import numpy as np
@@ -101,7 +102,8 @@ class GreedyOpponentEnv:
             if terminals[self._row] or truncated:
                 self._observation = None
                 # PufferLib uses its terminal flag for both kinds of episode boundary.
-                return Transition(None, float(rewards[self._row]), not truncated, truncated)
+                reward = 0.0 if truncated else float(rewards[self._row])
+                return Transition(None, reward, not truncated, truncated)
         raise RuntimeError('RL environment failed to reach a learner decision or terminal state')
 
     def _masks(self, rows):
@@ -130,7 +132,9 @@ def check_truncation(seat):
             if step.observation is None:
                 if not step.truncated or step.terminated:
                     raise RuntimeError('turn-limited episode did not report a distinct truncation')
-                return
+                if step.reward != 0.0:
+                    raise RuntimeError('truncated episode awarded a nonzero reward')
+                return {'seat': seat, 'truncated': step.truncated, 'reward': step.reward}
             obs = step.observation
         raise RuntimeError('turn-limited episode failed to truncate')
     finally:
@@ -138,6 +142,11 @@ def check_truncation(seat):
 
 
 def smoke():
+    began = perf_counter()
+    project = Path(__file__).resolve().parents[2]
+    source = check_output(['git', '-C', str(project), 'rev-parse', 'HEAD'], text=True).strip()
+    if check_output(['git', '-C', str(project), 'status', '--porcelain'], text=True).strip():
+        raise RuntimeError('the native RL smoke receipt requires clean source')
     torch.set_num_threads(1)
     torch.set_num_interop_threads(1)
     env = GreedyOpponentEnv(map_count=1)
@@ -160,12 +169,17 @@ def smoke():
                 trace.update(obs.features.tobytes())
             else:
                 raise RuntimeError('smoke episode exceeded its learner decision cap')
-        if runs[0]['trace_sha256'] != runs[1]['trace_sha256']:
+        if {k: v for k, v in runs[0].items() if k != 'seconds'} != {
+                k: v for k, v in runs[1].items() if k != 'seconds'}:
             raise RuntimeError('seeded native RL reset failed trace parity')
-        for seat in range(4):
-            check_truncation(seat)
-        print(json.dumps({'policy': env.label, 'pool': env.map_pool['hash'], 'runs': runs,
-                          'validated_learner_seats': list(range(4))}, indent=2))
+        truncations = [check_truncation(seat) for seat in range(4)]
+        print(json.dumps({
+            'kind': 'catanrl-native-rl-smoke-v1', 'source': source, 'policy': env.label,
+            'checkpoint_sha256': CHECKPOINT_SHA, 'pool': env.map_pool['hash'],
+            'config': {'seed': 134, 'pool_seed': 134, 'map_count': 1, 'seat': 0, 'turn_limit': 150,
+                       'episode_count': 2, 'truncation_turn_limit': 7, 'device': 'cpu'},
+            'runs': runs, 'truncation_checks': truncations, 'elapsed_s': perf_counter() - began,
+        }, indent=2))
     finally:
         env.close()
 

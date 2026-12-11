@@ -1,0 +1,49 @@
+{
+ "name": "openhex-setup-rows-v1",
+ "stage": "data (P1OH: fine-tune the P1 placement value net on OpenHex 4p setup settlements)",
+ "decision": "Jerry 2026-12-11: 'Can we also fine tune placement model on OH'. Convert the setup settlements of the public OpenHex 4p replays into P1-encoded afterstate rows, predeclare the P1 fine-tune (experiments/placement-oh.json), convert once, do not train.",
+ "openhex": {
+  "archive": "openhex-archive: index.jsonl (game index) and replays/<id>.json (GET /api/games/<id>/replay), fetched read-only from openhex.io",
+  "mode": "4p",
+  "config": {
+   "victoryPoints": 10,
+   "discardLimit": 7,
+   "numPlayers": 4,
+   "robberMode": "normal",
+   "diceMode": "random",
+   "maxSettlements": 5,
+   "maxCities": 4,
+   "maxRoads": 15
+  },
+  "reference_engine": "bovard/open-hex 77febb9ff7c16335ec4e2d79009129a834ca400d (scripts/openhex_build.py)",
+  "test_first_byte_below": 38,
+  "index_offset": 9000000
+ },
+ "roots": [
+  {
+   "archive": "openhex-archive",
+   "games": 1870,
+   "game_ids_sha256": "93083d55b69b6a3123ed472cc85d286ded4bdbec968f58adbb05d3707bdcfb5b",
+   "test_ids_sha256": "6f5a4560e67660f209deccef581070016f9bed3468165ed47324d26349e3a2c5",
+   "index_note": "index.jsonl of 2026-12-10 08:43 ET: 1,886 4p games; excluded 15 aborted + 1 active; 1,870 selected (1,566 train, 304 test)"
+  }
+ ],
+ "point": "setup_settlement_afterstate",
+ "stride": 1,
+ "max_turns": null,
+ "shard_games": 100,
+ "split": {
+  "train": [
+   9000000,
+   1566
+  ],
+  "test": [
+   9001566,
+   304
+  ]
+ },
+ "same_games_as": "openhex-rows-v1.json (openhex block, roots and split equal; scripts/openhex_setup_rows.check_same_games enforces it): the same 1,870 selected games, indices and train/test split, so the 304 held-out games are unseen by OH1 (oh1a/oh1b) and by every P1OH arm",
+ "encoder": "v2 (1,324 features): value_arms_serving.setup_afterstates (the P1 placement path of the served planner_pv2_tiles_va_p1_oh_et) on tools/openhex/state.reconstruct(decision 'setup_settlement') of the placing seat's filtered state; the row of the logged vertex",
+ "label": "1 if the placing seat's bot is the game's winnerBotId (P1's setup-root convention, experiments/setup-v2-*.json)",
+ "note": "scripts/openhex_setup_rows.py. Fold, selection, split and skip rules are openhex_replay_rows.py's (pinned reference engine, every emitted event equal to the log, conservation, recomputed winner VP). One row per setup settlement placed (8 per game; a seat that leaves during setup keeps the rows it placed, label 0, and the game has fewer). The logged vertex must be one legal candidate of the reconstructed observation (else the game is skipped and listed). The chosen afterstate equals the encoding of the logged post-placement state reconstructed for the setup road (tests/test_openhex_setup_rows.py). 1v1 replays are excluded by the declared mode/config (4p, numPlayers 4). Predeclared 2026-12-11 before conversion; nothing has been trained on these rows. Expected size: ~1,868 converted games x 8 = ~14.9k rows (train ~12.5k / 1,564 games, test ~2.4k / 304 games)."
+}

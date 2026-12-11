@@ -1,0 +1,69 @@
+{
+  "kind": "openhex-arena",
+  "name": "openhex-catanrl-paired-v1",
+  "role": "external-descriptive",
+  "status": "archived",
+  "seeds": [
+    9800000,
+    256
+  ],
+  "max_actions": 5000,
+  "seed_check": "113 origin refs, 248 distinct experiment blobs, 357 intervals at reservation. Zero overlaps.",
+  "artifacts": {
+    "t9": {
+      "stem": "checkpoints/value_tiles_va_t9",
+      "npz_sha256": "a20be3e112c900653f73ec71aeda384f5ba6bcf36303fc189dcc7832fe8891a5",
+      "meta_sha256": "c105c436a4ca2a5c98d646c2f2c7c45a1ac4df1959f9139d0857f7b6badae360"
+    },
+    "p1": {
+      "stem": "checkpoints/value_tiles_va_p1",
+      "npz_sha256": "6220b36f8ee2d1181c2aa17a0d943ad2344aa5a308012fe58f735a8aa3b67655",
+      "meta_sha256": "1f87fefcbd0320a86b98f8abaae19245f1fbef8d73a9fd7f417f6cee01577549"
+    },
+    "t12s": {
+      "stem": "checkpoints/value_tiles_va_t12s",
+      "npz_sha256": "ce4d40a8f3fced3ef6fee01082f67c4a50dfc12e1e3374818588cbcad26a7b3e",
+      "meta_sha256": "5257ce389f8709a2a8957f952845ad368958536ed05c6eea68c61fe6cfaa111f"
+    }
+  },
+  "economic_sha256": "8269f66b07c64a75dcf1a17cb431627fa7dc5b08368859986198026e36bbee5c",
+  "matchups": [
+    {
+      "name": "t9",
+      "candidate": "ours:planner_pv2_tiles_va_t9",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v1",
+        "plugin:tools.openhex.catanrl:make:openhex-v1",
+        "plugin:tools.openhex.catanrl:make:openhex-v1"
+      ]
+    },
+    {
+      "name": "prod",
+      "candidate": "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v1",
+        "plugin:tools.openhex.catanrl:make:openhex-v1",
+        "plugin:tools.openhex.catanrl:make:openhex-v1"
+      ]
+    }
+  ],
+  "analysis": {
+    "alpha": 0.05,
+    "variance_floor": 0.25
+  },
+  "analysis_note": "Use four rotations per seed and report the paired seed-clustered lift and 95% two-sided interval. Keep the compatibility-corrected full critic baseline fixed for both arms. The optimized variant is a separate performance comparison.",
+  "health": {
+    "max_unhealthy": 0,
+    "max_truncated": 0,
+    "max_rejected_actions": 0,
+    "max_external_poll_p95_ms": 150,
+    "max_our_decision_p95_ms": 2000
+  },
+  "budget": {
+    "workers": 8,
+    "total_wall_seconds": 3600
+  },
+  "purpose": "Descriptive comparison of T9 and the deployed production policy in one fixed offline catanrl 4p field. No ladder or promotion claim.",
+  "compatibility_receipt_sha256": "8febc0a1d37c7e33fd96b1be4c47e26a8cb9895e7e3290e72d98df3bca32d8bb",
+  "historical_source": "d857abe24d54d5c1f21e78eb37aa1bd3b09d8f4c"
+}

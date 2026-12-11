@@ -24,37 +24,7 @@ def check_compatibility(expected_core):
         raise RuntimeError('native engine failed the OpenHex road endpoint fixture')
 
 
-def value_only_judge(native):
-    import numpy as np
-    import torch
-    from catanrl.bridge.trading import TradeJudge
-    from catanrl.search.evaluator import BatchEvaluator
-
-    class Critic(BatchEvaluator):
-        def _forward(self, obs, state=None):
-            model = self.model
-            rows = model.backbone.reader(obs)
-            features = model.backbone(obs, rows)
-            present = model._present(rows)
-            values = torch.sigmoid(model.value_head(features, present)) * present
-            return values.new_empty((len(obs), 0)), values
-
-    class Judge(TradeJudge):
-        def _values(self, rows):
-            model = self.native.model
-            if self._critic_model is not model:
-                if not model.shared or model.recurrent:
-                    raise ValueError('value-only trade batching requires the pinned shared stateless model')
-                self._critic = Critic(model, device=self.device, infer_rows=self.infer_rows, mode='fast')
-                self._critic.num_actions = 0
-                self._critic_model = model
-            self.stats['critic_rows'] += len(rows)
-            return np.asarray(self._critic(rows)[1], dtype=np.float64)
-
-    return Judge(native, device='cpu')
-
-
-def main(spec, expected_core=None, variant=None):
+def main(spec, expected_core=None):
     if expected_core:
         check_compatibility(expected_core)
     import torch
@@ -64,7 +34,7 @@ def main(spec, expected_core=None, variant=None):
     torch.set_num_threads(1)
     torch.set_num_interop_threads(1)
     native, label = openhex.native_for(spec, device='cpu')
-    judge = value_only_judge(native) if variant == 'openhex-v1-value-only' else TradeJudge(native, device='cpu')
+    judge = TradeJudge(native, device='cpu')
     seats, clocks = {}, {}
     now = 0
     # One virtual second per poll matches the upstream daemon's default poll interval.
