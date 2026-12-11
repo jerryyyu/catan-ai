@@ -209,9 +209,8 @@ against the reference engine and derives features from each seat's filtered
 view. The action log is retained for a later policy-label conversion.
 
 The production declaration reserves 510,000 attempts for a corpus of exactly
-500,000 completed games, including 20,000 held out by game. The declaration
-stays unarmed until the self-play health and capacity qualification passes.
-The four-game fixture uses a separate seed block.
+500,000 completed games, including 20,000 held out by game. The health and capacity qualification passed and the pinned v1 production
+declaration is running. The four-game fixture uses a separate seed block.
 
 ```sh
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
@@ -313,6 +312,26 @@ qualification before generating, seals every shard, verifies completed
 shards before resuming, and stops once it can seal the declared corpus.
 Larger 2,048-game shards amortize process startup. The audit fraction
 stays at 16 per 2,048 attempts.
+
+### Training data limits
+
+The stored records are authoritative OpenHex event and action replays.
+The current converter emits value-training rows. Policy imitation needs
+a separate converter that reconstructs a legal mask from the acting
+seat's view and verifies the demonstrated action belongs to that mask.
+The replay file alone lacks a per-action fallback label. Receipt
+counters can identify affected games, so an initial policy dataset can
+exclude those games until it has action-level provenance. The first eight
+shards record 400 fallback actions across 216 of 16,355 exported games.
+
+The pinned v1 CatanRL replay undercounts Longest Road in some positions
+with two blocked endpoints. Its policy can therefore make different
+decisions even in games OpenHex completed successfully. The v1 corpus
+also excludes games where the comparator declared a winner before the
+reference engine. This can bias endgame coverage. The first eight
+shards excluded 29 of 16,384 attempts for that reason. The qualified v2
+rules corrections are used in a separate benchmark and have a separate
+producer identity.
 
 ### Production corpus audit
 
