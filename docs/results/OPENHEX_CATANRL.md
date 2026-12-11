@@ -159,11 +159,14 @@ built cppanatron engine. It counts the last road segment into an opponent's
 settlement and stops traversal at that settlement. The official OpenHex
 engine remains authoritative. Compatibility receipts bind the patched board
 source and loaded native binary hashes. The runtime also runs the endpoint
-fixture at admission. The optional `openhex-v1-value-only` variant skips the
-unused policy head during the trade critic's batched scoring.
+fixture at admission. It calls the released trade critic from the local upstream install.
 
 Build the compatibility environment from the Catan AI root after installing
-the stock release above. The build helper edits only the isolated cppanatron checkout, whose submodule includes its own GPL-3.0-or-later license. The compiled build and modified engine source stay local.
+the stock release above. Set `LOCAL_CATANRL_V1_EDITS` to the local build
+artifact from the compatibility diagnostic. Its SHA-256 is
+`817fd35665a9e133ca58010769aa305a0ffe5e5bc8635103a355ecccf992449d`.
+The helper verifies that hash before editing the isolated cppanatron
+checkout. Keep the artifact, source and compiled build out of Git.
 
 ```sh
 project_dir="$PWD"
@@ -172,28 +175,14 @@ compat_dir="$project_dir/runs/external/catanrl-openhex-v1"
 mkdir -p "$compat_dir"
 git -C "$stock_dir/engine/cppanatron" worktree add --detach \
   "$compat_dir/cppanatron" ec0792b470b0d42f46dac140bf46cc4b93a44445
-uv run python scripts/catanrl_openhex_board.py "$compat_dir/cppanatron"
+uv run python scripts/catanrl_openhex_board.py "$compat_dir/cppanatron" \
+  --local-edits "$LOCAL_CATANRL_V1_EDITS"
 (cd "$stock_dir" && UV_PROJECT_ENVIRONMENT="$compat_dir/.venv" uv sync --frozen --python 3.11)
 uv pip install --python "$compat_dir/.venv/bin/python" \
   --reinstall --no-deps "$compat_dir/cppanatron"
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
-  uv run --group native --with numpy python scripts/cython_run.py -- \
-  uv run --group native --with numpy python scripts/openhex_arena.py \
-  --config experiments/openhex-catanrl-compatibility-v1.json \
-  --out runs/openhex-catanrl-compatibility-v1 --workers 4 --quiet
 ```
 
-The compatibility declaration reuses the diagnostic block to test health and
-compare stock-critic and value-only action traces. A fresh seed block is
-required for the paired T9 and production strength comparison.
-
-The fresh paired benchmark accepts only the sealed passing compatibility
-receipt and its matching native build. Launch the benchmark under Cython
-with the shipped policy weights and a new output directory.
-
-```sh
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
-  uv run --group native --with numpy python scripts/cython_run.py -- \
-  uv run --group native --with numpy python scripts/openhex_catanrl_benchmark.py \
-  --out runs/openhex-catanrl-paired-v1
-```
+The historical compatibility and paired declarations are archived here.
+Their original configuration bytes, reports and receipts stay associated with
+their original producer and seeds. Test or screen a future build under a
+fresh declaration and seed block.

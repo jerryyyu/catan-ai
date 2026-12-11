@@ -24,7 +24,7 @@ LABEL = 'POLICY:ppo-4p/main@e3650'
 SEAT_SPEC = 'plugin:tools.openhex.catanrl:make'
 COMPAT_ROOT = ROOT / 'runs/external/catanrl-openhex-v1'
 COMPAT_BOARD_SHA = 'b341dcbf4b1bd6b4c7581098a1679a0bb047cb437447d88510033c25c982f2c7'
-VARIANTS = (None, 'openhex-v1', 'openhex-v1-value-only')
+VARIANTS = (None, 'openhex-v1')
 WORKER = Path(__file__).with_name('catanrl_worker.py')
 
 
@@ -77,7 +77,7 @@ class Runtime:
         interpreter = (COMPAT_ROOT if variant else root) / '.venv/bin/python'
         args = [str(interpreter), '-P', '-s', str(WORKER), SPEC]
         if variant:
-            args.extend([str(compatibility_core()), variant])
+            args.append(str(compatibility_core()))
         env = {key: value for key, value in os.environ.items() if not key.startswith('PYTHON')}
         env.update(PYTHONHASHSEED='0', OPENBLAS_NUM_THREADS='1',
                    VECLIB_MAXIMUM_THREADS='1', OMP_NUM_THREADS='1')

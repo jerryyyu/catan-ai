@@ -119,8 +119,14 @@ def check_roots(cfg, runs, names):
         pin = root.get('pin')
         if pin:  # Codex HOLD @66e1289: the declared dataset digest and its producing engine bind admission
             sealed = json.loads(done.read_text())
-            if sealed.get('arrays_sha256') != pin['arrays_sha256']:
+            if 'arrays_sha256' not in pin and not {'game_ids_sha256', 'test_ids_sha256'} <= set(pin):
+                raise ValueError(f'{name}: a pin binds the arrays digest or the game and test id digests')
+            if 'arrays_sha256' in pin and sealed.get('arrays_sha256') != pin['arrays_sha256']:
                 raise ValueError(f'{name}: shard arrays differ from the pinned dataset digest')
+            # a root predeclared before conversion (placement-oh) pins its game set instead of its unknown digest
+            for key in ('game_ids_sha256', 'test_ids_sha256'):
+                if key in pin and sealed.get(key) != pin[key]:
+                    raise ValueError(f'{name}: sealed {key} differs from the pin')
             if 'openhex_commit' in pin and (sealed.get('openhex') or {}).get('commit') != pin['openhex_commit']:
                 raise ValueError(f'{name}: shards were not produced on the pinned OpenHex engine')
         out[name] = (Path(runs) / root['shards'], decl['split'])

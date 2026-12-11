@@ -2,7 +2,7 @@
   "kind": "openhex-arena",
   "name": "openhex-catanrl-paired-v1",
   "role": "external-descriptive",
-  "status": "ready",
+  "status": "archived",
   "seeds": [
     9800000,
     256
@@ -64,5 +64,6 @@
     "total_wall_seconds": 3600
   },
   "purpose": "Descriptive comparison of T9 and the deployed production policy in one fixed offline catanrl 4p field. No ladder or promotion claim.",
-  "compatibility_receipt_sha256": "8febc0a1d37c7e33fd96b1be4c47e26a8cb9895e7e3290e72d98df3bca32d8bb"
+  "compatibility_receipt_sha256": "8febc0a1d37c7e33fd96b1be4c47e26a8cb9895e7e3290e72d98df3bca32d8bb",
+  "historical_source": "d857abe24d54d5c1f21e78eb37aa1bd3b09d8f4c"
 }
