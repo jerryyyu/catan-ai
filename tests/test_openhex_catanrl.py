@@ -95,3 +95,29 @@ def test_rule_rewriter_refuses_unpinned_local_edits(tmp_path):
     path.write_text('{}')
     with pytest.raises(ValueError, match='differs from the pinned diagnostic'):
         load_edits(path)
+
+
+@pytest.mark.skipif(not REFERENCE.exists(), reason='requires the pinned OpenHex engine')
+@pytest.mark.parametrize('setup', [True, False])
+def test_stripping_static_geometry_before_privacy_filter_matches_reference_view(setup):
+    from tools.openhex.client import hidden_info
+
+    table = LocalTable(901)
+    table.state.is_setup_phase = setup
+    owner = table.state.turn_order[0]
+    other = table.state.turn_order[1]
+    table.state.get_player(owner).hand[table.oh.Resource.ORE] = 2
+    table.state.get_player(other).hand[table.oh.Resource.WHEAT] = 3
+
+    for color in table.colors:
+        expected = hidden_info().filter_state_for_player(table._to_json(table.state), color)
+        table._strip(expected)
+        table._rename(expected)
+        assert table.view(color)['state'] == expected
+
+    public = table.view(owner.value)['state']
+    visible_other = next(player for player in public['players'] if player['color'] == other.value)
+    assert visible_other['hand'] == {}
+    assert visible_other['handSize'] == 3
+    assert ('tiles' in public['board']) == setup
+    assert ('ports' in public['board']) == setup
