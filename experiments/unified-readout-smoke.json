@@ -1,0 +1,13 @@
+{
+  "name": "unified-readout-smoke-v1",
+  "purpose": "Check that an encode-once model can train and score T9's same candidate set. This is a distillation and latency smoke test, not a gameplay result.",
+  "fit_seeds": [3100000, 3100007],
+  "test_seeds": [3100008, 3100011],
+  "decision_stride": 3,
+  "candidates": 4,
+  "epochs": 10,
+  "seed": 77,
+  "threads": 1,
+  "compute_budget_seconds": 300,
+  "smoke_bar": {"minimum_rank_agreement": 0.6, "maximum_p95_scoring_seconds": 0.05}
+}
