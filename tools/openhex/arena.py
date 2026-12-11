@@ -266,12 +266,20 @@ def parse_seat(spec: str) -> dict:
     raise ValueError(f'unknown seat spec {spec!r} (ours:<policy> | native:random | plugin:<module>:<factory>[:<arg>])')
 
 
+def _diagnostic_factory(policy):
+    from . import cr100k
+
+    return cr100k.make_policy if policy == cr100k.POLICY else None
+
+
 def make_seat(spec: str, table, color: str, seed: int, game_id: str):
     """The participant for ``spec`` at ``color`` of ``table``."""
     seat = parse_seat(spec)
     if seat['kind'] == 'ours':
         from .client import SeatDriver
-        return SeatDriver(table.client(color), _recording_bridge()(seat['policy'], seed=seed), game_id)
+        factory = _diagnostic_factory(seat['policy'])
+        bridge = _recording_bridge()(seat['policy'], seed=seed, factory=factory)
+        return SeatDriver(table.client(color), bridge, game_id)
     if seat['kind'] == 'native':
         return NativeRandomBot(table, color, seed)
     factory = getattr(importlib.import_module(seat['module']), seat['factory'])
@@ -986,7 +994,8 @@ def admit(config: dict) -> dict | None:
         elif seat['kind'] == 'ours':
             from catan_ai.bots import make_policy
             try:
-                policy = make_policy(seat['policy'], 0)
+                factory = _diagnostic_factory(seat['policy'])
+                policy = factory(0) if factory is not None else make_policy(seat['policy'], 0)
                 ident = getattr(policy, 'admission_identity', None)
                 ident = dict(ident() if callable(ident) else {})
                 meta = getattr(getattr(policy, 'net', None), 'meta', None) or {}

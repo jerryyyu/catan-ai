@@ -1,0 +1,86 @@
+{
+  "kind": "openhex-arena",
+  "name": "openhex-p1et-cr100k-dev",
+  "role": "dev",
+  "status": "ready",
+  "stage": "diagnostic gameplay screen only, after the sealed milestone offline gate did not pass",
+  "question": "Does the 100k CatanRL value fine-tune improve win rate if only the P1+E+T actions-phase value weights change?",
+  "offline_gate_sha256": "1636f2e7636c86083e38e2a5665dad777605448faf023013f1e77ff8c94a0ac3",
+  "production_source": "a56d138e977c69fd6b1b0c77f2f4df5e086aa2ae",
+  "selected_arm": "cr100k",
+  "arm_pins": {
+    "cr100k": {
+      "arm": "cr100k",
+      "pt_sha256": "7c8df67f4ea8abf13294f3cb5f3a6022ee07092078f51b35454ca8ecd9ea1a9b",
+      "npz_sha256": "6e3431820d0674a91222f39e4a486db51ca36087a595c01f1a678eb6f46e4d73"
+    }
+  },
+  "artifacts": {
+    "cr100k": {
+      "stem": "runs/cr100k-diagnostic-artifact/cr100k",
+      "npz_sha256": "6e3431820d0674a91222f39e4a486db51ca36087a595c01f1a678eb6f46e4d73",
+      "meta_sha256": "d5f5ee144a7edc401d68ae1133b724485c56141e1e3bdf5638722d8b8db5bc5c"
+    }
+  },
+  "seeds": [
+    9952000,
+    256
+  ],
+  "max_actions": 5000,
+  "ladder_config": {
+    "victory_points": 10,
+    "discard_limit": 7,
+    "num_players": 4,
+    "robber_mode": "normal",
+    "dice_mode": "random"
+  },
+  "matchups": [
+    {
+      "name": "cr100k",
+      "candidate": "ours:planner_pv2_tiles_p1et_cr100kdev",
+      "opponents": [
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s"
+      ]
+    },
+    {
+      "name": "prod",
+      "candidate": "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+      "opponents": [
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s"
+      ]
+    }
+  ],
+  "analysis": {
+    "alpha": 0.05,
+    "variance_floor": 0.25
+  },
+  "gates": [
+    {
+      "field": "3x-prod",
+      "candidate": "cr100k",
+      "control": "prod",
+      "min_lcb": 0.0,
+      "min_point": 0.03,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.05,
+      "planning_sigma": 0.3
+    }
+  ],
+  "power": {
+    "alternative_effect": 0.05,
+    "planning_sigma": 0.3,
+    "power": 0.8,
+    "planning_sigma_source": "Sealed openhex-prod-t9-dev-v1 f1-prod versus f1-t9, paired board SD 0.22728 (240 boards). Round up above the 0.25 floor to 0.30.",
+    "planning_receipt_sha256": [
+      "5398d7a47442ef55c6e1a6aa2e9da23c5289e3c620f91e982e186cfc04f8a34a",
+      "0d2ce972839311e1e261d8e83dc67ba1adffacf4960f7e10d9124a5a567aa530"
+    ]
+  },
+  "health": "Report all truncations and require zero in both arms for a clean readout. Report per-game outcomes, paired win-rate interval and runtime.",
+  "decision": "Any result is diagnostic. A gameplay win does not change the offline gate or the production policy."
+}
