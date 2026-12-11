@@ -5,13 +5,14 @@ import json
 
 import pytest
 
-from scripts.openhex_catanrl_combined import certify
+from scripts.openhex_catanrl_combined import certify, certify_original
 from scripts.openhex_catanrl_corpus import seal
 
 
-def fixture(tmp_path, *, first=91, comparator=None):
-    cfg = {'kind': 'openhex-catanrl-selfplay', 'status': 'ready', 'seeds': [first, 4], 'shard_games': 2, 'audit_games_per_shard': 1,
-           'completed_games_target': 3, 'selection': {'train_completed_games': 2, 'held_out_completed_games': 1},
+def fixture(tmp_path, *, first=91, comparator=None, games=3):
+    cfg = {'kind': 'openhex-catanrl-selfplay', 'status': 'ready', 'seeds': [first, games + 1],
+           'shard_games': 2, 'audit_games_per_shard': 1, 'completed_games_target': games,
+           'selection': {'train_completed_games': games - 1, 'held_out_completed_games': 1},
            'qualification': {'minimum_completed_fraction': .75, 'max_rejected_actions': 0}}
     comparator = comparator or {}
     if 'graph_kernel' in comparator:
@@ -23,7 +24,8 @@ def fixture(tmp_path, *, first=91, comparator=None):
     trace = hashlib.sha256(json.dumps(action_log, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     game = {'winner_position': 1, 'actions': 1, 'healthy': True, 'truncated': False, 'crash': None, 'rejected': [0] * 4,
             'exported': True, 'action_trace_sha256': trace, 'audited_value_rows': 4}
-    for shard, seeds in enumerate(((first, first + 1), (first + 2, first + 3))):
+    for shard, start in enumerate(range(first, first + games + 1, 2)):
+        seeds = range(start, min(start + 2, first + games + 1))
         data_path = tmp_path / f'shard-{shard:05d}.jsonl.gz'
         rows, records = [], []
         for seed in seeds:
@@ -40,7 +42,8 @@ def fixture(tmp_path, *, first=91, comparator=None):
                    'config_sha256': hashlib.sha256(config.read_bytes()).hexdigest(), 'engine_backend': 'cython',
                    'source': {'head': 'a' * 40, 'dirty': False}, 'openhex': {}, 'comparator': comparator,
                    'games': deepcopy(records), 'completed_games': len(rows), 'unhealthy_games': 0,
-                   'truncated_games': 2 - len(rows), 'data_sha256': hashlib.sha256(data_path.read_bytes()).hexdigest()}
+                   'truncated_games': len(seeds) - len(rows),
+                   'data_sha256': hashlib.sha256(data_path.read_bytes()).hexdigest()}
         (tmp_path / f'shard-{shard:05d}.receipt.json').write_text(json.dumps(receipt))
     return config
 
@@ -107,3 +110,32 @@ def test_combined_corpus_rejects_overlap_and_tampering(tmp_path):
     with pytest.raises(ValueError, match='unexpected receipt or shard inventory'):
         certify(prefix, valid, output, expected=((2, 1), (2, 1)))
     assert not output.exists()
+
+
+def test_original_corpus_keeps_milestone_validation_out_of_training(tmp_path):
+    config = fixture(tmp_path, games=4, comparator={'variant': 'openhex-v1-tight-batch'})
+    full = tmp_path / 'corpus'
+    manifest = seal(tmp_path, config, full)
+    prefix = tmp_path / 'prefix'
+    prefix.mkdir()
+    lines = (full / 'games.jsonl').read_bytes().splitlines(keepends=True)
+    early = lines[0] + lines[1].replace(b'"split":"train"', b'"split":"test"')
+    (prefix / 'games.jsonl').write_bytes(early)
+    prefix_manifest = dict(manifest, selection_kind='early-training-prefix',
+                           split={'train': [0, 1], 'test': [1, 1]}, selected=2,
+                           shards=manifest['shards'][:2], index_sha256=hashlib.sha256(early).hexdigest())
+    (prefix / 'DONE.json').write_text(json.dumps(prefix_manifest))
+    report = certify_original((prefix, tmp_path, config), (full, tmp_path, config),
+                              tmp_path / 'SPLITS.json', expected=((1, 1), (1, 1)))
+    assert report['counts'] == {'train': 2, 'milestone_validation': 1, 'final_test': 1}
+    assert report['roles'] == {'train': [[0, 1], [2, 1]], 'milestone_validation': [1, 1], 'final_test': [3, 1]}
+    assert (full / 'games.jsonl').read_bytes() == b''.join(lines)
+
+    swapped = early.replace(b'"seed":93', b'"seed":94')
+    (prefix / 'games.jsonl').write_bytes(swapped)
+    prefix_manifest['index_sha256'] = hashlib.sha256(swapped).hexdigest()
+    (prefix / 'DONE.json').write_text(json.dumps(prefix_manifest))
+    with pytest.raises(ValueError, match='selection differs'):
+        certify_original((prefix, tmp_path, config), (full, tmp_path, config),
+                         tmp_path / 'BAD.json', expected=((1, 1), (1, 1)))
+    assert not (tmp_path / 'BAD.json').exists()

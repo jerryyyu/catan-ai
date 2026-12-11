@@ -1,6 +1,7 @@
-"""Verify and describe one CatanRL corpus across two independently sealed producers."""
+"""Verify the final CatanRL data splits for either producer handoff outcome."""
 
 import argparse
+from contextlib import closing
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -83,14 +84,70 @@ def certify(prefix, continuation, out, *, expected=EXPECTED):
     return report
 
 
+def certify_original(prefix, full, out, *, expected=EXPECTED):
+    """Keep the milestone validation games excluded if the original producer finishes the corpus."""
+    refuse_existing(out)
+    (early_train, milestone), (later_train, final) = expected
+    prefix_dir, prefix_shards, config = prefix
+    full_dir, full_shards, full_config = full
+    early, early_raw = read_source(prefix_dir, config, (early_train, milestone), early=True)
+    train_end = early_train + milestone + later_train
+    whole, whole_raw = read_source(full_dir, full_config, (train_end, final), early=False)
+    if (early['config_sha256'] != whole['config_sha256'] or early['identity'] != whole['identity']
+            or whole['identity']['engine_backend'] != 'cython'
+            or whole['identity']['comparator'].get('variant') != 'openhex-v1-tight-batch'):
+        raise ValueError('the full corpus does not belong to the original producer')
+
+    with closing(jobs(prefix_dir, prefix_shards, early)) as early_games:
+        for i, (record, _) in enumerate(jobs(full_dir, full_shards, whole)):
+            if i < early['selected']:
+                selected, _ = next(early_games)
+                if dict(selected, split='train') != record:
+                    raise ValueError(f'game index {i}: milestone is not the original producer prefix')
+        if next(early_games, None) is not None:
+            raise ValueError('the full corpus ends before the milestone prefix')
+    if ((prefix_dir / 'DONE.json').read_bytes() != early_raw
+            or (full_dir / 'DONE.json').read_bytes() != whole_raw):
+        raise ValueError('an input manifest changed during verification')
+
+    report = {
+        'kind': 'openhex-catanrl-original-corpus-splits-v1',
+        'selected': whole['selected'],
+        'counts': {'train': early_train + later_train, 'milestone_validation': milestone, 'final_test': final},
+        'corpus': str(full_dir.resolve()), 'shards': str(full_shards.resolve()),
+        'done_sha256': sha256(whole_raw).hexdigest(), 'index_sha256': whole['index_sha256'],
+        'config_sha256': whole['config_sha256'], 'producer': whole['identity'],
+        'milestone_done_sha256': sha256(early_raw).hexdigest(), 'milestone_index_sha256': early['index_sha256'],
+        'roles': {
+            'train': [[0, early_train], [early_train + milestone, later_train]],
+            'milestone_validation': [early_train, milestone],
+            'final_test': [train_end, final],
+        },
+    }
+    publish(out, lambda path: path.write_text(json.dumps(report, indent=2) + '\n'))
+    return report
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ('prefix', 'prefix-shards', 'continuation', 'continuation-shards', 'continuation-config', 'out'):
+    for name in ('prefix', 'prefix-shards', 'out'):
         parser.add_argument(f'--{name}', type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--continuation', type=Path)
+    mode.add_argument('--original-full', type=Path)
+    for name in ('continuation-shards', 'continuation-config', 'original-shards'):
+        parser.add_argument(f'--{name}', type=Path)
     args = parser.parse_args()
     prefix_config = ROOT / 'experiments/openhex-catanrl-selfplay-500k-v1.json'
-    result = certify((args.prefix, args.prefix_shards, prefix_config),
-                     (args.continuation, args.continuation_shards, args.continuation_config), args.out)
+    prefix = (args.prefix, args.prefix_shards, prefix_config)
+    if args.original_full:
+        if not args.original_shards or args.continuation_shards or args.continuation_config:
+            parser.error('--original-full requires --original-shards')
+        result = certify_original(prefix, (args.original_full, args.original_shards, prefix_config), args.out)
+    else:
+        if not args.continuation_shards or not args.continuation_config or args.original_shards:
+            parser.error('--continuation requires --continuation-shards and --continuation-config')
+        result = certify(prefix, (args.continuation, args.continuation_shards, args.continuation_config), args.out)
     print(json.dumps(result['counts'], indent=2))
 
 

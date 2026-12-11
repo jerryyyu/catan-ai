@@ -384,6 +384,13 @@ receipt describes 475,000 training games, 5,000 milestone validation
 games, and 20,000 final test games. It references the two existing
 manifests by hash, so either feature export can use its own verified input.
 
+If the original producer completes all 500,000 games, pass its full corpus
+and raw shards as `--original-full` and `--original-shards` to the same tool,
+alongside `--prefix`, `--prefix-shards`, and `--out`. It verifies that every
+milestone game matches the full sealed prefix. Use the receipt's two training
+intervals, [0, 95,000) and [100,000, 480,000), for later training. The original
+producer's unfiltered train split includes the reserved milestone games.
+
 After a passing Ultra qualification, use
 `scripts/openhex_catanrl_bind_continuation.py --qualification <qualification-dir>
 --out <new-continuation-config>`. It recomputes the comparison against both
