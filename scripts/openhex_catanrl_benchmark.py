@@ -20,11 +20,26 @@ from tools.openhex.arena import (  # noqa: E402
 )
 
 CONFIG = ROOT / 'experiments/openhex-catanrl-paired-v1.json'
+HEALTH_RECEIPT = ROOT / 'runs/openhex-catanrl-compatibility-v1/t9-vs-openhex-v1.json'
+
+
+def check_compatibility_receipt(path, expected_sha):
+    raw = path.read_bytes()
+    from hashlib import sha256 as digest
+    if digest(raw).hexdigest() != expected_sha:
+        raise SystemExit('the compatibility receipt does not match the declaration')
+    receipt = json.loads(raw)
+    rows = verify_inventory(receipt, 'compatibility receipt')
+    if (len(rows) != 256 or receipt['unhealthy'] or receipt['truncated'] or receipt['rejected_actions']
+            or receipt['engine_backend'] != 'cython' or receipt['source']['dirty']):
+        raise SystemExit('the compatibility receipt failed its health conditions')
+    return receipt['catanrl']
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--compatibility-receipt', type=Path, default=HEALTH_RECEIPT)
     args = parser.parse_args()
     report_path = args.out / 'paired-report.json'
     refuse_existing(report_path)
@@ -32,6 +47,7 @@ def main():
     source = source_revision()
     if config['status'] != 'ready' or BACKEND != 'cython' or source['dirty']:
         raise SystemExit('a ready declaration and clean Cython producer are required')
+    comparator = check_compatibility_receipt(args.compatibility_receipt, config['compatibility_receipt_sha256'])
     economic = _pin_economic_binding()
     if economic['python_checkpoint_sha256'] != config['economic_sha256']:
         raise SystemExit('the economic checkpoint differs from the declared release')
@@ -55,6 +71,8 @@ def main():
         receipt = json.loads(path.read_text())
         if before != sha256(path) or receipt['config_sha256'] != config_sha or receipt['source'] != source:
             raise SystemExit(f'{name}: unexpected producer, declaration or altered receipt')
+        if receipt['catanrl'] != comparator:
+            raise SystemExit(f'{name}: comparator differs from the health-verified build')
         verify_inventory(receipt, name)
         receipts[name] = receipt
         poll = receipt['external_poll_ms']['poll_ms']['p95']
