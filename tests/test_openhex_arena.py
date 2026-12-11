@@ -598,6 +598,27 @@ def test_admission_record_for_plain_seats(tmp_path, monkeypatch):
     assert arena.admit({**config, 'role': 'smoke'}) is None
 
 
+def test_admission_seals_a_placement_net_next_to_the_value_net(tmp_path, monkeypatch):
+    """P1 seats carry two pinned nets (play value net, setup placement net); admission seals both."""
+    from types import SimpleNamespace
+    monkeypatch.setenv(arena.STRICT_ENV, '0')   # teardown removes what admit() sets
+    config, _ = _dev_config(tmp_path, monkeypatch, specs=[
+        ('a', 'ours:p1_like', ['native:random'] * 3), ('b', 'ours:t9_like', ['native:random'] * 3)])
+    nets = {'p1_like': ('v' * 64, 's' * 64), 't9_like': ('v' * 64, None)}
+
+    def fake(name, seed):
+        value, setup = nets[name]
+        policy = SimpleNamespace(net=SimpleNamespace(meta={'npz_sha256': value}), model_hash=None)
+        if setup:
+            policy.setup_net = SimpleNamespace(meta={'npz_sha256': setup})
+        return policy
+    monkeypatch.setattr('catan_ai.bots.make_policy', fake)
+    record = arena.admit(config)
+    assert record['policies']['ours:p1_like'] == {'policy': 'p1_like', 'value_npz_sha256': 'v' * 64,
+                                                  'setup_npz_sha256': 's' * 64, 'model_hash': None}
+    assert 'setup_npz_sha256' not in record['policies']['ours:t9_like']
+
+
 def test_cli_refuses_an_underpowered_ready_dev_config_before_any_game(tmp_path, monkeypatch):
     from scripts import openhex_arena as cli
     monkeypatch.setenv(arena.STRICT_ENV, '0')   # teardown removes what admit() sets
