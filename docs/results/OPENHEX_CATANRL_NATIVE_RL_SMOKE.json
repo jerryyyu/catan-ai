@@ -1,0 +1,73 @@
+{
+  "kind": "catanrl-native-rl-smoke-v1",
+  "source": "4804b5edc14261469c5ed52cd1223af1a127385b",
+  "policy": "POLICY:ppo-4p/main@e3650",
+  "checkpoint_sha256": "096bbe1af8a6c55c849cf42dd51f7e7612f7425dfb0ff680cd6169eba1187213",
+  "pool": "c23c488054bd4683",
+  "config": {
+    "seed": 134,
+    "pool_seed": 134,
+    "map_count": 1,
+    "seat": 0,
+    "turn_limit": 150,
+    "episode_count": 2,
+    "truncation_turn_limit": 7,
+    "device": "cpu"
+  },
+  "runs": [
+    {
+      "decisions": 126,
+      "terminated": true,
+      "truncated": false,
+      "reward": 0.0,
+      "trace_sha256": "91e1da750f2fd5f9e5cd20d09fe942273293481df292190ab0920416e81aaeb4",
+      "seconds": 0.20645649987272918
+    },
+    {
+      "decisions": 126,
+      "terminated": true,
+      "truncated": false,
+      "reward": 0.0,
+      "trace_sha256": "91e1da750f2fd5f9e5cd20d09fe942273293481df292190ab0920416e81aaeb4",
+      "seconds": 0.2085880001541227
+    }
+  ],
+  "truncation_checks": [
+    {
+      "seat": 0,
+      "truncated": true,
+      "reward": 0.0
+    },
+    {
+      "seat": 1,
+      "truncated": true,
+      "reward": 0.0
+    },
+    {
+      "seat": 2,
+      "truncated": true,
+      "reward": 0.0
+    },
+    {
+      "seat": 3,
+      "truncated": true,
+      "reward": 0.0
+    }
+  ],
+  "elapsed_s": 1.3036421670112759,
+  "release": {
+    "commit": "03037f56d5337ff14112c8ba5eab026f8ce20433",
+    "checkpoint_sha256": "096bbe1af8a6c55c849cf42dd51f7e7612f7425dfb0ff680cd6169eba1187213",
+    "spec": "POLICY:ckpt=ppo-4p/main@e3650#813b2c61338f",
+    "trades": true,
+    "release_files_sha256": {
+      "config.json": "459f5053489f0b3eb0322cfc41a23823197654ffb3d8c5132b9b19ff921e333a",
+      "run.json": "9d86ee8f23a6edc90160d24a022191a687b0a00f22d3677426cc802a7a02b3db"
+    },
+    "submodule_commits": [
+      "ec0792b470b0d42f46dac140bf46cc4b93a44445",
+      "75368408464fd777183b16c9dd35a6aa0fc19e0b",
+      "2120ee6d72bcc65383414637ebd1dca59ffd0cff"
+    ]
+  }
+}
