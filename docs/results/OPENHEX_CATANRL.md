@@ -313,3 +313,45 @@ qualification before generating, seals every shard, verifies completed
 shards before resuming, and stops once it can seal the declared corpus.
 Larger 2,048-game shards amortize process startup. The audit fraction
 stays at 16 per 2,048 attempts.
+
+## OpenHex rules comparator v2
+
+The first fresh paired benchmark finished on HOLD. T9 went 89/1,024 and
+production went 126/1,024. Ten production games hit premature replay
+terminals, which failed the zero-unhealthy gate. The raw scores are
+descriptive. See the [verified report](https://github.com/jerryyyu/catan-ai/issues/138#issuecomment-7624422495).
+
+The v2 build checks victory at the start of the winning seat's own turn or
+when that seat reaches the target during its turn. A live position only
+bounds the turn owner's hidden victory points, while the tracker retains
+bounds learned on prior turns. Longest Road counts routes between two
+blocked endpoints and resolves cut-road ties by the OpenHex incumbent and
+minimum-length rules. The isolated candidate closed all ten benchmark
+failures and nine corpus failures in targeted replays. See the
+[diagnostic receipt](https://github.com/jerryyyu/catan-ai/issues/138#issuecomment-7624579137).
+
+After the stock and v1 dependencies above are available, build v2 and
+run its fresh qualification from a clean checkout with the pinned P1 and
+T12s weights available:
+
+```sh
+python3 -m tools.openhex.catanrl_rules \
+  --local-edits runs/openhex-catanrl-rules-diagnostic-v2/rules-edits.json
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
+  uv run --group native --with numpy python scripts/cython_run.py -- \
+  uv run --group native --with numpy python scripts/openhex_catanrl_qualify.py \
+  --out runs/openhex-catanrl-qualification-v2
+```
+
+The edit artifact stays local and is required for the build. Its SHA-256
+is `6cd83ff57e8f797c22c7dcee88ac4f35f9a27f78755f61ec7887f3e955ee372d`.
+It is available in the original isolated self-play diagnostic checkout.
+The v2 variant is a modified offline opponent that uses the released weights.
+The helper uses a distinct local build directory and hashes the four
+rewritten sources, the Python overlay and the loaded native extension.
+Both arms rotate production across all four seats on 64 fresh boards.
+Use the faster tight-batch arm only when both arms pass health, all 256
+action traces and winners match, and tight improves throughput by at
+least 20%. A production-strength comparison still requires a separate
+fresh seed block and the exact admitted comparator. The existing 500,000
+game corpus keeps its original producer.
