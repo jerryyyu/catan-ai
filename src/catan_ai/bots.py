@@ -213,6 +213,9 @@ def make_policy(name: str, seed: int) -> Policy:
     if name in OPENHEX_TUNED_P1:
         from .openhex_tuned import make as make_openhex_tuned
         return make_openhex_tuned(OPENHEX_TUNED_P1[name], rng, base='p1')
+    if name == 'planner_pv2_tiles_p1et_t12dev':  # P1+E+T on the selected T12 DEV net (openhex-p1et-t12-dev); never served
+        from .openhex_p1et_t12 import make as make_p1et_t12
+        return make_p1et_t12(rng)
     if name.startswith('planner_pv2_tiles_t12dev_'):  # T12 DEV candidates (experiments/t12-dev.json); never served
         from .dev_value_arms import make as make_dev_arm
         return make_dev_arm(name[len('planner_pv2_tiles_t12dev_'):], rng)

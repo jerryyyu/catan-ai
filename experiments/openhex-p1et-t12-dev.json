@@ -1,0 +1,155 @@
+{
+ "kind": "openhex-arena",
+ "name": "openhex-p1et-t12-dev",
+ "role": "dev",
+ "status": "predeclared",
+ "status_note": "The arena refuses any status but 'ready', and admission refuses while selected_arm is null. Launch is two commits: (1) set selected_arm only, by selection_rule, citing the three t12-self-screen receipts; (2) Jerry flips status to 'ready' (no other field changes). Until then no game under this declaration exists or may be produced.",
+ "stage": "dev (paired OpenHex arena STRENGTH screen vs 3x P1+E+T; control = P1+E+T)",
+ "declared": "2026-12-11, before any game of this declaration. Upstream results known at declaration: t12b's self screen PASS (+2.34 pp, LCB +0.83 pp) and t12a's non-significant self-screen result; t12s's self-screen result was not yet known. No smoke was played; sizing uses the completed openhex-p1-et-dev-v1 receipts.",
+ "amendments": [],
+ "decision": "Jerry 2026-12-10 ('yes'): after P1+E+T passed vs 3x P1 (experiments/openhex-p1-et-dev.json: +6.25 pp, LCB +3.60 pp, 240 seeds 9720000+) and was approved for promotion, screen whether a T12 value net stacks with E+T. E scores settle-now sequences with the value-net PV comparison, so a better net may improve it.",
+ "question": "Does the selected T12 DEV value net, in place of T9 as P1+E+T's actions-phase value net, beat P1+E+T in a 3x P1+E+T field?",
+ "strength": {
+  "judged_on": "Win rate against 3x P1+E+T in the OpenHex arena.",
+  "ladder": "Nothing is registered, renamed or run on the OpenHex ladder by this declaration or its branch; a DEV net is never served."
+ },
+ "candidate": "planner_pv2_tiles_p1et_t12dev = planner_pv2_tiles_va_p1_oh_et (P1 setup net, E and T on with the constants of experiments/openhex-tuned-dev.json, A off, served economic checkpoint) with only its actions-phase value net replaced by the selected T12 DEV arm, loaded by src/catan_ai/dev_value_arms.load_dev_net from the npz pinned in arm_pins[selected_arm] (src/catan_ai/openhex_p1et_t12.py). On the same value-net bytes it is P1+E+T action for action (tests/test_openhex_p1et_t12.py). Never served.",
+ "control": "planner_pv2_tiles_va_p1_oh_et (P1+E+T: value net T9 npz a20be3e1..., placement net P1 npz 6220b36f..., both RELEASE_NPZ pins)",
+ "selection_rule": {
+  "rule": "The candidate arm is the one with the highest T13-test offline AUC (experiments/value-t12.json gate.selection, value-t12-v1 receipts) among the arms whose t12-self-screen-<arm> gate PASSes (its sealed receipt summary.pass is true under its declared gates). Ties go to the smaller net (t12a or t12s over the 6-layer t12b); between the equal-size t12a and t12s, the higher T13 AUC lower bound. If no arm's self screen passes, this screen is not run and that outcome is recorded here as an amendment.",
+  "offline_t13_auc_gain_over_t9": {
+   "t12a": {
+    "point": 0.0043,
+    "lcb": 0.0037
+   },
+   "t12b": {
+    "point": 0.0043,
+    "lcb": 0.0037
+   },
+   "t12s": {
+    "point": 0.0058,
+    "lcb": 0.005
+   }
+  },
+  "offline_note": "All three arms passed the value-t12 offline gate. Values as recorded for the value-t12-v1 receipts; the launch commit compares the receipts' full-precision T13 AUC points.",
+  "self_screens": [
+   "experiments/t12-self-screen-t12a.json",
+   "experiments/t12-self-screen-t12b.json",
+   "experiments/t12-self-screen-t12s.json"
+  ],
+  "launch": "A commit that changes only selected_arm (one of arm_pins), with the self-screen verdicts and the rule's arithmetic in its message, then the status flip to 'ready'."
+ },
+ "selected_arm": null,
+ "arm_pins": {
+  "t12a": {
+   "arm": "t12a",
+   "pt_sha256": "9f05ae03da7e70cc2f079c343008c35c960df9759837a3c76b510ab5a235d362",
+   "npz_sha256": "2b3ea011844e6c386f295a58a4f9fdfafe80e9af6988a801a83c5f6201a78937",
+   "stem": "checkpoints/value_tiles_dev_t12a",
+   "dev_screen": "t12-self-screen-t12a"
+  },
+  "t12b": {
+   "arm": "t12b",
+   "pt_sha256": "9c46eb63de88426617148f2636a4a9d51a010f092b9d042c72d74217d65289f2",
+   "npz_sha256": "3c80bca27d2985f9841ffa62b27184fcc0f12e391660895a7e6a54d94e81b7d4",
+   "stem": "checkpoints/value_tiles_dev_t12b",
+   "dev_screen": "t12-self-screen-t12b"
+  },
+  "t12s": {
+   "arm": "t12s",
+   "pt_sha256": "570f2b3db7d51c02ab67ecb16c890b06bd8507a0e1f186b05d332f42d89bbb6e",
+   "npz_sha256": "ce4d40a8f3fced3ef6fee01082f67c4a50dfc12e1e3374818588cbcad26a7b3e",
+   "stem": "checkpoints/value_tiles_dev_t12s",
+   "dev_screen": "t12-self-screen-t12s"
+  }
+ },
+ "arm_pins_source": "Copied from the artifact pins bound on branch claude/t12-pins (commit 8f5d2d1, experiments/t12-self-screen-<arm>.json). The loader refuses an arm_pins entry that disagrees with the self-screen pin once that pin is bound on this tree, any other npz, a release npz, and metadata naming another arm, .pt or self screen.",
+ "seeds": [
+  9730000,
+  240
+ ],
+ "seed_check": "python3 scripts/check_seed_blocks.py 9730000 9730239 --self openhex-p1et-t12-dev.json after git fetch origin on 2026-12-11 (origin/main 39550d9): 343 declared intervals, 0 overlap",
+ "max_actions": 5000,
+ "ladder_config": {
+  "victory_points": 10,
+  "discard_limit": 7,
+  "num_players": 4,
+  "robber_mode": "normal",
+  "dice_mode": "random"
+ },
+ "fields": {
+  "F1": "3x P1+E+T (ours:planner_pv2_tiles_va_p1_oh_et)"
+ },
+ "artifacts": {},
+ "matchups": [
+  {
+   "name": "f1-p1et-t12",
+   "candidate": "ours:planner_pv2_tiles_p1et_t12dev",
+   "opponents": [
+    "ours:planner_pv2_tiles_va_p1_oh_et",
+    "ours:planner_pv2_tiles_va_p1_oh_et",
+    "ours:planner_pv2_tiles_va_p1_oh_et"
+   ]
+  },
+  {
+   "name": "f1-p1et",
+   "candidate": "ours:planner_pv2_tiles_va_p1_oh_et",
+   "opponents": [
+    "ours:planner_pv2_tiles_va_p1_oh_et",
+    "ours:planner_pv2_tiles_va_p1_oh_et",
+    "ours:planner_pv2_tiles_va_p1_oh_et"
+   ]
+  }
+ ],
+ "analysis": {
+  "alpha": 0.05,
+  "variance_floor": 0.25
+ },
+ "pairing": "scripts/openhex_arena.py --pair f1-p1et-t12.json f1-p1et.json: seed-clustered paired normal, one-sided alpha .05, SD floor .25, identical seeds, lineups, source and backend; clean tree required (gate_eligible)",
+ "gates": [
+  {
+   "field": "F1",
+   "candidate": "f1-p1et-t12",
+   "control": "f1-p1et",
+   "min_lcb": 0.0,
+   "min_point": 0.03,
+   "max_p95_ms": 2000,
+   "max_rejected": 0,
+   "alternative": 0.05,
+   "planning_sigma": 0.3,
+   "meaning": "PRIMARY STRENGTH gate: P1+E+T on the selected T12 net beats P1+E+T against 3x P1+E+T on identical seeds and lineups (paired point lift >= +3 pp and paired LCB > 0, one-sided alpha .05), with 0 rejected actions and per-decision p95 <= 2 s."
+  }
+ ],
+ "gate_rule": "PASS only if every entry of gates passes (tools/openhex/arena.verdict: gate_eligible, lcb, point, p95_ms, rejected_actions). Fixed now, never changed after any result.",
+ "reported": [],
+ "power": {
+  "power": 0.8,
+  "gates": {
+   "F1": {
+    "alternative": 0.05,
+    "planning_sigma": 0.3,
+    "pass_probability_at_240": 0.8257,
+    "point_threshold_at_240": 0.03185,
+    "required_seeds_for_0.8": 223
+   }
+  },
+  "planning_sigma_source": "paired per-seed SD from the completed openhex-p1-et-dev-v1 receipts (/Users/jerryyu/catan-receipts/openhex-p1-et-dev-v1, tools/openhex/arena.pair, 240 seeds): f1-p1-et vs f1-p1 0.2436; f1-p1-e 0.1983, f1-p1-t 0.2245. Planned at 0.30, above every measured SD and the 0.25 floor.",
+  "method": "catan_ai.power.family_pass_probability, paired_normal, one panel, gates {minimum_paired_win_lift .03, minimum_paired_lcb 0} at true lift .05, variance floor .25; enforced at admission by tools/openhex/arena.check_power (refuses below power)",
+  "note": "223 seeds is the minimum for .80; 240 declared for margin (.826). At 240 seeds the LCB > 0 bar binds above the +3 pp point bar (pass threshold +3.19 pp)."
+ },
+ "admission": {
+  "enforced_by": "scripts/openhex_arena.py -> tools/openhex/arena.admit before any game (rc 2 on refusal)",
+  "checks": "selected_arm is non-null and an arm_pins key (arena.bind_selected_arm, exported to every worker as CATAN_ARENA_SELECTED_ARM); the candidate refuses an arm outside t12a/t12b/t12s and any npz but arm_pins[selected_arm]; no artifacts are declared; every ours seat loads under CATAN_ARENA_STRICT=1, the P1+E+T seats checking their T9 and P1 nets against RELEASE_NPZ; the seed count reaches power.power",
+  "sealed": "the admission record (selected_arm, economic binding, per-seat identities: value_npz_sha256 (the DEV npz for the candidate seat, the T9 release npz for P1+E+T), setup_npz_sha256 (P1 release), dev_arm/dev_npz_sha256/dev_pt_sha256 for the candidate, power) is written into every receipt, re-checked after each matchup, and must agree between paired receipts",
+  "launch": "uv run --group native --with numpy python scripts/cython_run.py -- uv run --group native --with numpy python scripts/openhex_arena.py --config experiments/openhex-p1et-t12-dev.json --out runs/openhex-p1et-t12-dev-v1 --workers 8",
+  "verdict": "python scripts/openhex_arena.py --verdict experiments/openhex-p1et-t12-dev.json runs/openhex-p1et-t12-dev-v1 --out runs/openhex-p1et-t12-dev-v1/verdict.json",
+  "economic": "Every ours seat loads the served economic checkpoint (Cython: the parity-bound local copy cython_run binds at launch); its model_hash is sealed."
+ },
+ "latency": {
+  "gate": "per-decision p95 <= 2000 ms for the gated candidate (think_ms_ours.p95), applied by arena.verdict",
+  "reference": "openhex-p1-et-dev f1-p1-et p95 10.3 ms. t12a and t12s run T9's four-layer fused kernel; t12b (six layers) runs the NumPy forward and is slower (unmeasured)."
+ },
+ "cost": "2 matchups x 240 seeds x 4 rotations = 1,920 games. openhex-p1-et-dev-v1 played 3,840 games at about 220-230 games/min on 8 Mac Cython workers (about 255 s per 960-game matchup), so about 9 min for t12a or t12s; more for t12b.",
+ "limitations": "The field is 3x P1+E+T only: a lift here is a lift against P1+E+T, not against the ladder's bots. The arm is chosen on the self table vs 3x T9 without E/T, so a T12 net that helps only with E/T on is not selected by this rule.",
+ "next": "PASS: the selected T12 net stacks with E+T; promotion of a T12 net is Jerry's decision under a separate declaration. FAIL: recorded; P1+E+T on T9 stays the reference."
+}
