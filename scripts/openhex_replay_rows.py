@@ -211,9 +211,10 @@ def check_invariants(oh, s) -> None:
             raise FoldError(f'{card.value}: deck + held + played != {n}')
 
 
-def fold(replay: dict):
+def fold(replay: dict, on_action=None):
     """Replay the log in the reference engine. Returns (snapshots, final state); a snapshot is
-    (turn number, state JSON before the turn-ending action, colors whose rows are taken)."""
+    (turn number, state JSON before the turn-ending action, colors whose rows are taken). ``on_action(state, action,
+    event)``, when given, sees each action and the state it is applied to, before execution (setup rows)."""
     oh = reference()
     from openhex.json_codec import _event_to_json, game_log_from_json, to_json
     config, board, turn_order, _ = game_log_from_json(replay)
@@ -231,6 +232,8 @@ def fold(replay: dict):
         if j == len(events) or events[j]['type'] in DERIVED:
             raise FoldError(f'event {j}: no action precedes {events[min(j, len(events) - 1)]["type"]}')
         action, draws = action_for(oh, events[j], state)
+        if on_action is not None:
+            on_action(state, action, events[j])
         rng.queue = list(draws)
         result = engine.execute_action(state, action)
         if not result.success:
@@ -352,9 +355,9 @@ def write_shard(np, out: Path, split: str, number: int, block, results, bot_ids)
     return sidecar
 
 
-def run(archive: Path, cfg: dict, out: Path, workers: int = 1, limit_ids=None, log=print) -> dict:
+def run(archive: Path, cfg: dict, out: Path, workers: int = 1, limit_ids=None, log=print, convert_fn=None) -> dict:
     """Convert the declared game set into ``out`` (which must not exist). ``limit_ids`` (tests) converts a given
-    id list under a declaration made for it."""
+    id list under a declaration made for it; ``convert_fn`` (default ``convert``) makes one game's rows."""
     import numpy as np
     from artifact_guard import producer_provenance
     import openhex_build  # Codex HOLD @66e1289: verify the pinned reference engine before producing any row
@@ -369,7 +372,7 @@ def run(archive: Path, cfg: dict, out: Path, workers: int = 1, limit_ids=None, l
     jobs = {index_of[g]: (index_of[g], g, str(archive / 'replays' / f'{g}.json')) for g in sel['ids']}
     by_index = {}
     with Pool(workers) as pool:
-        for r in pool.imap_unordered(convert, [jobs[k] for k in sorted(jobs)], chunksize=2):
+        for r in pool.imap_unordered(convert_fn or convert, [jobs[k] for k in sorted(jobs)], chunksize=2):
             by_index[r['index']] = r
     bots, rows_by_bot = {}, {}
     for r in by_index.values():
