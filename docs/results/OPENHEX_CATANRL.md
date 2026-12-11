@@ -163,7 +163,9 @@ fixture at admission. The optional `openhex-v1-value-only` variant skips the
 unused policy head during the trade critic's batched scoring.
 
 Build the compatibility environment from the Catan AI root after installing
-the stock release above. The build helper edits only the isolated cppanatron checkout, whose submodule includes its own GPL-3.0-or-later license. The compiled build and modified engine source stay local.
+the stock release above. The build helper edits only the isolated cppanatron checkout, whose submodule includes its own GPL-3.0-or-later license. The compiled build, modified engine source, and v1 edit artifact stay local.
+The existing diagnostic checkout carries `v1-board-edits.json` at SHA-256
+`817fd35665a9e133ca58010769aa305a0ffe5e5bc8635103a355ecccf992449d`.
 
 ```sh
 project_dir="$PWD"
@@ -172,7 +174,8 @@ compat_dir="$project_dir/runs/external/catanrl-openhex-v1"
 mkdir -p "$compat_dir"
 git -C "$stock_dir/engine/cppanatron" worktree add --detach \
   "$compat_dir/cppanatron" ec0792b470b0d42f46dac140bf46cc4b93a44445
-uv run python scripts/catanrl_openhex_board.py "$compat_dir/cppanatron"
+uv run python scripts/catanrl_openhex_board.py "$compat_dir/cppanatron" \
+  --local-edits "$project_dir/runs/openhex-catanrl-rules-diagnostic-v2/v1-board-edits.json"
 (cd "$stock_dir" && UV_PROJECT_ENVIRONMENT="$compat_dir/.venv" uv sync --frozen --python 3.11)
 uv pip install --python "$compat_dir/.venv/bin/python" \
   --reinstall --no-deps "$compat_dir/cppanatron"
