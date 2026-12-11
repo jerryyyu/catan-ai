@@ -1,0 +1,210 @@
+"""Local arena seat for the pinned public catanrl 4p greedy release."""
+
+import atexit
+import hashlib
+import json
+import os
+from pathlib import Path
+import select
+import subprocess
+from time import perf_counter
+
+from .client import ROOT
+
+
+COMMIT = '03037f56d5337ff14112c8ba5eab026f8ce20433'
+CHECKPOINT = Path('runs/ppo-4p/main/checkpoints/e003650.pt')
+CHECKPOINT_SHA = '096bbe1af8a6c55c849cf42dd51f7e7612f7425dfb0ff680cd6169eba1187213'
+MANIFEST_SHA = {
+    'config.json': '459f5053489f0b3eb0322cfc41a23823197654ffb3d8c5132b9b19ff921e333a',
+    'run.json': '9d86ee8f23a6edc90160d24a022191a687b0a00f22d3677426cc802a7a02b3db',
+}
+SPEC = 'POLICY:ckpt=ppo-4p/main@e3650#813b2c61338f'
+LABEL = 'POLICY:ppo-4p/main@e3650'
+SEAT_SPEC = 'plugin:tools.openhex.catanrl:make'
+COMPAT_ROOT = ROOT / 'runs/external/catanrl-openhex-v1'
+COMPAT_BOARD_SHA = 'b341dcbf4b1bd6b4c7581098a1679a0bb047cb437447d88510033c25c982f2c7'
+VARIANTS = (None, 'openhex-v1')
+WORKER = Path(__file__).with_name('catanrl_worker.py')
+
+
+def verify(root):
+    def git(*args):
+        return subprocess.check_output(['git', '-C', str(root), *args], text=True).strip()
+
+    if git('rev-parse', 'HEAD') != COMMIT or git('status', '--porcelain', '--untracked-files=no',
+                                                '--ignore-submodules=none'):
+        raise ValueError('catanrl checkout differs from the pinned release')
+    submodules = git('submodule', 'status', '--recursive').splitlines()
+    if len(submodules) != 3 or any(line.startswith(('-', '+', 'U')) for line in submodules):
+        raise ValueError('catanrl submodules must match the pinned release')
+    if hashlib.sha256((root / CHECKPOINT).read_bytes()).hexdigest() != CHECKPOINT_SHA:
+        raise ValueError('catanrl checkpoint differs from the pinned release')
+    for name, want in MANIFEST_SHA.items():
+        if hashlib.sha256((root / CHECKPOINT.parent.parent / name).read_bytes()).hexdigest() != want:
+            raise ValueError(f'catanrl release bundle has an unexpected {name}')
+    return {'commit': COMMIT, 'checkpoint_sha256': CHECKPOINT_SHA, 'spec': SPEC,
+            'trades': True, 'release_files_sha256': MANIFEST_SHA.copy(),
+            'submodule_commits': [line.split()[0] for line in submodules]}
+
+
+def compatibility_core():
+    package_dirs = list((COMPAT_ROOT / '.venv/lib').glob('python*/site-packages/cppanatron'))
+    libraries = [lib for package in package_dirs for lib in package.glob('_core.*.so')]
+    if len(libraries) != 1:
+        raise ValueError('install the isolated catanrl OpenHex compatibility environment')
+    return libraries[0]
+
+
+def identity(root, variant):
+    if variant not in VARIANTS:
+        raise ValueError(f'unknown catanrl arena variant {variant!r}')
+    pin = verify(root)
+    if variant is not None:
+        board = COMPAT_ROOT / 'cppanatron/src/board.cpp'
+        if hashlib.sha256(board.read_bytes()).hexdigest() != COMPAT_BOARD_SHA:
+            raise ValueError('unexpected catanrl compatibility source')
+        pin.update(variant=variant, board_sha256=COMPAT_BOARD_SHA,
+                   native_sha256=hashlib.sha256(compatibility_core().read_bytes()).hexdigest())
+    return pin
+
+
+class Runtime:
+    """One upstream Python process per arena worker, retaining one shared network."""
+
+    def __init__(self, root, variant=None):
+        self.identity = identity(root, variant)
+        interpreter = (COMPAT_ROOT if variant else root) / '.venv/bin/python'
+        args = [str(interpreter), '-P', '-s', str(WORKER), SPEC]
+        if variant:
+            args.append(str(compatibility_core()))
+        env = {key: value for key, value in os.environ.items() if not key.startswith('PYTHON')}
+        env.update(PYTHONHASHSEED='0', OPENBLAS_NUM_THREADS='1',
+                   VECLIB_MAXIMUM_THREADS='1', OMP_NUM_THREADS='1')
+        self.process = subprocess.Popen(
+            args, cwd=root, env=env,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1,
+        )
+        atexit.register(self.close)
+        try:
+            if self.call({'op': 'probe'}) != LABEL:
+                raise RuntimeError('catanrl worker loaded an unexpected policy')
+        except Exception:
+            self.close()
+            raise
+
+    def call(self, request):
+        self.process.stdin.write(json.dumps(request, separators=(',', ':')) + '\n')
+        self.process.stdin.flush()
+        if not select.select([self.process.stdout], [], [], 60)[0]:
+            self.close()
+            raise RuntimeError('catanrl worker timed out')
+        line = self.process.stdout.readline()
+        if not line:
+            raise RuntimeError('catanrl worker exited without a reply')
+        reply = json.loads(line)
+        if 'error' in reply:
+            raise RuntimeError(reply['error'])
+        return reply['result']
+
+    def close(self):
+        if self.process.poll() is None:
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait()
+        self.process.stdin.close()
+        self.process.stdout.close()
+        atexit.unregister(self.close)
+
+
+def probe(variant=None):
+    worker = Runtime(ROOT / 'runs/external/catanrl', variant)
+    try:
+        return worker.identity
+    finally:
+        worker.close()
+
+
+_runtimes = {}
+
+
+def runtime(variant):
+    worker = _runtimes.get(variant)
+    if worker is None or worker.process.poll() is not None:
+        worker = _runtimes[variant] = Runtime(ROOT / 'runs/external/catanrl', variant)
+    return worker
+
+
+class CatanRLSeat:
+    def __init__(self, client, color, seed, worker):
+        self.client, self.color, self.worker = client, color, worker
+        self.game_id = f'local-{seed}-{color}'
+        self.seq = -1
+        self.pending_sent = []
+        self.started = False
+        self.stats = {'errors': 0, 'decisions': 0, 'actions': 0,
+                      'native_fallbacks': 0, 'replay_mismatches': 0}
+        self.poll_ms, self.upstream_ms = [], []
+        client.enable_events()
+
+    def step(self):
+        # The local table has a short stall limit. Complete a live offer's
+        # bounded wait here while letting the other seats answer each poll.
+        for _ in range(24):
+            status, current = self._poll()
+            if status != 'waiting' or not current:
+                return status
+            self.client.sleep(1)
+        raise RuntimeError('catanrl did not complete its move within the local polling budget')
+
+    def _poll(self):
+        reply = self.client.get_state(self.game_id)
+        if reply['game']['status'] != 'active':
+            return 'over', False
+        state = reply['state']
+        if not self.started:
+            board = self.client.get_board(self.game_id)['board']
+            state['board'].update(tiles=board['tiles'], ports=board['ports'])
+        events = self.client.get_events(self.seq)
+        if events:
+            self.seq = events[-1]['seq']
+        started = perf_counter()
+        result = self.worker.call({'op': 'step', 'id': self.game_id, 'color': self.color, 'state': state,
+                                   'events': events, 'sent': self.pending_sent})
+        self.poll_ms.append((perf_counter() - started) * 1000)
+        self.upstream_ms.append(result['upstream_ms'])
+        self.started = True
+        self.pending_sent = []
+        actions = result['actions']
+        self.stats['native_fallbacks'] = result['native_fallbacks']
+        self.stats['replay_mismatches'] = result['replay_mismatches']
+        if result['replay_mismatches']:
+            self.stats['errors'] += 1
+            raise RuntimeError('catanrl replay persistently differs from its OpenHex seat view')
+        if not actions:
+            return 'waiting', reply['game']['current_player_color'] == self.color
+        self.stats['decisions'] += 1
+        for action in actions:
+            cursor = self.client.event_cursor()
+            outcome = self.client.submit_action(self.game_id, action)
+            if not outcome['success']:
+                self.stats['errors'] += 1
+                raise RuntimeError(f'catanrl action rejected: {outcome["error"]}')
+            post = self.client.get_events(cursor) if action['type'] == 'proposeTrade' else []
+            self.pending_sent.append([action, post])
+            self.stats['actions'] += 1
+        return 'acted', True
+
+    def close(self):
+        if self.started:
+            self.worker.call({'op': 'close', 'id': self.game_id})
+
+    def arena_diagnostics(self):
+        return {**self.stats, 'poll_ms': self.poll_ms, 'upstream_ms': self.upstream_ms}
+
+
+def make(*, client, color, seed, arg=None):
+    return CatanRLSeat(client, color, seed, runtime(arg))
