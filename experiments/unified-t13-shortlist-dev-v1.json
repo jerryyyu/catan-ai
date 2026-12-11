@@ -1,0 +1,58 @@
+{
+  "kind": "openhex-arena",
+  "role": "dev",
+  "max_actions": 5000,
+  "artifacts": {},
+  "analysis": {
+    "alpha": 0.05,
+    "variance_floor": 0.25
+  },
+  "power": {
+    "power": 0.8
+  },
+  "name": "unified-t13-shortlist-dev-v1",
+  "status": "ready",
+  "seeds": [
+    9741000,
+    256
+  ],
+  "workers": 8,
+  "graph_checkpoint_sha256": "7cbce88c3fbd8e4356adf2ee7354c2bc32f2afcbb5fa1de064988e067a0d41b4",
+  "matchups": [
+    {
+      "name": "graph-shortlist",
+      "candidate": "ours:planner_t13_shortlist_graph",
+      "opponents": [
+        "ours:planner_t13_shortlist_incumbent",
+        "ours:planner_t13_shortlist_incumbent",
+        "ours:planner_t13_shortlist_incumbent"
+      ]
+    },
+    {
+      "name": "incumbent-shortlist",
+      "candidate": "ours:planner_t13_shortlist_incumbent",
+      "opponents": [
+        "ours:planner_t13_shortlist_incumbent",
+        "ours:planner_t13_shortlist_incumbent",
+        "ours:planner_t13_shortlist_incumbent"
+      ]
+    }
+  ],
+  "comparison": "Graph prior versus incumbent order within the capped P1+E+T planner. Both rank at most four deterministic starts from the same legal pool, with the same incumbent continuations, stochastic plans, end turn, immediate wins, and afterstate scorer. Setup, trade and non-fixed actions use the same policy. The production t12s value head is disabled in both arms, so this comparison only measures the ordering change within the capped planner.",
+  "cost": "256 fresh seeds x 4 rotations x 2 matchups = 2,048 games. Eight Cython workers. Hard macOS elapsed limit 90 minutes.",
+  "success": "Paired point lift >= 3 pp, one-sided 95% LCB > 0, pooled decision p95 <= 2 s, and zero truncations and rejected actions in both matchups.",
+  "planning_sigma_source": "Conservative 0.30, above the sealed P1+E+T versus P1 paired seed SD of 0.2436 and the 0.25 analysis floor.",
+  "gates": [
+    {
+      "field": "F1",
+      "candidate": "graph-shortlist",
+      "control": "incumbent-shortlist",
+      "min_point": 0.03,
+      "min_lcb": 0.0,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.05,
+      "planning_sigma": 0.3
+    }
+  ]
+}
