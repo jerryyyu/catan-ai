@@ -79,7 +79,7 @@ def test_p1_composition_is_pure_and_shares_the_t9_constants():
 def test_declaration_is_predeclared_powered_and_has_no_a_arm():
     from tools.openhex import arena
     config, _ = arena.load_config(DEV)
-    assert config['role'] == arena.DEV_ROLE and config['status'] == 'predeclared'
+    assert config['role'] == arena.DEV_ROLE and config['status'] in ('predeclared', 'ready')  # launch flips only status
     assert config['seeds'] == [9720000, 240] and config['artifacts'] == {}
     gate, = config['gates']
     assert (gate['candidate'], gate['control']) == ('f1-p1-et', 'f1-p1')
@@ -95,6 +95,17 @@ def test_declaration_is_predeclared_powered_and_has_no_a_arm():
     smaller = dict(config, seeds=[9720000, config['power']['gates']['F1']['required_seeds_for_0.8'] - 1])
     with pytest.raises(arena.AdmissionRefused, match='underpowered'):
         arena.check_power(smaller)
+
+
+
+def test_a_predeclared_copy_is_refused_before_any_game(tmp_path):
+    from scripts import openhex_arena as cli
+    data = json.loads(DEV.read_text())
+    data['status'] = 'predeclared'
+    copy = tmp_path / 'dev.json'
+    copy.write_text(json.dumps(data))
+    assert cli.run(copy, tmp_path / 'out', 1, (0, 1), None, True) == 2
+    assert not (tmp_path / 'out').exists()
 
 
 # ------------------------------------------------------------------------------------------------ games
