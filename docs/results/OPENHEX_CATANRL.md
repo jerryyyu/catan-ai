@@ -189,3 +189,33 @@ OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
   uv run --group native --with numpy python scripts/openhex_catanrl_benchmark.py \
   --out runs/openhex-catanrl-paired-v1
 ```
+
+## Self-play training data
+
+`scripts/openhex_catanrl_selfplay.py` runs four complete greedy policies in
+the authoritative OpenHex arena. Each shard stores compressed, seeded replays
+with unique seat identities, the winner, successful actions, chance outcomes,
+and negotiation events. The receipt inventories every attempt, including
+errors and truncations. The existing OpenHex value converter folds the events
+against the reference engine and derives features from each seat's filtered
+view. The action log is retained for a later policy-label conversion.
+
+The production declaration reserves 510,000 attempts for a corpus of exactly
+500,000 completed games, including 20,000 held out by game. The declaration
+stays unarmed until the self-play health and capacity qualification passes.
+The four-game fixture uses a separate seed block.
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
+  uv run --group native --with numpy python scripts/cython_run.py -- \
+  uv run --group native --with numpy python scripts/openhex_catanrl_selfplay.py \
+  --config experiments/openhex-catanrl-selfplay-pilot-v1.json \
+  --out runs/openhex-catanrl-selfplay-pilot-v1 --shard 0
+```
+
+The sealed pilot exported four completed games with 67 domestic trades and
+1,072 audited value rows. Each action log agrees with its declared trajectory
+hash. The compressed shard SHA-256 is
+`2942e03932abb45786a2f521a766aca19ada4d0a31bf05b4cb51c7efbf55562a`.
+The single-worker fixture overlapped the arena benchmark and does not
+establish capacity for the 500,000-game run.

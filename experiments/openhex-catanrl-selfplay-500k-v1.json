@@ -1,0 +1,23 @@
+{
+  "kind": "openhex-catanrl-selfplay",
+  "status": "awaiting self-play health and capacity qualification",
+  "seeds": [11000000, 510000],
+  "seed_check": "113 origin refs plus the producer checkout, 250 distinct experiment configs, 358 declared intervals, zero overlaps with [11000000, 11509999].",
+  "completed_games_target": 500000,
+  "shard_games": 512,
+  "workers": 8,
+  "max_actions": 5000,
+  "audit_games_per_shard": 4,
+  "selection": {
+    "rule": "Select the first 500000 exported healthy completed games in ascending seed order, independently of winner and game length. Keep the attempt and fault inventory. The remaining 10000 seeds are declared reserve capacity.",
+    "train_completed_games": 480000,
+    "held_out_completed_games": 20000
+  },
+  "qualification": {
+    "minimum_completed_fraction": 0.99,
+    "max_rejected_actions": 0,
+    "require_replay_fold": true,
+    "require_identical_traces_for_any_inference_optimization": true
+  },
+  "purpose": "Prepare a 500000 completed-game full catanrl greedy self-play corpus. Every game runs four OpenHex-compatible frozen catanrl seats with stock trading. Produce compressed reference replays and preserve all successful actions for later policy conversion."
+}
