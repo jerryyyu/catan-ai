@@ -73,6 +73,42 @@ def jobs(corpus, shards, manifest):
             raise ValueError('corpus index is incomplete or has surplus games')
 
 
+def value_shard(out, split, number, first, batch):
+    # Fold and compress in the same worker. The parent receives only the
+    # sidecar counts and hash, so feature arrays never cross the process pipe.
+    results = [fold_job(job) for job in batch]
+    block = (first, first + len(batch) - 1)
+    sidecar = write_shard(np, out, split, number, block, results, SEAT_BOTS, compressed=True)
+    return f'{split}-{number:04d}', sidecar['npz_sha256'], sidecar['rows']
+
+
+def run_split(pool, pending, out, name, interval, shard_games, workers):
+    low, size = interval
+    running = set()
+    written = {}
+    rows = 0
+
+    def collect(mode):
+        nonlocal rows
+        finished, waiting = concurrent.futures.wait(running, return_when=mode)
+        for future in finished:
+            shard, digest, count = future.result()
+            written[shard] = digest
+            rows += count
+        return waiting
+
+    for start in range(0, size, shard_games):
+        count = min(shard_games, size - start)
+        batch = list(islice(pending, count))
+        if len(batch) != count or any(record['split'] != name for record, _ in batch):
+            raise ValueError(f'{name}: missing or cross-split replay inventory')
+        running.add(pool.submit(value_shard, out, name, start // shard_games, low + start, batch))
+        if len(running) == workers:
+            running = collect(concurrent.futures.FIRST_COMPLETED)
+    collect(concurrent.futures.ALL_COMPLETED)
+    return dict(sorted(written.items())), rows
+
+
 def convert(corpus, shards, out, *, workers, shard_games):
     started = perf_counter()
     manifest_path = corpus / 'DONE.json'
@@ -95,19 +131,8 @@ def convert(corpus, shards, out, *, workers, shard_games):
     with (single_thread_blas(workers),
           concurrent.futures.ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context('spawn')) as pool):
         for name in ('train', 'test'):
-            low, size = split[name]
-            counts[name] = 0
-            for start in range(0, size, shard_games):
-                count = min(shard_games, size - start)
-                batch = list(islice(pending, count))
-                if len(batch) != count or any(r['split'] != name for r, _ in batch):
-                    raise ValueError(f'{name}: missing or cross-split replay inventory')
-                results = list(pool.map(fold_job, batch))
-                number = start // shard_games
-                sidecar = write_shard(np, out, name, number, (low + start, low + start + count - 1),
-                                      results, SEAT_BOTS, compressed=True)
-                written[f'{name}-{number:04d}'] = sidecar['npz_sha256']
-                counts[name] += sidecar['rows']
+            hashes, counts[name] = run_split(pool, pending, out, name, split[name], shard_games, workers)
+            written.update(hashes)
     if (next(pending, None) is not None or source_revision() != source or verify() != engine
             or manifest_path.read_bytes() != manifest_bytes or sha256(corpus / 'games.jsonl') != manifest['index_sha256']):
         raise ValueError('the corpus or converter identity changed during conversion')
