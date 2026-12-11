@@ -19,6 +19,7 @@ from catan_ai.engine import BACKEND  # noqa: E402
 from scripts._worker_env import single_thread_blas  # noqa: E402
 from scripts.artifact_guard import publish  # noqa: E402
 from scripts.openhex_build import verify  # noqa: E402
+from scripts.openhex_catanrl_corpus import corpus_usage  # noqa: E402
 from scripts.openhex_catanrl_value_rows import jobs  # noqa: E402
 from scripts.openhex_clone_data import chosen_engine  # noqa: E402
 from scripts.openhex_replay_rows import (  # noqa: E402
@@ -138,7 +139,8 @@ def export(corpus, shards, out, *, workers, verify_masks):
     out.mkdir(parents=True, exist_ok=False)
     pending = eligibility(jobs(corpus, shards, manifest), shards, manifest)
     report = {'kind': 'openhex-catanrl-opening-labels-v1', 'source': producer, 'openhex': engine,
-              'corpus_sha256': sha256(raw_manifest).hexdigest(), 'verify_masks': verify_masks,
+              'corpus_sha256': sha256(raw_manifest).hexdigest(), 'corpus_usage': corpus_usage(manifest),
+              'verify_masks': verify_masks,
               'workers': workers, 'splits': {},
               'selection_note': 'Excluding games with native fallbacks can change the policy-label distribution.'}
 
