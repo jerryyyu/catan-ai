@@ -75,7 +75,12 @@ The reporter independently checked its row inventory and summary.
 **Readiness HOLD.** The latency and wall-clock targets passed. The
 predeclared zero-unhealthy-games bar failed. Behavior averages above include
 the incomplete portions of failed games for transparency. They cannot be
-interpreted as a strength estimate.
+interpreted as a strength estimate. **Ladder calibration was not demonstrated.**
+The descriptive figures missed the ladder reference points of 2.5% T9 win
+share, 0.75 new settlements and 0.9 trades per game. In the 40 online
+reference games, 38 had daddy-o-lite alongside one catanrl. The offline
+field used three catanrl seats. A future calibration needs an aligned field
+and predeclared bars before gameplay. The original receipt remains sealed.
 
 Four of the crashes were stalled seats. Replaying the same seed and rotation
 identified the cause in each: the upstream replay already reports a winner
@@ -118,9 +123,10 @@ VP in catanrl's replay than in OpenHex, while a different seat had two fewer.
 The award remains on another player in OpenHex. The longest-road rules have
 different tie handling after road cuts: OpenHex preserves a tied incumbent
 and otherwise withholds the award, while cppanatron's cut code selects the
-first maximum in its road order. Isolating the first divergent award will
-identify whether this tie rule or a different road-length calculation caused
-each replay.
+first maximum in its road order. At the first differing award in each of the
+four failures, counting the terminal edge into an opponent's settlement
+matched OpenHex's recorded road length. The local compatibility build fixes
+that traversal rule.
 
 ## Compatibility health and performance
 
@@ -135,6 +141,10 @@ eight workers and the same Cython producer revision
 | Full critic | 292.32 s | 52.54 | 105.09 ms |
 | Value-only critic | 245.18 s | 62.65 | 86.82 ms |
 
+Each arm recorded four released-policy fallback actions across three games.
+These are counted separately in per-seat `native_fallbacks`. Any future
+fallback-rate gate needs a threshold declared before its run.
+
 The value-only arm improved observed throughput by 19.2%.
 It missed the predeclared 20% target. The paired T9 and production benchmark
 uses the corrected engine with the full critic and fresh seeds.
@@ -144,7 +154,7 @@ SHA-256 of the value-only receipt `be837311ebfa2adb0024febeaf331638db4782f4eabec
 
 ## Compatibility variant
 
-`openhex-v1` uses the same catanrl checkpoint and trade policy with a separately
+`openhex-v1` is a modified offline opponent. It uses the same catanrl checkpoint and trade policy with a separately
 built cppanatron engine. It counts the last road segment into an opponent's
 settlement and stops traversal at that settlement. The official OpenHex
 engine remains authoritative. Compatibility receipts bind the patched board
@@ -153,8 +163,7 @@ fixture at admission. The optional `openhex-v1-value-only` variant skips the
 unused policy head during the trade critic's batched scoring.
 
 Build the compatibility environment from the Catan AI root after installing
-the stock release above. The small patch targets cppanatron, whose submodule
-includes its own GPL-3.0-or-later license.
+the stock release above. The build helper edits only the isolated cppanatron checkout, whose submodule includes its own GPL-3.0-or-later license. The compiled build and modified engine source stay local.
 
 ```sh
 project_dir="$PWD"
@@ -163,8 +172,7 @@ compat_dir="$project_dir/runs/external/catanrl-openhex-v1"
 mkdir -p "$compat_dir"
 git -C "$stock_dir/engine/cppanatron" worktree add --detach \
   "$compat_dir/cppanatron" ec0792b470b0d42f46dac140bf46cc4b93a44445
-git -C "$compat_dir/cppanatron" apply \
-  "$project_dir/tools/openhex/patches/cppanatron-openhex-road-endpoint.patch"
+uv run python scripts/catanrl_openhex_board.py "$compat_dir/cppanatron"
 (cd "$stock_dir" && UV_PROJECT_ENVIRONMENT="$compat_dir/.venv" uv sync --frozen --python 3.11)
 uv pip install --python "$compat_dir/.venv/bin/python" \
   --reinstall --no-deps "$compat_dir/cppanatron"
