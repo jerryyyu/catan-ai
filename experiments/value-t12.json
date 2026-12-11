@@ -1,6 +1,6 @@
 {
  "name": "value-t12",
- "stage": "offline gate (Stage 1 of the 2026-12-10 training plan: T9 line on T10+T13)",
+ "stage": "offline gate (Stage 1 of the 2026-12-10 training plan: T9 line on T13; T10 dropped by amendment)",
  "decision": "Jerry 2026-12-10: 'Yes' to the training plan (Stage 0 data, Stage 1 T9 line, Stage 2 unified). Issues #92 (warm start + zero-init widening); #93 teacher and #94 ranking get their own declarations. Jerry 2026-12-10 deleted T11 ('Let's delete it and regen on P1') and regenerated it as T13 on P1 (experiments/value-data-t13.json); this amendment replaces the t11 root with t13 before any training or test read on T10/T13.",
  "reference": {
   "pt": "value-arms-v1/t9.pt",
@@ -16,10 +16,6 @@
   "onpolicy": {
    "shards": "value-v2-tiles-shards",
    "declaration": "value-v2-tiles.json"
-  },
-  "t10": {
-   "shards": "value-v2-t10-shards",
-   "declaration": "value-v2-t10.json"
   },
   "t13": {
    "shards": "value-data-t13-shards",
@@ -86,7 +82,6 @@
   "tests": {
    "original": -0.005,
    "onpolicy": -0.005,
-   "t10": -0.005,
    "t13": 0.0
   },
   "all_arms": {
@@ -106,15 +101,15 @@
   },
   "selection": "among passing arms, the highest T13-test AUC point goes to DEV; ties to the smaller net",
   "reported": [
-   "test AUC, log loss, ECE10 on every gated test (original, on-policy, T10 3595000+5000, T13 4880000+20000)",
+   "test AUC, log loss, ECE10 on every gated test (original, on-policy, T13 4880000+20000)",
    "params, chosen epoch, train seconds",
    "peak RSS of each training run (bounded loader)"
   ],
   "on_fail": "recorded; no screen for that arm",
   "on_pass": "a separately predeclared DEV of the selected arm vs planner_pv2_tiles_va_t9 under the 2026-11-10 policy (self 3x served T9 + paired JSettlers), seeds checked with scripts/check_seed_blocks.py"
  },
- "order": "ultra as soon as T13 ends (no wait for the T10 re-encode): train t12a, t12b, t12s on MPS in that order; gate each once the T10 re-encode has finished (its test split stays a gated test)",
- "stage2_note": "The unified encoder (Codex lane, #84/#85) trains on the same value-v2-t10 and value-data-t13 roots in its own declaration and is gated on the same T13 test split against T9 and the selected T12 arm; the selected arm is its distillation teacher.",
+ "order": "ultra as soon as T13 ends (no dependency on the T10 re-encode): train t12a, t12b, t12s on MPS in that order; gate each as it finishes",
+ "stage2_note": "The unified encoder (Codex lane, #84/#85) trains on the value-data-t13 root (and value-v2-t10 in its own declaration) in its own declaration and is gated on the same T13 test split against T9 and the selected T12 arm; the selected arm is its distillation teacher.",
  "note": "Predeclared 2026-12-10 before any re-encoding or training on T10/T11; amended 2026-12-10 (T11 deleted, replaced by T13) before any training or test read on T10/T13. T13 is produced in one pass by scripts/direct_shards.py (encoder-v2 end_turn rows, stride 3, shards of 5,000 games, the declaration itself as DONE.json config), so its declaration is both the data and the shard declaration. Weights stay local (no committed weights).",
  "step0_parity": {
   "root": "t13",
@@ -128,7 +123,7 @@
   {
    "date": "2026-12-10",
    "games_trained": 0,
-   "change": "Training data and epoch-selection roots drop t10 (now original, onpolicy, t13) so training starts when T13 ends instead of after the T10 re-encode (Jerry 2026-12-10: \"Let's train on 400k first\"). The T10 root stays declared and its test split stays a gated test (gate.tests t10 -0.005), read only by the gate after the re-encode finishes. Arms, recipe, bars, gain root t13 and step-zero parity unchanged."
+   "change": "Training data, epoch-selection roots and the gated tests drop t10 entirely (now original, onpolicy, t13; the T10 root is no longer declared) so T12 starts when T13 ends and never waits on the T10 re-encode (Jerry 2026-12-10: \"Let's train on 400k first\", then \"Can we remove from held out gate too\"). Arms, recipe, bars, gain root t13 and step-zero parity unchanged."
   }
  ]
 }
