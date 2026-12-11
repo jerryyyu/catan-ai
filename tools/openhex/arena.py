@@ -725,6 +725,8 @@ def pair(candidate: dict, control: dict) -> dict:
 #   alternative, planning_sigma}] (matchup names); every gate must pass for a PASS.
 # * ``reported``: [{field, candidate, control}] pairs reported descriptively, never gated.
 # * ``power``: {power}: the joint probability, over the gates, of passing at each gate's ``alternative``.
+# * ``selected_arm`` + ``arm_pins`` (optional): a candidate whose arm a predeclared rule picks later; admission
+#   refuses while ``selected_arm`` is null or not an ``arm_pins`` key (``bind_selected_arm``).
 #
 # ``admit`` runs before any game. It pins the served economic (fitted) checkpoint: an explicit
 # ``CATAN_PARAMETER_MODEL`` other than the served binding is refused, the variable is cleared and the served one
@@ -737,6 +739,7 @@ def pair(candidate: dict, control: dict) -> dict:
 
 DEV_ROLE = 'dev'
 STRICT_ENV = 'CATAN_ARENA_STRICT'
+SELECTED_ARM_ENV = 'CATAN_ARENA_SELECTED_ARM'   # catan_ai.openhex_p1et_t12.ARM_ENV
 
 
 class AdmissionRefused(ValueError):
@@ -853,11 +856,29 @@ def _pin_economic_binding() -> dict:
     return binding
 
 
+def bind_selected_arm(config: dict) -> str | None:
+    """A declaration with ``selected_arm`` (a candidate whose arm is chosen by a predeclared rule after other screens)
+    is admitted only once that field names one of its ``arm_pins``; the arm is exported as ``SELECTED_ARM_ENV`` for
+    the seats and spawned workers. Without the field the variable is cleared."""
+    os.environ.pop(SELECTED_ARM_ENV, None)
+    if 'selected_arm' not in config:
+        return None
+    arm, options = config['selected_arm'], sorted(config.get('arm_pins') or {})
+    if arm is None:
+        raise AdmissionRefused('selected_arm is null: the arm is chosen by the declared rule in a launch commit '
+                               'before any game')
+    if not isinstance(arm, str) or arm not in options:
+        raise AdmissionRefused(f'selected_arm {arm!r} is not one of the declared arm_pins {options}')
+    os.environ[SELECTED_ARM_ENV] = arm
+    return arm
+
+
 def admit(config: dict) -> dict | None:
     """The sealed admission record of a DEV config (None for any other config); refuses before any game."""
     if config.get('role') != DEV_ROLE:
         return None
     os.environ[STRICT_ENV] = '1'   # spawned workers inherit it: a policy never falls back during the screen
+    selected_arm = bind_selected_arm(config)
     economic = _pin_economic_binding()
     artifacts = check_artifacts(config)
     power = check_power(config)
@@ -899,7 +920,10 @@ def admit(config: dict) -> dict | None:
             policies[spec] = {'policy': seat['policy'], **ident}
         else:
             policies[spec] = {'native': seat['bot']}
-    return {'artifacts': artifacts, 'economic': economic, 'policies': policies, 'power': power}
+    record = {'artifacts': artifacts, 'economic': economic, 'policies': policies, 'power': power}
+    if selected_arm is not None:
+        record['selected_arm'] = selected_arm
+    return record
 
 
 def check_declared(receipt: dict, name: str | None = None, config: dict | None = None, label: str = 'receipt') -> None:

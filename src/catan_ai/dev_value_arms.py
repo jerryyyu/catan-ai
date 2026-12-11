@@ -51,15 +51,24 @@ def pinned_artifact(arm, declaration=None):
     path = Path(declaration) if declaration is not None else declaration_path(arm)
     config = json.loads(path.read_text())
     pin = config.get('artifact') or {}
-    if config.get('candidate') != PREFIX + arm or pin.get('arm') != arm:
+    if config.get('candidate') != PREFIX + arm:
         raise ValueError(f'{path.name} does not declare the {arm} DEV candidate')
+    check_pin(arm, pin, path.name)
+    return {**pin, 'declaration': config['name'], 'declaration_sha256': _sha256(path.read_bytes())}
+
+
+def check_pin(arm, pin, source):
+    """Raise unless ``pin`` names ``arm`` with well-formed digests of a non-release export (``source``: for errors)."""
+    if arm not in DEV_ARMS:
+        raise ValueError(f'unknown T12 DEV arm {arm!r}')
+    if not isinstance(pin, dict) or pin.get('arm') != arm:
+        raise ValueError(f'{source} does not declare the {arm} DEV candidate')
     for key in ('pt_sha256', 'npz_sha256'):
         if not isinstance(pin.get(key), str) or not _HEX64.fullmatch(pin[key]):
-            raise ValueError(f'{path.name}: artifact {key} is not bound; export the checkpoint and bind its digests '
+            raise ValueError(f'{source}: artifact {key} is not bound; export the checkpoint and bind its digests '
                              'before any game')
     if pin['npz_sha256'] in RELEASE_NPZ.values():
-        raise ValueError(f'{path.name}: the pinned npz is a release export, not a DEV candidate')
-    return {**pin, 'declaration': config['name'], 'declaration_sha256': _sha256(path.read_bytes())}
+        raise ValueError(f'{source}: the pinned npz is a release export, not a DEV candidate')
 
 
 class DevTilesValueNet(TilesValueNet):
@@ -90,9 +99,12 @@ class DevTilesValueNet(TilesValueNet):
         return self._lin(self._ln(h[:, -1], 'norm'), 'head')[:, 0]
 
 
-def load_dev_net(arm, *, declaration=None, stem=None):
-    """The verified net of ``arm``: only the bytes its DEV declaration pins, never a release export."""
-    pin = pinned_artifact(arm, declaration)
+def load_dev_net(arm, *, declaration=None, stem=None, pin=None):
+    """The verified net of ``arm``: only the bytes its DEV declaration pins, never a release export.
+
+    ``pin`` (another declaration's copy of the arm's pin, already passed through ``check_pin``, with ``declaration``
+    naming the self-screen the export was made for) replaces the self-screen declaration as the source of the pin."""
+    pin = pinned_artifact(arm, declaration) if pin is None else pin
     stem = Path(stem) if stem is not None else checkpoint_stem(arm)
     meta_raw = Path(f'{stem}.meta.json').read_bytes()
     npz_raw = Path(f'{stem}.npz').read_bytes()
