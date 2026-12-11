@@ -2,6 +2,7 @@
 
 from .arena import play_game
 from .catanrl import SEAT_SPEC
+from .fast_state_copy import TYPED_COPY, fast_table
 
 SELFPLAY_VARIANT = 'openhex-v1'
 
@@ -22,7 +23,8 @@ def replay_from_table(table, seed: int, variant: str) -> dict:
     return replay
 
 
-def generate_game(seed: int, max_actions: int = 5000, variant: str = SELFPLAY_VARIANT) -> tuple[dict, dict | None]:
+def generate_game(seed: int, max_actions: int = 5000, variant: str = SELFPLAY_VARIANT,
+                  state_copy: str | None = None) -> tuple[dict, dict | None]:
     """Play four frozen seats and export a replay only for a healthy terminal game."""
     replay = None
 
@@ -30,5 +32,9 @@ def generate_game(seed: int, max_actions: int = 5000, variant: str = SELFPLAY_VA
         nonlocal replay
         replay = replay_from_table(table, seed, variant)
 
-    row, _ = play_game(seed, 0, [f'{SEAT_SPEC}:{variant}'] * 4, max_actions, capture_replay=capture)
+    if state_copy not in (None, TYPED_COPY):
+        raise ValueError(f'unknown state-copy mode: {state_copy}')
+    table = fast_table if state_copy == TYPED_COPY else None
+    row, _ = play_game(seed, 0, [f'{SEAT_SPEC}:{variant}'] * 4, max_actions,
+                       capture_replay=capture, table_factory=table)
     return row, replay

@@ -23,6 +23,7 @@ from scripts.openhex_replay_rows import game_rows  # noqa: E402
 from tools.openhex.arena import external_poll_summary, resolve_workers, source_revision  # noqa: E402
 from tools.openhex.catanrl import identity, probe  # noqa: E402
 from tools.openhex.catanrl_selfplay import SELFPLAY_VARIANT, generate_game  # noqa: E402
+from tools.openhex.fast_state_copy import TYPED_COPY, fast_engine_type  # noqa: E402
 
 
 def generate_shard(config_path, out, shard):
@@ -49,6 +50,11 @@ def generate_shard(config_path, out, shard):
     if comparator.get('graph_kernel') != config.get('graph_kernel'):
         raise SystemExit('the graph kernel build differs from the self-play declaration')
     openhex = verify()
+    state_copy = config.get('state_copy')
+    if state_copy is not None:
+        if state_copy != TYPED_COPY:
+            raise ValueError(f'unknown state-copy mode: {state_copy}')
+        fast_engine_type()
     out.mkdir(parents=True, exist_ok=True)
     os.environ['PYTHONHASHSEED'] = '0'
     receipt = {'kind': 'openhex-catanrl-selfplay-shard-v1', 'source': source, 'config': config,
@@ -61,7 +67,7 @@ def generate_shard(config_path, out, shard):
         context = multiprocessing.get_context('spawn')
         with (single_thread_blas(workers), path.open('wb') as output, gzip.GzipFile(filename='', fileobj=output, mode='wb', mtime=0) as stream,
               concurrent.futures.ProcessPoolExecutor(max_workers=workers, mp_context=context) as pool):
-            results = pool.map(generate_game, seeds, repeat(config['max_actions']), repeat(variant))
+            results = pool.map(generate_game, seeds, repeat(config['max_actions']), repeat(variant), repeat(state_copy))
             for index, (row, replay) in enumerate(results):
                 record = {k: row[k] for k in ('seed', 'winner_position', 'turns', 'actions', 'healthy', 'truncated',
                                              'crash', 'rejected', 'action_trace_sha256')}

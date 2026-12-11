@@ -1,0 +1,29 @@
+{
+  "kind": "openhex-catanrl-selfplay",
+  "status": "ready",
+  "seeds": [
+    9926000,
+    64
+  ],
+  "seed_check": "176 distinct origin and local heads, 274 unique experiment blobs, zero overlaps.",
+  "workers": "all",
+  "shard_games": 64,
+  "max_actions": 5000,
+  "audit_games_per_shard": 4,
+  "qualification": {
+    "minimum_completed_fraction": 1.0,
+    "max_rejected_actions": 0
+  },
+  "purpose": "Compare reference and typed state copying over the same 64 fresh CatanRL self-play games. Keep the qualified v2 native graph critic in both arms. Require exact parity and at least 5% higher completed-game throughput.",
+  "variant": "openhex-v2-native-graph",
+  "graph_kernel": {
+    "source_sha256": "1213b6852f2f9323116b7e0217ed71b67395e9bef56e5c7bc901eb3a87cf4274",
+    "binary_sha256": "847a7ae196dd5b97411d00beec36b8b232e826d60033cfd18b1751e3180b2ac8"
+  },
+  "comparison": {
+    "required_equal_action_traces": 1.0,
+    "required_equal_outcomes": 1.0,
+    "target_games_per_minute_ratio": 1.05
+  },
+  "state_copy": "typed-v1"
+}

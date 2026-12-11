@@ -328,11 +328,11 @@ def participant_seed(seed: int, rotation: int, slot: int) -> int:
 # ---------------------------------------------------------------------------------------------
 
 def play_game(seed: int, rotation: int, specs: list[str], max_actions: int = 5000, *,
-              capture_replay=None) -> tuple[dict, list[float]]:
+              capture_replay=None, table_factory=None) -> tuple[dict, list[float]]:
     """Play one arena game; returns (per-game row, our seats' think times in ms)."""
     from .client import LocalTable, SeatDriver
     t0 = time.perf_counter()
-    table = LocalTable(seed, max_actions=max_actions)
+    table = (table_factory or LocalTable)(seed, max_actions=max_actions)
     limits = {k: getattr(table.state.config, k) for k in PIECE_LIMITS}
     if limits != PIECE_LIMITS:
         raise RuntimeError(f'reference engine piece limits {limits} differ from the ladder {PIECE_LIMITS}')
