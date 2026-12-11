@@ -76,14 +76,18 @@ def jobs(corpus, shards, manifest):
 def value_shard(out, split, number, first, batch):
     # Fold and compress in the same worker. The parent receives only the
     # sidecar counts and hash, so feature arrays never cross the process pipe.
-    results = [fold_job(job) for job in batch]
-    block = (first, first + len(batch) - 1)
+    return write_value_shard(out, split, number, first, [fold_job(job) for job in batch])
+
+
+def write_value_shard(out, split, number, first, results):
+    block = (first, first + len(results) - 1)
     sidecar = write_shard(np, out, split, number, block, results, SEAT_BOTS, compressed=True)
     return f'{split}-{number:04d}', sidecar['npz_sha256'], sidecar['rows']
 
 
 def run_split(pool, pending, out, name, interval, shard_games, workers):
     low, size = interval
+    parallel_games = (size + shard_games - 1) // shard_games < workers
     running = set()
     written = {}
     rows = 0
@@ -102,9 +106,18 @@ def run_split(pool, pending, out, name, interval, shard_games, workers):
         batch = list(islice(pending, count))
         if len(batch) != count or any(record['split'] != name for record, _ in batch):
             raise ValueError(f'{name}: missing or cross-split replay inventory')
-        running.add(pool.submit(value_shard, out, name, start // shard_games, low + start, batch))
-        if len(running) == workers:
-            running = collect(concurrent.futures.FIRST_COMPLETED)
+        number = start // shard_games
+        if parallel_games:
+            # With fewer shards than workers, give individual games to the
+            # pool so a small train or validation split can use all workers.
+            results = list(pool.map(fold_job, batch))
+            shard, digest, count = write_value_shard(out, name, number, low + start, results)
+            written[shard] = digest
+            rows += count
+        else:
+            running.add(pool.submit(value_shard, out, name, number, low + start, batch))
+            if len(running) == workers:
+                running = collect(concurrent.futures.FIRST_COMPLETED)
     collect(concurrent.futures.ALL_COMPLETED)
     return dict(sorted(written.items())), rows
 
