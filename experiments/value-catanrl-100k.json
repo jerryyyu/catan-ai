@@ -4,7 +4,7 @@
   "reference": {
     "pt": "value-t12-v1/t12s.pt",
     "pt_sha256": "570f2b3db7d51c02ab67ecb16c890b06bd8507a0e1f186b05d332f42d89bbb6e",
-    "note": "T12 arm t12s (the T9 recipe from scratch on original + on-policy + T13; 4 layers; T13 test AUC .7632, self screen vs 3x T9 +1.56 pp). Digest = the model_sha256 of the t12s value-t12 train receipt on ultra (runs/value-t12-v1/t12s-train.json), as pinned in experiments/openhex-p1et-t12-dev.json arm_pins. The arm's init AND its gate reference: the gate scores oh2s against this same checkpoint on the same rows."
+    "note": "Pinned t12s initialization and comparison checkpoint for the CatanRL offline transfer evaluation."
   },
   "out_dir": "value-catanrl-100k-v1",
   "roots": {
@@ -82,13 +82,14 @@
       "gain_root": "catanrl",
       "gain_lcb_gt": 0.0
     },
-    "evidence": "DEV transfer. Milestone test games stay outside the fit and the final CatanRL test block."
+    "evidence": "Offline transfer: require CatanRL validation gain plus original, on-policy and T13 non-regression and cross-eval. A separately declared arena comparison is required for gameplay strength."
   },
   "power": {
     "alternative_effect": 0.014,
-    "planning_sigma": 0.0043,
-    "power": 0.82,
-    "note": "Provisional planning values borrowed from OH2, not measured on CatanRL. Verify power on the frozen milestone design before enabling training."
+    "planning_sigma": 0.00214262688649589,
+    "power": 0.9999871001378944,
+    "note": "Pre-training game-bootstrap standard deviation of paired t12s/T9 AUC on 1,024 CatanRL training-prefix games. Used directly for planning the 5,000-game milestone validation. Power is conditional on the declared alternative and this proxy variance.",
+    "planning_receipt_sha256": "e6dec8232d3a285069689d933d998fc311462109df82363ef30af40bd57818df"
   },
-  "launch": "Bind pin.arrays_sha256 to the verified milestone export receipt first. The UNBOUND draft pin intentionally fails trainer admission."
+  "launch": "Bind the verified milestone export and the measured power receipt before starting this draft."
 }
