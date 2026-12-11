@@ -76,7 +76,21 @@ def verify_shard(root, shard, cfg, cfg_sha):
     return receipt, completed, hashlib.sha256(raw_receipt).hexdigest()
 
 
-def seal(root, cfg_path, out):
+def corpus_usage(manifest):
+    """Carry the role of the held-out games through the exporter receipts."""
+    early = manifest.get('selection_kind') == 'early-training-prefix'
+    usage = {'selection_kind': 'early-training-prefix' if early else 'full-corpus',
+             'test_role': 'milestone-validation' if early else 'final-test'}
+    if early:
+        usage['exclude_from_later_training'] = {
+            'producer_config_sha256': manifest['config_sha256'],
+            'selection_index_sha256': manifest['index_sha256'],
+            'completed_game_interval': manifest['split']['test'],
+        }
+    return usage
+
+
+def seal(root, cfg_path, out, *, snapshot=None):
     raw_config = cfg_path.read_bytes()
     cfg = json.loads(raw_config)
     cfg_sha = hashlib.sha256(raw_config).hexdigest()
@@ -85,9 +99,15 @@ def seal(root, cfg_path, out):
     test = cfg['selection']['held_out_completed_games']
     if cfg['kind'] != 'openhex-catanrl-selfplay' or min(train, test) < 1 or train + test != target:
         raise ValueError('invalid corpus split declaration')
+    if snapshot is not None:
+        snapshot_train, snapshot_test = snapshot
+        if min(snapshot_train, snapshot_test) < 1 or snapshot_train + snapshot_test > train:
+            raise ValueError('the early snapshot must fit within the original training block')
+        train, test = snapshot
+        target = train + test
     first, count = cfg['seeds']
     size = cfg['shard_games']
-    if count < target or size < 1 or first < 0:
+    if count < cfg['completed_games_target'] or size < 1 or first < 0:
         raise ValueError('invalid attempt inventory')
     index_path = out / 'games.jsonl'
     manifest_path = out / 'DONE.json'
@@ -101,6 +121,8 @@ def seal(root, cfg_path, out):
         selected = attempts = completed = rejected = 0
         with path.open('wb') as stream:
             for shard in range((count + size - 1) // size):
+                if snapshot is not None and not (root / f'shard-{shard:05d}.receipt.json').exists():
+                    raise ValueError(f'early snapshot is waiting for sealed games ({selected:,}/{target:,} available)')
                 receipt, eligible, receipt_sha = verify_shard(root, shard, cfg, cfg_sha)
                 pin = {k: receipt[k] for k in ('source', 'comparator', 'openhex', 'engine_backend')}
                 if identity is not None and pin != identity:
@@ -126,7 +148,10 @@ def seal(root, cfg_path, out):
                         rejected_actions=rejected)
 
     publish(index_path, write_index)
+    if snapshot is not None:
+        manifest['selection_kind'] = 'early-training-prefix'
     manifest['index_sha256'] = sha256(index_path)
+    manifest['usage'] = corpus_usage(manifest)
     publish(manifest_path, lambda path: path.write_text(json.dumps(manifest, indent=2) + '\n'))
     return manifest
 
@@ -136,8 +161,10 @@ def main():
     parser.add_argument('--config', type=Path, required=True)
     parser.add_argument('--shards', type=Path, required=True)
     parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--early-snapshot', type=int, nargs=2, metavar=('TRAIN_GAMES', 'VALIDATION_GAMES'),
+                        help='seal a snapshot inside the producer training split using its original receipts')
     args = parser.parse_args()
-    report = seal(args.shards, args.config, args.out)
+    report = seal(args.shards, args.config, args.out, snapshot=args.early_snapshot)
     print(json.dumps({'attempts': report['attempts'], 'selected': report['selected'],
                       'split': report['split'], 'index_sha256': report['index_sha256']}, indent=2))
 

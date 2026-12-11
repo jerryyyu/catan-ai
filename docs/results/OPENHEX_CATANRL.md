@@ -362,13 +362,27 @@ game corpus keeps its original producer.
 ### Producer handoff at 100,000 completed games
 
 Seal the original producer's first 100,000 healthy games as a 95,000 / 5,000
-training and milestone validation snapshot. Preserve all its receipts,
+training and milestone validation snapshot using the same sealer as #153.
+
+```sh
+python scripts/openhex_catanrl_corpus.py \
+  --config experiments/openhex-catanrl-selfplay-500k-v1.json \
+  --shards <original-raw-shards> --out <milestone-corpus> \
+  --early-snapshot 95000 5000
+```
+
+Preserve all of the original producer's receipts,
 including games after the selected prefix. The continuation has its own
 configuration, fresh seeds, replay shards and 380,000 / 20,000 training and
 final-test split. A later fit uses the two training roots and keeps both
 validation and final-test games out of training.
 
-Before transferring the 30-core host, compare both v1 critic variants using
+At the 100k milestone, Jerry decides whether to stop the original producer
+for the handoff. Approved screens have first priority on Ultra, followed by
+CatanRL data generation and then the T14 rerun, per the
+[ownership board](https://github.com/jerryyyu/catan-ai/issues/1#issuecomment-7623489114).
+Schedule the qualification in the CatanRL slot. Before transferring the
+30-core host, compare both v1 critic variants using
 the two Ultra qualification declarations on an uncontended host. Require
 the declared exact gameplay parity, health and at least 5% throughput gain.
 Bind the continuation to the sealed passing performance and candidate

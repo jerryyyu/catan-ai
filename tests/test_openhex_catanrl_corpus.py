@@ -77,12 +77,9 @@ def handoff_source(folder, seed, early):
     comparator = {'variant': name, 'native_sha256': 'a' * 64, 'checkpoint_sha256': 'b' * 64}
     if not early:
         comparator['graph_kernel'] = {'binary_sha256': 'c' * 64}
-    cfg = fixture(folder, first=seed, comparator=comparator)
+    cfg = fixture(folder, first=seed, comparator=comparator, games=4 if early else 3)
     corpus = folder / 'corpus'
-    manifest = seal(folder, cfg, corpus)
-    if early:
-        manifest['selection_kind'] = 'early-training-prefix'
-        (corpus / 'DONE.json').write_text(json.dumps(manifest))
+    seal(folder, cfg, corpus, snapshot=(2, 1) if early else None)
     return corpus, folder, cfg
 
 
@@ -96,6 +93,12 @@ def test_combined_corpus_preserves_original_inventories(tmp_path):
     assert report['counts'] == {'train': 4, 'milestone_validation': 1, 'final_test': 1}
     assert report['parts'][0]['roles'] == {'train': [0, 2], 'milestone_validation': [2, 1]}
     assert report['parts'][1]['roles'] == {'train': [0, 2], 'final_test': [2, 1]}
+    prefix_manifest = json.loads(before[0])
+    assert prefix_manifest['usage']['exclude_from_later_training'] == {
+        'producer_config_sha256': prefix_manifest['config_sha256'],
+        'selection_index_sha256': prefix_manifest['index_sha256'],
+        'completed_game_interval': [2, 1],
+    }
     assert before == [file.read_bytes() for file in inputs]
 
 
@@ -115,16 +118,11 @@ def test_combined_corpus_rejects_overlap_and_tampering(tmp_path):
 def test_original_corpus_keeps_milestone_validation_out_of_training(tmp_path):
     config = fixture(tmp_path, games=4, comparator={'variant': 'openhex-v1-tight-batch'})
     full = tmp_path / 'corpus'
-    manifest = seal(tmp_path, config, full)
+    seal(tmp_path, config, full)
     prefix = tmp_path / 'prefix'
-    prefix.mkdir()
+    prefix_manifest = seal(tmp_path, config, prefix, snapshot=(1, 1))
     lines = (full / 'games.jsonl').read_bytes().splitlines(keepends=True)
-    early = lines[0] + lines[1].replace(b'"split":"train"', b'"split":"test"')
-    (prefix / 'games.jsonl').write_bytes(early)
-    prefix_manifest = dict(manifest, selection_kind='early-training-prefix',
-                           split={'train': [0, 1], 'test': [1, 1]}, selected=2,
-                           shards=manifest['shards'][:2], index_sha256=hashlib.sha256(early).hexdigest())
-    (prefix / 'DONE.json').write_text(json.dumps(prefix_manifest))
+    early = (prefix / 'games.jsonl').read_bytes()
     report = certify_original((prefix, tmp_path, config), (full, tmp_path, config),
                               tmp_path / 'SPLITS.json', expected=((1, 1), (1, 1)))
     assert report['counts'] == {'train': 2, 'milestone_validation': 1, 'final_test': 1}
@@ -139,3 +137,13 @@ def test_original_corpus_keeps_milestone_validation_out_of_training(tmp_path):
         certify_original((prefix, tmp_path, config), (full, tmp_path, config),
                          tmp_path / 'BAD.json', expected=((1, 1), (1, 1)))
     assert not (tmp_path / 'BAD.json').exists()
+
+
+def test_milestone_waits_for_a_sealed_prefix(tmp_path):
+    config = fixture(tmp_path, games=4)
+    (tmp_path / 'shard-00001.receipt.json').unlink()
+    milestone = tmp_path / 'milestone'
+    with pytest.raises(ValueError, match='waiting for sealed games'):
+        seal(tmp_path, config, milestone, snapshot=(2, 1))
+    assert not (milestone / 'DONE.json').exists()
+    assert not (milestone / 'games.jsonl').exists()
