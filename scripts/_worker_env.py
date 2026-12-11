@@ -19,6 +19,29 @@ _BLAS_VARS = (
 
 
 @contextmanager
+def single_thread_blas(workers):
+    """Set 1-thread BLAS/Accelerate env vars (only those unset) while ``workers > 1`` processes are spawned.
+
+    Spawned or subprocess workers inherit the parent's environment at start-up, before numpy loads, so many
+    small per-decision GEMMs do not each start a thread pool and oversubscribe the cores. Restored on exit.
+    """
+    saved = None
+    if workers > 1:
+        saved = {k: os.environ.get(k) for k in _BLAS_VARS}
+        for k in _BLAS_VARS:
+            os.environ.setdefault(k, '1')
+    try:
+        yield
+    finally:
+        if saved is not None:
+            for k, prev in saved.items():
+                if prev is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = prev
+
+
+@contextmanager
 def worker_pool(workers):
     """Yield a persistent ``multiprocessing.Pool(workers)`` with 1-thread BLAS in workers."""
     saved = None
