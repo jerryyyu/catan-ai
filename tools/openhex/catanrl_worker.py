@@ -24,13 +24,16 @@ def check_compatibility(expected_core):
         raise RuntimeError('native engine failed the OpenHex road endpoint fixture')
 
 
-def value_only_judge(native):
+def value_only_judge(native, *, tight_batch=False):
     import numpy as np
     import torch
     from catanrl.bridge.trading import TradeJudge
     from catanrl.search.evaluator import BatchEvaluator
 
     class Critic(BatchEvaluator):
+        def bucket(self, rows):
+            return rows if tight_batch else super().bucket(rows)
+
         def _forward(self, obs, state=None):
             model = self.model
             rows = model.backbone.reader(obs)
@@ -64,7 +67,9 @@ def main(spec, expected_core=None, variant=None):
     torch.set_num_threads(1)
     torch.set_num_interop_threads(1)
     native, label = openhex.native_for(spec, device='cpu')
-    judge = value_only_judge(native) if variant == 'openhex-v1-value-only' else TradeJudge(native, device='cpu')
+    value_only = variant in ('openhex-v1-value-only', 'openhex-v1-tight-batch')
+    judge = (value_only_judge(native, tight_batch=variant == 'openhex-v1-tight-batch')
+             if value_only else TradeJudge(native, device='cpu'))
     seats, clocks = {}, {}
     now = 0
     # One virtual second per poll matches the upstream daemon's default poll interval.

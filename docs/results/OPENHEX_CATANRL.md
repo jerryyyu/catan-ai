@@ -270,3 +270,29 @@ The end-to-end fixture used copies of the four verified raw replays with
 a fixture-only three-game training split and one-game holdout. The standard
 trainer loader verified 808 training rows and 264 holdout rows, all 1,324
 features per row, the winner labels, and disjoint game IDs.
+
+## All-core performance work
+
+New self-play declarations accept `"workers": "all"`, and new arena launches
+can pass `--workers all`. The worker count resolves on the executing host and
+is recorded in the receipt. The mini reports 10 available CPUs. Ultra reports
+30. Per-worker BLAS is single-threaded by default, and the catanrl subprocess
+pins Torch to one thread. Keep an explicit worker count when reproducing a
+sealed experiment.
+
+The next benchmark compares the full critic with `openhex-v1-tight-batch` on
+the same 256 self-play seeds, sequentially on one idle host with all cores.
+The candidate combines the value-only critic and exact-size, unpadded
+batches. All four pilot self-play action traces matched the full critic.
+Across 32 real trade-critic batches, the unpadded value-only forward reduced
+the sum of batch medians from 1.108 to 0.745 seconds (1.49×), with a maximum
+per-seat value change of 1.49e-8. This measures the critic only. A topology
+cache prototype was slower across two whole games, so it was dropped.
+
+Compare the sealed arms with `scripts/openhex_catanrl_selfplay_perf.py`. It
+reports completed games per minute, game and outcome parity, and whether
+the change improves wall-clock throughput. The 10× target is measured
+against full-critic self-play on the same host, separately from the benefit
+of distributing work across more cores. Beyond CPU batching, profile the
+remaining per-game cost before testing shared accelerator inference across
+games.

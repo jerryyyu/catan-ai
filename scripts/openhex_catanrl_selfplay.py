@@ -16,10 +16,11 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'src'))
 
 from catan_ai.engine import BACKEND  # noqa: E402
+from scripts._worker_env import single_thread_blas  # noqa: E402
 from scripts.artifact_guard import publish, refuse_existing, sha256  # noqa: E402
 from scripts.openhex_build import verify  # noqa: E402
 from scripts.openhex_replay_rows import game_rows  # noqa: E402
-from tools.openhex.arena import external_poll_summary, source_revision  # noqa: E402
+from tools.openhex.arena import external_poll_summary, resolve_workers, source_revision  # noqa: E402
 from tools.openhex.catanrl import identity, probe  # noqa: E402
 from tools.openhex.catanrl_selfplay import SELFPLAY_VARIANT, generate_game  # noqa: E402
 
@@ -45,21 +46,25 @@ def main():
     data_path = args.out / f'shard-{args.shard:05d}.jsonl.gz'
     receipt_path = args.out / f'shard-{args.shard:05d}.receipt.json'
     refuse_existing(data_path, receipt_path)
-    comparator = probe(SELFPLAY_VARIANT)
+    variant = config.get('variant', SELFPLAY_VARIANT)
+    if not variant:
+        raise SystemExit('self-play requires a pinned OpenHex compatibility variant')
+    workers = min(resolve_workers(config['workers']), len(seeds))
+    comparator = probe(variant)
     openhex = verify()
     args.out.mkdir(parents=True, exist_ok=True)
     os.environ['PYTHONHASHSEED'] = '0'
     receipt = {'kind': 'openhex-catanrl-selfplay-shard-v1', 'source': source, 'config': config,
                'config_sha256': config_digest, 'comparator': comparator, 'openhex': openhex,
-               'shard': args.shard, 'engine_backend': BACKEND, 'games': []}
+               'shard': args.shard, 'engine_backend': BACKEND, 'workers': workers, 'games': []}
     diagnostics = []
     started = perf_counter()
 
     def write(path):
         context = multiprocessing.get_context('spawn')
-        with (path.open('wb') as output, gzip.GzipFile(filename='', fileobj=output, mode='wb', mtime=0) as stream,
-              concurrent.futures.ProcessPoolExecutor(max_workers=config['workers'], mp_context=context) as pool):
-            results = pool.map(generate_game, seeds, repeat(config['max_actions']))
+        with (single_thread_blas(workers), path.open('wb') as output, gzip.GzipFile(filename='', fileobj=output, mode='wb', mtime=0) as stream,
+              concurrent.futures.ProcessPoolExecutor(max_workers=workers, mp_context=context) as pool):
+            results = pool.map(generate_game, seeds, repeat(config['max_actions']), repeat(variant))
             for index, (row, replay) in enumerate(results):
                 record = {k: row[k] for k in ('seed', 'winner_position', 'turns', 'actions', 'healthy', 'truncated',
                                              'crash', 'rejected', 'action_trace_sha256')}
@@ -75,7 +80,7 @@ def main():
                     stream.write(json.dumps(replay, separators=(',', ':')).encode() + b'\n')
                 record['exported'] = replay is not None
                 receipt['games'].append(record)
-        if (identity(ROOT / 'runs/external/catanrl', SELFPLAY_VARIANT) != comparator
+        if (identity(ROOT / 'runs/external/catanrl', variant) != comparator
                 or verify() != openhex or source_revision() != source or sha256(args.config) != config_digest):
             raise SystemExit('self-play producer identity changed during the shard')
 

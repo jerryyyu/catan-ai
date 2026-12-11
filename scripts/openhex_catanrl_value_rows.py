@@ -18,11 +18,12 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'src'))
 
 from catan_ai.engine import BACKEND  # noqa: E402
+from scripts._worker_env import single_thread_blas  # noqa: E402
 from scripts.artifact_guard import publish, sha256  # noqa: E402
 from scripts.openhex_build import verify  # noqa: E402
 from scripts.openhex_catanrl_corpus import verify_shard  # noqa: E402
 from scripts.openhex_replay_rows import game_rows, write_shard  # noqa: E402
-from tools.openhex.arena import source_revision  # noqa: E402
+from tools.openhex.arena import resolve_workers, source_revision  # noqa: E402
 
 SEAT_BOTS = {f'greedy-seat-{seat}': seat for seat in range(4)}
 
@@ -91,7 +92,8 @@ def convert(corpus, shards, out, *, workers, shard_games):
     out.mkdir(parents=True, exist_ok=False)
     pending = jobs(corpus, shards, manifest)
     written, counts = {}, {}
-    with concurrent.futures.ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context('spawn')) as pool:
+    with (single_thread_blas(workers),
+          concurrent.futures.ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context('spawn')) as pool):
         for name in ('train', 'test'):
             low, size = split[name]
             counts[name] = 0
@@ -122,7 +124,7 @@ def main():
     parser.add_argument('--corpus', type=Path, required=True)
     parser.add_argument('--shards', type=Path, required=True)
     parser.add_argument('--out', type=Path, required=True)
-    parser.add_argument('--workers', type=int, default=4)
+    parser.add_argument('--workers', type=resolve_workers, default=4)
     parser.add_argument('--shard-games', type=int, default=64)
     args = parser.parse_args()
     done = convert(args.corpus, args.shards, args.out, workers=args.workers, shard_games=args.shard_games)

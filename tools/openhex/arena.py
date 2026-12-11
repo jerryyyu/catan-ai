@@ -487,6 +487,15 @@ def shard_seeds(seeds: list[int], shard: tuple[int, int] = (0, 1)) -> list[int]:
     return [s for i, s in enumerate(range(first, first + count)) if i % n == k]
 
 
+def resolve_workers(value):
+    """Resolve an explicit worker count or one worker per CPU available to this process."""
+    available_cpus = getattr(os, 'process_cpu_count', os.cpu_count)
+    workers = (available_cpus() or 1) if value == 'all' else int(value)
+    if workers < 1:
+        raise ValueError('workers must be a positive integer or all')
+    return workers
+
+
 def run_games(tasks: list[tuple], workers: int) -> list[tuple[dict, list[float]]]:
     """Play ``tasks`` in ``workers`` spawned processes (``PYTHONHASHSEED=0``); results in task order."""
     if workers < 1:

@@ -1,11 +1,14 @@
 {
   "kind": "openhex-catanrl-selfplay",
   "status": "awaiting self-play health and capacity qualification",
-  "seeds": [11000000, 510000],
+  "seeds": [
+    11000000,
+    510000
+  ],
   "seed_check": "113 origin refs plus the producer checkout, 250 distinct experiment configs, 358 declared intervals, zero overlaps with [11000000, 11509999].",
   "completed_games_target": 500000,
   "shard_games": 512,
-  "workers": 8,
+  "workers": "all",
   "max_actions": 5000,
   "audit_games_per_shard": 4,
   "selection": {
@@ -19,5 +22,7 @@
     "require_replay_fold": true,
     "require_identical_traces_for_any_inference_optimization": true
   },
-  "purpose": "Prepare a 500000 completed-game full catanrl greedy self-play corpus. Every game runs four OpenHex-compatible frozen catanrl seats with stock trading. Produce compressed reference replays and preserve all successful actions for later policy conversion."
+  "purpose": "Prepare a 500000 completed-game full catanrl greedy self-play corpus. Every game runs four OpenHex-compatible frozen catanrl seats with stock trading. Produce compressed reference replays and preserve all successful actions for later policy conversion.",
+  "variant": "openhex-v1",
+  "cpu_policy": "One worker for every core available to the process. Select an accelerated variant only after self-play trace parity and wall-clock measurement."
 }

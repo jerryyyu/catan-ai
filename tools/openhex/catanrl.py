@@ -24,7 +24,7 @@ LABEL = 'POLICY:ppo-4p/main@e3650'
 SEAT_SPEC = 'plugin:tools.openhex.catanrl:make'
 COMPAT_ROOT = ROOT / 'runs/external/catanrl-openhex-v1'
 COMPAT_BOARD_SHA = 'b341dcbf4b1bd6b4c7581098a1679a0bb047cb437447d88510033c25c982f2c7'
-VARIANTS = (None, 'openhex-v1', 'openhex-v1-value-only')
+VARIANTS = (None, 'openhex-v1', 'openhex-v1-value-only', 'openhex-v1-tight-batch')
 WORKER = Path(__file__).with_name('catanrl_worker.py')
 
 
