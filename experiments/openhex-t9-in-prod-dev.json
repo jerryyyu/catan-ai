@@ -1,0 +1,130 @@
+{
+ "kind": "openhex-arena",
+ "name": "openhex-t9-in-prod-dev",
+ "role": "dev",
+ "status": "predeclared",
+ "status_note": "The arena refuses any status but 'ready'. Jerry flips status to 'ready' (no other field changes) to launch; until then no game under this declaration exists or may be produced.",
+ "stage": "dev (paired OpenHex arena MIRROR screen: one seat vs 3x the production policy; does production beat T9 when the rest of the table is production?)",
+ "declared": "2026-12-11, before any game of this declaration. Sizing uses the completed openhex-prod-t9-dev-v1, openhex-p1-et-dev-v1 and openhex-tuned-dev-v1 receipts.",
+ "amendments": [],
+ "decision": "Jerry 2026-12-11: \"What about 1 t9 on table of 3 prod screen\". Mirror of experiments/openhex-prod-t9-dev.json (production vs 3x T9: +6.00 pp, LB +3.09, PASS, #126/#132). Here the field is 3x production: how T9 (the ladder bot) fares as the weakest seat at a table of production bots, which is closer to its OpenHex ladder situation than a T9 field.",
+ "consequence": "Descriptive confirmation only; nothing served, promoted, demoted or registered changes on any result.",
+ "strength": {
+  "judged_on": "Win rate of one seat against 3x the production policy in the OpenHex arena.",
+  "other_bots": "No clone or other offline-bot field here.",
+  "ladder": "Nothing is registered, renamed or run on the OpenHex ladder by this declaration or this branch."
+ },
+ "candidate": "planner_pv2_tiles_va_p1_oh_et (production; in a 3x production field its expected share is 25% by symmetry)",
+ "control": "planner_pv2_tiles_va_t9 (the ladder bot) in the same field. Reported arm f2-p1 = planner_pv2_tiles_va_p1.",
+ "seeds": [
+  9770000,
+  200
+ ],
+ "seed_check": "python3 scripts/check_seed_blocks.py 9770000 9770199 --self openhex-t9-in-prod-dev.json after git fetch origin on 2026-12-11: 354 declared intervals, 0 overlap.",
+ "max_actions": 5000,
+ "ladder_config": {
+  "victory_points": 10,
+  "discard_limit": 7,
+  "num_players": 4,
+  "robber_mode": "normal",
+  "dice_mode": "random"
+ },
+ "fields": {
+  "F2": "3x production P1+E+T (ours:planner_pv2_tiles_va_p1_oh_et)"
+ },
+ "artifacts": {},
+ "matchups": [
+  {
+   "name": "f2-prod",
+   "candidate": "ours:planner_pv2_tiles_va_p1_oh_et",
+   "opponents": [
+    "ours:planner_pv2_tiles_va_p1_oh_et",
+    "ours:planner_pv2_tiles_va_p1_oh_et",
+    "ours:planner_pv2_tiles_va_p1_oh_et"
+   ]
+  },
+  {
+   "name": "f2-p1",
+   "candidate": "ours:planner_pv2_tiles_va_p1",
+   "opponents": [
+    "ours:planner_pv2_tiles_va_p1_oh_et",
+    "ours:planner_pv2_tiles_va_p1_oh_et",
+    "ours:planner_pv2_tiles_va_p1_oh_et"
+   ]
+  },
+  {
+   "name": "f2-t9",
+   "candidate": "ours:planner_pv2_tiles_va_t9",
+   "opponents": [
+    "ours:planner_pv2_tiles_va_p1_oh_et",
+    "ours:planner_pv2_tiles_va_p1_oh_et",
+    "ours:planner_pv2_tiles_va_p1_oh_et"
+   ]
+  }
+ ],
+ "analysis": {
+  "alpha": 0.05,
+  "variance_floor": 0.25
+ },
+ "pairing": "scripts/openhex_arena.py --pair f2-<arm>.json f2-<control>.json: seed-clustered paired normal, one-sided alpha .05, SD floor .25, identical seeds, lineups, source and backend; clean tree required (gate_eligible)",
+ "gates": [
+  {
+   "field": "F2",
+   "candidate": "f2-prod",
+   "control": "f2-t9",
+   "min_lcb": 0.0,
+   "min_point": 0.03,
+   "max_p95_ms": 2000,
+   "max_rejected": 0,
+   "alternative": 0.06,
+   "planning_sigma": 0.3,
+   "meaning": "MIRROR gate (no promotion consequence): in a field of 3x production, the production seat beats a T9 seat on identical seeds and lineups (paired point >= +3 pp and LB > 0, one-sided alpha .05), with 0 rejected actions and per-decision p95 <= 2 s."
+  }
+ ],
+ "gate_rule": "PASS only if every entry of gates passes (tools/openhex/arena.verdict: gate_eligible, lcb, point, p95_ms, rejected_actions). Fixed now, never changed after any result. Reported pairs carry no gate.",
+ "reported": [
+  {
+   "field": "F2",
+   "candidate": "f2-p1",
+   "control": "f2-t9"
+  },
+  {
+   "field": "F2",
+   "candidate": "f2-prod",
+   "control": "f2-p1"
+  }
+ ],
+ "reported_meaning": "f2-p1 vs f2-t9: the P1 placement net alone, in a production field. f2-prod vs f2-p1: E+T on top of P1, in a production field. Descriptive; on the shared seeds their points sum to the gated point.",
+ "power": {
+  "power": 0.8,
+  "gates": {
+   "F2": {
+    "alternative": 0.06,
+    "planning_sigma": 0.3,
+    "pass_probability_at_200": 0.8817,
+    "point_threshold_at_200": 0.03489,
+    "required_seeds_for_0.8": 155
+   }
+  },
+  "alternative_source": "+0.06: the mirror screen measured +6.00 pp (LB +3.09) for production vs T9 in a T9 field; the same alternative is planned here. Paired SD evidence 0.18-0.24 over eight past arena pairs; planned at 0.30.",
+  "planning_sigma_source": "paired per-seed SD from the completed receipts (tools/openhex/arena.pair): openhex-p1-et-dev-v1 (240 seeds) f1-p1-et vs f1-p1 0.244, f1-p1-e 0.198, f1-p1-t 0.224; openhex-tuned-dev-v1 (200 seeds) f1-oh vs f1-t9 0.194, f1-oh-e 0.202, f1-oh-t 0.204, f1-oh-a 0.180. Planned at 0.30, above every measured SD and the 0.25 floor.",
+  "method": "catan_ai.power.family_pass_probability, paired_normal, one panel, gates {minimum_paired_win_lift .03, minimum_paired_lcb 0} at true lift .06, variance floor .25; enforced at admission by tools/openhex/arena.check_power (refuses below power)",
+  "note": "155 seeds is the minimum for .80; 200 declared for margin (.882), the size of openhex-tuned-dev. At 200 seeds the LCB > 0 bar binds above the +3 pp point bar (pass threshold +3.49 pp)."
+ },
+ "admission": {
+  "enforced_by": "scripts/openhex_arena.py -> tools/openhex/arena.admit before any game (rc 2 on refusal)",
+  "checks": "no artifacts are declared (no A arm, no plugin seat); every ours seat loads under CATAN_ARENA_STRICT=1, with its value net (and, for P1-based seats, the P1 placement net) checked against value_arms_serving.RELEASE_NPZ by the bot itself; the seed count reaches power.power",
+  "sealed": "the admission record (economic binding, per-seat identities incl. value_npz_sha256 and, for P1-based seats, setup_npz_sha256, power) is written into every receipt, re-checked after each matchup, and must agree between paired receipts",
+  "admit_only": "uv run --group native --with numpy python scripts/cython_run.py -- uv run --group native --with numpy python scripts/openhex_arena.py --admit-only experiments/openhex-t9-in-prod-dev.json",
+  "launch": "uv run --group native --with numpy python scripts/cython_run.py -- uv run --group native --with numpy python scripts/openhex_arena.py --config experiments/openhex-t9-in-prod-dev.json --out runs/openhex-t9-in-prod-dev-v1 --workers 30",
+  "verdict": "python scripts/openhex_arena.py --verdict experiments/openhex-t9-in-prod-dev.json runs/openhex-t9-in-prod-dev-v1 --out runs/openhex-t9-in-prod-dev-v1/verdict.json",
+  "economic": "As experiments/openhex-tuned-dev.json: every ours seat loads the served economic checkpoint (Cython: the parity-bound local copy cython_run binds at launch); its model_hash is sealed."
+ },
+ "latency": {
+  "gate": "per-decision p95 <= 2000 ms for the gated candidate (think_ms_ours.p95; a merged receipt uses its largest shard p95, an upper bound), applied by arena.verdict",
+  "reference": "openhex-tuned-dev and openhex-p1-et-dev F1 arms ran with p95 of about 10-11 ms"
+ },
+ "cost": "3 matchups x 200 seeds x 4 rotations = 2,400 games: about 10 min on ultra at 30 workers, about 45 min on 8 mini workers.",
+ "limitations": "The field is 3x our production bot, not the OpenHex ladder bots: it shows how T9 fares against stronger copies of our own line, not against daddy-o, GoodSettler or catanrl.",
+ "next": "PASS or FAIL: recorded as a receipt with no serving consequence."
+}
