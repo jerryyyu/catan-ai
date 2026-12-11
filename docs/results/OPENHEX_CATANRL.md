@@ -158,3 +158,29 @@ OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
 The compatibility declaration reuses the diagnostic block to test health and
 compare stock-critic and value-only action traces. A fresh seed block is
 required for the paired T9 and production strength comparison.
+
+## Native reinforcement learning environment
+
+For local RL work, `tools/openhex/catanrl_native_rl.py` exposes seeded
+`reset(seed=...)` and `step(action)` through `GreedyOpponentEnv`. One learner
+takes a fixed seat, chooses from the private observation's legal-action mask,
+and receives terminal win reward or a truncation flag. The other three seats
+are driven by the frozen greedy checkpoint. The native training environment
+uses cppanatron's base four-player rules. OpenHex trading and strength
+evaluation run through the separate authoritative arena integration above.
+
+To run the deterministic two-episode smoke, launch from the already
+installed stock catanrl checkout:
+
+```sh
+project_dir="$PWD"
+cd runs/external/catanrl
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
+  .venv/bin/python -P -s "$project_dir/tools/openhex/catanrl_native_rl.py"
+```
+
+On the pinned stock Python 3.11 CPU environment, two resets with seed 134
+finished in 126 learner decisions each with identical trace SHA-256
+`91e1da750f2fd5f9e5cd20d09fe942273293481df292190ab0920416e81aaeb4`.
+The smoke also verified illegal-action refusal after editing a returned
+observation and distinct turn-limit truncation for each of the four seats.
