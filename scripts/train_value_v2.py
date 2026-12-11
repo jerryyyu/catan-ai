@@ -122,17 +122,18 @@ def check_shard(stem, split, seeds, meta, arrays):
     return stats
 
 
-def shards(root, split):
-    """Every verified shard of ``split`` concatenated (see ``iter_shards``)."""
+def shards(root, split, extra=()):
+    """Every verified shard of ``split`` concatenated (see ``iter_shards``); ``extra`` names further per-row arrays
+    to carry (each must be present with one entry per row; default none, so other callers are unchanged)."""
     data, info = [], {}
-    for arrays in iter_shards(root, split, info):
+    for arrays in iter_shards(root, split, info, extra):
         data.append(arrays)
-    out = {k: np.concatenate([d[k] for d in data]) for k in ARRAYS}
+    out = {k: np.concatenate([d[k] for d in data]) for k in (*ARRAYS, *extra)}
     out.update(info)
     return out
 
 
-def iter_shards(root, split, info):
+def iter_shards(root, split, info, extra=()):
     """Yield each shard's verified arrays in order, holding one shard at a time; fills ``info`` with the
     split's ``identity``/``arrays_sha256``/``sealed_after_the_fact`` once every shard has been read."""
     root = Path(root)
@@ -181,7 +182,14 @@ def iter_shards(root, split, info):
                 raise ValueError(f'{stem}: NPZ digest contradicts sealed DONE.json')
         with np.load(io.BytesIO(raw)) as z:
             arrays = {k: z[k] for k in ARRAYS}
+            missing = [k for k in extra if k not in z.files]
+            if missing:
+                raise ValueError(f'{stem}: extra arrays {missing} absent')
+            more = {k: z[k] for k in extra}
         check_shard(stem, split, seeds, meta, arrays)
+        if any(len(v) != len(arrays['y']) for v in more.values()):
+            raise ValueError(f'{stem}: an extra array is not one entry per row')
+        arrays.update(more)
         check_direct_shard_metadata(stem, seeds, meta, done_doc)
         texts.append(text)
         digests.append(digest)

@@ -14,6 +14,11 @@ explicitly and ``value_arms_serving.make`` refuses arms it does not pin.
 reusing ``TilesValueNet`` unchanged: same verification, same per-layer arithmetic, only the layer count is read
 from the weights. The fused C kernel is the four-layer net's, so a deeper net always takes the NumPy path
 (the evaluator runs float64, which never uses the kernel).
+
+OH1 arms (``OH1_ARMS``, experiments/value-oh1.json: T9 fine-tuned on OpenHex games) load through the same pin checks.
+They have no self-screen declaration and no ``planner_pv2_tiles_t12dev_<arm>`` name: their pins live only in the
+OpenHex arena declarations that select them (``openhex_p1et_t12.selected_pin``), and their export's metadata names
+``value-oh1`` as its ``dev_screen`` (``arm_source``).
 """
 import hashlib
 import json
@@ -27,6 +32,8 @@ ROOT = Path(__file__).resolve().parents[2]
 EXPERIMENTS = ROOT / 'experiments'
 PREFIX = 'planner_pv2_tiles_t12dev_'
 DEV_ARMS = ('t12a', 't12b', 't12s')
+OH1_ARMS = ('oh1a',)
+KNOWN_ARMS = DEV_ARMS + OH1_ARMS
 _HEX64 = re.compile(r'[0-9a-f]{64}')
 _LAYER_KEY = re.compile(r'encoder\.layers\.(\d+)\.')
 _CACHE = {}
@@ -40,6 +47,15 @@ def checkpoint_stem(arm):
     return CHECKPOINTS / f'value_tiles_dev_{arm}'
 
 
+def arm_source(arm):
+    """(offline experiment, dev_screen) of a DEV arm; ``dev_screen`` is what its export metadata and pins must name."""
+    if arm in DEV_ARMS:
+        return EXPERIMENTS / 'value-t12.json', f't12-self-screen-{arm}'
+    if arm in OH1_ARMS:
+        return EXPERIMENTS / 'value-oh1.json', 'value-oh1'
+    raise ValueError(f'unknown DEV arm {arm!r}')
+
+
 def _sha256(raw):
     return hashlib.sha256(raw).hexdigest()
 
@@ -51,15 +67,26 @@ def pinned_artifact(arm, declaration=None):
     path = Path(declaration) if declaration is not None else declaration_path(arm)
     config = json.loads(path.read_text())
     pin = config.get('artifact') or {}
-    if config.get('candidate') != PREFIX + arm or pin.get('arm') != arm:
+    if config.get('candidate') != PREFIX + arm:
         raise ValueError(f'{path.name} does not declare the {arm} DEV candidate')
+    check_pin(arm, pin, path.name)
+    return {**pin, 'declaration': config['name'], 'declaration_sha256': _sha256(path.read_bytes())}
+
+
+def check_pin(arm, pin, source):
+    """Raise unless ``pin`` names ``arm`` with well-formed digests of a non-release export (``source``: for errors)."""
+    if arm not in KNOWN_ARMS:
+        raise ValueError(f'unknown DEV arm {arm!r}')
+    if not isinstance(pin, dict) or pin.get('arm') != arm:
+        raise ValueError(f'{source} does not declare the {arm} DEV candidate')
     for key in ('pt_sha256', 'npz_sha256'):
         if not isinstance(pin.get(key), str) or not _HEX64.fullmatch(pin[key]):
-            raise ValueError(f'{path.name}: artifact {key} is not bound; export the checkpoint and bind its digests '
+            raise ValueError(f'{source}: artifact {key} is not bound; export the checkpoint and bind its digests '
                              'before any game')
-    if pin['npz_sha256'] in RELEASE_NPZ.values():
-        raise ValueError(f'{path.name}: the pinned npz is a release export, not a DEV candidate')
-    return {**pin, 'declaration': config['name'], 'declaration_sha256': _sha256(path.read_bytes())}
+    # An arm promoted to release keeps its DEV identity (RELEASE_NPZ[arm] is byte-identical to its DEV export, release
+    # row 12), so its own release pin is allowed; another arm's release bytes (e.g. T9 posing as a T12 arm) are not.
+    if pin['npz_sha256'] in {v for k, v in RELEASE_NPZ.items() if k != arm}:
+        raise ValueError(f'{source}: the pinned npz is a release export, not a DEV candidate')
 
 
 class DevTilesValueNet(TilesValueNet):
@@ -90,9 +117,12 @@ class DevTilesValueNet(TilesValueNet):
         return self._lin(self._ln(h[:, -1], 'norm'), 'head')[:, 0]
 
 
-def load_dev_net(arm, *, declaration=None, stem=None):
-    """The verified net of ``arm``: only the bytes its DEV declaration pins, never a release export."""
-    pin = pinned_artifact(arm, declaration)
+def load_dev_net(arm, *, declaration=None, stem=None, pin=None):
+    """The verified net of ``arm``: only the bytes its DEV declaration pins, never a release export.
+
+    ``pin`` (another declaration's copy of the arm's pin, already passed through ``check_pin``, with ``declaration``
+    naming the self-screen the export was made for) replaces the self-screen declaration as the source of the pin."""
+    pin = pinned_artifact(arm, declaration) if pin is None else pin
     stem = Path(stem) if stem is not None else checkpoint_stem(arm)
     meta_raw = Path(f'{stem}.meta.json').read_bytes()
     npz_raw = Path(f'{stem}.npz').read_bytes()

@@ -14,6 +14,9 @@ from catan_ai.experiments import source_files
 from catan_ai.power import check_design
 from catan_ai.search_eval import model_identity, summarize
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _worker_env import single_thread_blas  # noqa: E402
+
 
 def shard_config(config, index):
     if config['stage'] not in ('diagnostic', 'dev', 'heldout'):
@@ -131,7 +134,7 @@ def main():
             return result
 
         remaining = iter(i for i in range(config['seeds_per_panel']) if i not in results)
-        with ThreadPoolExecutor(max_workers=args.process_cap) as pool:
+        with single_thread_blas(args.process_cap), ThreadPoolExecutor(max_workers=args.process_cap) as pool:
             pending = {}
             for index in remaining:
                 pending[pool.submit(run, index)] = index

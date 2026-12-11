@@ -1,0 +1,108 @@
+{
+ "name": "placement-oh",
+ "stage": "offline gate (P1OH: the P1 placement value net fine-tuned on OpenHex 4p setup settlements)",
+ "decision": "Jerry 2026-12-11: 'Can we also fine tune placement model on OH'. Predeclare a P1 warm-start fine-tune on the setup settlements of the public OpenHex 4p archive, gated on held-out OpenHex games against P1 with non-inferiority on P1's own setup tests. Precedent: value-oh1 (oh1a PASS, oh1b forgetting FAIL).",
+ "reference": {
+  "pt": "placement-value-v1/p1.pt",
+  "pt_sha256": "95571cf567db6cc74a13fe790bd7372e748fa3b8e4f76fc8181a8368d4ecc4b0",
+  "npz_sha256": "6220b36f8ee2d1181c2aa17a0d943ad2344aa5a308012fe58f735a8aa3b67655",
+  "note": "P1 (experiments/placement-value.json, offline PASS; served as the setup chooser of planner_pv2_tiles_va_p1 and planner_pv2_tiles_va_p1_oh_et): value_arms_serving.PLACEMENT_ARMS['p1'] (pt) and RELEASE_NPZ['p1'] (npz). Every arm warm-starts from it (weights and standardization) and is gated against it."
+ },
+ "out_dir": "placement-oh-v1",
+ "roots": {
+  "openhex_setup": {
+   "shards": "openhex-setup-rows-v1",
+   "declaration": "openhex-setup-rows-v1.json",
+   "validation_games": 200,
+   "pin": {
+    "openhex_commit": "77febb9ff7c16335ec4e2d79009129a834ca400d",
+    "game_ids_sha256": "93083d55b69b6a3123ed472cc85d286ded4bdbec968f58adbb05d3707bdcfb5b",
+    "test_ids_sha256": "6f5a4560e67660f209deccef581070016f9bed3468165ed47324d26349e3a2c5"
+   }
+  },
+  "setup_onpolicy": {
+   "shards": "setup-v2-tiles-shards",
+   "declaration": "setup-v2-tiles.json"
+  },
+  "setupfork": {
+   "shards": "setupfork-v1-shards",
+   "declaration": "setupfork-v1.json"
+  }
+ },
+ "selection": [
+  "openhex_setup"
+ ],
+ "common": {
+  "optimizer": "adamw",
+  "learning_rate": 0.0001,
+  "weight_decay": 0.05,
+  "schedule": "cosine",
+  "warmup_fraction": 0.03,
+  "augment": "one of the 12 hex symmetries per row per batch (encoder-v2 permutation applied before any structuring)",
+  "epochs": 12,
+  "batch": 512,
+  "validation_games": 5000,
+  "seed": 0,
+  "epoch_selection": "lowest validation BCE of P(I win) on the last 200 train games of the openhex_setup root (its own validation_games, ~1,600 rows); never test"
+ },
+ "arms": {
+  "p1oh_a": {
+   "purpose": "P1 warm start (weights and standardization) fine-tuned on every OpenHex setup train row plus an equal-size seeded sample (12,512 rows, ab.subsample seed 0) of setup_onpolicy train rows, P1's own natural setup data (anti-forgetting, as oh1a)",
+   "data": [
+    "openhex_setup",
+    "setup_onpolicy"
+   ],
+   "init_from": "reference",
+   "sample": {
+    "setup_onpolicy": 12512
+   }
+  },
+  "p1oh_b": {
+   "purpose": "P1 warm start fine-tuned on OpenHex setup train rows only (symmetry with oh1b)",
+   "data": [
+    "openhex_setup"
+   ],
+   "init_from": "reference"
+  }
+ },
+ "gate": {
+  "script": "scripts/placement_oh_gate.py",
+  "reference_note": "every arm vs P1 (reference) on the same test rows; game-clustered bootstrap, 1000 resamples, seed 31; one-sided 1st-percentile lower bound of AUC(arm) - AUC(P1) (Bonferroni over 2 arms at .05 is .025; the 1st percentile is stricter)",
+  "tests": {
+   "openhex_setup": 0.0,
+   "setupfork": -0.01,
+   "setup_onpolicy": -0.01
+  },
+  "pass": "openhex_setup gain bound > 0 and both non-inferiority bounds > -0.01; any missing part leaves pass null; a smoke run never passes",
+  "selection": "among passing arms, the higher OpenHex setup test AUC point; ties to p1oh_a (anti-forgetting)",
+  "reported": [
+   "test AUC, log loss, ECE10 on openhex_setup, setupfork and setup_onpolicy tests",
+   "OpenHex setup test AUC by setup round (decisions 0-3, 4-7) for the arm and P1",
+   "P1's placement metric (placement_value_gate.placement_metric: top candidate's playout win rate minus the economic choice's, placement-test-served-v1, 400 decisions) for the arm and P1",
+   "chosen epoch, train seconds"
+  ],
+  "on_fail": "recorded; no screen for that arm",
+  "on_pass": "the selected arm goes to a separately predeclared OpenHex arena screen inside P1+E+T (planner_pv2_tiles_va_p1_oh_et with only its setup chooser replaced by the arm, vs three P1+E+T copies; paired seeds checked with scripts/check_seed_blocks.py), with its own power block. The pin and DEV loader (dev_value_arms.py pattern) are built then, not now. Registering any OpenHex ladder bot version is a separate owner decision (Jerry)."
+ },
+ "power": {
+  "data": "openhex-setup-rows-v1 (predeclared, not yet converted): the 1,870 openhex-rows-v1 games, of which 1,868 converted there (2 skipped: server log anomalies, the same fold refuses them here); planned train 12,512 rows / 1,564 games (8 per game), test ~2,432 rows / 304 games (608 positive: the winner's two settlements). Too few rows for a large-model fit from scratch, enough for a low-LR warm start; the test's information is bounded by its 304 games.",
+  "bar": "openhex_setup test AUC(arm) - AUC(P1) one-sided 1st-percentile lower bound > 0 (z = 2.326)",
+  "alternative_effect": 0.015,
+  "planning_sigma": 0.0046,
+  "power": 0.83,
+  "smoke": "P1 (checkpoints/value_tiles_va_p1.npz, npz 6220b36f..., float64) on the setup rows of the first 600 TRAIN games of the archive (test games untouched; 599 converted, 1 skipped: the known 32ac65544f8a4ffd anomaly; 4,789 rows, 1,198 positive; 0.64 s/game single process): AUC 0.5601 (first round 0.549, second round 0.571), game-clustered bootstrap SE 0.0118 (1000, seed 31). Paired SE of AUC(perturbed) - AUC(P1), weights x (1 + s N(0,1)): s=0.05 logit corr 0.9987 SE 0.00065; s=0.15 corr 0.990 SE 0.0018; s=0.30 corr 0.964 SE 0.0033. Scaled to the 304 test games by sqrt(599/304) = 1.404: SE(AUC) 0.0166; paired 0.0009 / 0.0026 / 0.0046. Planning sigma takes the least correlated case (s=0.30), as value-oh1 did; power = Phi(0.015/0.0046 - 2.326) = 0.82. At sigma 0.0026 (s=0.15) the same power holds at a gain of 0.0082.",
+  "honesty": "The alternative (+0.015 AUC) is above oh1a's realized OpenHex gain (+0.011 on end-of-turn rows, reference AUC 0.778), on a target where P1's AUC is only 0.56. If the true gain is +0.010, power is 0.44 under the planning sigma and 0.94 if the fine-tune moves logits only as much as s=0.15. This gate is powered for a material gain, not for a +0.005 one; a failed bar is recorded as such and is not re-run with a larger test (there are no more OpenHex 4p games).",
+  "non_inferiority": "Planning only (both roots are on ultra; scaled from the smoke's paired/unpaired ratio 0.28 at s=0.30): setupfork test (5,000 independent counterfactual rows, P1 AUC 0.711) paired SE ~0.0025 -> power Phi(0.01/0.0025 - 2.326) = 0.95 at a true difference of 0; setup_onpolicy test (5,000 games x 8 natural setup rows) paired SE ~0.0046 x sqrt(304/5000) = 0.0011 -> power ~1.",
+  "placement_metric": "P1's own gate metric (placement-test-served-v1: top candidate's playout win rate minus the economic choice's, 400 decisions / 50 games) has realized SE ~0.0106 (P1: mean 0.0375, 5th-percentile bound 0.020). A -0.01 non-inferiority bar at the 1st percentile would need a paired SE <= 0.0032 for power 0.8 at a true difference of 0, which 400 decisions x 8 playouts cannot give once picks change; it is reported, not gated."
+ },
+ "deviations": [
+  "Metric: AUC on held-out OpenHex setup rows instead of P1's playout placement metric. OpenHex replays carry one realized game per decision and no playouts, so the counterfactual placement metric cannot be built from them.",
+  "Non-inferiority: on P1's setup tests (setupfork, setup_onpolicy; AUC vs P1, bar -0.01 as value-oh1) instead of the placement test (underpowered at -0.01, see power.placement_metric) or end-of-turn tests (P1+E+T scores actions with T9, so only the setup chooser would change).",
+  "Rows: chosen afterstates only (P1's setup-root convention). Unchosen candidates have no outcome label; labelling them by the seat's result would be wrong.",
+  "Batch 512 instead of 4096: ~24k fit rows (vs oh1a's 828k) would give 6 steps per epoch at 4096; 512 gives ~47 steps per epoch, 12 epochs ~560 steps, close to oh1a's ~1,200. LR 1e-4 (P1 used 7e-4; oh1a used 1e-4 against T9's 7e-4).",
+  "Anti-forgetting sample from setup_onpolicy only (P1's natural served-bot setup rows), not from P1's end-of-turn roots: the fine-tuned net only replaces P1's setup chooser.",
+  "Pin: openhex_setup is predeclared before conversion, so its pin binds the engine commit and the game/test id digests (value_arms.check_roots accepts a pin with those instead of arrays_sha256); the arrays digest is recorded in the data declaration's receipt after conversion and is bound to each checkpoint by check_training."
+ ],
+ "order": "1. convert openhex-setup-rows-v1 (scripts/cython_run.py -- python scripts/openhex_setup_rows.py --archive <openhex-archive> --config experiments/openhex-setup-rows-v1.json --out runs/openhex-setup-rows-v1; ~20 CPU-minutes at 0.64 s/game, e.g. 4 workers ~5 min); record its receipt (rows, skips, arrays_sha256) in the data declaration's receipt block; 2. train p1oh_a then p1oh_b on MPS from runs/placement-value-v1/p1.pt (value_arms.py --config experiments/placement-oh.json --arm <arm> --runs runs --out runs/placement-oh-v1); 3. gate each (placement_oh_gate.py --arm <arm> --runs runs --placetest runs/placement-test-served-v1 --out runs/placement-oh-v1/<arm>-gate.json).",
+ "note": "Predeclared 2026-12-11 before converting openhex-setup-rows-v1 and before any training. Only the P1 setup chooser is fine-tuned in use: the actions-phase net of P1+E+T stays T9, so end-of-turn tests are not gated here. Weights stay local (no committed weights)."
+}

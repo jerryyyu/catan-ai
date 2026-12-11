@@ -38,7 +38,7 @@
       ]
     }
   ],
-  "comparison": "Graph prior versus incumbent order. Both rank at most four deterministic starts from the same legal pool, with the same incumbent continuations, stochastic plans, end turn, immediate wins, and P1+E+T afterstate scorer. Setup, trade and non-fixed actions use the same policy.",
+  "comparison": "Graph prior versus incumbent order within the capped P1+E+T planner. Both rank at most four deterministic starts from the same legal pool, with the same incumbent continuations, stochastic plans, end turn, immediate wins, and afterstate scorer. Setup, trade and non-fixed actions use the same policy. The production t12s value head is disabled in both arms, so this comparison only measures the ordering change within the capped planner.",
   "cost": "256 fresh seeds x 4 rotations x 2 matchups = 2,048 games. Eight Cython workers. Hard macOS elapsed limit 90 minutes.",
   "success": "Paired point lift >= 3 pp, one-sided 95% LCB > 0, pooled decision p95 <= 2 s, and zero truncations and rejected actions in both matchups.",
   "planning_sigma_source": "Conservative 0.30, above the sealed P1+E+T versus P1 paired seed SD of 0.2436 and the 0.25 analysis floor.",

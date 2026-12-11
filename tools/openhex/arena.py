@@ -468,8 +468,10 @@ def run_games(tasks: list[tuple], workers: int) -> list[tuple[dict, list[float]]
     previous = os.environ.get('PYTHONHASHSEED')
     os.environ['PYTHONHASHSEED'] = '0'  # read by each spawned interpreter at start-up
     try:
+        from scripts._worker_env import single_thread_blas
         context = multiprocessing.get_context('spawn')
-        with concurrent.futures.ProcessPoolExecutor(max_workers=workers, mp_context=context) as pool:
+        with single_thread_blas(workers), \
+                concurrent.futures.ProcessPoolExecutor(max_workers=workers, mp_context=context) as pool:
             return list(pool.map(_task, tasks, chunksize=1))
     finally:
         if previous is None:
@@ -692,6 +694,11 @@ def pair(candidate: dict, control: dict) -> dict:
         seals = [r.get('admission') for r in (candidate, control)]
         if any(seal is None for seal in seals):
             raise PairingRefused('a DEV receipt without its sealed admission record')
+        for name, r in (('candidate', candidate), ('control', control)):
+            try:
+                check_selected_arm_seal(r['config'], r['admission'], PairingRefused)
+            except PairingRefused as exc:
+                raise PairingRefused(f'{name}: {exc}') from exc
         if seals[0] != seals[1]:
             differ = sorted(k for k in set(seals[0]) | set(seals[1]) if seals[0].get(k) != seals[1].get(k))
             raise PairingRefused(f'candidate and control sealed different admissions (differ in {differ}); a DEV '
@@ -725,6 +732,10 @@ def pair(candidate: dict, control: dict) -> dict:
 #   alternative, planning_sigma}] (matchup names); every gate must pass for a PASS.
 # * ``reported``: [{field, candidate, control}] pairs reported descriptively, never gated.
 # * ``power``: {power}: the joint probability, over the gates, of passing at each gate's ``alternative``.
+# * ``multiplicity`` (optional, default 1): sibling screens sharing the .05 family alpha (Bonferroni); then
+#   ``analysis.alpha`` must be .05 / multiplicity, which the LCB of ``pair`` applies and ``check_power`` plans at.
+# * ``selected_arm`` + ``arm_pins`` (optional): a candidate whose arm a predeclared rule picks later; admission
+#   refuses while ``selected_arm`` is null or not an ``arm_pins`` key (``bind_selected_arm``).
 #
 # ``admit`` runs before any game. It pins the served economic (fitted) checkpoint: an explicit
 # ``CATAN_PARAMETER_MODEL`` other than the served binding is refused, the variable is cleared and the served one
@@ -737,6 +748,7 @@ def pair(candidate: dict, control: dict) -> dict:
 
 DEV_ROLE = 'dev'
 STRICT_ENV = 'CATAN_ARENA_STRICT'
+SELECTED_ARM_ENV = 'CATAN_ARENA_SELECTED_ARM'   # catan_ai.openhex_p1et_t12.ARM_ENV
 
 
 class AdmissionRefused(ValueError):
@@ -766,14 +778,19 @@ def check_artifacts(config: dict) -> dict:
 
 def check_power(config: dict) -> dict:
     """Joint pass probability of the declared gates at the declared alternatives; refuses below ``power.power``."""
-    from catan_ai.power import family_pass_probability
+    from catan_ai.power import family_multiplicity, family_pass_probability
     gates, block = config.get('gates') or [], config.get('power') or {}
     target = block.get('power')
     if not gates or not isinstance(target, (int, float)):
         raise AdmissionRefused('a DEV config needs gates and power.power')
     analysis = config.get('analysis', {})
-    if analysis.get('alpha', .05) != .05:
-        raise AdmissionRefused('DEV power is planned at one-sided alpha .05 (catan_ai.power)')
+    try:
+        multiplicity = family_multiplicity(config)
+    except ValueError as exc:
+        raise AdmissionRefused(str(exc)) from exc
+    if analysis.get('alpha', .05) != .05 / multiplicity:   # Bonferroni over ``multiplicity`` sibling screens
+        raise AdmissionRefused(f'DEV power is planned at one-sided alpha .05/{multiplicity} (catan_ai.power; '
+                               'analysis.alpha must equal .05 / multiplicity)')
     floor = analysis.get('variance_floor', SD_FLOOR)
     seeds = config['seeds'][1]
     if seeds < MIN_LCB_SEEDS:
@@ -783,7 +800,7 @@ def check_power(config: dict) -> dict:
         rule = {'minimum_paired_win_lift': -1.0 if g.get('min_point') is None else g['min_point'],
                 'minimum_paired_lcb': g['min_lcb']}
         prob, _, threshold = family_pass_probability(g['alternative'], g['planning_sigma'], seeds, rule,
-                                                     'paired_normal', 1, floor)
+                                                     'paired_normal', 1, floor, multiplicity)
         per_gate[g['field']] = {'pass_probability': round(prob, 4), 'point_threshold': round(threshold, 5)}
         joint *= prob
     if joint < target:
@@ -853,11 +870,58 @@ def _pin_economic_binding() -> dict:
     return binding
 
 
+def bind_selected_arm(config: dict) -> str | None:
+    """A declaration with ``selected_arm`` (a candidate whose arm is chosen by a predeclared rule after other screens)
+    is admitted only once that field names one of its ``arm_pins``; the arm is exported as ``SELECTED_ARM_ENV`` for
+    the seats and spawned workers. Without the field the variable is cleared."""
+    os.environ.pop(SELECTED_ARM_ENV, None)
+    if 'selected_arm' not in config:
+        return None
+    arm, options = config['selected_arm'], sorted(config.get('arm_pins') or {})
+    if arm is None:
+        raise AdmissionRefused('selected_arm is null: the arm is chosen by the declared rule in a launch commit '
+                               'before any game')
+    if not isinstance(arm, str) or arm not in options:
+        raise AdmissionRefused(f'selected_arm {arm!r} is not one of the declared arm_pins {options}')
+    os.environ[SELECTED_ARM_ENV] = arm
+    return arm
+
+
+def check_selected_arm_seal(config: dict, record: dict, refused=None) -> None:
+    """Refuse an admission record whose selected-arm seats did not load the submitted config's pin.
+
+    For a config with ``selected_arm``: the record names that arm, at least one seat loaded it, and every such seat
+    sealed ``dev_arm``, ``dev_npz_sha256``, ``dev_pt_sha256`` and ``value_npz_sha256`` equal to the config's
+    ``arm_pins[selected_arm]``. Without ``selected_arm`` no seat may carry a selected arm. Run by ``admit`` before
+    any game and by ``pair`` (so ``verdict``) on every DEV receipt (Codex HOLD on #120 @6514a66)."""
+    refused = refused or AdmissionRefused
+    policies = (record or {}).get('policies') or {}
+    dev = {spec: p for spec, p in policies.items() if isinstance(p, dict) and 'dev_arm' in p}
+    if 'selected_arm' not in config:
+        if dev or (record or {}).get('selected_arm') is not None:
+            raise refused('a selected-arm seat was sealed under a config without selected_arm')
+        return
+    arm = config['selected_arm']
+    pin = (config.get('arm_pins') or {}).get(arm) if isinstance(arm, str) else None
+    if not isinstance(pin, dict) or record.get('selected_arm') != arm:
+        raise refused(f'sealed selected_arm {record.get("selected_arm")!r} is not the config\'s {arm!r} '
+                      'with an arm_pins entry')
+    if not dev:
+        raise refused(f'no seat loaded the selected arm {arm!r}')
+    want = {'dev_arm': arm, 'dev_npz_sha256': pin.get('npz_sha256'), 'dev_pt_sha256': pin.get('pt_sha256'),
+            'value_npz_sha256': pin.get('npz_sha256')}
+    for spec, seat in sorted(dev.items()):
+        got = {k: seat.get(k) for k in want}
+        if got != want:
+            raise refused(f'{spec}: loaded {got}, not the config\'s arm_pins[{arm!r}] {want}')
+
+
 def admit(config: dict) -> dict | None:
     """The sealed admission record of a DEV config (None for any other config); refuses before any game."""
     if config.get('role') != DEV_ROLE:
         return None
     os.environ[STRICT_ENV] = '1'   # spawned workers inherit it: a policy never falls back during the screen
+    selected_arm = bind_selected_arm(config)
     economic = _pin_economic_binding()
     artifacts = check_artifacts(config)
     power = check_power(config)
@@ -899,7 +963,11 @@ def admit(config: dict) -> dict | None:
             policies[spec] = {'policy': seat['policy'], **ident}
         else:
             policies[spec] = {'native': seat['bot']}
-    return {'artifacts': artifacts, 'economic': economic, 'policies': policies, 'power': power}
+    record = {'artifacts': artifacts, 'economic': economic, 'policies': policies, 'power': power}
+    if selected_arm is not None:
+        record['selected_arm'] = selected_arm
+    check_selected_arm_seal(config, record)
+    return record
 
 
 def check_declared(receipt: dict, name: str | None = None, config: dict | None = None, label: str = 'receipt') -> None:

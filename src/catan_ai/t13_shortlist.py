@@ -40,6 +40,8 @@ class T13ShortlistPlanner(OpenHexTunedP1Planner):
         context = self.proposal_model.encode(torch.tensor([visible['graph']], dtype=torch.float32),
                                              torch.tensor([visible['history']]))
         by_key = {_key(action): features for action, features in zip(view.actions, visible['actions'])}
+        if actions.keys() - by_key.keys():
+            raise ValueError('shortlist starts must be present in the encoded legal actions')
         encoded = torch.tensor([[by_key[key] for key in actions]])
         scores = self.proposal_model.policy_logits(context, encoded, torch.ones(encoded.shape[:2], dtype=torch.bool))[0]
         return sorted(actions, key=dict(zip(actions, scores.tolist())).__getitem__, reverse=True)
