@@ -122,8 +122,9 @@ class ExploreEndTurnPlanner(ValueArmPlanner):
     def choose(self, view, seat):
         if view.phase == 'actions':
             legal = view.legal_actions(seat)
+            # rate 0 makes no draw, so a zero-rate wrapper is its base policy draw for draw (T14 test)
             if (any(a['type'] == 'end_turn' for a in legal) and any(a['type'] in self.BUILDS for a in legal)
-                    and self.rng.random() < EXPLORE_END_TURN_RATE):
+                    and EXPLORE_END_TURN_RATE > 0 and self.rng.random() < EXPLORE_END_TURN_RATE):
                 self.explored += 1
                 action = (self._fallback(view, seat) if any(a['type'] == 'play_development' for a in legal)
                           else {'type': 'end_turn'})
@@ -136,6 +137,35 @@ class ExploreP1Planner(ExploreEndTurnPlanner, PlacementValuePlanner):
     with the same seeded ``EXPLORE_END_TURN_RATE`` end-turn exploration as ``planner_pv2_tiles_va_t9_explore``, for the
     T13 self-play data (experiments/value-data-t13.json). Composition only: the exploration draw happens first in the
     actions phase, setup settlements fall through to ``PlacementValuePlanner``, everything else to T9."""
+
+
+# T14 data (experiments/value-data-t14.json): explore-wrapped name -> the policy it wraps. The wrapper is the one
+# ``planner_pv2_tiles_va_p1_explore`` uses, ``ExploreEndTurnPlanner`` placed first in the method order (``compose_explore``).
+EXPLORE_POLICIES = {
+    'planner_pv2_tiles_va_p1_oh_et_explore': 'planner_pv2_tiles_va_p1_oh_et',      # served P1+E+T (#115, #119)
+    'planner_pv2_tiles_p1et_t12dev_explore': 'planner_pv2_tiles_p1et_t12dev',      # P1+E+T on the T12 DEV net (#120)
+}
+
+
+def compose_explore(base):
+    """``base`` (a built ``ValueArmPlanner`` policy) with ``ExploreEndTurnPlanner``'s seeded end-turn exploration
+    composed in front of its own class, exactly as ``ExploreP1Planner`` = (``ExploreEndTurnPlanner``,
+    ``PlacementValuePlanner``): the draw happens first in the actions phase, on the base's own rng, and an exploring
+    end goes through the base's own ``_end_of_turn_offer`` (so P1+E+T's T offers); every other decision is the base's.
+
+    The base is built by its own constructor (weights, pins and admission checks unchanged) and then re-classed, so
+    the rng it hands on is the one a direct ``ExploreP1Planner``-style construction would hold. ``explored`` counts
+    the decisions the draw took; a caller reads it before and after ``choose`` to flag exploring actions."""
+    cls = type(base)
+    if not isinstance(base, ValueArmPlanner):
+        raise TypeError(f'{cls.__name__}: end-turn exploration composes only onto a ValueArmPlanner policy')
+    if isinstance(base, ExploreEndTurnPlanner):
+        raise TypeError(f'{cls.__name__} already explores')
+    explore_cls = type(f'Explore{cls.__name__}', (ExploreEndTurnPlanner, cls),
+                       {'ARM': cls.ARM, '__module__': cls.__module__, '__doc__': f'{cls.__name__} with seeded end-turn exploration (compose_explore).'})
+    base.__class__ = explore_cls
+    base.explored = 0
+    return base
 
 
 def make(arm, rng=None):
