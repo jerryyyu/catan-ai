@@ -58,3 +58,38 @@ python scripts/verify_t13_graph.py \
   --screen-declaration experiments/unified-t13-openhex-dev-v1.json \
   --screen runs/unified-t13-openhex-dev-v1
 ```
+
+## Sealed result, 2026-12-11
+
+**NO_OFFLINE_PASS.** Both arms missed the value non-inferiority gate. The OpenHex comparison recorded no eligible candidate and played zero games, as declared. These runs establish held-out prediction quality and planner latency.
+
+Both arms selected epoch 2 using the same 5,000 training-block validation games. The flat arm trained for 531 seconds and finished at 3.4737 validation loss. The graph arm trained for 539 seconds and finished at 3.0507. The held-out comparison used 498,597 value rows and 80,000 sampled policy decisions from 20,000 games. The paired bounds below are one-sided at 95%, clustered by game.
+
+| Arm | Value AUC | Difference vs T12s | Lower bound | Top-4 recall | Planner p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Flat | .71557 | −.04763 | −.04951 | 84.60% | 9.94 ms |
+| Graph | .73128 | −.03192 | −.03339 | 96.04% | 9.79 ms |
+
+T12s had AUC .76320. The value gate required a difference lower bound above −.005. Graph improved top-four recall by **11.45 percentage points**, with a lower bound of **11.24 points**, clearing the +3 point threshold. The benchmark timed 1,282 recorded decisions per policy on Cython. P1+E+T ran at 6.50 ms p95, and both unified arms cleared the 2-second gate. Each unified arm ranked plans 150 times. Flat changed the incumbent first move 106 times and graph changed it 107 times.
+
+| Phase | Labelled / sampled | Flat top-4 | Graph top-4 |
+| --- | ---: | ---: | ---: |
+| Setup settlement | 10,023 / 10,023 | 34.74% | 98.12% |
+| Setup road | 9,977 / 9,977 | 100.00% | 100.00% |
+| Roll | 6,156 / 6,156 | 100.00% | 100.00% |
+| Actions | 41,069 / 44,482 | 89.41% | 93.73% |
+| Trade response | 3,353 / 3,353 | 100.00% | 100.00% |
+| Free roads | 793 / 793 | 68.98% | 92.18% |
+| Discard | 2,218 / 2,218 | 99.82% | 99.41% |
+| Steal | 1,435 / 1,435 | 100.00% | 100.00% |
+| Robber | 1,563 / 1,563 | 57.97% | 87.65% |
+
+The policy metric measures imitation of recorded finite legal actions. Open-ended trade offers account for 3,413 sampled action rows excluded from recall. Setup settlement drove much of the pooled improvement. The evaluated runtime delegates setup to the incumbent and uses the learned proposal head on deterministic plans during play.
+
+Receipts are under `~/catan-rank/runs` on Ultra. The offline and latency producer is `13804e6`. The verifier recomputed the metrics and admission decision from the sealed prediction shards and timing samples.
+
+| Receipt | SHA-256 |
+| --- | --- |
+| `unified-t13-offline-v1/DONE.json` | `5a220c601da0a4471297430b64ceb7385e7b88ae5534e54214ee3f2c8d626ce4` |
+| `unified-t13-latency-v1.json` | `a28f187968d0516961d2cad09ad53f8b8af4a0602101aa465d0e6ceb18fc9183` |
+| `unified-t13-openhex-dev-v1/verdict.json` | `5b5ff2cfd1f25865923028fd49e4742f8d17ccb2e4bcd0aa3aa4a0f2e08937c2` |
