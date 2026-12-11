@@ -2,7 +2,7 @@
   "kind": "openhex-arena",
   "name": "openhex-catanrl-paired-v2",
   "role": "external-descriptive",
-  "status": "planned",
+  "status": "ready",
   "seeds": [
     9904000,
     256
@@ -32,18 +32,18 @@
       "name": "t9",
       "candidate": "ours:planner_pv2_tiles_va_t9",
       "opponents": [
-        "plugin:tools.openhex.catanrl:make:openhex-v2",
-        "plugin:tools.openhex.catanrl:make:openhex-v2",
-        "plugin:tools.openhex.catanrl:make:openhex-v2"
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
       ]
     },
     {
       "name": "prod",
       "candidate": "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
       "opponents": [
-        "plugin:tools.openhex.catanrl:make:openhex-v2",
-        "plugin:tools.openhex.catanrl:make:openhex-v2",
-        "plugin:tools.openhex.catanrl:make:openhex-v2"
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
       ]
     }
   ],
@@ -64,6 +64,6 @@
     "total_wall_seconds": 3600
   },
   "purpose": "Fresh descriptive comparison of T9 and deployed P1+E+T+t12s against the selected, separately health-qualified CatanRL OpenHex v2 comparator. No ladder or promotion claim.",
-  "compatibility_receipt_sha256": null,
-  "qualification_report_sha256": null
+  "compatibility_receipt_sha256": "e1d0ffd65b58d27939a153e8771d9a95d2fd381342a7c1790cc8c90b837f4213",
+  "qualification_report_sha256": "625ec4ee8d081c6c1deca332003845952edb66be6934f2b405858f4609fe98b7"
 }
