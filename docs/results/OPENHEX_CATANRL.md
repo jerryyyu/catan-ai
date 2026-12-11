@@ -250,3 +250,23 @@ latency, fallback counts and bytes per game on an idle host. Keep this sample
 outside training and held-out splits. The same shard launcher runs it with
 `experiments/openhex-catanrl-selfplay-qualification-v1.json`; the corpus
 verifier seals its health verdict with that same declaration.
+
+After the corpus is sealed, convert it to the standard value trainer's
+compressed NPZ shards. The converter reads one bounded batch of games at a
+time, verifies each selected raw replay against its index entry, folds every
+game against the same OpenHex engine, and seals a trainer-compatible
+`DONE.json`. Chance outcomes and raw opponent cards stay in the replay
+archive. Features come from each seat's filtered view.
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
+  uv run --group native --with numpy python scripts/cython_run.py -- \
+  uv run --group native --with numpy python scripts/openhex_catanrl_value_rows.py \
+  --corpus runs/catanrl-selfplay-corpus --shards runs/catanrl-selfplay-replays \
+  --out runs/catanrl-selfplay-value --workers 4 --shard-games 64
+```
+
+The end-to-end fixture used copies of the four verified raw replays with
+a fixture-only three-game training split and one-game holdout. The standard
+trainer loader verified 808 training rows and 264 holdout rows, all 1,324
+features per row, the winner labels, and disjoint game IDs.
