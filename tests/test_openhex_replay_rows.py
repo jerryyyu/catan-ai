@@ -219,3 +219,11 @@ def test_rows_are_produced_only_on_the_verified_engine_and_admission_binds_it(tm
     for key, bad in (('arrays_sha256', 'stale'), ('openhex_commit', 'deadbeef')):
         with pytest.raises(ValueError, match='pinned'):
             va.check_roots({'roots': {'openhex': {**root, 'pin': {**root['pin'], key: bad}}}}, '/', ['openhex'])
+
+
+@pytest.mark.parametrize('gid', IDS)
+def test_typed_state_copy_matches_reference_replay(gid):
+    from tools.openhex.fast_state_copy import fast_engine_type
+
+    rep = replay(gid)
+    assert ohr.fold(rep, engine_factory=fast_engine_type()) == ohr.fold(rep)

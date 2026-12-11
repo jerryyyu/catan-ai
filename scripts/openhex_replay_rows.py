@@ -211,7 +211,7 @@ def check_invariants(oh, s) -> None:
             raise FoldError(f'{card.value}: deck + held + played != {n}')
 
 
-def fold(replay: dict, *, keep_turns=None):
+def fold(replay: dict, *, keep_turns=None, engine_factory=None):
     """Replay the log in the reference engine. Returns (snapshots, final state); a snapshot is
     (turn number, state JSON before the turn-ending action, colors whose rows are taken)."""
     oh = reference()
@@ -219,7 +219,7 @@ def fold(replay: dict, *, keep_turns=None):
     config, board, turn_order, _ = game_log_from_json(replay)
     state = oh.GameState.new_game(config, board, turn_order)
     rng = ScriptedRng()
-    engine = oh.OpenHexEngine(rng=rng)
+    engine = (engine_factory or oh.OpenHexEngine)(rng=rng)
     events = replay['events']
     snapshots, i = [], 0
     while i < len(events):
@@ -295,9 +295,9 @@ def seat_row(state_json: dict, color: str, board: dict, world_of):
     return ctx['seat'], encode(obs, world_of(obs))
 
 
-def game_rows(replay: dict, *, keep_turns=None):
+def game_rows(replay: dict, *, keep_turns=None, engine_factory=None):
     """(rows, stats) for one replay; rows are (turn, seat, color, features, won)."""
-    snapshots, final = fold(replay, keep_turns=keep_turns)
+    snapshots, final = fold(replay, keep_turns=keep_turns, engine_factory=engine_factory)
     winner = final.winner.value
     bots = {p['color']: p['botId'] for p in replay['players']}
     if bots.get(winner) != replay['winnerBotId']:
