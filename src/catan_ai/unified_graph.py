@@ -12,7 +12,7 @@ VERTEX_START = HEXES
 EDGE_START = VERTEX_START + VERTICES
 PLAYER_START = EDGE_START + EDGES
 GLOBAL = PLAYER_START + PLAYERS
-FEATURES = 34
+FEATURES = 35
 ACTION_TYPES = (
     'roll', 'end_turn', 'build_settlement', 'build_city', 'build_road',
     'buy_development', 'play_development', 'bank_trade', 'discard',
@@ -80,7 +80,10 @@ def graph_features(view):
             row[13:18] = [player.development.count(card) / 5 for card in CARDS]
 
     row = rows[GLOBAL]
-    row[PHASES.index(view.phase)] = 1
+    if view.phase == 'finished':
+        row[34] = 1
+    else:
+        row[PHASES.index(view.phase)] = 1
     row[9:14] = [view.turn / 100, (view.rolled or 0) / 12, view.setup_index / 8,
                  float(view.played_development), view.free_roads / 2]
     row[14:18] = [float(view.trade_offer is not None), sum(view.discard_remaining.values()) / 20,

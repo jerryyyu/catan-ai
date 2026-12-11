@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from catan_ai.engine import Game, Resource  # noqa: E402
 from catan_ai.observation import Observation  # noqa: E402
 from catan_ai.unified_graph import (  # noqa: E402
-    GraphPolicyValue, collate_decisions, decision_inputs, policy_value_loss, topology,
+    GraphPolicyValue, collate_decisions, decision_inputs, graph_features, policy_value_loss, topology,
 )
 from scripts.t13_policy_data import _canonical_sha, decisions, records  # noqa: E402
 
@@ -79,3 +79,13 @@ def test_record_reader_checks_seal_and_replay_checks_actor(tmp_path):
     shard.write_bytes(raw + b'changed')
     with pytest.raises(ValueError, match='move-record digest'):
         list(records(tmp_path, 'train', 0))
+
+
+
+def test_graph_encodes_terminal_plan_afterstate():
+    game = Game.new(list('abcd'), 10)
+    game.phase = 'finished'
+    game.winner = game.current
+    graph = graph_features(Observation.from_game(game, game.current))
+    assert graph[-1][34] == 1
+    assert sum(graph[-1][:9]) == 0
