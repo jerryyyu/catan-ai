@@ -329,7 +329,7 @@ def convert(job):
             'rows': [(turn, seat, players[color], x, y) for turn, seat, color, x, y in rows]}
 
 
-def write_shard(np, out: Path, split: str, number: int, block, results, bot_ids):
+def write_shard(np, out: Path, split: str, number: int, block, results, bot_ids, *, compressed=False):
     from train_value_v2 import file_sha256, shard_stats
     rows = [(r['index'], row) for r in results for row in r['rows']]
     arrays = {'x': np.asarray([row[3] for _, row in rows], dtype=np.float16).reshape(len(rows), -1),
@@ -342,7 +342,8 @@ def write_shard(np, out: Path, split: str, number: int, block, results, bot_ids)
               'bot': np.asarray([bot_ids[row[2]] for _, row in rows], dtype=np.int16)}
     name = out / f'{split}-{number:04d}.npz'
     with name.open('xb') as stream:
-        np.savez(stream, **arrays)
+        save = np.savez_compressed if compressed else np.savez
+        save(stream, **arrays)
     sidecar = {'split': split, 'seeds': list(block), **shard_stats(arrays), 'npz_sha256': file_sha256(name),
                'source_sha256': {str(r['index']): r['sha256'] for r in results},
                'game_ids': {str(r['index']): r['id'] for r in results},
