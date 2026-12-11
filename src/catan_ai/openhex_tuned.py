@@ -371,14 +371,18 @@ class OpenHexTunedPlanner(ValueArmPlanner):
             self.stats['settle_bank_completed'] += 1
         return pick[0]
 
-    def _pick(self, view, seat, fixed=True):
-        if not self.E or not fixed:
-            return super()._pick(view, seat, fixed)
+    def _openhex_sequences(self, view, seat):
         seqs = candidate_sequences(self, view, seat, self.K)
         keys = {json.dumps(s, sort_keys=True) for s in seqs}
         for a in view.legal_actions(seat):
             if a['type'] == 'build_road' and json.dumps([a], sort_keys=True) not in keys:
                 seqs.append([a])
+        return seqs
+
+    def _pick(self, view, seat, fixed=True):
+        if not self.E or not fixed:
+            return super()._pick(view, seat, fixed)
+        seqs = self._openhex_sequences(view, seat)
         base_world = self._world(view)
         before = race_value(base_world, seat)
         scored = self._score_sequences(view, seat, seqs, base_world)

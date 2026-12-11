@@ -237,6 +237,9 @@ def make_policy(name: str, seed: int) -> Policy:
     if name in ('planner_unified_t13_flat', 'planner_unified_t13_graph'):
         from .unified_t13_policy import PREFIX, UnifiedT13Planner
         return UnifiedT13Planner(name[len(PREFIX):], rng)
+    if name in ('planner_t13_shortlist_incumbent', 'planner_t13_shortlist_graph'):
+        from .t13_shortlist import T13ShortlistPlanner
+        return T13ShortlistPlanner(name == 'planner_t13_shortlist_graph', rng)
     if name == 'planner_pv2_tiles_buyfix':
         from .purchase_scoring import PVSearchTilesBuyFixPlanner
         return PVSearchTilesBuyFixPlanner(rng)
