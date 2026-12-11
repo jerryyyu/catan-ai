@@ -1,0 +1,88 @@
+# Offline catanrl 4p greedy
+
+Issue [#134](https://github.com/jerryyyu/catan-ai/issues/134) reproduces the public
+[catanrl-4p-greedy-v2 release](https://github.com/mcrco/catanrl-v2/releases/tag/openhex-4p-v2).
+The seat runs `POLICY:ckpt=ppo-4p/main@e3650#813b2c61338f` with the upstream
+trade judge and default trade budgets. The upstream repository has no explicit
+license file at the pinned revision. The integration fetches dependencies for
+local use and stores upstream code and weights outside the tracked tree.
+
+From the Catan AI root, install the ordinary arena dependencies and local T9
+release export per the [README](../../README.md). Then fetch the two upstream
+repositories and the exact release bundle.
+
+```sh
+uv run python scripts/openhex_build.py
+git clone https://github.com/mcrco/catanrl-v2.git runs/external/catanrl
+cd runs/external/catanrl
+git checkout --detach 03037f56d5337ff14112c8ba5eab026f8ce20433
+git submodule update --init --recursive
+uv sync --frozen --python 3.11
+gh release download openhex-4p-v2 --repo mcrco/catanrl-v2 \
+  --pattern ppo-4p--main--e003650-813b2c61338f.tar.gz
+shasum -a 256 ppo-4p--main--e003650-813b2c61338f.tar.gz
+# Expected a89cbd11f9dadedd43ef9d0dfa3a3c7c3f840bf7414f9407e4fd9b8546fc693d
+tar -xzf ppo-4p--main--e003650-813b2c61338f.tar.gz
+cd ../../..
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
+  uv run --group native --with numpy python scripts/cython_run.py -- \
+  uv run --group native --with numpy python scripts/openhex_arena.py \
+  --config experiments/openhex-catanrl-calibration-v1.json \
+  --out runs/openhex-catanrl-calibration-v1 --workers 8 --quiet
+uv run python scripts/openhex_catanrl_report.py \
+  runs/openhex-catanrl-calibration-v1/t9-vs-three-catanrl.json \
+  --out runs/openhex-catanrl-calibration-v1/analysis.json
+```
+
+The arena rotates T9 through all four seats for every seed. The OpenHex
+reference engine validates every move. The plugin forwards the same filtered
+view and events a hosted player receives and uses the upstream event replay.
+Each arena worker reuses one upstream Python subprocess, one loaded network
+and one trade judge across seats and games. CPU inference runs single-threaded
+per worker. The adapter uses a deterministic virtual poll clock for the local
+trade protocol, so it measures gameplay and compute without hosted network
+waits. The report separates upstream compute time from full poll time.
+
+T9 won 1 of 40 archived 4-player ladder games in the reference inventory.
+catanrl won 12, with exactly one catanrl seat in each game. The offline field
+has three catanrl seats. The difference in field composition makes the
+experiment descriptive. Using it as a ladder strength gate requires a
+separate validation against a matching field. DEV admission still requires
+a declared artifact-backed comparator.
+
+A profile of one local game attributed 1.24 of 1.56 seconds inside the upstream
+planner to the trade critic. The wrapper keeps the released inference and
+trading semantics. The shared graph trunk and value head therefore remain
+the main targets for any subsequent upstream inference optimization.
+
+## First diagnostic
+
+Producer `6e8a7561e71449a476b7f72e4db4ed82b603705d` on the Mac mini, eight
+workers, seeds 9790000–9790063 and all four rotations. The raw receipt
+`runs/openhex-catanrl-calibration-v1/t9-vs-three-catanrl.json` has SHA-256
+`d0ff6abf17c836202dac2a7ce80e3f65fb3996eb6f3d4930d63130a361b108c6`.
+The reporter independently checked its row inventory and summary.
+
+| Metric | Result |
+| --- | --- |
+| Game inventory | 256 total, 249 completed, seven crashes, zero action rejections |
+| Runtime | 278.51 seconds, 55.15 games per minute |
+| External poll latency | p95 102.68 ms across 81,643 polls, of which upstream p95 was 102.14 ms |
+| T9 wins | 18 of 256, 7.03% (seed bootstrap 95% interval 4.30–9.77%) |
+| T9 settlements built after setup | 1.28 per game (1.14–1.42) |
+| T9 domestic trades | 5.68 per game (5.33–6.03) |
+
+**Readiness HOLD.** The latency and wall-clock targets passed. The
+predeclared zero-unhealthy-games bar failed. Behavior averages above include
+the incomplete portions of failed games for transparency. They cannot be
+interpreted as a strength estimate.
+
+Four of the crashes were stalled seats. Replaying the same seed and rotation
+identified the cause in each: the upstream replay already reports a winner
+while OpenHex still has an active game. The other three reported an
+inconsistent hand tracker. A traced example fails when applying post-knight
+VP to the tracker before choosing a robber destination. The adapter now
+surfaces replay termination explicitly, applies the upstream sustained
+mismatch check, and invokes the hosted daemon's own fallback for a planning
+exception. A replacement that invents legal moves or observes opponent cards
+would change the opponent and invalidate the baseline.

@@ -42,11 +42,21 @@ def main(spec):
                 for action, events in cmd['sent']:
                     seat.sent(action, {'events': events})
                 seat.feed(cmd['events'])
-                plan = seat.plan(cmd['state'])
+                if seat.over:
+                    raise RuntimeError('the upstream replay reports a winner while OpenHex is active')
+                try:
+                    plan = seat.plan(cmd['state'])
+                except (openhex.OpenHexError, ValueError, RuntimeError):
+                    # Match the released hosted daemon's fallback for a planning failure.
+                    plan = openhex.Plan(seat.fallback(cmd['state']))
                 actions = plan.actions if plan else []
-                if not actions:
+                if actions:
+                    seat.check(cmd['state'])
+                else:
                     clocks[key] += 1
-                result = {'actions': actions, 'upstream_ms': (perf_counter() - started) * 1000}
+                result = {'actions': actions, 'upstream_ms': (perf_counter() - started) * 1000,
+                          'native_fallbacks': seat.fallbacks,
+                          'replay_mismatches': seat.stats.get('mismatches', 0)}
             else:
                 raise ValueError(f'unknown operation {op!r}')
             reply = {'result': result}

@@ -29,7 +29,8 @@ def verify(root):
     def git(*args):
         return subprocess.check_output(['git', '-C', str(root), *args], text=True).strip()
 
-    if git('rev-parse', 'HEAD') != COMMIT or git('status', '--porcelain', '--untracked-files=no'):
+    if git('rev-parse', 'HEAD') != COMMIT or git('status', '--porcelain', '--untracked-files=no',
+                                                '--ignore-submodules=none'):
         raise ValueError('catanrl checkout differs from the pinned release')
     submodules = git('submodule', 'status', '--recursive').splitlines()
     if len(submodules) != 3 or any(line.startswith(('-', '+', 'U')) for line in submodules):
@@ -49,10 +50,11 @@ class Runtime:
 
     def __init__(self, root):
         self.identity = verify(root)
-        env = dict(os.environ)
-        env.update(OPENBLAS_NUM_THREADS='1', VECLIB_MAXIMUM_THREADS='1', OMP_NUM_THREADS='1')
+        env = {key: value for key, value in os.environ.items() if not key.startswith('PYTHON')}
+        env.update(PYTHONHASHSEED='0', OPENBLAS_NUM_THREADS='1',
+                   VECLIB_MAXIMUM_THREADS='1', OMP_NUM_THREADS='1')
         self.process = subprocess.Popen(
-            [str(root / '.venv/bin/python'), '-I', str(WORKER), SPEC], cwd=root, env=env,
+            [str(root / '.venv/bin/python'), '-P', '-s', str(WORKER), SPEC], cwd=root, env=env,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1,
         )
         atexit.register(self.close)
@@ -115,7 +117,8 @@ class CatanRLSeat:
         self.seq = -1
         self.pending_sent = []
         self.started = False
-        self.stats = {'errors': 0, 'decisions': 0, 'actions': 0}
+        self.stats = {'errors': 0, 'decisions': 0, 'actions': 0,
+                      'native_fallbacks': 0, 'replay_mismatches': 0}
         self.poll_ms, self.upstream_ms = [], []
         client.enable_events()
 
@@ -148,6 +151,11 @@ class CatanRLSeat:
         self.started = True
         self.pending_sent = []
         actions = result['actions']
+        self.stats['native_fallbacks'] = result['native_fallbacks']
+        self.stats['replay_mismatches'] = result['replay_mismatches']
+        if result['replay_mismatches']:
+            self.stats['errors'] += 1
+            raise RuntimeError('catanrl replay persistently differs from its OpenHex seat view')
         if not actions:
             return 'waiting', reply['game']['current_player_color'] == self.color
         self.stats['decisions'] += 1

@@ -42,7 +42,8 @@ def test_catanrl_seat_submits_only_the_workers_actions_and_refuses_rejection():
         def call(self, message):
             assert message['color'] == color
             assert len(message['state']['board']['tiles']) == 19
-            return {'actions': [{'type': 'endTurn'}], 'upstream_ms': 0.1}
+            return {'actions': [{'type': 'endTurn'}], 'upstream_ms': 0.1,
+                    'native_fallbacks': 0, 'replay_mismatches': 0}
 
     seat = CatanRLSeat(table.client(color), color, 3, Worker())
     with pytest.raises(RuntimeError, match='catanrl action rejected'):
