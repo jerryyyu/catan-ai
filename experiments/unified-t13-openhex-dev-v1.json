@@ -1,0 +1,49 @@
+{
+  "kind": "openhex-arena",
+  "name": "unified-t13-openhex-dev-v1",
+  "role": "dev",
+  "status": "predeclared",
+  "model": "experiments/unified-t13-encoder-v1.json",
+  "candidate_selection": [
+    "graph: T12s value non-inferiority, graph versus flat top-four recall gate, and planner latency gate pass",
+    "flat: T12s value non-inferiority and planner latency gate pass",
+    "otherwise record both arms' failing gates and no eligible gameplay screen"
+  ],
+  "control": "ours:planner_pv2_tiles_va_p1_oh_et",
+  "control_basis": "P1+E+T was approved for serving on #119 and passed its sealed paired screen against P1. If a stronger comparator is approved before launch, pin it explicitly before any game, with the same gate.",
+  "seeds": [9740000, 256],
+  "max_actions": 5000,
+  "workers": 8,
+  "artifacts": {},
+  "matchups": [
+    {
+      "name": "unified-t13",
+      "candidate": "ours:planner_unified_t13_graph",
+      "opponents": ["ours:planner_pv2_tiles_va_p1_oh_et", "ours:planner_pv2_tiles_va_p1_oh_et", "ours:planner_pv2_tiles_va_p1_oh_et"]
+    },
+    {
+      "name": "p1-et",
+      "candidate": "ours:planner_pv2_tiles_va_p1_oh_et",
+      "opponents": ["ours:planner_pv2_tiles_va_p1_oh_et", "ours:planner_pv2_tiles_va_p1_oh_et", "ours:planner_pv2_tiles_va_p1_oh_et"]
+    }
+  ],
+  "binding": "The predeclared template shows the preferred graph arm; the launcher replaces it with the selected pinned arm and records the evaluated receipt digests before play.",
+  "analysis": {"alpha": 0.05, "variance_floor": 0.25},
+  "gates": [
+    {
+      "field": "F1",
+      "candidate": "unified-t13",
+      "control": "p1-et",
+      "min_point": 0.03,
+      "min_lcb": 0.0,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.05,
+      "planning_sigma": 0.30
+    }
+  ],
+  "power": {"power": 0.8},
+  "planning_sigma_source": "Conservative 0.30, above the sealed P1+E+T versus P1 paired seed SD of 0.2436 and the 0.25 analysis floor.",
+  "cost": "256 fresh seeds x 4 rotated seats x 2 matchups = 2,048 games; 8 Cython workers.",
+  "success": "Positive one-sided 95% paired lower bound, point lift of at least 3 pp, candidate p95 at most 2 s, and zero truncations or rejects in both matchups."
+}
