@@ -1,51 +1,52 @@
 {
-  "name": "value-data-t14",
-  "stage": "data-generation",
-  "schema": 2,
-  "status": "predeclared",
-  "status_note": "scripts/direct_shards.py refuses any status but 'ready'. Jerry flips status to 'ready' (no other field changes) to launch; until then no game under this declaration exists or may be produced.",
-  "producer": "scripts/direct_shards.py",
-  "selected_policy": null,
-  "policy_options": {
-    "p1et_t12dev": "planner_pv2_tiles_p1et_t12dev_explore",
-    "served_p1et": "planner_pv2_tiles_va_p1_oh_et_explore"
-  },
-  "selection_rule": "Predeclared 2026-12-11, before #120 has run. If the predeclared gate of experiments/openhex-p1et-t12-dev.json (PR #120: P1+E+T with its selected T12 DEV value net vs 3x P1+E+T) PASSes, selected_policy = planner_pv2_tiles_p1et_t12dev_explore: that candidate (planner_pv2_tiles_p1et_t12dev, the arm named by that declaration's selected_arm, loaded only from the npz its arm_pins pin) with 5% end-turn exploration. Otherwise (FAIL, or no receipt) selected_policy = planner_pv2_tiles_va_p1_oh_et_explore: the served P1+E+T (planner_pv2_tiles_va_p1_oh_et, #115/#119) with 5% end-turn exploration. The launch step is one commit that sets only selected_policy, citing the #120 receipt; the producer refuses while it is null. The t12dev option needs #120 merged (its policy and declaration); before that, make_policy refuses the name.",
-  "exploration": {
-    "rate": 0.05,
-    "source": "src/catan_ai/value_arms_serving.py EXPLORE_END_TURN_RATE",
-    "composition": "value_arms_serving.compose_explore: ExploreEndTurnPlanner placed first in the method order of the base policy's class, exactly as planner_pv2_tiles_va_p1_explore = (ExploreEndTurnPlanner, PlacementValuePlanner) (T10, T13). The seeded draw happens first in the actions phase where end_turn and a city or settlement build are both legal, on the base's rng; an exploring end goes through the base's own end-of-turn offer path. Each exploring action is flagged {\"explore\": true} in the move record."
-  },
-  "max_turns": 1000,
-  "seeds": [
-    5100000,
-    500000
+ "name": "value-data-t14",
+ "stage": "data-generation",
+ "schema": 2,
+ "status": "predeclared",
+ "status_note": "scripts/direct_shards.py refuses any status but 'ready'. Jerry flips status to 'ready' (no other field changes) to launch; until then no game under this declaration exists or may be produced.",
+ "producer": "scripts/direct_shards.py",
+ "selected_policy": null,
+ "policy_options": {
+  "p1et_t12dev": "planner_pv2_tiles_p1et_t12dev_explore",
+  "served_p1et": "planner_pv2_tiles_va_p1_oh_et_explore"
+ },
+ "selection_rule": "Predeclared 2026-12-11, before #120 has run. If the predeclared gate of experiments/openhex-p1et-t12-dev.json (PR #120: P1+E+T with its selected T12 DEV value net vs 3x P1+E+T) PASSes, selected_policy = planner_pv2_tiles_p1et_t12dev_explore: that candidate (planner_pv2_tiles_p1et_t12dev, the arm named by that declaration's selected_arm, loaded only from the npz its arm_pins pin) with 5% end-turn exploration. Otherwise (FAIL, or no receipt) selected_policy = planner_pv2_tiles_va_p1_oh_et_explore: the served P1+E+T (planner_pv2_tiles_va_p1_oh_et, #115/#119) with 5% end-turn exploration. The launch step is one commit that sets only selected_policy, citing the #120 receipt; the producer refuses while it is null. The t12dev option needs #120 merged (its policy and declaration); before that, make_policy refuses the name.",
+ "exploration": {
+  "rate": 0.05,
+  "source": "src/catan_ai/value_arms_serving.py EXPLORE_END_TURN_RATE",
+  "composition": "value_arms_serving.compose_explore: ExploreEndTurnPlanner placed first in the method order of the base policy's class, exactly as planner_pv2_tiles_va_p1_explore = (ExploreEndTurnPlanner, PlacementValuePlanner) (T10, T13). The seeded draw happens first in the actions phase where end_turn and a city or settlement build are both legal, on the base's rng; an exploring end goes through the base's own end-of-turn offer path. Each exploring action is flagged {\"explore\": true} in the move record."
+ },
+ "max_turns": 1000,
+ "seeds": [
+  5100000,
+  500000
+ ],
+ "decision_rate": 0.0,
+ "candidates": 4,
+ "playouts": 0,
+ "value_points": [
+  "end_turn"
+ ],
+ "point": "end_turn",
+ "stride": 3,
+ "shard_games": 5000,
+ "split": {
+  "train": [
+   5100000,
+   475000
   ],
-  "decision_rate": 0.0,
-  "candidates": 4,
-  "playouts": 0,
-  "value_points": [
-    "end_turn"
-  ],
-  "point": "end_turn",
-  "stride": 3,
-  "shard_games": 5000,
-  "split": {
-    "train": [
-      5100000,
-      475000
-    ],
-    "test": [
-      5575000,
-      25000
-    ]
-  },
-  "action_record_schema": "catan-action-record-v2",
-  "action_record": "Per game, one compact JSON line in <split>-NNNN.actions.jsonl.gz (gzip mtime 0, sha256 in the sidecar and DONE.json): format, seed, players, policy, bot_identity (economic checkpoint sha256, value-net npz sha256, placement-net npz sha256, tiles dtype), winner, turns, explored, and actions [[seat, action, flags], ...] with flags {} or {\"explore\": true}. Every worker re-applies its record to a fresh Game.new before returning it. scripts/decision_rows.py is the reference reader for policy, value and belief targets (the rebuilt Game holds true hands: belief targets only, never encoder inputs; inputs come from Observation.for_policy). T13 v1 records still read.",
-  "workers": 30,
-  "workers_basis": "all 30 ultra cores, as T13 (owner: 'use as many cores as possible').",
-  "projection": "Mac smoke 2026-12-11 (Cython via scripts/cython_run.py, 8 workers, 100 games of planner_pv2_tiles_va_p1_oh_et_explore, scratch seeds 910000-910099, temp copy of this declaration): 18.5 s, 1.48 s/game/core, 2,265 rows, 0 truncated, 101 exploring actions; every row rebuilt bit-exactly from the move records. T13's P1-explore smoke was 18.2 s on the same setup and T13 ran 400k on 30 ultra cores in about 4 h (~1.08 s/game/core on ultra), so 500k on 30 ultra cores is about 5 h (500,000 x 1.08 / 30 = 18,000 s). Output size at the smoke's rates: ~30 GB of npz and ~0.4 GB of move records",
-  "weights": "local only, never committed: checkpoints/value_tiles_va_t9.npz, value_tiles_va_p1.npz, value_tiles_v1.npz (sha256 checked against their committed meta by scripts/launch_t14.sh); for the t12dev option also value_tiles_dev_t12<arm>.npz, checked against its meta and the #120 arm pin",
-  "source_revision": "recorded at launch in DONE.json provenance.source_revision (the snapshot COMMIT written by scripts/launch_t14.sh), with every source and engine-binary hash and the loaded bot identity. The launcher unsets CATAN_PARAMETER_MODEL, CATAN_MODEL_PATH and CATAN_TILES_ACCEL, refuses while another producer runs, and scripts/t14_preflight.py refuses any of them set, a null selected_policy, a status other than ready, an uncompensated csum, or a policy that does not load the snapshot's parity-bound checkpoint (asserted to direct_shards.py --expect-checkpoint-sha256); the frozen T9 trace 6eae37ea... is checked under Cython before any game.",
-  "note": "T14 (Jerry 2026-12-11: \"For the best policy we end up with, can we do another training data run for 500k and make sure data prepped for the unified transformer tasks and potential graph encoder\"). 500,000 self-play games of the selected policy (selection_rule) in ONE pass by scripts/direct_shards.py on Cython (scripts/cython_run.py): encoder-v2 value rows as T13 (end_turn, stride 3, shards of 5,000 games), plus each game's v2 move record. No-replay rule: no game of this set is ever replayed through the policy; consumers rebuild states from the record (direct_shards.rebuild_rows, scripts/decision_rows.py). Fresh seeds 5100000-5599999 (scripts/check_seed_blocks.py: 0 overlaps across all remote branches; clear of the T12 screen block 5000000-5000767); split train 475,000 / test 25,000. Training on this data is predeclared separately before any training or test read. Weights stay local. Predeclared 2026-12-11 before any game."
+  "test": [
+   5575000,
+   25000
+  ]
+ },
+ "action_record_schema": "catan-action-record-v2",
+ "action_record": "Per game, one compact JSON line in <split>-NNNN.actions.jsonl.gz (gzip mtime 0, sha256 in the sidecar and DONE.json): format, seed, players, policy, bot_identity (economic checkpoint sha256, value-net npz sha256, placement-net npz sha256, tiles dtype), winner, turns, explored, and actions [[seat, action, flags], ...] with flags {} or {\"explore\": true}. Every worker re-applies its record to a fresh Game.new before returning it. scripts/decision_rows.py is the reference reader for policy, value and belief targets (the rebuilt Game holds true hands: belief targets only, never encoder inputs; inputs come from Observation.for_policy). T13 v1 records still read.",
+ "workers": 30,
+ "workers_basis": "all 30 ultra cores, as T13 (owner: 'use as many cores as possible').",
+ "projection": "Mac smoke 2026-12-11 (Cython via scripts/cython_run.py, 8 workers, 100 games of planner_pv2_tiles_va_p1_oh_et_explore, scratch seeds 910000-910099, temp copy of this declaration): 18.5 s, 1.48 s/game/core, 2,265 rows, 0 truncated, 101 exploring actions; every row rebuilt bit-exactly from the move records. T13's P1-explore smoke was 18.2 s on the same setup and T13 ran 400k on 30 ultra cores in about 4 h (~1.08 s/game/core on ultra), so 500k on 30 ultra cores is about 5 h (500,000 x 1.08 / 30 = 18,000 s). Output size at the smoke's rates: ~30 GB of npz and ~0.4 GB of move records",
+ "weights": "local only, never committed: checkpoints/value_tiles_va_t9.npz, value_tiles_va_p1.npz, value_tiles_v1.npz (sha256 checked against their committed meta by scripts/launch_t14.sh); for the t12dev option also value_tiles_dev_t12<arm>.npz, checked against its meta and the #120 arm pin",
+ "source_revision": "recorded at launch in DONE.json provenance.source_revision (the snapshot COMMIT written by scripts/launch_t14.sh), with every source and engine-binary hash and the loaded bot identity. The launcher unsets CATAN_PARAMETER_MODEL, CATAN_MODEL_PATH and CATAN_TILES_ACCEL, refuses while another producer runs, and scripts/t14_preflight.py refuses any of them set, a null selected_policy, a status other than ready, an uncompensated csum, or a policy that does not load the snapshot's parity-bound checkpoint (asserted to direct_shards.py --expect-checkpoint-sha256); the frozen T9 trace 6eae37ea... is checked under Cython before any game.",
+ "note": "T14 (Jerry 2026-12-11: \"For the best policy we end up with, can we do another training data run for 500k and make sure data prepped for the unified transformer tasks and potential graph encoder\"). 500,000 self-play games of the selected policy (selection_rule) in ONE pass by scripts/direct_shards.py on Cython (scripts/cython_run.py): encoder-v2 value rows as T13 (end_turn, stride 3, shards of 5,000 games), plus each game's v2 move record. No-replay rule: no game of this set is ever replayed through the policy; consumers rebuild states from the record (direct_shards.rebuild_rows, scripts/decision_rows.py). Fresh seeds 5100000-5599999 (scripts/check_seed_blocks.py: 0 overlaps across all remote branches; clear of the T12 screen block 5000000-5000767); split train 475,000 / test 25,000. Training on this data is predeclared separately before any training or test read. Weights stay local. Predeclared 2026-12-11 before any game.",
+ "owner_decision": "Jerry 2026-12-11, after #120 ran and before any T14 game: \"The positive result of 120 is still good\" / \"Let's use 120\". #120's predeclared gate FAILed (P1+E+T+t12s vs 3x P1+E+T: +2.71 pp, LB +0.05 pp; the +3 pp point bar was not met; receipt runs/openhex-p1et-t12-dev-v1, PR #125). The owner overrides the selection rule above: T14 plays the #120 candidate, selected_policy = planner_pv2_tiles_p1et_t12dev_explore (P1+E+T with the t12s DEV value net, pinned by #120's arm_pins, 5% end-turn exploration). This is an owner choice of data-generating policy, not a gate pass; #120 stays recorded as FAIL."
 }
