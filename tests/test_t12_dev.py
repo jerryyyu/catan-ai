@@ -170,7 +170,9 @@ def test_served_api_never_offers_a_dev_arm():
     offered = set(get_args(get_args(api.NewGame.model_fields['opponent'].annotation)[0]))
     assert 'planner_pv2_tiles_va_t9' in offered
     listed = offered | set(api.CHECKPOINT_POLICIES) | set(api.VALUE_WEIGHT_POLICIES) | set(api._VALUE_WEIGHTS)
-    assert not any('t12' in name for name in listed) and 't12' not in api.SERVED_POLICY
+    # The only T12 name the API knows is the release-pinned P1+E+T+t12s (release row 12), never a DEV candidate.
+    assert {name for name in listed if 't12' in name} == {'planner_pv2_tiles_va_p1_oh_et_t12s'}
+    assert not any('t12dev' in name for name in listed) and 't12dev' not in api.SERVED_POLICY
     for arm in ARMS:
         assert arm not in SERVED_ARMS
         with pytest.raises(pydantic.ValidationError):
