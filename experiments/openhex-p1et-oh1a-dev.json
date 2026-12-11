@@ -1,0 +1,128 @@
+{
+ "kind": "openhex-arena",
+ "name": "openhex-p1et-oh1a-dev",
+ "role": "dev",
+ "status": "predeclared",
+ "status_note": "The arena refuses any status but 'ready'. Launch is one commit by Jerry that flips status to 'ready' and changes no other field. Until then no game under this declaration exists or may be produced.",
+ "stage": "dev (paired OpenHex arena STRENGTH screen A of 2: P1+E+T on oh1a vs 3x P1+E+T; control = P1+E+T)",
+ "declared": "2026-12-11, before any game of this declaration or of its sibling. Upstream results known at declaration: the value-oh1 offline gate (below). No smoke was played; sizing uses the completed openhex-p1-et-dev-v1 and openhex-tuned-dev-v1 receipts.",
+ "amendments": [],
+ "decision": "Jerry 2026-12-11: \"Still screen the OH fine tune results on latest prod and t9\". Two sibling screens of the same arm: A on P1+E+T (production default, #119) and B on T9 (the OpenHex ladder bot).",
+ "question": "Does oh1a, in place of T9 as P1+E+T's value net, beat P1+E+T in a 3x P1+E+T OpenHex-rules field?",
+ "arm": {
+  "name": "oh1a",
+  "experiment": "experiments/value-oh1.json (merged #102)",
+  "what": "T9 warm start fine-tuned on every OpenHex train row (414,016) plus an equal seeded on-policy sample (anti-forgetting)",
+  "offline": "value-oh1 offline gate PASS 2026-12-11 (ultra runs/value-oh1-v1): OpenHex test AUC .7886 vs T9 .7776 (+.011, game-clustered 1st-percentile LB +.0011); original test -.0079 (bar -.01); on-policy test -.0035 (bar -.01).",
+  "checkpoint": "ultra ~/catan-rank/runs/value-oh1-v1/oh1a.pt, sha256 0cfc70b4... = model_sha256 of oh1a-train.json; exported locally by scripts/export_t12_dev.py --arm oh1a (layers 4, 456 probe rows, parity max abs diff 1.45e-06). Weights stay local."
+ },
+ "strength": {
+  "judged_on": "Win rate against 3x P1+E+T in the OpenHex arena.",
+  "caveat": "Both fields are copies of our own bot. A PASS means the oh1a net makes the base policy better than that base policy in OpenHex-rules games; it does not directly show OpenHex ladder strength. oh1a's offline gain was measured on OpenHex ladder games (other bots), so the ladder remains the real test (owner decision); nothing here registers, renames or runs a ladder bot.",
+  "ladder": "Nothing is registered, renamed or run on the OpenHex ladder by this declaration or its branch; a DEV net is never served."
+ },
+ "candidate": "planner_pv2_tiles_p1et_oh1dev = planner_pv2_tiles_va_p1_oh_et (P1+E+T, the production default since #119: P1 setup net, E and T on with the constants of experiments/openhex-tuned-dev.json, A off, served economic checkpoint) with only its actions-phase value net replaced by oh1a, loaded by src/catan_ai/dev_value_arms.load_dev_net from the npz pinned in arm_pins.oh1a (src/catan_ai/openhex_p1et_t12.P1ETOH1DevPlanner, the #120 class bound to this declaration). On T9's weights it is P1+E+T action for action (tests/test_openhex_oh1a_dev.py). Never served.",
+ "control": "planner_pv2_tiles_va_p1_oh_et (P1+E+T: value net T9 npz a20be3e1..., placement net P1 npz 6220b36f..., both RELEASE_NPZ pins)",
+ "selected_arm": "oh1a",
+ "selected_arm_note": "One arm, fixed at declaration (oh1a was the arm selected by value-oh1's gate rule); selected_arm and arm_pins reuse the #120 admission path (arena.bind_selected_arm, check_selected_arm_seal).",
+ "arm_pins": {
+  "oh1a": {
+   "arm": "oh1a",
+   "pt_sha256": "0cfc70b415f47d82f8cff524b06bdac208fe764326dfd66079bedd4fec866fac",
+   "npz_sha256": "c7dfb61550f94177cc83cc52143558976048f654dbcba871f462a03db4276e1c",
+   "stem": "checkpoints/value_tiles_dev_oh1a",
+   "dev_screen": "value-oh1"
+  }
+ },
+ "arm_pins_source": "Bound from the local export of the gated checkpoint before any game: pt_sha256 = shasum of ultra runs/value-oh1-v1/oh1a.pt = oh1a-train.json model_sha256; npz_sha256 = the export's bytes. The loader refuses any other npz, a release npz, and metadata naming another arm, .pt or dev_screen.",
+ "seeds": [
+  9760000,
+  300
+ ],
+ "seed_check": "python3 scripts/check_seed_blocks.py 9760000 9760599 --self openhex-p1et-oh1a-dev.json --self openhex-t9-oh1a-dev.json after git fetch origin on 2026-12-11 (origin/main 4563cbd): 350 declared intervals on every remote branch, 0 overlap (A 9760000-9760299, B 9760300-9760599)",
+ "max_actions": 5000,
+ "ladder_config": {
+  "victory_points": 10,
+  "discard_limit": 7,
+  "num_players": 4,
+  "robber_mode": "normal",
+  "dice_mode": "random"
+ },
+ "fields": {
+  "F1": "3x P1+E+T (ours:planner_pv2_tiles_va_p1_oh_et)"
+ },
+ "artifacts": {},
+ "matchups": [
+  {
+   "name": "f1-p1et-oh1a",
+   "candidate": "ours:planner_pv2_tiles_p1et_oh1dev",
+   "opponents": [
+    "ours:planner_pv2_tiles_va_p1_oh_et",
+    "ours:planner_pv2_tiles_va_p1_oh_et",
+    "ours:planner_pv2_tiles_va_p1_oh_et"
+   ]
+  },
+  {
+   "name": "f1-p1et",
+   "candidate": "ours:planner_pv2_tiles_va_p1_oh_et",
+   "opponents": [
+    "ours:planner_pv2_tiles_va_p1_oh_et",
+    "ours:planner_pv2_tiles_va_p1_oh_et",
+    "ours:planner_pv2_tiles_va_p1_oh_et"
+   ]
+  }
+ ],
+ "multiplicity": 2,
+ "multiplicity_note": "Bonferroni over the two sibling screens of oh1a (openhex-p1et-oh1a-dev and openhex-t9-oh1a-dev): each gate's LCB is one-sided at alpha .05/2 = .025, holding the family-wise error of the two gated claims at .05. Applied by arena.pair (analysis.alpha) and planned by arena.check_power (multiplicity).",
+ "analysis": {
+  "alpha": 0.025,
+  "variance_floor": 0.25
+ },
+ "pairing": "scripts/openhex_arena.py --pair f1-p1et-oh1a.json f1-p1et.json: seed-clustered paired normal, one-sided alpha .025, SD floor .25, identical seeds, lineups, source and backend; clean tree required (gate_eligible)",
+ "gates": [
+  {
+   "field": "F1",
+   "candidate": "f1-p1et-oh1a",
+   "control": "f1-p1et",
+   "min_lcb": 0.0,
+   "min_point": 0.03,
+   "max_p95_ms": 2000,
+   "max_rejected": 0,
+   "alternative": 0.05,
+   "planning_sigma": 0.3,
+   "meaning": "PRIMARY STRENGTH gate: P1+E+T on oh1a beats P1+E+T against 3x P1+E+T on identical seeds and lineups (paired point lift >= +3 pp and paired LCB > 0, one-sided alpha .025 = .05/2 Bonferroni), with 0 rejected actions and per-decision p95 <= 2 s."
+  }
+ ],
+ "gate_rule": "PASS only if every entry of gates passes (tools/openhex/arena.verdict: gate_eligible, lcb, point, p95_ms, rejected_actions). Fixed now, never changed after any result. The sibling screen's result does not change this screen's gate.",
+ "reported": [],
+ "power": {
+  "power": 0.8,
+  "gates": {
+   "F1": {
+    "alternative": 0.05,
+    "planning_sigma": 0.3,
+    "pass_probability_at_300": 0.823,
+    "point_threshold_at_300": 0.03395,
+    "required_seeds_for_0.8": 283
+   }
+  },
+  "planning_sigma_source": "paired per-seed SD from tools/openhex/arena.pair on the completed receipts in /Users/jerryyu/catan-receipts: f1-p1-et vs f1-p1 0.2436, f1-p1-e 0.1983, f1-p1-t 0.2245 (openhex-p1-et-dev-v1, 240 seeds); f1-oh vs f1-t9 0.1940, f1-oh-e 0.2018, f1-oh-t 0.2044, f1-oh-a 0.1796 (openhex-tuned-dev-v1, 200 seeds). Planned at 0.30, above every measured SD and the 0.25 floor.",
+  "method": "catan_ai.power.family_pass_probability, paired_normal, one panel, multiplicity 2 (alpha .025), gates {minimum_paired_win_lift .03, minimum_paired_lcb 0} at true lift .05, variance floor .25; enforced at admission by tools/openhex/arena.check_power (refuses below power)",
+  "note": "283 seeds is the minimum for .80 (282 refused, .799); 300 declared for margin (.823). The LCB > 0 bar binds above the +3 pp point bar (pass threshold +3.40 pp at 300)."
+ },
+ "admission": {
+  "enforced_by": "scripts/openhex_arena.py -> tools/openhex/arena.admit before any game (rc 2 on refusal)",
+  "checks": "selected_arm is an arm_pins key (arena.bind_selected_arm, exported to every worker as CATAN_ARENA_SELECTED_ARM); the candidate refuses an arm outside the OH1 family, arm_pins other than exactly {oh1a}, an arm value-oh1 does not declare, and any npz but arm_pins.oh1a; no artifacts are declared; every ours seat loads under CATAN_ARENA_STRICT=1, the release seats checking their nets against RELEASE_NPZ; the seed count reaches power.power at multiplicity 2",
+  "sealed": "the admission record (selected_arm, economic binding, per-seat identities: value_npz_sha256 (the oh1a npz for the candidate seat, the T9 release npz for the base seats), dev_arm/dev_npz_sha256/dev_pt_sha256 for the candidate, setup_npz_sha256 (P1 release) for every seat, power) is written into every receipt, re-checked after each matchup, and must agree between paired receipts (arena.check_selected_arm_seal)",
+  "launch": "uv run --group native --with numpy python scripts/cython_run.py -- uv run --group native --with numpy python scripts/openhex_arena.py --config experiments/openhex-p1et-oh1a-dev.json --out runs/openhex-p1et-oh1a-dev-v1 --workers 8",
+  "verdict": "python scripts/openhex_arena.py --verdict experiments/openhex-p1et-oh1a-dev.json runs/openhex-p1et-oh1a-dev-v1 --out runs/openhex-p1et-oh1a-dev-v1/verdict.json",
+  "economic": "Every ours seat loads the served economic checkpoint (Cython: the parity-bound local copy cython_run binds at launch); its model_hash is sealed."
+ },
+ "latency": {
+  "gate": "per-decision p95 <= 2000 ms for the gated candidate (think_ms_ours.p95), applied by arena.verdict",
+  "reference": "openhex-p1-et-dev f1-p1-et p95 10.3 ms; oh1a has T9's four-layer shape and runs the same fused kernel."
+ },
+ "cost": "2 matchups x 300 seeds x 4 rotations = 2,400 games. openhex-p1-et-dev-v1 played 3,840 games at about 220-230 games/min on 8 Mac Cython workers, so about 11 min.",
+ "limitations": "Both fields are copies of our own bot. A PASS means the oh1a net makes the base policy better than that base policy in OpenHex-rules games; it does not directly show OpenHex ladder strength. oh1a's offline gain was measured on OpenHex ladder games (other bots), so the ladder remains the real test (owner decision); nothing here registers, renames or runs a ladder bot. The field is 3x P1+E+T only.",
+ "next": "PASS: oh1a improves P1+E+T in OpenHex-rules self-play; any ladder registration or promotion is Jerry's decision under a separate declaration. FAIL: recorded; P1+E+T on T9 stays the reference."
+}
