@@ -1,0 +1,398 @@
+{
+ "schema": "catan-value-tiles-v1",
+ "arm": "tiles",
+ "pt_sha256": "570f2b3db7d51c02ab67ecb16c890b06bd8507a0e1f186b05d332f42d89bbb6e",
+ "npz_sha256": "ce4d40a8f3fced3ef6fee01082f67c4a50dfc12e1e3374818588cbcad26a7b3e",
+ "source_run": "runs/value-t12-v1 (ultra)",
+ "arrays": {
+  "mean": [
+   1324
+  ],
+  "parity_logit": [
+   456
+  ],
+  "parity_x": [
+   456,
+   1324
+  ],
+  "sd": [
+   1324
+  ],
+  "tidx": [
+   19,
+   116
+  ],
+  "types": [
+   24
+  ],
+  "w:encoder.layers.0.linear1.bias": [
+   256
+  ],
+  "w:encoder.layers.0.linear1.weight": [
+   256,
+   128
+  ],
+  "w:encoder.layers.0.linear2.bias": [
+   128
+  ],
+  "w:encoder.layers.0.linear2.weight": [
+   128,
+   256
+  ],
+  "w:encoder.layers.0.norm1.bias": [
+   128
+  ],
+  "w:encoder.layers.0.norm1.weight": [
+   128
+  ],
+  "w:encoder.layers.0.norm2.bias": [
+   128
+  ],
+  "w:encoder.layers.0.norm2.weight": [
+   128
+  ],
+  "w:encoder.layers.0.self_attn.in_proj_bias": [
+   384
+  ],
+  "w:encoder.layers.0.self_attn.in_proj_weight": [
+   384,
+   128
+  ],
+  "w:encoder.layers.0.self_attn.out_proj.bias": [
+   128
+  ],
+  "w:encoder.layers.0.self_attn.out_proj.weight": [
+   128,
+   128
+  ],
+  "w:encoder.layers.1.linear1.bias": [
+   256
+  ],
+  "w:encoder.layers.1.linear1.weight": [
+   256,
+   128
+  ],
+  "w:encoder.layers.1.linear2.bias": [
+   128
+  ],
+  "w:encoder.layers.1.linear2.weight": [
+   128,
+   256
+  ],
+  "w:encoder.layers.1.norm1.bias": [
+   128
+  ],
+  "w:encoder.layers.1.norm1.weight": [
+   128
+  ],
+  "w:encoder.layers.1.norm2.bias": [
+   128
+  ],
+  "w:encoder.layers.1.norm2.weight": [
+   128
+  ],
+  "w:encoder.layers.1.self_attn.in_proj_bias": [
+   384
+  ],
+  "w:encoder.layers.1.self_attn.in_proj_weight": [
+   384,
+   128
+  ],
+  "w:encoder.layers.1.self_attn.out_proj.bias": [
+   128
+  ],
+  "w:encoder.layers.1.self_attn.out_proj.weight": [
+   128,
+   128
+  ],
+  "w:encoder.layers.2.linear1.bias": [
+   256
+  ],
+  "w:encoder.layers.2.linear1.weight": [
+   256,
+   128
+  ],
+  "w:encoder.layers.2.linear2.bias": [
+   128
+  ],
+  "w:encoder.layers.2.linear2.weight": [
+   128,
+   256
+  ],
+  "w:encoder.layers.2.norm1.bias": [
+   128
+  ],
+  "w:encoder.layers.2.norm1.weight": [
+   128
+  ],
+  "w:encoder.layers.2.norm2.bias": [
+   128
+  ],
+  "w:encoder.layers.2.norm2.weight": [
+   128
+  ],
+  "w:encoder.layers.2.self_attn.in_proj_bias": [
+   384
+  ],
+  "w:encoder.layers.2.self_attn.in_proj_weight": [
+   384,
+   128
+  ],
+  "w:encoder.layers.2.self_attn.out_proj.bias": [
+   128
+  ],
+  "w:encoder.layers.2.self_attn.out_proj.weight": [
+   128,
+   128
+  ],
+  "w:encoder.layers.3.linear1.bias": [
+   256
+  ],
+  "w:encoder.layers.3.linear1.weight": [
+   256,
+   128
+  ],
+  "w:encoder.layers.3.linear2.bias": [
+   128
+  ],
+  "w:encoder.layers.3.linear2.weight": [
+   128,
+   256
+  ],
+  "w:encoder.layers.3.norm1.bias": [
+   128
+  ],
+  "w:encoder.layers.3.norm1.weight": [
+   128
+  ],
+  "w:encoder.layers.3.norm2.bias": [
+   128
+  ],
+  "w:encoder.layers.3.norm2.weight": [
+   128
+  ],
+  "w:encoder.layers.3.self_attn.in_proj_bias": [
+   384
+  ],
+  "w:encoder.layers.3.self_attn.in_proj_weight": [
+   384,
+   128
+  ],
+  "w:encoder.layers.3.self_attn.out_proj.bias": [
+   128
+  ],
+  "w:encoder.layers.3.self_attn.out_proj.weight": [
+   128,
+   128
+  ],
+  "w:glob.bias": [
+   128
+  ],
+  "w:glob.weight": [
+   128,
+   20
+  ],
+  "w:head.bias": [
+   1
+  ],
+  "w:head.weight": [
+   1,
+   128
+  ],
+  "w:kind": [
+   3,
+   128
+  ],
+  "w:norm.bias": [
+   128
+  ],
+  "w:norm.weight": [
+   128
+  ],
+  "w:player.bias": [
+   128
+  ],
+  "w:player.weight": [
+   128,
+   27
+  ],
+  "w:pos": [
+   24,
+   128
+  ],
+  "w:tile.bias": [
+   128
+  ],
+  "w:tile.weight": [
+   128,
+   116
+  ]
+ },
+ "params": 555009,
+ "epoch": 11,
+ "val_bce": 0.45401870740509576,
+ "epochs": null,
+ "train_identity": {
+  "original": {
+   "identity": "357454ad9f771952b02214b8efc4ee95aa0254efb9720b00368d7b460d6111fd",
+   "arrays_sha256": "48728ccdea17d682fedf50b3e01619adfdd561d5efd2a056d7f081fb639d861d",
+   "done_sha256": "b3f19f7b636aa8f4e0846cf3e6eaa2f2602800c112ab8c725c5fba02d41c27a8"
+  },
+  "onpolicy": {
+   "identity": "a76c571d8551e528dfb40faf4e57edf050943318830b6da54e9194416b1b9f25",
+   "arrays_sha256": "8790100db9f0ca77c00e7227f7ad20614604315f427603c3cc63c82567ba2795",
+   "done_sha256": "0def7a526eb0c198780057948aaf0a4175f97cf25cd4e55b9cd79a3dd2707602"
+  },
+  "t13": {
+   "identity": "b9d30fd7871c966ba1260320b7c85b0321766d37658445f9faccd141f697cf4c",
+   "arrays_sha256": "dbe3335fc23c4e1003436c693834c5f9118f5ef89b3363f0e23889e08c3b324a",
+   "done_sha256": "bbed2a2f5146c31ad2e3e3852102d362af9c8f769c3e0e50ba31b86fd2d8f5ea"
+  }
+ },
+ "train_seconds": null,
+ "config": {
+  "name": "value-t12",
+  "stage": "offline gate (Stage 1 of the 2026-12-10 training plan: T9 line on T13; T10 dropped by amendment)",
+  "decision": "Jerry 2026-12-10: 'Yes' to the training plan (Stage 0 data, Stage 1 T9 line, Stage 2 unified). Issues #92 (warm start + zero-init widening); #93 teacher and #94 ranking get their own declarations. Jerry 2026-12-10 deleted T11 ('Let's delete it and regen on P1') and regenerated it as T13 on P1 (experiments/value-data-t13.json); this amendment replaces the t11 root with t13 before any training or test read on T10/T13.",
+  "reference": {
+   "pt": "value-arms-v1/t9.pt",
+   "pt_sha256": "db4bc28e01b37dd74f963ff3b8cddd7789a0f22e8ace1a0bc73f99541cc60c12",
+   "note": "the served planner_pv2_tiles_va_t9 checkpoint (checkpoints/value_tiles_va_t9.meta.json pt_sha256; npz a20be3e1\u2026)"
+  },
+  "out_dir": "value-t12-v1",
+  "roots": {
+   "original": {
+    "shards": "value-v2-100k-shards",
+    "declaration": "value-v2-100k.json"
+   },
+   "onpolicy": {
+    "shards": "value-v2-tiles-shards",
+    "declaration": "value-v2-tiles.json"
+   },
+   "t13": {
+    "shards": "value-data-t13-shards",
+    "declaration": "value-data-t13.json"
+   }
+  },
+  "selection": [
+   "original",
+   "onpolicy",
+   "t13"
+  ],
+  "common": {
+   "optimizer": "adamw",
+   "learning_rate": 0.0007,
+   "weight_decay": 0.05,
+   "schedule": "cosine",
+   "warmup_fraction": 0.03,
+   "augment": "one of the 12 hex symmetries per row per batch (encoder-v2 permutation applied before any structuring)",
+   "epochs": 12,
+   "batch": 4096,
+   "validation_games": 5000,
+   "seed": 0,
+   "epoch_selection": "lowest validation BCE of P(I win) on the last 5,000 train games of every selection root; never test"
+  },
+  "arms": {
+   "t12s": {
+    "purpose": "control: the T9 recipe from scratch on all four roots (what more data alone buys)",
+    "data": [
+     "original",
+     "onpolicy",
+     "t13"
+    ]
+   },
+   "t12a": {
+    "purpose": "#92 arm A: T9 warm start (weights and standardization), fine-tuned on all four roots",
+    "data": [
+     "original",
+     "onpolicy",
+     "t13"
+    ],
+    "init_from": "reference",
+    "common": {
+     "learning_rate": 0.0002,
+     "epochs": 4
+    }
+   },
+   "t12b": {
+    "purpose": "#92 arm B: A plus 2 zero-initialized encoder layers (identical to T9 at step 0)",
+    "data": [
+     "original",
+     "onpolicy",
+     "t13"
+    ],
+    "init_from": "reference",
+    "grow": 2,
+    "common": {
+     "learning_rate": 0.0002,
+     "epochs": 4
+    }
+   }
+  },
+  "gate": {
+   "reference_note": "every arm vs the served T9 on the same rows; game-clustered bootstrap, 1000 resamples, seed 31; one-sided 1st-percentile lower bound (Bonferroni over the 3 arms at .05 is .0167; the 1st percentile is stricter)",
+   "tests": {
+    "original": -0.005,
+    "onpolicy": -0.005,
+    "t13": 0.0
+   },
+   "all_arms": {
+    "original_test_lcb_gt": -0.005,
+    "onpolicy_test_lcb_gt": -0.005,
+    "xeval_margin": 0.002,
+    "xeval": "scripts/cross_eval_arch.py on runs/pv2-test-v2 (both receipts from this tree, no TTA, corpus recomputed): new pick - served >= reference pick - served - margin, new receipt eligible"
+   },
+   "capacity_arms": {
+    "arms": [
+     "t12s",
+     "t12a",
+     "t12b"
+    ],
+    "gain_root": "t13",
+    "gain_lcb_gt": 0.0
+   },
+   "selection": "among passing arms, the highest T13-test AUC point goes to DEV; ties to the smaller net",
+   "reported": [
+    "test AUC, log loss, ECE10 on every gated test (original, on-policy, T13 4880000+20000)",
+    "params, chosen epoch, train seconds",
+    "peak RSS of each training run (bounded loader)"
+   ],
+   "on_fail": "recorded; no screen for that arm",
+   "on_pass": "a separately predeclared DEV of the selected arm vs planner_pv2_tiles_va_t9 under the 2026-11-10 policy (self 3x served T9 + paired JSettlers), seeds checked with scripts/check_seed_blocks.py"
+  },
+  "order": "ultra as soon as T13 ends (no dependency on the T10 re-encode): train t12a, t12b, t12s on MPS in that order; gate each as it finishes",
+  "stage2_note": "The unified encoder (Codex lane, #84/#85) trains on the value-data-t13 root (and value-v2-t10 in its own declaration) in its own declaration and is gated on the same T13 test split against T9 and the selected T12 arm; the selected arm is its distillation teacher.",
+  "note": "Predeclared 2026-12-10 before any re-encoding or training on T10/T11; amended 2026-12-10 (T11 deleted, replaced by T13) before any training or test read on T10/T13. T13 is produced in one pass by scripts/direct_shards.py (encoder-v2 end_turn rows, stride 3, shards of 5,000 games, the declaration itself as DONE.json config), so its declaration is both the data and the shard declaration. Weights stay local (no committed weights).",
+  "step0_parity": {
+   "root": "t13",
+   "split": "test",
+   "rows": 4096,
+   "tolerance": 1e-05,
+   "note": "t12b only: before any optimizer step, the grown net and the pinned T9 (its own standardization) score the first 4,096 rows of the T13 test split (stored order) on the training device; max |logit difference| must be <= 1e-5 or training refuses to start. The evidence (rows sha256, split identity, error) is saved in the checkpoint and train receipt; the gate requires it (Codex HOLD @ba6db8b). Not used for fitting or selection."
+  },
+  "memory_note": "Codex HOLD @ba6db8b: about 16.5M train rows x 1,324 float16 features = ~43.6 GB. Unchanged by the T11->T13 swap: T13 has the same 380,000 train games, point end_turn and stride 3 as T11, so ~9.4M T13 train rows (380,000 games x ~24.8 rows/game, the rate implied by the 16.5M over the four roots' 665,000 train games; value-data-t11.json's '500k games about 12M rows' gives 24/game and ~9.1M). The exact count is the sum of the T13 train sidecars' rows (value_arms.shard_rows). value_arms.load fills one preallocated array shard by shard (one shard held beyond it), so the peak is about the data once plus training, against ultra's 96 GiB; peak RSS is recorded. Amended 2026-12-10: without t10, about 16.5M minus the T10 train rows (~95,000 games x ~24.8 = ~2.4M) = ~14.1M rows, ~37 GB.",
+  "amendments": [
+   {
+    "date": "2026-12-10",
+    "games_trained": 0,
+    "change": "Training data, epoch-selection roots and the gated tests drop t10 entirely (now original, onpolicy, t13; the T10 root is no longer declared) so T12 starts when T13 ends and never waits on the T10 re-encode (Jerry 2026-12-10: \"Let's train on 400k first\", then \"Can we remove from held out gate too\"). Arms, recipe, bars, gain root t13 and step-zero parity unchanged."
+   }
+  ]
+ },
+ "torch_version": "2.15.0",
+ "probe": {
+  "seed": 20261108,
+  "random_rows": 64,
+  "game_seed": 2690000,
+  "rows": 456
+ },
+ "value_arm": "t12s",
+ "phase_vec_dropped": false,
+ "init_from_sha256": null,
+ "producer_source_revision": "b065214165756417a274c1daf52c90543bd2674d",
+ "dev_screen": "t12-self-screen-t12s",
+ "layers": 4,
+ "size": null,
+ "step0_parity": null,
+ "parity_max_abs_diff": 1.6332471348690092e-06
+}

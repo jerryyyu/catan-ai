@@ -1,0 +1,130 @@
+{
+ "kind": "openhex-arena",
+ "name": "openhex-prod-t9-dev",
+ "role": "dev",
+ "status": "ready",
+ "status_note": "The arena refuses any status but 'ready'. Jerry flips status to 'ready' (no other field changes) to launch; until then no game under this declaration exists or may be produced.",
+ "stage": "dev (paired OpenHex arena CONFIRMATION screen of the production policy vs 3x T9, the ladder bot; control = T9)",
+ "declared": "2026-12-11, before any game of this declaration. No smoke was played; sizing uses the completed openhex-p1-et-dev-v1 and openhex-tuned-dev-v1 receipts.",
+ "amendments": [],
+ "decision": "Jerry 2026-12-11: \"Can we screen the prod policy with t9 too? As that was what went up on ladder\". The production policy planner_pv2_tiles_va_p1_oh_et (P1+E+T, served on main since #119) passed its DEV against 3x P1 (experiments/openhex-p1-et-dev.json: +6.25 pp, LCB +3.60 pp, 240 seeds 9720000+); it has not been measured against 3x T9, the field of planner_pv2_tiles_va_t9 (catanai-t9 on the OpenHex ladder). Earlier evidence in this field: E+T+A vs 3x T9 +3.13 pp, LCB +0.22 pp (experiments/openhex-tuned-dev.json, 200 seeds 9710000+), which included the A switch's -2.0 pp.",
+ "consequence": "Descriptive confirmation only. The owner already promoted P1+E+T (#119, release row 11); neither a PASS nor a FAIL here changes what is served, promotes, demotes or registers any bot. The gate exists so that the claim 'production beats T9 in T9's own field' is made, or not made, against a bar fixed before any game.",
+ "strength": {
+  "judged_on": "Win rate against 3x served T9 in the OpenHex arena (the ladder bot's own field).",
+  "other_bots": "No clone or other offline-bot field here.",
+  "ladder": "Nothing is registered, renamed or run on the OpenHex ladder by this declaration or this branch."
+ },
+ "candidate": "planner_pv2_tiles_va_p1_oh_et = the production policy (served P1 + E + T, no A; src/catan_ai/openhex_tuned.py OpenHexTunedP1Planner, constants as declared in experiments/openhex-p1-et-dev.json and unchanged).",
+ "control": "planner_pv2_tiles_va_t9 (the bot behind catanai-t9; value net T9 npz, RELEASE_NPZ pin). Reported arm f1-p1 = planner_pv2_tiles_va_p1 (served P1: T9 value net + P1 placement net) separates the placement-net gain from E+T in this field.",
+ "seeds": [
+  9750000,
+  200
+ ],
+ "seed_check": "python3 scripts/check_seed_blocks.py 9750000 9750199 --self openhex-prod-t9-dev.json after git fetch origin on 2026-12-11 (origin/main cbe1b20): 349 declared intervals, 0 overlap. The first choice 9740000-9740199 overlapped unified-t13-openhex-dev-v1.json (9740000-9740255) and was dropped before any game.",
+ "max_actions": 5000,
+ "ladder_config": {
+  "victory_points": 10,
+  "discard_limit": 7,
+  "num_players": 4,
+  "robber_mode": "normal",
+  "dice_mode": "random"
+ },
+ "fields": {
+  "F1": "3x served T9 (ours:planner_pv2_tiles_va_t9)"
+ },
+ "artifacts": {},
+ "matchups": [
+  {
+   "name": "f1-prod",
+   "candidate": "ours:planner_pv2_tiles_va_p1_oh_et",
+   "opponents": [
+    "ours:planner_pv2_tiles_va_t9",
+    "ours:planner_pv2_tiles_va_t9",
+    "ours:planner_pv2_tiles_va_t9"
+   ]
+  },
+  {
+   "name": "f1-p1",
+   "candidate": "ours:planner_pv2_tiles_va_p1",
+   "opponents": [
+    "ours:planner_pv2_tiles_va_t9",
+    "ours:planner_pv2_tiles_va_t9",
+    "ours:planner_pv2_tiles_va_t9"
+   ]
+  },
+  {
+   "name": "f1-t9",
+   "candidate": "ours:planner_pv2_tiles_va_t9",
+   "opponents": [
+    "ours:planner_pv2_tiles_va_t9",
+    "ours:planner_pv2_tiles_va_t9",
+    "ours:planner_pv2_tiles_va_t9"
+   ]
+  }
+ ],
+ "analysis": {
+  "alpha": 0.05,
+  "variance_floor": 0.25
+ },
+ "pairing": "scripts/openhex_arena.py --pair f1-<arm>.json f1-<control>.json: seed-clustered paired normal, one-sided alpha .05, SD floor .25, identical seeds, lineups, source and backend; clean tree required (gate_eligible)",
+ "gates": [
+  {
+   "field": "F1",
+   "candidate": "f1-prod",
+   "control": "f1-t9",
+   "min_lcb": 0.0,
+   "min_point": 0.03,
+   "max_p95_ms": 2000,
+   "max_rejected": 0,
+   "alternative": 0.06,
+   "planning_sigma": 0.3,
+   "meaning": "CONFIRMATION gate (no promotion consequence): the production P1+E+T beats T9 against 3x T9 on identical seeds and lineups (paired point lift >= +3 pp and paired LCB > 0, one-sided alpha .05), with 0 rejected actions and per-decision p95 <= 2 s."
+  }
+ ],
+ "gate_rule": "PASS only if every entry of gates passes (tools/openhex/arena.verdict: gate_eligible, lcb, point, p95_ms, rejected_actions). Fixed now, never changed after any result. Reported pairs carry no gate.",
+ "reported": [
+  {
+   "field": "F1",
+   "candidate": "f1-p1",
+   "control": "f1-t9"
+  },
+  {
+   "field": "F1",
+   "candidate": "f1-prod",
+   "control": "f1-p1"
+  }
+ ],
+ "reported_meaning": "f1-p1 vs f1-t9: the P1 placement net alone against 3x T9. f1-prod vs f1-p1: E+T on top of P1 against 3x T9. Both descriptive; on the shared seed set their points sum to the gated pair's point.",
+ "power": {
+  "power": 0.8,
+  "gates": {
+   "F1": {
+    "alternative": 0.06,
+    "planning_sigma": 0.3,
+    "pass_probability_at_200": 0.8817,
+    "point_threshold_at_200": 0.03489,
+    "required_seeds_for_0.8": 155
+   }
+  },
+  "alternative_source": "+0.06: between the two prior points, P1+E+T vs 3x P1 +6.25 pp (LCB +3.60) and E+T+A vs 3x T9 +3.13 pp, which carried the A switch's -2.0 pp single-switch estimate (E+T without A is about +5 pp there by that estimate) plus P1's placement net, which E+T+A lacked.",
+  "planning_sigma_source": "paired per-seed SD from the completed receipts (tools/openhex/arena.pair): openhex-p1-et-dev-v1 (240 seeds) f1-p1-et vs f1-p1 0.244, f1-p1-e 0.198, f1-p1-t 0.224; openhex-tuned-dev-v1 (200 seeds) f1-oh vs f1-t9 0.194, f1-oh-e 0.202, f1-oh-t 0.204, f1-oh-a 0.180. Planned at 0.30, above every measured SD and the 0.25 floor.",
+  "method": "catan_ai.power.family_pass_probability, paired_normal, one panel, gates {minimum_paired_win_lift .03, minimum_paired_lcb 0} at true lift .06, variance floor .25; enforced at admission by tools/openhex/arena.check_power (refuses below power)",
+  "note": "155 seeds is the minimum for .80; 200 declared for margin (.882), the size of openhex-tuned-dev. At 200 seeds the LCB > 0 bar binds above the +3 pp point bar (pass threshold +3.49 pp)."
+ },
+ "admission": {
+  "enforced_by": "scripts/openhex_arena.py -> tools/openhex/arena.admit before any game (rc 2 on refusal)",
+  "checks": "no artifacts are declared (no A arm, no plugin seat); every ours seat loads under CATAN_ARENA_STRICT=1, with its value net (and, for P1-based seats, the P1 placement net) checked against value_arms_serving.RELEASE_NPZ by the bot itself; the seed count reaches power.power",
+  "sealed": "the admission record (economic binding, per-seat identities incl. value_npz_sha256 and, for P1-based seats, setup_npz_sha256, power) is written into every receipt, re-checked after each matchup, and must agree between paired receipts",
+  "admit_only": "uv run --group native --with numpy python scripts/cython_run.py -- uv run --group native --with numpy python scripts/openhex_arena.py --admit-only experiments/openhex-prod-t9-dev.json",
+  "launch": "uv run --group native --with numpy python scripts/cython_run.py -- uv run --group native --with numpy python scripts/openhex_arena.py --config experiments/openhex-prod-t9-dev.json --out runs/openhex-prod-t9-dev-v1 --workers 8",
+  "verdict": "python scripts/openhex_arena.py --verdict experiments/openhex-prod-t9-dev.json runs/openhex-prod-t9-dev-v1 --out runs/openhex-prod-t9-dev-v1/verdict.json",
+  "economic": "As experiments/openhex-tuned-dev.json: every ours seat loads the served economic checkpoint (Cython: the parity-bound local copy cython_run binds at launch); its model_hash is sealed."
+ },
+ "latency": {
+  "gate": "per-decision p95 <= 2000 ms for the gated candidate (think_ms_ours.p95; a merged receipt uses its largest shard p95, an upper bound), applied by arena.verdict",
+  "reference": "openhex-tuned-dev and openhex-p1-et-dev F1 arms ran with p95 of about 10-11 ms"
+ },
+ "cost": "3 matchups x 200 seeds x 4 rotations = 2,400 games, about 45 min of 8 Mac Cython workers at about 15 min per 800 games (estimate). The gated pair alone (f1-prod, f1-t9) is 1,600 games, about 30 min; the descriptive f1-p1 arm adds 800 games, about 15 min.",
+ "limitations": "The field is 3x T9 only, our offline copy of the ladder bot: a lift here is a lift against T9, not against the other OpenHex ladder bots or humans. T9 opponents accept domestic offers far more often than most ladder bots, which favours the T switch in this field.",
+ "next": "PASS or FAIL: recorded as a confirmation receipt with no serving consequence. Any change to what is served or on the ladder is Jerry's decision under a separate declaration."
+}

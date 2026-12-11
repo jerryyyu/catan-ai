@@ -60,7 +60,8 @@ def test_registry_names_switches_and_base():
     assert OPENHEX_TUNED_P1 == {'planner_pv2_tiles_va_p1_oh_et': 'ET', 'planner_pv2_tiles_va_p1_oh_e': 'E',
                                 'planner_pv2_tiles_va_p1_oh_t': 'T'}
     assert not set(OPENHEX_TUNED) & set(OPENHEX_TUNED_P1)
-    assert ot.BASES == {'t9': ot.OpenHexTunedPlanner, 'p1': ot.OpenHexTunedP1Planner}
+    assert ot.BASES == {'t9': ot.OpenHexTunedPlanner, 'p1': ot.OpenHexTunedP1Planner,
+                        'p1_t12s': ot.OpenHexTunedP1T12sPlanner}   # the served P1+E+T+t12s (release row 12)
     with pytest.raises(ValueError, match='unknown base'):
         ot.make('ET', base='t8')
 

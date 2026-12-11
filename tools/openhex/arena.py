@@ -468,8 +468,10 @@ def run_games(tasks: list[tuple], workers: int) -> list[tuple[dict, list[float]]
     previous = os.environ.get('PYTHONHASHSEED')
     os.environ['PYTHONHASHSEED'] = '0'  # read by each spawned interpreter at start-up
     try:
+        from scripts._worker_env import single_thread_blas
         context = multiprocessing.get_context('spawn')
-        with concurrent.futures.ProcessPoolExecutor(max_workers=workers, mp_context=context) as pool:
+        with single_thread_blas(workers), \
+                concurrent.futures.ProcessPoolExecutor(max_workers=workers, mp_context=context) as pool:
             return list(pool.map(_task, tasks, chunksize=1))
     finally:
         if previous is None:

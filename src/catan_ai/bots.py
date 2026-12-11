@@ -21,6 +21,11 @@ OPENHEX_TUNED_P1 = {
     'planner_pv2_tiles_va_p1_oh_e': 'E',
     'planner_pv2_tiles_va_p1_oh_t': 'T',
 }
+# P1+E+T scored by the released t12s value net (served since release row 12; the arena's
+# planner_pv2_tiles_p1et_t12dev with arm t12s, experiments/openhex-p1et-t12-dev.json): name -> switches on
+OPENHEX_TUNED_P1_T12S = {
+    'planner_pv2_tiles_va_p1_oh_et_t12s': 'ET',
+}
 
 
 class Policy(Protocol):
@@ -203,12 +208,19 @@ def make_policy(name: str, seed: int) -> Policy:
     if name == 'planner_pv2_tiles_va_t9_os':
         from .opening_search import OpeningSearchPlanner
         return OpeningSearchPlanner(rng)
+    if name.endswith('_explore'):
+        from .value_arms_serving import EXPLORE_POLICIES, compose_explore
+        if name in EXPLORE_POLICIES:  # T14 data: seeded end-turn exploration on a named base policy
+            return compose_explore(make_policy(EXPLORE_POLICIES[name], seed))
     if name in OPENHEX_TUNED:
         from .openhex_tuned import make as make_openhex_tuned
         return make_openhex_tuned(OPENHEX_TUNED[name], rng)
     if name in OPENHEX_TUNED_P1:
         from .openhex_tuned import make as make_openhex_tuned
         return make_openhex_tuned(OPENHEX_TUNED_P1[name], rng, base='p1')
+    if name in OPENHEX_TUNED_P1_T12S:
+        from .openhex_tuned import make as make_openhex_tuned
+        return make_openhex_tuned(OPENHEX_TUNED_P1_T12S[name], rng, base='p1_t12s')
     if name in ('planner_pv2_tiles_p1et_t12dev', 'planner_pv2_tiles_p1et_oh1dev', 'planner_pv2_tiles_t9_oh1dev'):
         # P1+E+T or T9 on the DEV net selected by its OpenHex arena declaration (openhex_p1et_t12); never served
         from .openhex_p1et_t12 import make as make_p1et_t12

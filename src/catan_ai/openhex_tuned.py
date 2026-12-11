@@ -42,7 +42,7 @@ from .purchase_scoring import _sigmoid, deck_prior, purchase_variants
 from .pv_search import _replay, candidate_sequences
 from .encoding import encode_world
 from .unified_planner import HELP_WEIGHT, LAMBDA, LEADER_POINTS
-from .value_arms_serving import PlacementValuePlanner, ValueArmPlanner
+from .value_arms_serving import T12_ARMS, PlacementValuePlanner, ValueArmPlanner, _load_pinned
 
 ROOT = Path(__file__).resolve().parents[2]
 ACCEPTANCE_TABLE = ROOT / 'experiments' / 'openhex-trade-acceptance.json'
@@ -504,11 +504,31 @@ class OpenHexTunedP1Planner(OpenHexTunedPlanner, PlacementValuePlanner):
     everything else to the served T9 path."""
 
 
-BASES = {'t9': OpenHexTunedPlanner, 'p1': OpenHexTunedP1Planner}
+class OpenHexTunedP1T12sPlanner(OpenHexTunedP1Planner):
+    """``planner_pv2_tiles_va_p1_oh_et_t12s`` (served since release row 12): ``OpenHexTunedP1Planner`` whose
+    actions-phase value net is the released t12s export (``value_tiles_va_t12s``, pinned by
+    ``value_arms_serving.T12_ARMS`` and ``RELEASE_NPZ['t12s']`` through ``check_release``) instead of T9. Only the net
+    is replaced, exactly as the arena's DEV candidate ``openhex_p1et_t12.P1ETT12DevPlanner`` replaces it, and the
+    release bytes equal that candidate's DEV export, so the two are the same policy action for action."""
+
+    VALUE_ARM = 't12s'
+
+    def __init__(self, rng=None, **kw):
+        net = _load_pinned(self.VALUE_ARM, T12_ARMS, self.VALUE_ARM)  # fail closed before anything else loads
+        super().__init__(rng, **kw)
+        self.net = net
+
+    def admission_identity(self):
+        ident = super().admission_identity()
+        ident.update(value_arm=self.VALUE_ARM, value_npz_sha256=self.net.meta['npz_sha256'])
+        return ident
+
+
+BASES = {'t9': OpenHexTunedPlanner, 'p1': OpenHexTunedP1Planner, 'p1_t12s': OpenHexTunedP1T12sPlanner}
 
 
 def make(switches, rng=None, *, base='t9', **kw):
-    """The planner on ``base`` ('t9' or 'p1') with the switches in ``switches`` (a string over 'E', 'T', 'A') on."""
+    """The planner on ``base`` ('t9', 'p1' or 'p1_t12s') with the switches in ``switches`` (a string over 'E', 'T', 'A') on."""
     flags = {k: k in switches for k in 'ETA'}
     if set(switches) - set('ETA'):
         raise ValueError(f'unknown switches {switches!r}')
