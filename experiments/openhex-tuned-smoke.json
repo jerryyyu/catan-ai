@@ -1,0 +1,60 @@
+{
+ "kind": "openhex-arena",
+ "name": "openhex-tuned-smoke-v1",
+ "status": "ready",
+ "purpose": "Smoke only (no claim): health, latency and paired SD for sizing experiments/openhex-tuned-dev.json. Not the screen.",
+ "seeds": [
+  9705000,
+  8
+ ],
+ "max_actions": 5000,
+ "ladder_config": {
+  "victory_points": 10,
+  "discard_limit": 7,
+  "num_players": 4,
+  "robber_mode": "normal",
+  "dice_mode": "random"
+ },
+ "matchups": [
+  {
+   "name": "f1-oh",
+   "candidate": "ours:planner_pv2_tiles_va_t9_oh",
+   "opponents": [
+    "ours:planner_pv2_tiles_va_t9",
+    "ours:planner_pv2_tiles_va_t9",
+    "ours:planner_pv2_tiles_va_t9"
+   ]
+  },
+  {
+   "name": "f1-t9",
+   "candidate": "ours:planner_pv2_tiles_va_t9",
+   "opponents": [
+    "ours:planner_pv2_tiles_va_t9",
+    "ours:planner_pv2_tiles_va_t9",
+    "ours:planner_pv2_tiles_va_t9"
+   ]
+  },
+  {
+   "name": "f2-oh",
+   "candidate": "ours:planner_pv2_tiles_va_t9_oh",
+   "opponents": [
+    "plugin:tools.openhex.clone:make:runs/openhex-clone-v1/daddy-o/clone",
+    "plugin:tools.openhex.clone:make:runs/openhex-clone-v1/daddy-o/clone",
+    "ours:planner_pv2_tiles_va_t9"
+   ]
+  },
+  {
+   "name": "f2-t9",
+   "candidate": "ours:planner_pv2_tiles_va_t9",
+   "opponents": [
+    "plugin:tools.openhex.clone:make:runs/openhex-clone-v1/daddy-o/clone",
+    "plugin:tools.openhex.clone:make:runs/openhex-clone-v1/daddy-o/clone",
+    "ours:planner_pv2_tiles_va_t9"
+   ]
+  }
+ ],
+ "analysis": {
+  "alpha": 0.05,
+  "variance_floor": 0.25
+ }
+}

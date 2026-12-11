@@ -8,6 +8,15 @@ from .engine import COSTS, Resource
 from .observation import Observation as Game
 
 
+# OpenHex-tuned T9 (src/catan_ai/openhex_tuned.py, experiments/openhex-tuned-dev.json): name -> switches on
+OPENHEX_TUNED = {
+    'planner_pv2_tiles_va_t9_oh': 'ETA',
+    'planner_pv2_tiles_va_t9_oh_e': 'E',
+    'planner_pv2_tiles_va_t9_oh_t': 'T',
+    'planner_pv2_tiles_va_t9_oh_a': 'A',
+}
+
+
 class Policy(Protocol):
     def choose(self, game: Game, seat: int) -> dict: ...
 
@@ -185,6 +194,12 @@ def make_policy(name: str, seed: int) -> Policy:
     if name == 'planner_pv2_tiles_t9_fix':
         from .candidate_fixes import StrategyFixValueArmT9Planner
         return StrategyFixValueArmT9Planner(rng)
+    if name == 'planner_pv2_tiles_va_t9_os':
+        from .opening_search import OpeningSearchPlanner
+        return OpeningSearchPlanner(rng)
+    if name in OPENHEX_TUNED:
+        from .openhex_tuned import make as make_openhex_tuned
+        return make_openhex_tuned(OPENHEX_TUNED[name], rng)
     if name.startswith('planner_pv2_tiles_va_'):
         from .value_arms_serving import make
         return make(name[len('planner_pv2_tiles_va_'):], rng)

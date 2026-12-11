@@ -1,0 +1,686 @@
+{
+ "name": "openhex-clone-v1",
+ "stage": "lane B: imitation clones of the strongest OpenHex 4p ladder bots (data + training + held-out agreement gate), so the OpenHex arena can seat them as opponents",
+ "decision": "Lane B of the plan on board #1 (issuecomment-7588989598): clone daddy-o (0.8 + 0.9 pooled) first, HexN if it fits; agreement gate predeclared here before any clone data is produced or any clone is trained.",
+ "declared": "2026-12-10, before the clone data run and before any training",
+ "openhex": {
+  "archive": "openhex-archive: index.jsonl (game index) and replays/<id>.json (GET /api/games/<id>/replay), read-only",
+  "mode": "4p",
+  "config": {
+   "victoryPoints": 10,
+   "discardLimit": 7,
+   "numPlayers": 4,
+   "robberMode": "normal",
+   "diceMode": "random",
+   "maxSettlements": 5,
+   "maxCities": 4,
+   "maxRoads": 15
+  },
+  "reference_engine": "bovard/open-hex 77febb9ff7c16335ec4e2d79009129a834ca400d (scripts/openhex_build.py)",
+  "test_first_byte_below": 38,
+  "index_offset": 9000000
+ },
+ "roots": [
+  {
+   "archive": "openhex-archive",
+   "games": 1870,
+   "game_ids_sha256": "93083d55b69b6a3123ed472cc85d286ded4bdbec968f58adbb05d3707bdcfb5b",
+   "test_ids_sha256": "6f5a4560e67660f209deccef581070016f9bed3468165ed47324d26349e3a2c5",
+   "index_note": "the selection, ids and split of experiments/openhex-rows-v1.json (OH1), re-checked by openhex_replay_rows.py --plan on 2026-12-10: identical, so the clone test games are OH1's held-out games"
+  }
+ ],
+ "split": {
+  "train": [
+   9000000,
+   1566
+  ],
+  "test": [
+   9001566,
+   304
+  ]
+ },
+ "clones": {
+  "daddy-o": {
+   "bots": [
+    "daddy-o-0.8",
+    "daddy-o-0.9"
+   ],
+   "bots_note": "pooled per the lane plan; daddy-o-0.5 is NOT used (older version, different trading: 98% of its offers 1:1).",
+   "ladder_elo_2026_12_10": {
+    "daddy-o-0.8": 1798,
+    "daddy-o-0.9": 1745
+   },
+   "archive_seat_games": {
+    "daddy-o-0.8": 258,
+    "daddy-o-0.9": 253,
+    "test": {
+     "daddy-o-0.8": 46,
+     "daddy-o-0.9": 44
+    }
+   },
+   "max_offers_per_turn": 3,
+   "max_offers_note": "from the archive before any training: in every turn with an offer, daddy-o 0.8/0.9 made 1 (978 turns), 2 (980) or 3 (3,866) offers, never more; it re-proposed the same offer in a turn 18 times in 14,664 offers.",
+   "offer_shapes_note": "candidate give shapes 1x, 2x, 1x+1y, 3x of held resources for one card of another resource (clone.OFFER_SHAPES). Coverage of the bots' 14,664 offers (all splits, before training): 0.8 99.6%, 0.9 99.5% (>= 95% required). Offers outside the shapes are counted as unmapped 'offer_outside_candidate_shapes'."
+  },
+  "HexN": {
+   "bots": [
+    "HexN"
+   ],
+   "status": "deferred (not produced, not trained)",
+   "reason": "decided from the archive before any HexN data: in 254 seat-games HexN made 60,762 offers (up to 30+ per turn, 630 repeats within a turn) and 28,809 counter-offers. Counter-offers have no engine action and no candidate in this model, so about a quarter of its decisions (28,809 of ~113,000) would be unmapped, far above the 2% stop rule; its offers also need two-card requests (1:2, 2:2) outside OFFER_SHAPES. A HexN clone needs a counter-offer head and a wider offer set first."
+  }
+ },
+ "data": {
+  "producer": "scripts/openhex_clone_data.py (selection/split/fold reused from scripts/openhex_replay_rows.py; candidates and features from tools/openhex/clone.Featurizer, the same code the plugin plays)",
+  "decisions": "setup_settlement, setup_road, roll, actions, free_roads, robber (moveRobber and the playKnight hex), steal, discard, trade_response (accept/reject, incl. a counter-offer answered on our turn), offer_settle (confirm with an acceptor or cancel, when our offer has >= 1 acceptor)",
+  "view": "the acting seat's filtered view (filter_state_for_player -> strip_static_board -> convert_state_field_names -> tools/openhex/state.reconstruct), OpenHex-allowed actions from decide.openhex_allowed",
+  "unmapped": "every logged decision that has no candidate is counted by reason in DONE.json, never dropped silently. Expected reasons: counter_offer (no engine action), withdraw_trade_answer, offer_outside_candidate_shapes, offer_repeated_this_turn, offer_over_per_turn_cap. STOP if unmapped decisions exceed 2% of the pool's decisions for any other reason.",
+  "forced": "decisions with one candidate are stored but excluded from training and from every agreement number",
+  "t9_baseline": "--t9-test: the served bridge policy planner_pv2_tiles_va_t9 answers every test decision (one policy per game and seat, game order, the bridge's fallbacks; offer_settle: the bridge driver confirms with the first acceptor)",
+  "launch": "uv run --group native --with numpy python scripts/cython_run.py -- uv run --group native --with numpy python scripts/openhex_clone_data.py --archive <archive> --config experiments/openhex-clone-v1.json --clone daddy-o --out runs/openhex-clone-v1/data-daddy-o --workers 8 --t9-test"
+ },
+ "model": {
+  "score": "score(c) = [c has an afterstate] * net(x_c) + W[head(c)] . f_c, softmax over the decision's candidates (tools/openhex/clone.py docstring)",
+  "net": "the T9 tiles transformer (scripts/arch_bakeoff.make_net 'tiles'), warm-started from checkpoints/value_tiles_va_t9.npz (npz_sha256 a20be3e1...; the .pt is not on this host, the npz holds the same state dict), T9's mean/sd kept",
+  "heads": "after (action-kind one-hot, win flag, offers made this turn on end_turn), offer, steal, discard, response, settle: linear over FW=32 features, initialized at 0 (so the untrained clone is T9's afterstate argmax)",
+  "frozen_t9_features": "offer/steal/discard/response/settle value features use the frozen pinned T9 net, at data time and at play"
+ },
+ "training": {
+  "trainer": "scripts/openhex_clone_train.py",
+  "loss": "listwise cross-entropy of the logged choice over the decision's candidates (non-forced train decisions)",
+  "validation": "the last 10% of the pool's train games in index order; epoch selection by validation cross-entropy; never test",
+  "optimizer": "adamw, net lr 1e-4, head lr 3e-3, weight decay 0.01 on the net, 0 on the heads, cosine schedule, 4 epochs, batches of 128 decisions, seed 0",
+  "device": "mps if available, else cpu",
+  "outputs": "runs/openhex-clone-v1/<clone>/clone.npz + clone.meta.json (weights local, never committed), train.json (curves, chosen epoch, data identity, provenance)",
+  "admission": "scripts/openhex_clone_train.py --archive: held-out membership from the pinned split (sha256 rule + declared index ranges), game id/index and replay hashes against the archive, the complete declared inventory, and the recomputed arrays digest (also against receipt.data.arrays_sha256) before fitting (Codex HOLD @b63c51b P1; added after the recorded run, which re-admits under it)"
+ },
+ "gate": {
+  "split": "test games only (9001566 + 304), non-forced decisions",
+  "metric": "top-1 agreement: the clone's argmax candidate equals the logged choice",
+  "per_type": "top-1 agreement per decision type with a game-clustered bootstrap 95% CI",
+  "overall": "top-1 agreement pooled over all non-forced test decisions, game-clustered bootstrap (resample test games with replacement, 2000 resamples, seed 31), 95% percentile CI",
+  "baselines": {
+   "t9": "the served T9 bridge choice on the same decisions (point estimate and CI)",
+   "random": "uniform over the candidates: mean of 1/n over the same decisions"
+  },
+  "bar": {
+   "overall_lcb_gt_t9_point": true,
+   "setup_settlement_top1_min": 0.35,
+   "rule": "PASS only if the clone's overall agreement 95% lower bound exceeds T9's overall agreement point estimate AND the clone's setup_settlement top-1 agreement is at least 0.35. Otherwise FAIL (recorded; the clone is not used for the arena calibration). Fixed now, never changed after any result."
+  },
+  "setup_bar_note": "0.35 kept from the lane plan: a setup settlement has ~30-54 legal vertices (uniform ~0.03), and the lane plan's 0.35 asks for a real placement preference, not a near-tie; nothing in the archive statistics checked before training argues for another value.",
+  "on_pass": "fill the clone's plugin spec into experiments/openhex-arena-calibration.json (status stays awaiting until the ladder Elo snapshot is attached)",
+  "on_fail": "recorded; the calibration keeps the T9-only row"
+ },
+ "arena_smoke": {
+  "purpose": "pipeline smoke only (no claim): the clone plugin plays full arena games against T9 with 0 rejected actions; win shares and health reported",
+  "config": {
+   "kind": "openhex-arena",
+   "name": "openhex-clone-v1-smoke",
+   "status": "ready",
+   "purpose": "Smoke only (no claim): daddy-o clone vs 3x T9 and T9 vs 3x daddy-o clone, 16 seeds x 4 rotations.",
+   "seeds": [
+    9600000,
+    16
+   ],
+   "max_actions": 5000,
+   "ladder_config": {
+    "victory_points": 10,
+    "discard_limit": 7,
+    "num_players": 4,
+    "robber_mode": "normal",
+    "dice_mode": "random"
+   },
+   "matchups": [
+    {
+     "name": "clone-vs-3t9",
+     "candidate": "plugin:tools.openhex.clone:make:runs/openhex-clone-v1/daddy-o/clone",
+     "opponents": [
+      "ours:planner_pv2_tiles_va_t9",
+      "ours:planner_pv2_tiles_va_t9",
+      "ours:planner_pv2_tiles_va_t9"
+     ]
+    },
+    {
+     "name": "t9-vs-3clone",
+     "candidate": "ours:planner_pv2_tiles_va_t9",
+     "opponents": [
+      "plugin:tools.openhex.clone:make:runs/openhex-clone-v1/daddy-o/clone",
+      "plugin:tools.openhex.clone:make:runs/openhex-clone-v1/daddy-o/clone",
+      "plugin:tools.openhex.clone:make:runs/openhex-clone-v1/daddy-o/clone"
+     ]
+    }
+   ],
+   "analysis": {
+    "alpha": 0.05,
+    "variance_floor": 0.25
+   }
+  },
+  "launch": "write .arena_smoke.config to runs/openhex-clone-v1/arena-smoke.json, then uv run --group native --with numpy python scripts/cython_run.py -- uv run --group native --with numpy python scripts/openhex_arena.py --config runs/openhex-clone-v1/arena-smoke.json --out runs/openhex-clone-v1/arena-smoke --workers 8",
+  "seed_note": "seed block [9600000, 16] lies outside the calibration block [9500000, 500] and the replay-row indices 9000000..9001869"
+ },
+ "note": "Weights and data stay local under runs/openhex-clone-v1 (gitignored); only this declaration, code and metadata are committed.",
+ "receipt": {
+  "data": {
+   "run": "runs/openhex-clone-v1/data-daddy-o (2026-12-10 ~10:33 ET, 8 workers, 132 s, source 917e499, Cython; local)",
+   "games": 511,
+   "skipped_games": {},
+   "decisions": {
+    "train": {
+     "setup_settlement": {
+      "decisions": 842,
+      "forced": 0
+     },
+     "setup_road": {
+      "decisions": 842,
+      "forced": 0
+     },
+     "trade_response": {
+      "decisions": 35180,
+      "forced": 18213
+     },
+     "roll": {
+      "decisions": 8090,
+      "forced": 5435
+     },
+     "actions": {
+      "decisions": 26381,
+      "forced": 2737
+     },
+     "robber": {
+      "decisions": 2283,
+      "forced": 0
+     },
+     "steal": {
+      "decisions": 2276,
+      "forced": 1182
+     },
+     "offer_settle": {
+      "decisions": 2193,
+      "forced": 0
+     },
+     "discard": {
+      "decisions": 401,
+      "forced": 1
+     },
+     "free_roads": {
+      "decisions": 319,
+      "forced": 0
+     }
+    },
+    "test": {
+     "setup_settlement": {
+      "decisions": 180,
+      "forced": 0
+     },
+     "setup_road": {
+      "decisions": 180,
+      "forced": 0
+     },
+     "roll": {
+      "decisions": 1748,
+      "forced": 1171
+     },
+     "actions": {
+      "decisions": 5879,
+      "forced": 629
+     },
+     "trade_response": {
+      "decisions": 7684,
+      "forced": 4007
+     },
+     "offer_settle": {
+      "decisions": 505,
+      "forced": 0
+     },
+     "robber": {
+      "decisions": 500,
+      "forced": 0
+     },
+     "steal": {
+      "decisions": 498,
+      "forced": 265
+     },
+     "discard": {
+      "decisions": 83,
+      "forced": 1
+     },
+     "free_roads": {
+      "decisions": 80,
+      "forced": 0
+     }
+    }
+   },
+   "decisions_total": 96144,
+   "unmapped": {
+    "counter_offer": 1096,
+    "offer_outside_candidate_shapes": 70,
+    "offer_repeated_this_turn": 18
+   },
+   "unmapped_fraction": 0.0122,
+   "not_decisions": {
+    "cancel_without_acceptors": 5204
+   },
+   "offer_shape_coverage": {
+    "seen": 14664,
+    "covered": 14576
+   },
+   "arrays_sha256": "5149369745b94b21b78c754b34dba34c7cd58730056f0f59474ba696b6bee548"
+  },
+  "training": {
+   "run": "runs/openhex-clone-v1/daddy-o (source 6f7c19b, mps, 202 s)",
+   "decisions": {
+    "fit": 45440,
+    "val": 5799,
+    "test": 11264
+   },
+   "curve": [
+    {
+     "epoch": 0,
+     "val_ce": 2.0455265429990623,
+     "val_top1": 0.47922055526814966
+    },
+    {
+     "epoch": 1,
+     "train_ce": 1.6220290822042547,
+     "val_ce": 1.3542274597452146,
+     "val_top1": 0.589584411105363,
+     "seconds": 52
+    },
+    {
+     "epoch": 2,
+     "train_ce": 1.4530231855285,
+     "val_ce": 1.3105669727118225,
+     "val_top1": 0.5913088463528194,
+     "seconds": 102
+    },
+    {
+     "epoch": 3,
+     "train_ce": 1.4156965165071085,
+     "val_ce": 1.2998414017410396,
+     "val_top1": 0.5942403862734954,
+     "seconds": 148
+    },
+    {
+     "epoch": 4,
+     "train_ce": 1.403352161528359,
+     "val_ce": 1.2986525213087319,
+     "val_top1": 0.5942403862734954,
+     "seconds": 197
+    }
+   ],
+   "chosen_epoch": 4,
+   "checkpoint_npz_sha256": "2a11fead1420427f91c2542b3a5c0d7dc003b657062cf0201ca11c125f00f61d"
+  },
+  "gate": {
+   "verdict": "PASS",
+   "agreement": {
+    "setup_settlement": {
+     "decisions": 180,
+     "clone": {
+      "top1": 0.5333333333333333,
+      "ci95": [
+       0.4722222222222222,
+       0.6
+      ]
+     },
+     "t9": {
+      "top1": 0.35,
+      "ci95": [
+       0.2777777777777778,
+       0.4166666666666667
+      ]
+     },
+     "random": 0.02531915280177024
+    },
+    "setup_road": {
+     "decisions": 180,
+     "clone": {
+      "top1": 0.45555555555555555,
+      "ci95": [
+       0.3888888888888889,
+       0.5166666666666667
+      ]
+     },
+     "t9": {
+      "top1": 0.38333333333333336,
+      "ci95": [
+       0.31666666666666665,
+       0.45555555555555555
+      ]
+     },
+     "random": 0.3333333333333333
+    },
+    "roll": {
+     "decisions": 577,
+     "clone": {
+      "top1": 0.584055459272097,
+      "ci95": [
+       0.5347318933292454,
+       0.6291956028903324
+      ]
+     },
+     "t9": {
+      "top1": 0.6811091854419411,
+      "ci95": [
+       0.6398509419863967,
+       0.725560117791709
+      ]
+     },
+     "random": 0.387121096272131
+    },
+    "actions": {
+     "decisions": 5250,
+     "clone": {
+      "top1": 0.33885714285714286,
+      "ci95": [
+       0.3252931895576999,
+       0.3531409858395008
+      ]
+     },
+     "t9": {
+      "top1": 0.27314285714285713,
+      "ci95": [
+       0.25932047047625023,
+       0.28736758956679026
+      ]
+     },
+     "random": 0.06358790846014829
+    },
+    "free_roads": {
+     "decisions": 80,
+     "clone": {
+      "top1": 0.425,
+      "ci95": [
+       0.32051282051282054,
+       0.5131578947368421
+      ]
+     },
+     "t9": {
+      "top1": 0.3125,
+      "ci95": [
+       0.17946428571428572,
+       0.4418604651162791
+      ]
+     },
+     "random": 0.11290716228216229
+    },
+    "robber": {
+     "decisions": 500,
+     "clone": {
+      "top1": 0.36,
+      "ci95": [
+       0.30425352642540504,
+       0.4122162327674604
+      ]
+     },
+     "t9": {
+      "top1": 0.336,
+      "ci95": [
+       0.2857142857142857,
+       0.38722728722882105
+      ]
+     },
+     "random": 0.05555555555555557
+    },
+    "steal": {
+     "decisions": 233,
+     "clone": {
+      "top1": 0.6180257510729614,
+      "ci95": [
+       0.5604759235711417,
+       0.6769924417203265
+      ]
+     },
+     "t9": {
+      "top1": 0.5836909871244635,
+      "ci95": [
+       0.5198408328088945,
+       0.6502320507256859
+      ]
+     },
+     "random": 0.4892703862660944
+    },
+    "discard": {
+     "decisions": 82,
+     "clone": {
+      "top1": 0.3048780487804878,
+      "ci95": [
+       0.20689655172413793,
+       0.4069767441860465
+      ]
+     },
+     "t9": {
+      "top1": 0.1951219512195122,
+      "ci95": [
+       0.12195121951219512,
+       0.27275432900432883
+      ]
+     },
+     "random": 0.09553942312932295
+    },
+    "trade_response": {
+     "decisions": 3677,
+     "clone": {
+      "top1": 0.853957030187653,
+      "ci95": [
+       0.8245496821014741,
+       0.8763518206424595
+      ]
+     },
+     "t9": {
+      "top1": 0.7168887680174055,
+      "ci95": [
+       0.6817928089147668,
+       0.7465829023550163
+      ]
+     },
+     "random": 0.5
+    },
+    "offer_settle": {
+     "decisions": 505,
+     "clone": {
+      "top1": 0.6732673267326733,
+      "ci95": [
+       0.6285659551176792,
+       0.7220130845130844
+      ]
+     },
+     "t9": {
+      "top1": 0.6653465346534654,
+      "ci95": [
+       0.6212368107556161,
+       0.7096114519427403
+      ]
+     },
+     "random": 0.4793729372937294
+    },
+    "overall": {
+     "decisions": 11264,
+     "clone": {
+      "top1": 0.5466086647727273,
+      "ci95": [
+       0.5123795007927823,
+       0.5792264970254568
+      ]
+     },
+     "t9": {
+      "top1": 0.46839488636363635,
+      "ci95": [
+       0.4403005092306934,
+       0.49467173608558607
+      ]
+     },
+     "random": 0.2539942077645069
+    }
+   },
+   "serving_parity": {
+    "decisions": 2000,
+    "same_argmax": 2000
+   }
+  },
+  "gate_disclosure": "Before the real training, a pipeline smoke of the trainer (1 epoch on 512 train decisions, runs/scratch/smoke-train) evaluated the test split once (overall clone 0.479 vs T9 0.468). Nothing in the declaration or the trainer changed after it.",
+  "arena_smoke": {
+   "config": "runs/openhex-clone-v1/arena-smoke.json (= arena_smoke.config, sha256 9ddb5992...)",
+   "source": {
+    "head": "6f7c19b9ca80c202b079de188d5d0266f6dcfec1",
+    "dirty": false
+   },
+   "matchups": {
+    "clone-vs-3t9": {
+     "games": 64,
+     "truncated": 0,
+     "crashes": 0,
+     "unhealthy": 0,
+     "rejected_actions": 0,
+     "bridge_errors": 0,
+     "candidate": {
+      "wins": 2,
+      "games": 64,
+      "win_share": 0.0312,
+      "wilson95": [
+       0.0086,
+       0.107
+      ],
+      "wins_by_position": [
+       1,
+       1,
+       0,
+       0
+      ]
+     },
+     "mean_turns": 80.12
+    },
+    "t9-vs-3clone": {
+     "games": 64,
+     "truncated": 0,
+     "crashes": 0,
+     "unhealthy": 0,
+     "rejected_actions": 0,
+     "bridge_errors": 0,
+     "candidate": {
+      "wins": 57,
+      "games": 64,
+      "win_share": 0.8906,
+      "wilson95": [
+       0.791,
+       0.946
+      ],
+      "wins_by_position": [
+       15,
+       15,
+       14,
+       13
+      ]
+     },
+     "mean_turns": 95.58
+    }
+   },
+   "note": "smoke only, no claim: the clone agrees with daddy-o on 55% of held-out decisions but plays far below T9 head to head (3% vs 3x T9; T9 wins 89% vs 3x clone)"
+  },
+  "gate_addendum": {
+   "file": "runs/openhex-clone-v1/daddy-o/gate-addendum.json (openhex_clone_train.py --addendum; gate.json and the verdict unchanged)",
+   "reason": "Codex HOLD @b63c51b P2: the T9 offer_settle comparator is the bridge driver rule (intended recipient if it accepted, else first acceptor); a logged daddy-o offer names no recipient, so the recorded first-acceptor pick is exact with one acceptor and a proxy with two or more",
+   "offer_settle_decisions": {
+    "test": 505,
+    "exact_rule": 445,
+    "first_acceptor_proxy": 60
+   },
+   "clone_picks": "numpy CloneModel (plugin path) on the stored test candidates",
+   "numpy_overall_top1": 0.5466086647727273,
+   "recorded_overall_top1": 0.5466086647727273,
+   "agreement": {
+    "offer_settle_all": {
+     "decisions": 505,
+     "clone": {
+      "top1": 0.6732673267326733,
+      "ci95": [
+       0.6285659551176792,
+       0.7220130845130844
+      ]
+     },
+     "t9": {
+      "top1": 0.6653465346534654,
+      "ci95": [
+       0.6212368107556161,
+       0.7096114519427403
+      ]
+     },
+     "random": 0.4793729372937294
+    },
+    "offer_settle_exact_rule": {
+     "decisions": 445,
+     "clone": {
+      "top1": 0.7213483146067415,
+      "ci95": [
+       0.672277936580023,
+       0.7714400921658986
+      ]
+     },
+     "t9": {
+      "top1": 0.7146067415730337,
+      "ci95": [
+       0.6681602190597551,
+       0.7629824986067562
+      ]
+     },
+     "random": 0.5
+    },
+    "offer_settle_proxy_only": {
+     "decisions": 60,
+     "clone": {
+      "top1": 0.31666666666666665,
+      "ci95": [
+       0.2,
+       0.44071870925684464
+      ]
+     },
+     "t9": {
+      "top1": 0.3,
+      "ci95": [
+       0.18518518518518517,
+       0.43110767729342836
+      ]
+     },
+     "random": 0.3263888888888888
+    },
+    "overall_with_proxy": {
+     "decisions": 11264,
+     "clone": {
+      "top1": 0.5466086647727273,
+      "ci95": [
+       0.5123795007927823,
+       0.5792264970254568
+      ]
+     },
+     "t9": {
+      "top1": 0.46839488636363635,
+      "ci95": [
+       0.4403005092306934,
+       0.49467173608558607
+      ]
+     },
+     "random": 0.2539942077645069
+    },
+    "overall_without_proxy": {
+     "decisions": 11204,
+     "clone": {
+      "top1": 0.5478400571224563,
+      "ci95": [
+       0.5137085367846613,
+       0.5808880090074992
+      ]
+     },
+     "t9": {
+      "top1": 0.46929667975722955,
+      "ci95": [
+       0.4408088199809861,
+       0.4956918813579986
+      ]
+     },
+     "random": 0.25360651757640773
+    }
+   }
+  }
+ }
+}

@@ -1,33 +1,112 @@
 """Bounded public-information turn search with an economic leaf evaluation."""
-import heapq
-import json
 import math
 
 from .bots import HeuristicBot
 from .engine import Resource
+from .numeric import csum
 from .tactical import public_projection
 
 
 _RESOURCES = tuple(Resource)
-WEIGHTS = {Resource.BRICK: 1.0, Resource.LUMBER: 1.0, Resource.WOOL: .8,
-           Resource.GRAIN: 1.3, Resource.ORE: 1.5}
+_R_BRICK = Resource.BRICK
+_R_LUMBER = Resource.LUMBER
+_R_WOOL = Resource.WOOL
+_R_GRAIN = Resource.GRAIN
+_R_ORE = Resource.ORE
+WEIGHTS = {_R_BRICK: 1.0, _R_LUMBER: 1.0, _R_WOOL: .8,
+           _R_GRAIN: 1.3, _R_ORE: 1.5}
+_BIT = tuple(int(1) << i for i in range(128))
+_BOARD_INFO_CACHE: dict[int, tuple] = {}
+
+
+def _board_planner_info(board):
+    """Per-board static geometry, vertex production, income, and port bitmasks (immutable per board)."""
+    key = id(board)
+    hit = _BOARD_INFO_CACHE.get(key)
+    if hit is not None and hit[0] is board:
+        return hit[1]
+    n_verts = len(board.vertices)
+    vprod = [0.0] * n_verts
+    v_res_pips: list[list[tuple[Resource, int]]] = [[] for _ in range(n_verts)]
+    for tile in board.tiles:
+        if tile.number is not None:
+            pips = 6 - abs(7 - tile.number)
+            val = pips * WEIGHTS[tile.resource]
+            for v in tile.vertices:
+                vprod[v] += val
+                v_res_pips[v].append((tile.resource, pips))
+    edge_index = {edge: idx for idx, edge in enumerate(board.edges)}
+    adj = []
+    adj_mask = [0] * n_verts
+    for v, nbrs in enumerate(board.neighbors):
+        row = []
+        m = _BIT[v]
+        for n in nbrs:
+            m |= _BIT[n]
+            e = (v, n) if v < n else (n, v)
+            row.append((n, _BIT[edge_index[e]]))
+        adj.append(tuple(row))
+        adj_mask[v] = m
+    port_masks = {None: 0, _R_BRICK: 0, _R_LUMBER: 0, _R_WOOL: 0, _R_GRAIN: 0, _R_ORE: 0}
+    for verts, kind in board.ports:
+        m = 0
+        for v in verts:
+            m |= _BIT[v]
+        port_masks[kind] = port_masks.get(kind, 0) | m
+    info = (
+        tuple(vprod),
+        tuple(adj),
+        tuple(adj_mask),
+        edge_index,
+        tuple(tuple(r) for r in v_res_pips),
+        port_masks,
+    )
+    if len(_BOARD_INFO_CACHE) > 256:
+        _BOARD_INFO_CACHE.clear()
+    _BOARD_INFO_CACHE[key] = (board, info)
+    return info
+
+
+def _action_key(action):
+    kind = action['type']
+    if kind == 'build_road':
+        e = action['edge']
+        return (kind, e[0], e[1])
+    if kind in ('build_settlement', 'build_city'):
+        return (kind, action['vertex'])
+    if kind == 'bank_trade':
+        return (kind, action['give'], action['receive'])
+    if kind == 'play_development':
+        res = action.get('resources')
+        return (kind, action['card'], action.get('resource'), tuple(res) if res is not None else None)
+    return (kind,)
 
 
 class EconomicPlanner(HeuristicBot):
     purchase_value = 5.5
     buy_after_root = False
+
     def _income_cached(self, game, seat):
         player = game.players[seat]
-        key = (id(game.board), frozenset(player.settlements), frozenset(player.cities))
+        s_mask = 0
+        for v in player.settlements:
+            s_mask |= _BIT[v]
+        c_mask = 0
+        for v in player.cities:
+            c_mask |= _BIT[v]
+        key = (id(game.board), s_mask, c_mask)
         memo = self.__dict__.setdefault('_income_memo', {})
         hit = memo.get(key)
         if hit is not None and hit[0] is game.board:
             return hit[1]
-        income = {r: 0.0 for r in _RESOURCES}
-        for tile in game.board.tiles:
-            if tile.number is not None:
-                count = sum((v in player.settlements) + 2 * (v in player.cities) for v in tile.vertices)
-                income[tile.resource] += count * (6 - abs(7 - tile.number))
+        v_res_pips = _board_planner_info(game.board)[4]
+        income = {_R_BRICK: 0.0, _R_LUMBER: 0.0, _R_WOOL: 0.0, _R_GRAIN: 0.0, _R_ORE: 0.0}
+        for v in player.settlements:
+            for r, pips in v_res_pips[v]:
+                income[r] += pips
+        for v in player.cities:
+            for r, pips in v_res_pips[v]:
+                income[r] += 2 * pips
         if len(memo) > 20000:
             memo.clear()
         memo[key] = (game.board, income)
@@ -45,63 +124,118 @@ class EconomicPlanner(HeuristicBot):
         return state
 
     def _vertex_prod(self, board):
-        memo = self.__dict__.get('_vertex_prod_memo')
-        if memo is not None and memo[0] is board:
-            return memo[1]
-        prod = [0.0] * len(board.vertices)
-        for tile in board.tiles:
-            if tile.number is not None:
-                val = (6 - abs(7 - tile.number)) * WEIGHTS[tile.resource]
-                for v in tile.vertices:
-                    prod[v] += val
-        self._vertex_prod_memo = (board, prod)
-        return prod
+        return _board_planner_info(board)[0]
 
     def _geometry(self, game, seat):
         # Performance only: a pure function of the board and every player's buildings
         # and roads, memoized per planner (bounded); search nodes that differ only in
         # cards reuse it.
-        key = (id(game.board), seat, tuple((frozenset(p.settlements), frozenset(p.cities), frozenset(p.roads))
-                                          for p in game.players))
+        board = game.board
+        info = _board_planner_info(board)
+        edge_index = info[3]
+        occ_mask = 0
+        own_occ = 0
+        own_roads = 0
+        enemy_roads = 0
+        for s, p in enumerate(game.players):
+            pm = 0
+            for v in p.settlements:
+                pm |= _BIT[v]
+            for v in p.cities:
+                pm |= _BIT[v]
+            occ_mask |= pm
+            if s == seat:
+                own_occ = pm
+                for e in p.roads:
+                    own_roads |= _BIT[edge_index[e]]
+            else:
+                for e in p.roads:
+                    enemy_roads |= _BIT[edge_index[e]]
+        key = (id(board), seat, occ_mask, own_occ, own_roads, enemy_roads)
         memo = self.__dict__.setdefault('_geometry_memo', {})
         hit = memo.get(key)
-        if hit is not None and hit[0] is game.board:  # guard against a reused id
+        if hit is not None and hit[0] is board:  # guard against a reused id
             return hit[1]
         if len(memo) > 20000:
             memo.clear()
-        value = self._geometry_uncached(game, seat)
-        memo[key] = (game.board, value)
+        value = self._geometry_bitmask(info, game.players[seat], occ_mask, own_occ, own_roads, enemy_roads)
+        memo[key] = (board, value)
         return value
 
-    def _geometry_uncached(self, game, seat):
-        player = game.players[seat]
-        occupied = game.occupied()
-        enemy_edges = {edge for s, p in enumerate(game.players) if s != seat for edge in p.roads}
-        starts = set(player.settlements | player.cities)
-        starts.update(v for edge in player.roads for v in edge if occupied.get(v, seat) == seat)
-        distance = {v: 0 for v in starts}
-        queue = [(0, v) for v in starts]
-        heapq.heapify(queue)
-        while queue:
-            cost, vertex = heapq.heappop(queue)
-            if cost != distance[vertex] or cost >= 3 or occupied.get(vertex, seat) != seat:
-                continue
-            for neighbor in game.board.neighbors[vertex]:
-                edge = tuple(sorted((vertex, neighbor)))
-                if edge in enemy_edges:
+    @staticmethod
+    def _geometry_bitmask(info, player, occ_mask, own_occ, own_roads, enemy_roads):
+        """Exact 0-1 BFS equivalent of ``_geometry_uncached`` over bitmasks (max distance 3)."""
+        vprod, adj, adj_mask = info[0], info[1], info[2]
+        enemy_occ = occ_mask & ~own_occ
+        n_verts = len(vprod)
+        dist = [4] * n_verts
+        b0: list[int] = []
+        starts_mask = own_occ
+        for a, b in player.roads:
+            if not (enemy_occ & _BIT[a]):
+                starts_mask |= _BIT[a]
+            if not (enemy_occ & _BIT[b]):
+                starts_mask |= _BIT[b]
+        m = starts_mask
+        while m:
+            lsb = m & -m
+            v = lsb.bit_length() - 1
+            dist[v] = 0
+            b0.append(v)
+            m ^= lsb
+        buckets: list[list[int]] = [b0, [], [], []]
+        reached: list[int] = []
+        for cost in range(4):
+            q = buckets[cost]
+            idx = 0
+            while idx < len(q):
+                v = q[idx]
+                idx += 1
+                if dist[v] != cost:
                     continue
-                candidate = cost + (edge not in player.roads)
-                if candidate < distance.get(neighbor, math.inf):
-                    distance[neighbor] = candidate
-                    heapq.heappush(queue, (candidate, neighbor))
-        vprod = self._vertex_prod(game.board)
+                reached.append(v)
+                if cost >= 3 or (enemy_occ & _BIT[v]):
+                    continue
+                for nbr, ebit in adj[v]:
+                    if enemy_roads & ebit:
+                        continue
+                    cand = cost if (own_roads & ebit) else cost + 1
+                    if cand < dist[nbr]:
+                        dist[nbr] = cand
+                        buckets[cand].append(nbr)
         sites = []
-        for vertex, distance_to in distance.items():
-            if vertex in occupied or any(n in occupied for n in game.board.neighbors[vertex]):
+        for v in reached:
+            if occ_mask & adj_mask[v]:
                 continue
-            sites.append((5 + .3 * vprod[vertex]) / (1 + distance_to))
+            sites.append((5 + .3 * vprod[v]) / (1 + dist[v]))
         sites.sort(reverse=True)
-        return sum(value * weight for value, weight in zip(sites, (1, .4, .15)))
+        # builtin sum() is compensated since Python 3.12; an unrolled ``+`` chain drifts in the
+        # last bit and flipped a T9 discard (seed 2690003, decision 203).
+        return csum(value * weight for value, weight in zip(sites, (1, .4, .15)))
+
+    def _geometry_uncached(self, game, seat):
+        board = game.board
+        info = _board_planner_info(board)
+        edge_index = info[3]
+        occ_mask = 0
+        own_occ = 0
+        own_roads = 0
+        enemy_roads = 0
+        for s, p in enumerate(game.players):
+            pm = 0
+            for v in p.settlements:
+                pm |= _BIT[v]
+            for v in p.cities:
+                pm |= _BIT[v]
+            occ_mask |= pm
+            if s == seat:
+                own_occ = pm
+                for e in p.roads:
+                    own_roads |= _BIT[edge_index[e]]
+            else:
+                for e in p.roads:
+                    enemy_roads |= _BIT[edge_index[e]]
+        return self._geometry_bitmask(info, game.players[seat], occ_mask, own_occ, own_roads, enemy_roads)
 
     def _value(self, game, seat):
         player = game.players[seat]
@@ -171,7 +305,7 @@ class EconomicPlanner(HeuristicBot):
                     if score > best_score:
                         best_action, best_score = first_action, score
                     seq = path + [action]
-                    key = json.dumps(seq[0], sort_keys=True)
+                    key = _action_key(seq[0])
                     if key not in best_by_first or score > best_by_first[key][0]:
                         best_by_first[key] = (score, seq)
                     if not buy and child.winner is None:

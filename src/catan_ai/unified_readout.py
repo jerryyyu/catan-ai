@@ -83,6 +83,21 @@ def plan_probabilities(options, leaf_probabilities):
             for _, branches in options]
 
 
+def best_plan(options, leaf_probabilities):
+    """Prefer a forced win, preserving proposal order on equal scores."""
+    if not options:
+        return None
+    scores = plan_probabilities(options, leaf_probabilities)
+    _, (plan, _) = max(
+        enumerate(options),
+        key=lambda item: (
+            any(weight == 1.0 and row is None for weight, row in item[1][1]),
+            scores[item[0]],
+        ),
+    )
+    return plan
+
+
 @torch.inference_mode()
 def predict(model, root, history, rows):
     if not rows:

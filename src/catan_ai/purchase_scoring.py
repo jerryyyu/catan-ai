@@ -16,8 +16,10 @@ end-of-turn handling) is ``planner_pv2_tiles``'s, so the two planners differ onl
 """
 import math
 
-from .encoding import encode_world, encode_world_purchase_variants
+from .encoding import encode_world_purchase_variants
+from .numeric import csum
 from .pv_search import (DECK_PRIOR, PVSearchTilesPlanner, REPLACEABLE, _replay, candidate_sequences)
+from .turn_encoder import TurnRootEncoder
 from .unified_planner import AcceptanceOfferPlanner
 
 def _sigmoid(z: float) -> float:
@@ -45,13 +47,21 @@ def deck_prior(view, seat):
     return out or DECK_PRIOR
 
 
-def purchase_variants(world, seat, view, prior=None):
+def purchase_variants(world, seat, view, prior=None, _root_encoder=None):
     """[(weight, won, features)] for a purchase afterstate: one per possible card, won when it reaches 10."""
     prior = deck_prior(view, seat) if prior is None else prior
     total = sum(n for _, n in prior)
     base_points = world.players[seat].points
     non_winning = [card for card, _ in prior if base_points + (card == 'victory_point') < WIN_POINTS]
-    encoded = dict(zip(non_winning, encode_world_purchase_variants(world, seat, non_winning))) if non_winning else {}
+    if non_winning:
+        enc_rows = (
+            _root_encoder.encode_purchase_variants(world, non_winning)
+            if _root_encoder is not None
+            else encode_world_purchase_variants(world, seat, non_winning)
+        )
+        encoded = dict(zip(non_winning, enc_rows))
+    else:
+        encoded = {}
     out = []
     for card, n in prior:
         won = base_points + (card == 'victory_point') >= WIN_POINTS
@@ -68,10 +78,11 @@ class PVSearchTilesBuyFixPlanner(PVSearchTilesPlanner):
         if not fixed:
             return super_pick(self, view, seat)
         base_world = self._world(view)
+        root_enc = TurnRootEncoder(base_world, seat)
         prior = None
         options, rows = [], []
         for seq in candidate_sequences(self, view, seat, self.K):
-            replayed = _replay(base_world.clone() if seq else base_world, seat, seq)
+            replayed = _replay(base_world.clone(), seat, seq) if seq else (base_world, False)
             if replayed is None:
                 continue
             world, bought = replayed
@@ -80,12 +91,12 @@ class PVSearchTilesBuyFixPlanner(PVSearchTilesPlanner):
                 continue
             if not bought:
                 options.append((seq, [(1.0, False, len(rows))]))
-                rows.append(encode_world(world, seat))
+                rows.append(root_enc.encode_afterstate(world))
                 continue
             if prior is None:
                 prior = deck_prior(view, seat)
             spec = []
-            for weight, won, x in purchase_variants(world, seat, view, prior=prior):
+            for weight, won, x in purchase_variants(world, seat, view, prior=prior, _root_encoder=root_enc):
                 if won:
                     spec.append((weight, True, None))
                 else:
@@ -101,7 +112,7 @@ class PVSearchTilesBuyFixPlanner(PVSearchTilesPlanner):
                 value = logits[spec[0][2]]  # not a purchase: the raw logit, exactly as planner_pv2_tiles
             else:
                 all_won = all(won for _, won, _ in spec)
-                p = sum(w * (1.0 if won else _sigmoid(logits[i])) for w, won, i in spec)
+                p = csum(w * (1.0 if won else _sigmoid(logits[i])) for w, won, i in spec)
                 value = math.inf if all_won else math.log(max(p, 1e-12) / max(1.0 - p, 1e-12))
             if value > best:
                 best, pick = value, seq

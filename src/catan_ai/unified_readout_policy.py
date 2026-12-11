@@ -9,8 +9,8 @@ import torch
 
 from .purchase_scoring import PVSearchTilesBuyFixPlanner
 from .unified_planner import AcceptanceOfferPlanner
-from .unified_readout import (POLICY_WIDTHS, UnifiedReadout, candidate_batch, history_ids,
-                              plan_probabilities, predict, weights_identity)
+from .unified_readout import (POLICY_WIDTHS, UnifiedReadout, best_plan, candidate_batch, history_ids,
+                              predict, weights_identity)
 
 
 @lru_cache(maxsize=2)
@@ -36,8 +36,4 @@ class UnifiedReadoutPlanner(PVSearchTilesBuyFixPlanner):
         if not options:
             return None
         history = history_ids(view.events, seat)
-        values = plan_probabilities(options, predict(self.readout, root, history, rows))
-        # Preserve the production forced-win priority and candidate ordering for ties.
-        index = max(range(len(options)), key=lambda i: (any(w == 1.0 and j is None
-                                                           for w, j in options[i][1]), values[i]))
-        return options[index][0]
+        return best_plan(options, predict(self.readout, root, history, rows))

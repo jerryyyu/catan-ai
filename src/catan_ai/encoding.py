@@ -21,14 +21,26 @@ hidden opponent hands enter only as public-history estimates, never directly.
 import math
 
 from .engine import Resource, longest_road
+from .numeric import csum
 
 RESOURCES = tuple(Resource)
 TERRAIN = RESOURCES + ('desert',)
 CARDS = ('victory_point', 'knight', 'monopoly', 'year_of_plenty', 'road_building')
 PORTS = (None,) + RESOURCES
 _CARD_INDEX = {c: i for i, c in enumerate(CARDS)}
-_P0_OWN_DEV_COUNT = 19 * 8 + 54 * 14 + 72 * 4 + 8
-_G0_OWN_CARDS = 19 * 8 + 54 * 14 + 72 * 4 + 4 * 27
+_RES_INDEX = {r: i for i, r in enumerate(RESOURCES)}
+_R_BRICK = Resource.BRICK
+_R_LUMBER = Resource.LUMBER
+_R_WOOL = Resource.WOOL
+_R_GRAIN = Resource.GRAIN
+_R_ORE = Resource.ORE
+_BIT = tuple(int(1) << i for i in range(128))
+_OFF_VERTS = 19 * 8
+_OFF_EDGES = _OFF_VERTS + 54 * 14
+_OFF_PLAYERS = _OFF_EDGES + 72 * 4
+_P0_OWN_DEV_COUNT = _OFF_PLAYERS + 8
+_G0_OWN_CARDS = _OFF_PLAYERS + 4 * 27
+_TOTAL_SIZE = _G0_OWN_CARDS + 20
 _BOARD_CACHE: dict[int, tuple] = {}
 
 
@@ -37,26 +49,55 @@ def _board_static(board):
     hit = _BOARD_CACHE.get(key)
     if hit is not None and hit[0] is board:
         return hit
-    tile_static = []
-    tile_producing = []
+    template = [0.0] * _TOTAL_SIZE
+    vertex_tiles: list[list[tuple[int, int, int]]] = [[] for _ in range(len(board.vertices))]
     for i, tile in enumerate(board.tiles):
         kind = tile.resource if isinstance(tile.resource, Resource) else 'desert'
         pips = _pips(tile.number)
-        tile_static.append([float(kind == t) for t in TERRAIN] + [pips / 5])
+        base = i * 8
+        for j, t in enumerate(TERRAIN):
+            if kind == t:
+                template[base + j] = 1.0
+        template[base + 6] = pips / 5
         if tile.number is not None and isinstance(tile.resource, Resource):
-            tile_producing.append((i, tile.resource, pips, tile.vertices))
+            ri = _RES_INDEX[tile.resource]
+            for v in tile.vertices:
+                vertex_tiles[v].append((i, ri, pips))
     port_at = {}
+    port_masks = {None: 0, _R_BRICK: 0, _R_LUMBER: 0, _R_WOOL: 0, _R_GRAIN: 0, _R_ORE: 0}
     for vertices, kind in board.ports:
+        m = 0
         for v in vertices:
             port_at[v] = kind
-    vertex_ports = []
+            m |= _BIT[v]
+        port_masks[kind] = port_masks.get(kind, 0) | m
     for v in range(len(board.vertices)):
         kind = port_at.get(v, 'none')
-        vertex_ports.append([float(kind == p) if kind != 'none' else 0. for p in PORTS])
-    edge_tuples = [tuple(sorted(edge)) for edge in board.edges]
+        if kind != 'none':
+            vbase = _OFF_VERTS + v * 14 + 8
+            for j, p in enumerate(PORTS):
+                if kind == p:
+                    template[vbase + j] = 1.0
+    edge_idx = {}
+    for i, edge in enumerate(board.edges):
+        e = edge if edge[0] <= edge[1] else (edge[1], edge[0])
+        edge_idx[e] = i
+    adj_mask = []
+    for v, nbrs in enumerate(board.neighbors):
+        m = _BIT[v]
+        for n in nbrs:
+            m |= _BIT[n]
+        adj_mask.append(m)
     if len(_BOARD_CACHE) > 256:
         _BOARD_CACHE.clear()
-    entry = (board, tile_static, tile_producing, vertex_ports, edge_tuples)
+    entry = (
+        board,
+        template,
+        tuple(tuple(vt) for vt in vertex_tiles),
+        edge_idx,
+        port_masks,
+        tuple(adj_mask),
+    )
     _BOARD_CACHE[key] = entry
     return entry
 
@@ -65,161 +106,217 @@ def _pips(number):
     return 0 if number is None else 6 - abs(7 - number)
 
 
+def _encode_core(board, players, seat, robber_tile, turn, lr_holder, la_holder,
+                 hands, res_counts, dev_counts, own_dev_iter):
+    _, template, vertex_tiles, edge_idx, port_masks, adj_mask = _board_static(board)
+    x = template.copy()
+    x[robber_tile * 8 + 7] = 1.0
+
+    rel = ((0 - seat) & 3, (1 - seat) & 3, (2 - seat) & 3, (3 - seat) & 3)
+    forbidden_mask = 0
+    occ_by_seat = [set(), set(), set(), set()]
+    for s in range(4):
+        p = players[s]
+        rk = rel[s]
+        bs = _OFF_VERTS + 2 * rk
+        bc = bs + 1
+        occ_s = occ_by_seat[s]
+        for v in p.settlements:
+            x[bs + v * 14] = 1.0
+            forbidden_mask |= adj_mask[v]
+            occ_s.add(v)
+        for v in p.cities:
+            x[bc + v * 14] = 1.0
+            forbidden_mask |= adj_mask[v]
+            occ_s.add(v)
+        ebase = _OFF_EDGES + rk
+        for edge in p.roads:
+            e = edge if edge[0] <= edge[1] else (edge[1], edge[0])
+            x[ebase + edge_idx[e] * 4] = 1.0
+
+    all_occ = occ_by_seat[0] | occ_by_seat[1] | occ_by_seat[2] | occ_by_seat[3]
+    pm_gen = port_masks[None]
+    pm_b = port_masks[_R_BRICK]
+    pm_l = port_masks[_R_LUMBER]
+    pm_w = port_masks[_R_WOOL]
+    pm_g = port_masks[_R_GRAIN]
+    pm_o = port_masks[_R_ORE]
+    own_rates = None
+
+    for k in range(4):
+        s = (seat + k) & 3
+        p = players[s]
+        sett = p.settlements
+        cits = p.cities
+        roads = p.roads
+        hand = hands[s]
+        hb = hand[_R_BRICK]
+        hl = hand[_R_LUMBER]
+        hw = hand[_R_WOOL]
+        hg = hand[_R_GRAIN]
+        ho = hand[_R_ORE]
+
+        inc0 = inc1 = inc2 = inc3 = inc4 = 0.0
+        bmask = 0
+        for v in sett:
+            bmask |= _BIT[v]
+            for ti, ri, pips in vertex_tiles[v]:
+                if ti != robber_tile:
+                    if ri == 0:
+                        inc0 += pips
+                    elif ri == 1:
+                        inc1 += pips
+                    elif ri == 2:
+                        inc2 += pips
+                    elif ri == 3:
+                        inc3 += pips
+                    else:
+                        inc4 += pips
+        for v in cits:
+            bmask |= _BIT[v]
+            for ti, ri, pips in vertex_tiles[v]:
+                if ti != robber_tile:
+                    p2 = pips + pips
+                    if ri == 0:
+                        inc0 += p2
+                    elif ri == 1:
+                        inc1 += p2
+                    elif ri == 2:
+                        inc2 += p2
+                    elif ri == 3:
+                        inc3 += p2
+                    else:
+                        inc4 += p2
+
+        n_roads = len(roads)
+        if n_roads <= 1:
+            lr_len = n_roads
+        else:
+            blocked = all_occ - occ_by_seat[s]
+            lr_len = longest_road(roads if isinstance(roads, set) else set(roads), blocked)
+
+        has_gen = bool(bmask & pm_gen)
+        gen = 3 if has_gen else 4
+        rb_rate = 2 if (bmask & pm_b) else gen
+        rl_rate = 2 if (bmask & pm_l) else gen
+        rw_rate = 2 if (bmask & pm_w) else gen
+        rg_rate = 2 if (bmask & pm_g) else gen
+        ro_rate = 2 if (bmask & pm_o) else gen
+        if s == seat:
+            own_rates = (rb_rate, rl_rate, rw_rate, rg_rate, ro_rate)
+
+        if len(sett) >= 5 or not roads:
+            open_sites = 0
+        else:
+            rv = 0
+            for u, v in roads:
+                rv |= _BIT[u] | _BIT[v]
+            open_sites = (rv & ~forbidden_mask).bit_count()
+
+        pb = _OFF_PLAYERS + k * 27
+        x[pb] = p.public_points / 10
+        x[pb + 1] = len(sett) / 5
+        x[pb + 2] = len(cits) / 4
+        x[pb + 3] = n_roads / 15
+        x[pb + 4] = lr_len / 15
+        x[pb + 5] = 1.0 if lr_holder == s else 0.0
+        x[pb + 6] = 1.0 if la_holder == s else 0.0
+        x[pb + 7] = p.knights / 14
+        x[pb + 8] = dev_counts[s] / 25
+        x[pb + 9] = res_counts[s] / 19
+        x[pb + 10] = hb / 19
+        x[pb + 11] = hl / 19
+        x[pb + 12] = hw / 19
+        x[pb + 13] = hg / 19
+        x[pb + 14] = ho / 19
+        x[pb + 15] = inc0 / 30
+        x[pb + 16] = inc1 / 30
+        x[pb + 17] = inc2 / 30
+        x[pb + 18] = inc3 / 30
+        x[pb + 19] = inc4 / 30
+        x[pb + 20] = 1.0 if (rb_rate == 3 or rl_rate == 3 or rw_rate == 3 or rg_rate == 3 or ro_rate == 3) else 0.0
+        x[pb + 21] = 1.0 if rb_rate == 2 else 0.0
+        x[pb + 22] = 1.0 if rl_rate == 2 else 0.0
+        x[pb + 23] = 1.0 if rw_rate == 2 else 0.0
+        x[pb + 24] = 1.0 if rg_rate == 2 else 0.0
+        x[pb + 25] = 1.0 if ro_rate == 2 else 0.0
+        x[pb + 26] = open_sites / 10
+
+    gb = _G0_OWN_CARDS
+    c0 = c1 = c2 = c3 = c4 = 0
+    for card in own_dev_iter:
+        idx = _CARD_INDEX[card]
+        if idx == 0:
+            c0 += 1
+        elif idx == 1:
+            c1 += 1
+        elif idx == 2:
+            c2 += 1
+        elif idx == 3:
+            c3 += 1
+        else:
+            c4 += 1
+    x[gb] = c0
+    x[gb + 1] = c1
+    x[gb + 2] = c2
+    x[gb + 3] = c3
+    x[gb + 4] = c4
+    x[gb + 5] = own_rates[0] / 4
+    x[gb + 6] = own_rates[1] / 4
+    x[gb + 7] = own_rates[2] / 4
+    x[gb + 8] = own_rates[3] / 4
+    x[gb + 9] = own_rates[4] / 4
+    x[gb + 10] = (turn if turn < 400 else 400) / 400
+    x[gb + 11 + seat] = 1.0
+    h0, h1, h2, h3 = hands
+    est0 = csum((h0[_R_BRICK], h1[_R_BRICK], h2[_R_BRICK], h3[_R_BRICK]))
+    est1 = csum((h0[_R_LUMBER], h1[_R_LUMBER], h2[_R_LUMBER], h3[_R_LUMBER]))
+    est2 = csum((h0[_R_WOOL], h1[_R_WOOL], h2[_R_WOOL], h3[_R_WOOL]))
+    est3 = csum((h0[_R_GRAIN], h1[_R_GRAIN], h2[_R_GRAIN], h3[_R_GRAIN]))
+    est4 = csum((h0[_R_ORE], h1[_R_ORE], h2[_R_ORE], h3[_R_ORE]))
+    x[gb + 15] = (19 - est0) / 19 if est0 < 19 else 0.0
+    x[gb + 16] = (19 - est1) / 19 if est1 < 19 else 0.0
+    x[gb + 17] = (19 - est2) / 19 if est2 < 19 else 0.0
+    x[gb + 18] = (19 - est3) / 19 if est3 < 19 else 0.0
+    x[gb + 19] = (19 - est4) / 19 if est4 < 19 else 0.0
+    return x
+
+
 def encode(view, world):
     """Feature vector for ``view.seat``; ``world`` is the planner's card-counted world for this view."""
     seat = view.seat
-    order = [(seat + k) % 4 for k in range(4)]
-    rel = {s: k for k, s in enumerate(order)}
-    board = view.board
-    _, tile_static, tile_producing, vertex_ports, edge_tuples = _board_static(board)
-    robber_tile = view.robber_tile
-    x = []
-    # tiles
-    for i, base in enumerate(tile_static):
-        x.extend(base)
-        x.append(1.0 if i == robber_tile else 0.0)
-    # vertices: ownership and ports
-    owner = {}
-    for s, p in enumerate(view.players):
-        rk = rel[s]
-        for v in p.settlements:
-            owner[v] = (rk, 0)
-        for v in p.cities:
-            owner[v] = (rk, 1)
-    for v, vports in enumerate(vertex_ports):
-        flags = [0.] * 8
-        hit = owner.get(v)
-        if hit is not None:
-            k, city = hit
-            flags[2 * k + city] = 1.
-        x.extend(flags)
-        x.extend(vports)
-    # edges
-    road_owner = {}
-    for s, p in enumerate(view.players):
-        rk = rel[s]
-        for edge in p.roads:
-            road_owner[edge if edge[0] <= edge[1] else (edge[1], edge[0])] = rk
-    for edge in edge_tuples:
-        k = road_owner.get(edge)
-        x.extend((1.0 if k == 0 else 0.0, 1.0 if k == 1 else 0.0,
-                  1.0 if k == 2 else 0.0, 1.0 if k == 3 else 0.0))
-    # per player
-    occupied = world.occupied()
-    for s in order:
-        p, wp = view.players[s], world.players[s]
-        blocked = {v for v, o in occupied.items() if o != s}
-        hand = p.resources if p.resources is not None else wp.resources
-        income = {r: 0. for r in RESOURCES}
-        sett, cits = p.settlements, p.cities
-        for i, res, pips, verts in tile_producing:
-            if i == robber_tile:
-                continue
-            n = 0
-            for v in verts:
-                if v in sett:
-                    n += 1
-                elif v in cits:
-                    n += 2
-            if n:
-                income[res] += n * pips
-        rates = world.trade_rates(s)
-        x.extend((p.public_points / 10, len(sett) / 5, len(cits) / 4, len(p.roads) / 15,
-                  longest_road(set(p.roads), blocked) / 15, float(view.longest_road_holder == s),
-                  float(view.largest_army_holder == s), p.knights / 14, p.development_count / 25,
-                  p.resource_count / 19))
-        x.extend(hand[r] / 19 for r in RESOURCES)
-        x.extend(income[r] / 30 for r in RESOURCES)
-        x.append(float(3 in rates.values()))
-        x.extend(float(rates[r] == 2) for r in RESOURCES)
-        x.append(len(world._legal_settlements(s)) / 10)
-    # own cards and rates, globals
-    own = view.players[seat]
-    x.extend(sum(card == c for card in (own.development or ())) for c in CARDS)
-    x.extend(view.rates[r] / 4 for r in RESOURCES)
-    x.append(min(view.turn, 400) / 400)
-    x.extend(float(seat == j) for j in range(4))
-    estimated = {r: sum((view.players[s].resources or world.players[s].resources)[r] for s in range(4))
-                 for r in RESOURCES}
-    x.extend(max(0., 19 - estimated[r]) / 19 for r in RESOURCES)
-    return x
+    vp = view.players
+    wp = world.players
+    hands = tuple(vp[s].resources if vp[s].resources is not None else wp[s].resources for s in range(4))
+    res_counts = tuple(vp[s].resource_count for s in range(4))
+    dev_counts = tuple(vp[s].development_count for s in range(4))
+    return _encode_core(
+        view.board, vp, seat, view.robber_tile, view.turn,
+        view.longest_road_holder, view.largest_army_holder,
+        hands, res_counts, dev_counts, vp[seat].development or (),
+    )
 
 
-def encode_world(world, seat):
+def encode_world(world, seat, opp_hands=None):
     """Exact equivalent of ``encode(Observation.from_game(world, seat, include_events=False), world)``
-    without building an ``Observation`` or enumerating unused legal actions."""
-    order = [(seat + k) % 4 for k in range(4)]
-    rel = {s: k for k, s in enumerate(order)}
-    board = world.board
-    _, tile_static, tile_producing, vertex_ports, edge_tuples = _board_static(board)
-    robber_tile = world.robber_tile
-    x = []
-    for i, base in enumerate(tile_static):
-        x.extend(base)
-        x.append(1.0 if i == robber_tile else 0.0)
-    owner = {}
-    for s, p in enumerate(world.players):
-        rk = rel[s]
-        for v in p.settlements:
-            owner[v] = (rk, 0)
-        for v in p.cities:
-            owner[v] = (rk, 1)
-    for v, vports in enumerate(vertex_ports):
-        flags = [0.] * 8
-        hit = owner.get(v)
-        if hit is not None:
-            k, city = hit
-            flags[2 * k + city] = 1.
-        x.extend(flags)
-        x.extend(vports)
-    road_owner = {}
-    for s, p in enumerate(world.players):
-        rk = rel[s]
-        for edge in p.roads:
-            road_owner[edge if edge[0] <= edge[1] else (edge[1], edge[0])] = rk
-    for edge in edge_tuples:
-        k = road_owner.get(edge)
-        x.extend((1.0 if k == 0 else 0.0, 1.0 if k == 1 else 0.0,
-                  1.0 if k == 2 else 0.0, 1.0 if k == 3 else 0.0))
-    occupied = world.occupied()
-    own_rates = None
-    for s in order:
-        p = world.players[s]
-        blocked = {v for v, o in occupied.items() if o != s}
-        hand = p.resources
-        income = {r: 0. for r in RESOURCES}
-        sett, cits = p.settlements, p.cities
-        for i, res, pips, verts in tile_producing:
-            if i == robber_tile:
-                continue
-            n = 0
-            for v in verts:
-                if v in sett:
-                    n += 1
-                elif v in cits:
-                    n += 2
-            if n:
-                income[res] += n * pips
-        rates = world.trade_rates(s)
-        if s == seat:
-            own_rates = rates
-        x.extend((p.public_points / 10, len(sett) / 5, len(cits) / 4, len(p.roads) / 15,
-                  longest_road(p.roads, blocked) / 15, float(world.longest_road_holder == s),
-                  float(world.largest_army_holder == s), p.knights / 14, len(p.development) / 25,
-                  sum(hand.values()) / 19))
-        x.extend(hand[r] / 19 for r in RESOURCES)
-        x.extend(income[r] / 30 for r in RESOURCES)
-        x.append(float(3 in rates.values()))
-        x.extend(float(rates[r] == 2) for r in RESOURCES)
-        x.append(len(world._legal_settlements(s)) / 10)
-    own_dev = [card for card, _ in world.players[seat].development]
-    x.extend(sum(card == c for card in own_dev) for c in CARDS)
-    x.extend(own_rates[r] / 4 for r in RESOURCES)
-    x.append(min(world.turn, 400) / 400)
-    x.extend(float(seat == j) for j in range(4))
-    estimated = {r: sum(world.players[s].resources[r] for s in range(4)) for r in RESOURCES}
-    x.extend(max(0., 19 - estimated[r]) / 19 for r in RESOURCES)
-    return x
+    without building an ``Observation`` or enumerating unused legal actions.
+
+    When ``opp_hands`` is given, opponents' per-resource hand slots use ``opp_hands[s]`` while
+    their public ``resource_count`` still comes from ``world.players[s]``, matching
+    ``encode(view, belief)``.
+    """
+    wp = world.players
+    if opp_hands is None:
+        hands = (wp[0].resources, wp[1].resources, wp[2].resources, wp[3].resources)
+    else:
+        hands = tuple(wp[s].resources if s == seat else opp_hands[s] for s in range(4))
+    res_counts = tuple(csum(wp[s].resources.values()) for s in range(4))
+    dev_counts = tuple(len(wp[s].development) for s in range(4))
+    return _encode_core(
+        world.board, wp, seat, world.robber_tile, world.turn,
+        world.longest_road_holder, world.largest_army_holder,
+        hands, res_counts, dev_counts, (card for card, _ in wp[seat].development),
+    )
 
 
 def encode_world_purchase_variants(world, seat, cards):

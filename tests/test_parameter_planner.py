@@ -108,3 +108,9 @@ def test_training_reader_requires_complete_seats_identity_and_clocks():
         summarize(changed, 'test')
     with pytest.raises(ValueError, match='identity'):
         summarize(rows, 'different')
+
+
+@pytest.mark.parametrize('other', ['learned', 'planner_value', 'planner_value_draw'])
+def test_readout_refuses_mixed_learned_checkpoint_families(other):
+    with pytest.raises(ValueError, match='mixed learned checkpoint families'):
+        model_identity({'candidate': 'planner_unified_readout_4', 'control': other, 'panels': []})

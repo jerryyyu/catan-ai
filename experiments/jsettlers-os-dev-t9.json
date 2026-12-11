@@ -1,0 +1,37 @@
+{
+  "name": "jsettlers-os-dev-t9",
+  "purpose": "Opening-search DEV gate table (experiments/opening-search-oh.json): planner_pv2_tiles_va_t9 alone vs three all-SMART JSettlers 2.6.10 robots, base seed 20261211, 1024 games in 4 shards (scripts/jsettlers_sharded.py; shard seeds 20261211000+k, ports 9701+100k); the planner_pv2_tiles_va_t9 run is the control, paired by shard-prefixed game name.",
+  "policy": "planner_pv2_tiles_va_t9",
+  "seed": 20261211,
+  "games": 1024,
+  "jsettlers": {
+    "tag": "release-2.6.10",
+    "commit": "c5141056d8e3fff548817b3a1712eb66085e897b",
+    "patch": {
+      "file": "runs/external/jsettlers-seed-v2.patch",
+      "sha256": "d18f25934bc0d8a429f5d237e33d653ef06186c3e3e2304e69c6cf0166b3014c"
+    },
+    "seed": 20261211,
+    "all_smart": true
+  },
+  "server": {
+    "port": 9701,
+    "max_connections": 50,
+    "builtin_robots": 6,
+    "percent3p": 25,
+    "botgames_parallel": 1,
+    "botgames_wait_sec": 5,
+    "fast_pause_percent": 1,
+    "timeout_turn_sec": 900
+  },
+  "bridge_timeout_ms": 900000,
+  "timeout_sec_per_game": 2400,
+  "pass_bar": {
+    "completed_games": 1024,
+    "bridge_errors": 0
+  },
+  "analysis": "scripts/jsettlers_paired.py --alpha 0.05 --expect-games 1024 --point-bar 0.03 on the two merged receipts (same shard design); the DEV verdict is 'dev_pass'.",
+  "limitations": "The patch file is GPLv3-derived and lives only in runs/external (never in this repo); its sha256 is pinned here. all_smart makes every locally started robot use JSettlers' SMART strategy params, including our extrabot's inherited fallback brain.",
+  "note": "Predeclared 2026-12-10 before any game; fresh base seed 20261211 (no prior use in experiments/); ports 9701/9702 + 100k, disjoint from 8888-9688 and every declared port. Both runs carry the same shard design and the same timeouts. Timeouts are sized for the candidate's setup search under contention (4 shards on one host): bridge_timeout_ms 900000 (default 30000 would cut a setup search), server timeout_turn_sec 900, timeout_sec_per_game 2400; no decision depends on wall time, so the timeouts only prevent spurious bridge errors. Launch both through scripts/cython_run.py; the candidate with CATAN_OS_WORKERS=2 per shard (4 shards x 2 = 8 playout workers; scores depend only on the streams, not the worker count).",
+  "shards": 4
+}

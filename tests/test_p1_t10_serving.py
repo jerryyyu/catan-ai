@@ -34,7 +34,31 @@ def test_declarations_are_consistent():
     t10 = json.loads((ROOT / 'experiments' / 'value-data-t10.json').read_text())
     assert t10['policy'] == 'planner_pv2_tiles_va_t9_explore' and t10['seeds'] == [3500000, 100000]
     assert t10['split'] == {'train': [3500000, 95000], 'test': [3595000, 5000]}
+    t11 = json.loads((ROOT / 'experiments' / 'value-data-t11.json').read_text())
+    assert t11['policy'] == t10['policy'] and t11['seeds'] == [4000000, 400000]
+    assert t11['split'] == {'train': [4000000, 380000], 'test': [4380000, 20000]}
+    assert t11['seeds'][0] >= t10['seeds'][0] + t10['seeds'][1]  # disjoint from T10
+    assert {k: t11[k] for k in ('max_turns', 'decision_rate', 'candidates', 'playouts', 'value_points', 'schema')} == \
+        {k: t10[k] for k in ('max_turns', 'decision_rate', 'candidates', 'playouts', 'value_points', 'schema')}
     assert 'self_served' in dev['tables'] and 'jsettlers' in dev['tables']
+
+
+# Evaluation blocks declared on open branches that are not on main yet (Codex HOLD @11c0780, #86): sealed
+# unified-readout DEV screens (PR #84 width + T9 strength, PR #85 archive checkpoint). Recheck every branch with
+# scripts/check_seed_blocks.py LO HI --self <config> before launching a new block.
+RESERVED_OFF_MAIN = [(3640000, 3640127), (3641000, 3641399), (3642000, 3642047)]
+
+
+@pytest.mark.parametrize('name', ['value-data-t10.json', 'value-data-t11.json'])
+def test_data_blocks_overlap_no_declared_evaluation_block(name):
+    sys.path.insert(0, str(ROOT / 'scripts'))
+    from check_seed_blocks import overlaps
+    first, count = json.loads((ROOT / 'experiments' / name).read_text())['seeds']
+    last = first + count - 1
+    # the encoder-v2 re-encode of the same games (value-v2-t1x.json) declares the same seeds by construction
+    _, hits = overlaps(first, last, tree=ROOT, own={name, name.replace('value-data-', 'value-v2-')})
+    assert hits == []
+    assert not [r for r in RESERVED_OFF_MAIN if r[0] <= last and r[1] >= first]
 
 
 @pytest.mark.skipif(not WEIGHTS, reason='local weights absent')
@@ -132,3 +156,236 @@ def test_projected_setup_afterstates_match_the_engine(index):
         if index >= 4:
             assert sum(after.players[seat].resources.values()) > 0
     assert (naive_differs > 0) == (index >= 4)  # second placements lose their starting hand without the fix
+
+
+# --- Serving: planner_pv2_tiles_va_p1 is the served default since 2026-12-10 (owner promotion, Jerry) ---------------
+# Chain: P1 -> planner_pv2_tiles_va_t9 -> planner_pv2_tiles -> planner_offer_accept -> Tactical, each with its reason.
+# The synthetic exports (tests/test_serve_tiles.write_synthetic_tiles) carry the real layout and the gate-scored pins.
+
+P1_REASON = 'P1 placement weights missing or unverified'
+T9_REASON = 'T9 value weights missing or unverified'
+TILES_REASON = 'Tiles value weights missing or unverified'
+UNBOUND_REASON = 'Trained planner checkpoint is not bound to this server version'
+SERVED = 'planner_pv2_tiles_va_p1'
+
+
+@pytest.fixture
+def served_tmp(tmp_path, monkeypatch):
+    """Every value stem in a temporary directory, with synthetic tiles, T9 and P1 exports; returns their stems/shas."""
+    from catan_ai import api, tiles_value
+    from test_serve_tiles import REAL_P1_STEM, REAL_T9_STEM, write_synthetic_tiles
+    monkeypatch.setenv('CATAN_PILOT_DIR', str(tmp_path / 'records'))
+    ck = tmp_path / 'ck'
+    ck.mkdir()
+    monkeypatch.setattr(vas, 'CHECKPOINTS', ck)
+    stems = {'tiles': tmp_path / 'value_tiles_synthetic', 't9': ck / 'value_tiles_va_t9', 'p1': ck / 'value_tiles_va_p1'}
+    monkeypatch.setattr(tiles_value, 'TILES_V1', stems['tiles'])
+    shas = {'tiles': write_synthetic_tiles(stems['tiles']),
+            't9': write_synthetic_tiles(stems['t9'], seed=7, meta_from=REAL_T9_STEM),
+            'p1': write_synthetic_tiles(stems['p1'], seed=11, meta_from=REAL_P1_STEM)}
+    for arm in ('t9', 'p1'):  # the synthetic exports stand in for the released ones
+        monkeypatch.setitem(vas.RELEASE_NPZ, arm, shas[arm])
+    api._value_weights_cache.clear()
+    api.sessions.clear()
+    yield stems, shas
+    api._value_weights_cache.clear()
+    api.sessions.clear()
+
+
+def _client():
+    from fastapi.testclient import TestClient
+    from catan_ai.api import app
+    return TestClient(app)
+
+
+def _corrupt(stem):
+    raw = bytearray(Path(f'{stem}.npz').read_bytes())
+    raw[-1] ^= 1
+    Path(f'{stem}.npz').write_bytes(bytes(raw))
+
+
+def test_p1_is_the_served_default():
+    from catan_ai import api
+    assert api.SERVED_POLICY == SERVED and api.PLACEMENT_FALLBACK_POLICY == 'planner_pv2_tiles_va_t9'
+    assert SERVED in api.CHECKPOINT_POLICIES and SERVED in api.VALUE_WEIGHT_POLICIES
+    assert api.PLACEMENT_WEIGHT_POLICIES == (SERVED,) and api.P1_WEIGHTS_UNAVAILABLE == P1_REASON
+
+
+def test_p1_served_when_t9_and_p1_weights_verify(served_tmp):
+    if not _python_engine():
+        pytest.skip('the served binding is for the pure-Python engine')
+    from catan_ai import api
+    _, shas = served_tmp
+    client = _client()
+    assert client.get('/api/bots').json() == {
+        'default': SERVED, 'served': SERVED, 'served_available': True, 'fallback_reason': None,
+        'fallback_detail': None, 'checkpoint_available': True, 't9_available': True, 'tiles_available': True}
+    created = client.post('/api/games', json={'seed': 4})
+    assert created.status_code == 200 and created.json()['opponent'] == SERVED
+    session = api.sessions[created.json()['game_id']]
+    assert all(type(bot) is vas.PlacementValuePlanner for bot in session.bots.values())
+    assert session.metadata['value_sha256'] == shas['t9'] and session.metadata['placement_sha256'] == shas['p1']
+    for name in ('planner_pv2_tiles_va_t9', 'planner_pv2_tiles'):  # the fallbacks stay selectable by name
+        assert client.post('/api/games', json={'seed': 4, 'opponent': name}).json()['opponent'] == name
+
+
+def test_each_fallback_has_its_visible_reason(served_tmp, tmp_path, monkeypatch):
+    """Remove one link at a time: P1 weights, T9 weights, tiles weights, then the checkpoint binding."""
+    if not _python_engine():
+        pytest.skip('the served binding is for the pure-Python engine')
+    from catan_ai import api
+    from catan_ai.pv_search import PVSearchTilesPlanner
+    from catan_ai.tactical import TacticalBot
+    from catan_ai.unified_planner import AcceptanceOfferPlanner
+    stems, _ = served_tmp
+    client = _client()
+    steps = [
+        ('p1', 'planner_pv2_tiles_va_t9', P1_REASON, lambda b: isinstance(b, vas.ValueArmPlanner) and b.ARM == 't9'),
+        ('t9', 'planner_pv2_tiles', T9_REASON, lambda b: type(b) is PVSearchTilesPlanner),
+        ('tiles', 'planner_offer_accept', TILES_REASON, lambda b: type(b) is AcceptanceOfferPlanner),
+        (None, 'tactical', UNBOUND_REASON, lambda b: isinstance(b, TacticalBot)),
+    ]
+    assert client.get('/api/bots').json()['default'] == SERVED
+    for removed, default, reason, is_expected in steps:
+        if removed:
+            Path(f'{stems[removed]}.npz').unlink()
+        else:
+            monkeypatch.setenv('CATAN_PARAMETER_MODEL', str(tmp_path / 'missing.json'))
+        info = client.get('/api/bots').json()
+        assert (info['default'], info['served'], info['served_available'], info['fallback_reason']) == \
+            (default, SERVED, False, reason)
+        assert info['fallback_detail'] and str(tmp_path) not in info['fallback_detail']
+        created = client.post('/api/games', json={'seed': 4}).json()
+        assert created['opponent'] == default
+        bots = api.sessions[created['game_id']].bots.values()
+        assert all(is_expected(bot) for bot in bots) and not any(hasattr(bot, 'setup_net') for bot in bots)
+        assert client.post('/api/games', json={'seed': 4, 'opponent': SERVED}).status_code == 503
+
+
+@pytest.mark.parametrize('break_p1, detail', [
+    ('corrupt', 'ValueError: tiles value weights do not match their metadata'),
+    ('other_export', 'ValueError: P1 placement weights were not exported from the gate-scored checkpoint'),
+])
+def test_unverified_p1_weights_fall_back_to_t9(served_tmp, break_p1, detail):
+    if not _python_engine():
+        pytest.skip('the served binding is for the pure-Python engine')
+    from test_serve_tiles import REAL_T9_STEM, write_synthetic_tiles
+    stems, _ = served_tmp
+    if break_p1 == 'corrupt':
+        _corrupt(stems['p1'])
+    else:  # a self-consistent export of another .pt (T9's metadata) is not P1
+        write_synthetic_tiles(stems['p1'], seed=11, meta_from=REAL_T9_STEM)
+    info = _client().get('/api/bots').json()
+    assert (info['default'], info['fallback_reason'], info['fallback_detail']) == \
+        ('planner_pv2_tiles_va_t9', P1_REASON, detail)
+    assert info['t9_available'] is True
+
+
+def test_p1_weights_without_t9_do_not_serve_p1(served_tmp):
+    if not _python_engine():
+        pytest.skip('the served binding is for the pure-Python engine')
+    stems, _ = served_tmp
+    Path(f'{stems["t9"]}.npz').unlink()
+    info = _client().get('/api/bots').json()
+    assert (info['default'], info['fallback_reason'], info['t9_available']) == ('planner_pv2_tiles', T9_REASON, False)
+
+
+def test_p1_weights_verified_once_per_file_version(served_tmp, monkeypatch):
+    if not _python_engine():
+        pytest.skip('the served binding is for the pure-Python engine')
+    from catan_ai import tiles_value
+    calls = []
+    real = tiles_value.TilesValueNet
+
+    def counting(stem):
+        calls.append(Path(stem).name)
+        return real(stem)
+    monkeypatch.setattr(tiles_value, 'TilesValueNet', counting)
+    client = _client()
+    for _ in range(3):
+        assert client.get('/api/bots').json()['default'] == SERVED
+    assert calls.count('value_tiles_va_p1') == 1
+
+
+def test_restart_recovery_checks_the_p1_weights(served_tmp):
+    if not _python_engine():
+        pytest.skip('the served binding is for the pure-Python engine')
+    from catan_ai import api
+    from test_serve_tiles import REAL_P1_STEM, write_synthetic_tiles
+    stems, shas = served_tmp
+    client = _client()
+    created = client.post('/api/games', json={'seed': 4}).json()
+    game_id = created['game_id']
+    assert created['opponent'] == SERVED and api.pilot_store.load(game_id)['placement_sha256'] == shas['p1']
+    api.sessions.clear()
+    assert client.get(f'/api/games/{game_id}').status_code == 200
+    api.sessions.clear()
+    write_synthetic_tiles(stems['p1'], seed=12, meta_from=REAL_P1_STEM)  # different, self-consistent P1 weights
+    api._value_weights_cache.clear()
+    assert client.get(f'/api/games/{game_id}').status_code == 409
+
+
+@pytest.mark.skipif(not WEIGHTS, reason='local weights absent')
+def test_real_local_p1_weights_are_served(tmp_path, monkeypatch):
+    if not _python_engine():
+        pytest.skip('the served binding is for the pure-Python engine')
+    from catan_ai import api
+    monkeypatch.setenv('CATAN_PILOT_DIR', str(tmp_path / 'records'))
+    metas = {a: json.loads((ROOT / 'checkpoints' / f'value_tiles_va_{a}.meta.json').read_text()) for a in ('t9', 'p1')}
+    assert metas['p1']['npz_sha256'] == '6220b36f8ee2d1181c2aa17a0d943ad2344aa5a308012fe58f735a8aa3b67655'
+    assert metas['t9']['npz_sha256'] == 'a20be3e112c900653f73ec71aeda384f5ba6bcf36303fc189dcc7832fe8891a5'
+    api._value_weights_cache.clear()
+    api.sessions.clear()
+    try:
+        client = _client()
+        info = client.get('/api/bots').json()
+        assert info['default'] == SERVED and info['served_available'] is True and info['t9_available'] is True
+        created = client.post('/api/games', json={'seed': 4}).json()
+        assert created['opponent'] == SERVED
+        meta = api.sessions[created['game_id']].metadata
+        assert (meta['value_sha256'], meta['placement_sha256']) == (metas['t9']['npz_sha256'], metas['p1']['npz_sha256'])
+    finally:
+        api.sessions.clear()
+        api._value_weights_cache.clear()
+
+
+RELEASED = {'t9': 'a20be3e112c900653f73ec71aeda384f5ba6bcf36303fc189dcc7832fe8891a5',
+            'p1': '6220b36f8ee2d1181c2aa17a0d943ad2344aa5a308012fe58f735a8aa3b67655'}
+
+
+def test_release_pins_are_the_approved_exports():
+    assert vas.RELEASE_NPZ == RELEASED
+    for arm, sha in RELEASED.items():
+        assert json.loads((ROOT / 'checkpoints' / f'value_tiles_va_{arm}.meta.json').read_text())['npz_sha256'] == sha
+
+
+@pytest.mark.parametrize('arm, default, reason', [
+    ('p1', 'planner_pv2_tiles_va_t9', P1_REASON),
+    ('t9', 'planner_pv2_tiles', T9_REASON),
+])
+def test_self_consistent_export_with_another_digest_is_refused(served_tmp, monkeypatch, tmp_path, arm, default, reason):
+    """Codex HOLD on PR #110 @6ebc4f5: an export whose own metadata is consistent and carries the arm's .pt label, but
+    whose npz is not the released one, must neither be served by default nor be selectable by name."""
+    if not _python_engine():
+        pytest.skip('the served binding is for the pure-Python engine')
+    from catan_ai import api
+    stems, shas = served_tmp
+    monkeypatch.setitem(vas.RELEASE_NPZ, arm, RELEASED[arm])  # the real pin; the synthetic export is not it
+    meta = json.loads(Path(f'{stems[arm]}.meta.json').read_text())
+    assert meta['npz_sha256'] == shas[arm] != RELEASED[arm] and meta['value_arm'] == arm
+    client = _client()
+    info = client.get('/api/bots').json()
+    assert (info['default'], info['served_available'], info['fallback_reason']) == (default, False, reason)
+    assert info['fallback_detail'] == f'ValueError: value_tiles_va_{arm}: npz {shas[arm]} is not the released export {RELEASED[arm]}'
+    created = client.post('/api/games', json={'seed': 4}).json()
+    assert created['opponent'] == default
+    assert all(not hasattr(bot, 'setup_net') for bot in api.sessions[created['game_id']].bots.values())
+    records = tmp_path / 'records'
+    count = len(list(records.glob('*.json')))
+    named = [SERVED] + (['planner_pv2_tiles_va_t9'] if arm == 't9' else [])
+    for name in named:
+        assert client.post('/api/games', json={'seed': 4, 'opponent': name}).status_code == 503
+    assert len(list(records.glob('*.json'))) == count
+    with pytest.raises(ValueError, match='is not the released export'):
+        from catan_ai.bots import make_policy
+        make_policy(SERVED, 1)

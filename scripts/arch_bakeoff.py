@@ -54,11 +54,22 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from artifact_guard import publish, refuse_existing, sha256  # noqa: E402
+from train_recipe import (  # noqa: E402
+    DeviceStats,
+    ModelEMA,
+    PrefetchBatcher,
+    ResidentBatcher,
+    autocast_ctx,
+    make_fast_optimizer,
+    make_tiles_upgraded,
+    sym_tile_index,
+)
 from train_value import auc  # noqa: E402
 from train_value_v2 import DATA_KEYS, build_model, make_optimizer, shards, symmetry_index  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 ARMS = ('base', 'heads', 'tiles', 'cnn')
+ALL_ARMS = ARMS + ('tiles_multi',)
 
 # encoder-v2 layout (verified against catan_ai.encoding.size() in ``layout()``)
 N_TILES, N_VERTICES, N_EDGES, N_PLAYERS = 19, 54, 72, 4
@@ -173,8 +184,8 @@ def make_net(torch, arm, board=None, size=None, phase=False):
     board = board if board is not None else layout()
     sz = {'d': TILES_D, 'heads': TILES_HEADS, 'mlp': TILES_MLP, 'layers': TILES_LAYERS, 'dropout': TILES_DROPOUT,
           **(size or {})}
-    if (size or phase) and arm != 'tiles':
-        raise ValueError('size and phase apply to the tiles arm only')
+    if (size or phase) and arm not in ('tiles', 'tiles_multi'):
+        raise ValueError('size and phase apply to tiles arms only')
 
     class Base(nn.Module):
         def __init__(self):
@@ -248,12 +259,14 @@ def make_net(torch, arm, board=None, size=None, phase=False):
             h = self.blocks(self.stem(self.planes(x)))
             return self.head(torch.cat([h.mean((2, 3)), h.amax((2, 3)), x[:, P0:]], 1)).squeeze(-1)
 
+    if arm == 'tiles_multi':
+        return make_tiles_upgraded(torch, board, size=size, multi_head=True, hex_bias=True, phase=phase)
     return {'base': Base, 'heads': Heads, 'tiles': Tiles, 'cnn': CNN}[arm]()
 
 
 def log_p_win(torch, arm, out):
     """(log P(I win), log P(I lose)) per row."""
-    if arm == 'heads':
+    if arm in ('heads', 'tiles_multi'):
         logp = torch.log_softmax(out[0], 1)
         return logp[:, 0], torch.logsumexp(logp[:, 1:], 1)
     return torch.nn.functional.logsigmoid(out), torch.nn.functional.logsigmoid(-out)
@@ -391,7 +404,7 @@ def score(torch, net, arm, x, rows, mean, sd, device):
         for lo in range(0, len(rows), EVAL_BATCH):
             out = net(to_batch(torch, x, rows[lo:lo + EVAL_BATCH], mean, sd, device))
             p.append(log_p_win(torch, arm, out)[0].exp().cpu().double().numpy())
-            if arm == 'heads':
+            if arm in ('heads', 'tiles_multi'):
                 logp.append(torch.log_softmax(out[0], 1).cpu().double().numpy())
     return np.concatenate(p), (np.concatenate(logp) if logp else None)
 
@@ -400,6 +413,13 @@ def train(args, cfg):
     import torch
     common, arm = cfg['common'], args.arm
     epochs = args.epochs or common['epochs']
+    use_bf16 = bool(getattr(args, 'bf16', False) or getattr(args, 'fast', False))
+    use_fused = bool(getattr(args, 'fused_adamw', False) or getattr(args, 'fast', False))
+    use_resident = bool(getattr(args, 'resident', False) or getattr(args, 'fast', False))
+    use_defer = bool(getattr(args, 'defer_stats', False) or getattr(args, 'fast', False))
+    prefetch_depth = int(getattr(args, 'prefetch', 0) or 0)
+    use_decoupled = bool(getattr(args, 'decoupled_wd', False))
+    ema_decay = getattr(args, 'ema_decay', None)
     torch.manual_seed(common['seed'])
     device = device_of(torch, args.device)
     board = layout()
@@ -416,7 +436,8 @@ def train(args, cfg):
         raise ValueError('empty fit or validation rows')
     x, y = data['x'], torch.from_numpy(data['y'].astype(np.float32))
     extra = {}
-    if arm == 'heads':
+    is_multi = arm in ('heads', 'tiles_multi')
+    if is_multi:
         recs = load_records(args.records, cfg, np.unique(data['game']), sources)
         rel, left, counts = head_targets(data, recs)
         extra = {'counts': counts}
@@ -428,52 +449,135 @@ def train(args, cfg):
     params = sum(p.numel() for p in net.parameters())
     batch = common['batch']
     steps = epochs * ((len(fit_rows) + batch - 1) // batch)
-    opt, sched = make_optimizer(torch, net, common, steps)
+    fused_active = False
+    if use_fused or use_decoupled:
+        opt, sched, fused_active = make_fast_optimizer(
+            torch, net, optimizer=common.get('optimizer', 'adam'),
+            lr=common['learning_rate'], weight_decay=common['weight_decay'],
+            steps=steps, schedule=common.get('schedule'),
+            warmup_fraction=common.get('warmup_fraction', .03),
+            decoupled=use_decoupled, fused=use_fused,
+        )
+    else:
+        opt, sched = make_optimizer(torch, net, common, steps)
+    train_recipe = {
+        'fast': bool(getattr(args, 'fast', False)),
+        'bf16': use_bf16,
+        'fused_adamw_requested': use_fused,
+        'fused_adamw_active': fused_active,
+        'resident': use_resident,
+        'defer_stats': use_defer,
+        'prefetch': prefetch_depth,
+        'decoupled_wd': use_decoupled,
+        'ema_decay': ema_decay,
+        'device': str(device),
+    }
+    nondefault_recipe = any((
+        use_bf16, fused_active, use_resident, use_defer, prefetch_depth > 0, use_decoupled, ema_decay is not None,
+    ))
+    ema = ModelEMA(torch, net, decay=ema_decay) if ema_decay else None
     gen = torch.Generator().manual_seed(common['seed'])
     huber = torch.nn.HuberLoss(reduction='sum')
     yv = data['y'][val_rows].astype(np.float64)
+    extra_t = {'y': y, **({'rel': rel, 'left': left} if is_multi else {})}
+    batcher = None
+    if use_resident:
+        batcher = ResidentBatcher(torch, x, fit_rows, mean, sd, device, extra_t)
+    elif prefetch_depth > 0:
+        batcher = PrefetchBatcher(torch, x, fit_rows, mean, sd, device, extra_t, depth=prefetch_depth)
+    sym_tidx_dev = None
+    if arm == 'tiles' and use_bf16:
+        sym_tidx_dev = torch.from_numpy(sym_tile_index(perms_cpu.numpy(), tile_index(board))).to(device)
     best, history, started = None, [], time.monotonic()
     print(json.dumps({'arm': arm, 'device': str(device), 'params': params, 'fit_rows': len(fit_rows),
-                      'val_rows': len(val_rows), 'epochs': epochs, **extra}), flush=True)
+                      'val_rows': len(val_rows), 'epochs': epochs, 'bf16': use_bf16,
+                      'fused_adamw': use_fused, 'resident': use_resident, 'defer_stats': use_defer,
+                      'decoupled_wd': use_decoupled, 'ema_decay': ema_decay, **extra}), flush=True)
     for epoch in range(epochs):
         net.train()
+        stats = DeviceStats(torch, device, ('loss', 'bce', 'ce', 'huber')) if use_defer else None
         sums = {'loss': 0., 'bce': 0., 'ce': 0., 'huber': 0.}
-        for idx in torch.randperm(len(fit_rows), generator=gen).split(batch):
-            rows = np.sort(fit_rows[idx.numpy()])
-            xb = to_batch(torch, x, rows, dmean, dsd, device)
-            pick = torch.randint(0, len(perms_cpu), (len(rows),), generator=gen).to(device)
-            xb = torch.gather(xb, 1, perms[pick])
-            rt = torch.from_numpy(rows)
-            yb = y[rt].to(device)
-            out = net(xb)
-            if arm == 'heads':
-                r, t = rel[rt].to(device), left[rt].to(device)
+        if batcher is not None:
+            iterator = batcher.iter_batches(batch, gen)
+        else:
+            def _legacy_iter():
+                for idx in torch.randperm(len(fit_rows), generator=gen).split(batch):
+                    rows = np.sort(fit_rows[idx.numpy()])
+                    xb_ = to_batch(torch, x, rows, dmean, dsd, device)
+                    rt = torch.from_numpy(rows)
+                    ex_ = {'y': y[rt].to(device)}
+                    if is_multi:
+                        ex_['rel'] = rel[rt].to(device)
+                        ex_['left'] = left[rt].to(device)
+                    yield xb_, ex_
+            iterator = _legacy_iter()
+        for xb, ex in iterator:
+            bsz = len(xb)
+            pick = torch.randint(0, len(perms_cpu), (bsz,), generator=gen).to(device)
+            yb = ex['y']
+            with autocast_ctx(torch, device, use_bf16):
+                if arm == 'tiles_multi':
+                    out = net(xb, sym_pick=pick)
+                elif sym_tidx_dev is not None:
+                    # Fused board-symmetry + tile gather skips touching the 128 invariant features.
+                    flat_idx = sym_tidx_dev[pick].reshape(bsz, -1)
+                    tile_tok = net.tile(torch.gather(xb, 1, flat_idx).reshape(bsz, N_TILES, TOKEN_W))
+                    player_tok = net.player(xb[:, P0:G0].reshape(bsz, N_PLAYERS, PLAYER_W))
+                    g = net.glob(xb[:, G0:])
+                    h = torch.cat([tile_tok, player_tok, g.unsqueeze(1)], 1) + net.pos + net.kind[net.types]
+                    out = net.head(net.norm(net.encoder(h)[:, -1])).squeeze(-1)
+                else:
+                    xb_aug = torch.gather(xb, 1, perms[pick])
+                    out = net(xb_aug)
+            # Keep loss accumulation in float32 even under bf16 autocast.
+            out_f32 = (out[0].float(), out[1].float()) if is_multi else out.float()
+            if is_multi:
+                r, t = ex['rel'], ex['left']
                 m = r >= 0
-                ce = torch.nn.functional.cross_entropy(out[0][m], r[m], reduction='sum')
-                hu = huber(out[1][m], t[m])
-                loss = (HEADS_CE_W * ce + HEADS_TURN_W * hu) / max(1, int(m.sum()))
-                sums['ce'] += ce.item()
-                sums['huber'] += hu.item()
+                ce = torch.nn.functional.cross_entropy(out_f32[0][m], r[m], reduction='sum')
+                hu = huber(out_f32[1][m], t[m])
+                denom = m.sum().clamp_min(1)
+                loss = (HEADS_CE_W * ce + HEADS_TURN_W * hu) / denom
+                if stats is not None:
+                    stats.add('ce', ce)
+                    stats.add('huber', hu)
+                else:
+                    sums['ce'] += ce.item()
+                    sums['huber'] += hu.item()
             else:
-                loss = bce_sum(torch, arm, out, yb) / len(rows)
+                loss = bce_sum(torch, arm, out_f32, yb) / bsz
             with torch.no_grad():
-                sums['bce'] += bce_sum(torch, arm, out, yb).item()
-            sums['loss'] += loss.item() * len(rows)
-            opt.zero_grad()
+                b_sum = bce_sum(torch, arm, out_f32, yb)
+                if stats is not None:
+                    stats.add('bce', b_sum)
+                    stats.add('loss', loss, bsz)
+                else:
+                    sums['bce'] += b_sum.item()
+                    sums['loss'] += loss.item() * bsz
+            opt.zero_grad(set_to_none=True)
             loss.backward()
             opt.step()
             if sched is not None:
                 sched.step()
-        p, _ = score(torch, net, arm, x, val_rows, dmean, dsd, device)
+            if ema is not None:
+                ema.update(net)
+        if stats is not None:
+            sums = stats.values()
+        if ema is not None:
+            with ema.apply(net):
+                p, _ = score(torch, net, arm, x, val_rows, dmean, dsd, device)
+        else:
+            p, _ = score(torch, net, arm, x, val_rows, dmean, dsd, device)
         val_bce = log_loss(p, yv)
         entry = {'epoch': epoch, 'train_loss': sums['loss'] / len(fit_rows), 'train_bce': sums['bce'] / len(fit_rows),
                  'val_bce': val_bce, 'val_auc': fast_auc(p, yv), 'seconds': time.monotonic() - started}
-        if arm == 'heads':
+        if is_multi:
             entry.update({'train_ce': sums['ce'] / len(fit_rows), 'train_huber': sums['huber'] / len(fit_rows)})
         history.append(entry)
         print(json.dumps(entry), flush=True)
         if best is None or val_bce < best[0]:
-            best = (val_bce, epoch, {k: v.detach().cpu().clone() for k, v in net.state_dict().items()})
+            snap = ema.state_dict_cpu(net) if ema is not None else {k: v.detach().cpu().clone() for k, v in net.state_dict().items()}
+            best = (val_bce, epoch, snap)
     seconds = time.monotonic() - started
     smoke = bool(args.max_rows or args.epochs)
     path = args.out / f'{arm}.pt'
@@ -481,14 +585,16 @@ def train(args, cfg):
         'arm': arm, 'state': best[2], 'mean': mean, 'sd': sd, 'epoch': best[1], 'val_bce': best[0], 'config': cfg,
         'train_identity': verified['identity'], 'train_arrays_sha256': verified['arrays_sha256'],
         'train_sealed_after_the_fact': verified['sealed_after_the_fact'], 'params': params, 'train_seconds': seconds, 'smoke': smoke,
-        'max_rows': args.max_rows, 'epochs': epochs}, tmp))
+        'max_rows': args.max_rows, 'epochs': epochs,
+        'train_recipe': train_recipe, 'nondefault_recipe': nondefault_recipe}, tmp))
     return {'arm': arm, 'fit_rows': len(fit_rows), 'val_rows': len(val_rows),
             'fit_games': int(len(np.unique(data['game'][fit_rows]))),
             'val_games': int(len(np.unique(data['game'][val_rows]))),
             'chosen_epoch': best[1], 'chosen_val_bce': best[0], 'history': history, 'params': params,
             'train_seconds': seconds, 'device': str(device), 'epochs': epochs, 'max_rows': args.max_rows,
             'smoke': smoke, 'train_identity': verified['identity'], 'train_arrays_sha256': verified['arrays_sha256'],
-            'train_sealed_after_the_fact': verified['sealed_after_the_fact'], 'model_sha256': sha256(path), **extra}
+            'train_sealed_after_the_fact': verified['sealed_after_the_fact'], 'model_sha256': sha256(path),
+            'train_recipe': train_recipe, 'nondefault_recipe': nondefault_recipe, **extra}
 
 
 # --------------------------------------------------------------------- gate
@@ -520,6 +626,9 @@ def ece(p, y, bins=ECE_BINS):
 
 
 def gate(args, cfg):
+    if getattr(args, 'arm', None) == 'tiles_multi' or (args.out / 'tiles_multi.pt').exists():
+        raise ValueError('tiles_multi has no predeclared gate; put its checkpoint in a separate training directory '
+                         'before evaluating the declared bake-off arms')
     import torch
     device = device_of(torch, args.device)
     board = layout()
@@ -536,6 +645,7 @@ def gate(args, cfg):
     rows = np.arange(len(test['y']))
     y = test['y'].astype(np.float64)
     result, preds, smoke = {}, {}, bool(args.max_rows)
+    allow_nondefault = bool(getattr(args, 'allow_nondefault_recipe', False))
     heads_targets = None
     if 'heads' in arms and args.records:
         recs = load_records(args.records, cfg, np.unique(test['game']), manifests(args.data, 'test')[1])
@@ -545,6 +655,11 @@ def gate(args, cfg):
         saved = torch.load(path, weights_only=False, map_location='cpu')
         if saved['config'] != cfg or saved['train_identity'] != train_binding['identity'] or saved['arm'] != arm:
             raise ValueError(f'{arm}: checkpoint provenance does not match this declaration and training data')
+        if saved.get('nondefault_recipe') and not allow_nondefault:
+            raise ValueError(
+                f'{arm}: checkpoint was trained with non-default recipe flags '
+                f'({saved.get("train_recipe")}); pass --allow-nondefault-recipe to gate explicitly'
+            )
         bound = 'train_arrays_sha256' in saved
         if bound and saved['train_arrays_sha256'] != train_binding['arrays_sha256']:
             raise ValueError(f'{arm}: checkpoint was trained on different shard arrays')
@@ -561,8 +676,10 @@ def gate(args, cfg):
         result[arm] = {'auc': point, 'log_loss': log_loss(p, y), 'ece10': ece(p, y), 'params': saved['params'],
                        'train_seconds': saved['train_seconds'], 'chosen_epoch': saved['epoch'],
                        'chosen_val_bce': saved['val_bce'], 'smoke': saved['smoke'], 'model_sha256': sha256(path),
-                       'train_arrays_bound_in_checkpoint': bound}
-        if arm == 'heads' and heads_targets is not None:
+                       'train_arrays_bound_in_checkpoint': bound,
+                       'train_recipe': saved.get('train_recipe'),
+                       'nondefault_recipe': bool(saved.get('nondefault_recipe', False))}
+        if arm in ('heads', 'tiles_multi') and heads_targets is not None:
             rel, _, counts = heads_targets
             m = rel >= 0
             result[arm]['four_way_log_loss'] = float(-np.mean(logp[m, rel[m]]))
@@ -593,6 +710,8 @@ def gate(args, cfg):
                    for a in arms if not result[a]['train_arrays_bound_in_checkpoint']]
     limitations += [f'{split} shards: NPZ hashes sealed after the fact ({info}), not by the producer'
                     for split, info in sealed.items() if info is not None]
+    limitations += [f'{a}: trained with non-default recipe flags ({result[a]["train_recipe"]})'
+                    for a in arms if result[a].get('nondefault_recipe')]
     return {'arms': result, 'test_rows': len(y), 'test_games': len(ids), 'test_identity': test['identity'],
             'test_arrays_sha256': test['arrays_sha256'], 'train_identity': train_binding['identity'],
             'train_arrays_sha256': train_binding['arrays_sha256'], 'sealed_after_the_fact': sealed,
@@ -614,18 +733,29 @@ def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument('command', choices=('train', 'gate'))
     parser.add_argument('--config', type=Path, required=True)
-    parser.add_argument('--arm', choices=ARMS)
+    parser.add_argument('--arm', choices=ALL_ARMS)
     parser.add_argument('--data', type=Path, required=True)
     parser.add_argument('--records', type=Path, help='runs dir holding the game-record roots (heads targets)')
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--device', default='auto', help='auto (mps if available, else cpu), cpu or mps')
     parser.add_argument('--max-rows', type=int, default=None, help='smoke only')
     parser.add_argument('--epochs', type=int, default=None, help='smoke only')
+    parser.add_argument('--fast', action='store_true',
+                        help='opt-in systems speedup bundle (bf16 + fused-adamw + resident + defer-stats)')
+    parser.add_argument('--bf16', action='store_true', help='opt-in bfloat16 autocast (float32 loss)')
+    parser.add_argument('--fused-adamw', action='store_true', help='opt-in fused AdamW kernel')
+    parser.add_argument('--resident', action='store_true', help='keep fit arrays resident on device')
+    parser.add_argument('--defer-stats', action='store_true', help='sync epoch stats once per epoch')
+    parser.add_argument('--prefetch', type=int, default=0, help='background CPU prefetch queue depth')
+    parser.add_argument('--decoupled-wd', action='store_true', help='zero weight decay on norms/biases/embeddings')
+    parser.add_argument('--ema-decay', type=float, default=None, help='opt-in bias-corrected EMA weight decay')
+    parser.add_argument('--allow-nondefault-recipe', action='store_true',
+                        help='gate only: explicitly allow gating checkpoints trained with non-default recipe flags')
     args = parser.parse_args(argv)
     if args.command == 'train' and args.arm is None:
         parser.error('train needs --arm')
-    if args.command == 'train' and args.arm == 'heads' and args.records is None:
-        parser.error('the heads arm needs --records')
+    if args.command == 'train' and args.arm in ('heads', 'tiles_multi') and args.records is None:
+        parser.error(f'the {args.arm} arm needs --records')
     if args.command == 'gate' and args.epochs:
         parser.error('--epochs applies to train only')
     cfg = json.loads(args.config.read_text())

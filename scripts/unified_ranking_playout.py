@@ -16,7 +16,7 @@ from artifact_guard import producer_provenance
 from catan_ai.bots import make_policy
 from pv2_data import playout
 from reencode_v2 import replay
-from catan_ai.unified_readout import UnifiedReadout, candidate_batch, history_ids, plan_probabilities, predict
+from catan_ai.unified_readout import UnifiedReadout, best_plan, candidate_batch, history_ids, predict
 from unified_replay import POLICY, ROOT_IDENTITY, write_json
 
 
@@ -25,6 +25,9 @@ def rank_decisions(seed, config, source, hashes, teacher, model):
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     if digest != hashes[str(seed)]:
         raise ValueError(f'{seed}: source does not match sealed shard')
+    width = config['candidate_build_plans']
+    if teacher.K != width:
+        raise ValueError('T9 and the readout must score the same candidate width')
     sampled, eligible, previous_turn = [], 0, None
     rng = random.Random(seed * 17 + config['seed'])
 
@@ -34,7 +37,7 @@ def rank_decisions(seed, config, source, hashes, teacher, model):
         if view.phase != 'actions' or key == previous_turn or not any(a['type'] == 'end_turn' for a in view.actions):
             return
         previous_turn = key
-        root, rows, options = candidate_batch(teacher, view, view.seat, config['candidate_build_plans'])
+        root, rows, options = candidate_batch(teacher, view, view.seat, width)
         if len(options) < 2:
             return
         eligible += 1
@@ -46,8 +49,7 @@ def rank_decisions(seed, config, source, hashes, teacher, model):
         candidates = [seq for seq, _ in options]
         if reference not in candidates:
             raise ValueError('T9 reference picked outside the replayed candidate list')
-        scores = plan_probabilities(options, predict(model, root, history_ids(view.events, view.seat), rows))
-        readout = candidates[max(range(len(candidates)), key=scores.__getitem__)]
+        readout = best_plan(options, predict(model, root, history_ids(view.events, view.seat), rows))
         item = (deepcopy(game, {id(game.board): game.board}), view.seat, candidates, reference, readout)
         if slot == len(sampled):
             sampled.append(item)
@@ -119,6 +121,7 @@ def main():
     model.load_state_dict(torch.load(BytesIO(raw), map_location='cpu', weights_only=True))
     model.eval()
     teacher = make_policy('planner_pv2_tiles_va_t9', cfg['seed'])
+    teacher.K = cfg['candidate_build_plans']
     if teacher.net.meta['npz_sha256'] != receipt['teacher_npz_sha256']:
         raise ValueError('T9 checkpoint differs from distillation teacher')
     args.output.mkdir(exist_ok=False, parents=True)

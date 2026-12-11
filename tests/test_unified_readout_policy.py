@@ -8,7 +8,7 @@ torch = pytest.importorskip('torch')
 from catan_ai.bots import make_policy  # noqa: E402
 from catan_ai.engine import Game, Resource  # noqa: E402
 from catan_ai.observation import Observation  # noqa: E402
-from catan_ai.unified_readout import UnifiedReadout, candidate_batch  # noqa: E402
+from catan_ai.unified_readout import UnifiedReadout, best_plan, candidate_batch  # noqa: E402
 
 
 def test_readout_widths_share_legal_candidate_prefix_and_pin_checkpoint(tmp_path, monkeypatch):
@@ -37,3 +37,11 @@ def test_readout_widths_share_legal_candidate_prefix_and_pin_checkpoint(tmp_path
         picked = bot._pick(view, seat)
         assert picked in slate
         deepcopy(game).apply(seat, picked[0] if picked else {'type': 'end_turn'})
+
+
+def test_readout_prefers_forced_win_even_when_the_model_score_saturates():
+    options = [
+        ([{'type': 'end_turn'}], [(1.0, 0)]),
+        ([{'type': 'build_city', 'vertex': 4}], [(1.0, None)]),
+    ]
+    assert best_plan(options, [1.0]) == options[1][0]

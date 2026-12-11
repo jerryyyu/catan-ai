@@ -6,8 +6,17 @@ import os
 from pathlib import Path
 
 from .experiments import source_files
-from .planner import ProductionRobberPlanner, WEIGHTS
-from .engine import Resource
+from .numeric import csum
+from .planner import (
+    _BIT,
+    _R_BRICK,
+    _R_GRAIN,
+    _R_LUMBER,
+    _R_ORE,
+    _R_WOOL,
+    ProductionRobberPlanner,
+    _board_planner_info,
+)
 
 
 DEFAULT = [12., .55, 1., 1., .5, 1., 8., 2.]
@@ -34,7 +43,9 @@ def load_parameters(path=None):
             or any(type(x) not in (int, float) or not math.isfinite(x) or not lo <= x <= hi
                    for x, (lo, hi) in zip(weights, BOUNDS))):
         raise ValueError('invalid economic parameters')
-    if data['source'] != source_files():
+    # Economic weights do not depend on the opt-in float32 Tiles kernel.
+    bound_source = {name: sha for name, sha in data['source'].items() if name != 'tiles_binary'}
+    if bound_source != source_files(include_tiles_binary=False):
         raise ValueError('economic parameter source mismatch')
     return weights, hashlib.sha256(raw).hexdigest(), path
 
@@ -51,13 +62,52 @@ class ParameterPlanner(ProductionRobberPlanner):
         if player.points >= 10:
             return 100000.
         w = self.weights
+        w7 = w[7]
         income = self._income_readonly(game, seat) if hasattr(self, '_income_readonly') else self._income(game, seat)
-        production = sum(WEIGHTS[r] * (n + w[7] * math.sqrt(n)) for r, n in income.items())
-        hand = sum(WEIGHTS[r] * (1.6 * min(n, 3) + .45 * max(n - 3, 0))
-                   for r, n in player.resources.items())
-        discard = .5 * max(sum(player.resources.values()) - 7, 0)
-        ports = sum((income[r] - 5) * (4 / game.trade_rate(seat, r) - 1) for r in Resource if income[r] > 5)
-        development = sum(6 if card == 'victory_point' else 3 for card, _ in player.development)
+        ib, il, iw, ig, io = income[_R_BRICK], income[_R_LUMBER], income[_R_WOOL], income[_R_GRAIN], income[_R_ORE]
+        sqrt = math.sqrt
+        production = csum((
+            1.0 * (ib + w7 * sqrt(ib)),
+            1.0 * (il + w7 * sqrt(il)),
+            .8 * (iw + w7 * sqrt(iw)),
+            1.3 * (ig + w7 * sqrt(ig)),
+            1.5 * (io + w7 * sqrt(io)),
+        ))  # builtin sum(): compensated since Python 3.12, as the pre-#99 reference
+        res = player.resources
+        rb, rl, rw, rg, ro = res[_R_BRICK], res[_R_LUMBER], res[_R_WOOL], res[_R_GRAIN], res[_R_ORE]
+        hand = csum((
+            1.0 * (1.6 * (rb if rb < 3 else 3) + .45 * (rb - 3 if rb > 3 else 0)),
+            1.0 * (1.6 * (rl if rl < 3 else 3) + .45 * (rl - 3 if rl > 3 else 0)),
+            .8 * (1.6 * (rw if rw < 3 else 3) + .45 * (rw - 3 if rw > 3 else 0)),
+            1.3 * (1.6 * (rg if rg < 3 else 3) + .45 * (rg - 3 if rg > 3 else 0)),
+            1.5 * (1.6 * (ro if ro < 3 else 3) + .45 * (ro - 3 if ro > 3 else 0)),
+        ))  # builtin sum(): compensated since Python 3.12, as the pre-#99 reference
+        total_cards = csum((rb, rl, rw, rg, ro))
+        discard = .5 * (total_cards - 7 if total_cards > 7 else 0)
+        ports = 0.0
+        if ib > 5 or il > 5 or iw > 5 or ig > 5 or io > 5:
+            pm = _board_planner_info(game.board)[5]
+            bmask = 0
+            for v in player.settlements:
+                bmask |= _BIT[v]
+            for v in player.cities:
+                bmask |= _BIT[v]
+            gen = 3 if (bmask & pm[None]) else 4
+            port_terms = []
+            if ib > 5:
+                port_terms.append((ib - 5) * (4 / (2 if (bmask & pm[_R_BRICK]) else gen) - 1))
+            if il > 5:
+                port_terms.append((il - 5) * (4 / (2 if (bmask & pm[_R_LUMBER]) else gen) - 1))
+            if iw > 5:
+                port_terms.append((iw - 5) * (4 / (2 if (bmask & pm[_R_WOOL]) else gen) - 1))
+            if ig > 5:
+                port_terms.append((ig - 5) * (4 / (2 if (bmask & pm[_R_GRAIN]) else gen) - 1))
+            if io > 5:
+                port_terms.append((io - 5) * (4 / (2 if (bmask & pm[_R_ORE]) else gen) - 1))
+            ports = csum(port_terms)  # builtin csum(): compensated since Python 3.12, as the pre-#99 reference
+        development = 0
+        for card, _ in player.development:
+            development += 6 if card == 'victory_point' else 3
         return (w[0] * player.points + w[1] * production + w[2] * hand - discard
                 + w[3] * self._geometry(game, seat) + w[4] * ports + w[5] * development)
 
