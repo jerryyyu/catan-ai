@@ -25,7 +25,8 @@ CPPANATRON = 'ec0792b470b0d42f46dac140bf46cc4b93a44445'
 COMPAT_ROOT = ROOT / 'runs/external/catanrl-openhex-v1'
 COMPAT_BOARD_SHA = 'b341dcbf4b1bd6b4c7581098a1679a0bb047cb437447d88510033c25c982f2c7'
 V2_ROOT = ROOT / 'runs/external/catanrl-openhex-v2'
-V2_VARIANTS = ('openhex-v2', 'openhex-v2-tight-batch', 'openhex-v2-shared-topology')
+SPARSE_VARIANT = 'openhex-v2-native-graph'
+V2_VARIANTS = ('openhex-v2', 'openhex-v2-tight-batch', 'openhex-v2-shared-topology', SPARSE_VARIANT)
 VARIANTS = (None, 'openhex-v1', 'openhex-v1-value-only', 'openhex-v1-tight-batch', *V2_VARIANTS)
 WORKER = Path(__file__).with_name('catanrl_worker.py')
 
@@ -100,6 +101,10 @@ def identity(root, variant):
         pin.update(variant=variant, rule_sources_sha256=files,
                    overlay_sha256=verify_v2_overlay(root, files['upstream/catanrl/bridge/openhex.py']),
                    native_sha256=hashlib.sha256(v2_core().read_bytes()).hexdigest())
+        if variant == SPARSE_VARIANT:
+            from .catanrl_native_graph import DEFAULT, verify as verify_graph
+
+            _, pin['graph_kernel'] = verify_graph(DEFAULT)
     elif variant is not None:
         board = COMPAT_ROOT / 'cppanatron/src/board.cpp'
         if hashlib.sha256(board.read_bytes()).hexdigest() != COMPAT_BOARD_SHA:
@@ -118,6 +123,10 @@ class Runtime:
         args = [str(interpreter), '-P', '-s', str(WORKER), SPEC]
         if variant in V2_VARIANTS:
             args.extend([str(v2_core()), variant, str(V2_ROOT)])
+            if variant == SPARSE_VARIANT:
+                from .catanrl_native_graph import DEFAULT
+
+                args.append(str(DEFAULT))
         elif variant:
             args.extend([str(compatibility_core()), variant])
         env = {key: value for key, value in os.environ.items() if not key.startswith('PYTHON')}
