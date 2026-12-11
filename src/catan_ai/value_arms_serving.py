@@ -20,13 +20,18 @@ ARMS = {
 }
 # placement-value arms (experiments/placement-value.json): the .pt sha the placement gate scored
 PLACEMENT_ARMS = {'p1': '95571cf567db6cc74a13fe790bd7372e748fa3b8e4f76fc8181a8368d4ecc4b0'}
-# Release pins: the npz SHA-256 of each export a release approved (served T9, release row 9; served P1, row 10). The .pt
+# T12 value arms promoted to release (experiments/value-t12.json, t12-self-screen-t12s.json): the .pt sha the T12 DEV
+# self-screen pinned. Only ``openhex_tuned.OpenHexTunedP1T12sPlanner`` (served P1+E+T+t12s, release row 12) loads it.
+T12_ARMS = {'t12s': '570f2b3db7d51c02ab67ecb16c890b06bd8507a0e1f186b05d332f42d89bbb6e'}
+# Release pins: the npz SHA-256 of each export a release approved (served T9, release row 9; served P1, row 10; t12s,
+# the value net of the served P1+E+T+t12s, row 12: byte-identical to its DEV export ``value_tiles_dev_t12s``). The .pt
 # label is declared by the export's own metadata, so a self-consistent export of other weights carrying that label
 # passes the checks above; this pin binds the arm to the approved bytes (Codex HOLD on PR #110 @6ebc4f5). Used by both
 # bot construction here and the served-availability check in api.py.
 RELEASE_NPZ = {
     't9': 'a20be3e112c900653f73ec71aeda384f5ba6bcf36303fc189dcc7832fe8891a5',
     'p1': '6220b36f8ee2d1181c2aa17a0d943ad2344aa5a308012fe58f735a8aa3b67655',
+    't12s': 'ce4d40a8f3fced3ef6fee01082f67c4a50dfc12e1e3374818588cbcad26a7b3e',
 }
 EXPLORE_END_TURN_RATE = 0.05  # experiments/value-data-t10.json
 

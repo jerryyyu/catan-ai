@@ -106,7 +106,8 @@ def test_arm_pins_name_every_arm_and_agree_with_bound_self_screens():
     assert set(config['arm_pins']) == set(DEV_ARMS)
     for arm, pin in config['arm_pins'].items():
         assert pin['arm'] == arm and pin['dev_screen'] == f't12-self-screen-{arm}'
-        assert pin['stem'] == f'checkpoints/value_tiles_dev_{arm}' and pin['npz_sha256'] not in RELEASE_NPZ.values()
+        assert pin['stem'] == f'checkpoints/value_tiles_dev_{arm}' and pin['npz_sha256'] not in {
+            v for k, v in RELEASE_NPZ.items() if k != arm}   # t12s's own release (row 12) is its DEV export
         got = pt.selected_pin(arm)   # also checks the self-screen pin whenever it is bound on this tree
         assert (got['npz_sha256'], got['pt_sha256']) == (pin['npz_sha256'], pin['pt_sha256'])
 
@@ -186,8 +187,9 @@ def test_served_api_never_offers_the_dev_candidate():
     from catan_ai import api
     offered = set(get_args(get_args(api.NewGame.model_fields['opponent'].annotation)[0]))
     listed = offered | set(api.CHECKPOINT_POLICIES) | set(api.VALUE_WEIGHT_POLICIES) | set(api._VALUE_WEIGHTS)
-    assert pt.POLICY not in listed and not any('t12' in name for name in listed)
-    assert 't12' not in api.SERVED_POLICY
+    # The served P1+E+T+t12s (release row 12) is a release name with release pins, never this DEV candidate.
+    assert pt.POLICY not in listed and {name for name in listed if 't12' in name} == {'planner_pv2_tiles_va_p1_oh_et_t12s'}
+    assert 't12dev' not in api.SERVED_POLICY and api.SERVED_POLICY != pt.POLICY
     with pytest.raises(pydantic.ValidationError):
         api.NewGame(opponent=pt.POLICY)
 

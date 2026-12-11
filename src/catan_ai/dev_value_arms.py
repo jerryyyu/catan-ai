@@ -67,7 +67,9 @@ def check_pin(arm, pin, source):
         if not isinstance(pin.get(key), str) or not _HEX64.fullmatch(pin[key]):
             raise ValueError(f'{source}: artifact {key} is not bound; export the checkpoint and bind its digests '
                              'before any game')
-    if pin['npz_sha256'] in RELEASE_NPZ.values():
+    # An arm promoted to release keeps its DEV identity (RELEASE_NPZ[arm] is byte-identical to its DEV export, release
+    # row 12), so its own release pin is allowed; another arm's release bytes (e.g. T9 posing as a T12 arm) are not.
+    if pin['npz_sha256'] in {v for k, v in RELEASE_NPZ.items() if k != arm}:
         raise ValueError(f'{source}: the pinned npz is a release export, not a DEV candidate')
 
 
