@@ -313,3 +313,12 @@ qualification before generating, seals every shard, verifies completed
 shards before resuming, and stops once it can seal the declared corpus.
 Larger 2,048-game shards amortize process startup. The audit fraction
 stays at 16 per 2,048 attempts.
+
+### Faster value export from sealed replays
+
+On the fixed 256-game fixture from the first production shard, the typed
+state copier reduced ten-worker Cython export time from 11.06 s to 3.00 s
+(3.68× throughput). All 16 NPZ files and all 16 sidecars matched byte for
+byte. The [parity receipt](OPENHEX_CATANRL_VALUE_EXPORT_PARITY.json) records
+both producer receipts, the selected seeds, and each output digest. The
+comparison measures feature extraction from existing replays.
