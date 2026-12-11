@@ -14,6 +14,11 @@ explicitly and ``value_arms_serving.make`` refuses arms it does not pin.
 reusing ``TilesValueNet`` unchanged: same verification, same per-layer arithmetic, only the layer count is read
 from the weights. The fused C kernel is the four-layer net's, so a deeper net always takes the NumPy path
 (the evaluator runs float64, which never uses the kernel).
+
+OH1 arms (``OH1_ARMS``, experiments/value-oh1.json: T9 fine-tuned on OpenHex games) load through the same pin checks.
+They have no self-screen declaration and no ``planner_pv2_tiles_t12dev_<arm>`` name: their pins live only in the
+OpenHex arena declarations that select them (``openhex_p1et_t12.selected_pin``), and their export's metadata names
+``value-oh1`` as its ``dev_screen`` (``arm_source``).
 """
 import hashlib
 import json
@@ -27,6 +32,8 @@ ROOT = Path(__file__).resolve().parents[2]
 EXPERIMENTS = ROOT / 'experiments'
 PREFIX = 'planner_pv2_tiles_t12dev_'
 DEV_ARMS = ('t12a', 't12b', 't12s')
+OH1_ARMS = ('oh1a',)
+KNOWN_ARMS = DEV_ARMS + OH1_ARMS
 _HEX64 = re.compile(r'[0-9a-f]{64}')
 _LAYER_KEY = re.compile(r'encoder\.layers\.(\d+)\.')
 _CACHE = {}
@@ -38,6 +45,15 @@ def declaration_path(arm):
 
 def checkpoint_stem(arm):
     return CHECKPOINTS / f'value_tiles_dev_{arm}'
+
+
+def arm_source(arm):
+    """(offline experiment, dev_screen) of a DEV arm; ``dev_screen`` is what its export metadata and pins must name."""
+    if arm in DEV_ARMS:
+        return EXPERIMENTS / 'value-t12.json', f't12-self-screen-{arm}'
+    if arm in OH1_ARMS:
+        return EXPERIMENTS / 'value-oh1.json', 'value-oh1'
+    raise ValueError(f'unknown DEV arm {arm!r}')
 
 
 def _sha256(raw):
@@ -59,8 +75,8 @@ def pinned_artifact(arm, declaration=None):
 
 def check_pin(arm, pin, source):
     """Raise unless ``pin`` names ``arm`` with well-formed digests of a non-release export (``source``: for errors)."""
-    if arm not in DEV_ARMS:
-        raise ValueError(f'unknown T12 DEV arm {arm!r}')
+    if arm not in KNOWN_ARMS:
+        raise ValueError(f'unknown DEV arm {arm!r}')
     if not isinstance(pin, dict) or pin.get('arm') != arm:
         raise ValueError(f'{source} does not declare the {arm} DEV candidate')
     for key in ('pt_sha256', 'npz_sha256'):

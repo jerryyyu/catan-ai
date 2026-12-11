@@ -730,6 +730,8 @@ def pair(candidate: dict, control: dict) -> dict:
 #   alternative, planning_sigma}] (matchup names); every gate must pass for a PASS.
 # * ``reported``: [{field, candidate, control}] pairs reported descriptively, never gated.
 # * ``power``: {power}: the joint probability, over the gates, of passing at each gate's ``alternative``.
+# * ``multiplicity`` (optional, default 1): sibling screens sharing the .05 family alpha (Bonferroni); then
+#   ``analysis.alpha`` must be .05 / multiplicity, which the LCB of ``pair`` applies and ``check_power`` plans at.
 # * ``selected_arm`` + ``arm_pins`` (optional): a candidate whose arm a predeclared rule picks later; admission
 #   refuses while ``selected_arm`` is null or not an ``arm_pins`` key (``bind_selected_arm``).
 #
@@ -774,14 +776,19 @@ def check_artifacts(config: dict) -> dict:
 
 def check_power(config: dict) -> dict:
     """Joint pass probability of the declared gates at the declared alternatives; refuses below ``power.power``."""
-    from catan_ai.power import family_pass_probability
+    from catan_ai.power import family_multiplicity, family_pass_probability
     gates, block = config.get('gates') or [], config.get('power') or {}
     target = block.get('power')
     if not gates or not isinstance(target, (int, float)):
         raise AdmissionRefused('a DEV config needs gates and power.power')
     analysis = config.get('analysis', {})
-    if analysis.get('alpha', .05) != .05:
-        raise AdmissionRefused('DEV power is planned at one-sided alpha .05 (catan_ai.power)')
+    try:
+        multiplicity = family_multiplicity(config)
+    except ValueError as exc:
+        raise AdmissionRefused(str(exc)) from exc
+    if analysis.get('alpha', .05) != .05 / multiplicity:   # Bonferroni over ``multiplicity`` sibling screens
+        raise AdmissionRefused(f'DEV power is planned at one-sided alpha .05/{multiplicity} (catan_ai.power; '
+                               'analysis.alpha must equal .05 / multiplicity)')
     floor = analysis.get('variance_floor', SD_FLOOR)
     seeds = config['seeds'][1]
     if seeds < MIN_LCB_SEEDS:
@@ -791,7 +798,7 @@ def check_power(config: dict) -> dict:
         rule = {'minimum_paired_win_lift': -1.0 if g.get('min_point') is None else g['min_point'],
                 'minimum_paired_lcb': g['min_lcb']}
         prob, _, threshold = family_pass_probability(g['alternative'], g['planning_sigma'], seeds, rule,
-                                                     'paired_normal', 1, floor)
+                                                     'paired_normal', 1, floor, multiplicity)
         per_gate[g['field']] = {'pass_probability': round(prob, 4), 'point_threshold': round(threshold, 5)}
         joint *= prob
     if joint < target:
