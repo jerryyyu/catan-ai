@@ -106,21 +106,28 @@ class ResponseAudit:
 
 
 def run(root, old_root, scale, expand, six, out):
+    def parent(stack):
+        identity = verify(old_root, scale, expand, six, stack)[2]
+        check_lineage(old_root, root, recipe('six'), recipe('continue'))
+        return identity
+
+    fit_epoch(root, recipe('continue'), recipe('six'), parent, six/'epoch-2.pt', out)
+
+
+def fit_epoch(root, cfg, old, parent, checkpoint, out):
     start = time.monotonic()
     revision = source_revision()
     if revision['dirty'] or BACKEND != 'cython' or not torch.backends.mps.is_available():
         raise ValueError('requires clean Cython and MPS')
-    cfg, old = recipe('continue'), recipe('six')
     torch.set_num_threads(1)
     torch.manual_seed(cfg['seed'])
     out.mkdir(exist_ok=False, parents=True)
     with ExitStack() as stack:
-        _, _, identity = verify(old_root, scale, expand, six, stack)
+        identity = parent(stack)
         archives, hashes, roles = inventory(root, cfg, stack)
-        check_lineage(old_root, root, old, cfg)
         groups = panels(roles['dev'], old)
         model = JointModel(board_layout(), width=cfg['width']).to('mps')
-        raw = (six/'epoch-2.pt').read_bytes()
+        raw = checkpoint.read_bytes()
         if hashlib.sha256(raw).hexdigest() != identity['checkpoint']:
             raise ValueError('changed parent weights')
         model.load_state_dict(torch.load(io.BytesIO(raw), map_location='cpu', weights_only=True)['state_dict'])
@@ -159,7 +166,7 @@ def run(root, old_root, scale, expand, six, out):
         digest = sha256(path)
         after = measure()
     with ExitStack() as stack:
-        if (inventory(root, cfg, stack)[1] != hashes or verify(old_root, scale, expand, six, stack)[2] != identity
+        if (inventory(root, cfg, stack)[1] != hashes or parent(stack) != identity
                 or source_revision() != revision or sha256(path) != digest):
             raise ValueError('changed inputs or output')
     result = compare(before, after, cfg)
