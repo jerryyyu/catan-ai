@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from .bots import Policy, make_policy
 from .engine import Game, IllegalAction
 from .observation import Observation
-from . import pilot_store
+from . import hybrid_serving, pilot_store
 
 from .experiments import source_files
 from .local_checkpoint import CYTHON_PARAMETER_CHECKPOINT, select_parameter_checkpoint  # noqa: F401
@@ -73,6 +73,9 @@ def load_session(game_id):
     try:
         bots = {seat: make_policy(record['opponent'], record['seed'] * 31 + seat)
                 for seat in range(4) if seat != human_seat}
+        if record['opponent'] in hybrid_serving.RELEASES and any(
+                bot.joint_sha256 != record.get('joint_sha256') for bot in bots.values()):
+            raise ValueError('Saved joint weights differ')
         if record['opponent'] in CHECKPOINT_POLICIES:
             if not record.get('model_sha256') or any(
                     bot.model_hash != record['model_sha256'] for bot in bots.values()):
@@ -104,14 +107,14 @@ def load_session(game_id):
 CHECKPOINT_POLICIES = ('planner_parameter', 'planner_devfix', 'planner_unified', 'planner_unified_offer',
                        'planner_offer_guard', 'planner_offer_accept', 'planner_pv2_tiles',
                        'planner_pv2_tiles_va_t9', 'planner_pv2_tiles_va_p1', 'planner_pv2_tiles_va_p1_oh_et',
-                       'planner_pv2_tiles_va_p1_oh_et_t12s')
+                       'planner_pv2_tiles_va_p1_oh_et_t12s', *hybrid_serving.RELEASES)
 # Policies that also load local value-net weights (never committed; pinned by the
 # SHA256 in their .meta.json); their games record that SHA256 too.
 VALUE_WEIGHT_POLICIES = ('planner_pv2_tiles', 'planner_pv2_tiles_va_t9', 'planner_pv2_tiles_va_p1',
-                         'planner_pv2_tiles_va_p1_oh_et', 'planner_pv2_tiles_va_p1_oh_et_t12s')
+                         'planner_pv2_tiles_va_p1_oh_et', 'planner_pv2_tiles_va_p1_oh_et_t12s', *hybrid_serving.RELEASES)
 # Policies that also load local placement-value weights (P1); their games record that SHA256 as well.
 PLACEMENT_WEIGHT_POLICIES = ('planner_pv2_tiles_va_p1', 'planner_pv2_tiles_va_p1_oh_et',
-                             'planner_pv2_tiles_va_p1_oh_et_t12s')
+                             'planner_pv2_tiles_va_p1_oh_et_t12s', *hybrid_serving.RELEASES)
 
 
 def value_weights_hash(bot) -> str:
@@ -131,7 +134,8 @@ class NewGame(BaseModel):
                       'planner_devfix', 'planner_unified', 'planner_unified_offer',
                       'planner_offer_guard', 'planner_offer_accept', 'planner_pv2_tiles',
                       'planner_pv2_tiles_va_t9', 'planner_pv2_tiles_va_p1',
-                      'planner_pv2_tiles_va_p1_oh_et', 'planner_pv2_tiles_va_p1_oh_et_t12s'] | None = None
+                      'planner_pv2_tiles_va_p1_oh_et', 'planner_pv2_tiles_va_p1_oh_et_t12s',
+                      'planner_hybrid_158k', 'planner_hybrid_205'] | None = None
 
 
 # Since 2026-11-01 (owner-approved): the shared-score planner plus trade offers.
@@ -178,7 +182,10 @@ class NewGame(BaseModel):
 # export value_tiles_va_t12s (value_arms_serving.T12_ARMS, RELEASE_NPZ['t12s']); without it new
 # games fall back to planner_pv2_tiles_va_p1_oh_et, then as above.
 # History: docs/POLICIES.md.
-SERVED_POLICY = 'planner_pv2_tiles_va_p1_oh_et_t12s'
+T12S_POLICY = 'planner_pv2_tiles_va_p1_oh_et_t12s'
+SERVED_POLICY = hybrid_serving.PRIMARY
+HYBRID_UNAVAILABLE = '158k hybrid unavailable'
+BOTH_UNAVAILABLE = '158k and original hybrids unavailable'
 ET_FALLBACK_POLICY = 'planner_pv2_tiles_va_p1_oh_et'
 TUNED_FALLBACK_POLICY = 'planner_pv2_tiles_va_p1'
 PLACEMENT_FALLBACK_POLICY = 'planner_pv2_tiles_va_t9'
@@ -308,7 +315,8 @@ def public_detail(detail: str | None) -> str | None:
 def serving_status() -> tuple[str, str | None, str | None]:
     """The policy a new game gets when none is named, and why if it fell back.
 
-    Returns (policy, reason, detail). ``planner_pv2_tiles_va_p1_oh_et_t12s`` is served when the
+    Try the 158k hybrid then #205, each requiring verified joint weights and T12s.
+    The T12s fallback is available when the
     source-pinned parameter checkpoint loads on this server (pure-Python engine,
     matching source), its local T9 value weights, P1 placement weights and t12s value
     weights load and verify, and the committed trade-acceptance table matches its pin.
@@ -328,8 +336,16 @@ def serving_status() -> tuple[str, str | None, str | None]:
         if available:
             available, table_detail = acceptance_table_status()
             if available:
-                available, t12s_detail = value_weights_status(SERVED_POLICY)
+                available, t12s_detail = value_weights_status(T12S_POLICY)
                 if available:
+                    try:
+                        hybrid_serving.resolve(SERVED_POLICY)
+                    except ValueError as first:
+                        try:
+                            hybrid_serving.resolve(hybrid_serving.ORIGINAL)
+                        except ValueError as second:
+                            return T12S_POLICY, BOTH_UNAVAILABLE, f'{first}, {second}'
+                        return hybrid_serving.ORIGINAL, HYBRID_UNAVAILABLE, str(first)
                     return SERVED_POLICY, None, None
                 return ET_FALLBACK_POLICY, T12S_WEIGHTS_UNAVAILABLE, t12s_detail
             return TUNED_FALLBACK_POLICY, ACCEPTANCE_UNAVAILABLE, table_detail
@@ -424,6 +440,8 @@ def create_game(body: NewGame) -> dict:
                   'created_at': datetime.now(timezone.utc).isoformat(),
                   'purpose': 'local pilot; not confirmatory human transfer'},
     )
+    if body.opponent in hybrid_serving.RELEASES:
+        session.metadata['joint_sha256'] = next(iter(bots.values())).joint_sha256
     if hashes:
         session.metadata['model_sha256'] = next(iter(hashes))
     if value_hashes:

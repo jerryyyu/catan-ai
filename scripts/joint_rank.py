@@ -40,7 +40,7 @@ class RankedPlanner(UnionPlanner):
         # _argmax and must retain its original score units and margins.
         if not fixed or not self.ranking:
             return super()._pick(view, seat, fixed)
-        context = replace(view, events=self.read_history())
+        context = view if self.read_history is None else replace(view, events=self.read_history())
         self.prior = (view.actions, self._prior_scores(context, view.actions))
         try:
             return super()._pick(view, seat, fixed)

@@ -5,9 +5,10 @@ test('new games start from the server default and show its fallback reason', asy
   await page.goto('/');
   const select = page.getByLabel('Opponents');
   await expect(select).toHaveValue(info.default);
-  expect(info.served).toBe('planner_pv2_tiles_va_p1_oh_et_t12s');
-  await expect(page.locator('option[value="planner_pv2_tiles_va_p1_oh_et_t12s"]')).toHaveText('Trained planner, expansion, trade offers and newer value net (served default)');
-  await expect(page.locator('option[value="planner_pv2_tiles_va_p1_oh_et"]')).toHaveText('Trained planner, expansion and trade offers (previous default)');
+  expect(info.served).toBe('planner_hybrid_158k');
+  await expect(page.locator('option[value="planner_hybrid_158k"]')).toHaveText('Unified hybrid 158k (served default)');
+  await expect(page.locator('option[value="planner_pv2_tiles_va_p1_oh_et_t12s"]')).toHaveText('Trained planner, T12s (previous default)');
+  await expect(page.locator('option[value="planner_pv2_tiles_va_p1_oh_et"]')).toHaveText('Trained planner, expansion and trade offers');
   await expect(page.locator('option[value="planner_pv2_tiles_va_p1"]')).toHaveText('Trained planner, learned opening placement');
   await expect(page.locator('option[value="planner_pv2_tiles_va_t9"]')).toHaveText('Trained planner, retrained value net');
   await expect(page.locator('option[value="planner_pv2_tiles"]')).toHaveText('Trained planner with value search');

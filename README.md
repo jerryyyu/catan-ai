@@ -18,19 +18,21 @@ React table for solo play and private rooms. Target: Colonist ranked four-player
 | [docs/ENGINE.md](docs/ENGINE.md) | Rules coverage, privacy, search methods, rules validation |
 | [docs/PLAYING.md](docs/PLAYING.md) | Pilots, replays, private rooms, audits |
 
-Served solo bot: `planner_pv2_tiles_va_p1_oh_et_t12s` (P1 + expansion + trading with the t12s value net, owner
-promotion 2026-12-11; fallbacks `planner_pv2_tiles_va_p1_oh_et`, then `planner_pv2_tiles_va_p1`, then
-`planner_pv2_tiles_va_t9`, then `planner_pv2_tiles`, then `planner_offer_accept`). It uses P1's nets, the t12s value
-net and the committed `experiments/openhex-trade-acceptance.json`. The four nets are local files, never committed;
-install all four (the served default is active only when `checkpoints/value_tiles_va_t12s.npz` is present):
+New solo games use `planner_hybrid_158k` with PyTorch and the verified local
+exports. Run from the source checkout so the joint inference modules are importable.
+The fallback order starts with `planner_hybrid_205`, then the previous T12s bot.
+See [release 13](docs/AI_POLICIES.md#release-13) for the diagnostic evidence.
+Copy the pinned local exports into the checkout before starting the server.
 
 ```bash
+cp /path/to/u158.npz /path/to/field-172.npz checkpoints/
 cp /path/to/value_tiles_va_t12s.npz checkpoints/ # sha256 must equal npz_sha256 in checkpoints/value_tiles_va_t12s.meta.json
 cp /path/to/value_tiles_va_p1.npz checkpoints/   # sha256 must equal npz_sha256 in checkpoints/value_tiles_va_p1.meta.json
 cp /path/to/value_tiles_va_t9.npz checkpoints/   # sha256 must equal npz_sha256 in checkpoints/value_tiles_va_t9.meta.json
 cp /path/to/value_tiles_v1.npz checkpoints/      # sha256 must equal npz_sha256 in checkpoints/value_tiles_v1.meta.json
 shasum -a 256 checkpoints/value_tiles_va_t12s.npz checkpoints/value_tiles_va_p1.npz checkpoints/value_tiles_va_t9.npz checkpoints/value_tiles_v1.npz
-uv run python -c "from catan_ai.api import bots_info; print(bots_info())"   # expect 'default': 'planner_pv2_tiles_va_p1_oh_et_t12s'
+uv run --with torch python -c "from catan_ai.api import bots_info; print(bots_info())"  # expect planner_hybrid_158k
+uv run --with torch python -m uvicorn catan_ai.api:app --host 127.0.0.1 --port 8000
 ```
 
 The t12s npz is the release export of the T12 arm (`scripts/export_tiles_npz.py --pt t12s.pt --npz

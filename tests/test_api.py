@@ -60,6 +60,9 @@ def test_new_games_default_to_the_served_policy():
                   else 'planner_pv2_tiles_va_t9' if t9
                   else 'planner_pv2_tiles' if value_weights_status('planner_pv2_tiles')[0]
                   else 'planner_offer_accept')
+        if served == 'planner_pv2_tiles_va_p1_oh_et_t12s':
+            from catan_ai.api import served_default
+            served = served_default()[0]
         assert created['opponent'] == info['default'] == served and info['checkpoint_available']
         from catan_ai.unified_planner import AcceptanceOfferPlanner
         assert all(isinstance(p, AcceptanceOfferPlanner) for p in bots)
@@ -74,7 +77,7 @@ def test_unbound_checkpoint_falls_back_to_tactical_visibly(tmp_path, monkeypatch
     client = TestClient(app)
     info = client.get('/api/bots').json()
     assert {k: v for k, v in info.items() if k != 'fallback_detail'} == {
-        'default': 'tactical', 'served': 'planner_pv2_tiles_va_p1_oh_et_t12s', 'served_available': False,
+        'default': 'tactical', 'served': 'planner_hybrid_158k', 'served_available': False,
         'fallback_reason': 'Trained planner checkpoint is not bound to this server version',
         'checkpoint_available': False, 'p1et_available': False, 'p1_available': False, 't9_available': False, 'tiles_available': False}
     created = client.post('/api/games', json={'seed': 4}).json()

@@ -46,7 +46,7 @@ needs_weights = pytest.mark.skipif(not WEIGHTS, reason='local T9 + P1 weights ab
 # ------------------------------------------------------------------------------------------------ pure
 def test_p1_et_is_the_first_fallback_of_the_served_default():
     from catan_ai import api
-    assert api.SERVED_POLICY == NEW_SERVED and api.ET_FALLBACK_POLICY == SERVED and api.TUNED_FALLBACK_POLICY == P1
+    assert api.T12S_POLICY == NEW_SERVED and api.ET_FALLBACK_POLICY == SERVED and api.TUNED_FALLBACK_POLICY == P1
     assert api.PLACEMENT_FALLBACK_POLICY == 'planner_pv2_tiles_va_t9' and api.ACCEPTANCE_UNAVAILABLE == TABLE_REASON
     for group in (api.CHECKPOINT_POLICIES, api.VALUE_WEIGHT_POLICIES, api.PLACEMENT_WEIGHT_POLICIES):
         assert SERVED in group
@@ -87,7 +87,7 @@ def test_p1_et_served_when_weights_and_table_verify_and_never_loads_the_clone(se
     client = _client()
     info = client.get('/api/bots').json()
     assert (info['default'], info['served'], info['served_available'], info['fallback_reason']) == (
-        NEW_SERVED, NEW_SERVED, True, None)
+        NEW_SERVED, api.SERVED_POLICY, False, api.BOTH_UNAVAILABLE)
     assert info['p1et_available'] is True and info['p1_available'] is True and info['t9_available'] is True
     created = client.post('/api/games', json={'seed': 4, 'opponent': SERVED}).json()
     assert created['opponent'] == SERVED
@@ -109,7 +109,7 @@ def test_unverified_table_falls_back_to_p1_visibly(served_tmp, monkeypatch, tmp_
     client = _client()
     info = client.get('/api/bots').json()
     assert (info['default'], info['served'], info['served_available'], info['fallback_reason']) == (
-        P1, NEW_SERVED, False, TABLE_REASON)
+        P1, api.SERVED_POLICY, False, TABLE_REASON)
     assert info['p1_available'] is True and info['p1et_available'] is False and str(tmp_path) not in info['fallback_detail']
     assert info['fallback_detail'].startswith('FileNotFoundError' if damage == 'missing' else 'ValueError')
     created = client.post('/api/games', json={'seed': 4}).json()
@@ -189,3 +189,10 @@ def test_served_decisions_read_the_observation_only():
             phases.add(view.phase)
         game.apply(seat, pol[seat].choose(view, seat))
     assert checked >= 30 and 'actions' in phases and any(p.startswith('setup') for p in phases)
+
+
+@pytest.fixture(autouse=True)
+def without_joint_exports(tmp_path, monkeypatch):
+    # Exercise the legacy fallback chain even on a host with release 13 installed.
+    from catan_ai import hybrid_serving
+    monkeypatch.setattr(hybrid_serving, 'CHECKPOINTS', tmp_path / 'no-joint')
