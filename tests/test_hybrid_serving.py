@@ -1,17 +1,50 @@
 """Row 13 serving and the pinned T12s fallback."""
 import hashlib
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
+import test_p1_t10_serving
+
 from catan_ai import api, hybrid_serving as hs
 from catan_ai.bots import make_policy
-import test_p1_t10_serving
 from catan_ai.engine import BACKEND
 
 served_tmp = test_p1_t10_serving.served_tmp
 ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(autouse=True)
+def source_checkout(monkeypatch):
+    # The documented serving command imports scripts from the checkout root.
+    monkeypatch.syspath_prepend(str(ROOT))
+
+
+def test_runtime_imports_are_pinned():
+    pytest.importorskip('torch')
+    # A fresh interpreter excludes unrelated modules imported by test collection.
+    probe = """
+from pathlib import Path
+import sys
+from scripts.joint_rank import RankedPlanner
+from scripts.joint_model import JointModel
+from scripts.t13_policy_data import board_layout
+
+root = Path.cwd()
+for module in list(sys.modules.values()):
+    if filename := getattr(module, '__file__', None):
+        path = Path(filename).resolve()
+        if path.is_relative_to(root):
+            name = path.relative_to(root).as_posix()
+            if name.startswith(('scripts/', 'tools/')):
+                print(name)
+"""
+    loaded = set(subprocess.check_output([sys.executable, '-c', probe], cwd=ROOT, text=True).splitlines())
+    assert 'scripts/joint_rank.py' in loaded
+    assert loaded <= hs.DEPENDENCIES.keys()
 
 
 def test_match_predeclared_artifacts_and_picker():
