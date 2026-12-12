@@ -9,7 +9,7 @@ from scripts.joint_openhex import menu
 from tools.openhex.clone import Candidate, ClonePolicy, offer_key
 
 
-def model_scores(model, view, options, offer=None):
+def model_scores(model, view, options, offer=None, *, root_cache=None):
     import torch
     from scripts.joint_model import collate_joint
 
@@ -18,7 +18,14 @@ def model_scores(model, view, options, offer=None):
     device = next(model.parameters()).device
     with torch.inference_mode():
         x = {k: v.to(device) for k, v in batch.items()}
-        tokens = model.encode(x['graph'], x['history'])
+        if (root_cache and root_cache['model'] is model
+                and torch.equal(root_cache['graph'], x['graph'])
+                and torch.equal(root_cache['history'], x['history'])):
+            tokens = root_cache['tokens']
+        else:
+            tokens = model.encode(x['graph'], x['history'])
+            if root_cache is not None and not root_cache:
+                root_cache.update(model=model, graph=x['graph'], history=x['history'], tokens=tokens)
         logits = model.policy_logits(tokens, x['actions'], x['legal_mask'])
         return logits.log_softmax(-1)[0].tolist()
 

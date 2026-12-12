@@ -59,3 +59,53 @@ def test_rank_probe_real_picker():
     result = probe.compare(obs, BUY)
     assert result['pick_kind'] in {a['type'] for a in obs.actions}
     assert probe.prior is None
+
+
+def test_root_reuse_rescores_menu_and_checks_history_and_graph(monkeypatch):
+    from dataclasses import replace
+    from catan_ai.engine import Game
+    from catan_ai.observation import Observation
+    from scripts.joint_model import JointModel
+    from scripts.joint_beam import model_scores
+    from scripts.t13_policy_data import board_layout
+
+    game = Game.new(list('abcd'), 172)
+    obs = Observation.from_game(game, game.current)
+    model = JointModel(board_layout()).eval()
+    original = model.encode
+    calls = []
+
+    def count(*args):
+        calls.append(1)
+        return original(*args)
+
+    subset = obs.actions[:3]
+    expected = model_scores(model, obs, subset)
+    monkeypatch.setattr(model, 'encode', count)
+    cache = {}
+    model_scores(model, obs, obs.actions, root_cache=cache)
+    assert model_scores(model, obs, subset, root_cache=cache) == expected
+    assert len(calls) == 1
+    new = replace(obs, events=(*obs.events, dict(seat=obs.seat, action=END)))
+    model_scores(model, new, subset, root_cache=cache)
+    model_scores(model, replace(obs, robber_tile=(obs.robber_tile+1) % 19), subset, root_cache=cache)
+    assert len(calls) == 3
+
+
+def test_reuse_scope_on_exception(monkeypatch):
+    from scripts.joint_reuse import ReusePlanner
+    from scripts.joint_rank import RankedPlanner
+
+    bot = object.__new__(ReusePlanner)
+    bot.model = torch.nn.Identity().eval()
+
+    def fail(*args):
+        assert bot.root_cache == {}
+        assert bot._beam_scores(None, [END, dict(type='play_knight')]) == [0., 0.]
+        assert bot._beam_scores(None, [ROAD]) == [0.]
+        raise RuntimeError('failed picker')
+
+    monkeypatch.setattr(RankedPlanner, '_pick', fail)
+    with pytest.raises(RuntimeError, match='failed picker'):
+        bot._pick(None, 0)
+    assert bot.root_cache is None

@@ -56,12 +56,15 @@ class UnionPlanner(OpenHexTunedP1T12sPlanner):
         self.read_history = read_history
         self.enabled = True
 
+    def _beam_scores(self, obs, moves):
+        return model_scores(self.model, obs, moves)
+
     def _openhex_sequences(self, view, seat):
         base = super()._openhex_sequences(view, seat)
         if not self.enabled:
             return base
         return union_paths(view, base, self.read_history(), self,
-                           lambda obs, moves: model_scores(self.model, obs, moves),
+                           self._beam_scores,
                            self.cfg['width'], self.cfg['depth'])
 
 
@@ -141,13 +144,13 @@ def summarize(games, cfg):
                 passed=bool(lo > 0 and means['hit'] >= means['base_hit'] and p95 < cfg['max_p95_ms']))
 
 
-def run(root, greedy, fit, out, *, probe=Probe, summary=summarize, ranked=False):
+def run(root, greedy, fit, out, *, probe=Probe, summary=summarize, ranked=False, reuse=False):
     start = time.monotonic()
     refuse_existing(out)
     revision = source_revision()
     if revision['dirty'] or BACKEND != 'cython':
         raise ValueError('clean Cython checkout required')
-    spec = 'rank' if ranked else 'union'
+    spec = 'reuse' if reuse else 'rank' if ranked else 'union'
     cfg = json.loads(Path(f'experiments/joint-172-{spec}.json').read_bytes())
     shard = cfg.get('shard', 0)
     source = f'greedy-{shard}'
