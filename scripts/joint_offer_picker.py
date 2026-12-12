@@ -59,7 +59,7 @@ class Probe(JointExtractor):
         return super().build(decision, obs, seat, **kwargs)
 
 
-def inspect_game(replay, data, bot, model, bundle):
+def inspect_game(replay, data, bot, model, bundle, compare=None):
     extractor = Probe(replay)
     rows = []
 
@@ -83,13 +83,23 @@ def inspect_game(replay, data, bot, model, bundle):
             if not set(keys) <= allowed or len(set(keys)) != len(keys):
                 raise ValueError('invalid production offers')
             events = tuple(extractor.history[:i])
-            start = time.monotonic()
-            revised = rerank(obs, events, candidates, model, bundle)
-            ms = (time.monotonic()-start)*1000
+            if compare is None:
+                baseline = candidates
+                start = time.monotonic()
+                revised = rerank(obs, events, candidates, model, bundle)
+                ms = (time.monotonic()-start)*1000
+            else:
+                baseline, revised, ms = compare(obs, events, candidates, moves, extractor.prior_offers,
+                                                bot, model, bundle)
+            expanded = [key(m) for _, m in revised]
+            if (not set(keys) <= set(expanded) <= allowed - extractor.prior_offers
+                    or len(set(expanded)) != len(expanded) or bool(keys) != bool(expanded)):
+                raise ValueError('invalid expanded menu')
             teacher = key(moves[chosen])
-            rows.append(dict(index=i, candidates=len(keys), covered=teacher in keys,
+            rows.append(dict(index=i, candidates=len(expanded), covered=teacher in expanded,
+                             prior_candidates=len(keys), prior_covered=teacher in keys,
                              asks_multiple=sum(moves[chosen]['receive'].values()) > 1,
-                             original=bool(keys and keys[0] == teacher),
+                             original=bool(baseline and key(baseline[0][1]) == teacher),
                              revised=bool(revised and key(revised[0][1]) == teacher), ms=ms))
 
     final = fold_steps(replay, capture)
@@ -123,26 +133,26 @@ def summarize(games, cfg):
                 passed=bool(ci[0] > cfg['minimum_gain'] and p95 < cfg['p95_ms']))
 
 
-def run(root, fit, head, greedy, out):
+def run(root, fit, head, greedy, out, *, spec=CFG, compare=None):
     start = time.monotonic()
     refuse_existing(out)
     revision = source_revision()
     if revision['dirty'] or BACKEND != 'cython':
         raise ValueError('clean Cython required')
     torch.set_num_threads(1)
-    torch.manual_seed(CFG['seed'])
-    identity = scale_identity(fit, root, CFG)
+    torch.manual_seed(spec['seed'])
+    identity = scale_identity(fit, root, spec)
     cfg = json.loads(Path('experiments/joint-172-scale.json').read_bytes())
     report = json.loads((head/'DONE.json').read_bytes())
-    if (sha256(head/'DONE.json') != CFG['receipt'] or not report['passed'] or report['identity'] != identity
+    if (sha256(head/'DONE.json') != spec['receipt'] or not report['passed'] or report['identity'] != identity
             or sha256(head/'bundle.pt') != report['bundle_sha256']):
         raise ValueError('invalid bundle fit')
     model = JointModel(board_layout(), width=cfg['width']).eval()
     model.load_state_dict(torch.load(fit/'epoch-3.pt', map_location='cpu', weights_only=True)['state_dict'])
     bundle = Bundle(cfg['width']).eval()
     bundle.load_state_dict(torch.load(head/'bundle.pt', map_location='cpu', weights_only=True)['state_dict'])
-    bot = make_policy(PRODUCTION, CFG['seed'])
-    shard = CFG['shard']
+    bot = make_policy(PRODUCTION, spec['seed'])
+    shard = spec['shard']
     name = f'greedy-{shard}'
     seal = greedy/f'shard-{shard:05d}.receipt.json'
     games = {}
@@ -157,16 +167,16 @@ def run(root, fit, head, greedy, out):
             if seed in expected:
                 if seed in games:
                     raise ValueError('duplicate game')
-                games[seed] = inspect_game(replay, unpack(archives[name].read(str(seed))), bot, model, bundle)
+                games[seed] = inspect_game(replay, unpack(archives[name].read(str(seed))), bot, model, bundle, compare)
                 if len(games) % 10 == 0:
                     print('games', len(games), flush=True)
-    if (set(games) != expected or revision != source_revision() or identity != scale_identity(fit, root, CFG)
-            or sha256(head/'DONE.json') != CFG['receipt'] or sha256(head/'bundle.pt') != report['bundle_sha256']
+    if (set(games) != expected or revision != source_revision() or identity != scale_identity(fit, root, spec)
+            or sha256(head/'DONE.json') != spec['receipt'] or sha256(head/'bundle.pt') != report['bundle_sha256']
             or sha256(seal) != cfg['source_sha256'][name]):
         raise ValueError('changed or incomplete inputs')
-    result = dict(revision=revision, backend=BACKEND, config=CFG, fit=identity, production=bot.admission_identity(),
+    result = dict(revision=revision, backend=BACKEND, config=spec, fit=identity, production=bot.admission_identity(),
                   inputs=hashes, games=games, elapsed_s=time.monotonic()-start, truncated_seeds=[],
-                  summary=summarize(games, CFG))
+                  summary=summarize(games, spec))
     publish(out, lambda p: p.write_text(json.dumps(result, allow_nan=False)))
     print(result['summary'])
 
