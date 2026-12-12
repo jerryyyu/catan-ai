@@ -2,6 +2,7 @@
 
 from contextlib import redirect_stdout
 from hashlib import sha256
+import importlib.util
 import json
 from pathlib import Path
 import sys
@@ -60,7 +61,16 @@ def check_v2_rules():
         raise RuntimeError('native engine failed the active-turn victory fixture')
 
 
-def main(spec, expected_core=None, variant=None, overlay=None, local_critic=None, critic_sha256=None):
+def load_kernel(path, module_name, class_name):
+    filename = Path(__file__).with_name(f'{module_name}.py')
+    spec = importlib.util.spec_from_file_location(module_name, filename)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return getattr(module, class_name)(Path(path))
+
+
+def main(spec, expected_core=None, variant=None, overlay=None, local_critic=None, critic_sha256=None,
+         graph_kernel=None, residual_kernel=None):
     if overlay:
         root = Path(overlay).resolve()
         sys.path[:0] = [str(root / 'native'), str(root / 'upstream')]
@@ -81,7 +91,13 @@ def main(spec, expected_core=None, variant=None, overlay=None, local_critic=None
         judge = TradeJudge(native, device='cpu')
     else:
         factory = load_local_critic(local_critic, critic_sha256)
-        judge = factory(native, tight_batch=variant in ('openhex-v1-tight-batch', 'openhex-v2-tight-batch'))
+        sparse = load_kernel(graph_kernel, 'catanrl_native_graph', 'SparseAggregation') if graph_kernel else None
+        residual = load_kernel(residual_kernel, 'catanrl_residual', 'FusedResidual') if residual_kernel else None
+        shared = sparse is not None or variant == 'openhex-v2-shared-topology'
+        if shared:
+            judge = factory(native, tight_batch=True, shared_topology=True, sparse=sparse, residual=residual)
+        else:
+            judge = factory(native, tight_batch=variant in ('openhex-v1-tight-batch', 'openhex-v2-tight-batch'))
     seats, clocks = {}, {}
     now = 0
     # One virtual second per poll matches the upstream daemon's default poll interval.
