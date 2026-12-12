@@ -491,3 +491,67 @@ payloads after removing policy labels. Both comparisons used ten workers.
 Ultra's 30-core qualification is separate.
 [Graph result](https://github.com/jerryyyu/catan-ai/pull/152#issuecomment-7626931536)
 · [Residual result](https://github.com/jerryyyu/catan-ai/pull/158#issuecomment-7628723906)
+
+### Producer handoff at 100,000 completed games
+
+Seal the original producer's first 100,000 healthy games as a 95,000 / 5,000
+training and milestone validation snapshot using the same sealer as #153.
+
+```sh
+python scripts/openhex_catanrl_corpus.py \
+  --config experiments/openhex-catanrl-selfplay-500k-v1.json \
+  --shards <original-raw-shards> --out <milestone-corpus> \
+  --early-snapshot 95000 5000
+```
+
+Preserve all of the original producer's receipts,
+including games after the selected prefix. The continuation has its own
+configuration, fresh seeds, replay shards and 380,000 / 20,000 training and
+final-test split. A later fit uses the two training roots and keeps both
+validation and final-test games out of training.
+
+At the 100k milestone, Jerry decides whether to stop the original producer
+for the handoff. Approved screens have first priority on Ultra, followed by
+CatanRL data generation and then the T14 rerun, per the
+[ownership board](https://github.com/jerryyyu/catan-ai/issues/1#issuecomment-7623489114).
+Schedule the qualification in the CatanRL slot. Before transferring the
+30-core host, compare tight batch, native graph and fused residual on the
+same 256 fresh seeds using the three `openhex-catanrl-ultra-v1-*.json`
+declarations. The refreshed local adapter uses the reserved interval
+[9,935,000, 9,935,256). The completed Ultra trial on [9,934,000, 9,934,256)
+keeps its original declarations at `a5abec3c907fb6bbc1b848ff16b3c3bf2095c7d5`
+and its sealed 400k continuation binding. Each accelerated arm needs at least 5% higher throughput than
+tight batch, exact normalized replays, matching action traces, winners and
+fallbacks, at least 99% healthy games and zero rejections or truncations.
+Bind the continuation to the sealed passing performance and candidate
+receipts in a new committed declaration. The continuation is staged as a
+draft until those pins exist. If neither candidate passes, continue
+with the original producer.
+
+After both producers are sealed, use
+`scripts/openhex_catanrl_combined.py` with the two corpus and raw shard
+directories plus the committed continuation config. It verifies every
+selected replay against its original index and producer. The resulting
+receipt describes 475,000 training games, 5,000 milestone validation
+games, and 20,000 final test games. It references the two existing
+manifests by hash, so either feature export can use its own verified input.
+
+If the original producer completes all 500,000 games, pass its full corpus
+and raw shards as `--original-full` and `--original-shards` to the same tool,
+alongside `--prefix`, `--prefix-shards`, and `--out`. It verifies that every
+milestone game matches the full sealed prefix. Use the receipt's two training
+intervals, [0, 95,000) and [100,000, 480,000), for later training. The original
+producer's unfiltered train split includes the reserved milestone games.
+
+After a passing Ultra qualification, use
+`scripts/openhex_catanrl_bind_continuation.py --qualification <qualification-dir>
+--out <new-continuation-config>`. The qualification directory holds `ref/`,
+`graph/`, `fused/` and the two comparison receipts `perf-graph.json` and
+`perf-fused-vs-graph.json` produced by `openhex_catanrl_selfplay_perf.py`.
+Compare tight batch to native graph, then native graph to fused residual.
+The binder verifies the same graph receipt connects both comparisons, requires
+exact normalized replay parity and applies the predeclared rate target against
+tight batch. If fusion wins, it writes the composed `perf-fused.json`. Commit
+the ready declaration to an isolated checkout. For the continuation launch,
+the runner's `--perf` and `--qualification` inputs come from the selected
+arm recorded in the new configuration.

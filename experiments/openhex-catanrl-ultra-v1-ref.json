@@ -1,0 +1,20 @@
+{
+  "kind": "openhex-catanrl-selfplay",
+  "status": "ready",
+  "seeds": [
+    9935000,
+    256
+  ],
+  "workers": 30,
+  "shard_games": 256,
+  "max_actions": 5000,
+  "audit_games_per_shard": 4,
+  "qualification": {
+    "minimum_completed_fraction": 0.99,
+    "max_rejected_actions": 0,
+    "max_truncated_games": 0
+  },
+  "purpose": "Compare tight batch, native graph and fused residual on Ultra using 30 workers and the same 256 fresh boards.",
+  "variant": "openhex-v1-tight-batch",
+  "local_critic_sha256": "353ef9e0e3c54544781ab83893252e1e92a3d14bc76e5a264e5614351565ae96"
+}

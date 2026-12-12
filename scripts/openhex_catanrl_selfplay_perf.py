@@ -68,7 +68,7 @@ def compare(reference_config, reference_dir, candidate_config, candidate_dir):
     if maximum_truncated is not None:
         healthy = healthy and max(base['truncated_games'], cand['truncated_games']) <= maximum_truncated
     parity = all(fraction >= spec[key] for key in ('required_equal_action_traces', 'required_equal_outcomes'))
-    if cand_cfg.get('residual_kernel') and parity and healthy:
+    if (cand_cfg.get('residual_kernel') or spec.get('required_equal_replays')) and parity and healthy:
         parity = (base['completed_games'] == cand['completed_games']
                   and all(a == b for a, b in zip(replay_payloads(reference_dir, base_cfg['variant']),
                                                 replay_payloads(candidate_dir, cand_cfg['variant']), strict=True)))
