@@ -95,3 +95,28 @@ def test_weight_gate_checks_both_sources_and_rejects_unpaired_labels():
     changed[0]['metrics']['greedy']['n'] += 1
     with pytest.raises(ValueError, match='unpaired evaluation'):
         comparison(control, changed, arm, cfg)
+
+
+@pytest.mark.parametrize('sample', [0, 1, 6, 16])
+def test_sparse_sample_exact_with_repeated_changes_and_empty_rows(sample):
+    import numpy as np
+    from scripts.joint_fit import sample_game
+
+    game = Game.new(list('abcd'), 172)
+    rows = []
+    for i in range(16):
+        obs = Observation.from_game(game, game.current)
+        x = joint_inputs(obs)
+        x['graph'][0][0] = (-1.0 if i % 2 else 1.0) * (i % 3)
+        rows.append((x, dict(value=i % 4, policy=0)))
+        game.apply(game.current, obs.actions[0])
+    raw = pack(rows)
+    full = unpack(raw)
+    cfg = dict(uniform_value_rows=sample, samples_per_route=[0]*5, placement_afterstates=0)
+    a, b = random.Random(172), random.Random(172)
+    data, indices, graphs = sample_game(raw, cfg, a)
+    assert indices == select(full, cfg, b) and a.getstate() == b.getstate()
+    assert graphs.shape == full['graph'][indices].shape
+    assert graphs.tobytes() == full['graph'][indices].tobytes()
+    for key in ('history', 'belief', 'actions', 'offsets', 'labels'):
+        assert np.array_equal(data[key], full[key])
