@@ -226,6 +226,9 @@ def make_policy(name: str, seed: int) -> Policy:
     if name in OPENHEX_TUNED_P1:
         from .openhex_tuned import make as make_openhex_tuned
         return make_openhex_tuned(OPENHEX_TUNED_P1[name], rng, base='p1')
+    if name in ('planner_hybrid_158k', 'planner_hybrid_205'):
+        from .hybrid_serving import make_hybrid
+        return make_hybrid(name, rng)
     if name in OPENHEX_TUNED_P1_T12S:
         from .openhex_tuned import make as make_openhex_tuned
         return make_openhex_tuned(OPENHEX_TUNED_P1_T12S[name], rng, base='p1_t12s')

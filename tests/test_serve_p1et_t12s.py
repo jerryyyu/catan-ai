@@ -50,7 +50,7 @@ needs_weights = pytest.mark.skipif(not WEIGHTS, reason='local T9 + P1 + t12s wei
 def test_p1et_t12s_is_the_served_default():
     from catan_ai import api
     from catan_ai.bots import OPENHEX_TUNED_P1_T12S
-    assert api.SERVED_POLICY == SERVED and api.ET_FALLBACK_POLICY == P1ET
+    assert api.T12S_POLICY == SERVED and api.ET_FALLBACK_POLICY == P1ET
     assert api.TUNED_FALLBACK_POLICY == 'planner_pv2_tiles_va_p1' and api.T12S_WEIGHTS_UNAVAILABLE == T12S_REASON
     for group in (api.CHECKPOINT_POLICIES, api.VALUE_WEIGHT_POLICIES, api.PLACEMENT_WEIGHT_POLICIES):
         assert SERVED in group and P1ET in group
@@ -87,8 +87,8 @@ def test_served_when_every_weight_verifies(served_tmp, monkeypatch, tmp_path):
     monkeypatch.setattr(ot.OpenHexTunedPlanner, '_load_clone', lambda *a, **k: pytest.fail('clone loaded'))
     client = _client()
     assert client.get('/api/bots').json() == {
-        'default': SERVED, 'served': SERVED, 'served_available': True, 'fallback_reason': None,
-        'fallback_detail': None, 'checkpoint_available': True, 'p1et_available': True, 'p1_available': True,
+        'default': SERVED, 'served': 'planner_hybrid_158k', 'served_available': False, 'fallback_reason': api.BOTH_UNAVAILABLE,
+        'fallback_detail': 'planner_hybrid_158k unavailable (FileNotFoundError), planner_hybrid_205 unavailable (FileNotFoundError)', 'checkpoint_available': True, 'p1et_available': True, 'p1_available': True,
         't9_available': True, 'tiles_available': True}
     created = client.post('/api/games', json={'seed': 4}).json()
     assert created['opponent'] == SERVED
@@ -128,7 +128,7 @@ def test_unverified_t12s_weights_fall_back_to_p1et_visibly(served_tmp, monkeypat
     client = _client()
     info = client.get('/api/bots').json()
     assert info == {
-        'default': P1ET, 'served': SERVED, 'served_available': False, 'fallback_reason': T12S_REASON,
+        'default': P1ET, 'served': 'planner_hybrid_158k', 'served_available': False, 'fallback_reason': T12S_REASON,
         'fallback_detail': detail, 'checkpoint_available': True, 'p1et_available': True, 'p1_available': True,
         't9_available': True, 'tiles_available': True}
     assert str(tmp_path) not in json.dumps(info)
@@ -196,7 +196,7 @@ def test_real_weights_serve_p1et_t12s(tmp_path, monkeypatch):
     try:
         client = _client()
         info = client.get('/api/bots').json()
-        assert (info['default'], info['served_available'], info['fallback_reason']) == (SERVED, True, None)
+        assert (info['default'], info['served_available'], info['fallback_reason']) == (SERVED, False, api.BOTH_UNAVAILABLE)
         created = client.post('/api/games', json={'seed': 4}).json()
         assert created['opponent'] == SERVED
         session = api.sessions[created['game_id']]
@@ -265,3 +265,10 @@ def test_identical_to_the_arena_candidate_over_a_full_game(seed, monkeypatch):
         decisions += 1
     assert game.winner is not None and decisions > 100
     assert [b.stats for b in served] == [b.stats for b in arena]
+
+
+@pytest.fixture(autouse=True)
+def without_joint_exports(tmp_path, monkeypatch):
+    # Exercise the legacy fallback chain even on a host with release 13 installed.
+    from catan_ai import hybrid_serving
+    monkeypatch.setattr(hybrid_serving, 'CHECKPOINTS', tmp_path / 'no-joint')

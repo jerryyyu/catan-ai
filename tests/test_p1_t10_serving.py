@@ -213,10 +213,10 @@ def _corrupt(stem):
 
 def test_p1_is_the_first_fallback_of_the_served_default():
     from catan_ai import api
-    assert api.SERVED_POLICY == SERVED and api.TUNED_FALLBACK_POLICY == P1
+    assert api.T12S_POLICY == SERVED and api.TUNED_FALLBACK_POLICY == P1
     assert api.PLACEMENT_FALLBACK_POLICY == 'planner_pv2_tiles_va_t9'
     assert {SERVED, P1ET, P1} <= set(api.CHECKPOINT_POLICIES) and {SERVED, P1ET, P1} <= set(api.VALUE_WEIGHT_POLICIES)
-    assert api.PLACEMENT_WEIGHT_POLICIES == (P1, P1ET, SERVED) and api.P1_WEIGHTS_UNAVAILABLE == P1_REASON
+    assert api.PLACEMENT_WEIGHT_POLICIES == (P1, P1ET, SERVED, *api.hybrid_serving.RELEASES) and api.P1_WEIGHTS_UNAVAILABLE == P1_REASON
 
 
 def test_p1_served_when_t9_and_p1_weights_verify(served_tmp):
@@ -226,8 +226,8 @@ def test_p1_served_when_t9_and_p1_weights_verify(served_tmp):
     _, shas = served_tmp
     client = _client()
     assert client.get('/api/bots').json() == {
-        'default': SERVED, 'served': SERVED, 'served_available': True, 'fallback_reason': None,
-        'fallback_detail': None, 'checkpoint_available': True, 'p1et_available': True, 'p1_available': True,
+        'default': SERVED, 'served': 'planner_hybrid_158k', 'served_available': False, 'fallback_reason': api.BOTH_UNAVAILABLE,
+        'fallback_detail': 'planner_hybrid_158k unavailable (FileNotFoundError), planner_hybrid_205 unavailable (FileNotFoundError)', 'checkpoint_available': True, 'p1et_available': True, 'p1_available': True,
         't9_available': True, 'tiles_available': True}
     created = client.post('/api/games', json={'seed': 4})
     assert created.status_code == 200 and created.json()['opponent'] == SERVED
@@ -265,7 +265,7 @@ def test_each_fallback_has_its_visible_reason(served_tmp, tmp_path, monkeypatch)
             monkeypatch.setenv('CATAN_PARAMETER_MODEL', str(tmp_path / 'missing.json'))
         info = client.get('/api/bots').json()
         assert (info['default'], info['served'], info['served_available'], info['fallback_reason']) == \
-            (default, SERVED, False, reason)
+            (default, api.SERVED_POLICY, False, reason)
         assert info['fallback_detail'] and str(tmp_path) not in info['fallback_detail']
         created = client.post('/api/games', json={'seed': 4}).json()
         assert created['opponent'] == default
@@ -355,7 +355,7 @@ def test_real_local_p1_weights_are_served(tmp_path, monkeypatch):
     try:
         client = _client()
         info = client.get('/api/bots').json()
-        assert info['default'] == default and info['served_available'] is t12s and info['t9_available'] is True
+        assert info['default'] == default and info['served_available'] is False and info['t9_available'] is True
         assert info['p1_available'] is True and info['p1et_available'] is True
         created = client.post('/api/games', json={'seed': 4}).json()
         assert created['opponent'] == default
@@ -409,3 +409,10 @@ def test_self_consistent_export_with_another_digest_is_refused(served_tmp, monke
         make_policy(SERVED, 1)
     with pytest.raises(ValueError, match='is not the released export'):
         make_policy(P1, 1)
+
+
+@pytest.fixture(autouse=True)
+def without_joint_exports(tmp_path, monkeypatch):
+    # Exercise the legacy fallback chain even on a host with release 13 installed.
+    from catan_ai import hybrid_serving
+    monkeypatch.setattr(hybrid_serving, 'CHECKPOINTS', tmp_path / 'no-joint')

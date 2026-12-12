@@ -121,7 +121,7 @@ def test_t9_is_the_first_fallback_without_p1_weights(synthetic, t9):
     assert api.served_default() == ('planner_pv2_tiles_va_t9', P1_REASON)
     client = TestClient(app)
     assert client.get('/api/bots').json() == {
-        'default': 'planner_pv2_tiles_va_t9', 'served': SERVED, 'served_available': False,
+        'default': 'planner_pv2_tiles_va_t9', 'served': 'planner_hybrid_158k', 'served_available': False,
         'fallback_reason': P1_REASON, 'fallback_detail': P1_ABSENT, 'checkpoint_available': True,
         'p1et_available': False, 'p1_available': False, 't9_available': True, 'tiles_available': True}
     created = client.post('/api/games', json={'seed': 4})
@@ -172,7 +172,7 @@ def test_missing_t9_weights_fall_back_to_tiles(synthetic, tmp_path):
     client = TestClient(app)
     info = client.get('/api/bots').json()
     assert info == {
-        'default': 'planner_pv2_tiles', 'served': SERVED, 'served_available': False,
+        'default': 'planner_pv2_tiles', 'served': 'planner_hybrid_158k', 'served_available': False,
         'fallback_reason': T9_REASON,
         'fallback_detail': "FileNotFoundError: [Errno 2] No such file or directory: 'value_tiles_va_t9.meta.json'",
         'checkpoint_available': True, 'p1et_available': False, 'p1_available': False, 't9_available': False, 'tiles_available': True}
@@ -215,7 +215,7 @@ def test_both_weights_missing_fall_back_to_offer_accept(tmp_path):
     client = TestClient(app)
     info = client.get('/api/bots').json()
     assert info == {
-        'default': 'planner_offer_accept', 'served': SERVED, 'served_available': False,
+        'default': 'planner_offer_accept', 'served': 'planner_hybrid_158k', 'served_available': False,
         'fallback_reason': TILES_REASON,
         'fallback_detail': "FileNotFoundError: [Errno 2] No such file or directory: 'absent.npz'",
         'checkpoint_available': True, 'p1et_available': False, 'p1_available': False, 't9_available': False, 'tiles_available': False}
@@ -275,7 +275,7 @@ def test_unbound_checkpoint_falls_back_to_tactical(synthetic, t9, tmp_path, monk
     client = TestClient(app)
     info = client.get('/api/bots').json()
     assert {k: v for k, v in info.items() if k != 'fallback_detail'} == {
-        'default': 'tactical', 'served': SERVED, 'served_available': False,
+        'default': 'tactical', 'served': 'planner_hybrid_158k', 'served_available': False,
         'fallback_reason': UNBOUND_REASON, 'checkpoint_available': False, 'p1et_available': False, 'p1_available': False, 't9_available': False,
         'tiles_available': False}
     assert info['fallback_detail'] == "FileNotFoundError: [Errno 2] No such file or directory: 'missing.json'"
@@ -357,3 +357,10 @@ def test_fallback_detail_hides_server_paths():
     assert api.public_detail('ValueError: tiles value weights do not match their metadata') == \
         'ValueError: tiles value weights do not match their metadata'
     assert api.public_detail(None) is None
+
+
+@pytest.fixture(autouse=True)
+def without_joint_exports(tmp_path, monkeypatch):
+    # Exercise the legacy fallback chain even on a host with release 13 installed.
+    from catan_ai import hybrid_serving
+    monkeypatch.setattr(hybrid_serving, 'CHECKPOINTS', tmp_path / 'no-joint')

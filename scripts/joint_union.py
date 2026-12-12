@@ -67,7 +67,7 @@ class UnionPlanner(OpenHexTunedP1T12sPlanner):
         return self._extend(view, base)
 
     def _extend(self, view, base):
-        return union_paths(view, base, self.read_history(), self,
+        return union_paths(view, base, view.events if self.read_history is None else self.read_history(), self,
                            self._beam_scores,
                            self.cfg['width'], self.cfg['depth'])
 

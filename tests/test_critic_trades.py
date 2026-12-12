@@ -61,7 +61,7 @@ def test_registry_names_switches_and_never_served():
     from catan_ai.bots import CRITIC_TRADES
     assert CRITIC_TRADES == NAMES
     served = set(api.NewGame.model_fields['opponent'].annotation.__args__[0].__args__)
-    assert not served & set(NAMES) and api.SERVED_POLICY == PROD
+    assert not served & set(NAMES) and api.T12S_POLICY == PROD
 
 
 def test_switch_parsing():

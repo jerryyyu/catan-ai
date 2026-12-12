@@ -7,6 +7,13 @@ and top-level receipts plus run-directory summaries and readouts are indexed in
 
 ## Served default
 
+New solo games use `planner_hybrid_158k` by owner decision on 2026-12-12.
+The 158k joint policy expands and reranks T12s plans. No change to multiplayer
+rooms or the ladder. See [release 13](AI_POLICIES.md#release-13) for evidence.
+The first fallback is `planner_hybrid_205` and the second is the former default below.
+
+## Previous solo default
+
 - **Policy:** `planner_pv2_tiles_va_p1_oh_et_t12s` (P1+E+T+t12s) for new solo web and API games, promoted by the owner
   (Jerry) on 2026-12-11 ("Yes let's mark as default based on the 2.7 lift"). It is `planner_pv2_tiles_va_p1_oh_et`
   (the previous default, below) with only its actions-phase value net replaced by the T12 arm t12s (a 4-layer tiles
