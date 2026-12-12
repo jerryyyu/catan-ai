@@ -18,7 +18,7 @@ from scripts.artifact_guard import refuse_existing, sha256  # noqa: E402
 from scripts.openhex_arena import _write, run  # noqa: E402
 from tools.openhex import catanrl  # noqa: E402
 from tools.openhex.arena import (  # noqa: E402
-    STRICT_ENV, _pin_economic_binding, check_artifacts, load_config, pair, parse_seat, source_revision, verify_inventory,
+    STRICT_ENV, _pin_economic_binding, check_artifacts, load_config, pair, parse_seat, resolve_workers, source_revision, verify_inventory,
 )
 
 CONFIG = ROOT / 'experiments/openhex-catanrl-paired-v1.json'
@@ -57,7 +57,7 @@ def main():
         raise SystemExit('the economic checkpoint differs from the declared release')
     artifacts = check_artifacts(config)
     os.environ[STRICT_ENV] = '1'
-    workers = config['budget']['workers']
+    workers = resolve_workers(config['budget']['workers'])
     start = perf_counter()
     rc = run(CONFIG, args.out, workers, (0, 1), None, True)
     elapsed = perf_counter() - start

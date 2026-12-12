@@ -335,7 +335,8 @@ def participant_seed(seed: int, rotation: int, slot: int) -> int:
 # One game
 # ---------------------------------------------------------------------------------------------
 
-def play_game(seed: int, rotation: int, specs: list[str], max_actions: int = 5000) -> tuple[dict, list[float]]:
+def play_game(seed: int, rotation: int, specs: list[str], max_actions: int = 5000, *,
+              capture_replay=None) -> tuple[dict, list[float]]:
     """Play one arena game; returns (per-game row, our seats' think times in ms)."""
     from .client import LocalTable, SeatDriver
     t0 = time.perf_counter()
@@ -426,6 +427,8 @@ def play_game(seed: int, rotation: int, specs: list[str], max_actions: int = 500
             'completed_trades': sum(e['event']['type'] == 'tradeExecuted'
                                     and color in (e['event'].get('player'), e['event'].get('partner')) for e in events),
         }
+    if capture_replay is not None and row['healthy'] and winner is not None:
+        capture_replay(table)
     row['seconds'] = round(time.perf_counter() - t0, 3)
     return row, think
 
@@ -490,6 +493,15 @@ def shard_seeds(seeds: list[int], shard: tuple[int, int] = (0, 1)) -> list[int]:
         raise ValueError('shard must be K/N with 0 <= K < N')
     first, count = seeds
     return [s for i, s in enumerate(range(first, first + count)) if i % n == k]
+
+
+def resolve_workers(value):
+    """Resolve an explicit worker count or one worker per CPU available to this process."""
+    available_cpus = getattr(os, 'process_cpu_count', os.cpu_count)
+    workers = (available_cpus() or 1) if value == 'all' else int(value)
+    if workers < 1:
+        raise ValueError('workers must be a positive integer or all')
+    return workers
 
 
 def run_games(tasks: list[tuple], workers: int) -> list[tuple[dict, list[float]]]:

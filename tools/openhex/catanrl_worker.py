@@ -1,6 +1,7 @@
 """Line-oriented worker executed in catanrl's own pinned Python environment."""
 
 from contextlib import redirect_stdout
+from hashlib import sha256
 import json
 from pathlib import Path
 import sys
@@ -24,7 +25,16 @@ def check_compatibility(expected_core):
         raise RuntimeError('native engine failed the OpenHex road endpoint fixture')
 
 
-def main(spec, expected_core=None):
+def load_local_critic(path, expected_sha256):
+    source = Path(path).read_bytes()
+    if sha256(source).hexdigest() != expected_sha256:
+        raise ValueError('local CatanRL critic changed before worker start')
+    namespace = {}
+    exec(compile(source, path, 'exec'), namespace)
+    return namespace['value_only_judge']
+
+
+def main(spec, expected_core=None, local_critic=None, critic_sha256=None, variant=None):
     if expected_core:
         check_compatibility(expected_core)
     import torch
@@ -34,7 +44,11 @@ def main(spec, expected_core=None):
     torch.set_num_threads(1)
     torch.set_num_interop_threads(1)
     native, label = openhex.native_for(spec, device='cpu')
-    judge = TradeJudge(native, device='cpu')
+    if local_critic is None:
+        judge = TradeJudge(native, device='cpu')
+    else:
+        factory = load_local_critic(local_critic, critic_sha256)
+        judge = factory(native, tight_batch=variant == 'openhex-v1-tight-batch')
     seats, clocks = {}, {}
     now = 0
     # One virtual second per poll matches the upstream daemon's default poll interval.
