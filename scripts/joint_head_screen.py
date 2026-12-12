@@ -55,7 +55,7 @@ def gains(model, view, history):
     return after[0] - before[0], after[other] - before[other]
 
 
-def placement_views(bot, view, legal):
+def placement_views(bot, view, legal, history):
     world = bot._world(view)
     world.setup_index = view.setup_index
     world.pending_setup_vertex = view.pending_setup_vertex
@@ -69,12 +69,12 @@ def placement_views(bot, view, legal):
         players = list(view.players)
         players[view.seat] = obs.players[view.seat]
         event = dict(seat=view.seat, action=action)
-        yield replace(obs, players=tuple(players), events=tuple(view.events)+(event,))
+        yield replace(obs, players=tuple(players), events=tuple(history)+(event,))
 
 
-def pick(bot, view, mode):
+def pick(bot, view, mode, history):
     legal = view.legal_actions(view.seat)
-    logits = model_scores(bot.model, view, legal)
+    logits = model_scores(bot.model, replace(view, events=tuple(history)), legal)
     if not legal or len(logits) != len(legal) or not all(map(math.isfinite, logits)):
         raise ValueError('invalid opening')
     top = sorted(range(len(legal)), key=logits.__getitem__, reverse=True)[:4]
@@ -88,7 +88,7 @@ def pick(bot, view, mode):
             raise ValueError('changed legal menu')
         scores = list(bot.setup_net.logits([rows[i] for i in top]))
     elif mode == 'shortlist_value':
-        scores = [p[0] for p in probabilities(bot.model, placement_views(bot, view, choices), 'placement_value')]
+        scores = [p[0] for p in probabilities(bot.model, placement_views(bot, view, choices, history), 'placement_value')]
     else:
         raise ValueError(mode)
     if len(scores) != len(choices) or not all(map(math.isfinite, scores)):
@@ -118,7 +118,7 @@ def build(mode, *, client, color, seed, arg):
             events = read()[1]
             if view.seat != seat or view.setup_index not in (seat, 7-seat) or len(events) != 2*view.setup_index:
                 raise ValueError('misaligned opening')
-            action = pick(self, replace(view, events=events), mode)
+            action = pick(self, view, mode, events)
             self.record({'opening_mode': mode, 'setup_index': view.setup_index, 'vertex': action['vertex']})
             return action
 

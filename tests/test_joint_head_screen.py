@@ -56,7 +56,7 @@ def test_settlement_afterstates():
         seat = game.current
         view = Observation.from_game(game, seat)
         action = view.actions[0]
-        predicted, = screen.placement_views(bot, view, [action])
+        predicted, = screen.placement_views(bot, view, [action], ())
         game.apply(seat, action)
         actual = Observation.from_game(game, seat)
         assert predicted.players == actual.players
@@ -64,3 +64,26 @@ def test_settlement_afterstates():
         assert predicted.pending_setup_vertex == actual.pending_setup_vertex
         assert predicted.setup_index == i
         game.apply(seat, actual.actions[0])
+
+
+def test_placement_keeps_planner_summary_separate(monkeypatch):
+    view = replace(Observation.from_game(Game.new(list('abcd'), 172), 0), events=({'counts': {}},))
+    history = ({'seat': 1, 'action': {'type': 'end_turn'}},)
+
+    def world(obs):
+        assert obs is view
+        return public_projection(obs)
+
+    def policy(model, obs, legal):
+        assert obs.events == history
+        return list(range(len(legal)))
+
+    def value(model, views, head):
+        rows = list(views)
+        assert len(rows) == 4 and all(row.events[:-1] == history for row in rows)
+        return [[.25]*4 for _ in rows]
+
+    monkeypatch.setattr(screen, 'model_scores', policy)
+    monkeypatch.setattr(screen, 'probabilities', value)
+    bot = SimpleNamespace(_world=world, model=None)
+    assert screen.pick(bot, view, 'shortlist_value', history) == view.actions[-1]
