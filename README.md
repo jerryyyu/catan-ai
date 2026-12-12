@@ -31,8 +31,8 @@ cp /path/to/value_tiles_va_p1.npz checkpoints/   # sha256 must equal npz_sha256 
 cp /path/to/value_tiles_va_t9.npz checkpoints/   # sha256 must equal npz_sha256 in checkpoints/value_tiles_va_t9.meta.json
 cp /path/to/value_tiles_v1.npz checkpoints/      # sha256 must equal npz_sha256 in checkpoints/value_tiles_v1.meta.json
 shasum -a 256 checkpoints/value_tiles_va_t12s.npz checkpoints/value_tiles_va_p1.npz checkpoints/value_tiles_va_t9.npz checkpoints/value_tiles_v1.npz
-uv run --with torch python -c "from catan_ai.api import bots_info; print(bots_info())"  # expect planner_hybrid_158k
-uv run --with torch python -m uvicorn catan_ai.api:app --host 127.0.0.1 --port 8000
+uv run --with torch==2.15.0 python -c "from catan_ai.api import bots_info; print(bots_info())"  # expect planner_hybrid_158k
+uv run --with torch==2.15.0 python -m uvicorn catan_ai.api:app --host 127.0.0.1 --port 8000
 ```
 
 The t12s npz is the release export of the T12 arm (`scripts/export_tiles_npz.py --pt t12s.pt --npz
@@ -48,7 +48,7 @@ in use and the reason ([docs/PLAYING.md](docs/PLAYING.md)).
 ## Run
 
 ```bash
-uv sync --dev && uv run catan-server        # API on :8000
+uv run --with torch==2.15.0 python -m uvicorn catan_ai.api:app --port 8000
 cd web && npm install && npm run dev       # http://localhost:5173 (proxies /api)
 ```
 
@@ -60,7 +60,7 @@ compiled binaries, so it is made on each machine and never committed:
 ```bash
 uv run --group native python scripts/build_native.py build_ext --inplace
 CATAN_ENGINE=cython uv run --with numpy python scripts/bind_cython_checkpoint.py   # refuses unless traces match Python
-CATAN_ENGINE=cython uv run catan-server
+CATAN_ENGINE=cython CATAN_PARAMETER_MODEL="$PWD/checkpoints/planner_parameter.cython.json" uv run --with torch==2.15.0 python -m uvicorn catan_ai.api:app --port 8000
 ```
 
 Rebuild and rebind after any source change.
