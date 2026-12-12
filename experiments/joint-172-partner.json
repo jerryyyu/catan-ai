@@ -10,18 +10,18 @@
   },
   "max_actions": 5000,
   "analysis": {
-    "alpha": 0.05,
+    "alpha": 0.0125,
     "variance_floor": 0.25
   },
   "name": "joint-172-partner",
   "status": "ready",
   "seeds": [
     14760000,
-    256
+    384
   ],
   "stage": "Paired DEV. Change only partner choice with multiple acceptors. Preserve production offers, replies and cancellation.",
   "rationale": "Test #198 partner-only after #225 offline agreement. No promotion.",
-  "budget": "Two low-priority workers on Mini. 2048 games. Require no truncations, defaults, fallbacks, audit failures or rejections and candidate bridge p95 <= 2000 ms in addition to arena verdict. Includes multi-acceptor selection. Transport excluded.",
+  "budget": "Two low-priority workers on Mini. 3072 games. Require no truncations, defaults, fallbacks, audit failures or rejections and candidate bridge p95 <= 2000 ms in addition to arena verdict. Includes multi-acceptor selection. Transport excluded.",
   "artifacts": {
     "joint": {
       "stem": "runs/partner-172",
@@ -72,5 +72,7 @@
     "receipt": "83406e6dadb9128f865e2a309c6088635f8c2ce0d4cbfc5124ac411299c6b4df",
     "checkpoint": "30d2058dbd90390da6f9db52eb22e29b2cd5fdd6f6624a26be0123d99a460181",
     "history": "corrected"
-  }
+  },
+  "multiplicity": 4,
+  "family": "Production DEV siblings #202, #205, #220 and #226. Use one-sided alpha 0.0125 for each in any family-level decision. Earlier individual declarations remain unchanged."
 }

@@ -47,3 +47,17 @@ def test_real_offer_driver_only_intercepts_multiple(monkeypatch, accepting):
     action = client.submit_action.call_args.args[1]
     assert action == (dict(type='confirmTrade', tradeId=42, partner=accepting[-1])
                       if accepting else dict(type='cancelTrade', tradeId=42))
+
+
+def test_partner_screen_controls_four_production_comparisons():
+    import json
+    from tools.openhex.arena import AdmissionRefused, check_power
+
+    cfg = json.loads(partner.SPEC.read_bytes())
+    assert cfg['multiplicity'] == 4 and cfg['analysis']['alpha'] == .05/4
+    assert cfg['seeds'] == [14760000, 384]
+    assert check_power(cfg)['joint'] >= .80
+    with pytest.raises(AdmissionRefused, match='underpowered'):
+        check_power(dict(cfg, seeds=[14760000, 256]))
+    with pytest.raises(AdmissionRefused, match='alpha'):
+        check_power(dict(cfg, analysis=dict(cfg['analysis'], alpha=.05)))

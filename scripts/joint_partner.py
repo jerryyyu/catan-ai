@@ -110,7 +110,7 @@ if __name__ == '__main__':
     import sys
     if sys.argv[1] == 'smoke':
         from scripts.joint_trade_smoke import run
-        run(Path(sys.argv[2]), spec=SPEC, seed=14769999, diagnostic='accepting')
+        run(Path(sys.argv[2]), spec=SPEC, seed=14769998, diagnostic='accepting')
     else:
         folder = Path(sys.argv[1])
         games = json.loads((folder/'hybrid.json').read_bytes())['per_game']
