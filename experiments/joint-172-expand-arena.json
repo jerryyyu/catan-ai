@@ -1,0 +1,91 @@
+{
+  "kind": "openhex-arena",
+  "role": "dev",
+  "ladder_config": {
+    "victory_points": 10,
+    "discard_limit": 7,
+    "num_players": 4,
+    "robber_mode": "normal",
+    "dice_mode": "random"
+  },
+  "max_actions": 5000,
+  "analysis": {
+    "alpha": 0.003125,
+    "variance_floor": 0.25
+  },
+  "name": "joint-172-expand-arena",
+  "status": "ready",
+  "seeds": [
+    14840000,
+    480
+  ],
+  "stage": "Paired DEV. Before the first outgoing offer replace the served settlement margin with #263. Both arms use #253 with three production opponents.",
+  "rationale": "Verified +6.26pp first-action agreement on reused Greedy DEV. Exploratory contrast 11 with conservative alpha .05/16 for this screen. No promotion or retrospective correction of earlier tests.",
+  "budget": "480 boards, 3840 measured games, 32 separate integration games. One low priority worker. Zero faults or truncations and both candidate p95 <=2s. Require differing paired traces.",
+  "fit_revision": "9eb1aa0181f7e48bd962e9156286aa159dcd2ed4",
+  "artifacts": {
+    "joint": {
+      "stem": "runs/field-172",
+      "npz_sha256": "928ec835c220a421abf19dfad5afd857035ef968f3efea6071d08153ea7ab10d",
+      "meta_sha256": "d10a54e20ee28606e4c4cf8bf158f9cf8bbf1bc17db5cf5e96678be3672e41e8"
+    }
+  },
+  "matchups": [
+    {
+      "name": "vote",
+      "candidate": "plugin:scripts.joint_expand_arena:vote:runs/field-172",
+      "opponents": [
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s"
+      ]
+    },
+    {
+      "name": "prior",
+      "candidate": "plugin:scripts.joint_expand_arena:prior:runs/field-172",
+      "opponents": [
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s"
+      ]
+    }
+  ],
+  "power": {
+    "alternative_effect": 0.05,
+    "planning_sigma": 0.3,
+    "power": 0.8,
+    "source": "Previous T12 DEV paired SD 0.20784 over 240 seeds. Plan conservatively at 0.30 with variance floor 0.25."
+  },
+  "gates": [
+    {
+      "field": "expansion",
+      "candidate": "vote",
+      "control": "prior",
+      "min_lcb": 0.0,
+      "min_point": 0.03,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.05,
+      "planning_sigma": 0.3
+    }
+  ],
+  "fit": {
+    "receipt": "1693f70733b43880c22915c48d0284bc609856b913c1419abf25e4c5ccee3ed5",
+    "checkpoint": "851ac3636420cbe9d19db7546cedd35ca1be668dfa02ae783872aeb8fb955c29",
+    "history": "corrected"
+  },
+  "picker": {
+    "prior_weight": 0.05,
+    "max_penalty": 0.15,
+    "width": 4,
+    "depth": 5
+  },
+  "multiplicity": 16,
+  "replay_sha256": "b3dbf50fe35ad6c4ac265daf5e13a52ea71c9980148c6e1f4715e431ecb00bc8",
+  "integration": {
+    "seeds": [
+      14840480,
+      4
+    ]
+  }
+}
