@@ -59,7 +59,14 @@ def prior(*, client, color, seed, arg):
     return driver(client, color, seed, arg, False)
 
 
-def audit(rows, cfg, block):
+def expansion_count(diag, enabled):
+    log, = [x['expansion'] for x in diag if 'expansion' in x]
+    if log['enabled'] is not enabled:
+        raise ValueError('invalid expansion diagnostics')
+    return log['eligible']
+
+
+def audit(rows, cfg, block, *, names=('vote', 'prior'), count_fn=expansion_count):
     start, count = block
     expected = {(s, i) for s in range(start, start+count) for i in range(4)}
     traces, stats = {}, {}
@@ -77,11 +84,10 @@ def audit(rows, cfg, block):
                     or game['seats'] != seat_assignment(seats, i)):
                 raise ValueError('invalid pairing')
             diag = game['diagnostics'][i]
-            log, = [x['expansion'] for x in diag if 'expansion' in x]
             elapsed = [x['candidate_ms'] for x in diag if 'candidate_ms' in x]
-            n = log['eligible']
+            n = count_fn(diag, name == names[0])
             digest = game['action_trace_sha256']
-            if (log['enabled'] is not (name == 'vote') or type(n) is not int
+            if (type(n) is not int
                     or not elapsed or not 0 <= n <= len(elapsed) or len(digest) != 64
                     or any(not math.isfinite(t) or t < 0 for t in elapsed)):
                 raise ValueError('invalid expansion diagnostics')
@@ -91,16 +97,16 @@ def audit(rows, cfg, block):
             raise ValueError('incomplete block')
         stats[name] = dict(p95=percentile(times, .95), eligible=sum(n for _, n in by.values()))
     changed = 0
-    for key, (a, n) in traces['vote'].items():
-        b, m = traces['prior'][key]
+    for key, (a, n) in traces[names[0]].items():
+        b, m = traces[names[1]][key]
         if (a != b and not min(n, m)) or (a == b and n != m):
             raise ValueError('unexplained difference')
         changed += int(a != b)
     return dict(changed=changed, stats=stats, faults=faults)
 
 
-def run(smoke):
-    cfg = json.loads(SPEC.read_bytes())
+def run(smoke, *, spec=SPEC, names=('vote', 'prior'), field='expansion', count_fn=expansion_count):
+    cfg = json.loads(spec.read_bytes())
     rev = source_revision()
     root = Path('runs/arena1')
     path = Path('runs/smoke1.json') if smoke else root/'verified.json'
@@ -109,7 +115,7 @@ def run(smoke):
         raise ValueError('requires clean Cython')
     admission = json.loads(json.dumps(admit(cfg)))
     arms = cfg['matchups']
-    if [m['name'] for m in arms] != ['vote', 'prior'] or arms[0]['opponents'] != arms[1]['opponents']:
+    if [m['name'] for m in arms] != list(names) or arms[0]['opponents'] != arms[1]['opponents']:
         raise ValueError('changed comparison')
     if smoke:
         start, count = cfg['integration']['seeds']
@@ -122,7 +128,7 @@ def run(smoke):
                         raise ValueError(f"unhealthy integration game {g.get('crash')}")
                     rows[m['name']].append(g)
                     print(seed, i, m['name'], g['action_trace_sha256'], flush=True)
-        report = audit(rows, cfg, (start, count))
+        report = audit(rows, cfg, (start, count), names=names, count_fn=count_fn)
         if not report['changed']:
             raise ValueError('no intervention')
         result = dict(config=cfg, source=rev, backend=BACKEND, admission=admission,
@@ -136,10 +142,11 @@ def run(smoke):
             pins[name] = sha256(p)
             r = receipts[name] = json.loads(p.read_bytes())
             if (r['source'] != rev or r['engine_backend'] != BACKEND or r['config'] != cfg
-                    or r['config_sha256'] != sha256(SPEC) or r['admission'] != admission
+                    or r['config_sha256'] != sha256(spec) or r['admission'] != admission
                     or r['matchup'] != m or sha256(p) != pins[name]):
                 raise ValueError('arena receipt mismatch')
-        report = audit({k: r['per_game'] for k, r in receipts.items()}, cfg, cfg['seeds'])
+        report = audit({k: r['per_game'] for k, r in receipts.items()}, cfg, cfg['seeds'],
+                       names=names, count_fn=count_fn)
         result = verdict(cfg, receipts)
         result['receipts'] = pins
         if (report['faults'] or not report['changed'] or any(
@@ -147,7 +154,7 @@ def run(smoke):
             result['verdict'] = 'FAIL'
     if source_revision() != rev:
         raise ValueError('checkout changed')
-    result['expansion'] = report
+    result[field] = report
     publish(path, lambda p: p.write_text(json.dumps(result, allow_nan=False)))
     print(sha256(path), report, result.get('verdict'))
 
