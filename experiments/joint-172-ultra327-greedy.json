@@ -14,7 +14,7 @@
     "variance_floor": 0.25
   },
   "name": "joint-172-ultra327-greedy",
-  "status": "diagnostic-only",
+  "status": "ready",
   "seeds": [
     15012000,
     512
@@ -94,5 +94,6 @@
   "reference_fit": {
     "checkpoint": "31d59bb7c04a734c3adc360bbac889015be13e029532965860a6c03d00c27d0d",
     "receipt": "550b801c23904d917db57469399370b68eb59d97f11be291e63e96f8582b24f2"
-  }
+  },
+  "multiplicity": 16
 }
