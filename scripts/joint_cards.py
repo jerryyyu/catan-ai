@@ -163,6 +163,10 @@ def summarize(games, plan=PLAN):
 def run(out, plan=PLAN):
     if plan not in (PLAN, DEFER):
         raise ValueError("unknown card experiment")
+    evaluate(out, plan, sample, summarize)
+
+
+def evaluate(out, plan, sampler, report):
     refuse_existing(out)
     rev = source_revision()
     if rev['dirty'] or BACKEND != 'cython':
@@ -192,12 +196,12 @@ def run(out, plan=PLAN):
                 if seed in games:
                     raise ValueError('duplicate replay')
                 data = unpack(archives[name].read(str(seed)))
-                games[seed] = sample(replay, data, model, cfg['picker'], plan)
+                games[seed] = sampler(replay, data, model, cfg['picker'], plan)
                 if len(games) % 10 == 0:
                     print(len(games), flush=True)
     if set(games) != expected or rev != source_revision() or sha256(source) != scale['source_sha256'][name]:
         raise ValueError('changed inputs')
-    summary = summarize(games, plan)
+    summary = report(games, plan)
     result = dict(plan=plan, revision=rev, backend=BACKEND, config=cfg, inputs=hashes, games=games,
                   summary=summary, truncated_seeds=[], elapsed_s=time.monotonic()-start)
     publish(out, lambda p: p.write_text(json.dumps(result, allow_nan=False)))
