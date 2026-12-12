@@ -1,10 +1,14 @@
 import numpy as np
 import pytest
+from pathlib import Path
+import sys
 
-from catan_ai.engine import Game
-from catan_ai.observation import Observation
-from scripts.joint_inputs import joint_inputs
-from scripts.joint_cache import pack, unpack
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from catan_ai.engine import Game  # noqa: E402
+from catan_ai.observation import Observation  # noqa: E402
+from scripts.joint_inputs import joint_inputs  # noqa: E402
+from scripts.joint_cache import pack, unpack  # noqa: E402
 
 
 def test_cache_roundtrip():
