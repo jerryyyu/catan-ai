@@ -61,7 +61,7 @@ def cache(model, archives, entries):
 def measure(layer, panel):
     x, y, ids = panel
     p = layer(x).detach().double().log_softmax(1)
-    return np.column_stack([np.bincount(ids), np.bincount(ids, (p[:, 0].exp()-y.eq(0)).square()),
+    return np.column_stack([np.bincount(ids), np.bincount(ids, (p[:, 0].exp()-y.eq(0).double()).square()),
                             np.bincount(ids, -p.gather(1, y[:, None]).flatten())])
 
 
