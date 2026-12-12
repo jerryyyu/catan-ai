@@ -69,7 +69,7 @@ def candidate_game_id(seed, color):
     return f'arena-{seed // 16}-r{seed // 4 % 4}-{color}'
 
 
-def driver(*, client, color, seed, arg):
+def driver(*, client, color, seed, arg, arm='road_robber'):
     from catan_ai.bots import make_policy
     game_id = candidate_game_id(seed, color)
     model = load(arg)
@@ -77,7 +77,16 @@ def driver(*, client, color, seed, arg):
 
     def factory(derived_seed):
         learned = JointPolicy(model, read_history=history)
-        return RoutedPolicy('road_robber', make_policy(PRODUCTION, derived_seed), learned)
+        if arm != 'road_robber':
+            choose = learned.choose
+
+            def record(obs, seat):
+                move = choose(obs, seat)
+                bridge.diagnostics.append(dict(learned_phase=obs.phase))
+                return move
+
+            learned.choose = record
+        return RoutedPolicy(arm, make_policy(PRODUCTION, derived_seed), learned)
 
     bridge = _recording_bridge()(PRODUCTION, seed=seed, factory=factory)
     decide = bridge.decide
