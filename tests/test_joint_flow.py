@@ -12,6 +12,8 @@ def entry(kind, color='red'):
     action = dict(type=kind)
     if kind=='proposeTrade':
         action.update(offering={'wood':1, 'ore':1}, requesting={'brick':1})
+    if kind in ('rejectTrade','acceptTrade','confirmTrade','cancelTrade'):
+        action['tradeId'] = 1
     return dict(color=color, success=True, action=action)
 
 
@@ -37,3 +39,17 @@ def test_unmatched_and_incomplete():
     assert summarize(rows,[0,1])['confirmed']['board_ci95']==[1,1]
     with pytest.raises(ValueError):
         summarize(rows[:-1],[0,1])
+
+
+def test_all_rejected_closes_without_explicit_cancel():
+    rows = [entry('proposeTrade'), *(entry('rejectTrade', c) for c in ('blue','white','orange')),
+            entry('proposeTrade'), entry('acceptTrade','blue'), entry('confirmTrade')]
+    counts = flow(rows, 'red')
+    assert (counts['offers'],counts['auto_closed'],counts['confirmed']) == (2,1,1)
+    rows[3] = entry('rejectTrade','blue')
+    with pytest.raises(ValueError):
+        flow(rows, 'red')
+    rows[3] = entry('rejectTrade','orange')
+    rows[3]['action']['tradeId'] = 2
+    with pytest.raises(ValueError):
+        flow(rows, 'red')

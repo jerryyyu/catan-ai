@@ -22,7 +22,7 @@ PLAN = dict(seed=172262, boards=24, rotations=4, parent='cf698de779e4a0ab1cb1402
                  'Production has no stored trace hash. Descriptive only. A purchase following a trade '
                  'does not establish it needed the trade.')
 BUYS = ('buildRoad', 'buildCity', 'buildSettlement', 'buyDevCard')
-FIELDS = ('offers', 'confirmed', 'gave', 'received', 'net_cost', 'two_for_one', 'two_for_one_done',
+FIELDS = ('auto_closed', 'offers', 'confirmed', 'gave', 'received', 'net_cost', 'two_for_one', 'two_for_one_done',
           'turns_with_trade', 'turns_with_purchase_after', 'turns_with_site_or_city_after', *BUYS)
 
 
@@ -30,22 +30,38 @@ def flow(log, actor):
     """Count outbound offers only. Count a turn once even after chained trades."""
     result = Counter()
     pending = None
+    rejected = set()
+    trade_id = None
     traded = bought = scored = False
     for entry in log:
         if not entry['success']:
             raise ValueError('rejected submission')
-        if entry['color'] != actor:
-            continue
         a = entry['action']
         kind = a['type']
+        if entry['color'] != actor:
+            # OpenHex closes a broadcast immediately after the third refusal.
+            # No cancelTrade action is submitted by the proposer in that case.
+            if pending and kind in ('acceptTrade', 'rejectTrade', 'withdrawTradeAnswer'):
+                if trade_id is not None and trade_id != a['tradeId']:
+                    raise ValueError('different standing trade')
+                trade_id = a['tradeId']
+                rejected.discard(entry['color'])
+                if kind == 'rejectTrade':
+                    rejected.add(entry['color'])
+                if len(rejected) == 3:
+                    result['auto_closed'] += 1
+                    pending = None
+            continue
         if kind == 'proposeTrade':
             if pending or a.get('counterTo') is not None:
                 raise ValueError('unexpected concurrent or counter offer')
+            rejected.clear()
+            trade_id = None
             pending = sum(a['offering'].values()), sum(a['requesting'].values())
             result['offers'] += 1
             result['two_for_one'] += int(pending == (2, 1))
         elif kind in ('confirmTrade', 'cancelTrade'):
-            if pending is None:
+            if pending is None or (trade_id is not None and a['tradeId'] != trade_id):
                 raise ValueError('unmatched offer')
             if kind == 'confirmTrade':
                 result['confirmed'] += 1
