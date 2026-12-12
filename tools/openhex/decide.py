@@ -18,7 +18,8 @@ move_robber / steal       ``moveRobber`` (``hex``) / ``stealFromPlayer`` (``targ
 discard (repeated)        one ``discardResources`` (``resources``)
 accept/reject_trade       ``acceptTrade`` / ``rejectTrade`` (``tradeId``); a counter-offer made to
                           us on our turn is taken with ``confirmTrade``
-offer_trade               ``proposeTrade`` (to every seat; the reply names our ``recipient``)
+offer_trade               ``proposeTrade`` (to every seat; the reply names our ``recipient`` and, when the
+                          policy restricts them (``offer_partners``), the confirmable ``partners``)
 ========================  ===========================================================
 
 Engine actions OpenHex does not allow are removed from the observation before the policy sees it
@@ -206,6 +207,10 @@ class Bridge:
             out['action'] = {'type': 'proposeTrade', 'offering': bundle(action['give']),
                              'requesting': bundle(action['receive'])}
             out['recipient'] = seats.color(action['recipient'])
+            gate = getattr(policy, 'offer_partners', None)   # critic arms only (catan_ai.critic_trades)
+            partners = gate(action) if callable(gate) else None
+            if partners is not None:
+                out['partners'] = [seats.color(s) for s in partners]
         else:
             raise SnapshotError(f'unsupported engine action {kind}')
         return out

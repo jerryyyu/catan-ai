@@ -18,7 +18,9 @@ engine.
 
 Trades. Our ``offer_trade`` becomes ``proposeTrade`` to every seat; the driver then polls (up to
 ``offer_wait`` seconds) and confirms with our intended recipient if it accepted, else with any seat
-that accepted (the same cards for us), else cancels the offer if it still stands. Offers made to us
+that accepted (the same cards for us), else cancels the offer if it still stands. When the reply lists
+``partners`` (a policy that restricts confirmation, e.g. the critic proposer), only an accepting seat among them
+is confirmed; with none the offer is cancelled. Offers made to us
 (by the current player, or counter-offers on our turn) are each answered once.
 """
 from __future__ import annotations
@@ -371,8 +373,12 @@ class SeatDriver:
             self.stats['offers_closed'] += 1
             return
         accepting = trade.get('accepting', [])
-        if accepting:
-            partner = recipient if recipient in accepting else accepting[0]
+        partners = reply.get('partners')   # set only by policies that restrict confirmation (critic arms)
+        eligible = accepting if partners is None else [c for c in accepting if c in partners]
+        if accepting and not eligible:
+            self.stats['offers_gated'] = self.stats.get('offers_gated', 0) + 1
+        if eligible:
+            partner = recipient if recipient in eligible else eligible[0]
             follow = {'type': 'confirmTrade', 'tradeId': trade_id, 'partner': partner}
         else:
             follow = {'type': 'cancelTrade', 'tradeId': trade_id}
@@ -380,7 +386,7 @@ class SeatDriver:
         if result.get('ambiguous') and not result.get('success'):
             return
         if result.get('success'):
-            self.stats['offers_confirmed' if accepting else 'offers_cancelled'] += 1
+            self.stats['offers_confirmed' if eligible else 'offers_cancelled'] += 1
         else:
             self.stats['rejected'] += 1
             self.stats['rejections'].append({'decision': 'offer', 'action': follow, 'error': result.get('error')})

@@ -292,7 +292,7 @@ def make_seat(spec: str, table, color: str, seed: int, game_id: str):
 # Bridge reply keys every decision carries (the standard fields and the translation itself). Any other key a
 # bridge reply exposes (e.g. a search's ``opening`` record) is a per-decision diagnostic kept in the game row.
 STANDARD_REPLY_KEYS = frozenset({'decision', 'action', 'think_ms', 'engine_legal', 'allowed', 'fallback',
-                                 'engine_action', 'recipient', 'robber_action'})
+                                 'engine_action', 'recipient', 'robber_action', 'partners'})
 
 
 def _jsonable(value):

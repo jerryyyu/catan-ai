@@ -16,6 +16,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'src'))
+sys.path.insert(0, str(ROOT / 'tests'))
 
 from catan_ai import critic_trades as ct  # noqa: E402
 from catan_ai.engine import Game, Resource  # noqa: E402
@@ -101,6 +102,133 @@ def test_offer_legal_mirrors_the_engine_checks():
     assert not ct.offer_legal(_view(seat=1), 0, ok)
 
 
+# ------------------------------------------------------------------------------------------------ conditioning
+def test_condition_hand_keeps_the_public_size_and_covers_the_bundle():
+    est = {r: 0.6 for r in Resource}                      # a three-card OpenHex hand: 0.6 per type
+    cond = ct.condition_hand(est, 3, {O: 1})
+    assert sum(cond.values()) == pytest.approx(3) and cond[O] >= 1
+    assert all(v >= 0 for v in cond.values())
+    multi = ct.condition_hand(est, 3, {O: 2})
+    assert sum(multi.values()) == pytest.approx(3) and multi[O] >= 2
+    assert ct.condition_hand(est, 1, {O: 2}) is None      # impossible for a one-card hand
+    covered = {B: 2.0, L: 0.0, W: 1.0, G: 0.0, O: 1.0}
+    assert ct.condition_hand(covered, 4, {B: 1}) == pytest.approx(covered)   # unchanged when already covered
+    assert sum(ct.condition_hand({r: 0.0 for r in Resource}, 2, {O: 1}).values()) == pytest.approx(2)
+
+
+class _Recorder:
+    """A critic stand-in: records every encoded world's per-seat card totals, returns logit 0."""
+
+    def __init__(self, monkeypatch):
+        self.rows = []
+        monkeypatch.setattr(ct, 'encode_world', self.encode)
+
+    def encode(self, game, seat):
+        self.rows.append([sum(p.resources.values()) for p in game.players])
+        return len(self.rows) - 1
+
+
+def _bare_planner(world, **flags):
+    pl = type('Bare', (ct.CriticTradePlanner,), flags).__new__(type('Bare', (ct.CriticTradePlanner,), flags))
+    pl._logits = lambda rows: [0.0] * len(rows)
+    pl._world = lambda view: world
+    pl._ct_partners = {}
+    return pl
+
+
+def _fractional_world():
+    game = Game.new([f'p{s}' for s in range(4)], 3)
+    game.players[0].resources = {B: 2, L: 1, W: 1, G: 0, O: 0}
+    for s in (1, 2, 3):
+        game.players[s].resources = {r: 0.6 for r in Resource}   # card-counted three-card hands
+    view = SimpleNamespace(players=tuple(SimpleNamespace(resource_count=c) for c in (4, 3, 3, 1)))
+    return game, view
+
+
+@pytest.mark.parametrize('give,get', [({B: 1}, {O: 1}), ({B: 1}, {O: 2}), ({B: 1, L: 1}, {G: 1}), ({B: 2}, {W: 1})])
+def test_trade_gains_conserve_cards_for_fractional_estimates(monkeypatch, give, get):
+    """Codex HOLD @421c4ab: the baseline is the conditioned hand at the public size and the trade moves exactly the
+    bundles; a bundle larger than the public hand is skipped."""
+    game, view = _fractional_world()
+    rec = _Recorder(monkeypatch)
+    pl = _bare_planner(game)
+    gains = pl.trade_gains(game, view, [(0, 1, give, get), (0, 3, give, get)])
+    sent, got = sum(give.values()), sum(get.values())
+    if got > 1:
+        assert gains[1] is None                            # seat 3 shows one card: impossible
+    base_me, base_other, after_me, after_other = rec.rows[:4]
+    assert base_me == base_other and after_me == after_other
+    assert base_me[1] == pytest.approx(3) and base_me[0] == 4
+    assert after_me[1] == pytest.approx(3 - got + sent) and after_me[0] == 4 - sent + got
+    assert [round(t, 9) for t in after_me[2:]] == [round(t, 9) for t in base_me[2:]]
+    assert game.players[1].resources == {r: 0.6 for r in Resource}   # the world is restored
+    assert game.players[0].resources == {B: 2, L: 1, W: 1, G: 0, O: 0}
+
+
+@pytest.mark.parametrize('offer', [
+    {'owner': 1, 'recipient': 0, 'give': {'ore': 2}, 'receive': {'brick': 1}},    # proposer pays two
+    {'owner': 1, 'recipient': 0, 'give': {'ore': 1}, 'receive': {'brick': 1, 'lumber': 1}},   # we pay two
+])
+def test_answer_gains_condition_on_the_public_offer_and_conserve_cards(monkeypatch, offer):
+    game, view = _fractional_world()
+    rec = _Recorder(monkeypatch)
+    pl = _bare_planner(game, A2=True)
+    view = SimpleNamespace(players=view.players, trade_offer=offer)
+    pl.answer_gains(view, 0)
+    base, _, after, _ = rec.rows
+    paid, received = sum(offer['give'].values()), sum(offer['receive'].values())
+    assert base[1] == pytest.approx(3) and after[1] == pytest.approx(3 - paid + received)
+    assert after[0] == 4 + paid - received
+    impossible = SimpleNamespace(players=(view.players[0], SimpleNamespace(resource_count=1)) + view.players[2:],
+                                 trade_offer=offer)
+    if paid > 1:
+        assert pl.answer_gains(impossible, 0) == (-1.0, 0.0)
+
+
+# ------------------------------------------------------------------------------------------------ confirmation gate
+def test_driver_cancels_when_only_an_excluded_seat_accepts(tmp_path):
+    """Codex HOLD @421c4ab: the preferred recipient rejects and only a seat outside ``partners`` (an excluded leader)
+    accepts -> the offer is cancelled; an accepting partner is confirmed; without ``partners`` the default holds."""
+    import test_openhex_bridge as tb
+    from tools.openhex.client import SeatDriver
+    gated = dict(tb.OFFER, partners=['white', 'orange'])
+    cases = [
+        (gated, lambda i: (['blue'], ['white']), {'type': 'cancelTrade', 'tradeId': 7}),
+        (gated, lambda i: (['blue', 'orange'], ['white']), {'type': 'confirmTrade', 'tradeId': 7, 'partner': 'orange'}),
+        (gated, lambda i: (['white', 'blue'], []), {'type': 'confirmTrade', 'tradeId': 7, 'partner': 'white'}),
+        (tb.OFFER, lambda i: (['blue'], ['white']), {'type': 'confirmTrade', 'tradeId': 7, 'partner': 'blue'}),
+    ]
+    for i, (reply, scenario, follow) in enumerate(cases):
+        client = tb._FakeClient(scenario)
+        driver = SeatDriver(client, tb._StubBridge([reply]), 'g', record_dir=tmp_path / str(i), poll=0.5, offer_wait=5.0)
+        assert driver.step() == 'acted'
+        assert client.submitted[1:] == [follow], (i, client.submitted)
+        assert driver.stats.get('offers_gated', 0) == (1 if i == 0 else 0)
+
+
+def test_bridge_passes_partners_only_for_policies_that_gate():
+    from tools.openhex.decide import Bridge
+    colors = ['red', 'blue', 'white', 'orange']
+    ctx = {'board_map': SimpleNamespace(engine_to_vertex={}, engine_to_edge={}), 'decision': 'actions',
+           'seats': SimpleNamespace(color=lambda s: colors[s])}
+    offer = {'type': 'offer_trade', 'recipient': 2, 'give': {'brick': 1}, 'receive': {'ore': 1}}
+    gate = SimpleNamespace(offer_partners=lambda a: [2, 3])
+    out = Bridge._translate(None, offer, None, gate, 0, ctx)
+    assert out['recipient'] == 'white' and out['partners'] == ['white', 'orange']
+    for policy in (SimpleNamespace(), SimpleNamespace(offer_partners=lambda a: None)):
+        assert 'partners' not in Bridge._translate(None, offer, None, policy, 0, ctx)
+
+
+def test_offer_partners_only_for_p_offers():
+    game, _ = _fractional_world()
+    offer = {'type': 'offer_trade', 'recipient': 1, 'give': {'brick': 1}, 'receive': {'ore': 1}}
+    p = _bare_planner(game, P=True)
+    p._ct_partners = {ct._offer_key(offer): [1, 2]}
+    assert p.offer_partners(offer) == [1, 2]
+    assert p.offer_partners(dict(offer, give={'lumber': 1})) is None
+    assert _bare_planner(game, A2=True).offer_partners(offer) is None
+
+
 # ------------------------------------------------------------------------------------------------ A2 unit fixture
 ACCEPT = {'type': 'accept_trade'}
 REJECT = {'type': 'reject_trade'}
@@ -145,6 +273,18 @@ def test_every_proposal_and_answer_is_legal_and_a1_never_accepts():
             if seat in (0, 2) and action['type'] == 'offer_trade':
                 assert ct.offer_legal(view, seat, action), action   # seat 2 (A1) proposes with production's T
                 seen['offers'] += seat == 0
+                if seat == 0:
+                    partners = pol[0].offer_partners(action)
+                    assert action['recipient'] in partners
+                    give = {Resource(r): n for r, n in action['give'].items()}
+                    get = {Resource(r): n for r, n in action['receive'].items()}
+                    world = pol[0]._world(view)
+                    for p in partners:
+                        assert view.players[p].public_points < ct.LEADER_POINTS
+                        mine, theirs = pol[0].trade_gains(world, view, [(0, p, give, get)])[0]
+                        assert mine > 0 and theirs >= 0
+                else:
+                    assert pol[2].offer_partners(action) is None   # T offers keep the client's default
             if seat in (0, 2) and view.phase == 'trade_response':
                 assert action in view.actions and action['type'] in ('accept_trade', 'reject_trade')
                 if seat == 2:

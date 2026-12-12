@@ -24,7 +24,7 @@
   "chain_planner.py": "982004e403d37e6f2713386d81391f85e97d2227543192646f232827b7e62cb8",
   "components.py": "28350b5bb7d3de94031a09cd9c3acf632763b87e77fe52dee90721bb1f1f5d97",
   "constraint_belief.py": "127817249fdfcb374eff39343c85c745975bfd41a1e0899f317cea39fc6fde8b",
-  "critic_trades.py": "9c7965378751bf9ac198ed21253c3bb3515bfb279f1d60bf7982532ea36a0142",
+  "critic_trades.py": "df0b95a0a976b87bfeff0cfa5d04d1007dbdaaa78bd8c488c6ea4a7c74d07bbd",
   "dev_value_arms.py": "c66a9679493eaee9351ceeb6d4bbded296fffb4e595342ec395fddcf3e6dd80e",
   "development_constraints.py": "573fd98317c9be3c75ac00336b7086802f248f4e1702ac99a42283233045e856",
   "encoding.py": "9ec2deedfd3dcd6e11009439850b627b01114a1a0eee939bcda7bc6e448d3827",
