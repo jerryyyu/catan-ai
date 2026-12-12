@@ -15,7 +15,8 @@ from tools.openhex.arena import _pin_economic_binding, play_game, source_revisio
 
 def instrumented(*, client, color, seed, arg):
     """Attach candidate-only bridge timing and fallback reasons to the standard arena row."""
-    driver = make(client, color, seed, arg)
+    aligned = arg.startswith('pilot:')
+    driver = make(client, color, seed, arg.removeprefix('pilot:'), history='pilot' if aligned else None)
     bridge = driver.bridge
     decide = bridge.decide
 
@@ -48,7 +49,7 @@ def report(rows, cfg):
                 passed=not truncated and not failures and p95 is not None and p95 <= cfg['max_bridge_p95_ms'])
 
 
-def run(fit, out):
+def run(fit, out, *, aligned=False):
     import torch
     from catan_ai.bots import make_policy
 
@@ -57,6 +58,9 @@ def run(fit, out):
     if BACKEND != 'cython' or revision['dirty']:
         raise ValueError('requires clean Cython checkout')
     cfg = json.loads(Path('experiments/joint-172-bridge.json').read_bytes())
+    if aligned:
+        cfg.update(history='pilot', stage='Matched #186 integration seeds. Use filtered public events without roll '
+                   'totals to match the frozen pilot. Same health and latency gates, no strength claim.')
     seal = fit / 'DONE.json'
     if sha256(seal) != cfg['receipt']:
         raise ValueError('wrong fit receipt')
@@ -74,7 +78,8 @@ def run(fit, out):
     summaries = {}
     for width in cfg['widths']:
         began = time.monotonic()
-        spec = f"plugin:scripts.joint_bridge_smoke:instrumented:{width}:{cfg['checkpoint']}:{path}"
+        prefix = 'pilot:' if aligned else ''
+        spec = f"plugin:scripts.joint_bridge_smoke:instrumented:{prefix}{width}:{cfg['checkpoint']}:{path}"
         rows = []
         for seed in range(start, start + count):
             for rot in range(4):
@@ -100,5 +105,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('fit', type=Path)
     parser.add_argument('out', type=Path)
+    parser.add_argument('--aligned', action='store_true')
     args = parser.parse_args()
-    run(args.fit, args.out)
+    run(args.fit, args.out, aligned=args.aligned)
