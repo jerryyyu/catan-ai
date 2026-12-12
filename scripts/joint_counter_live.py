@@ -103,7 +103,7 @@ class CounterDriver(SeatDriver):
                                      trade_answers=self.trade_answers())
         obs = replace(obs, actions=openhex_allowed(obs, ctx, game), events=self.history()[1])
         moves = responses(obs, state, me, offer)
-        move = choose(self.models, obs, moves, getattr(self, 'audit_reply', None))
+        move = getattr(self, 'choose_reply', choose)(self.models, obs, moves, getattr(self, 'audit_reply', None))
         action = wire(move, offer)
         ms = (time.perf_counter()-start)*1000
         self.stats['decisions'] += 1
