@@ -140,8 +140,62 @@ def typed_fold():
     return FunctionType(fold_steps.__code__, {**fold_steps.__globals__, 'ohr': adapter})
 
 
-def openhex_rows(replay, *, typed=False, encoder=None):
-    extractor = JointExtractor(replay, encoder)
+def prepared_reconstruction(board):
+    """Bind one verified static board to a private copy of the bridge function."""
+    from copy import deepcopy
+    from tools.openhex.state import reconstruct, engine_board
+
+    snapshot = deepcopy(board)
+    prepared = engine_board(snapshot)
+
+    def lookup(static):
+        if static != snapshot:
+            raise ValueError('static replay board changed')
+        return prepared
+
+    fn = FunctionType(reconstruct.__code__, {**reconstruct.__globals__, 'engine_board': lookup},
+                      reconstruct.__name__, reconstruct.__defaults__, reconstruct.__closure__)
+    fn.__kwdefaults__ = reconstruct.__kwdefaults__
+    return fn
+
+
+class StaticExtractor(JointExtractor):
+    """Greedy replay only. Use the original handler for composite actions and offers."""
+
+    def __init__(self, replay, encoder):
+        super().__init__(replay, encoder)
+        self.reconstruct = prepared_reconstruction(self.board)
+
+    def record(self, view, color, decision, chosen, *, offer=None, raw=None, settle=None):
+        from scripts.openhex_clone_data import chosen_engine, key_of, Unmapped
+        from tools.openhex.decide import normalized, openhex_allowed
+
+        if (decision == 'offer_settle' or (raw and raw['type'] == 'playKnight')
+                or (chosen and chosen['type'] == 'offer_trade')):
+            return super().record(view, color, decision, chosen, offer=offer, raw=raw, settle=settle)
+        game, obs, ctx = self.reconstruct(view, color, self.board, decision=decision, offer=offer,
+                                          trade_answers=self.trade_answers())
+        seat = ctx['seat']
+        obs = replace(obs, actions=openhex_allowed(obs, ctx, game))
+        chosen = normalized(chosen if chosen is not None else chosen_engine(raw, ctx, game, seat))
+        if chosen['type'] == 'offer_trade':
+            raise ValueError('unexpected implicit offer')
+        kw = {}
+        if decision == 'actions':
+            kw = dict(made=list(self.made_now(color, int(view.get('turnNumber', 0)))), max_offers=self.max_offers)
+        candidates = self.build(decision, obs, seat, **kw)
+        # All legal options still enter the model. Skip serializing unrelated
+        # offer keys when looking up a demonstrated non-offer.
+        want = key_of(chosen)
+        for i, c in enumerate(candidates):
+            if c.action['type'] == chosen['type'] and key_of(normalized(c.action)) == want:
+                self.decisions.append(dict(decision=decision, color=color, chosen=i))
+                return
+        raise Unmapped(f'chosen_not_in_candidates_{decision}')
+
+
+def openhex_rows(replay, *, typed=False, encoder=None, static=False):
+    extractor = (StaticExtractor if static else JointExtractor)(replay, encoder)
     driver = typed_fold() if typed else fold_steps
     final = driver(replay, extractor.on_action)
     winner = final.winner.value
