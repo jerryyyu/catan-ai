@@ -14,7 +14,7 @@ def actor_view(game, seat):
     return replace(obs, events=tuple(event['public'] for event in game.events[-HISTORY:]))
 
 
-def native_rows(record, indices=None):
+def native_rows(record, indices=None, *, encoder=None):
     """Emit only after the complete game validates. indices selects steps, not winners."""
     if record['winner'] is None:
         return []
@@ -40,11 +40,11 @@ def native_rows(record, indices=None):
             labels = dict(value=winner, policy=-100 if skip else view.actions.index(action),
                           belief=[[game.players[(seat + i) % 4].resources[r] for r in RESOURCES]
                                   for i in range(1, 4)])
-            rows.append((joint_inputs(view), labels))
+            rows.append((joint_inputs(view, encoder=encoder), labels))
         game.apply(seat, action)
         if selected and placement:
             after = actor_view(game, seat)
-            rows.append((joint_inputs(after, candidates=()), dict(placement_value=winner)))
+            rows.append((joint_inputs(after, candidates=(), encoder=encoder), dict(placement_value=winner)))
     if (game.winner, game.turn) != (record['winner'], record['turns']):
         raise ValueError('replay outcome mismatch')
     return rows

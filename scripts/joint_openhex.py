@@ -2,7 +2,7 @@
 
 from collections import namedtuple
 from dataclasses import replace
-from functools import cache
+from functools import cache, lru_cache
 from types import FunctionType, SimpleNamespace
 from itertools import combinations_with_replacement
 
@@ -39,10 +39,30 @@ def menu(decision, obs, *, made=(), max_offers=0, acceptors=()):
     return moves
 
 
+@lru_cache(maxsize=1024)
+def offer_templates(counts):
+    # Ask the original generator in its original order, then apply the
+    # per-turn exclusion list on each call. Store only immutable tuples.
+    player = SimpleNamespace(resources=dict(zip(RESOURCES, counts, strict=True)))
+    view = SimpleNamespace(players=[player], seat=0, actions=())
+    return tuple((offer_key(m['give'], m['receive']), tuple(m['give'].items()), tuple(m['receive'].items()))
+                 for m in menu('actions', view, max_offers=1))
+
+
+def replay_menu(decision, obs, *, made=(), max_offers=0, acceptors=()):
+    if decision != 'actions' or len(made) >= max_offers:
+        return menu(decision, obs, made=made, max_offers=max_offers, acceptors=acceptors)
+    hand = obs.players[obs.seat].resources
+    counts = tuple(hand[r] for r in RESOURCES)
+    return [*obs.actions, *(dict(type='offer_trade', give=dict(give), receive=dict(get))
+                            for key, give, get in offer_templates(counts) if key not in made)]
+
+
 class JointExtractor(GameExtractor):
     """Reuse the bridge's action mapping and turn bookkeeping, without T9 inference."""
 
-    def __init__(self, replay):
+    def __init__(self, replay, encoder=None):
+        self.encoder = encoder
         super().__init__(replay, {p['name'] for p in replay['players']}, 3, self, False)
         self.order = replay['turnOrder']
         self.history = []
@@ -71,7 +91,8 @@ class JointExtractor(GameExtractor):
             self.history[-1]['rolled'] = dice['die1'] + dice['die2']
 
     def build(self, decision, obs, seat, *, offer=None, **kwargs):
-        options = menu(decision, obs, **kwargs)
+        choose_menu = replay_menu if self.encoder is not None else menu
+        options = choose_menu(decision, obs, **kwargs)
         self.pending.append((obs, options, offer))
         return [Candidate(action) for action in options]
 
@@ -87,7 +108,7 @@ class JointExtractor(GameExtractor):
             if seat != self.order.index(row['color']):
                 raise ValueError('seat order changed')
             view = replace(obs, events=tuple(self.history[-HISTORY:]))
-            inputs = joint_inputs(view, candidates=options, settlement_offer=offer)
+            inputs = joint_inputs(view, candidates=options, settlement_offer=offer, encoder=self.encoder)
             index = row['chosen']
             labels = dict(policy=index if len(options) > 1 else -100, belief=self.belief)
             self.rows.append((inputs, labels, seat, row['decision']))
@@ -112,8 +133,8 @@ def typed_fold():
     return FunctionType(fold_steps.__code__, {**fold_steps.__globals__, 'ohr': adapter})
 
 
-def openhex_rows(replay, *, typed=False):
-    extractor = JointExtractor(replay)
+def openhex_rows(replay, *, typed=False, encoder=None):
+    extractor = JointExtractor(replay, encoder)
     driver = typed_fold() if typed else fold_steps
     final = driver(replay, extractor.on_action)
     winner = final.winner.value

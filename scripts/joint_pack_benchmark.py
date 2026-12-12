@@ -1,0 +1,71 @@
+"""Paired, alternating-order replay extraction costs on the first sealed training shards."""
+
+import argparse
+from hashlib import sha256
+from itertools import islice
+import json
+from pathlib import Path
+import random
+import resource
+import time
+from zipfile import ZipFile
+
+from catan_ai.engine import BACKEND
+from scripts.artifact_guard import publish, refuse_existing, sha256 as file_hash
+from scripts.joint_cache import T13_SHA, continuation_games, fold, records
+from tools.openhex.arena import source_revision
+
+REFERENCE = '007e3686c087b3908f6e082dd374076cd3a2c3fe'
+
+
+def run(root, out):
+    refuse_existing(out)
+    revision = source_revision()
+    if revision['dirty'] or BACKEND != 'cython':
+        raise ValueError('clean Cython checkout required')
+    report = dict(revision=revision, backend=BACKEND, reference=REFERENCE, seed=172, count=16, sources={})
+    start = time.monotonic()
+    for src in ('t13', 'greedy'):
+        cache = root / 'cache' / f'{src}-0'
+        done = json.loads((cache / 'DONE.json').read_bytes())
+        seal = root / src / ('DONE.json' if src == 't13' else 'shard-00000.receipt.json')
+        if (done['archive_sha256'] != file_hash(cache / 'games.zip') or done['input_sha256'] != file_hash(seal)
+                or done['revision'] != dict(head=REFERENCE, dirty=False) or done['source'] != src
+                or done['split'] != 'train' or done['index'] != 0 or (src == 't13' and file_hash(seal) != T13_SHA)):
+            raise ValueError('incorrect control archive')
+        it = records(root / src, 'train', 0) if src == 't13' else continuation_games(root / src, 0)
+        rows = []
+        with ZipFile(cache / 'games.zip') as archive:
+            for i, game in enumerate(islice(it, report['count'])):
+                raw = archive.read(str(game['seed']))
+                row = dict(seed=game['seed'], sha256=sha256(raw).hexdigest())
+                for fast in (bool(i % 2), not bool(i % 2)):
+                    began = time.perf_counter()
+                    info, packed = fold((src, game), fast=fast)
+                    row['fast' if fast else 'control'] = time.perf_counter() - began
+                    if packed != raw or info != done['outcomes'][i]:
+                        raise ValueError(f"changed training data {src} {game['seed']}")
+                    row.update(info)
+                rows.append(row)
+        if len(rows) != report['count']:
+            raise ValueError('incomplete sample')
+
+        def ratio(sample):
+            return sum(r['control'] for r in sample) / sum(r['fast'] for r in sample)
+
+        rng = random.Random(report['seed'])
+        boot = sorted(ratio(rng.choices(rows, k=len(rows))) for _ in range(2000))
+        report['sources'][src] = dict(rows=rows, speedup=ratio(rows), ci95=[boot[49], boot[1949]],
+                                      archive=done['archive_sha256'], truncated=0)
+        print(src, ratio(rows), boot[49], boot[1949], flush=True)
+    if source_revision() != revision:
+        raise ValueError('source changed')
+    report.update(elapsed_s=time.monotonic()-start, max_rss=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+    publish(out, lambda p: p.write_text(json.dumps(report, allow_nan=False)))
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('root', type=Path)
+    parser.add_argument('out', type=Path)
+    run(**vars(parser.parse_args()))
