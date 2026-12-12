@@ -1,5 +1,7 @@
 """Isolated cross-game encoder probe for the single-checkpoint A2 smoke matchup."""
 from collections import Counter
+from contextlib import nullcontext
+from unittest.mock import patch
 import json
 import multiprocessing as mp
 from multiprocessing.connection import wait
@@ -15,7 +17,8 @@ from scripts.artifact_guard import publish
 from scripts.joint_lazy import LazyPicker
 from tools.openhex.arena import play_game, source_revision
 
-ARMS = ('local', 'cpu', 'mps', 'mps-wait')
+ARMS = ('local', 'cpu', 'mps', 'mps-wait', 'typed')
+LOCAL = ('local', 'typed')
 KEYS = ('seed', 'rotation', 'action_trace_sha256', 'vp', 'winner_position', 'actions')
 
 
@@ -41,7 +44,7 @@ def worker(pipe, rotation):
 
         def timed(graph, history, mode=mode, times=times):
             start = clock()
-            if mode == 'local':
+            if mode in LOCAL:
                 result = encode(graph, history)
             else:
                 pipe.send(('encode', graph.numpy(), history.numpy()))
@@ -50,11 +53,18 @@ def worker(pipe, rotation):
             return result
 
         model.encode = timed
+        binding = nullcontext()
+        if mode == 'typed':
+            # Only in this disposable worker, using the existing pinned self-play copier.
+            from tools.openhex.client import reference
+            from tools.openhex.fast_state_copy import fast_engine_type
+            binding = patch.object(reference(), 'OpenHexEngine', fast_engine_type())
         pipe.send(('ready',))
         if pipe.recv() != 'go':
             raise ValueError('bad start')
         start = clock()
-        row, _ = play_game(cfg['smoke_seed'], rotation, seats, cfg['max_actions'])
+        with binding:
+            row, _ = play_game(cfg['smoke_seed'], rotation, seats, cfg['max_actions'])
         row['worker_s'] = clock()-start
         a2.joint_u158.validate(row, cfg['gates'][0]['field'])
         if not times or not row['healthy']:
@@ -103,7 +113,7 @@ def trial(pipes, model, mode):
                 pending.remove(pipe)
                 rows[pipes.index(pipe)] = a
                 times.extend(b)
-            elif kind == 'encode' and mode != 'local':
+            elif kind == 'encode' and mode not in LOCAL:
                 requests[pipe] = (a, b)
             else:
                 raise ValueError('unexpected request')
@@ -136,7 +146,7 @@ def run(out):
             workers.append(proc)
         model = model158()
         for i, mode in enumerate((*ARMS, *ARMS, *reversed(ARMS))):
-            result = trial(pipes, model.to('cpu' if mode == 'local' else mode.split('-')[0]), mode)
+            result = trial(pipes, model.to('cpu' if mode in LOCAL else mode.split('-')[0]), mode)
             if not i:
                 base = result['rows']
             result['mismatch'] = compare(base, result['rows'])
