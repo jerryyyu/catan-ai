@@ -138,3 +138,62 @@ def continuation_games(root, index):
                 raise ValueError('replay changed after verification')
             if game['native_fallbacks'] == 0:
                 yield json.loads(line)
+
+
+MILESTONE_SHA = 'da75585cca255ef5d87930b753cb632edfcc2f10ab15b76434ab777c2023b51f'
+
+
+def milestone_interval(manifest, index):
+    """Count completed games before filtering fallbacks, including at the split."""
+    if (manifest['selection_kind'] != 'early-training-prefix'
+            or manifest['split'] != {'train': [0, 95000], 'test': [95000, 5000]}
+            or index not in range(len(manifest['shards']))):
+        raise ValueError('unexpected milestone partition')
+    start = sum(s['completed'] for s in manifest['shards'][:index])
+    count = min(manifest['shards'][index]['completed'], 95000 - start)
+    if count <= 0:
+        raise ValueError('held-out milestone shard')
+    return start, count
+
+
+def milestone_games(root, index):
+    """Return the exact train prefix of a verified original CatanRL shard."""
+    import gzip
+    import hashlib
+    import json
+    from scripts.openhex_build import verify
+    from scripts.openhex_catanrl_corpus import verify_shard
+
+    raw = (root / 'DONE.json').read_bytes()
+    if hashlib.sha256(raw).hexdigest() != MILESTONE_SHA:
+        raise ValueError('unknown milestone seal')
+    manifest = json.loads(raw)
+    start, count = milestone_interval(manifest, index)
+    shard = manifest['shards'][index]
+    raw_index = (root / 'games.jsonl').read_bytes()
+    if hashlib.sha256(raw_index).hexdigest() != manifest['index_sha256']:
+        raise ValueError('milestone index mismatch')
+    selected = raw_index.splitlines()[start:start + count]
+    receipt, inventory, digest = verify_shard(root, index, manifest['config'], manifest['config_sha256'])
+    if (shard['shard'] != index or digest != shard['receipt_sha256']
+            or len(inventory) != shard['completed'] or receipt['data_sha256'] != shard['data_sha256']
+            or any(receipt[k] != v for k, v in manifest['identity'].items())
+            or receipt['openhex'] != verify()):
+        raise ValueError('milestone producer mismatch')
+    entries = [g for g in receipt['games'] if g['exported']]
+    expected = []
+    for i, (item, line) in enumerate(zip(inventory[:count], selected, strict=True)):
+        if json.loads(line) != dict(item, split='train', index=start + i):
+            raise ValueError('milestone selection mismatch')
+        if entries[i]['native_fallbacks'] == 0:
+            expected.append(item['seed'])
+
+    def read():
+        with gzip.open(root / f'shard-{index:05d}.jsonl.gz') as stream:
+            for game, item in zip(entries[:count], inventory[:count], strict=True):
+                line = stream.readline()
+                if hashlib.sha256(line).hexdigest() != item['sha256']:
+                    raise ValueError('milestone replay changed after verification')
+                if game['native_fallbacks'] == 0:
+                    yield json.loads(line)
+    return read(), expected
