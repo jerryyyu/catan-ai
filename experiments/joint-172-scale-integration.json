@@ -1,0 +1,8 @@
+{
+  "stage": "Integration only. Reuse #186 seeds and rotations with corrected public history. Require complete healthy games, zero candidate defaults or substitutions and candidate bridge p95 <= 2 s. No promotion, strength claim or selection by win rate. Confirmation and transport excluded from timing.",
+  "seeds": [9963100, 2],
+  "production": "planner_pv2_tiles_va_p1_oh_et_t12s",
+  "fit_revision": "9eb1aa0181f7e48bd962e9156286aa159dcd2ed4",
+  "max_bridge_p95_ms": 2000,
+  "arms": ["production", "raw", "beam", "production_trades", "plans", "robber", "placement", "responses", "road", "pre_roll", "discard"]
+}
