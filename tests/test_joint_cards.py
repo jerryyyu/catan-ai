@@ -38,3 +38,23 @@ def test_sparse_changes_do_not_pass_and_duplicates_rejected():
     games[0]['rows'].append(r)
     with pytest.raises(ValueError):
         summarize(games)
+
+
+def test_deferral_requires_unique_stop_and_post_roll_planned_knight():
+    from scripts.joint_cards import DEFER, PLAN, DeferKnight, Cards, defer_knight
+    assert DEFER['shard'] != PLAN['shard']
+    assert DeferKnight.route is defer_knight and Cards.route is reroute
+    stop = dict(type='end_turn')
+    view = SimpleNamespace(phase='actions', actions=(KNIGHT, stop, BUY))
+    assert defer_knight(view, KNIGHT, lambda a: [1, 3, 2]) is stop
+    for scores in ([1, 2, 2], [1, 2, 3], [3, 2, 1]):
+        assert defer_knight(view, KNIGHT, lambda a, values=scores: values) == KNIGHT
+    for action in (BUY, stop, dict(type='offer_trade')):
+        assert defer_knight(view, action, None) == action
+    for scores in ([1, 2], [1, float('inf'), 3]):
+        with pytest.raises(ValueError):
+            defer_knight(view, KNIGHT, lambda a, values=scores: values)
+    view.actions = (KNIGHT, dict(type='roll'))
+    assert defer_knight(view, KNIGHT, None) == KNIGHT
+    view.phase = 'roll'
+    assert defer_knight(view, KNIGHT, None) == KNIGHT
