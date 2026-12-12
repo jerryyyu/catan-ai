@@ -1,12 +1,17 @@
 from copy import deepcopy
 from dataclasses import replace
 
+from pathlib import Path
+import sys
+
 import pytest
 
-from catan_ai.engine import Game, Resource
-from scripts.joint_inputs import joint_inputs
-from catan_ai.observation import Observation
-from catan_ai.unified_graph_features import topology
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from catan_ai.engine import Game, Resource  # noqa: E402
+from scripts.joint_inputs import joint_inputs  # noqa: E402
+from catan_ai.observation import Observation  # noqa: E402
+from catan_ai.unified_graph_features import topology  # noqa: E402
 
 
 def test_boundary():
@@ -21,7 +26,7 @@ def test_boundary():
 
 
 def test_joint_gradients_and_masks():
-    torch = pytest.importorskip('torch')
+    pytest.importorskip('torch')
     from scripts.joint_model import JointModel, collate_joint, joint_losses
 
     game = Game.new(list('abcd'), 3)
@@ -65,3 +70,61 @@ def test_native_replay_rejects_false_terminal():
     record = dict(players=list('abcd'), seed=3, actions=moves, turns=game.turn, winner=1)
     with pytest.raises(ValueError, match='outcome'):
         native_rows(record)
+
+
+@pytest.mark.parametrize('version', [1, 2])
+def test_replayed_labels_and_hidden_boundary(version):
+    import random
+    from catan_ai.bots import HeuristicBot
+    from catan_ai.engine import RESOURCES
+    from scripts.joint_native import actor_view, native_rows
+
+    rng = random.Random(172)
+    bot = HeuristicBot(rng)
+    game = Game.new(list('abcd'), 172)
+    moves, checks = [], []
+    seen = set()
+    while game.winner is None:
+        assert len(moves) < 2000
+        seat = game.current
+        obs = Observation.from_game(game, seat)
+        action = bot.choose(obs, seat)
+        buildable = game.phase == 'actions' and any(
+            a['type'] in ('build_city', 'build_settlement') for a in obs.actions)
+        flags = {}
+        if buildable and 'explore' not in seen:
+            action = {'type': 'end_turn'}
+            flags = {'explore': True}
+            seen.add('explore')
+        if buildable and action['type'] in ('build_city', 'build_settlement'):
+            seen.add('build')
+        if action['type'] == 'offer_trade':
+            seen.add('offer')
+        masked = (buildable if version == 1 else bool(flags)) or action['type'] == 'offer_trade'
+        target = -100 if masked or len(obs.actions) < 2 else obs.actions.index(action)
+        moves.append([seat, action] if version == 1 else [seat, action, flags])
+        hands = [[game.players[(seat+i)%4].resources[r] for r in RESOURCES] for i in (1, 2, 3)]
+        # Reassign hidden cards while preserving hand sizes and bank inventory.
+        shadow = game.clone(copy_events=True)
+        shadow.deck.reverse()
+        peers = [p for i, p in enumerate(shadow.players) if i != seat]
+        cards = [r for p in peers for r, n in p.resources.items() for _ in range(n)]
+        rng.shuffle(cards)
+        for peer in peers:
+            size = sum(peer.resources.values())
+            peer.resources = {r: cards[:size].count(r) for r in RESOURCES}
+            del cards[:size]
+            peer.development = [('victory_point', -1)] * len(peer.development)
+        assert joint_inputs(actor_view(shadow, seat)) == joint_inputs(obs)
+        checks.append((joint_inputs(obs), target, hands, seat, game.phase == 'setup_settlement'))
+        game.apply(seat, action)
+    assert seen == {'explore', 'build', 'offer'}
+    rows = iter(native_rows(dict(seed=172, players=list('abcd'), actions=moves,
+                                 winner=game.winner, turns=game.turn)))
+    for expected, target, hands, seat, placement in checks:
+        x, y = next(rows)
+        assert x == expected
+        assert y == dict(policy=target, value=(game.winner-seat)%4, belief=hands)
+        if placement:
+            assert next(rows)[1] == dict(placement_value=(game.winner-seat)%4)
+    assert next(rows, None) is None
