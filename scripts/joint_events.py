@@ -18,6 +18,7 @@ class PublicHistory:
         self.dice = dice
         self.events = deque(maxlen=HISTORY)
         self.accepted = set()
+        self.counters = set()
         self.cursor = -1
 
     def update(self, records):
@@ -70,7 +71,10 @@ class PublicHistory:
             give, = res_map(event['offering'])
             receive, = res_map(event['requesting'])
             emit(dict(type='bank_trade', give=give, receive=receive))
-        elif kind == 'tradeProposed' and event.get('counterTo') is None:
+        elif kind == 'tradeProposed' and event.get('counterTo') is not None:
+            # #209 excludes counter proposals from subsequent public history.
+            self.counters.add(event['tradeId'])
+        elif kind == 'tradeProposed':
             emit(dict(type='offer_trade', give=res_map(event['offering']), receive=res_map(event['requesting'])))
         elif kind == 'tradeAccepted':
             self.accepted.add(event['tradeId'])
@@ -79,8 +83,14 @@ class PublicHistory:
             emit(dict(type='reject_trade'))
         elif kind == 'tradeExecuted':
             self.accepted.discard(event['tradeId'])
-            emit(dict(type='settle', partner=self.seats.engine(event['partner'])))
+            if event['tradeId'] in self.counters:
+                self.counters.remove(event['tradeId'])
+                # The active player directly confirms a counter as an acceptance.
+                self.events.append(dict(seat=self.seats.engine(event['partner']), action=dict(type='accept_trade')))
+            else:
+                emit(dict(type='settle', partner=self.seats.engine(event['partner'])))
         elif kind == 'tradeCancelled':
+            self.counters.discard(event['tradeId'])
             if event.get('reason') == 'cancelled' and event['tradeId'] in self.accepted:
                 emit(dict(type='settle', partner=None))
             self.accepted.discard(event['tradeId'])
