@@ -55,7 +55,7 @@ def rank_slots(scores, offers, revised):
     return torch.where(slots, replacement, order)
 
 
-def extract(entries, archives, model):
+def extract(entries, archives, model, *, augment=None):
     stream = ((seed, row) for seed, row in rows(entries, archives) if row[2][row[3][0], 1] == OFFER)
     while batch := list(islice(stream, 96)):
         seeds, examples = zip(*batch)
@@ -67,11 +67,13 @@ def extract(entries, archives, model):
             if not actions[..., 0][offers].eq(GLOBAL).all():
                 raise ValueError('expected broadcast proposals')
             x = (*features(graph, tokens, actions), scores, offers)
+            if augment is not None:
+                x = augment(model, graph, tokens, actions, x)
         yield seeds, x, labels['policy']
 
 
-def train(data, width, cfg, rng):
-    model = Bundle(width)
+def train(data, width, cfg, rng, *, factory=Bundle):
+    model = factory(width)
     optimizer = torch.optim.AdamW(model.parameters(), lr=cfg['lr'])
     for _ in range(cfg['epochs']):
         rng.shuffle(data)
@@ -85,10 +87,10 @@ def train(data, width, cfg, rng):
 
 
 @torch.no_grad()
-def measure(entries, archives, model, bundle):
+def measure(entries, archives, model, bundle, *, augment=None):
     ids = np.array(sorted(s for _, s in entries))
     counts = np.zeros((len(ids), 7), dtype=np.int64)
-    for seeds, x, target in extract(entries, archives, model):
+    for seeds, x, target in extract(entries, archives, model, augment=augment):
         scores, offers = x[-2:]
         revised = bundle(*x)
         if not torch.isfinite(revised[offers]).all():
