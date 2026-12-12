@@ -28,6 +28,16 @@ from tools.openhex.arena import source_revision
 def inventory(root, cfg, stack):
     archives, hashes, roles = {}, {}, {'train': [], 'dev': []}
     seen = set()
+    # Continuation shards can come from separate, audited cache producers.
+    # Bind the complete set by shard without relaxing existing per-source pins.
+    mixed = 'shard_revisions' in cfg
+    if mixed:
+        names = set(cfg['inputs'])
+        if ('cache_revisions' in cfg or 'cache_revision' in cfg or not names
+                or len(names) != len(cfg['inputs'])
+                or any(set(cfg.get(k, {})) != names for k in
+                       ('shard_revisions', 'seal_sha256', 'seed_sha256', 'source_sha256'))):
+            raise ValueError('ambiguous or incomplete shard pins')
     for name in cfg['inputs']:
         folder = root / name
         seal = folder / 'DONE.json'
@@ -36,7 +46,11 @@ def inventory(root, cfg, stack):
             raise ValueError('cache seal changed')
         data = json.loads(seal.read_bytes())
         path = folder / 'games.zip'
-        if 'cache_revisions' in cfg:
+        if mixed:
+            head = cfg['shard_revisions'][name]
+            if not isinstance(head, str) or len(head) != 40 or any(c not in '0123456789abcdef' for c in head):
+                raise ValueError(f'invalid shard revision {name}')
+        elif 'cache_revisions' in cfg:
             head = cfg['cache_revisions'].get(data['source'])
             if not head or name not in cfg['seed_sha256']:
                 raise ValueError(f'unpinned input {name}')
@@ -50,7 +64,7 @@ def inventory(root, cfg, stack):
             raise ValueError(f'unexpected cache {name}')
         archive = archives[name] = stack.enter_context(ZipFile(path))
         seeds = [r['seed'] for r in data['outcomes']]
-        if 'cache_revisions' in cfg:
+        if mixed or 'cache_revisions' in cfg:
             digest = hashlib.sha256(json.dumps(seeds, separators=(',', ':')).encode()).hexdigest()
             if digest != cfg['seed_sha256'][name]:
                 raise ValueError(f'unexpected training seed selection {name}')

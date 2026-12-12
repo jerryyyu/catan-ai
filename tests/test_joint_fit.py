@@ -192,3 +192,38 @@ def test_expansion_requires_paired_dev_and_both_greedy_cohorts():
     metrics['greedy']['masked'] += 1
     with pytest.raises(ValueError, match='paired'):
         expansion_gate(parent, metrics, cfg)
+
+
+def test_mixed_producers_require_complete_shard_pins(tmp_path):
+    from contextlib import ExitStack
+    import hashlib
+    import json
+    from zipfile import ZipFile
+    from scripts.joint_fit import inventory, sha256
+
+    names = ['greedy-0', 'greedy-120']
+    cfg = dict(inputs=names, dev_modulus=20, dev_residue=19, seal_sha256={},
+               seed_sha256={}, shard_revisions={}, source_sha256={})
+    for name, seed, revision in zip(names, [18, 19], ['a'*40, 'b'*40], strict=True):
+        folder = tmp_path / name
+        folder.mkdir()
+        archive = folder / 'games.zip'
+        with ZipFile(archive, 'w') as z:
+            z.writestr(str(seed), 'data')
+        data = dict(schema='joint-cache-v1', split='train', source='greedy', index=int(name.split('-')[1]),
+                    backend='cython', outcomes=[dict(seed=seed)], archive_sha256=sha256(archive),
+                    revision=dict(head=revision, dirty=False), input_sha256=name)
+        seal = folder / 'DONE.json'
+        seal.write_text(json.dumps(data))
+        cfg['seal_sha256'][name] = sha256(seal)
+        cfg['source_sha256'][name] = name
+        cfg['shard_revisions'][name] = revision
+        cfg['seed_sha256'][name] = hashlib.sha256(json.dumps([seed]).encode()).hexdigest()
+    with ExitStack() as stack:
+        assert inventory(tmp_path, cfg, stack)[2] == dict(train=[(names[0], 18)], dev=[(names[1], 19)])
+        for key in ('seal_sha256', 'source_sha256', 'seed_sha256', 'shard_revisions'):
+            for replacement in ({}, dict.fromkeys(names, cfg[key][names[0]])):
+                with pytest.raises(ValueError):
+                    inventory(tmp_path, {**cfg, key: replacement}, stack)
+        with pytest.raises(ValueError):
+            inventory(tmp_path, dict(cfg, cache_revisions={'greedy': 'a'*40}), stack)
