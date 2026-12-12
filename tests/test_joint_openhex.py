@@ -48,6 +48,41 @@ def test_public_menu_and_history_hide_private_cards():
         dict(type='settle', partner=p) for p in (None, 1, 3)]
 
 
+def test_hidden_swaps_preserve_every_emitted_input(short_replay, monkeypatch):
+    from itertools import combinations, product
+    from openhex import json_codec
+    from scripts.joint_openhex import JointExtractor, openhex_rows
+
+    baseline = openhex_rows(deepcopy(short_replay))
+    original_view = JointExtractor.view
+    serialize = json_codec.to_json
+
+    def swapped_view(self, state, color):
+        def swap_opponents(obj):
+            raw = serialize(obj)
+            if obj is state:
+                # Exchange unlike cards without changing the bank or any hand size.
+                hands = [p['hand'] for p in raw['players'] if p['color'] != color]
+                for left, right in combinations(hands, 2):
+                    for a, b in product(left, right):
+                        if a != b and left[a] and right[b]:
+                            left[a] -= 1
+                            right[b] -= 1
+                            left[b] = left.get(b, 0) + 1
+                            right[a] = right.get(a, 0) + 1
+                            return raw
+            return raw
+
+        with monkeypatch.context() as patch:
+            patch.setattr(json_codec, 'to_json', swap_opponents)
+            return original_view(self, state, color)
+
+    monkeypatch.setattr(JointExtractor, 'view', swapped_view)
+    altered = openhex_rows(short_replay)
+    assert [x for x, _ in baseline] == [x for x, _ in altered]
+    assert [y['belief'] for _, y in baseline] != [y['belief'] for _, y in altered]
+
+
 def test_train_boundary_before_touching_replays(tmp_path, monkeypatch):
     import hashlib
     import json
@@ -118,38 +153,3 @@ def test_extractor_separates_hidden_beliefs(monkeypatch):
     y, b = example('brick')
     assert x == y and a[0] != b[0]
     assert sum(a[0]) == sum(b[0]) == 2
-
-
-def test_hidden_swaps_preserve_every_emitted_input(short_replay, monkeypatch):
-    from itertools import combinations, product
-    from openhex import json_codec
-    from scripts.joint_openhex import JointExtractor, openhex_rows
-
-    baseline = openhex_rows(deepcopy(short_replay))
-    original_view = JointExtractor.view
-    serialize = json_codec.to_json
-
-    def swapped_view(self, state, color):
-        def swap_opponents(obj):
-            raw = serialize(obj)
-            if obj is state:
-                # Exchange unlike cards without changing the bank or any hand size.
-                hands = [p['hand'] for p in raw['players'] if p['color'] != color]
-                for left, right in combinations(hands, 2):
-                    for a, b in product(left, right):
-                        if a != b and left[a] and right[b]:
-                            left[a] -= 1
-                            right[b] -= 1
-                            left[b] = left.get(b, 0) + 1
-                            right[a] = right.get(a, 0) + 1
-                            return raw
-            return raw
-
-        with monkeypatch.context() as patch:
-            patch.setattr(json_codec, 'to_json', swap_opponents)
-            return original_view(self, state, color)
-
-    monkeypatch.setattr(JointExtractor, 'view', swapped_view)
-    altered = openhex_rows(short_replay)
-    assert [x for x, _ in baseline] == [x for x, _ in altered]
-    assert [y['belief'] for _, y in baseline] != [y['belief'] for _, y in altered]
