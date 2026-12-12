@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter, defaultdict
 from contextlib import ExitStack
+import io
 import json
 from pathlib import Path
 import random
@@ -17,7 +18,7 @@ from catan_ai.engine import BACKEND
 from scripts.artifact_guard import publish, sha256
 from scripts.joint_cache import LABELS, unpack
 from scripts.joint_inputs import HEADS, KINDS
-from catan_ai.unified_graph_features import PHASES
+from catan_ai.unified_graph_features import FEATURES, GLOBAL, PHASES
 from scripts.joint_model import JointModel, joint_losses
 from scripts.t13_policy_data import board_layout
 from tools.openhex.arena import source_revision
@@ -63,6 +64,22 @@ def select(data, cfg, rng):
     return sorted(chosen)
 
 
+def sample_game(raw, cfg, rng):
+    """Fold XOR changes directly into sampled positions, keeping full action offsets."""
+    with np.load(io.BytesIO(raw), allow_pickle=False) as game:
+        data = {k: game[k] for k in ('actions', 'offsets', 'labels', 'history', 'belief')}
+        indices = select(data, cfg, rng)
+        # All changes since the previous selected row belong to the next
+        # selected row. Repeated columns must XOR together, not overwrite.
+        ends = np.cumsum(game['counts'], dtype=np.int64)[indices]
+        buckets = np.repeat(np.arange(len(indices)), np.diff(ends, prepend=0))
+        bits = np.zeros((len(indices), (GLOBAL + 1) * FEATURES), dtype=np.uint32)
+        np.bitwise_xor.at(bits, (buckets, game['columns'][:len(buckets)]), game['changes'][:len(buckets)])
+        np.bitwise_xor.accumulate(bits, axis=0, out=bits)
+        graphs = bits.view(np.float32).reshape(len(indices), GLOBAL + 1, FEATURES)
+    return data, indices, graphs
+
+
 def batches(entries, archives, cfg, epoch, *, weighted=False):
     rng = random.Random(cfg['seed'] + epoch)
     entries = list(entries)
@@ -70,11 +87,15 @@ def batches(entries, archives, cfg, epoch, *, weighted=False):
         rng.shuffle(entries)
     pending = []
     for name, seed in entries:
-        data = unpack(archives[name].read(str(seed)))
-        indices = select(data, cfg, rng) if epoch else range(len(data['labels']))
-        for i in indices:
+        raw = archives[name].read(str(seed))
+        if epoch:
+            data, indices, graphs = sample_game(raw, cfg, rng)
+        else:
+            data = unpack(raw)
+            indices, graphs = range(len(data['labels'])), data['graph']
+        for i, graph in zip(indices, graphs, strict=True):
             lo, hi = data['offsets'][i:i+2]
-            pending.append((data['graph'][i].copy(), data['history'][i], data['actions'][lo:hi],
+            pending.append((graph.copy(), data['history'][i], data['actions'][lo:hi],
                             data['labels'][i], data['belief'][i]))
             if weighted:
                 pending[-1] += (name.split('-')[0],)
