@@ -12,6 +12,7 @@ import numpy as np
 
 from catan_ai.engine import BACKEND
 from scripts.artifact_guard import publish, sha256
+from scripts.joint_inputs import ReplayEncoder
 from scripts.joint_native import native_rows
 from scripts.joint_openhex import continuation_games, milestone_games, openhex_rows
 from scripts.t13_policy_data import records
@@ -55,10 +56,12 @@ def unpack(raw):
                     **{k: data[k] for k in ('actions', 'offsets', 'history', 'labels', 'belief')})
 
 
-def fold(job):
+def fold(job, *, fast=True):
     source, game = job
     winner = game['winner'] if source == 't13' else game['winnerBotId']
-    rows = native_rows(game) if source == 't13' else openhex_rows(game, typed=True)
+    encoder = ReplayEncoder() if fast else None
+    rows = (native_rows(game, encoder=encoder) if source == 't13'
+            else openhex_rows(game, typed=True, encoder=encoder))
     if not rows or sum('placement_value' in y for _, y in rows) != 8:
         raise ValueError(f"incomplete replay {game['seed']}")
     return (dict(seed=game['seed'], winner=winner, rows=len(rows),

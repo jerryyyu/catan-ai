@@ -2,7 +2,7 @@
 
 from collections import namedtuple
 from dataclasses import replace
-from functools import cache
+from functools import cache, lru_cache
 from types import FunctionType, SimpleNamespace
 from itertools import combinations_with_replacement
 
@@ -10,7 +10,7 @@ from catan_ai.engine import RESOURCES
 from catan_ai.unified_history import HISTORY
 from scripts.joint_inputs import bundle, joint_inputs
 from scripts.openhex_clone_data import GameExtractor, fold_steps, ohr, res_map
-from tools.openhex.clone import discard_sets, offer_candidates, offer_key
+from tools.openhex.clone import OFFER_SHAPES, discard_sets, offer_candidates, offer_key
 
 Candidate = namedtuple('Candidate', 'action')
 
@@ -39,10 +39,37 @@ def menu(decision, obs, *, made=(), max_offers=0, acceptors=()):
     return moves
 
 
+@cache
+def all_templates():
+    # Enumerate once with enough of each resource for every supported shape.
+    # Keep the reference generator's order. Store no mutable offers or hands.
+    player = SimpleNamespace(resources=dict.fromkeys(RESOURCES, max(max(shape) for shape in OFFER_SHAPES)))
+    view = SimpleNamespace(players=[player], seat=0, actions=())
+    return tuple((tuple((i, m['give'][r.value]) for i, r in enumerate(RESOURCES) if r.value in m['give']),
+                  offer_key(m['give'], m['receive']), tuple(m['give'].items()), tuple(m['receive'].items()))
+                 for m in menu('actions', view, max_offers=1))
+
+
+@lru_cache(maxsize=1024)
+def offer_templates(counts):
+    return tuple((key, give, get) for need, key, give, get in all_templates()
+                 if all(counts[i] >= n for i, n in need))
+
+
+def replay_menu(decision, obs, *, made=(), max_offers=0, acceptors=()):
+    if decision != 'actions' or len(made) >= max_offers:
+        return menu(decision, obs, made=made, max_offers=max_offers, acceptors=acceptors)
+    hand = obs.players[obs.seat].resources
+    counts = tuple(hand[r] for r in RESOURCES)
+    return [*obs.actions, *(dict(type='offer_trade', give=dict(give), receive=dict(get))
+                            for key, give, get in offer_templates(counts) if key not in made)]
+
+
 class JointExtractor(GameExtractor):
     """Reuse the bridge's action mapping and turn bookkeeping, without T9 inference."""
 
-    def __init__(self, replay):
+    def __init__(self, replay, encoder=None):
+        self.encoder = encoder
         super().__init__(replay, {p['name'] for p in replay['players']}, 3, self, False)
         self.order = replay['turnOrder']
         self.history = []
@@ -71,7 +98,8 @@ class JointExtractor(GameExtractor):
             self.history[-1]['rolled'] = dice['die1'] + dice['die2']
 
     def build(self, decision, obs, seat, *, offer=None, **kwargs):
-        options = menu(decision, obs, **kwargs)
+        choose_menu = replay_menu if self.encoder is not None else menu
+        options = choose_menu(decision, obs, **kwargs)
         self.pending.append((obs, options, offer))
         return [Candidate(action) for action in options]
 
@@ -87,7 +115,7 @@ class JointExtractor(GameExtractor):
             if seat != self.order.index(row['color']):
                 raise ValueError('seat order changed')
             view = replace(obs, events=tuple(self.history[-HISTORY:]))
-            inputs = joint_inputs(view, candidates=options, settlement_offer=offer)
+            inputs = joint_inputs(view, candidates=options, settlement_offer=offer, encoder=self.encoder)
             index = row['chosen']
             labels = dict(policy=index if len(options) > 1 else -100, belief=self.belief)
             self.rows.append((inputs, labels, seat, row['decision']))
@@ -112,8 +140,8 @@ def typed_fold():
     return FunctionType(fold_steps.__code__, {**fold_steps.__globals__, 'ohr': adapter})
 
 
-def openhex_rows(replay, *, typed=False):
-    extractor = JointExtractor(replay)
+def openhex_rows(replay, *, typed=False, encoder=None):
+    extractor = JointExtractor(replay, encoder)
     driver = typed_fold() if typed else fold_steps
     final = driver(replay, extractor.on_action)
     winner = final.winner.value
