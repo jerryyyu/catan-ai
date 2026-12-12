@@ -57,8 +57,8 @@ def unpack(raw):
 
 def fold(job):
     source, game = job
-    winner = game['winner'] if source == 't13' else game['winnerBotId']
-    rows = native_rows(game) if source == 't13' else openhex_rows(game)
+    winner = game['winner'] if source in ('t13', 't14') else game['winnerBotId']
+    rows = native_rows(game) if source in ('t13', 't14') else openhex_rows(game)
     if not rows or sum('placement_value' in y for _, y in rows) != 8:
         raise ValueError(f"incomplete replay {game['seed']}")
     return (dict(seed=game['seed'], winner=winner, rows=len(rows),
@@ -70,12 +70,20 @@ def build(root, source, index, out, workers):
     revision = source_revision()
     if revision['dirty'] or BACKEND != 'cython':
         raise ValueError('clean Cython checkout required')
-    native = source == 't13'
-    seal = root / ('DONE.json' if native else f'shard-{index:05d}.receipt.json')
+    native = source in ('t13', 't14')
+    if source == 't14':
+        from scripts.joint_t14 import records as t14_records
+        seal = root / f'train-{index:04d}.json'
+        games = t14_records(root, index)
+    elif native:
+        seal = root / 'DONE.json'
+        games = records(root, 'train', index)
+    else:
+        seal = root / f'shard-{index:05d}.receipt.json'
+        games = continuation_games(root, index)
     digest = sha256(seal)
-    if native and digest != T13_SHA:
+    if source == 't13' and digest != T13_SHA:
         raise ValueError('unexpected T13 inventory')
-    games = records(root, 'train', index) if native else continuation_games(root, index)
     out.mkdir(parents=True, exist_ok=False)
     outcomes = []
     skipped = []
@@ -108,7 +116,7 @@ def build(root, source, index, out, workers):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('source', choices=['t13', 'greedy'])
+    parser.add_argument('source', choices=['t13', 't14', 'greedy'])
     parser.add_argument('root', type=Path)
     parser.add_argument('index', type=int)
     parser.add_argument('out', type=Path)
