@@ -57,24 +57,26 @@ def unpack(raw):
                     **{k: data[k] for k in ('actions', 'offsets', 'history', 'labels', 'belief')})
 
 
-def fold(job, *, fast=True, board_cache=False, static=False):
+def fold(job, *, fast=True, board_cache=False, static=False, owned=False):
     source, game = job
     winner = game['winner'] if source == 't13' else game['winnerBotId']
     encoder = BoardEncoder() if board_cache else ReplayEncoder() if fast else None
     rows = (native_rows(game, encoder=encoder) if source == 't13'
-            else openhex_rows(game, typed=True, encoder=encoder, static=static))
+            else openhex_rows(game, typed=True, encoder=encoder, static=static, owned=owned))
     if not rows or sum('placement_value' in y for _, y in rows) != 8:
         raise ValueError(f"incomplete replay {game['seed']}")
     return (dict(seed=game['seed'], winner=winner, rows=len(rows),
                  policy=sum(y.get('policy', -100) >= 0 for _, y in rows)), pack(rows))
 
 
-def build(root, source, index, out, workers, *, board_cache=False, static=False):
+def build(root, source, index, out, workers, *, board_cache=False, static=False, owned=False):
     start = time.monotonic()
     revision = source_revision()
     if revision['dirty'] or BACKEND != 'cython':
         raise ValueError('clean Cython checkout required')
     native = source == 't13'
+    if owned and not static:
+        raise ValueError("owned view requires static replay")
     if static and (native or not board_cache):
         raise ValueError('static reconstruction requires OpenHex with board cache')
     seal = root / ('DONE.json' if native else f'shard-{index:05d}.receipt.json')
@@ -97,7 +99,7 @@ def build(root, source, index, out, workers, *, board_cache=False, static=False)
 
     archive = out / 'games.zip'
     with ProcessPoolExecutor(max_workers=workers) as pool, ZipFile(archive, 'x', ZIP_STORED) as writer:
-        for info, raw in pool.map(partial(fold, board_cache=board_cache, static=static), jobs(), buffersize=workers*2):
+        for info, raw in pool.map(partial(fold, board_cache=board_cache, static=static, owned=owned), jobs(), buffersize=workers*2):
             writer.writestr(str(info['seed']), raw)
             outcomes.append(info)
             if len(outcomes) % 128 == 0:
@@ -113,6 +115,8 @@ def build(root, source, index, out, workers, *, board_cache=False, static=False)
     done = dict(schema='joint-cache-v1', source=source, split='train', index=index, revision=revision,
                 workers=workers, board_cache=board_cache, backend=BACKEND, outcomes=outcomes, truncated_seeds=skipped,
                 input_sha256=digest, archive_sha256=sha256(archive), elapsed_s=time.monotonic()-start)
+    if owned:
+        done["owned_view"] = True
     if static:
         done['static_reconstruction'] = True
     publish(out / 'DONE.json', lambda path: path.write_text(json.dumps(done) + '\n'))
@@ -127,5 +131,6 @@ if __name__ == '__main__':
     parser.add_argument('--workers', type=int, required=True)
     parser.add_argument('--board-cache', action='store_true')
     parser.add_argument('--static', action='store_true')
+    parser.add_argument('--owned', action='store_true')
     args = parser.parse_args()
-    build(args.root, args.source, args.index, args.out, args.workers, board_cache=args.board_cache, static=args.static)
+    build(args.root, args.source, args.index, args.out, args.workers, board_cache=args.board_cache, static=args.static, owned=args.owned)

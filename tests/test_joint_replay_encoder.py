@@ -120,3 +120,31 @@ def test_static_replay_matches_sealed_game():
     _, packed = fold(('greedy', game), board_cache=True, static=True)
     with ZipFile(root/'cache/greedy-0/games.zip') as archive:
         assert packed == archive.read(str(game['seed']))
+    assert fold(("greedy", game), board_cache=True, static=True, owned=True)[1] == packed
+
+
+def test_owned_view_matches_filter_without_changing_reference():
+    import copy
+    import pytest
+    if not Path('runs/external/openhex/firebase/functions/services/hidden_info.py').exists():
+        pytest.skip('requires pinned OpenHex')
+    from scripts.joint_openhex import ohr, owned_view
+    ohr.reference()
+    source = dict(players=[
+        dict(color=str(i), hand={'wood': i+1}, devCards={'knight': i},
+             devCardsBoughtThisTurn={'knight': 1}) for i in range(4)],
+        devCardDeck={'knight': 5}, balancedDice={'deck': [[2, 3], [4, 1]]},
+        board={'roads': [{'vertices': [1, 2]}], 'robber': [0, 0, 0]})
+    original = copy.deepcopy(source)
+    for i in range(4):
+        actual = owned_view(copy.deepcopy(source), str(i))
+        assert actual == ohr.seat_view(source, str(i))
+        assert source == original
+        assert actual['balancedDice'] == {'remaining': 2}
+        assert actual['devCardDeck'] == {'remaining': 5}
+        for j, p in enumerate(actual['players']):
+            if j == i:
+                assert p == original['players'][i]
+            else:
+                assert not p['hand'] and not p['devCards'] and not p['devCardsBoughtThisTurn']
+                assert (p['handSize'], p['devCardCount']) == (j+1, j)

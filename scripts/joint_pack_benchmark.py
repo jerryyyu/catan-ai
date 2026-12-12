@@ -18,7 +18,9 @@ from tools.openhex.arena import source_revision
 REFERENCE = '007e3686c087b3908f6e082dd374076cd3a2c3fe'
 
 
-def run(root, out, board_cache=False, static=False):
+def run(root, out, board_cache=False, static=False, owned=False):
+    if owned and not static:
+        raise ValueError('compare owned view against static reconstruction')
     if static and not board_cache:
         raise ValueError("compare static reconstruction against the board cache")
     refuse_existing(out)
@@ -30,6 +32,8 @@ def run(root, out, board_cache=False, static=False):
     start = time.monotonic()
     if static:
         report.update(static=True, count=24, minimum_cpu_speedup=1.15)
+    if owned:
+        report.update(owned=True, count=32, minimum_cpu_speedup=1.10)
     for src in (('greedy',) if static else ('t13', 'greedy')):
         cache = root / 'cache' / f'{src}-0'
         done = json.loads((cache / 'DONE.json').read_bytes())
@@ -48,7 +52,7 @@ def run(root, out, board_cache=False, static=False):
                     began = time.perf_counter()
                     cpu = time.process_time()
                     info, packed = fold((src, game), fast=fast or board_cache, board_cache=static or (fast and board_cache),
-                                        static=fast and static)
+                                        static=owned or (fast and static), owned=fast and owned)
                     row['fast' if fast else 'control'] = time.perf_counter() - began
                     row['fast_cpu' if fast else 'control_cpu'] = time.process_time() - cpu
                     if packed != raw or info != done['outcomes'][i]:
@@ -86,4 +90,5 @@ if __name__ == '__main__':
     parser.add_argument('out', type=Path)
     parser.add_argument('--board-cache', action='store_true')
     parser.add_argument('--static', action='store_true')
+    parser.add_argument('--owned', action='store_true')
     run(**vars(parser.parse_args()))

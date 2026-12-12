@@ -75,6 +75,8 @@ class JointExtractor(GameExtractor):
         self.history = []
         self.rows = []
 
+    seat_view = staticmethod(ohr.seat_view)
+
     def view(self, state, color):
         from openhex.json_codec import to_json
         full = to_json(state)
@@ -89,7 +91,7 @@ class JointExtractor(GameExtractor):
         # fresh serialization. The same reference helper is idempotent.
         from openhex.json_codec import strip_static_board
         strip_static_board(full)
-        return ohr.seat_view(full, color)
+        return self.seat_view(full, color)
 
     def complete_roll(self, dice):
         if self.history and self.history[-1]['action']['type'] == 'roll':
@@ -194,8 +196,31 @@ class StaticExtractor(JointExtractor):
         raise Unmapped(f'chosen_not_in_candidates_{decision}')
 
 
-def openhex_rows(replay, *, typed=False, encoder=None, static=False):
-    extractor = (StaticExtractor if static else JointExtractor)(replay, encoder)
+@cache
+def _owned_filter():
+    """Bind the pinned filter privately. Only a fresh one-seat serialization is consumed."""
+    fn = ohr.hidden_info().filter_state_for_player
+    return FunctionType(fn.__code__, {**fn.__globals__, 'copy': SimpleNamespace(deepcopy=lambda x: x)},
+                        fn.__name__, fn.__defaults__, fn.__closure__)
+
+
+def owned_view(fresh, color):
+    from openhex.json_codec import convert_state_field_names, strip_static_board
+    filtered = _owned_filter()(fresh, color)
+    strip_static_board(filtered)
+    return convert_state_field_names(filtered)
+
+
+class OwnedExtractor(StaticExtractor):
+    """Consume the private JSON once, after the label snapshot and before reconstruction."""
+
+    seat_view = staticmethod(owned_view)
+
+
+def openhex_rows(replay, *, typed=False, encoder=None, static=False, owned=False):
+    if owned and not static:
+        raise ValueError('owned view requires static replay')
+    extractor = (OwnedExtractor if owned else StaticExtractor if static else JointExtractor)(replay, encoder)
     driver = typed_fold() if typed else fold_steps
     final = driver(replay, extractor.on_action)
     winner = final.winner.value
