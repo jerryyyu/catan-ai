@@ -21,6 +21,7 @@ PICKER = dict(width=4, depth=5, prior_weight=.05, max_penalty=.15)
 # require explicit release review even though they live outside src/catan_ai.
 TORCH_VERSION = '2.15.0'
 DEPENDENCIES = {
+    "scripts/_worker_env.py": "f1a91b800e6379a109c82777ac8a466437a0141c80474a7124f5d399dea7611a",
     "scripts/artifact_guard.py": "eac91dcc5d2c0b594486875770c523e7dc76a1564391bfe0d77e5fb748886289",
     "scripts/direct_shards.py": "b42108ca0c315487f0c1345e3d5521fabde0045aa2d306b6703e013df7b135a2",
     "scripts/joint_beam.py": "74f454fb3f234dd9de9e4c7daf504603f6fc8ce42ec1bdb68507b6594ef1d919",
@@ -35,7 +36,11 @@ DEPENDENCIES = {
     "scripts/joint_routing.py": "fa3957891396b78448098ac3e741e938c0529bc45617755ac64e6b214aef7351",
     "scripts/joint_union.py": "ef4603f919dad864b8c1b04b8ee554d06511580fc363070c4362b6348ef685ae",
     "scripts/openhex_clone_data.py": "426d44910ba8d63a1ffe3d670c6e27fd04378ed61f9990fd41b1126670d83912",
+    "scripts/openhex_replay_rows.py": "0585135c9b6e5b8807610d0214f7fd18146d08eab64abb7136f2710cf078c174",
+    "scripts/rank_data.py": "71cf394ef3601c9f876bf22b3fad710dc909b3ba9d3001a4f7468808e0c0cdcf",
     "scripts/t13_policy_data.py": "8b13747f51fbe7a918b273e7ddfa9c1636b50ec7758a8a3e79b6639cf87e1861",
+    "scripts/train_value.py": "aae042f4feba8ba7890413dbcadae6f9657998d2c19b1d62d8ce90df62a21096",
+    "scripts/train_value_v2.py": "0d14619d209a660e37ecd5f075b1d20df68290566ebef22315c65572f1c3dbe3",
     "tools/openhex/__init__.py": "c5f0216c0f39c5ebf7ca8ef57bdde65a903ab704b3309fcb51d804b58015ec79",
     "tools/openhex/arena.py": "55ef240bb1e09eea59ae456d26f950e81919e3a53f628f27232525f0a553ba96",
     "tools/openhex/board.py": "d19a78a15e5f3545234fa48da8db5e5a4570548ce35ec52bb4da432c786d39b5",
