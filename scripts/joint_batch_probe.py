@@ -15,7 +15,7 @@ from scripts.artifact_guard import publish
 from scripts.joint_lazy import LazyPicker
 from tools.openhex.arena import play_game, source_revision
 
-ARMS = ('local', 'cpu', 'mps')
+ARMS = ('local', 'cpu', 'mps', 'mps-wait')
 KEYS = ('seed', 'rotation', 'action_trace_sha256', 'vp', 'winner_position', 'actions')
 
 
@@ -39,7 +39,7 @@ def worker(pipe, rotation):
             return
         times = []
 
-        def timed(graph, history):
+        def timed(graph, history, mode=mode, times=times):
             start = clock()
             if mode == 'local':
                 result = encode(graph, history)
@@ -53,7 +53,9 @@ def worker(pipe, rotation):
         pipe.send(('ready',))
         if pipe.recv() != 'go':
             raise ValueError('bad start')
+        start = clock()
         row, _ = play_game(cfg['smoke_seed'], rotation, seats, cfg['max_actions'])
+        row['worker_s'] = clock()-start
         a2.joint_u158.validate(row, cfg['gates'][0]['field'])
         if not times or not row['healthy']:
             raise ValueError('no requests or unhealthy')
@@ -87,6 +89,13 @@ def trial(pipes, model, mode):
         ready = wait(pending, timeout=90)
         if not ready:
             raise TimeoutError('worker response')
+        if mode == 'mps-wait':
+            deadline = clock() + 0.001
+            while remaining := pending.difference(ready):
+                extra = wait(remaining, timeout=max(0., deadline-clock()))
+                if not extra:
+                    break
+                ready.extend(extra)
         requests = {}
         for pipe in ready:
             kind, a, b = pipe.recv()
@@ -100,7 +109,7 @@ def trial(pipes, model, mode):
                 raise ValueError('unexpected request')
         if requests:
             sizes[len(requests)] += 1
-            for pipe, result in zip(requests, serve(model, mode, requests.values()), strict=True):
+            for pipe, result in zip(requests, serve(model, mode.split('-')[0], requests.values()), strict=True):
                 pipe.send(result)
     return dict(mode=mode, seconds=clock()-start, sizes=dict(sizes), requests=len(times),
                 encoder_s=sum(times), p95_ms=float(np.percentile(times, 95))*1000, rows=rows)
@@ -127,7 +136,7 @@ def run(out):
             workers.append(proc)
         model = model158()
         for i, mode in enumerate((*ARMS, *ARMS, *reversed(ARMS))):
-            result = trial(pipes, model.to('cpu' if mode == 'local' else mode), mode)
+            result = trial(pipes, model.to('cpu' if mode == 'local' else mode.split('-')[0]), mode)
             if not i:
                 base = result['rows']
             result['mismatch'] = compare(base, result['rows'])
