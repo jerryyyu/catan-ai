@@ -314,6 +314,43 @@ collecting derived statistics without written consent.
   `experiments/t12-dev.json`): the LCB's one-sided alpha becomes
   `.05 / (panels * multiplicity)` in both `search_eval.summarize` and
   `power.check_design`.
+- **Greedy seat for new screens.** A new declaration that seats the CatanRL
+  Greedy opponent uses `plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch`.
+  It made the same actions as `openhex-v2` in the 2026-12-12 perf audit's
+  self-play traces and ran the Greedy seat about 1.3x faster on the Mini and
+  1.65x faster on Ultra. It is a separate opponent identity, so it applies to new declarations
+  only. Existing configs and receipts keep the seat they declared.
+- **Mini workers.** On the Mini, use 4–5 workers for latency-gated screens
+  (decision p95 is part of the claim) and at most 8 for throughput-only runs.
+  Never stack a screen with training on the same host.
+- **Opt-in float32 value nets.** `tiles_dtype: "float32"` (producer configs:
+  `scripts/direct_shards.py`, `rank_data.py`, `pv2_data.py`), `trace_hash.py
+  --tiles-dtype float32`, or `tiles_value.use_tiles_dtype('float32')` loads the
+  tiles value nets (t12s/T9-family actions net and the P1 setup net) in float32.
+  Add `CATAN_TILES_ACCEL=1` under `scripts/cython_run.py` for the native
+  Accelerate kernel. The default stays float64 NumPy, so served play and every
+  existing receipt are unchanged. A float32 producer is a distinct identity.
+  `direct_shards` bot identities already record `tiles_dtype`, and
+  `source_files` adds `tiles_binary` when the Accelerate kernel is active.
+  `trace_hash.py` reports `tiles_dtype`/`setup_dtype` and
+  `tiles_kernel`/`setup_kernel` (`numpy` or `accelerate`) through its
+  `float32_identity`. `scripts/direct_shards.py` and `tools/openhex/decide.py`
+  are hash-pinned served-hybrid dependencies (`hybrid_serving.py`), so this
+  change leaves them untouched. Parity (`tests/test_value_float32_parity.py`): logits
+  within 1e-5 and the same argmax on sampled menus for t12s and P1, and identical
+  4-game t12s traces (`015f03f5…`, seed 2690000) on float64, float32 NumPy and
+  float32 Accelerate. Serving float32 would still need its own promotion
+  decision.
+- **Perf audit 2026-12-12** (Mini, `nice -n 15`). The float32 Accelerate tiles
+  forward is about 3.6x the float64 NumPy forward (0.58 ms/row before), with max
+  logit difference about 1e-6 and 0 argmax flips in 283 calls. t12s self-play
+  rose from 0.52 to 0.76 games/cpu-s, t12s decision p95 fell from 21.6 to
+  11.8 ms, and P1 setup decisions from 35 to 14 ms. The first `make_policy` in a
+  process costs about 2.3 s (torch import and weight loads); later calls take
+  15–25 ms. `scripts/openhex_daemon.py` therefore calls its `warm(bridge)`
+  at start-up: it loads the policy and makes one
+  throwaway decision on a fixed setup position, and every game still gets a
+  fresh instance (`tests/test_openhex_warm.py`).
 - Hidden information never crosses the player boundary. Bots see their own hand,
   public counts and the observed event stream only. Adding private state
   requires a boundary test.
