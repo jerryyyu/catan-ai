@@ -1,0 +1,68 @@
+{
+  "stage": "First corrected history scale check. Fixed 4 T13, 4 continuation, 2 original Greedy shards. Internal DEV only.",
+  "seed": 172,
+  "width": 64,
+  "epochs": 3,
+  "batch": 128,
+  "lr": 0.0005,
+  "weights": {
+    "policy": 1,
+    "value": 1,
+    "placement_value": 0.5,
+    "belief": 0.2
+  },
+  "samples_per_route": [
+    10,
+    2,
+    2,
+    2,
+    2
+  ],
+  "placement_afterstates": 2,
+  "uniform_value_rows": 4,
+  "dev_modulus": 20,
+  "dev_residue": 19,
+  "inputs": [
+    "t13-0",
+    "t13-1",
+    "t13-2",
+    "t13-3",
+    "greedy-0",
+    "greedy-1",
+    "greedy-2",
+    "greedy-3",
+    "milestone-0",
+    "milestone-1"
+  ],
+  "dev_gate": "Last epoch policy NLL at least 5% below uniform on each source separately. Report top1 and top4 on all nonforced labels. Success permits further scaling only. Production comparisons and power gates remain separate.",
+  "minimum_relative_nll_gain": 0.05,
+  "source_sha256": {
+    "t13-0": "bbed2a2f5146c31ad2e3e3852102d362af9c8f769c3e0e50ba31b86fd2d8f5ea",
+    "t13-1": "bbed2a2f5146c31ad2e3e3852102d362af9c8f769c3e0e50ba31b86fd2d8f5ea",
+    "t13-2": "bbed2a2f5146c31ad2e3e3852102d362af9c8f769c3e0e50ba31b86fd2d8f5ea",
+    "t13-3": "bbed2a2f5146c31ad2e3e3852102d362af9c8f769c3e0e50ba31b86fd2d8f5ea",
+    "greedy-0": "9865f3120366064d6ca36fe0eae646e21bb7453bf2e458e6417f9b38650c2237",
+    "greedy-1": "36c1e5c7935c92e644a6662d70c082c7fc80539ee01ee59a754a79ef79b8bf20",
+    "greedy-2": "474f2819b7e0db322a4bc95a672597f15655c2792e6f92e0cb3e182fd5fe8f82",
+    "greedy-3": "ae7994ef665de3b21bcb1be8a660635eb6dd5d5533646891c6d62f41df0c454c",
+    "milestone-0": "b37f59d228e92ef3bfe2b0f9cf5a477385956e44861a067321a55909fa6f3e0f",
+    "milestone-1": "97bfb9c38cdac0dc656c78a749fd714e5b0edf2f7ad2dcdb1531bb214de7a43f"
+  },
+  "seed_sha256": {
+    "t13-0": "54ddd51dcec4e97a15c6863ae27d3841ae9a55545cb3404f6d8e6d36b40dd80a",
+    "t13-1": "f6c1a70427234211c86af6dbc576832d27bab36cc81b6e65f22bdb15f19bf969",
+    "t13-2": "ebfcfdea58042fd73a20d2a7d6cccfd95b362732c33cf3ae5eb7c76e5f3a2177",
+    "t13-3": "d31f287b7f809b36825921dd7eacb3ca900fcb455824fed46512e7e975aa9c1a",
+    "greedy-0": "baf3f30d69842cc9f24ec3def63841483ffc4f2401c7c24b8dc70c9b53f6fca3",
+    "greedy-1": "b5c687e44696c80874e17a23d0e8b5365e8e126a18b81bd7f97cb8b44f272628",
+    "greedy-2": "571eb7d5b327864f95d2bb1d9d7bd016aee26a92fbb4f4798fd76cf61ee51fa1",
+    "greedy-3": "5740ef726ce79eb5ce8dc552e05dbb6e0a76ae40b8b9f74b270badc79a768810",
+    "milestone-0": "7434f64c61f145a1eff60d32abe746b5227eba5cdb7127929c5fb8acb5481ce5",
+    "milestone-1": "d57e5b42e5bf8edf9d54bc98ff12137a410729aac64d71104343d9b37c0c870b"
+  },
+  "cache_revisions": {
+    "greedy": "007e3686c087b3908f6e082dd374076cd3a2c3fe",
+    "t13": "007e3686c087b3908f6e082dd374076cd3a2c3fe",
+    "milestone": "fa64239d67e5ae10d33444917ec8a8c1b955d13e"
+  }
+}
