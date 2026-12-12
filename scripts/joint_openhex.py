@@ -49,11 +49,20 @@ class JointExtractor(GameExtractor):
     def view(self, state, color):
         from openhex.json_codec import to_json
         full = to_json(state)
+        # The first state after a roll reveals the dice. The roll decision
+        # itself has already been emitted and must never see its own result.
+        self.complete_roll(full.get('dice'))
         # Capture privileged counts as labels only, before filtering the actor view.
         hands = {p['color']: bundle(res_map(p['hand'])) for p in full['players']}
         seat = self.order.index(color)
         self.belief = [hands[self.order[(seat + i) % 4]] for i in range(1, 4)]
         return ohr.seat_view(full, color)
+
+    def complete_roll(self, dice):
+        if self.history and self.history[-1]['action']['type'] == 'roll':
+            if not dice:
+                raise ValueError('missing public dice following roll')
+            self.history[-1]['rolled'] = dice['die1'] + dice['die2']
 
     def build(self, decision, obs, seat, *, offer=None, **kwargs):
         options = menu(decision, obs, **kwargs)

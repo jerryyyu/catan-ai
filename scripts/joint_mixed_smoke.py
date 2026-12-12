@@ -44,8 +44,12 @@ def smoke(t13, continuation):
     native = records(t13, 'train', 0)
     external = continuation_games(continuation, 0)
     outcomes, totals = [], Counter()
+    truncated = []
     for _ in range(32):
         a, b = next(native), next(external)
+        while a['winner'] is None:
+            truncated.append(a['seed'])
+            a = next(native)
         batch = []
         step = {}
         for source, record, fold in [('t13', a, native_rows), ('greedy', b, openhex_rows)]:
@@ -68,7 +72,7 @@ def smoke(t13, continuation):
     if set(totals) != set(HEADS):
         raise ValueError('missing supervised decision route')
     return dict(seed=172, revision=revision, elapsed_s=time.perf_counter() - start, targets=totals,
-                backend=BACKEND, outcomes=outcomes, truncations=0,
+                backend=BACKEND, outcomes=outcomes, truncations=len(truncated), truncated_seeds=truncated,
                 inputs={p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in
                         (t13 / 'DONE.json', continuation / 'shard-00000.receipt.json')})
 

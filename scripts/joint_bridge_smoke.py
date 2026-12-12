@@ -1,0 +1,104 @@
+"""Offline integration and timing test on actual OpenHex turns, no strength gate."""
+
+import argparse
+import json
+import math
+from pathlib import Path
+import time
+
+from catan_ai.engine import BACKEND
+from scripts.artifact_guard import publish, sha256
+from scripts.joint_beam import make
+from scripts.openhex_build import verify
+from tools.openhex.arena import _pin_economic_binding, play_game, source_revision
+
+
+def instrumented(*, client, color, seed, arg):
+    """Attach candidate-only bridge timing and fallback reasons to the standard arena row."""
+    driver = make(client, color, seed, arg)
+    bridge = driver.bridge
+    decide = bridge.decide
+
+    def measured(*args, **kwargs):
+        reply = decide(*args, **kwargs)
+        bridge.diagnostics.append(dict(phase=reply['decision'], ms=reply['think_ms'],
+                                       move=reply['action']['type'], fallback=reply.get('fallback')))
+        return reply
+
+    bridge.decide = measured
+    return driver
+
+
+def report(rows, cfg):
+    start, count = cfg['seeds']
+    if [(r['seed'], r['rotation']) for r in rows] != [
+            (seed, rot) for seed in range(start, start + count) for rot in range(4)]:
+        raise ValueError('incomplete rotations')
+    timing = sorted(d['ms'] for r in rows for d in r['diagnostics'][r['rotation']])
+    p95 = timing[math.ceil(.95 * len(timing))-1] if timing else None
+    truncated = sum(r['truncated'] for r in rows)
+    failures = sum(not r['healthy'] or not r['diagnostics'][r['rotation']] or
+                   any(r[k][r['rotation']] for k in ('defaults', 'fallbacks', 'reply_fallbacks'))
+                   for r in rows)
+    # Treat rotations as dependent, seeds as independent. Only descriptive.
+    rate = sum(r['candidate_won'] for r in rows) / len(rows)
+    radius = math.sqrt(math.log(40) / (2 * count))
+    return dict(games=len(rows), truncated=truncated, failures=failures, decisions=len(timing),
+                bridge_p95_ms=p95, win_fraction=rate, hoeffding95=[max(0., rate-radius), min(1., rate+radius)],
+                passed=not truncated and not failures and p95 is not None and p95 <= cfg['max_bridge_p95_ms'])
+
+
+def run(fit, out):
+    import torch
+    from catan_ai.bots import make_policy
+
+    started = time.monotonic()
+    revision = source_revision()
+    if BACKEND != 'cython' or revision['dirty']:
+        raise ValueError('requires clean Cython checkout')
+    cfg = json.loads(Path('experiments/joint-172-bridge.json').read_bytes())
+    seal = fit / 'DONE.json'
+    if sha256(seal) != cfg['receipt']:
+        raise ValueError('wrong fit receipt')
+    done = json.loads(seal.read_bytes())
+    path = fit / 'epoch-3.pt'
+    if not done['passed'] or done['epochs'][-1]['sha256'] != cfg['checkpoint'] or sha256(path) != cfg['checkpoint']:
+        raise ValueError('wrong checkpoint')
+    torch.set_num_threads(1)
+    torch.manual_seed(cfg['seeds'][0])
+    economic = _pin_economic_binding()
+    identity = make_policy(cfg['production'], 172).admission_identity()
+    reference = verify()
+    out.mkdir(parents=True, exist_ok=False)
+    start, count = cfg['seeds']
+    summaries = {}
+    for width in cfg['widths']:
+        began = time.monotonic()
+        spec = f"plugin:scripts.joint_bridge_smoke:instrumented:{width}:{cfg['checkpoint']}:{path}"
+        rows = []
+        for seed in range(start, start + count):
+            for rot in range(4):
+                row, _ = play_game(seed, rot, [spec] + ['ours:' + cfg['production']] * 3)
+                rows.append(row)
+                print(width, seed, rot, row['healthy'], row['crash'], row['turns'], flush=True)
+        if (source_revision() != revision or verify() != reference or sha256(path) != cfg['checkpoint']
+                or sha256(seal) != cfg['receipt'] or _pin_economic_binding() != economic
+                or make_policy(cfg['production'], 172).admission_identity() != identity):
+            raise ValueError('changed inputs')
+        summary = report(rows, cfg)
+        receipt = dict(config=cfg, width=width, revision=revision, backend=BACKEND, openhex=reference,
+                       economic=economic, production=identity, rows=rows, summary=summary,
+                       elapsed_s=time.monotonic()-began)
+        dest = out / f'w{width}.json'
+        publish(dest, lambda p, data=receipt: p.write_text(json.dumps(data, allow_nan=False)))
+        summaries[width] = dict(summary, sha256=sha256(dest))
+    result = dict(arms=summaries, elapsed_s=time.monotonic()-started)
+    publish(out / 'DONE.json', lambda p: p.write_text(json.dumps(result, allow_nan=False)))
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('fit', type=Path)
+    parser.add_argument('out', type=Path)
+    args = parser.parse_args()
+    run(args.fit, args.out)

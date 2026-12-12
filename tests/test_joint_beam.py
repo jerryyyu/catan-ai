@@ -130,3 +130,22 @@ def test_openhex_driver_plays_setup_without_fallback():
     driver.step()
     assert table.actions == 1
     assert driver.bridge.reply_fallbacks == driver.stats['rejected'] == 0
+
+
+def test_smoke_gate_checks_candidate_timings_and_complete_rotations():
+    from scripts.joint_bridge_smoke import report
+
+    cfg = dict(seeds=[172, 1], max_bridge_p95_ms=100)
+    rows = [dict(seed=172, rotation=i, diagnostics=[[dict(ms=50)] for _ in range(4)],
+                 healthy=True, truncated=False, defaults=[0]*4, fallbacks=[0]*4,
+                 reply_fallbacks=[0]*4, candidate_won=i == 1) for i in range(4)]
+    assert report(rows, cfg)['passed']
+    with pytest.raises(ValueError):
+        report(rows[:-1], cfg)
+    rows[1]['diagnostics'][0][0]['ms'] = 200
+    assert report(rows, cfg)['passed']
+    rows[1]['diagnostics'][1][0]['ms'] = 200
+    assert not report(rows, cfg)['passed']
+    rows[1]['diagnostics'][1][0]['ms'] = 20
+    rows[1]['reply_fallbacks'][1] = 1
+    assert not report(rows, cfg)['passed']
