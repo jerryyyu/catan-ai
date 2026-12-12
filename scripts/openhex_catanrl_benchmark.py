@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 from statistics import NormalDist
+import subprocess
 import sys
 from time import perf_counter
 
@@ -14,7 +15,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'src'))
 
 from catan_ai.engine import BACKEND  # noqa: E402
-from scripts.artifact_guard import refuse_existing, sha256  # noqa: E402
+from scripts.artifact_guard import publish, refuse_existing, sha256  # noqa: E402
 from scripts.openhex_arena import _write, run  # noqa: E402
 from scripts.openhex_catanrl_qualify import CONFIG as QUALIFICATION_CONFIG, inspect_arm  # noqa: E402
 from tools.openhex import catanrl  # noqa: E402
@@ -94,20 +95,75 @@ def check_v2_qualification(path, paired_config, qualification_sha, expected_rece
     return receipts[selected]['catanrl']
 
 
+def bind_current_benchmark(draft, qualification_config, qualification_report, out):
+    """Bind the current-policy draft to a qualifying run of its exact declared design."""
+    refuse_existing(out)
+    config, _ = load_config(draft)
+    pin_keys = ('qualification_report_sha256', 'compatibility_receipt_sha256')
+    if (config.get('status') != 'draft' or not config.get('serving_main')
+            or any(config.get(key) != 'UNBOUND' for key in pin_keys)):
+        raise ValueError('expected an unbound current-production benchmark draft')
+    declared, _ = load_config(ROOT / config['qualification_config'])
+    setup, setup_sha = load_config(qualification_config)
+    if (declared.get('status') != 'draft' or setup != dict(declared, status='ready')
+            or setup.get('serving_main') != config['serving_main']):
+        raise ValueError('the qualification launch changed the declared design')
+
+    raw = qualification_report.read_bytes()
+    report = json.loads(raw)
+    source = report['source']
+    if (report['selected_arm'] != 'tight' or report['workers'] != setup['budget']['workers']
+            or report['config_sha256'] != setup_sha
+            or report['economic']['python_checkpoint_sha256'] != config['economic_sha256']
+            or source != source_revision() or source['dirty']):
+        raise ValueError('qualification did not pass under the pinned source, worker count and economic checkpoint')
+    policy_delta = subprocess.run(
+        ['git', 'diff', '--quiet', config['serving_main'], source['head'], '--', 'src/catan_ai', 'checkpoints'],
+        cwd=ROOT, check=False,
+    )
+    if policy_delta.returncode:
+        raise ValueError('qualification source changes the production policy tree or checkpoint bindings')
+
+    summary_sha = digest(raw).hexdigest()
+    arm_sha = report['arms']['tight']['receipt_sha256']
+    comparator = check_v2_qualification(qualification_report, config, summary_sha, arm_sha, qualification_config)
+    if any(pin.get('local_critic_sha256') != catanrl.LOCAL_CRITIC_SHA256 for pin in comparator.values()):
+        raise ValueError('qualification lacks the clean local-critic identity')
+    if (sha256(qualification_config) != setup_sha or sha256(qualification_report) != summary_sha
+            or source_revision() != source):
+        raise ValueError('qualification inputs changed during binding')
+    config.update(status='ready', qualification_report_sha256=summary_sha, compatibility_receipt_sha256=arm_sha,
+                  required_producer_head=source['head'])
+    publish(out, lambda path: path.write_text(json.dumps(config, indent=2) + '\n'))
+    return config
+
+
+def check_required_head(config, source):
+    if config.get('serving_main') and config.get('required_producer_head') != source['head']:
+        raise SystemExit('current-production benchmark must use its qualification-bound source')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--config', type=Path, default=CONFIG)
     parser.add_argument('--qualification-report', type=Path)
+    parser.add_argument('--bind-qualification', action='store_true', help='seal a ready config at --out without running games')
     parser.add_argument('--qualification-config', type=Path, default=QUALIFICATION_CONFIG)
     parser.add_argument('--compatibility-receipt', type=Path, default=HEALTH_RECEIPT)
     args = parser.parse_args()
+    if args.bind_qualification:
+        if args.qualification_report is None:
+            parser.error('--bind-qualification requires --qualification-report')
+        bind_current_benchmark(args.config, args.qualification_config, args.qualification_report, args.out)
+        return 0
     report_path = args.out / 'paired-report.json'
     refuse_existing(report_path)
     config, config_sha = load_config(args.config)
     source = source_revision()
     if config['status'] != 'ready' or BACKEND != 'cython' or source['dirty']:
         raise SystemExit('a ready declaration and clean Cython producer are required')
+    check_required_head(config, source)
     qualification_sha = config.get('qualification_report_sha256')
     if qualification_sha:
         if args.qualification_report is None:
