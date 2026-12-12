@@ -43,3 +43,11 @@ def test_head_is_independent_of_parent_and_dev_labels():
     assert torch.equal(parent.weight, initial)
     assert not torch.equal(a.weight, initial)
     assert torch.equal(a.weight, b.weight)
+
+
+@pytest.mark.parametrize('size', [1, 512, 513, 1480])
+def test_padding_never_enters_the_panel(size):
+    from scripts.joint_polish import fixed_batches
+    blocks = list(fixed_batches(size))
+    assert all(len(idx) == 512 and idx.max() < size for idx, n in blocks)
+    assert torch.equal(torch.cat([idx[:n] for idx, n in blocks]), torch.arange(size))

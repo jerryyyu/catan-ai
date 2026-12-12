@@ -31,6 +31,11 @@ def select(data):
     return np.concatenate((setup, turns)), labels
 
 
+def fixed_batches(size, width=512):
+    for start in range(0, size, width):
+        yield torch.arange(start, start+width).clamp_max(size-1), min(width, size-start)
+
+
 @torch.no_grad()
 def cache(model, archives, entries):
     blocks, graphs, histories, labels, games = [], [], [], [], []
@@ -41,10 +46,16 @@ def cache(model, archives, entries):
         histories.append(data['history'][idx])
         labels.append(y)
         games.append(len(y))
-        if len(graphs) == 10 or len(games) == len(entries):
-            x = torch.from_numpy(np.concatenate(graphs)).to('mps')
-            h = torch.as_tensor(np.concatenate(histories), dtype=torch.long, device='mps')
-            blocks.append(model.encode(x, h)[:, GLOBAL].contiguous().cpu())
+        if len(graphs) == 64 or len(games) == len(entries):
+            # A unique MPS attention graph per variable batch can exhaust device memory.
+            # Duplicate the last row for padding, then exclude every duplicate from the fit.
+            x = torch.from_numpy(np.concatenate(graphs))
+            h = torch.as_tensor(np.concatenate(histories), dtype=torch.long)
+            for idxs, n in fixed_batches(len(x)):
+                tokens = model.encode(x[idxs].to('mps'), h[idxs].to('mps'))
+                blocks.append(tokens[:n, GLOBAL].contiguous().cpu())
+                del tokens
+            torch.mps.empty_cache()
             graphs.clear()
             histories.clear()
         if len(games) % 1000 == 0:
