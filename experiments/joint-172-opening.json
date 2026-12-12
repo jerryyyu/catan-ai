@@ -1,0 +1,73 @@
+{
+  "kind": "openhex-arena",
+  "role": "dev",
+  "ladder_config": {
+    "victory_points": 10,
+    "discard_limit": 7,
+    "num_players": 4,
+    "robber_mode": "normal",
+    "dice_mode": "random"
+  },
+  "max_actions": 5000,
+  "analysis": {
+    "alpha": 0.005555555555555556,
+    "variance_floor": 0.25
+  },
+  "name": "joint-172-opening",
+  "status": "ready",
+  "seeds": [
+    14820000,
+    448
+  ],
+  "stage": "Only the two starting settlements use argmax of #210 policy. Leave roads, value scoring and all other decisions on production.",
+  "rationale": "On 401 Greedy DEV games, #215 observed 75.62% exact placement agreement vs P1 52.06%. Value gates failed. Test policy only for +3 pp and positive adjusted LCB vs production. Exploratory ninth contrast, no promotion.",
+  "budget": "One low-priority Mini worker after #250. 3584 games plus four integration games excluded from the gate. Require zero faults and p95 <=2000ms for opening and all candidate decisions.",
+  "artifacts": {
+    "opening": {
+      "stem": "runs/opening-172",
+      "npz_sha256": "202ffff6d3f1869b248102199f1e9e0acf9bd978ac9d1b392a3e43c52d640ec4",
+      "meta_sha256": "3f3faf75173983f26e856ae3c8947e6cf10faae05d35ab745ee96da784baf838"
+    }
+  },
+  "matchups": [
+    {
+      "name": "hybrid",
+      "candidate": "plugin:scripts.joint_opening:driver:runs/opening-172",
+      "opponents": [
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s"
+      ]
+    },
+    {
+      "name": "production",
+      "candidate": "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+      "opponents": [
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s"
+      ]
+    }
+  ],
+  "power": {
+    "alternative_effect": 0.05,
+    "planning_sigma": 0.3,
+    "power": 0.8,
+    "source": "T12 DEV prior paired board SD .20784. Plan at conservative .30, floor .25 and alpha .05/9."
+  },
+  "gates": [
+    {
+      "field": "production",
+      "candidate": "hybrid",
+      "control": "production",
+      "min_lcb": 0.0,
+      "min_point": 0.03,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.05,
+      "planning_sigma": 0.3
+    }
+  ],
+  "smoke_seed": 14820448,
+  "multiplicity": 9
+}
