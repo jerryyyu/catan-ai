@@ -153,3 +153,42 @@ def test_scale_admission_checks_source_and_seed_list(tmp_path):
             else:
                 with pytest.raises(ValueError, match='unexpected'):
                     inventory(tmp_path, cfg, stack)
+
+
+def test_cycle_covers_each_route_before_repeating():
+    import numpy as np
+
+    # Eight normal choices, two placements, one masked placement value.
+    labels = np.full((11, 3), -100)
+    labels[:10, 0] = 0
+    labels[-1, 2] = 2
+    moves = np.zeros((10, 16), dtype=int)
+    moves[-2:, 5] = 1
+    data = dict(labels=labels, actions=moves, offsets=np.minimum(np.arange(12), 10))
+    cfg = dict(uniform_value_rows=0, samples_per_route=[4, 1, 0, 0, 0], placement_afterstates=1)
+
+    def picks(epoch):
+        return set(select(data, cfg, random.Random(91), (random.Random('game'), epoch)))
+
+    assert picks(1) & picks(2) == {10}
+    assert picks(1) | picks(2) == set(range(11))
+    assert picks(1) == picks(3)
+
+
+def test_expansion_requires_paired_dev_and_both_greedy_cohorts():
+    from scripts.joint_fit import expansion_gate
+
+    old = dict(n=10, masked=1, uniform=2., nll=1.)
+    sources = ('t13', 'greedy', 'milestone')
+    parent = dict(epochs=[dict(metrics=dict.fromkeys(sources, old))])
+    cfg = dict(minimum_greedy_gain=.01, maximum_t13_regression=.02, minimum_relative_nll_gain=.05)
+    metrics = {key: dict(old, nll=.97, relative_gain=.5) for key in (*sources, 'public')}
+    assert expansion_gate(parent, metrics, cfg)['passed']
+    metrics['public']['relative_gain'] = .02
+    assert not expansion_gate(parent, metrics, cfg)['passed']
+    metrics['public']['relative_gain'] = .5
+    metrics['milestone']['nll'] = 1.
+    assert not expansion_gate(parent, metrics, cfg)['passed']
+    metrics['greedy']['masked'] += 1
+    with pytest.raises(ValueError, match='paired'):
+        expansion_gate(parent, metrics, cfg)
