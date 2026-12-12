@@ -81,3 +81,25 @@ def test_gate_checks_counts_and_regressions():
     after['all']['belief'][1] -= 1
     with pytest.raises(ValueError, match='unmatched'):
         d.compare(baseline, after)
+
+
+def test_game_totals_cross_batches_and_paired_bootstrap(monkeypatch):
+    monkeypatch.setitem(d.CONFIG, 'batch', 3)
+    monkeypatch.setitem(d.CONFIG, 'games_per_block', 1)
+    entries = [('t13-0', 19), ('t13-0', 39)]
+    archives = {'t13-0': Archive({'19': game(0), '39': game(1)})}
+    model = d.JointModel(d.board_layout(), width=64)
+    games = {}
+    all_rows = d.evaluate(model, entries, archives, 'cpu', games=games)['all']
+    assert set(games) == {19, 39} and [r[0] for r in games.values()] == [1, 1]
+    for j, key in enumerate(('end_brier', 'end_nll'), 1):
+        assert sum(r[j] for r in games.values()) == pytest.approx(all_rows[key][0]*2)
+    rows, ci = d.paired(games, games)
+    assert ci == [0., 0.] and rows[19] == games[19]+games[19][1:]
+    with pytest.raises(ValueError):
+        d.paired(games, {19: [3, 1, 0], 39: games[39]})
+    orig = next(d.stream(entries, archives, defaultdict(Counter), dev=True, canonical=False))
+    assert orig[2][0][0][-1, 11] == 1
+    x, y, idx = d.selected_batch([r for r, _ in orig], 'cpu')
+    d.parity(model.train(), x, y, idx)
+    assert all(p.grad is None for p in model.parameters())
