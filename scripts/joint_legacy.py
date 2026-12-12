@@ -2,7 +2,9 @@
 
 import argparse
 import json
-import math
+import os
+import subprocess
+import sys
 from pathlib import Path
 import time
 from zipfile import ZipFile
@@ -11,7 +13,7 @@ from catan_ai.engine import BACKEND
 from catan_ai.value_model import value_features
 from scripts.artifact_guard import publish, sha256
 from scripts.joint_cache import fold
-from scripts.reencode_v2 import replay
+from scripts.reencode_v2 import _row, replay
 from tools.openhex.arena import source_revision
 
 
@@ -33,22 +35,27 @@ def inputs(root, index):
     return meta, digest, {s: hashes[str(s)] for s in range(start, start + 100)}
 
 
-def check_roll(row, turn, seat, features, scores):
-    """Require exact observation features. Only derived heuristic scores may round."""
-    stored = row['features']
-    if (row['turn'] != turn or row['seat'] != seat or len(stored) != 40
-            or stored[:38] != features or len(scores) != 2):
-        raise ValueError('different T10 roll observation')
-    drift = 0
-    for expected, actual in zip(stored[38:], scores, strict=True):
-        if (not math.isfinite(expected) or not math.isfinite(actual)
-                or math.nextafter(expected, actual) != actual):
-            raise ValueError('different T10 roll score')
-        drift += int(expected != actual)
-    return drift
+def original(record, meta, producer):
+    """Isolate old engine imports and verify every original field except elapsed time."""
+    producer = producer.resolve()
+    head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=producer, text=True).strip()
+    if head != meta['source_revision'] or subprocess.check_output(
+            ['git', 'status', '--porcelain', '--', 'src', 'scripts'], cwd=producer):
+        raise ValueError('wrong or dirty producer checkout')
+    env = dict(os.environ, PYTHONPATH='src:.', CATAN_PARAMETER_MODEL=str(
+        producer / 'checkpoints/planner_parameter.cython.json'))
+    worker = Path(__file__).resolve().with_name('joint_t10_worker.py')
+    payload = json.dumps(meta) + '\n' + json.dumps(record) + '\n'
+    output = subprocess.check_output([sys.executable, '-P', str(worker)], cwd=producer,
+                                     text=True, input=payload, env=env)
+    provenance, response = map(json.loads, output.splitlines())
+    seed, actions = response
+    if seed != record['seed'] or not actions or provenance['source_revision'] != head:
+        raise ValueError('invalid original replay')
+    return actions, provenance
 
 
-def recover(path, seed, digest, meta):
+def recover(path, seed, digest, meta, producer=None):
     if sha256(path) != digest:
         raise ValueError(f'corrupt T10 game {seed}')
     record = json.loads(path.read_bytes())
@@ -60,17 +67,10 @@ def recover(path, seed, digest, meta):
     rolls = [r for r in record['value_rows'] if r['point'] == 'roll']
     seen, actions = set(), []
 
-    rounded = []
-
     def capture(game, view, bot, action):
         seat = game.current
         if game.phase == 'roll' and (game.turn, seat) not in seen:
-            world = bot._world(view)
-            leaves = [bot._value(world, i) for i in range(4)]
-            scores = [leaves[seat] / 100, max(leaves[i] for i in range(4) if i != seat) / 100]
-            drift = check_roll(rolls[len(seen)], game.turn, seat, value_features(view), scores)
-            if drift:
-                rounded.append((game.turn, seat, drift))
+            _row(len(seen), set(), rolls, game, seat, view, bot, [], [], [], None, value_features)
             seen.add((game.turn, seat))
         # Two fields deliberately trigger the conservative exploration mask in native_rows.
         actions.append((seat, action.copy()))
@@ -78,14 +78,21 @@ def recover(path, seed, digest, meta):
     policy = meta['config']['policy']
     args = (seed, path, record['identity'], 'end_turn', 3, meta['config']['max_turns'],
             policy, meta.get('tiles_dtype', 'float64'))
-    result = replay(args, on_decision=capture)
-    if len(seen) != len(rolls) or result[-2:] != (digest, False):
-        raise ValueError(f'incomplete T10 replay {seed}')
-    return dict(seed=seed, actions=actions, players=[f'{policy}-{i}' for i in range(4)],
-                turns=record['turns'], winner=record['winner'], rounded_roll_scores=rounded)
+    provenance = None
+    try:
+        result = replay(args, on_decision=capture)
+        if len(seen) != len(rolls) or result[-2:] != (digest, False):
+            raise ValueError(f'incomplete T10 replay {seed}')
+    except ValueError:
+        if producer is None or sha256(path) != digest:
+            raise
+        actions, provenance = original(record, meta, producer)
+    return dict(seed=seed, actions=actions, original_producer=provenance,
+                players=[f'{policy}-{i}' for i in range(4)],
+                turns=record['turns'], winner=record['winner'])
 
 
-def build(root, index, out):
+def build(root, index, out, producer=None):
     start = time.monotonic()
     revision = source_revision()
     if revision['dirty'] or BACKEND != 'cython':
@@ -96,13 +103,14 @@ def build(root, index, out):
     outcomes, skipped = [], []
     with ZipFile(archive, 'x') as writer:
         for seed, expected in seeds.items():
-            game = recover(root / 'games' / f'{seed}.json', seed, expected, meta)
+            game = recover(root / 'games' / f'{seed}.json', seed, expected, meta, producer)
             if game is None:
                 skipped.append(seed)
                 continue
             # Use the native move format and validate terminal seat and turn again.
             info, raw = fold(('t13', game))
-            info['rounded_roll_scores'] = game['rounded_roll_scores']
+            if game['original_producer']:
+                info['original_producer'] = game['original_producer']
             writer.writestr(str(seed), raw)
             outcomes.append(info)
     if not outcomes or source_revision() != revision or inputs(root, index) != (meta, digest, seeds):
@@ -119,4 +127,5 @@ if __name__ == '__main__':
     parser.add_argument('root', type=Path)
     parser.add_argument('index', type=int)
     parser.add_argument('out', type=Path)
+    parser.add_argument('--producer', type=Path, help='clean Cython-bound 75ec530 checkout for exact recovery')
     build(**vars(parser.parse_args()))

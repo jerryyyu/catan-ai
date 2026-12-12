@@ -43,15 +43,10 @@ def test_replay_guards(tmp_path, monkeypatch):
         read()
 
 
-def test_only_one_step_rounding_in_derived_roll_scores():
-    import math
-    scores = [0.7761899498375766, 0.8791363145804995]
-    row = dict(turn=4, seat=0, features=[0.0]*38 + scores)
-    assert legacy.check_roll(row, 4, 0, [0.0]*38, scores) == 0
-    lower = math.nextafter(scores[0], 0)
-    assert legacy.check_roll(row, 4, 0, [0.0]*38, [lower, scores[1]]) == 1
-    for bad in (math.nextafter(lower, 0), math.nan, math.inf):
-        with pytest.raises(ValueError, match='roll score'):
-            legacy.check_roll(row, 4, 0, [0.0]*38, [bad, scores[1]])
-    with pytest.raises(ValueError, match='observation'):
-        legacy.check_roll(row, 4, 0, [math.ulp(0.0)] + [0.0]*37, scores)
+def test_original_verification_requires_every_field_except_elapsed_time():
+    from scripts.joint_t10_worker import verify
+    record = dict(seed=3500029, turns=57, winner=1, seconds=5, value_rows=[[.7761899498375766]])
+    verify(record, dict(record, seconds=6))
+    for change in (dict(turns=58), dict(winner=0), dict(value_rows=[[.7761899498375765]])):
+        with pytest.raises(ValueError, match='mismatch'):
+            verify(record, dict(record, **change))
