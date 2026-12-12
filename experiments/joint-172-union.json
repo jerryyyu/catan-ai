@@ -1,0 +1,12 @@
+{
+  "stage": "Internal plan-picker diagnostic on all continuation shard 0 DEV games. Compare the actual t12s picker with and without append-only policy continuations. Excludes expansion overrides and interactive moves. No strength claim.",
+  "fit_revision": "9eb1aa0181f7e48bd962e9156286aa159dcd2ed4",
+  "seed": 172201,
+  "width": 4,
+  "depth": 5,
+  "games": 101,
+  "sample_per_game": 12,
+  "bootstrap": 2000,
+  "gate": "Require a positive game-bootstrap lower 95% bound on teacher first-move coverage gain and no point decline in top-one agreement. Require zero lost starts and picker p95 under 2 seconds.",
+  "max_p95_ms": 2000
+}

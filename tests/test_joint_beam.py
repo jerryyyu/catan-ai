@@ -244,3 +244,36 @@ def test_cancel_depends_on_current_acceptors(monkeypatch, remaining):
     h.consume(dict(type='tradeCancelled', player='a', tradeId=2, reason='cancelled'))
     assert (h.events[-1]['action']['type'] == 'settle') == remaining
     assert not h.accepted
+
+
+def test_union_keeps_incumbent_order_and_projects_only_observable_history():
+    pytest.importorskip('torch')
+    from scripts.joint_union import union_paths
+    obs = replace(position(), events=({'private_summary': True},))
+    original = [[], [next(a for a in obs.actions if a['type'] == 'build_road')]]
+    history = (dict(seat=0, action=dict(type='roll'), rolled=6),)
+    seen = []
+
+    def score(view, moves):
+        seen.append(view.events)
+        assert view.events[:1] == history
+        assert all('private_summary' not in e for e in view.events)
+        return [1 if a['type'] == 'build_city' else 0 for a in moves]
+
+    plans = union_paths(obs, original, history, Stub(), score, 4, 4)
+    assert plans[:2] == original and len(original) == 2
+    assert any(len(events) > 1 for events in seen)
+    assert any(len(plan) > 1 for plan in plans)
+    assert all(plan[0] in obs.actions for plan in plans if plan)
+    assert all(plan not in plans[:i] for i, plan in enumerate(plans))
+
+
+def test_coverage_gain_alone_does_not_pass_picker_gate():
+    pytest.importorskip('torch')
+    from scripts.joint_union import summarize
+    cfg = dict(seed=172, games=2, bootstrap=100, max_p95_ms=2000)
+    miss = dict(before=False, after=True, base_hit=False, hit=False, changed=False, added=1, ms=15)
+    loss = dict(miss, before=True, base_hit=True, changed=True)
+    games = {1: [miss, loss], 2: [miss, loss]}
+    result = summarize(games, cfg)
+    assert result['coverage_gain_ci95'] == [.5, .5] and not result['passed']
