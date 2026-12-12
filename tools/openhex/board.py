@@ -248,9 +248,15 @@ def check_base_board(board: Board) -> None:
         ports[kind] = ports.get(kind, 0) + 1
     if ports != STANDARD_PORTS:
         raise BoardMappingError(f'non-standard ports {ports}')
-    coast = {e for e in board.edges if sum(set(e) <= set(t.vertices) for t in board.tiles) == 1}
+    coast = coast_edges(tuple(board.edges), tuple(tuple(t.vertices) for t in board.tiles))
     if any(edge not in coast for edge, _ in board.ports):
         raise BoardMappingError('port off the coast')
+
+
+@lru_cache(maxsize=8)
+def coast_edges(edges: tuple[tuple[int, int], ...], tile_vertices: tuple[tuple[int, ...], ...]) -> frozenset:
+    """Edges on exactly one land tile. Pure in its hashable geometry, so cached across reconstructs."""
+    return frozenset(e for e in edges if sum(set(e) <= set(vs) for vs in tile_vertices) == 1)
 
 
 def openhex_board_from_engine(board: Board, m: BoardMap) -> dict:
