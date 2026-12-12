@@ -87,8 +87,8 @@ def read(archive, gid, digest, config):
     return replay
 
 
-def convert(replay):
-    extractor = PublicExtractor(replay)
+def convert(replay, extractor_cls=PublicExtractor):
+    extractor = extractor_cls(replay)
     final = typed_fold()(replay, extractor.on_action)
     winner = final.winner.value
     if {p['color']: p['botId'] for p in replay['players']}[winner] != replay['winnerBotId']:
@@ -101,6 +101,11 @@ def convert(replay):
         rows.append((inputs, labels))
     if sum('placement_value' in y for _, y in rows) != 8:
         raise ValueError('incomplete public setup')
+    if extractor_cls is not PublicExtractor:
+        return rows, extractor.skipped, dict(
+            recovered=extractor.recovered, checked=extractor.checked,
+            newly_supervised_rejects=extractor.newly_supervised_rejects,
+            masked_followups=extractor.masked_followups, masked_rejects=extractor.masked_rejects)
     return rows, extractor.skipped
 
 
@@ -110,7 +115,7 @@ def shard(selected, index):
     return dict(list(selected.items())[index*100:(index+1)*100])
 
 
-def run(archive, meta, out, index):
+def run(archive, meta, out, index, *, extractor_cls=PublicExtractor):
     start = time.monotonic()
     revision = source_revision()
     if revision['dirty'] or BACKEND != 'cython':
@@ -129,10 +134,12 @@ def run(archive, meta, out, index):
             if any(e['type'] == 'playerLeft' for e in replay['events']):
                 excluded[gid] = 'player_left'
                 continue
-            rows, skipped = convert(replay)
+            rows, skipped, *extra = convert(replay, extractor_cls)
             writer.writestr(str(key), pack(rows))
             outcomes.append(dict(seed=key, game_id=gid, winner=replay['winnerBotId'], rows=len(rows),
                                  policy=sum(y['policy'] >= 0 for _, y in rows), skipped=skipped))
+            if extra:
+                outcomes[-1]['counters'] = extra[0]
             if len(outcomes) % 50 == 0:
                 print(len(outcomes), round(time.monotonic()-start, 2), flush=True)
     if source_revision() != revision or shard(inventory(meta)[0], index) != selected or len(outcomes) + len(excluded) != len(selected):
