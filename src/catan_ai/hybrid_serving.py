@@ -32,7 +32,7 @@ DEPENDENCIES = {
     "scripts/joint_native.py": "38079cfc724dcbb327aa7efe111afc92a45e3d13d7b82490f98e88e8f417f816",
     "scripts/joint_openhex.py": "040b713766f684c3b3fa3bfd656fefa486e032fb92a8e8f608ff39f427d11007",
     "scripts/joint_proposal.py": "75d2b1672627d74fe8466888df8059791c02494e57dd317b729bc7a55e435826",
-    "scripts/joint_rank.py": "b01abc1815b3fffc5b46c2fc530d8938034de6bda09ddcf8763984c4fae57c36",
+    "scripts/joint_rank.py": "4e6a0f51df17331f4a6c441dc069441a545b744bdf4c27ded5d1904a01d8d3fc",
     "scripts/joint_routing.py": "fa3957891396b78448098ac3e741e938c0529bc45617755ac64e6b214aef7351",
     "scripts/joint_union.py": "ef4603f919dad864b8c1b04b8ee554d06511580fc363070c4362b6348ef685ae",
     "scripts/openhex_clone_data.py": "426d44910ba8d63a1ffe3d670c6e27fd04378ed61f9990fd41b1126670d83912",
@@ -63,8 +63,8 @@ def _runtime(raw):
     import torch
     if torch.__version__.split('+')[0] != TORCH_VERSION:
         raise ValueError('unverified torch version')
-    from scripts.joint_rank import RankedPlanner
-    return RankedPlanner, _model(raw)
+    from scripts.joint_rank import ServingPlanner
+    return ServingPlanner, _model(raw)
 
 
 @lru_cache(maxsize=2)
