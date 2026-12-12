@@ -1,0 +1,116 @@
+{
+  "kind": "openhex-arena",
+  "role": "dev",
+  "ladder_config": {
+    "victory_points": 10,
+    "discard_limit": 7,
+    "num_players": 4,
+    "robber_mode": "normal",
+    "dice_mode": "random"
+  },
+  "max_actions": 5000,
+  "analysis": {
+    "alpha": 0.05,
+    "variance_floor": 0.25
+  },
+  "name": "joint-172-hybrid158",
+  "status": "ready",
+  "seeds": [
+    14862000,
+    384
+  ],
+  "stage": "Paired DEV vs three full Greedy opponents. Replace only the policy checkpoint in #208. The original hybrid and production play the same seeds and seats.",
+  "rationale": "Gate vs production. Report the paired effect of changing checkpoints separately, without using it to select a winner.",
+  "budget": "Ultra, low priority after 500k and #134 release. Zero faults. Candidate p95 <=2000 ms. External polls p95 <=150ms if applicable.",
+  "fit_revision": "57658357ca98aef4ea914a8a8142b8c40aad20cd",
+  "artifacts": {
+    "joint": {
+      "stem": "runs/u158",
+      "npz_sha256": "0f60c29f02fcf25a9c4444062bb6394ca7e14bf879ae4e3652a20c18e653c7b4",
+      "meta_sha256": "00453f286a71ed2fb2d01a4b2bac16487a4b6b763ea1414fc328ed5c0092181a"
+    },
+    "original": {
+      "stem": "runs/field-172",
+      "npz_sha256": "928ec835c220a421abf19dfad5afd857035ef968f3efea6071d08153ea7ab10d",
+      "meta_sha256": "d10a54e20ee28606e4c4cf8bf158f9cf8bbf1bc17db5cf5e96678be3672e41e8"
+    }
+  },
+  "matchups": [
+    {
+      "name": "hybrid",
+      "candidate": "plugin:scripts.joint_hybrid158:driver:runs/u158",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v2",
+        "plugin:tools.openhex.catanrl:make:openhex-v2",
+        "plugin:tools.openhex.catanrl:make:openhex-v2"
+      ]
+    },
+    {
+      "name": "production",
+      "candidate": "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v2",
+        "plugin:tools.openhex.catanrl:make:openhex-v2",
+        "plugin:tools.openhex.catanrl:make:openhex-v2"
+      ]
+    },
+    {
+      "name": "original",
+      "candidate": "plugin:scripts.joint_field:prior_driver:runs/field-172",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v2",
+        "plugin:tools.openhex.catanrl:make:openhex-v2",
+        "plugin:tools.openhex.catanrl:make:openhex-v2"
+      ]
+    }
+  ],
+  "power": {
+    "alternative_effect": 0.05,
+    "planning_sigma": 0.3,
+    "power": 0.8,
+    "source": "Previous T12 DEV paired SD 0.20784 over 240 seeds. Plan conservatively at 0.30 with variance floor 0.25."
+  },
+  "gates": [
+    {
+      "field": "greedy",
+      "candidate": "hybrid",
+      "control": "production",
+      "min_lcb": 0.0,
+      "min_point": 0.03,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.05,
+      "planning_sigma": 0.3
+    }
+  ],
+  "fit": {
+    "checkpoint": "31d59bb7c04a734c3adc360bbac889015be13e029532965860a6c03d00c27d0d",
+    "receipt": "550b801c23904d917db57469399370b68eb59d97f11be291e63e96f8582b24f2"
+  },
+  "seed_check": "Fresh 14862000 through 14862384 checked against origin experiment intervals before declaration.",
+  "qualification": {
+    "config_sha256": "915bfc93f1fc927f3d7000f44531b81c20d9dd63c760fccd692bc220e9adbf7d",
+    "summary_sha256": "36760b64b03c47be5e5ba1df6231a37cafa73d990f95461de61c9a57094ce404",
+    "arm_sha256": "f1f3c9fb28780608a776cc46f14e96a315e2a30837efc35d83d987001ce35ffa"
+  },
+  "max_poll_ms": 150,
+  "smoke_seed": 14862384,
+  "picker": {
+    "prior_weight": 0.05,
+    "max_penalty": 0.15,
+    "width": 4,
+    "depth": 5
+  },
+  "reference_fit": {
+    "receipt": "1693f70733b43880c22915c48d0284bc609856b913c1419abf25e4c5ccee3ed5",
+    "checkpoint": "851ac3636420cbe9d19db7546cedd35ca1be668dfa02ae783872aeb8fb955c29",
+    "history": "corrected"
+  },
+  "reported": [
+    {
+      "field": "checkpoint",
+      "candidate": "hybrid",
+      "control": "original"
+    }
+  ]
+}
