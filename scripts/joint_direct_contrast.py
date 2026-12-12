@@ -7,7 +7,7 @@ from statistics import mean, stdev
 import sys
 
 from scripts import joint_hybrid158 as h
-from tools.openhex.arena import admit, pair, percentile, source_revision, verdict, verify_inventory
+from tools.openhex.arena import percentile, source_revision
 
 
 def stats(rows):
@@ -34,34 +34,39 @@ def contrasts(direct, hybrid):
     return result
 
 
-def run(primary, folder):
-    cfg = h.config()
+SPEC = h.SPEC.with_name('joint-172-direct-contrast.json')
+
+
+def config():
+    cfg = json.loads(SPEC.read_bytes())
+    primary = h.config()
+    hybrid = primary['matchups'][0]
+    direct = dict(hybrid, name='direct', candidate='plugin:scripts.joint_u158:driver:runs/u158')
+    if (cfg['matchups'] != [direct, hybrid]
+            or cfg['gates'] != [dict(primary['gates'][0], candidate='direct', control='hybrid')]
+            or any(cfg[k] != primary[k] for k in primary if k not in {
+                'name', 'stage', 'rationale', 'seed_check', 'matchups', 'gates', 'reported'})):
+        raise ValueError('changed field or checkpoint')
+    return cfg
+
+
+def run(folder):
+    cfg = config()
     rev = source_revision()
     if rev['dirty'] or h.new.BACKEND != 'cython':
         raise ValueError('requires clean Cython')
-    admission = json.loads(json.dumps(admit(cfg)))
-    raw = (primary/'verified.json').read_bytes()
-    seal = json.loads(raw)
-    receipts, latency, pins = {}, {}, {}
+    receipts = {}
+    pins = {}
     for arm in cfg['matchups']:
         name = arm['name']
-        path = (folder if name == 'direct' else primary)/(name+'.json')
-        data = path.read_bytes()
+        data = (folder/(name+'.json')).read_bytes()
         pins[name] = hashlib.sha256(data).hexdigest()
         receipt = receipts[name] = json.loads(data)
-        if ((name != 'direct' and seal['receipts'][name] != pins[name])
-                or receipt['admission'] != admission or receipt['matchup'] != arm
-                or receipt['config'] != cfg or receipt['config_sha256'] != h.field.sha256(h.SPEC)
-                or receipt['source'] != rev or receipt['engine_backend'] != 'cython'):
+        if receipt['matchup'] != arm or receipt['config'] != cfg:
             raise ValueError('changed inputs')
-        latency[name] = h.greedy.check_external(receipt, cfg, admission)
-        for row in verify_inventory(receipt, name):
+        for row in receipt['per_game']:
             h.new.validate(row, 'greedy')
-    direct = receipts.pop('direct')
-    primary_result = verdict(cfg, receipts)
-    if seal['gates'] != primary_result['gates'] or seal['reported'] != primary_result['reported']:
-        raise ValueError('changed primary comparison')
-    comparisons = {name: pair(direct, receipts[name]) for name in ('hybrid', 'production')}
+    direct = receipts['direct']
     times = []
     for row in direct['per_game']:
         values = [d['candidate_ms'] for d in row['diagnostics'][row['rotation']] if 'candidate_ms' in d]
@@ -70,14 +75,18 @@ def run(primary, folder):
         times.extend(values)
     contrast = contrasts(stats(direct['per_game']), stats(receipts['hybrid']['per_game']))
     p95 = percentile(times, .95)
-    result = dict(diagnostic=True, primary_sha256=hashlib.sha256(raw).hexdigest(), receipts=pins,
-                  pairs=comparisons, direct_minus_hybrid=contrast, external_latency_pass=latency,
-                  direct_p95_ms=p95, direct_latency_pass=p95 <= cfg['gates'][0]['max_p95_ms'])
-    if source_revision() != rev or (primary/'verified.json').read_bytes() != raw:
-        raise ValueError('changed source or primary seal')
+    h.field.verify_screen(folder, SPEC)
+    raw = (folder/'verified.json').read_bytes()
+    seal = json.loads(raw)
+    latency_ok = p95 <= cfg['gates'][0]['max_p95_ms']
+    result = dict(diagnostic=True, verified_sha256=hashlib.sha256(raw).hexdigest(), receipts=pins,
+                  direct_minus_hybrid=contrast, direct_p95_ms=p95, direct_latency_pass=latency_ok,
+                  passed=seal['verdict'] == 'PASS' and latency_ok)
+    if source_revision() != rev or seal['receipts'] != pins:
+        raise ValueError('changed source or receipts')
     h.field.publish(folder/'diagnostic.json', lambda p: p.write_text(json.dumps(result, allow_nan=False)))
-    print(contrast, latency, p95)
+    print(result)
 
 
 if __name__ == '__main__':
-    run(*map(Path, sys.argv[1:]))
+    run(Path(sys.argv[1]))

@@ -29,10 +29,12 @@ def test_comparison_uses_same_seed_and_seat_and_clusters_by_board():
         d.contrasts(a, a)
 
 
-def test_only_direct_is_deferred_and_both_use_same_checkpoint():
-    cfg = d.h.config()
-    first, prod, original, direct = cfg['matchups']
-    assert [a['name'] for a in (first, prod, original, direct)] == ['hybrid', 'production', 'original', 'direct']
+def test_same_checkpoint_boards_and_powered_gate():
+    from tools.openhex.arena import check_power
+    cfg = d.config()
+    direct, first = cfg['matchups']
+    assert first == d.h.config()['matchups'][0]
     assert first['candidate'].split(':')[-1] == direct['candidate'].split(':')[-1] == 'runs/u158'
     assert first['opponents'] == direct['opponents']
-    assert all('direct' not in (r['candidate'], r['control']) for r in cfg['gates'] + cfg['reported'])
+    assert cfg['gates'][0]['candidate'] == 'direct'
+    assert check_power(cfg)['joint'] >= .8
