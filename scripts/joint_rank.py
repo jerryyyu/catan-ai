@@ -32,13 +32,16 @@ class RankedPlanner(UnionPlanner):
     ranking = True
     prior = None
 
+    def _prior_scores(self, context, moves):
+        return model_scores(self.model, context, moves)
+
     def _pick(self, view, seat, fixed=True):
         # Scope to the plan picker. The separate expansion override also uses
         # _argmax and must retain its original score units and margins.
         if not fixed or not self.ranking:
             return super()._pick(view, seat, fixed)
         context = replace(view, events=self.read_history())
-        self.prior = (view.actions, model_scores(self.model, context, view.actions))
+        self.prior = (view.actions, self._prior_scores(context, view.actions))
         try:
             return super()._pick(view, seat, fixed)
         finally:
