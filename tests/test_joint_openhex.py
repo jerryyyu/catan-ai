@@ -47,3 +47,59 @@ def test_train_boundary_before_touching_replays(tmp_path, monkeypatch):
     for index in (-1, 185, 186):
         with pytest.raises(ValueError, match='held-out'):
             next(continuation_games(tmp_path, index))
+
+
+def test_public_roll_token_matches_native():
+    from scripts.joint_openhex import JointExtractor
+    from catan_ai.unified_history import history_ids
+
+    game = Game.new(list('abcd'), 172)
+    while game.phase.startswith('setup'):
+        game.apply(game.current, game.legal_actions(game.current)[0])
+    seat = game.current
+    game.apply(seat, dict(type='roll'))
+    native = game.events[-1]['public']
+    extractor = JointExtractor.__new__(JointExtractor)
+    extractor.history = [dict(seat=seat, action=dict(type='roll'))]
+    total = native['rolled']
+    first = min(total-1, 6)
+    extractor.complete_roll(dict(die1=first, die2=total-first))
+    assert history_ids(extractor.history, seat) == history_ids([native], seat)
+
+
+def test_extractor_separates_hidden_beliefs(monkeypatch):
+    from scripts.joint_openhex import JointExtractor
+    from tools.openhex.client import LocalTable
+    from tools.openhex.state import reconstruct
+
+    if not Path('runs/external/openhex').exists():
+        pytest.skip('requires local OpenHex reference')
+    table = LocalTable(172)
+    from openhex import json_codec
+    original = json_codec.to_json
+    actor = table.colors[0]
+    replay = dict(turnOrder=table.colors, board=original(table.board),
+                  players=[dict(color=c, name=c) for c in table.colors])
+
+    def example(card):
+        def altered(state):
+            raw = original(state)
+            next(p for p in raw['players'] if p['color'] == table.colors[1])['hand'] = {card: 2}
+            opposite = 'ore' if card == 'brick' else 'brick'
+            next(p for p in raw['players'] if p['color'] == table.colors[2])['hand'] = {opposite: 2}
+            raw['bank'][card] -= 2
+            raw['bank'][opposite] -= 2
+            return raw
+        monkeypatch.setattr(json_codec, 'to_json', altered)
+        extractor = JointExtractor(replay)
+        view = extractor.view(table.state, actor)
+        _, obs, _ = reconstruct(view, actor, extractor.board, decision='setup_settlement')
+        extractor.pending = []
+        extractor.build('setup_settlement', obs, 0)
+        projected, candidates, _ = extractor.pending[0]
+        return joint_inputs(projected, candidates=candidates), extractor.belief
+
+    x, a = example('ore')
+    y, b = example('brick')
+    assert x == y and a[0] != b[0]
+    assert sum(a[0]) == sum(b[0]) == 2
