@@ -86,21 +86,24 @@ def driver(*, client, color, seed, arg):
 
 
 def prior_driver(*, client, color, seed, arg):
+    cfg = json.loads(PRIOR.read_bytes())
+    base = json.loads(SPEC.read_bytes())
+    if any(cfg[k] != base[k] for k in ('fit', 'fit_revision', 'artifacts')):
+        raise ValueError('unexpected prior checkpoint')
+    return ranked_driver(client, color, seed, load(arg), cfg['picker'])
+
+
+def ranked_driver(client, color, seed, model, picker):
     import random
     from scripts.joint_rank import RankedPlanner
     from catan_ai.local_checkpoint import select_parameter_checkpoint
 
     game_id = candidate_game_id(seed, color)
-    cfg = json.loads(PRIOR.read_bytes())
-    base = json.loads(SPEC.read_bytes())
-    if any(cfg[k] != base[k] for k in ('fit', 'fit_revision', 'artifacts')):
-        raise ValueError('unexpected prior checkpoint')
-    model = load(arg)
     history = reader(client, game_id, dice=True)
 
     def factory(derived_seed):
         select_parameter_checkpoint()
-        return RankedPlanner(random.Random(derived_seed), model, cfg['picker'], lambda: history()[1])
+        return RankedPlanner(random.Random(derived_seed), model, picker, lambda: history()[1])
 
     return timed_driver(client, color, seed, game_id, factory)
 
