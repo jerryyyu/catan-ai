@@ -32,6 +32,8 @@ def inventory(root, cfg, stack):
         folder = root / name
         seal = folder / 'DONE.json'
         hashes[name] = sha256(seal)
+        if 'seal_sha256' in cfg and hashes[name] != cfg['seal_sha256'][name]:
+            raise ValueError('cache seal changed')
         data = json.loads(seal.read_bytes())
         path = folder / 'games.zip'
         if 'cache_revisions' in cfg:
@@ -63,7 +65,7 @@ def inventory(root, cfg, stack):
     return archives, hashes, roles
 
 
-def select(data, cfg, rng):
+def select(data, cfg, rng, cycle=None):
     labels = data['labels']
     chosen = set(rng.sample(range(len(labels)), min(len(labels), cfg['uniform_value_rows'])))
     valid = np.flatnonzero(labels[:, 0] >= 0)
@@ -71,15 +73,24 @@ def select(data, cfg, rng):
     groups = [valid[routes == i] for i in range(len(HEADS))]
     groups.append(np.flatnonzero(labels[:, 2] >= 0))
     for group, cap in zip(groups, [*cfg['samples_per_route'], cfg['placement_afterstates']], strict=True):
-        chosen.update(rng.sample(group.tolist(), min(len(group), cap)))
+        if cycle is None:
+            chosen.update(rng.sample(group.tolist(), min(len(group), cap)))
+        elif len(group):
+            # The same per-game permutation across epochs. Wrap only after
+            # exhausting the group. Uniform value draws remain independent.
+            permutation, epoch = cycle
+            order = group.tolist()
+            permutation.shuffle(order)
+            start = (epoch - 1) * cap
+            chosen.update(order[(start + i) % len(order)] for i in range(min(cap, len(order))))
     return sorted(chosen)
 
 
-def sample_game(raw, cfg, rng):
+def sample_game(raw, cfg, rng, cycle=None):
     """Fold XOR changes directly into sampled positions, keeping full action offsets."""
     with np.load(io.BytesIO(raw), allow_pickle=False) as game:
         data = {k: game[k] for k in ('actions', 'offsets', 'labels', 'history', 'belief')}
-        indices = select(data, cfg, rng)
+        indices = select(data, cfg, rng, cycle)
         # All changes since the previous selected row belong to the next
         # selected row. Repeated columns must XOR together, not overwrite.
         ends = np.cumsum(game['counts'], dtype=np.int64)[indices]
@@ -100,7 +111,10 @@ def batches(entries, archives, cfg, epoch, *, weighted=False):
     for name, seed in entries:
         raw = archives[name].read(str(seed))
         if epoch:
-            data, indices, graphs = sample_game(raw, cfg, rng)
+            cycle = None
+            if 'fit_revision' in cfg:
+                cycle = (random.Random(f"{cfg['seed']}/{seed}"), epoch)
+            data, indices, graphs = sample_game(raw, cfg, rng, cycle)
         else:
             data = unpack(raw)
             indices, graphs = range(len(data['labels'])), data['graph']
@@ -196,16 +210,32 @@ def comparison(control, logs, arm, cfg):
         and all(m['relative_gain'] >= cfg['minimum_relative_nll_gain'] for m in new.values())))
 
 
-def train(root, config, out, device, control_dir=None):
+def expansion_gate(parent, metrics, cfg):
+    changes = {}
+    for source in ('greedy', 'milestone', 't13'):
+        old, new = parent['epochs'][-1]['metrics'][source], metrics[source]
+        if any(old[k] != new[k] for k in ('n', 'masked', 'uniform')):
+            raise ValueError('changed paired DEV rows')
+        changes[source] = 1 - new['nll'] / old['nll']
+    passed = (min(changes['greedy'], changes['milestone']) >= cfg['minimum_greedy_gain']
+              and changes['t13'] >= -cfg['maximum_t13_regression']
+              and all(m['relative_gain'] >= cfg['minimum_relative_nll_gain'] for m in metrics.values()))
+    return dict(paired_relative_gain=changes, passed=passed)
+
+
+def train(root, config, out, device, control_dir=None, parent_dir=None):
     start = time.monotonic()
     revision = source_revision()
     if BACKEND != 'cython' or revision['dirty']:
         raise ValueError('requires a clean Cython checkout')
     cfg = json.loads(config.read_bytes())
     scale = cfg == json.loads(Path('experiments/joint-172-scale.json').read_bytes())
-    if scale and control_dir is not None:
+    expanded = cfg == json.loads(Path('experiments/joint-172-expand.json').read_bytes())
+    if expanded != (parent_dir is not None) or (expanded and device != 'mps'):
+        raise ValueError('expansion requires the pinned MPS parent')
+    if (scale or expanded) and control_dir is not None:
         raise ValueError('pilot comparison requires original pilot caches')
-    if not scale and cfg != json.loads(Path('experiments/joint-172-dev.json').read_bytes()):
+    if not scale and not expanded and cfg != json.loads(Path('experiments/joint-172-dev.json').read_bytes()):
         raise ValueError('unexpected DEV configuration')
     torch.manual_seed(cfg['seed'])
     torch.set_num_threads(1)
@@ -225,6 +255,27 @@ def train(root, config, out, device, control_dir=None):
                            for e in control['epochs'])):
                 raise ValueError('incompatible control fit')
         model = JointModel(board_layout(), width=cfg['width']).to(device)
+        groups = defaultdict(list)
+        if expanded:
+            from scripts.joint_routing import scale_identity
+            identity = scale_identity(parent_dir, root, cfg)
+            parent = json.loads((parent_dir / 'DONE.json').read_bytes())
+            for role in roles:
+                if parent['roles'][role] != [list(e) for e in roles[role] if e[0] in parent['inputs']]:
+                    raise ValueError('changed parent split')
+            checkpoint = parent_dir / f"epoch-{len(parent['epochs'])}.pt"
+            raw = checkpoint.read_bytes()
+            if hashlib.sha256(raw).hexdigest() != identity['checkpoint']:
+                raise ValueError('changed parent checkpoint')
+            model.load_state_dict(torch.load(io.BytesIO(raw), map_location='cpu', weights_only=True)['state_dict'])
+        for name, seed in roles['dev']:
+            source = name.split('-')[0]
+            if expanded and name not in parent['inputs'] and source in parent['epochs'][-1]['metrics']:
+                source += '_extra'
+            groups[source].append((name, seed))
+        if expanded and set(groups) != {'greedy', 'milestone', 't13', 'greedy_extra', 'milestone_extra',
+                                       't13_extra', 't14', 'public'}:
+            raise ValueError('incomplete DEV groups')
         optimizer = torch.optim.AdamW(model.parameters(), lr=cfg['lr'])
         logs = []
         for epoch in range(1, cfg['epochs'] + 1):
@@ -255,9 +306,9 @@ def train(root, config, out, device, control_dir=None):
             publish(path, lambda p: torch.save(dict(schema='joint-172-v1', width=cfg['width'],
                                                     state_dict=model.state_dict()), p))
             metrics = {}
-            for source in sorted(set(name.split('-')[0] for name in archives)):
-                group = [(name, seed) for name, seed in roles['dev'] if name.startswith(source + '-')]
-                metrics[source] = evaluate(model, group, archives, cfg, device)
+            if not expanded or epoch == cfg['epochs']:
+                for source, group in sorted(groups.items()):
+                    metrics[source] = evaluate(model, group, archives, cfg, device)
             log = dict(epoch=epoch, train_rows=count, train_s=elapsed, metrics=metrics, sha256=sha256(path))
             print(json.dumps(log, allow_nan=False), flush=True)
             logs.append(log)
@@ -271,6 +322,10 @@ def train(root, config, out, device, control_dir=None):
         done = dict(config=cfg, revision=revision, inputs=hashes, roles=roles, epochs=logs,
                     device=device, elapsed_s=time.monotonic()-start, max_rss=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
                     passed=all(m['relative_gain'] >= cfg['minimum_relative_nll_gain'] for m in metrics.values()))
+        if expanded:
+            if identity != scale_identity(parent_dir, root, cfg):
+                raise ValueError('parent changed during fit')
+            done.update(parent=identity, **expansion_gate(parent, metrics, cfg))
         if arm is not None:
             if sha256(control_dir / 'DONE.json') != control_sha:
                 raise ValueError('changed control receipt')
@@ -287,5 +342,6 @@ if __name__ == '__main__':
     parser.add_argument('out', type=Path)
     parser.add_argument('--device', choices=['cpu', 'mps'], required=True)
     parser.add_argument('--weight-against', type=Path)
+    parser.add_argument('--expand-from', type=Path)
     args = parser.parse_args()
-    train(args.root, args.config, args.out, args.device, args.weight_against)
+    train(args.root, args.config, args.out, args.device, args.weight_against, args.expand_from)
