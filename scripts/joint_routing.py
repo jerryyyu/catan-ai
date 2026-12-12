@@ -12,6 +12,7 @@ from tools.openhex.client import SeatDriver
 
 PRODUCTION = 'planner_pv2_tiles_va_p1_oh_et_t12s'
 PHASES = {
+    'road_robber': {'setup_road', 'robber', 'steal'},
     'road': {'setup_road'},
     'pre_roll': {'roll'},
     'discard': {'discard'},
