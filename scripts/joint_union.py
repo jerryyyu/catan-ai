@@ -84,12 +84,13 @@ class Probe(UnionPlanner):
         a, b = [seq[0] if seq else {'type': 'end_turn'} for seq in (control, pick)]
         if a not in view.actions or b not in view.actions:
             raise ValueError('illegal plan start')
-        return dict(kind=target['type'], before=target in before, after=target in self.starts,
+        return dict(kind=target['type'], base_kind=a['type'], union_kind=b['type'],
+                    before=target in before, after=target in self.starts,
                     base_hit=a == target, hit=b == target, changed=a != b,
                     added=len(self.starts)-len(before), ms=ms)
 
 
-def inspect_game(bot, replay, data, cfg):
+def inspect_game(bot, replay, data, cfg, *, include_end=False):
     extractor = JointExtractor(replay)
     positions = []
 
@@ -99,7 +100,10 @@ def inspect_game(bot, replay, data, cfg):
             i = len(extractor.rows) - len(extractor.pending) + j
             inputs, labels, seat, phase = extractor.rows[i]
             chosen = labels['policy']
-            if phase != 'actions' or chosen < 0 or not eligible(options[chosen]):
+            if phase != 'actions' or chosen < 0:
+                continue
+            end = options[chosen]['type'] == 'end_turn' and any(map(eligible, obs.actions))
+            if not eligible(options[chosen]) and not (include_end and end):
                 continue
             lo, hi = data['offsets'][i:i+2]
             if (seat != obs.seat or data['labels'][i, 0] != chosen
@@ -137,13 +141,16 @@ def summarize(games, cfg):
                 passed=bool(lo > 0 and means['hit'] >= means['base_hit'] and p95 < cfg['max_p95_ms']))
 
 
-def run(root, greedy, fit, out):
+def run(root, greedy, fit, out, *, probe=Probe, summary=summarize, ranked=False):
     start = time.monotonic()
     refuse_existing(out)
     revision = source_revision()
     if revision['dirty'] or BACKEND != 'cython':
         raise ValueError('clean Cython checkout required')
-    cfg = json.loads(Path('experiments/joint-172-union.json').read_bytes())
+    spec = 'rank' if ranked else 'union'
+    cfg = json.loads(Path(f'experiments/joint-172-{spec}.json').read_bytes())
+    shard = cfg.get('shard', 0)
+    source = f'greedy-{shard}'
     scale = json.loads(Path('experiments/joint-172-scale.json').read_bytes())
     identity = scale_identity(fit, root, cfg)
     torch.set_num_threads(1)
@@ -151,19 +158,20 @@ def run(root, greedy, fit, out):
     model = JointModel(board_layout(), width=scale['width']).eval()
     weights = torch.load(fit / 'epoch-3.pt', map_location='cpu', weights_only=True)
     model.load_state_dict(weights['state_dict'])
-    bot = Probe(random.Random(cfg['seed']), model, cfg, None)
+    bot = probe(random.Random(cfg['seed']), model, cfg, None)
     games = {}
     with ExitStack() as stack:
         archives, hashes, roles = inventory(root, scale, stack)
-        expected = {seed for name, seed in roles['dev'] if name == 'greedy-0'}
-        if sha256(greedy/'shard-00000.receipt.json') != scale['source_sha256']['greedy-0']:
+        expected = {seed for name, seed in roles['dev'] if name == source}
+        if sha256(greedy/f'shard-{shard:05d}.receipt.json') != scale['source_sha256'][source]:
             raise ValueError('wrong replay source')
-        for replay in continuation_games(greedy, 0):
+        for replay in continuation_games(greedy, shard):
             seed = replay['seed']
             if seed in expected:
                 if seed in games:
                     raise ValueError('duplicate replay')
-                games[seed] = inspect_game(bot, replay, unpack(archives['greedy-0'].read(str(seed))), cfg)
+                games[seed] = inspect_game(bot, replay, unpack(archives[source].read(str(seed))), cfg,
+                                           include_end=ranked)
                 if len(games) % 10 == 0:
                     print('games', len(games), flush=True)
         if set(games) != expected:
@@ -172,7 +180,7 @@ def run(root, greedy, fit, out):
         raise ValueError('inputs changed')
     report = dict(config=cfg, revision=revision, backend=BACKEND, fit=identity, inputs=hashes,
                   production=bot.admission_identity(), games=games, truncated_seeds=[],
-                  summary=summarize(games, cfg), elapsed_s=time.monotonic()-start)
+                  summary=summary(games, cfg), elapsed_s=time.monotonic()-start)
     publish(out, lambda p: p.write_text(json.dumps(report, allow_nan=False)))
 
 
