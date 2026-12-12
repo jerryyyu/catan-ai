@@ -1,6 +1,7 @@
 """Fit a small actor-value correction on independent Greedy end turns."""
 import argparse
 from contextlib import ExitStack
+import hashlib
 import json
 from pathlib import Path
 import random
@@ -78,8 +79,10 @@ def design(model, data, idx):
     return features(graph, logit), (winner == 0).astype(float)
 
 
-def summarize(games, cfg):
+def summarize(games, cfg, *, blend_check=False):
     keys = ['t12s', 'joint', 'calibrated', 'corrected', 'blend']
+    if blend_check:
+        keys.append('raw_blend')
     ids = np.random.default_rng(cfg['seed']).integers(len(games), size=(cfg['bootstrap'], len(games)))
     metrics = {}
     for name in ('all', 'late'):
@@ -92,8 +95,10 @@ def summarize(games, cfg):
         draws = data[ids].sum(1)
         if min(draws[:, 0]) <= 0 or not np.isfinite(data).all():
             raise ValueError('invalid comparison')
-        gain = (draws[:, 1]-draws[:, 4])/draws[:, 0]
-        extra = (draws[:, 3]-draws[:, 4])/draws[:, 0]
+        candidate = keys.index('blend' if blend_check else 'corrected') + 1
+        reference = keys.index('raw_blend' if blend_check else 'calibrated') + 1
+        gain = (draws[:, 1]-draws[:, candidate])/draws[:, 0]
+        extra = (draws[:, reference]-draws[:, candidate])/draws[:, 0]
         metrics[name] = dict(n=int(n), brier=dict(zip(keys, np.asarray(sums)/n, strict=True)),
                              gain_ci=np.quantile(gain, [.025, .975]).tolist(),
                              feature_ci=np.quantile(extra, [.025, .975]).tolist())
@@ -101,13 +106,27 @@ def summarize(games, cfg):
     return metrics
 
 
-def run(root, scale, expand, cache, greedy, out):
+def frozen_weights(path, cfg, identity, roles, production):
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != cfg['residual']:
+        raise ValueError('unrecognized residual receipt')
+    previous = json.loads(raw)
+    if (previous['fit'] != identity or previous['config'] != recipe('residual')
+            or previous['production'] != json.loads(json.dumps(production))):
+        raise ValueError('residual producer mismatch')
+    used = {s for _, s in previous['train']} | set(map(int, previous['games']))
+    if any(s in used for group in roles.values() for _, s in group):
+        raise ValueError('residual data overlap')
+    return np.array(previous['weights']), np.array(previous['calibration'])
+
+
+def run(root, scale, expand, cache, greedy, out, frozen=None):
     start = time.monotonic()
     refuse_existing(out)
     rev = source_revision()
     if rev['dirty'] or BACKEND != 'cython':
         raise ValueError('requires clean Cython')
-    cfg = recipe('residual')
+    cfg = recipe('blend-check' if frozen else 'residual')
     torch.set_num_threads(1)
     torch.manual_seed(cfg['seed'])
     bot = make_policy(PRODUCTION, cfg['seed'])
@@ -122,16 +141,22 @@ def run(root, scale, expand, cache, greedy, out):
             raise ValueError('overlap or unverified parent')
         model = JointModel(board_layout(), width=parent['config']['width']).eval()
         model.load_state_dict(torch.load(expand/'epoch-2.pt', map_location='cpu', weights_only=True)['state_dict'])
-        selected = random.Random(cfg['seed']).sample(roles['train'], cfg['train_games'])
-        samples = []
-        for name, seed in selected:
-            d = unpack(archives[name].read(str(seed)))
-            samples.append(design(model, d, turns(d)))
-            if len(samples) % 100 == 0:
-                print('train', len(samples), flush=True)
-        x, y = (np.concatenate(v) for v in zip(*samples, strict=True))
-        weights = fit(x, y, cfg['ridge'])
-        calibration = fit(x[:, :2], y, cfg['ridge'])
+        if frozen:
+            weights, calibration = frozen_weights(frozen, cfg, identity, roles, bot.admission_identity())
+            selected = []
+            train_rows = 0
+        else:
+            selected = random.Random(cfg['seed']).sample(roles['train'], cfg['train_games'])
+            samples = []
+            for name, seed in selected:
+                d = unpack(archives[name].read(str(seed)))
+                samples.append(design(model, d, turns(d)))
+                if len(samples) % 100 == 0:
+                    print('train', len(samples), flush=True)
+            x, y = (np.concatenate(v) for v in zip(*samples, strict=True))
+            weights = fit(x, y, cfg['ridge'])
+            calibration = fit(x[:, :2], y, cfg['ridge'])
+            train_rows = len(y)
         expected = set(roles['dev'])
         for name in cfg['inputs']:
             shard = int(name.split('-')[1])
@@ -151,6 +176,11 @@ def run(root, scale, expand, cache, greedy, out):
                     corrected = probability(v@weights)
                     row.update(joint=probability(v[1]), calibrated=probability(v[:2]@calibration),
                                corrected=corrected, blend=(row['t12s']+corrected)/2)
+                    if frozen:
+                        row['raw_blend'] = (row['t12s'] + row['joint']) / 2
+                        # Match the JSON representation for exact bootstrap replay.
+                        for key in ('joint', 'calibrated', 'corrected', 'blend', 'raw_blend'):
+                            row[key] = float(row[key])
                 games[seed] = rows
                 if len(games) % 10 == 0:
                     print('dev', len(games), flush=True)
@@ -159,8 +189,8 @@ def run(root, scale, expand, cache, greedy, out):
                 or inventory(cache, cfg, stack)[1] != hashes or verify(root, scale, expand, None, stack)[2] != identity):
             raise ValueError('changed inputs or incomplete DEV')
     result = dict(revision=rev, config=cfg, fit=identity, production=bot.admission_identity(),
-                  backend=BACKEND, train=selected, train_rows=len(y), weights=weights.tolist(),
-                  calibration=calibration.tolist(), games=games, metrics=summarize(games, cfg),
+                  backend=BACKEND, train=selected, train_rows=train_rows, weights=weights.tolist(),
+                  calibration=calibration.tolist(), games=games, metrics=summarize(games, cfg, blend_check=bool(frozen)),
                   elapsed_s=time.monotonic()-start, truncated_seeds=[])
     publish(out, lambda p: p.write_text(json.dumps(result, allow_nan=False)))
     print(result['metrics'])
@@ -170,4 +200,5 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     for arg in ('root', 'scale', 'expand', 'cache', 'greedy', 'out'):
         parser.add_argument(arg, type=Path)
+    parser.add_argument('--frozen', type=Path, help='replicate the fixed equal blend on independent DEV games')
     run(**vars(parser.parse_args()))

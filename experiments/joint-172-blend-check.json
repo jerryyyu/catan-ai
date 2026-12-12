@@ -1,0 +1,34 @@
+{
+  "seed": 172227,
+  "bootstrap": 5000,
+  "dev_modulus": 20,
+  "dev_residue": 19,
+  "inputs": [
+    "greedy-15",
+    "greedy-16",
+    "greedy-121"
+  ],
+  "shard_revisions": {
+    "greedy-15": "007e3686c087b3908f6e082dd374076cd3a2c3fe",
+    "greedy-16": "007e3686c087b3908f6e082dd374076cd3a2c3fe",
+    "greedy-121": "99bdb521f0cafae4d9c41624fbed6e9fcfecf3b5"
+  },
+  "source_sha256": {
+    "greedy-15": "22069392a10627ea330a7f6b5a7f75f8f7f8a3419d2123d0eadfab06c048a49a",
+    "greedy-16": "5b4589901a1edaadea6ee649d1b54461f2aef51f9f0e3f4303dd81a96cd3ac4e",
+    "greedy-121": "d449c432388895ada19c98c124fcb5002440626a4da4884589b949400085c107"
+  },
+  "seed_sha256": {
+    "greedy-15": "594acf2f2c6b4ed513a031702ae12be6cccb1790410d0053e6216ba995e25262",
+    "greedy-16": "be2eaaa65e8576c666485a2517c5133f04ac9410dade214a9ed69ba8317abd9f",
+    "greedy-121": "21930329c89dd993c5dfa6199bd0747ef86a82dee94c6919456d80e32156366f"
+  },
+  "seal_sha256": {
+    "greedy-15": "e5ae9055800d8a07ed917befb23cda744299f145925d2f0732cc137da98e1012",
+    "greedy-16": "2d8968c1d7173069badc578ef04ef4f147305fef9137ba742d662ae34b455107",
+    "greedy-121": "dda4620d17ee8dec2c7304814caf0069a8eef382731738593d0760799a235f4c"
+  },
+  "residual": "66894955ddc67db356404119ec782ccffb41fea5c31924f0c27085789446ad22",
+  "fit": "83406e6dadb9128f865e2a309c6088635f8c2ce0d4cbfc5124ac411299c6b4df",
+  "gate": "Frozen #222 corrected actor probability and T12s averaged equally. Require positive lower paired game 95% bootstrap bounds for Brier reduction vs T12s both overall and late (7-9 public VP). Compare equal uncorrected blend diagnostically. No refitting or promotion."
+}

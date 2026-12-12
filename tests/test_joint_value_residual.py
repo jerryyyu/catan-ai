@@ -37,3 +37,32 @@ def test_gate_requires_late_gain_over_control():
     row = dict(points=7, winner=0, joint=.1, t12s=.4, calibrated=.5, corrected=.3, blend=.35)
     m = summarize({s: [row, dict(row, points=6, corrected=.95)] for s in range(5)}, dict(seed=7, bootstrap=50))
     assert m['all']['gain_ci'][0] > 0 and m['late']['gain_ci'][0] < 0 and not m['passed']
+
+
+def test_blend_gate_uses_blend_and_separate_uncorrected_reference():
+    row = dict(points=8, winner=0, joint=.6, t12s=.4, corrected=.9, calibrated=.45, blend=.65, raw_blend=.5)
+    cfg = dict(seed=42, bootstrap=100)
+    m = summarize({1: [row]}, cfg, blend_check=True)
+    assert m['passed']
+    assert m['late']['gain_ci'] == pytest.approx([.6**2-.35**2]*2)
+    assert m['all']['feature_ci'] == pytest.approx([.5**2-.35**2]*2)
+    late = dict(row, corrected=.2, blend=.3)
+    m = summarize({1: [late, dict(row, points=6)]}, cfg, blend_check=True)
+    assert m['all']['gain_ci'][0] > 0 and not m['passed']
+
+
+def test_frozen_receipt_rejects_prior_train_and_dev(tmp_path):
+    import json
+    from scripts.joint_value_residual import frozen_weights, recipe, sha256
+
+    path = tmp_path/'prior.json'
+    path.write_text(json.dumps(dict(fit={}, production={}, config=recipe('residual'),
+                                    train=[['a', 1]], games={'2': []}, weights=[1], calibration=[2])))
+    cfg = dict(residual=sha256(path))
+    for s in (1, 2):
+        with pytest.raises(ValueError, match='overlap'):
+            frozen_weights(path, cfg, {}, {'dev': [('other', s)]}, {})
+    assert frozen_weights(path, cfg, {}, {'dev': [('other', 3)]}, {})[0].tolist() == [1]
+    path.write_text('{}')
+    with pytest.raises(ValueError, match='receipt'):
+        frozen_weights(path, cfg, {}, {}, {})
