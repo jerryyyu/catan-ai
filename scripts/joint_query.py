@@ -1,4 +1,4 @@
-"""Opt-in exact attention path for JointModel. Keep every key and value."""
+"""Opt-in selective attention path for JointModel. Keep every key and value."""
 import numpy as np
 import torch
 from torch.nn import functional as F
@@ -27,13 +27,17 @@ def attention(layer, x, allowed, indices=None):
     if layer.norm_first or layer.dropout.p or attn.dropout or layer.dropout1.p or layer.dropout2.p:
         raise ValueError('expected post-norm zero-dropout joint model')
     batch, _, width = x.shape
-    if indices is None:
-        q, k, v = F.linear(x, attn.in_proj_weight, attn.in_proj_bias).chunk(3, -1)
+    # Keep the training encoder's packed, sequence-major projection so the
+    # backward reduction order matches PyTorch as closely as possible.
+    if torch.is_grad_enabled():
+        packed = F.linear(x.transpose(0, 1), attn.in_proj_weight, attn.in_proj_bias)
+        q, k, v = (t.contiguous().transpose(0, 1) for t in packed.chunk(3, -1))
     else:
-        kv = F.linear(x, attn.in_proj_weight[width:], attn.in_proj_bias[width:])
-        k, v = kv.chunk(2, -1)
-        x = x.gather(1, indices.clamp_max(GLOBAL).unsqueeze(-1).expand(-1, -1, width))
-        q = F.linear(x, attn.in_proj_weight[:width], attn.in_proj_bias[:width])
+        q, k, v = F.linear(x, attn.in_proj_weight, attn.in_proj_bias).chunk(3, -1)
+    if indices is not None:
+        take = indices.clamp_max(GLOBAL).unsqueeze(-1).expand(-1, -1, width)
+        q = q.gather(1, take)
+        x = x.gather(1, take)
 
     def split(t):
         return t.reshape(batch, -1, attn.num_heads, width // attn.num_heads).transpose(1, 2)
@@ -48,7 +52,10 @@ def selected_tokens(model, graph, history, indices):
     nodes = model.project(graph) + model.kind(model.node_types) + model.node_position
     allowed = ~model.local_mask if model.use_graph else None
     for layer in model.local:
-        nodes = attention(layer, nodes, allowed)
+        if torch.is_grad_enabled():
+            nodes = layer(nodes, src_mask=model.local_mask if model.use_graph else None)
+        else:
+            nodes = attention(layer, nodes, allowed)
     events = model.history(history) + model.history_position
     valid = F.pad(history.ne(0), (GLOBAL+1, 0), value=True)
     selected = attention(model.global_attention, torch.cat((nodes, events), 1), valid[:, None, None, :], indices)
