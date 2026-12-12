@@ -84,7 +84,7 @@ def replay(job):
         kind = action["type"]
         if kind == "endTurn":
             game, obs, ctx = decide.reconstruct(
-                table.view(color)["state"], color, table.static_board(), decision="actions"
+                table.view(color)["state"], color, table.static_board()["board"], decision="actions"
             )
             if tuple(obs.actions) != decide.openhex_allowed(obs, ctx, game):
                 from dataclasses import replace
