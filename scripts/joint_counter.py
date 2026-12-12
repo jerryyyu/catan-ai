@@ -39,6 +39,9 @@ class CounterExtractor(PublicExtractor):
         self.context = None
         self.recovered = 0
         self.checked = 0
+        self.newly_supervised_rejects = 0
+        self.masked_followups = 0
+        self.masked_rejects = 0
 
     def build(self, decision, obs, seat, **kwargs):
         if self.context is None:
@@ -80,6 +83,7 @@ class CounterExtractor(PublicExtractor):
         try:
             self.record(view, color, 'trade_response', chosen, offer=offer)
             self.recorded_counter = counter
+            self.first_answer = not counter
         except Unmapped as exc:
             if not counter or str(exc) != 'offer_outside_candidate_shapes' or self.decisions:
                 raise
@@ -90,12 +94,27 @@ class CounterExtractor(PublicExtractor):
 
     def on_action(self, state, action):
         self.mask = self.recorded_counter = False
+        self.first_answer = False
         before = len(self.rows)
         super().on_action(state, action)
+        if self.first_answer:
+            obs, options, _ = self.pending[-1]
+            label = self.rows[-1][1]['policy']
+            if len(obs.actions) == 1 and len(options) > 1:
+                if label != 0 or options[0]['type'] != 'reject_trade':
+                    raise ValueError('unexpected newly supervised response')
+                self.newly_supervised_rejects += 1
         if self.mask or self.recorded_counter:
             if len(self.rows) != before + 1 or self.rows[-1][3] != 'trade_response':
                 raise ValueError('missing response')
             if self.mask:
+                label = self.rows[-1][1]['policy']
+                if label >= 0:
+                    kind = self.pending[-1][1][label]['type']
+                    if kind not in ('accept_trade', 'reject_trade'):
+                        raise ValueError('unexpected masked response')
+                    self.masked_followups += 1
+                    self.masked_rejects += int(kind == 'reject_trade')
                 self.rows[-1][1]['policy'] = -100
                 self.skipped['answer_not_pending'] += 1
             if self.recorded_counter:

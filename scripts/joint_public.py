@@ -102,7 +102,10 @@ def convert(replay, extractor_cls=PublicExtractor):
     if sum('placement_value' in y for _, y in rows) != 8:
         raise ValueError('incomplete public setup')
     if extractor_cls is not PublicExtractor:
-        return rows, extractor.skipped, dict(recovered=extractor.recovered, checked=extractor.checked)
+        return rows, extractor.skipped, dict(
+            recovered=extractor.recovered, checked=extractor.checked,
+            newly_supervised_rejects=extractor.newly_supervised_rejects,
+            masked_followups=extractor.masked_followups, masked_rejects=extractor.masked_rejects)
     return rows, extractor.skipped
 
 

@@ -46,7 +46,28 @@ def test_real_counter_coverage_and_history():
         return (y['policy'] >= 0 and x['actions'][y['policy']][1] == KINDS.index('offer_trade')
                 and x['graph'][-1][14] == 1)
     retained = [(x, y) for x, y in new if not counter(x, y)]
+    added = masked = rejects = 0
     for (a, ya), (b, yb) in zip(old, retained, strict=True):
         assert np.array_equal(a['graph'], b['graph'])
         assert np.array_equal(a['history'], b['history'])
         assert ya['value'] == yb['value']
+
+        i, j = ya['policy'], yb['policy']
+        assert np.array_equal(a['actions'], b['actions'][:len(a['actions'])])
+        if i == j:
+            continue
+        assert a['graph'][-1][14] == 1
+        if i == -100:
+            assert len(a['actions']) == 1 and len(b['actions']) > 1 and j == 0
+            assert b['actions'][j][1] == KINDS.index('reject_trade')
+            added += 1
+        else:
+            assert i >= 0 and j == -100
+            kind = KINDS[a['actions'][i][1]]
+            assert kind in ('accept_trade', 'reject_trade')
+            masked += 1
+            rejects += int(kind == 'reject_trade')
+    assert added == counts['newly_supervised_rejects']
+    assert masked == counts['masked_followups']
+    assert rejects == counts['masked_rejects']
+    assert masked <= excluded['answer_not_pending']
