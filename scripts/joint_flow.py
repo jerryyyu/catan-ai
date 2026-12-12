@@ -134,12 +134,12 @@ def check(g, old, metrics, hybrid):
         raise ValueError('replay mismatch')
 
 
-def summarize(rows, seeds):
+def summarize(rows, seeds, *, fields=FIELDS):
     pairs = {(r['seed'], r['rotation'], r['arm']): r['counts'] for r in rows}
     if len(rows) != len(pairs) or len(rows) != 8*len(seeds) or len(set(seeds)) != len(seeds):
         raise ValueError('incomplete pairs')
     results = {}
-    for key in FIELDS:
+    for key in fields:
         a, b = [[mean(pairs[s,i,arm][key] for i in range(4)) for s in seeds]
                 for arm in ('hybrid','production')]
         d = [x-y for x,y in zip(a,b,strict=True)]
