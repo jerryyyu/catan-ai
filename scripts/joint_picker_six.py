@@ -95,7 +95,7 @@ def verify(control, cfg):
     return identity
 
 
-def run(out):
+def run(out, *, weights=WEIGHTS, check=verify, plan=PLAN, compare=paired):
     refuse_existing(out)
     start = time.monotonic()
     rev = source_revision()
@@ -103,11 +103,11 @@ def run(out):
         raise ValueError('requires clean Cython')
     cfg = json.loads(Path('experiments/joint-172-rank.json').read_bytes())
     control = json.loads(CONTROL.read_bytes())
-    identity = verify(control, cfg)
+    identity = check(control, cfg)
     torch.set_num_threads(1)
     torch.manual_seed(cfg['seed'])
     model = JointModel(board_layout(), width=64).eval()
-    model.load_state_dict(torch.load(WEIGHTS, map_location='cpu', weights_only=True)['state_dict'])
+    model.load_state_dict(torch.load(weights, map_location='cpu', weights_only=True)['state_dict'])
     bot = Picker(random.Random(cfg['seed']), model, cfg, None)
     games = {}
     source = Path('runs/greedy')
@@ -127,12 +127,12 @@ def run(out):
                 games[seed] = inspect_game(bot, replay, data, cfg, include_end=True)
                 if len(games) % 10 == 0:
                     print(len(games), flush=True)
-    if (source_revision() != rev or identity != verify(control, cfg)
+    if (source_revision() != rev or identity != check(control, cfg)
             or sha256(receipt) != scale['source_sha256']['greedy-1']
             or bot.admission_identity() != control['production']):
         raise ValueError('changed inputs or production planner')
-    summary = paired(control['games'], games, cfg)
-    report = dict(plan=PLAN, config=cfg, revision=rev, backend=BACKEND, identity=identity,
+    summary = compare(control['games'], games, cfg)
+    report = dict(plan=plan, config=cfg, revision=rev, backend=BACKEND, identity=identity,
                   games=games, summary=summary, truncated_seeds=[], elapsed_s=time.monotonic()-start)
     publish(out, lambda p: p.write_text(json.dumps(report, allow_nan=False)))
     print(summary)
