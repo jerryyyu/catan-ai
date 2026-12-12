@@ -28,7 +28,7 @@ def eligible(action):
     return predictable(action) or action['type'] == 'buy_development'
 
 
-def union_paths(view, base, history, scorer, rank, width, depth):
+def union_paths(view, base, history, scorer, rank, width, depth, *, initial=None):
     """Use real public history for policy and original hand estimates for t12s."""
     def policy(obs, moves):
         context = replace(obs, events=history + obs.events[len(view.events):])
@@ -37,7 +37,8 @@ def union_paths(view, base, history, scorer, rank, width, depth):
     moves = [a for a in view.actions if eligible(a)]
     if not moves:
         return base
-    _, extra, _ = continuations(view, moves, policy(view, moves), policy, scorer, width, depth)
+    scores = policy(view, moves) if initial is None else initial(moves)
+    _, extra, _ = continuations(view, moves, scores, policy, scorer, width, depth)
     result = list(base)
     for plan in extra:
         if plan and plan not in result:
@@ -60,6 +61,9 @@ class UnionPlanner(OpenHexTunedP1T12sPlanner):
         base = super()._openhex_sequences(view, seat)
         if not self.enabled:
             return base
+        return self._extend(view, base)
+
+    def _extend(self, view, base):
         return union_paths(view, base, self.read_history(), self,
                            lambda obs, moves: model_scores(self.model, obs, moves),
                            self.cfg['width'], self.cfg['depth'])
