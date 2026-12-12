@@ -76,7 +76,7 @@ class Extract(JointExtractor):
         return super().record(view, color, decision, chosen, **kwargs)
 
 
-def sample(replay, data, model):
+def sample(replay, data, model, *, evaluate=None):
     ex = Extract(replay)
     rows = []
 
@@ -107,7 +107,7 @@ def sample(replay, data, model):
             return Overlay(make_policy(PRODUCTION, derived), model, lambda: history)
 
         choices = []
-        for f in (None, factory):
+        for f in ((None,) if evaluate is not None else (None, factory)):
             r = Bridge(PRODUCTION, seed, factory=f).decide(
                 view, color, ex.board, game_id=f"steal-{seed}", decision="steal", trade_answers=answers
             )
@@ -121,6 +121,11 @@ def sample(replay, data, model):
             choices.append(moves.index(r["engine_action"]))
         if not np.array_equal(y["belief"], data["belief"][i]) or y["policy"] != data["labels"][i, 0]:
             raise ValueError("label mismatch")
+        if evaluate is not None:
+            actor = replace(obs, events=history, actions=tuple(moves))
+            result = evaluate(actor, choices[0], replay["seed"], i)
+            rows.append(result(y["belief"]))
+            return
         wanted = useful([obs.players[seat].resources[r] for r in RESOURCES])
 
         def score(j):
