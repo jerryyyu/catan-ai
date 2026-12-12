@@ -1,4 +1,8 @@
-"""Swap the main plan scorer only. Both policy backbones use the full encoder for value."""
+"""OpenHex arena only. Both policy backbones use the full encoder for value.
+
+Post-setup feature 11 is zero here. Native serving uses a different setup
+counter and needs separate parity validation before any strength transfer.
+"""
 from copy import deepcopy
 from dataclasses import replace
 from functools import lru_cache
@@ -35,17 +39,19 @@ def template(name):
 
 
 def bind(folder):
-    import numpy as np
-    import torch
     cfg = template(NAMES[0])
     receipt = folder/'DONE.json'
     d = json.loads(receipt.read_bytes())
+    if d['overall'].get('passed') is not True:
+        raise ValueError('value polish did not pass the DEV gate')
     path = folder/'value.pt'
     if (d['source'] != dict(head=cfg['polish_revision'], dirty=False) or d['parent'] != cfg['fit']['receipt']
             or sha256(path) != d['checkpoint'] or sha256(folder/'dev.json') != d['dev_sha256']
             or sum(x['games'] for x in d['coverage'].values()) != 946368
             or d['overall']['games'] != 49782 or d['backend'] != 'cython'):
         raise ValueError('incomplete fit')
+    import numpy as np
+    import torch
     weights = torch.load(path, map_location='cpu', weights_only=True)['state_dict']
     parent = field.load('runs/u500', full.SPEC).state_dict()
     if (weights.keys() != parent.keys() or any(not v.isfinite().all() for v in weights.values())

@@ -1,4 +1,5 @@
 from dataclasses import replace
+import json
 from pathlib import Path
 import sys
 
@@ -21,6 +22,15 @@ def test_screen_design():
         block = set(range(start, start+n)) | {cfg['smoke_seed']}
         assert n == 2048 and not seen & block and len(block) == n+1
         seen.update(block)
+
+
+@pytest.mark.parametrize('overall', [{}, {'passed': False}, {'passed': 'true'}, {'passed': 1}])
+def test_bind_requires_dev_pass_before_reading_weights(tmp_path, monkeypatch, overall):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path/'DONE.json').write_text(json.dumps({'overall': overall}))
+    with pytest.raises(ValueError, match='DEV gate'):
+        s.bind(tmp_path)
+    assert not (tmp_path/'runs').exists()
 
 
 def test_projected_counts_are_public():
