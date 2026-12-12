@@ -126,7 +126,7 @@ def run(root, out):
         for key, weight in layer.state_dict().items():
             copy['state_dict'][name+'.'+key] = weight
         target = out/(name+'.pt')
-        publish(target, lambda tmp: torch.save(copy, tmp))
+        publish(target, lambda tmp, state=copy: torch.save(state, tmp))
         report['heads'][name] = dict(metrics, train_rows=len(train[j][0]), paired=paired.tolist(),
                                     sha256=sha256(target))
         print(name, metrics)
