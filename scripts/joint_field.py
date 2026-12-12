@@ -128,7 +128,7 @@ def healthy(row):
                                                  'bridge_errors', 'rejected')))
 
 
-def verify_screen(folder, spec=SPEC):
+def verify_screen(folder, spec=SPEC, *, defer_direct=False):
     from tools.openhex.arena import admit, percentile, source_revision, verdict
     import math
     cfg = json.loads(spec.read_bytes())
@@ -137,7 +137,13 @@ def verify_screen(folder, spec=SPEC):
     digests = {}
     failed = 0
     external_ok = True
-    for matchup in cfg['matchups']:
+    arms = cfg['matchups']
+    if defer_direct:
+        if ([m['name'] for m in arms] != ['hybrid', 'production', 'original', 'direct']
+                or any('direct' in (g['candidate'], g['control']) for g in cfg['gates'] + cfg['reported'])):
+            raise ValueError('can only defer the independent direct policy diagnostic')
+        arms = arms[:3]
+    for matchup in arms:
         name = matchup['name']
         raw = (folder / f'{name}.json').read_bytes()
         digests[name] = hashlib.sha256(raw).hexdigest()

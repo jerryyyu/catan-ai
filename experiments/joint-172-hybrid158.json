@@ -62,6 +62,15 @@
         "plugin:tools.openhex.catanrl:make:openhex-v2",
         "plugin:tools.openhex.catanrl:make:openhex-v2"
       ]
+    },
+    {
+      "name": "direct",
+      "candidate": "plugin:scripts.joint_u158:driver:runs/u158",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v2",
+        "plugin:tools.openhex.catanrl:make:openhex-v2",
+        "plugin:tools.openhex.catanrl:make:openhex-v2"
+      ]
     }
   ],
   "power": {
@@ -112,5 +121,6 @@
       "candidate": "hybrid",
       "control": "original"
     }
-  ]
+  ],
+  "diagnostic": "After sealing the first three arms, measure direct policy minus hybrid and production over the same boards and rotations. Report paired changes in wins, VP, settlements and completed trades. No additional promotion gate."
 }

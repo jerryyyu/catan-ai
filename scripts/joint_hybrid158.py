@@ -10,13 +10,14 @@ SPEC = field.ROOT / 'experiments/joint-172-hybrid158.json'
 
 
 def checked(cfg, old, fit):
-    candidate, control, original = cfg['matchups']
+    candidate, control, original, direct = cfg['matchups']
     if (cfg['picker'] != old['picker'] or cfg['reference_fit'] != old['fit']
             or cfg['qualification'] != old['qualification'] or cfg['gates'] != old['gates']
             or cfg['artifacts'] != dict(joint=fit['artifacts']['joint'], original=old['artifacts']['joint'])
             or any(cfg[k] != fit[k] for k in ('fit', 'fit_revision'))
             or candidate != dict(old['matchups'][0], candidate='plugin:scripts.joint_hybrid158:driver:runs/u158')
             or control != old['matchups'][1] or original != dict(old['matchups'][0], name='original')
+            or direct != dict(candidate, name='direct', candidate='plugin:scripts.joint_u158:driver:runs/u158')
             or cfg['smoke_seed'] != sum(cfg['seeds'])):
         raise ValueError('changed reference, checkpoint or field')
     return cfg
@@ -59,7 +60,7 @@ def smoke(out):
 def verify(folder):
     cfg = config()
     receipts = {}
-    for arm in cfg['matchups']:
+    for arm in cfg['matchups'][:3]:
         name = arm['name']
         receipt = receipts[name] = json.loads((folder/(name+'.json')).read_bytes())
         if receipt['matchup'] != arm:
@@ -69,7 +70,7 @@ def verify(folder):
     comparison = verdict(cfg, receipts)['reported']['checkpoint:hybrid']
     if 'error' in comparison:
         raise ValueError(comparison['error'])
-    field.verify_screen(folder, SPEC)
+    field.verify_screen(folder, SPEC, defer_direct=True)
 
 
 if __name__ == '__main__':
