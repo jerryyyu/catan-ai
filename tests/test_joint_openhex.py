@@ -132,3 +132,50 @@ def test_milestone_train_boundary():
     manifest['split']['train'][1] += 1
     with pytest.raises(ValueError):
         milestone_interval(manifest, 1)
+
+
+def test_continuation_tail_counts_exports_before_filtering(tmp_path, monkeypatch):
+    import gzip
+    import json
+    from scripts import joint_openhex as adapter, openhex_build, openhex_catanrl_corpus
+    from scripts.artifact_guard import sha256
+
+    cfg = dict(shard_games=4, seeds=[0, 12], selection=dict(train_completed_games=5),
+               audit_games_per_shard=0, variant='test')
+    path = tmp_path / 'ready.json'
+    path.write_text(json.dumps(cfg))
+    monkeypatch.setattr(adapter, 'CONTINUATION_SHA', sha256(path))
+    monkeypatch.setattr(openhex_build, 'verify', lambda: 'build')
+    monkeypatch.setattr(openhex_catanrl_corpus, 'check_game', lambda game, replay: None)
+    for i in range(2):
+        archive = tmp_path / f'shard-{i:05d}.jsonl.gz'
+        games = []
+        with gzip.open(archive, 'wt') as output:
+            for seed in range(i * 4, i * 4 + 4):
+                games.append(dict(seed=seed, healthy=True, truncated=seed == 2, crash=False,
+                                  rejected=[0], winner_position=0, exported=seed != 2,
+                                  native_fallbacks=int(seed in (0, 4))))
+                if seed != 2:
+                    output.write(json.dumps(dict(gameId=seed)) + '\n')
+        receipt = dict(kind='openhex-catanrl-selfplay-shard-v1', shard=i, config=cfg,
+                       config_sha256=sha256(path), engine_backend='cython', data_sha256=sha256(archive),
+                       source=dict(head=adapter.CONTINUATION_HEAD, dirty=False), games=games,
+                       openhex='build', comparator=dict(variant='test'), completed_games=3+i,
+                       unhealthy_games=0, truncated_games=1-i)
+        (tmp_path / f'shard-{i:05d}.receipt.json').write_text(json.dumps(receipt))
+    with pytest.raises(ValueError, match='outside'):
+        adapter.continuation_tail(tmp_path, 0)
+    with pytest.raises(ValueError, match='held-out'):
+        adapter.continuation_tail(tmp_path, 2)  # No third file needed.
+    rows, expected, boundary = adapter.continuation_tail(tmp_path, 1)
+    assert (boundary['start'], boundary['count']) == (3, 2)
+    assert expected == [5] and list(rows) == [{'gameId': 5}]
+    adapter.check_tail_seals(tmp_path, boundary)
+    prior = tmp_path / 'shard-00000.receipt.json'
+    changed = json.loads(prior.read_bytes())
+    changed['comparator']['other'] = True
+    prior.write_text(json.dumps(changed))
+    with pytest.raises(ValueError, match='producer mismatch'):
+        adapter.continuation_tail(tmp_path, 1)
+    with pytest.raises(ValueError, match='seals changed'):
+        adapter.check_tail_seals(tmp_path, boundary)

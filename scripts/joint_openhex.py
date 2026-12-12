@@ -218,7 +218,6 @@ CONTINUATION_HEAD = 'a5abec3c907fb6bbc1b848ff16b3c3bf2095c7d5'
 
 def continuation_games(root, index):
     """Only fully sealed shards guaranteed in train even if every prior attempt succeeded."""
-    import gzip
     import hashlib
     import json
     from scripts.openhex_build import verify
@@ -234,13 +233,73 @@ def continuation_games(root, index):
     if (receipt['source'] != {'head': CONTINUATION_HEAD, 'dirty': False}
             or receipt['openhex'] != verify() or receipt['comparator']['variant'] != cfg['variant']):
         raise ValueError('continuation producer mismatch')
+    yield from _continuation_prefix(root, index, receipt, inventory, None)
+
+
+def _continuation_prefix(root, index, receipt, inventory, count):
+    import gzip
+    import hashlib
+    import json
+    from itertools import islice
+
     records = (g for g in receipt['games'] if g['exported'])
     with gzip.open(root / f'shard-{index:05d}.jsonl.gz') as stream:
-        for game, entry, line in zip(records, inventory, stream, strict=True):
+        lines = stream
+        if count is not None:
+            records, inventory, lines = islice(records, count), inventory[:count], islice(stream, count)
+        for game, entry, line in zip(records, inventory, lines, strict=True):
             if entry['seed'] != game['seed'] or hashlib.sha256(line).hexdigest() != entry['sha256']:
                 raise ValueError('replay changed after verification')
             if game['native_fallbacks'] == 0:
                 yield json.loads(line)
+
+
+def continuation_tail(root, index):
+    """Expensive opt-in for the final training shards. Count exports before filtering."""
+    import hashlib
+    import json
+    from scripts.openhex_build import verify
+    from scripts.openhex_catanrl_corpus import verify_shard
+
+    raw = (root / 'ready.json').read_bytes()
+    if hashlib.sha256(raw).hexdigest() != CONTINUATION_SHA:
+        raise ValueError('unknown continuation declaration')
+    cfg = json.loads(raw)
+    size = cfg['shard_games']
+    limit = cfg['selection']['train_completed_games']
+    if index < limit // size or index * size >= cfg['seeds'][1]:
+        raise ValueError('outside continuation tail')
+    build = verify()
+    comparator = None
+    start = 0
+    digests = []
+    for i in range(index + 1):
+        if start >= limit:
+            raise ValueError('held-out continuation shard')
+        receipt, inventory, digest = verify_shard(root, i, cfg, CONTINUATION_SHA)
+        if (receipt['source'] != {'head': CONTINUATION_HEAD, 'dirty': False}
+                or receipt['openhex'] != build or receipt['comparator']['variant'] != cfg['variant']
+                or (i and receipt['comparator'] != comparator)):
+            raise ValueError('continuation producer mismatch')
+        comparator = receipt['comparator']
+        digests.append(digest)
+        if i != index:
+            start += len(inventory)
+    count = min(limit - start, len(inventory))
+    exported = [g for g in receipt['games'] if g['exported']]
+    expected = [g['seed'] for g in exported[:count] if g['native_fallbacks'] == 0]
+    boundary = dict(config_sha256=CONTINUATION_SHA, receipt_sha256=digests,
+                    start=start, count=count, train_limit=limit)
+    return _continuation_prefix(root, index, receipt, inventory, count), expected, boundary
+
+
+def check_tail_seals(root, boundary):
+    from scripts.artifact_guard import sha256
+
+    if (sha256(root / 'ready.json') != boundary['config_sha256']
+            or any(sha256(root / f'shard-{i:05d}.receipt.json') != digest
+                   for i, digest in enumerate(boundary['receipt_sha256']))):
+        raise ValueError('continuation seals changed')
 
 
 MILESTONE_SHA = 'da75585cca255ef5d87930b753cb632edfcc2f10ab15b76434ab777c2023b51f'

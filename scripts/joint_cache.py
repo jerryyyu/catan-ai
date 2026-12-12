@@ -15,7 +15,7 @@ from catan_ai.engine import BACKEND
 from scripts.artifact_guard import publish, sha256
 from scripts.joint_inputs import BoardEncoder, ReplayEncoder
 from scripts.joint_native import native_rows
-from scripts.joint_openhex import continuation_games, milestone_games, openhex_rows
+from scripts.joint_openhex import check_tail_seals, continuation_games, continuation_tail, milestone_games, openhex_rows
 from scripts.t13_policy_data import records
 from tools.openhex.arena import source_revision
 
@@ -69,11 +69,13 @@ def fold(job, *, fast=True, board_cache=False, static=False):
                  policy=sum(y.get('policy', -100) >= 0 for _, y in rows)), pack(rows))
 
 
-def build(root, source, index, out, workers, *, board_cache=False, static=False):
+def build(root, source, index, out, workers, *, board_cache=False, static=False, train_tail=False):
     start = time.monotonic()
     revision = source_revision()
     if revision['dirty'] or BACKEND != 'cython':
         raise ValueError('clean Cython checkout required')
+    if train_tail and source != 'greedy':
+        raise ValueError('train tail requires greedy')
     native = source == 't13'
     if static and (native or not board_cache):
         raise ValueError('static reconstruction requires OpenHex with board cache')
@@ -81,7 +83,9 @@ def build(root, source, index, out, workers, *, board_cache=False, static=False)
     digest = sha256(seal)
     if native and digest != T13_SHA:
         raise ValueError('unexpected T13 inventory')
-    if source == 'milestone':
+    if train_tail:
+        games, expected, boundary = continuation_tail(root, index)
+    elif source == 'milestone':
         games, expected = milestone_games(root, index)
     else:
         games = records(root, 'train', index) if native else continuation_games(root, index)
@@ -104,7 +108,7 @@ def build(root, source, index, out, workers, *, board_cache=False, static=False)
                 print(len(outcomes), round(time.monotonic() - start, 2), flush=True)
     if not outcomes or sha256(seal) != digest or source_revision() != revision:
         raise ValueError('empty fold or changed source')
-    if source == 'greedy':
+    if source == 'greedy' and not train_tail:
         expected = [g['seed'] for g in json.loads(seal.read_bytes())['games']
                     if g['exported'] and g['native_fallbacks'] == 0]
     if not native:
@@ -113,6 +117,9 @@ def build(root, source, index, out, workers, *, board_cache=False, static=False)
     done = dict(schema='joint-cache-v1', source=source, split='train', index=index, revision=revision,
                 workers=workers, board_cache=board_cache, backend=BACKEND, outcomes=outcomes, truncated_seeds=skipped,
                 input_sha256=digest, archive_sha256=sha256(archive), elapsed_s=time.monotonic()-start)
+    if train_tail:
+        check_tail_seals(root, boundary)
+        done['train_boundary'] = boundary
     if static:
         done['static_reconstruction'] = True
     publish(out / 'DONE.json', lambda path: path.write_text(json.dumps(done) + '\n'))
@@ -127,5 +134,8 @@ if __name__ == '__main__':
     parser.add_argument('--workers', type=int, required=True)
     parser.add_argument('--board-cache', action='store_true')
     parser.add_argument('--static', action='store_true')
+    parser.add_argument('--train-tail', action='store_true',
+                        help='verify all preceding Greedy shards and select only remaining train exports')
     args = parser.parse_args()
-    build(args.root, args.source, args.index, args.out, args.workers, board_cache=args.board_cache, static=args.static)
+    build(args.root, args.source, args.index, args.out, args.workers,
+          board_cache=args.board_cache, static=args.static, train_tail=args.train_tail)
