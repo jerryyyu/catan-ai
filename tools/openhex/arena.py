@@ -536,6 +536,11 @@ def run_matchup(config: dict, config_sha256: str, matchup: dict, *, workers: int
     external_specs = sorted({spec for spec in specs if spec == catanrl.SEAT_SPEC
                              or spec.startswith(catanrl.SEAT_SPEC + ':')})
     external = {spec: catanrl.probe(parse_seat(spec)['arg']) for spec in external_specs}
+    if config.get('role') == DEV_ROLE and 'qualification' in config:
+        expected = {k: v['qualified_external'] for k, v in admission['policies'].items()
+                    if 'qualified_external' in v}
+        if not expected or external != expected:
+            raise AdmissionRefused('runtime differs from qualified field')
     max_actions = int(config.get('max_actions', 5000))
     seeds = shard_seeds(config['seeds'], shard)
     tasks = [(s, r, specs, max_actions) for s in seeds for r in range(4)]
@@ -996,7 +1001,10 @@ def admit(config: dict) -> dict | None:
     policies = {}
     for spec in specs:
         seat = parse_seat(spec)
-        if seat['kind'] == 'plugin':
+        if spec == 'plugin:tools.openhex.catanrl:make:openhex-v2' and 'qualification' in config:
+            from scripts.joint_greedy import qualified
+            policies[spec] = {'qualified_external': qualified(config, spec)}
+        elif seat['kind'] == 'plugin':
             if seat['arg'] not in stems:
                 raise AdmissionRefused(f'{spec}: plugin argument is not a declared artifact stem')
             if seat['module'] == 'tools.openhex.clone':

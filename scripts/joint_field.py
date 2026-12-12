@@ -133,6 +133,7 @@ def verify_screen(folder, spec=SPEC):
     receipts = {}
     digests = {}
     failed = 0
+    external_ok = True
     for matchup in cfg['matchups']:
         name = matchup['name']
         raw = (folder / f'{name}.json').read_bytes()
@@ -141,6 +142,9 @@ def verify_screen(folder, spec=SPEC):
         if (receipt['config_sha256'] != sha256(spec) or receipt['source'] != source_revision()
                 or receipt['engine_backend'] != 'cython' or receipt['admission'] != admission):
             raise ValueError('unverified arena receipt')
+        if 'qualification' in cfg:
+            from scripts.joint_greedy import check_external
+            external_ok &= check_external(receipt, cfg, admission)
         failed += sum(not healthy(r) for r in receipt['per_game'])
     result = verdict(cfg, receipts)
     times = []
@@ -151,7 +155,10 @@ def verify_screen(folder, spec=SPEC):
         times.extend(values)
     p95 = percentile(times, .95)
     result.update(receipts=digests, failures=failed, candidate_bridge_p95_ms=p95)
-    if failed or p95 > cfg['gates'][0]['max_p95_ms']:
+    if 'qualification' in cfg:
+        result['external_latency_pass'] = external_ok
+        result['candidate_win_share'] = receipts['hybrid']['candidate']['win_share']
+    if failed or not external_ok or p95 > cfg['gates'][0]['max_p95_ms']:
         result['verdict'] = 'FAIL'
     publish(folder/'verified.json', lambda p: p.write_text(json.dumps(result, allow_nan=False)))
 
