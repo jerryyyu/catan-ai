@@ -1,0 +1,93 @@
+{
+  "kind": "openhex-arena",
+  "role": "dev",
+  "ladder_config": {
+    "victory_points": 10,
+    "discard_limit": 7,
+    "num_players": 4,
+    "robber_mode": "normal",
+    "dice_mode": "random"
+  },
+  "max_actions": 5000,
+  "analysis": {
+    "alpha": 0.003125,
+    "variance_floor": 0.25
+  },
+  "name": "joint-172-head-500-production",
+  "status": "ready",
+  "seeds": [
+    15055000,
+    4096
+  ],
+  "stage": "Compare full-model four-seat actor value against T12s A2 trade gains. Keep A2 rule and 500 hybrid fixed. Condition on execution, update own hand and public counts, hold history fixed. This also changes perspective from two estimated worlds to one responder view.",
+  "rationale": "Release 13 family slot 11/16. Same checkpoint in each paired arm. No pooling or promotion. Require both fields per checkpoint. The full model evaluates trade gains for both policy checkpoints.",
+  "budget": "Ultra, 32768 games, 4 rotations per board per arm, p95 <=2s, zero faults. No early stopping.",
+  "fit_revision": "5a813ffd5e32399e6c028e68824cd1b78168c4bb",
+  "artifacts": {
+    "incumbent": {
+      "stem": "runs/u158",
+      "npz_sha256": "0f60c29f02fcf25a9c4444062bb6394ca7e14bf879ae4e3652a20c18e653c7b4",
+      "meta_sha256": "00453f286a71ed2fb2d01a4b2bac16487a4b6b763ea1414fc328ed5c0092181a"
+    },
+    "joint": {
+      "stem": "runs/u500",
+      "npz_sha256": "2fa818736f1d090885598becaba1d6a123f37f5eb6695babd7c6e0f9c2c20e71",
+      "meta_sha256": "acd3b64e1ac87b767a4d61eb74b304dcd82fc8bfd05c5d594660e7ce99b6b481"
+    }
+  },
+  "matchups": [
+    {
+      "name": "hybrid",
+      "candidate": "plugin:scripts.joint_head_screen:gate:runs/u500",
+      "opponents": [
+        "plugin:scripts.joint_ultra327:incumbent:runs/u158",
+        "plugin:scripts.joint_ultra327:incumbent:runs/u158",
+        "plugin:scripts.joint_ultra327:incumbent:runs/u158"
+      ]
+    },
+    {
+      "name": "incumbent",
+      "candidate": "plugin:scripts.joint_hybrid_a2:driver:runs/u500",
+      "opponents": [
+        "plugin:scripts.joint_ultra327:incumbent:runs/u158",
+        "plugin:scripts.joint_ultra327:incumbent:runs/u158",
+        "plugin:scripts.joint_ultra327:incumbent:runs/u158"
+      ]
+    }
+  ],
+  "power": {
+    "alternative_effect": 0.02,
+    "planning_sigma": 0.3,
+    "power": 0.9,
+    "source": "Conservative 0.30 seed SD as in #298. Require >=90% per field for >=80% both by the union bound."
+  },
+  "gates": [
+    {
+      "field": "production",
+      "candidate": "hybrid",
+      "control": "incumbent",
+      "min_lcb": 0.0,
+      "min_point": 0.005,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.02,
+      "planning_sigma": 0.3
+    }
+  ],
+  "fit": {
+    "checkpoint": "69df66b5e37d45fb1a9ba5b34d000e8256c1e7f363a5aa8277cf0ef1b9ec8ddc",
+    "receipt": "d94855695609aa21ded98fdc230decb9a3f8cacf25b6d81029b50505eb9ef4e8"
+  },
+  "smoke_seed": 15059096,
+  "picker": {
+    "prior_weight": 0.05,
+    "max_penalty": 0.15,
+    "width": 4,
+    "depth": 5
+  },
+  "reference_fit": {
+    "checkpoint": "31d59bb7c04a734c3adc360bbac889015be13e029532965860a6c03d00c27d0d",
+    "receipt": "550b801c23904d917db57469399370b68eb59d97f11be291e63e96f8582b24f2"
+  },
+  "multiplicity": 16
+}
