@@ -98,10 +98,10 @@ def healthy(row):
                                                  'bridge_errors', 'rejected')))
 
 
-def verify_screen(folder):
+def verify_screen(folder, spec=SPEC):
     from tools.openhex.arena import admit, percentile, source_revision, verdict
     import math
-    cfg = json.loads(SPEC.read_bytes())
+    cfg = json.loads(spec.read_bytes())
     admission = json.loads(json.dumps(admit(cfg)))
     receipts = {}
     digests = {}
@@ -111,7 +111,7 @@ def verify_screen(folder):
         raw = (folder / f'{name}.json').read_bytes()
         digests[name] = hashlib.sha256(raw).hexdigest()
         receipt = receipts[name] = json.loads(raw)
-        if (receipt['config_sha256'] != sha256(SPEC) or receipt['source'] != source_revision()
+        if (receipt['config_sha256'] != sha256(spec) or receipt['source'] != source_revision()
                 or receipt['engine_backend'] != 'cython' or receipt['admission'] != admission):
             raise ValueError('unverified arena receipt')
         failed += sum(not healthy(r) for r in receipt['per_game'])
