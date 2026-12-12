@@ -117,3 +117,18 @@ def test_typed_fold_leaves_reference_unchanged():
     assert driver.__code__ is fold_steps.__code__
     assert original is not fast_engine_type()
     assert fold_steps.__globals__['ohr'].reference().OpenHexEngine is original
+
+
+def test_milestone_train_boundary():
+    from scripts.joint_openhex import milestone_interval
+
+    manifest = dict(selection_kind='early-training-prefix',
+                    split=dict(train=[0, 95000], test=[95000, 5000]),
+                    shards=[dict(completed=n) for n in (94074, 2048, 2048)])
+    assert milestone_interval(manifest, 1) == (94074, 926)
+    for i in (-1, 2, 3):
+        with pytest.raises(ValueError):
+            milestone_interval(manifest, i)
+    manifest['split']['train'][1] += 1
+    with pytest.raises(ValueError):
+        milestone_interval(manifest, 1)

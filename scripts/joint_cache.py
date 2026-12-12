@@ -13,7 +13,7 @@ import numpy as np
 from catan_ai.engine import BACKEND
 from scripts.artifact_guard import publish, sha256
 from scripts.joint_native import native_rows
-from scripts.joint_openhex import continuation_games, openhex_rows
+from scripts.joint_openhex import continuation_games, milestone_games, openhex_rows
 from scripts.t13_policy_data import records
 from tools.openhex.arena import source_revision
 
@@ -75,7 +75,10 @@ def build(root, source, index, out, workers):
     digest = sha256(seal)
     if native and digest != T13_SHA:
         raise ValueError('unexpected T13 inventory')
-    games = records(root, 'train', index) if native else continuation_games(root, index)
+    if source == 'milestone':
+        games, expected = milestone_games(root, index)
+    else:
+        games = records(root, 'train', index) if native else continuation_games(root, index)
     out.mkdir(parents=True, exist_ok=False)
     outcomes = []
     skipped = []
@@ -95,9 +98,10 @@ def build(root, source, index, out, workers):
                 print(len(outcomes), round(time.monotonic() - start, 2), flush=True)
     if not outcomes or sha256(seal) != digest or source_revision() != revision:
         raise ValueError('empty fold or changed source')
-    if not native:
+    if source == 'greedy':
         expected = [g['seed'] for g in json.loads(seal.read_bytes())['games']
                     if g['exported'] and g['native_fallbacks'] == 0]
+    if not native:
         if expected != [r['seed'] for r in outcomes]:
             raise ValueError('eligible seed mismatch')
     done = dict(schema='joint-cache-v1', source=source, split='train', index=index, revision=revision,
@@ -108,7 +112,7 @@ def build(root, source, index, out, workers):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('source', choices=['t13', 'greedy'])
+    parser.add_argument('source', choices=['t13', 'greedy', 'milestone'])
     parser.add_argument('root', type=Path)
     parser.add_argument('index', type=int)
     parser.add_argument('out', type=Path)
