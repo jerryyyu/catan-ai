@@ -84,3 +84,39 @@ def test_static_cache_does_not_retain_robber_hand_or_pieces():
             assert actual.tobytes() == expected.tobytes()
         cached.graph(view).fill(999.)
         assert cached.graph(view).tobytes() == np.asarray(graph_features(view), dtype=np.float32).tobytes()
+
+
+def test_static_reconstruction_is_scoped_and_detects_board_mutation(monkeypatch):
+    import pytest
+    from tools.openhex import state
+    from scripts.joint_openhex import prepared_reconstruction
+
+    def fake(board):
+        return object(), board['tiles'][0]['number']
+    monkeypatch.setattr(state, 'engine_board', fake)
+    first = {'tiles': [{'number': 5}]}
+    second = {'tiles': [{'number': 6}]}
+    a = prepared_reconstruction(first)
+    b = prepared_reconstruction(second)
+    assert a.__kwdefaults__ == state.reconstruct.__kwdefaults__
+    assert state.reconstruct.__globals__['engine_board'] is fake
+    lookup = a.__globals__['engine_board']
+    assert lookup(first) is lookup(first)
+    assert b.__globals__['engine_board'](second)[1] == 6
+    first['tiles'][0]['number'] = 6
+    with pytest.raises(ValueError, match='static replay board changed'):
+        lookup(first)
+
+
+def test_static_replay_matches_sealed_game():
+    import pytest
+    from zipfile import ZipFile
+    from scripts.joint_cache import fold
+    from scripts.joint_openhex import continuation_games
+    root = Path('runs/data')
+    if not (root/'greedy/ready.json').exists():
+        pytest.skip('requires pinned local training data')
+    game = next(continuation_games(root/'greedy', 0))
+    _, packed = fold(('greedy', game), board_cache=True, static=True)
+    with ZipFile(root/'cache/greedy-0/games.zip') as archive:
+        assert packed == archive.read(str(game['seed']))
