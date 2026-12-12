@@ -2,6 +2,8 @@
 
 from collections import namedtuple
 from dataclasses import replace
+from functools import cache
+from types import FunctionType, SimpleNamespace
 from itertools import combinations_with_replacement
 
 from catan_ai.engine import RESOURCES
@@ -56,6 +58,10 @@ class JointExtractor(GameExtractor):
         hands = {p['color']: bundle(res_map(p['hand'])) for p in full['players']}
         seat = self.order.index(color)
         self.belief = [hands[self.order[(seat + i) % 4]] for i in range(1, 4)]
+        # Remove immutable terrain before the privacy filter deep-copies the
+        # fresh serialization. The same reference helper is idempotent.
+        from openhex.json_codec import strip_static_board
+        strip_static_board(full)
         return ohr.seat_view(full, color)
 
     def complete_roll(self, dice):
@@ -92,9 +98,24 @@ class JointExtractor(GameExtractor):
         self.decisions.clear()
 
 
-def openhex_rows(replay):
+@cache
+def typed_fold():
+    """Bind a private copy of the replay driver to the pinned typed engine.
+
+    Keep the reference driver's legality, event and invariant checks unchanged.
+    No global mutation, including when an inconsistent replay raises.
+    """
+    from tools.openhex.fast_state_copy import fast_engine_type
+
+    engine = SimpleNamespace(**{**vars(ohr.reference()), 'OpenHexEngine': fast_engine_type()})
+    adapter = SimpleNamespace(**{**vars(ohr), 'reference': lambda: engine})
+    return FunctionType(fold_steps.__code__, {**fold_steps.__globals__, 'ohr': adapter})
+
+
+def openhex_rows(replay, *, typed=False):
     extractor = JointExtractor(replay)
-    final = fold_steps(replay, extractor.on_action)
+    driver = typed_fold() if typed else fold_steps
+    final = driver(replay, extractor.on_action)
     winner = final.winner.value
     bots = {p['color']: p['botId'] for p in replay['players']}
     if len(bots) != 4 or bots[winner] != replay['winnerBotId']:

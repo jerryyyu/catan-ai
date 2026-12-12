@@ -58,7 +58,7 @@ def unpack(raw):
 def fold(job):
     source, game = job
     winner = game['winner'] if source == 't13' else game['winnerBotId']
-    rows = native_rows(game) if source == 't13' else openhex_rows(game)
+    rows = native_rows(game) if source == 't13' else openhex_rows(game, typed=True)
     if not rows or sum('placement_value' in y for _, y in rows) != 8:
         raise ValueError(f"incomplete replay {game['seed']}")
     return (dict(seed=game['seed'], winner=winner, rows=len(rows),

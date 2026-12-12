@@ -103,3 +103,17 @@ def test_extractor_separates_hidden_beliefs(monkeypatch):
     y, b = example('brick')
     assert x == y and a[0] != b[0]
     assert sum(a[0]) == sum(b[0]) == 2
+
+
+def test_typed_fold_leaves_reference_unchanged():
+    from scripts.joint_openhex import fold_steps, ohr, typed_fold
+    from tools.openhex.fast_state_copy import fast_engine_type
+
+    if not Path('runs/external/openhex').exists():
+        pytest.skip('requires local OpenHex reference')
+    original = ohr.reference().OpenHexEngine
+    driver = typed_fold()
+    assert driver.__globals__['ohr'].reference().OpenHexEngine is fast_engine_type()
+    assert driver.__code__ is fold_steps.__code__
+    assert original is not fast_engine_type()
+    assert fold_steps.__globals__['ohr'].reference().OpenHexEngine is original
