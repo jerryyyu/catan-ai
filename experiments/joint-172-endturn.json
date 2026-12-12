@@ -1,0 +1,7 @@
+{
+  "stage": "Matched internal Greedy continuation DEV, every observed endTurn, including forced choices. No held-out test access or policy changes.",
+  "fit_revision": "9eb1aa0181f7e48bd962e9156286aa159dcd2ed4",
+  "seed": 172,
+  "bootstrap_samples": 2000,
+  "gate": "Require a strictly positive 95% paired game bootstrap lower bound for Brier reduction against released t12s on the acting seat. Report four-way log loss separately. Measures prediction on played positions only."
+}
