@@ -22,7 +22,7 @@ rollback or fallback event gets its own row. Detail per release: the ladder in [
 | # | served from | policy | what changed | evidence the release rests on | PR | trace |
 |---|---|---|---|---|---|---|
 | 12 | 2026-12-11 | `planner_pv2_tiles_va_p1_oh_et_t12s` | row 11 with only its actions-phase value net replaced by the T12 arm t12s (4-layer tiles net, experiments/value-t12.json), released as `value_tiles_va_t12s` (pt 570f2b3d…, npz ce4d40a8…, byte-identical to the DEV export; `RELEASE_NPZ['t12s']`). Setup net, E/T constants and trade table unchanged | **Owner promotion (Jerry 2026-12-11: "Yes let's mark as default based on the 2.7 lift") on a lift whose predeclared gate was missed, with no held-out confirmation.** OpenHex arena DEV vs three row-11 copies (experiments/openhex-p1et-t12-dev.json): 266/960 vs row 11's 240/960, **+2.71 pp** (one-sided LB +0.05 pp); the gate needed point ≥ +3 pp and LB > 0, so it **FAILED** on the point bar. 240 seeds × 4 rotations, 0 truncated, crashed, unhealthy or rejected games, p95 11.5 ms (Cython). T12 self screen before it: t12s on T9 vs 3×T9 +1.56 pp, LB +0.06 pp at alpha .05/3 (#122). Receipts (local `catan-receipts/openhex-p1et-t12-dev-v1/`): f1-p1et-t12 3044673a…, f1-p1et 0ad64e3c…, summary 380bdd25… | #120 (DEV), #122 (T12 arms), #125 (DEV launch + result), this PR (serving) | `8cbf601d…` |
-| 13 | 2026-12-12 | `planner_hybrid_158k` | #229 policy guides and reranks row 12 plans | Diagnostic #283 vs three Greedy opponents, +2.21 pp over T12s, missed +3 pp. Owner promotion before the three-T12s comparison. No held-out confirmation. | #283, #294 | `aceb0d2d…` (one game, see below) |
+| 13 | 2026-12-12 | `planner_hybrid_158k` | #229 policy guides and reranks row 12 plans | Diagnostic #283 vs three Greedy opponents, +2.21 pp over T12s, missed +3 pp. Owner promotion. Later #294 DEV screen passed against three T12s opponents (+3.54 pp). No held-out confirmation. | #283, #294 | `aceb0d2d…` (one game, see below) |
 | 11 | 2026-12-10 | `planner_pv2_tiles_va_p1_oh_et` | row 10 plus the OpenHex switches E (expansion: settlement sequences played unless an alternative is better by > 0.25 logits; road race bias) and T (trade offers weighted by the OpenHex acceptance table, `experiments/openhex-trade-acceptance.json`, pinned 55cee68d…); no clone accept head. Same weights as row 10 | **DEV only, no separate held-out confirmation; Jerry approved the promotion on it.** OpenHex arena DEV vs three row-10 copies (experiments/openhex-p1-et-dev.json): 300/960 vs row 10's 240/960, paired **+6.25 pp** (one-sided LCB +3.60 pp; bar point ≥ +3 pp, LCB > 0), 240 seeds 9720000+ × 4 rotations, 0 truncated, unhealthy or rejected games, p95 10.3 ms (Cython). Single switches reported: E +1.35 pp, T +1.88 pp. Earlier E+T+A on T9 vs 3×T9 +3.13 pp, LCB +0.22 pp (experiments/openhex-tuned-dev.json). Receipts (local `catan-receipts/openhex-p1-et-dev-v1/`): f1-p1-et 501684a3…, f1-p1 41ae3a76…, f1-p1-e d4d85e1c…, f1-p1-t e8de3b18…, summary 7aeda3ec… | #108 (switches), #115 (P1 composition, DEV), #118 (DEV launch), #119 (serving) | `b0c67c49…` |
 | 10 | 2026-12-10 | `planner_pv2_tiles_va_p1` | row 9 with only its two setup settlements chosen by the P1 placement value net over afterstates (T9 plus setup rows) | held-out self table vs three T9 copies: **+4.79 pp** (one-sided seed LCB +3.12 pp; 512 fresh seeds = 2,048 paired games; 0 truncations; decision p95 12 ms); DEV self +4.94 pp (1,600 pairs), paired JSettlers +5.66 pp (539 vs 481 of 1,024, CI +1.8…+9.6). The held-out JSettlers table was withdrawn before any game (Jerry) | #70 (bot), #75, #90 (evaluation), this PR (serving) | `47d11f55…` |
 | 9 | 2026-11-11 | `planner_pv2_tiles_va_t9` | value transformer retrained on original + on-policy self-play (T9) + buyfix purchase scoring | held-out vs row 8: self table **+.035** (seed LCB +.024, 896 seeds), paired seeded JSettlers **+.026** (LCB +.012, 5,120 games); DEV +.046 / +.027 | #67–#69, #73 (evaluation), this PR (serving) | `6eae37ea…` |
@@ -201,11 +201,20 @@ review.
 ## Release 13
 
 Jerry selected the 158,586-game hybrid on December 12. This was an owner decision.
-No strength gate passed. The 384-board #283 diagnostic (replacement run after HOLD)
+No strength gate had passed at promotion. The 384-board #283 diagnostic (replacement run after HOLD)
 gave 266/1,536 wins against three Greedy bots versus 232 for T12s and 239 for #205.
 The +2.21 pp comparison with T12s (nominal LB +0.115 pp) missed +3 pp.
-Against #205 the lift was +1.76 pp (nominal LB −0.34 pp). Those bounds omit family adjustment. The frozen #294 screen documents
-the separate three-T12s field, unmeasured at promotion. Keep its result separate from the promotion decision.
+Against #205 the lift was +1.76 pp (nominal LB −0.34 pp). Those bounds omit family adjustment.
+
+After promotion, [#294](https://github.com/jerryyyu/catan-ai/pull/294#issuecomment-7656168648)
+passed the frozen DEV gate against three T12s opponents. Across 1,024 boards with four seat rotations,
+the 158k hybrid won 1,169/4,096 games (28.54%) and T12s won 1,024/4,096 (25.00%).
+The paired lift of +3.54 pp cleared the +3 pp bar, with adjusted bounds of +1.40 to +5.68 pp
+(one-sided α = 0.05/16 per bound). The original #205 hybrid won 1,115/4,096 games.
+The descriptive difference versus #205 was +1.32 pp (−0.82 to +3.46 pp).
+This comparison leaves the Greedy result and held-out status unchanged.
+The verified #294 verdict SHA-256 is
+`d8c2773eb15ead2395ccfd004b5e283aab6eb3be82d312baab2c52bd456b63c8`.
 
 The original hybrid gained +3.32 pp in #205 and +2.25 pp against three Greedy
 opponents in #208. The #238 confirmation scored 836/3,072 vs 768/3,072
