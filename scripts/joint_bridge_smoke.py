@@ -15,15 +15,20 @@ from tools.openhex.arena import _pin_economic_binding, play_game, source_revisio
 
 def instrumented(*, client, color, seed, arg):
     """Attach candidate-only bridge timing and fallback reasons to the standard arena row."""
-    aligned = arg.startswith('pilot:')
-    driver = make(client, color, seed, arg.removeprefix('pilot:'), history='pilot' if aligned else None)
+    if arg.startswith('scale:'):
+        from scripts.joint_routing import routed_driver
+        driver = routed_driver(client, color, seed, arg.removeprefix('scale:'))
+    else:
+        aligned = arg.startswith('pilot:')
+        driver = make(client, color, seed, arg.removeprefix('pilot:'), history='pilot' if aligned else None)
     bridge = driver.bridge
     decide = bridge.decide
 
     def measured(*args, **kwargs):
         reply = decide(*args, **kwargs)
         bridge.diagnostics.append(dict(phase=reply['decision'], ms=reply['think_ms'],
-                                       move=reply['action']['type'], fallback=reply.get('fallback')))
+                                       move=reply['action']['type'], fallback=reply.get('fallback'),
+                                       allowed=reply['allowed'], knight_hex='robber_action' in reply))
         return reply
 
     bridge.decide = measured
@@ -35,10 +40,10 @@ def report(rows, cfg):
     if [(r['seed'], r['rotation']) for r in rows] != [
             (seed, rot) for seed in range(start, start + count) for rot in range(4)]:
         raise ValueError('incomplete rotations')
-    timing = sorted(d['ms'] for r in rows for d in r['diagnostics'][r['rotation']])
+    timing = sorted(d['ms'] for r in rows for d in r['diagnostics'][r['rotation']] if 'ms' in d)
     p95 = timing[math.ceil(.95 * len(timing))-1] if timing else None
     truncated = sum(r['truncated'] for r in rows)
-    failures = sum(not r['healthy'] or not r['diagnostics'][r['rotation']] or
+    failures = sum(not r['healthy'] or not any('ms' in d for d in r['diagnostics'][r['rotation']]) or
                    any(r[k][r['rotation']] for k in ('defaults', 'fallbacks', 'reply_fallbacks'))
                    for r in rows)
     # Treat rotations as dependent, seeds as independent. Only descriptive.
@@ -49,7 +54,7 @@ def report(rows, cfg):
                 passed=not truncated and not failures and p95 is not None and p95 <= cfg['max_bridge_p95_ms'])
 
 
-def run(fit, out, *, aligned=False):
+def run(fit, out, *, aligned=False, scale_input=None):
     import torch
     from catan_ai.bots import make_policy
 
@@ -58,7 +63,13 @@ def run(fit, out, *, aligned=False):
     if BACKEND != 'cython' or revision['dirty']:
         raise ValueError('requires clean Cython checkout')
     cfg = json.loads(Path('experiments/joint-172-bridge.json').read_bytes())
-    if aligned:
+    if scale_input is not None:
+        from scripts.joint_routing import PRODUCTION, scale_identity
+        cfg = json.loads(Path('experiments/joint-172-scale-integration.json').read_bytes())
+        if aligned or cfg['production'] != PRODUCTION:
+            raise ValueError('scale requires corrected history and pinned production')
+        cfg.update(scale_identity(fit, scale_input, cfg))
+    elif aligned:
         cfg.update(history='pilot', stage='Matched #186 integration seeds. Use filtered public events without roll '
                    'totals to match the frozen pilot. Same health and latency gates, no strength claim.')
     seal = fit / 'DONE.json'
@@ -76,9 +87,9 @@ def run(fit, out, *, aligned=False):
     out.mkdir(parents=True, exist_ok=False)
     start, count = cfg['seeds']
     summaries = {}
-    for width in cfg['widths']:
+    for width in (cfg['arms'] if scale_input is not None else cfg['widths']):
         began = time.monotonic()
-        prefix = 'pilot:' if aligned else ''
+        prefix = 'scale:' if scale_input is not None else ('pilot:' if aligned else '')
         spec = f"plugin:scripts.joint_bridge_smoke:instrumented:{prefix}{width}:{cfg['checkpoint']}:{path}"
         rows = []
         for seed in range(start, start + count):
@@ -91,10 +102,11 @@ def run(fit, out, *, aligned=False):
                 or make_policy(cfg['production'], 172).admission_identity() != identity):
             raise ValueError('changed inputs')
         summary = report(rows, cfg)
-        receipt = dict(config=cfg, width=width, revision=revision, backend=BACKEND, openhex=reference,
+        key = 'arm' if scale_input is not None else 'width'
+        receipt = dict(config=cfg, **{key: width}, revision=revision, backend=BACKEND, openhex=reference,
                        economic=economic, production=identity, rows=rows, summary=summary,
                        elapsed_s=time.monotonic()-began)
-        dest = out / f'w{width}.json'
+        dest = out / (f'{width}.json' if scale_input is not None else f'w{width}.json')
         publish(dest, lambda p, data=receipt: p.write_text(json.dumps(data, allow_nan=False)))
         summaries[width] = dict(summary, sha256=sha256(dest))
     result = dict(arms=summaries, elapsed_s=time.monotonic()-started)
@@ -106,5 +118,6 @@ if __name__ == '__main__':
     parser.add_argument('fit', type=Path)
     parser.add_argument('out', type=Path)
     parser.add_argument('--aligned', action='store_true')
+    parser.add_argument('--scale-input', type=Path)
     args = parser.parse_args()
-    run(args.fit, args.out, aligned=args.aligned)
+    run(args.fit, args.out, aligned=args.aligned, scale_input=args.scale_input)
