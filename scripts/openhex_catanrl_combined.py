@@ -11,10 +11,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
 
 from scripts.artifact_guard import publish, refuse_existing  # noqa: E402
+from scripts.openhex_catanrl_corpus import MILESTONE_SPLIT  # noqa: E402
 from scripts.openhex_catanrl_value_rows import jobs  # noqa: E402
 
 
-EXPECTED = ((95_000, 5_000), (380_000, 20_000))
+EXPECTED = (MILESTONE_SPLIT, (380_000, 20_000))
 
 
 def read_source(corpus, config, counts, *, early):
