@@ -392,3 +392,36 @@ def test_bounded_loader_matches_the_old_path_with_sample_and_root_validation(tmp
     concat, ic = va.load(cfg, spec, roots, 10 ** 9, cfg['common']['seed'])
     assert ib == ic and len(bounded[1]) == 10 + 12 * 3
     assert all(np.array_equal(a, b) for a, b in zip(bounded, concat))
+
+
+def test_cluster_auc_matches_expanded_resamples_with_ties_and_unequal_sizes(monkeypatch):
+    import random
+
+    import numpy as np
+    import value_arms_gate as gate
+
+    monkeypatch.setattr(gate, 'RESAMPLES', 100)
+    rng = np.random.default_rng(6)
+    counts = [3, 7, 4, 1, 11, 5]
+    ids = [-2, 10, 15, 31, 42, 7]
+    games = np.repeat(ids, np.asarray(counts) * 4)
+    y = np.tile([0, 1, 0, 0], sum(counts))
+    permutation = rng.permutation(len(y))
+    games, y = games[permutation], y[permutation]
+    new = rng.integers(0, 7, len(y)) / 7
+    ref = rng.integers(0, 7, len(y)) / 7
+
+    by_game = {game: np.flatnonzero(games == game) for game in sorted(ids)}
+    bootstrap_rng = random.Random(19)
+    differences = []
+    for _ in range(100):
+        pick = np.concatenate([by_game[bootstrap_rng.choice(sorted(ids))] for _ in ids])
+        differences.append(gate.ab.fast_auc(new[pick], y[pick]) - gate.ab.fast_auc(ref[pick], y[pick]))
+    differences.sort()
+
+    result = gate.paired_auc(new, ref, y, games, pct=.13, seed=19)
+    assert result['lcb_1pct'] == differences[1]
+    assert result['lcb'] == differences[13]
+    assert result['auc_new'] == gate.ab.fast_auc(new, y)
+    assert result['auc_ref'] == gate.ab.fast_auc(ref, y)
+    assert result['games'] == 6

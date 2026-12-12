@@ -36,17 +36,41 @@ PV2_DATA_CONFIG = ROOT / 'experiments' / 'pv2-test-v2-data.json'
 RESAMPLES, BOOT_SEED, PCT = 1000, 31, .01
 
 
+def _auc_with_multiplicity(rank, size, positive, negative, total_pos, total_neg):
+    """Mann-Whitney AUC on resampled rows, with half credit for each tied pair."""
+    if not total_pos or not total_neg:
+        return None
+    pos = np.bincount(rank[0], weights=positive, minlength=size)
+    neg = np.bincount(rank[1], weights=negative, minlength=size)
+    concordant = (pos * (np.cumsum(neg) - neg / 2)).sum()
+    return float(concordant / (total_pos * total_neg))
+
+
 def paired_auc(p_new, p_ref, y, games, pct=PCT, seed=BOOT_SEED):
-    by_game = {}
-    for i, g in enumerate(games):
-        by_game.setdefault(int(g), []).append(i)
-    ids = sorted(by_game)
-    idx = {g: np.asarray(v) for g, v in by_game.items()}
+    ids, game_index = np.unique(games, return_inverse=True)
+    game_index = game_index.ravel()
+    game_slots = range(len(ids))
+    positive = np.asarray(y) > 0
+    negative = ~positive
+
+    # Score order is invariant across the bootstrap. Count sampled copies of
+    # each tied score instead of concatenating and sorting duplicate rows.
+    tables = []
+    for scores in (p_new, p_ref):
+        unique, rank = np.unique(np.asarray(scores, dtype=np.float64), return_inverse=True)
+        rank = rank.ravel()
+        tables.append(((rank[positive], rank[negative]), len(unique)))
+
     rng = random.Random(seed)
     diffs = []
     for _ in range(RESAMPLES):
-        s = np.concatenate([idx[rng.choice(ids)] for _ in ids])
-        diffs.append(ab.fast_auc(p_new[s], y[s]) - ab.fast_auc(p_ref[s], y[s]))
+        counts = np.bincount([rng.choice(game_slots) for _ in game_slots], minlength=len(ids))
+        weights = counts[game_index]
+        pos_weights, neg_weights = weights[positive], weights[negative]
+        total_pos, total_neg = int(pos_weights.sum()), int(neg_weights.sum())
+        aucs = [_auc_with_multiplicity(rank, size, pos_weights, neg_weights, total_pos, total_neg)
+                for rank, size in tables]
+        diffs.append(aucs[0] - aucs[1])
     diffs.sort()
     a_new, a_ref = ab.fast_auc(p_new, y), ab.fast_auc(p_ref, y)
     return {'auc_new': a_new, 'auc_ref': a_ref, 'diff': a_new - a_ref, 'lcb_1pct': diffs[int(PCT * RESAMPLES)], 'lcb': diffs[int(pct * RESAMPLES)], 'lcb_pct': pct,
