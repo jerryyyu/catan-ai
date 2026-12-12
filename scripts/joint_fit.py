@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter, defaultdict
 from contextlib import ExitStack
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -33,14 +34,24 @@ def inventory(root, cfg, stack):
         hashes[name] = sha256(seal)
         data = json.loads(seal.read_bytes())
         path = folder / 'games.zip'
+        if 'cache_revisions' in cfg:
+            head = cfg['cache_revisions'].get(data['source'])
+            if not head or name not in cfg['seed_sha256']:
+                raise ValueError(f'unpinned input {name}')
+        else:
+            head = cfg['cache_revision']
         if (data['schema'] != 'joint-cache-v1' or data['split'] != 'train'
                 or data['input_sha256'] != cfg['source_sha256'][name]
-                or data['revision'] != dict(head=cfg['cache_revision'], dirty=False)
+                or data['revision'] != dict(head=head, dirty=False)
                 or data['backend'] != 'cython' or name != f"{data['source']}-{data['index']}"
                 or data['archive_sha256'] != sha256(path)):
             raise ValueError(f'unexpected cache {name}')
         archive = archives[name] = stack.enter_context(ZipFile(path))
         seeds = [r['seed'] for r in data['outcomes']]
+        if 'cache_revisions' in cfg:
+            digest = hashlib.sha256(json.dumps(seeds, separators=(',', ':')).encode()).hexdigest()
+            if digest != cfg['seed_sha256'][name]:
+                raise ValueError(f'unexpected training seed selection {name}')
         if archive.namelist() != list(map(str, seeds)):
             raise ValueError('archive inventory mismatch')
         for seed in seeds:
@@ -191,7 +202,10 @@ def train(root, config, out, device, control_dir=None):
     if BACKEND != 'cython' or revision['dirty']:
         raise ValueError('requires a clean Cython checkout')
     cfg = json.loads(config.read_bytes())
-    if cfg != json.loads(Path('experiments/joint-172-dev.json').read_bytes()):
+    scale = cfg == json.loads(Path('experiments/joint-172-scale.json').read_bytes())
+    if scale and control_dir is not None:
+        raise ValueError('pilot comparison requires original pilot caches')
+    if not scale and cfg != json.loads(Path('experiments/joint-172-dev.json').read_bytes()):
         raise ValueError('unexpected DEV configuration')
     torch.manual_seed(cfg['seed'])
     torch.set_num_threads(1)

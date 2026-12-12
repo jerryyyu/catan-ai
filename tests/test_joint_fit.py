@@ -120,3 +120,36 @@ def test_sparse_sample_exact_with_repeated_changes_and_empty_rows(sample):
     assert graphs.tobytes() == full['graph'][indices].tobytes()
     for key in ('history', 'belief', 'actions', 'offsets', 'labels'):
         assert np.array_equal(data[key], full[key])
+
+
+def test_scale_admission_checks_source_and_seed_list(tmp_path):
+    from contextlib import ExitStack
+    from zipfile import ZipFile
+    import hashlib
+    import json
+
+    from scripts.joint_fit import inventory, sha256
+
+    name = 'milestone-1'
+    folder = tmp_path / name
+    folder.mkdir()
+    path = folder / 'games.zip'
+    cfg = dict(inputs=[name], dev_modulus=20, dev_residue=19,
+               cache_revisions={'milestone': 'correct', 'greedy': 'different'},
+               seed_sha256={name: hashlib.sha256(b'[18,19]').hexdigest()},
+               source_sha256={name: 'receipt'})
+    for head, seeds in [('correct', [18, 19]), ('different', [18, 19]),
+                        ('correct', [18]), ('correct', [18, 20])]:
+        with ZipFile(path, 'w') as archive:
+            for seed in seeds:
+                archive.writestr(str(seed), 'data')
+        data = dict(schema='joint-cache-v1', split='train', source='milestone', index=1, backend='cython',
+                    outcomes=[dict(seed=seed) for seed in seeds], archive_sha256=sha256(path),
+                    revision=dict(head=head, dirty=False), input_sha256='receipt')
+        (folder / 'DONE.json').write_text(json.dumps(data))
+        with ExitStack() as stack:
+            if head == 'correct' and seeds == [18, 19]:
+                assert inventory(tmp_path, cfg, stack)[2]['dev'] == [(name, 19)]
+            else:
+                with pytest.raises(ValueError, match='unexpected'):
+                    inventory(tmp_path, cfg, stack)
