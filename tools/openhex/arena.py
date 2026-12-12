@@ -292,7 +292,7 @@ def make_seat(spec: str, table, color: str, seed: int, game_id: str):
 # Bridge reply keys every decision carries (the standard fields and the translation itself). Any other key a
 # bridge reply exposes (e.g. a search's ``opening`` record) is a per-decision diagnostic kept in the game row.
 STANDARD_REPLY_KEYS = frozenset({'decision', 'action', 'think_ms', 'engine_legal', 'allowed', 'fallback',
-                                 'engine_action', 'recipient', 'robber_action'})
+                                 'engine_action', 'recipient', 'robber_action', 'partners'})
 
 
 def _jsonable(value):
@@ -792,7 +792,8 @@ def pair(candidate: dict, control: dict) -> dict:
 # A config with ``role: "dev"`` is a predeclared screen. Besides the arena fields it declares:
 #
 # * ``artifacts``: {name: {stem, npz_sha256, meta_sha256}} (stems relative to the repo root). Every plugin seat
-#   must name one of these stems as its argument.
+#   must name one of these stems as its argument, except the pinned catanrl seat (``CATANRL_SEAT``), whose
+#   argument is a ``catanrl.VARIANTS`` name and whose release identity (``catanrl.probe``) is sealed instead.
 # * ``gates``: [{field, candidate, control, min_lcb, min_point (or null), max_p95_ms, max_rejected,
 #   alternative, planning_sigma}] (matchup names); every gate must pass for a PASS.
 # * ``reported``: [{field, candidate, control}] pairs reported descriptively, never gated.
@@ -812,6 +813,7 @@ def pair(candidate: dict, control: dict) -> dict:
 # identical across every receipt paired or judged together.
 
 DEV_ROLE = 'dev'
+CATANRL_SEAT = ('tools.openhex.catanrl', 'make')   # plugin seat admitted by its own release pins, not an artifact
 STRICT_ENV = 'CATAN_ARENA_STRICT'
 SELECTED_ARM_ENV = 'CATAN_ARENA_SELECTED_ARM'   # catan_ai.openhex_p1et_t12.ARM_ENV
 
@@ -996,7 +998,18 @@ def admit(config: dict) -> dict | None:
     policies = {}
     for spec in specs:
         seat = parse_seat(spec)
-        if seat['kind'] == 'plugin':
+        if seat['kind'] == 'plugin' and (seat['module'], seat['factory']) == CATANRL_SEAT:
+            # The pinned public catanrl release (tools/openhex/catanrl.py): no artifact stem; its runtime verifies the
+            # local checkout, release bundle, compatibility build and (tight-batch) local critic against the pins and
+            # the identity it reports is sealed. A missing or differing local install refuses admission.
+            from . import catanrl
+            if seat['arg'] not in catanrl.VARIANTS:
+                raise AdmissionRefused(f'{spec}: unknown catanrl variant {seat["arg"]!r}')
+            try:
+                policies[spec] = {'catanrl': catanrl.probe(seat['arg'])}
+            except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
+                raise AdmissionRefused(f'{spec}: {exc}') from exc
+        elif seat['kind'] == 'plugin':
             if seat['arg'] not in stems:
                 raise AdmissionRefused(f'{spec}: plugin argument is not a declared artifact stem')
             if seat['module'] == 'tools.openhex.clone':

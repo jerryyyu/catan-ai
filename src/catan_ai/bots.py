@@ -26,6 +26,14 @@ OPENHEX_TUNED_P1 = {
 OPENHEX_TUNED_P1_T12S = {
     'planner_pv2_tiles_va_p1_oh_et_t12s': 'ET',
 }
+# The served P1+E+T+t12s with critic-driven trade switches (src/catan_ai/critic_trades.py,
+# experiments/openhex-critic-trades-*.json): name -> switches on. Arena candidates only; never served.
+CRITIC_TRADES = {
+    'planner_pv2_tiles_va_p1_oh_et_t12s_ctp': 'P',
+    'planner_pv2_tiles_va_p1_oh_et_t12s_cta1': 'A1',
+    'planner_pv2_tiles_va_p1_oh_et_t12s_cta2': 'A2',
+    'planner_pv2_tiles_va_p1_oh_et_t12s_ctp_a2': 'P+A2',
+}
 
 
 class Policy(Protocol):
@@ -221,6 +229,9 @@ def make_policy(name: str, seed: int) -> Policy:
     if name in OPENHEX_TUNED_P1_T12S:
         from .openhex_tuned import make as make_openhex_tuned
         return make_openhex_tuned(OPENHEX_TUNED_P1_T12S[name], rng, base='p1_t12s')
+    if name in CRITIC_TRADES:
+        from .critic_trades import make as make_critic_trades
+        return make_critic_trades(CRITIC_TRADES[name], rng)
     if name in ('planner_pv2_tiles_p1et_t12dev', 'planner_pv2_tiles_p1et_oh1dev', 'planner_pv2_tiles_t9_oh1dev'):
         # P1+E+T or T9 on the DEV net selected by its OpenHex arena declaration (openhex_p1et_t12); never served
         from .openhex_p1et_t12 import make as make_p1et_t12
