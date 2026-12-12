@@ -1,0 +1,105 @@
+from copy import deepcopy
+
+import pytest
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from catan_ai.engine import Game, Resource  # noqa: E402
+from catan_ai.observation import Observation  # noqa: E402
+from scripts.joint_inputs import joint_inputs  # noqa: E402
+from scripts.joint_openhex import continuation_games, menu  # noqa: E402
+from tools.openhex.clone import offer_key  # noqa: E402
+
+
+def test_public_menu_and_history_hide_private_cards():
+    game = Game.new(list('abcd'), 91)
+    game.phase = 'actions'
+    game.players[0].resources[Resource.BRICK] = 1
+    other = deepcopy(game)
+    game.players[1].resources[Resource.ORE] = 2
+    other.players[1].resources[Resource.WOOL] = 2
+    views = [Observation.from_game(g, 0) for g in [game, other]]
+    options = [menu('actions', view, max_offers=3) for view in views]
+    assert options[0] == options[1]
+    assert joint_inputs(views[0], candidates=options[0]) == joint_inputs(views[1], candidates=options[1])
+    offer = dict(type='offer_trade', give={'brick': 1}, receive={'ore': 2})
+    assert offer in options[0]
+    key = offer_key(offer['give'], offer['receive'])
+    assert offer not in menu('actions', views[0], max_offers=3, made=[key])
+    assert menu('actions', views[0], max_offers=1, made=[key]) == list(views[0].actions)
+    assert menu('offer_settle', views[0], acceptors=[3, 1]) == [
+        dict(type='settle', partner=p) for p in (None, 1, 3)]
+
+
+def test_train_boundary_before_touching_replays(tmp_path, monkeypatch):
+    import hashlib
+    import json
+    from scripts import joint_openhex
+
+    with pytest.raises(ValueError, match='unknown continuation'):
+        (tmp_path / 'ready.json').write_text('{}')
+        next(continuation_games(tmp_path, 0))
+    raw = json.dumps(dict(shard_games=2048, selection=dict(train_completed_games=380000))).encode()
+    (tmp_path / 'ready.json').write_bytes(raw)
+    monkeypatch.setattr(joint_openhex, 'CONTINUATION_SHA', hashlib.sha256(raw).hexdigest())
+    for index in (-1, 185, 186):
+        with pytest.raises(ValueError, match='held-out'):
+            next(continuation_games(tmp_path, index))
+
+
+def test_public_roll_token_matches_native():
+    from scripts.joint_openhex import JointExtractor
+    from catan_ai.unified_history import history_ids
+
+    game = Game.new(list('abcd'), 172)
+    while game.phase.startswith('setup'):
+        game.apply(game.current, game.legal_actions(game.current)[0])
+    seat = game.current
+    game.apply(seat, dict(type='roll'))
+    native = game.events[-1]['public']
+    extractor = JointExtractor.__new__(JointExtractor)
+    extractor.history = [dict(seat=seat, action=dict(type='roll'))]
+    total = native['rolled']
+    first = min(total-1, 6)
+    extractor.complete_roll(dict(die1=first, die2=total-first))
+    assert history_ids(extractor.history, seat) == history_ids([native], seat)
+
+
+def test_extractor_separates_hidden_beliefs(monkeypatch):
+    from scripts.joint_openhex import JointExtractor
+    from tools.openhex.client import LocalTable
+    from tools.openhex.state import reconstruct
+
+    if not Path('runs/external/openhex').exists():
+        pytest.skip('requires local OpenHex reference')
+    table = LocalTable(172)
+    from openhex import json_codec
+    original = json_codec.to_json
+    actor = table.colors[0]
+    replay = dict(turnOrder=table.colors, board=original(table.board),
+                  players=[dict(color=c, name=c) for c in table.colors])
+
+    def example(card):
+        def altered(state):
+            raw = original(state)
+            next(p for p in raw['players'] if p['color'] == table.colors[1])['hand'] = {card: 2}
+            opposite = 'ore' if card == 'brick' else 'brick'
+            next(p for p in raw['players'] if p['color'] == table.colors[2])['hand'] = {opposite: 2}
+            raw['bank'][card] -= 2
+            raw['bank'][opposite] -= 2
+            return raw
+        monkeypatch.setattr(json_codec, 'to_json', altered)
+        extractor = JointExtractor(replay)
+        view = extractor.view(table.state, actor)
+        _, obs, _ = reconstruct(view, actor, extractor.board, decision='setup_settlement')
+        extractor.pending = []
+        extractor.build('setup_settlement', obs, 0)
+        projected, candidates, _ = extractor.pending[0]
+        return joint_inputs(projected, candidates=candidates), extractor.belief
+
+    x, a = example('ore')
+    y, b = example('brick')
+    assert x == y and a[0] != b[0]
+    assert sum(a[0]) == sum(b[0]) == 2
