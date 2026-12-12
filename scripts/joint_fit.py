@@ -161,7 +161,7 @@ def tensors(rows, device):
 
 
 @torch.no_grad()
-def evaluate(model, entries, archives, cfg, device):
+def evaluate(model, entries, archives, cfg, device, *, audit=None):
     model.eval()
     totals = Counter()
     groups = defaultdict(Counter)
@@ -178,6 +178,8 @@ def evaluate(model, entries, archives, cfg, device):
             continue
         logits = out['policy'].cpu()[valid]
         target = y['policy'].cpu()[valid]
+        if audit is not None:
+            audit(x[2].cpu()[valid], x[3].cpu()[valid], logits, target)
         nll = torch.nn.functional.cross_entropy(logits, target, reduction='none')
         uniform = x[3].cpu()[valid].sum(-1).float().log()
         picks = logits.topk(min(4, logits.shape[1]), dim=1).indices.eq(target[:, None])
