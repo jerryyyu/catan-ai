@@ -1,0 +1,77 @@
+{
+  "kind": "openhex-arena",
+  "role": "dev",
+  "ladder_config": {
+    "victory_points": 10,
+    "discard_limit": 7,
+    "num_players": 4,
+    "robber_mode": "normal",
+    "dice_mode": "random"
+  },
+  "max_actions": 5000,
+  "analysis": {
+    "alpha": 0.05,
+    "variance_floor": 0.25
+  },
+  "name": "joint-172-field",
+  "status": "ready",
+  "seeds": [
+    14720000,
+    256
+  ],
+  "stage": "Paired internal DEV. Only setup roads, robber and steal use the frozen joint policy. Control is unchanged production. No promotion.",
+  "rationale": "Target heuristic decisions with a legal policy. Keep P1 settlements, ET and T12s. Reused #189 seeds established integration health only. No selection by integration wins.",
+  "budget": "Two low-priority workers on Mini. 2048 games. Require no truncations, defaults, fallbacks, audit failures or rejections and candidate bridge p95 <= 2000 ms in addition to arena verdict. Confirmation and transport excluded.",
+  "fit_revision": "9eb1aa0181f7e48bd962e9156286aa159dcd2ed4",
+  "artifacts": {
+    "joint": {
+      "stem": "runs/field-172",
+      "npz_sha256": "928ec835c220a421abf19dfad5afd857035ef968f3efea6071d08153ea7ab10d",
+      "meta_sha256": "d10a54e20ee28606e4c4cf8bf158f9cf8bbf1bc17db5cf5e96678be3672e41e8"
+    }
+  },
+  "matchups": [
+    {
+      "name": "hybrid",
+      "candidate": "plugin:scripts.joint_field:driver:runs/field-172",
+      "opponents": [
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s"
+      ]
+    },
+    {
+      "name": "production",
+      "candidate": "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+      "opponents": [
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s"
+      ]
+    }
+  ],
+  "power": {
+    "alternative_effect": 0.05,
+    "planning_sigma": 0.3,
+    "power": 0.8,
+    "source": "Previous T12 DEV paired SD 0.20784 over 240 seeds. Plan conservatively at 0.30 with variance floor 0.25."
+  },
+  "gates": [
+    {
+      "field": "production",
+      "candidate": "hybrid",
+      "control": "production",
+      "min_lcb": 0.0,
+      "min_point": 0.03,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.05,
+      "planning_sigma": 0.3
+    }
+  ],
+  "fit": {
+    "receipt": "1693f70733b43880c22915c48d0284bc609856b913c1419abf25e4c5ccee3ed5",
+    "checkpoint": "851ac3636420cbe9d19db7546cedd35ca1be668dfa02ae783872aeb8fb955c29",
+    "history": "corrected"
+  }
+}

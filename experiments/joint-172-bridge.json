@@ -1,0 +1,10 @@
+{
+  "stage": "Local integration check only. No gameplay strength claim. Compare the unweighted pilot under real synthetic bridge history, raw and deterministic t12s beam. Two fresh seeds and four rotations each. Require all games healthy and complete, zero candidate defaults, fallbacks and substitutions, and candidate bridge p95 <= 2 s per arm. Timing excludes confirmation hooks and transport. Descriptive seed-cluster Hoeffding interval only.",
+  "seeds": [9963100, 2],
+  "seed_check": "195 distinct remote revisions, 306 experiment blobs and 396 intervals checked on 2026-12-12, zero overlaps.",
+  "max_bridge_p95_ms": 2000,
+  "widths": [1, 3],
+  "production": "planner_pv2_tiles_va_p1_oh_et_t12s",
+  "receipt": "1346fb3b6b7fa4e95ca07c18c3fad6cf16f46e0f5f3adf482d1cd8173f3f0afb",
+  "checkpoint": "d2ad779bb49bc5762242075b4c5a74d175008f637992bade6a16a2d81a914d84"
+}

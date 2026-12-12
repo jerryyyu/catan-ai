@@ -1,0 +1,16 @@
+{
+  "stage": "Offline DEV only. Freeze the final scale model. Fit a residual log-odds correction on mixed legal menus only. Retain within-family rankings. Evaluate both Greedy cohorts separately against grouped probability and report flat argmax. No strength claim.",
+  "fit_revision": "9eb1aa0181f7e48bd962e9156286aa159dcd2ed4",
+  "seed": 172197,
+  "sources": ["greedy", "milestone"],
+  "train_games_per_source": 512,
+  "epochs": 5,
+  "batch": 512,
+  "lr": 0.002,
+  "bootstrap": 1000,
+  "minimum_nll_reduction": 0.02,
+  "minimum_recall": 0.15,
+  "maximum_fpr": 0.10,
+  "minimum_bundle_accuracy": 0.05,
+  "minimum_exact_gain_vs_grouped": 0.0
+}

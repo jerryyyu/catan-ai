@@ -1,0 +1,90 @@
+{
+  "kind": "openhex-arena",
+  "role": "dev",
+  "ladder_config": {
+    "victory_points": 10,
+    "discard_limit": 7,
+    "num_players": 4,
+    "robber_mode": "normal",
+    "dice_mode": "random"
+  },
+  "max_actions": 5000,
+  "analysis": {
+    "alpha": 0.05,
+    "variance_floor": 0.25
+  },
+  "name": "joint-172-greedy",
+  "status": "ready",
+  "seeds": [
+    14740000,
+    256
+  ],
+  "stage": "Paired DEV against three qualified offline CatanRL v2 full Greedy seats. Keep the frozen #205 picker and control. No promotion.",
+  "rationale": "The #203 teacher gate passed. Test transfer on a disjoint block. The faster Mini variant differed on two traces, so use the selected full arm. The historical 12.5% used a previous adapter and is descriptive only.",
+  "budget": "Two low-priority Mini workers. 2048 games. Zero errors, defaults, rejections or truncations. Candidate p95 <= 2000 ms. External poll p95 <= 150 ms.",
+  "fit_revision": "9eb1aa0181f7e48bd962e9156286aa159dcd2ed4",
+  "artifacts": {
+    "joint": {
+      "stem": "runs/field-172",
+      "npz_sha256": "928ec835c220a421abf19dfad5afd857035ef968f3efea6071d08153ea7ab10d",
+      "meta_sha256": "d10a54e20ee28606e4c4cf8bf158f9cf8bbf1bc17db5cf5e96678be3672e41e8"
+    }
+  },
+  "matchups": [
+    {
+      "name": "hybrid",
+      "candidate": "plugin:scripts.joint_field:prior_driver:runs/field-172",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v2",
+        "plugin:tools.openhex.catanrl:make:openhex-v2",
+        "plugin:tools.openhex.catanrl:make:openhex-v2"
+      ]
+    },
+    {
+      "name": "production",
+      "candidate": "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v2",
+        "plugin:tools.openhex.catanrl:make:openhex-v2",
+        "plugin:tools.openhex.catanrl:make:openhex-v2"
+      ]
+    }
+  ],
+  "power": {
+    "alternative_effect": 0.05,
+    "planning_sigma": 0.3,
+    "power": 0.8,
+    "source": "Previous T12 DEV paired SD 0.20784 over 240 seeds. Plan conservatively at 0.30 with variance floor 0.25."
+  },
+  "gates": [
+    {
+      "field": "greedy",
+      "candidate": "hybrid",
+      "control": "production",
+      "min_lcb": 0.0,
+      "min_point": 0.03,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.05,
+      "planning_sigma": 0.3
+    }
+  ],
+  "fit": {
+    "receipt": "1693f70733b43880c22915c48d0284bc609856b913c1419abf25e4c5ccee3ed5",
+    "checkpoint": "851ac3636420cbe9d19db7546cedd35ca1be668dfa02ae783872aeb8fb955c29",
+    "history": "corrected"
+  },
+  "picker": {
+    "prior_weight": 0.05,
+    "max_penalty": 0.15,
+    "width": 4,
+    "depth": 5
+  },
+  "seed_check": "149 fetched origin refs, 311 unique JSON blobs, 421 intervals, zero overlaps.",
+  "qualification": {
+    "config_sha256": "915bfc93f1fc927f3d7000f44531b81c20d9dd63c760fccd692bc220e9adbf7d",
+    "summary_sha256": "36760b64b03c47be5e5ba1df6231a37cafa73d990f95461de61c9a57094ce404",
+    "arm_sha256": "f1f3c9fb28780608a776cc46f14e96a315e2a30837efc35d83d987001ce35ffa"
+  },
+  "max_poll_ms": 150
+}
