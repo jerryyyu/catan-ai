@@ -212,3 +212,35 @@ def test_real_filtered_event_cursor():
     cursor, events = read()
     assert cursor == 0 and events[0]['action']['type'] == 'build_settlement'
     assert read() == (cursor, events)
+
+
+def test_counter_history_matches_training_actor_and_ordinary_settlement(monkeypatch):
+    from scripts import joint_events
+    monkeypatch.setattr(joint_events, 'engine_board', lambda _: (None, None))
+    h = joint_events.PublicHistory(list('abcd'), {})
+    h.consume(dict(type='tradeProposed', player='c', tradeId=2, counterTo=0))
+    assert not h.events
+    h.consume(dict(type='tradeCancelled', player='a', tradeId=0, reason='currentPlayerMoved'))
+    h.consume(dict(type='tradeExecuted', player='c', partner='a', tradeId=2))
+    h.consume(dict(type='tradeProposed', player='d', tradeId=3, counterTo=1))
+    h.consume(dict(type='tradeCancelled', player='d', tradeId=3, reason='cancelled'))
+    h.consume(dict(type='tradeExecuted', player='a', partner='b', tradeId=4))
+    assert list(h.events) == [dict(seat=0, action=dict(type='accept_trade')),
+                              dict(seat=0, action=dict(type='settle', partner=1))]
+    assert not h.counters and not h.accepted
+
+
+@pytest.mark.parametrize('remaining', [False, True])
+def test_cancel_depends_on_current_acceptors(monkeypatch, remaining):
+    from scripts import joint_events
+    monkeypatch.setattr(joint_events, 'engine_board', lambda _: (None, None))
+    h = joint_events.PublicHistory(list('abcd'), {})
+    for player in 'bcd':
+        h.consume(dict(type='tradeAccepted', player=player, tradeId=2))
+    h.consume(dict(type='tradeRejected', player='b', tradeId=2))
+    h.consume(dict(type='tradeAnswerWithdrawn', player='c', tradeId=2))
+    if not remaining:
+        h.consume(dict(type='tradeAnswerWithdrawn', player='d', tradeId=2))
+    h.consume(dict(type='tradeCancelled', player='a', tradeId=2, reason='cancelled'))
+    assert (h.events[-1]['action']['type'] == 'settle') == remaining
+    assert not h.accepted

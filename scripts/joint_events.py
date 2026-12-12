@@ -17,7 +17,8 @@ class PublicHistory:
         self.mapping = engine_board(board)[1]
         self.dice = dice
         self.events = deque(maxlen=HISTORY)
-        self.accepted = set()
+        self.accepted = {}
+        self.counters = set()
         self.cursor = -1
 
     def update(self, records):
@@ -70,20 +71,36 @@ class PublicHistory:
             give, = res_map(event['offering'])
             receive, = res_map(event['requesting'])
             emit(dict(type='bank_trade', give=give, receive=receive))
-        elif kind == 'tradeProposed' and event.get('counterTo') is None:
-            emit(dict(type='offer_trade', give=res_map(event['offering']), receive=res_map(event['requesting'])))
+        elif kind == 'tradeProposed':
+            if event.get('counterTo') is not None:
+                # The training extractor omits off-turn proposals but retains
+                # the active player's subsequent decision on the counter.
+                self.counters.add(event['tradeId'])
+            else:
+                emit(dict(type='offer_trade', give=res_map(event['offering']), receive=res_map(event['requesting'])))
         elif kind == 'tradeAccepted':
-            self.accepted.add(event['tradeId'])
+            self.accepted.setdefault(event['tradeId'], set()).add(seat)
             emit(dict(type='accept_trade'))
-        elif kind == 'tradeRejected':
-            emit(dict(type='reject_trade'))
-        elif kind == 'tradeExecuted':
-            self.accepted.discard(event['tradeId'])
-            emit(dict(type='settle', partner=self.seats.engine(event['partner'])))
-        elif kind == 'tradeCancelled':
-            if event.get('reason') == 'cancelled' and event['tradeId'] in self.accepted:
+        elif kind in ('tradeRejected', 'tradeAnswerWithdrawn'):
+            if event['tradeId'] in self.accepted:
+                self.accepted[event['tradeId']].discard(seat)
+            if kind == 'tradeRejected':
+                emit(dict(type='reject_trade'))
+        elif kind in ('tradeExecuted', 'tradeCancelled'):
+            trade = event['tradeId']
+            counter = trade in self.counters
+            self.counters.discard(trade)
+            accepted = self.accepted.pop(trade, None)
+            if kind == 'tradeExecuted':
+                partner = self.seats.engine(event['partner'])
+                if counter:
+                    # The event names the proposer first. The partner is the
+                    # actor who confirmed the counteroffer.
+                    self.events.append(dict(seat=partner, action=dict(type='accept_trade')))
+                else:
+                    emit(dict(type='settle', partner=partner))
+            elif not counter and event.get('reason') == 'cancelled' and accepted:
                 emit(dict(type='settle', partner=None))
-            self.accepted.discard(event['tradeId'])
         else:
             raise ValueError(f'unsupported public event {kind}')
 
