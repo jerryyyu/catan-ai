@@ -275,3 +275,52 @@ def test_six_extends_five_without_changing_sampling_or_shared_data():
     for key in five.keys() - {'inputs', 'stage', 'dev_gate', 'seal_sha256', 'seed_sha256',
                               'source_sha256', 'cache_revisions'}:
         assert six[key] == five[key]
+
+
+def test_shards_under_low_file_limit(tmp_path):
+    import json
+    import subprocess
+    from zipfile import ZIP_DEFLATED, ZipFile
+    from scripts.joint_fit import sha256
+
+    for i in range(130):
+        folder = tmp_path / f't13-{i}'
+        folder.mkdir()
+        path = folder / 'games.zip'
+        with ZipFile(path, 'w', ZIP_DEFLATED) as archive:
+            archive.writestr(str(i), str(i) * 5000)
+        data = dict(schema='joint-cache-v1', split='train', source='t13', index=i,
+                    backend='cython', outcomes=[dict(seed=i)], archive_sha256=sha256(path),
+                    revision=dict(head='head', dirty=False), input_sha256='input')
+        (folder / 'DONE.json').write_text(json.dumps(data))
+
+    subprocess.run([sys.executable, '-c', """
+from contextlib import ExitStack
+from pathlib import Path
+import random
+import resource
+import sys
+from scripts.joint_fit import inventory
+
+root = Path(sys.argv[1])
+soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+resource.setrlimit(resource.RLIMIT_NOFILE, (64, hard))
+names = [f't13-{i}' for i in range(130)]
+cfg = dict(inputs=names, dev_modulus=20, dev_residue=19, cache_revision='head',
+           source_sha256=dict.fromkeys(names, 'input'))
+with ExitStack() as stack:
+    a, _, roles = inventory(root, cfg, stack)
+    b, _, _ = inventory(root, cfg, stack)
+    rows = roles['train'] + roles['dev']
+    random.Random(172).shuffle(rows)
+    for name, seed in rows:
+        assert a[name].read(str(seed)) == b[name].read(str(seed)) == str(seed).encode() * 5000
+    (root / 't13-1/games.zip').replace(root / 't13-0/games.zip')
+    try:
+        a['t13-0'].read('0')
+    except ValueError as exc:
+        assert 'cache archive changed' in str(exc)
+    else:
+        raise AssertionError('replacement accepted')
+assert all(z.fp is None for z in a.values())
+""", str(tmp_path)], check=True, cwd=Path(__file__).resolve().parents[1])
