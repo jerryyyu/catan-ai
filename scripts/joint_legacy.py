@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import math
 from pathlib import Path
 import time
 from zipfile import ZipFile
@@ -10,7 +11,7 @@ from catan_ai.engine import BACKEND
 from catan_ai.value_model import value_features
 from scripts.artifact_guard import publish, sha256
 from scripts.joint_cache import fold
-from scripts.reencode_v2 import _row, replay
+from scripts.reencode_v2 import replay
 from tools.openhex.arena import source_revision
 
 
@@ -32,6 +33,21 @@ def inputs(root, index):
     return meta, digest, {s: hashes[str(s)] for s in range(start, start + 100)}
 
 
+def check_roll(row, turn, seat, features, scores):
+    """Require exact observation features. Only derived heuristic scores may round."""
+    stored = row['features']
+    if (row['turn'] != turn or row['seat'] != seat or len(stored) != 40
+            or stored[:38] != features or len(scores) != 2):
+        raise ValueError('different T10 roll observation')
+    drift = 0
+    for expected, actual in zip(stored[38:], scores, strict=True):
+        if (not math.isfinite(expected) or not math.isfinite(actual)
+                or math.nextafter(expected, actual) != actual):
+            raise ValueError('different T10 roll score')
+        drift += int(expected != actual)
+    return drift
+
+
 def recover(path, seed, digest, meta):
     if sha256(path) != digest:
         raise ValueError(f'corrupt T10 game {seed}')
@@ -44,10 +60,17 @@ def recover(path, seed, digest, meta):
     rolls = [r for r in record['value_rows'] if r['point'] == 'roll']
     seen, actions = set(), []
 
+    rounded = []
+
     def capture(game, view, bot, action):
         seat = game.current
         if game.phase == 'roll' and (game.turn, seat) not in seen:
-            _row(len(seen), set(), rolls, game, seat, view, bot, [], [], [], None, value_features)
+            world = bot._world(view)
+            leaves = [bot._value(world, i) for i in range(4)]
+            scores = [leaves[seat] / 100, max(leaves[i] for i in range(4) if i != seat) / 100]
+            drift = check_roll(rolls[len(seen)], game.turn, seat, value_features(view), scores)
+            if drift:
+                rounded.append((game.turn, seat, drift))
             seen.add((game.turn, seat))
         # Two fields deliberately trigger the conservative exploration mask in native_rows.
         actions.append((seat, action.copy()))
@@ -59,7 +82,7 @@ def recover(path, seed, digest, meta):
     if len(seen) != len(rolls) or result[-2:] != (digest, False):
         raise ValueError(f'incomplete T10 replay {seed}')
     return dict(seed=seed, actions=actions, players=[f'{policy}-{i}' for i in range(4)],
-                turns=record['turns'], winner=record['winner'])
+                turns=record['turns'], winner=record['winner'], rounded_roll_scores=rounded)
 
 
 def build(root, index, out):
@@ -79,6 +102,7 @@ def build(root, index, out):
                 continue
             # Use the native move format and validate terminal seat and turn again.
             info, raw = fold(('t13', game))
+            info['rounded_roll_scores'] = game['rounded_roll_scores']
             writer.writestr(str(seed), raw)
             outcomes.append(info)
     if not outcomes or source_revision() != revision or inputs(root, index) != (meta, digest, seeds):
