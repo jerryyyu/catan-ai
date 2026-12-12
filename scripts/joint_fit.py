@@ -1,0 +1,205 @@
+"""Joint training from verified replay caches with per-game DEV separation."""
+
+import argparse
+from collections import Counter, defaultdict
+from contextlib import ExitStack
+import json
+from pathlib import Path
+import random
+import resource
+import time
+from zipfile import ZipFile
+
+import numpy as np
+import torch
+
+from catan_ai.engine import BACKEND
+from scripts.artifact_guard import publish, sha256
+from scripts.joint_cache import LABELS, unpack
+from scripts.joint_inputs import HEADS, KINDS
+from catan_ai.unified_graph_features import PHASES
+from scripts.joint_model import JointModel, joint_losses
+from scripts.t13_policy_data import board_layout
+from tools.openhex.arena import source_revision
+
+
+def inventory(root, cfg, stack):
+    archives, hashes, roles = {}, {}, {'train': [], 'dev': []}
+    seen = set()
+    for name in cfg['inputs']:
+        folder = root / name
+        seal = folder / 'DONE.json'
+        hashes[name] = sha256(seal)
+        data = json.loads(seal.read_bytes())
+        path = folder / 'games.zip'
+        if (data['schema'] != 'joint-cache-v1' or data['split'] != 'train'
+                or data['input_sha256'] != cfg['source_sha256'][name]
+                or data['revision'] != dict(head=cfg['cache_revision'], dirty=False)
+                or data['backend'] != 'cython' or name != f"{data['source']}-{data['index']}"
+                or data['archive_sha256'] != sha256(path)):
+            raise ValueError(f'unexpected cache {name}')
+        archive = archives[name] = stack.enter_context(ZipFile(path))
+        seeds = [r['seed'] for r in data['outcomes']]
+        if archive.namelist() != list(map(str, seeds)):
+            raise ValueError('archive inventory mismatch')
+        for seed in seeds:
+            if seed in seen:
+                raise ValueError('duplicate seed')
+            seen.add(seed)
+            role = 'dev' if seed % cfg['dev_modulus'] == cfg['dev_residue'] else 'train'
+            roles[role].append((name, seed))
+    return archives, hashes, roles
+
+
+def select(data, cfg, rng):
+    labels = data['labels']
+    chosen = set(rng.sample(range(len(labels)), min(len(labels), cfg['uniform_value_rows'])))
+    valid = np.flatnonzero(labels[:, 0] >= 0)
+    routes = data['actions'][data['offsets'][valid] + labels[valid, 0], 5]
+    groups = [valid[routes == i] for i in range(len(HEADS))]
+    groups.append(np.flatnonzero(labels[:, 2] >= 0))
+    for group, cap in zip(groups, [*cfg['samples_per_route'], cfg['placement_afterstates']], strict=True):
+        chosen.update(rng.sample(group.tolist(), min(len(group), cap)))
+    return sorted(chosen)
+
+
+def batches(entries, archives, cfg, epoch):
+    rng = random.Random(cfg['seed'] + epoch)
+    entries = list(entries)
+    if epoch:
+        rng.shuffle(entries)
+    pending = []
+    for name, seed in entries:
+        data = unpack(archives[name].read(str(seed)))
+        indices = select(data, cfg, rng) if epoch else range(len(data['labels']))
+        for i in indices:
+            lo, hi = data['offsets'][i:i+2]
+            pending.append((data['graph'][i].copy(), data['history'][i], data['actions'][lo:hi],
+                            data['labels'][i], data['belief'][i]))
+            if len(pending) == cfg['batch']:
+                yield pending
+                pending = []
+    if pending:
+        yield pending
+
+
+def tensors(rows, device):
+    graphs, history, actions, labels, belief = zip(*rows)
+    counts = np.array(list(map(len, actions)))
+    mask = np.arange(max(1, counts.max())) < counts[:, None]
+    padded = np.zeros((*mask.shape, 16), np.int32)
+    padded[mask] = np.concatenate(actions)
+    y = torch.as_tensor(np.stack(labels), device=device, dtype=torch.long)
+    targets = dict(zip(LABELS, y.unbind(1)))
+    targets['belief'] = torch.as_tensor(np.stack(belief), device=device, dtype=torch.float32)
+    inputs = (torch.as_tensor(np.stack(graphs), device=device),
+              torch.as_tensor(np.stack(history).astype(np.int32), device=device, dtype=torch.long),
+              torch.as_tensor(padded, device=device, dtype=torch.long), torch.as_tensor(mask, device=device))
+    return inputs, targets
+
+
+@torch.no_grad()
+def evaluate(model, entries, archives, cfg, device):
+    model.eval()
+    totals = Counter()
+    groups = defaultdict(Counter)
+    for rows in batches(entries, archives, cfg, 0):
+        x, y = tensors(rows, device)
+        out = model(*x)
+        for name in ('value', 'placement_value'):
+            n = int(y[name].ne(-100).sum())
+            totals[name + '_count'] += n
+            totals[name] += torch.nn.functional.cross_entropy(out[name], y[name], reduction='sum').item()
+        valid = y['policy'].ne(-100).cpu()
+        totals['masked'] += len(rows) - int(valid.sum())
+        if not valid.any():
+            continue
+        logits = out['policy'].cpu()[valid]
+        target = y['policy'].cpu()[valid]
+        nll = torch.nn.functional.cross_entropy(logits, target, reduction='none')
+        uniform = x[3].cpu()[valid].sum(-1).float().log()
+        picks = logits.topk(min(4, logits.shape[1]), dim=1).indices.eq(target[:, None])
+        stats = torch.stack((nll, uniform, picks[:, 0], picks.any(1)), dim=1).tolist()
+        for i, (loss, base, one, four) in zip(valid.nonzero().flatten().tolist(), stats, strict=True):
+            graph, _, options, labels, _ = rows[i]
+            action = options[labels[0]]
+            phase = PHASES[graph[-1, :len(PHASES)].argmax()]
+            key = '/'.join((phase, HEADS[action[5]], KINDS[action[1]]))
+            for bucket in (groups[key], totals):
+                bucket.update(n=1, nll=loss, uniform=base, top1=one, top4=four)
+
+    def report(bucket):
+        return dict(n=bucket['n'], relative_gain=1 - bucket['nll'] / bucket['uniform'],
+                    **{k: bucket[k] / bucket['n'] for k in ('uniform', 'nll', 'top1', 'top4')})
+
+    return dict(**report(totals), masked=totals['masked'],
+                value_nll=totals['value']/totals['value_count'],
+                placement_value_nll=totals['placement_value']/totals['placement_value_count'],
+                decisions={k: report(v) for k, v in groups.items()})
+
+
+def train(root, config, out, device):
+    start = time.monotonic()
+    revision = source_revision()
+    if BACKEND != 'cython' or revision['dirty']:
+        raise ValueError('requires a clean Cython checkout')
+    cfg = json.loads(config.read_bytes())
+    if cfg != json.loads(Path('experiments/joint-172-dev.json').read_bytes()):
+        raise ValueError('unexpected DEV configuration')
+    torch.manual_seed(cfg['seed'])
+    torch.set_num_threads(1)
+    out.mkdir(parents=True, exist_ok=False)
+    with ExitStack() as stack:
+        archives, hashes, roles = inventory(root, cfg, stack)
+        model = JointModel(board_layout(), width=cfg['width']).to(device)
+        optimizer = torch.optim.AdamW(model.parameters(), lr=cfg['lr'])
+        logs = []
+        for epoch in range(1, cfg['epochs'] + 1):
+            model.train()
+            count = 0
+            began = time.monotonic()
+            for i, rows in enumerate(batches(roles['train'], archives, cfg, epoch)):
+                x, y = tensors(rows, device)
+                optimizer.zero_grad(set_to_none=True)
+                losses = joint_losses(model(*x), y)
+                loss = sum(cfg['weights'][k] * v for k, v in losses.items())
+                loss.backward()
+                torch.nn.utils.clip_grad_norm_(model.parameters(), 1., error_if_nonfinite=True)
+                optimizer.step()
+                count += len(rows)
+                if i % 100 == 0:
+                    print(epoch, i, loss.item(), count / (time.monotonic() - began), flush=True)
+            if device == 'mps':
+                torch.mps.synchronize()
+            elapsed = time.monotonic() - began
+            path = out / f'epoch-{epoch}.pt'
+            publish(path, lambda p: torch.save(dict(schema='joint-172-v1', width=cfg['width'],
+                                                    state_dict=model.state_dict()), p))
+            metrics = {}
+            for source in sorted(set(name.split('-')[0] for name in archives)):
+                group = [(name, seed) for name, seed in roles['dev'] if name.startswith(source + '-')]
+                metrics[source] = evaluate(model, group, archives, cfg, device)
+            log = dict(epoch=epoch, train_rows=count, train_s=elapsed, metrics=metrics, sha256=sha256(path))
+            print(json.dumps(log, allow_nan=False), flush=True)
+            logs.append(log)
+        for name, digest in hashes.items():
+            folder = root / name
+            seal = folder / 'DONE.json'
+            if sha256(seal) != digest or sha256(folder / 'games.zip') != json.loads(seal.read_bytes())['archive_sha256']:
+                raise ValueError('cache changed during fit')
+        if source_revision() != revision:
+            raise ValueError('source changed during fit')
+        done = dict(config=cfg, revision=revision, inputs=hashes, roles=roles, epochs=logs,
+                    device=device, elapsed_s=time.monotonic()-start, max_rss=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+                    passed=all(m['relative_gain'] >= cfg['minimum_relative_nll_gain'] for m in metrics.values()))
+        publish(out / 'DONE.json', lambda p: p.write_text(json.dumps(done, allow_nan=False)))
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('root', type=Path)
+    parser.add_argument('config', type=Path)
+    parser.add_argument('out', type=Path)
+    parser.add_argument('--device', choices=['cpu', 'mps'], required=True)
+    args = parser.parse_args()
+    train(args.root, args.config, args.out, args.device)
