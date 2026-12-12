@@ -1,0 +1,10 @@
+{
+  "stage": "Offline placement DEV on the 203 original Greedy milestone validation games, separate from #193 continuation games. No gameplay claim.",
+  "fit_revision": "9eb1aa0181f7e48bd962e9156286aa159dcd2ed4",
+  "seed": 172206,
+  "games": 203,
+  "k": 4,
+  "bootstrap": 4000,
+  "gate": "Lower endpoint of paired game bootstrap 95% CI for top-one teacher agreement gain over P1 above zero, median decision time below P1, p95 under 2 seconds. Report raw policy separately. Require legal choices and identical restricted P1 winner to full logits on shortlist.",
+  "max_p95_ms": 2000
+}

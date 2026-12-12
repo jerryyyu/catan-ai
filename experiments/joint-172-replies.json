@@ -1,0 +1,9 @@
+{
+  "stage": "Internal DEV imitation diagnostic for the final scale checkpoint. No policy selection or gameplay inference.",
+  "fit_revision": "9eb1aa0181f7e48bd962e9156286aa159dcd2ed4",
+  "baseline": "Each source's empirical acceptance rate for the same offered and requested card counts among nonforced training replies. Fall back to the source train rate for unseen shapes.",
+  "gate": "Require balanced accuracy >= 0.55 and strictly positive lower bound of a paired 95% game-bootstrap interval for Brier improvement in each source.",
+  "min_balanced_accuracy": 0.55,
+  "bootstrap_samples": 2000,
+  "seed": 172
+}

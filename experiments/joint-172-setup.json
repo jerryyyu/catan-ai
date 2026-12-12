@@ -1,0 +1,7 @@
+{
+  "stage": "Internal DEV, all Greedy continuation games in the scale validation partition. No gameplay claim or final-test access.",
+  "fit_revision": "9eb1aa0181f7e48bd962e9156286aa159dcd2ed4",
+  "seed": 172,
+  "resamples": 2000,
+  "gate": "Require positive paired game bootstrap 95% lower bounds for both placement policy top-four teacher recall gain over P1 and placement value Brier reduction versus P1 on played settlements. Counterfactual ranks only measure imitation."
+}
