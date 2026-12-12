@@ -46,6 +46,12 @@ def generate_shard(config_path, out, shard):
         raise SystemExit('self-play requires a pinned OpenHex compatibility variant')
     workers = min(resolve_workers(config['workers']), len(seeds))
     comparator = probe(variant)
+    if comparator.get('local_critic_sha256') != config.get('local_critic_sha256'):
+        raise SystemExit('the local critic differs from the self-play declaration')
+    if comparator.get('graph_kernel') != config.get('graph_kernel'):
+        raise SystemExit('the graph kernel build differs from the self-play declaration')
+    if comparator.get('residual_kernel') != config.get('residual_kernel'):
+        raise SystemExit('the residual kernel build differs from the self-play declaration')
     openhex = verify()
     out.mkdir(parents=True, exist_ok=True)
     os.environ['PYTHONHASHSEED'] = '0'

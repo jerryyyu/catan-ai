@@ -25,11 +25,20 @@ CPPANATRON = 'ec0792b470b0d42f46dac140bf46cc4b93a44445'
 COMPAT_ROOT = ROOT / 'runs/external/catanrl-openhex-v1'
 COMPAT_BOARD_SHA = 'b341dcbf4b1bd6b4c7581098a1679a0bb047cb437447d88510033c25c982f2c7'
 V2_ROOT = ROOT / 'runs/external/catanrl-openhex-v2'
-V2_VARIANTS = ('openhex-v2', 'openhex-v2-tight-batch')
 LOCAL_CRITIC_VARIANTS = ('openhex-v1-value-only', 'openhex-v1-tight-batch', 'openhex-v2-tight-batch')
 LOCAL_CRITIC = ROOT / 'runs/catanrl-local-critics/critic-v1.py'
 LOCAL_CRITIC_SHA256 = '353ef9e0e3c54544781ab83893252e1e92a3d14bc76e5a264e5614351565ae96'
-VARIANTS = (None, 'openhex-v1', 'openhex-v1-value-only', 'openhex-v1-tight-batch', *V2_VARIANTS)
+LOCAL_GRAPH_CRITIC = LOCAL_CRITIC.with_name('critic-graph-local-v2.py')
+LOCAL_GRAPH_CRITIC_SHA256 = '8fc98965870e125cca20184d56587b269b2e1a2f83471d91bc682df3a27867d4'
+V1_SPARSE_VARIANT = 'openhex-v1-native-graph'
+V1_FUSED_VARIANT = 'openhex-v1-fused-residual'
+V2_SPARSE_VARIANT = 'openhex-v2-native-graph'
+SPARSE_VARIANTS = (V1_SPARSE_VARIANT, V1_FUSED_VARIANT, V2_SPARSE_VARIANT)
+V2_SHARED_VARIANT = 'openhex-v2-shared-topology'
+GRAPH_CRITIC_VARIANTS = (*SPARSE_VARIANTS, V2_SHARED_VARIANT)
+V2_VARIANTS = ('openhex-v2', 'openhex-v2-tight-batch', V2_SHARED_VARIANT, V2_SPARSE_VARIANT)
+VARIANTS = (None, 'openhex-v1', 'openhex-v1-value-only', 'openhex-v1-tight-batch',
+            V1_SPARSE_VARIANT, V1_FUSED_VARIANT, *V2_VARIANTS)
 WORKER = Path(__file__).with_name('catanrl_worker.py')
 
 
@@ -109,11 +118,26 @@ def identity(root, variant):
             raise ValueError('unexpected catanrl compatibility source')
         pin.update(variant=variant, board_sha256=COMPAT_BOARD_SHA,
                    native_sha256=hashlib.sha256(compatibility_core().read_bytes()).hexdigest())
-    if variant in LOCAL_CRITIC_VARIANTS:
-        if not LOCAL_CRITIC.is_file() or hashlib.sha256(LOCAL_CRITIC.read_bytes()).hexdigest() != LOCAL_CRITIC_SHA256:
+    if variant in (*LOCAL_CRITIC_VARIANTS, *GRAPH_CRITIC_VARIANTS):
+        path, digest = critic_artifact(variant)
+        if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
             raise ValueError('install the hash-pinned local CatanRL critic')
-        pin['local_critic_sha256'] = LOCAL_CRITIC_SHA256
+        pin['local_critic_sha256'] = digest
+    if variant in SPARSE_VARIANTS:
+        from .catanrl_native_graph import DEFAULT, verify as verify_graph
+
+        _, pin['graph_kernel'] = verify_graph(DEFAULT)
+    if variant == V1_FUSED_VARIANT:
+        from .catanrl_residual import verify as verify_residual
+
+        _, pin['residual_kernel'] = verify_residual()
     return pin
+
+
+def critic_artifact(variant):
+    if variant in GRAPH_CRITIC_VARIANTS:
+        return LOCAL_GRAPH_CRITIC, LOCAL_GRAPH_CRITIC_SHA256
+    return LOCAL_CRITIC, LOCAL_CRITIC_SHA256
 
 
 class Runtime:
@@ -127,8 +151,17 @@ class Runtime:
             args.extend([str(v2_core()), variant, str(V2_ROOT)])
         elif variant:
             args.extend([str(compatibility_core()), variant, ''])
-        if variant in LOCAL_CRITIC_VARIANTS:
-            args.extend((str(LOCAL_CRITIC), self.identity['local_critic_sha256']))
+        if 'local_critic_sha256' in self.identity:
+            artifact, digest = critic_artifact(variant)
+            args.extend((str(artifact), digest))
+        if variant in SPARSE_VARIANTS:
+            from .catanrl_native_graph import DEFAULT
+
+            args.append(str(DEFAULT))
+        if variant == V1_FUSED_VARIANT:
+            from .catanrl_residual import DEFAULT as RESIDUAL
+
+            args.append(str(RESIDUAL))
         env = {key: value for key, value in os.environ.items() if not key.startswith('PYTHON')}
         env.update(PYTHONHASHSEED='0', OPENBLAS_NUM_THREADS='1',
                    VECLIB_MAXIMUM_THREADS='1', OMP_NUM_THREADS='1')

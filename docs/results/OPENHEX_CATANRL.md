@@ -468,3 +468,26 @@ figures used different measures. Ladder calibration needs reproducible
 opponents matching the archived lineups and a separate prospective
 declaration.
 [Replay audit](https://github.com/jerryyyu/catan-ai/issues/138#issuecomment-7625632837)
+
+## Native critic optimizations
+
+Shared topology, native graph aggregation and fused residual variants use
+the local `runs/catanrl-local-critics/critic-graph-local-v2.py` adapter. Its
+SHA-256 is `8fc98965870e125cca20184d56587b269b2e1a2f83471d91bc682df3a27867d4`.
+It owns upstream graph traversal and binds the generic aggregation and
+residual kernels. The legacy adapter digest
+`4f39384eaf9d6a42b7987981ef4e2fe716406d49d2dede2f00d708dae88013c5`
+still identifies the sealed Ultra producer. The stock and tight-batch
+variants retain their existing workers.
+Declare `local_critic_sha256` for new self-play runs using a local adapter.
+Native variants also pin the graph and residual binary receipts applicable
+to their variant. The historical configs and receipts still identify the
+producer that played those games.
+
+On Mini, the prior 128-game v1 native graph qualification improved whole-game
+throughput by 17.09% with exact traces. The subsequent 64-game fused residual
+trial gained another 13.87% over the native graph critic, with exact replay
+payloads after removing policy labels. Both comparisons used ten workers.
+Ultra's 30-core qualification is separate.
+[Graph result](https://github.com/jerryyyu/catan-ai/pull/152#issuecomment-7626931536)
+· [Residual result](https://github.com/jerryyyu/catan-ai/pull/158#issuecomment-7628723906)

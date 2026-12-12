@@ -565,8 +565,9 @@ class LocalTable:
     # -- server views ---------------------------------------------------------------------------
     def view(self, color: str) -> dict:
         state_json = self._to_json(self.state)
+        # Remove static geometry before the server privacy filter copies the projection.
+        self._strip(state_json)
         filtered = hidden_info().filter_state_for_player(state_json, color)
-        self._strip(filtered)
         self._rename(filtered)
         winner = self.state.winner.value if self.state.winner else None
         game = {'status': 'completed' if winner else 'active', 'current_player_color': self.state.current_player.value,
