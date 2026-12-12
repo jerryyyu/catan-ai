@@ -1,0 +1,23 @@
+{
+  "producer": "69eb6a5e84c4e89cbee7c255ba6e5d691f2f9404",
+  "declaration_sha256": "271a4526d01c4691a4428dc846216cf78fefe6f9ce00d9a56c0116608b80eb33",
+  "policy": "planner_pv2_tiles_p1et_t12dev_explore",
+  "bot_identity": {
+    "checkpoint_sha256": "9f3c70aa565654e1e048799bb29ee9bc333c18df8c8536d367a398e26209855f",
+    "value_net_sha256": "ce4d40a8f3fced3ef6fee01082f67c4a50dfc12e1e3374818588cbcad26a7b3e",
+    "tiles_dtype": "float64",
+    "setup_net_sha256": "6220b36f8ee2d1181c2aa17a0d943ad2344aa5a308012fe58f735a8aa3b67655"
+  },
+  "sidecars": {
+    "train-0000.json": "4612d0f028ae52cdde8a378bb297740751632b6eac04a8196ad9359b8acfde2d",
+    "train-0001.json": "bc358696c7f37806dc85e029e683a2677740a2c2ef7a803683002c21f9c42768",
+    "train-0002.json": "71bf318bc610fcd4992f29746c2a54badd2fd2fc1cdb9af262ddd9ac40922c12",
+    "train-0003.json": "cf32f396ae02b414c5ad2af232d409d3129c23950e93e88e03efa908aaf8d2a7",
+    "train-0004.json": "0c6ffe6ae1c06a160f91c33b7b09d6d9a9ad030d05b912667ca42cc8f77e0934",
+    "train-0005.json": "2ea657f33737f2bce0786ca2b9d06a4d8d85647e94e1b851e0814ec8f1aeb881",
+    "train-0006.json": "4114daef94502774e98ef0cffe2b1f86ea0e523e72e56ed5145137b33fb9c941",
+    "train-0007.json": "2e99cb7dcf6606daface6772ab9ce4f2c6f0d4fcb8a439ea8a0fe725f47ef755",
+    "train-0008.json": "840d23c5a8a2c2f3e30096fa70e247d352ca3ac89c2194e4c83fefce74a2b73b",
+    "train-0009.json": "de4df5a3acc6f7a5f0c955258efe70e438b142897817a8e7cd584acf7c233852"
+  }
+}
