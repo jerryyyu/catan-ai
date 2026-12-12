@@ -1,10 +1,13 @@
 import json
+import sys
 from pathlib import Path
 
 import pytest
-import torch
 
-from scripts.joint_intent import OFFER, GLOBAL, Intent, features, evaluate, fit
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+torch = pytest.importorskip("torch")
+
+from scripts.joint_intent import OFFER, GLOBAL, Intent, features, evaluate, fit  # noqa: E402
 
 
 def test_offer_mass_and_no_padding_or_label_dependency():
