@@ -1,0 +1,71 @@
+{
+  "kind": "openhex-arena",
+  "name": "openhex-catanrl-paired-v2",
+  "role": "external-descriptive",
+  "status": "sealed-results",
+  "seeds": [
+    9904000,
+    256
+  ],
+  "max_actions": 5000,
+  "seed_check": "116 origin refs, 256 distinct experiment blobs and 361 intervals. Zero overlaps at reservation.",
+  "artifacts": {
+    "t9": {
+      "stem": "checkpoints/value_tiles_va_t9",
+      "npz_sha256": "a20be3e112c900653f73ec71aeda384f5ba6bcf36303fc189dcc7832fe8891a5",
+      "meta_sha256": "c105c436a4ca2a5c98d646c2f2c7c45a1ac4df1959f9139d0857f7b6badae360"
+    },
+    "p1": {
+      "stem": "checkpoints/value_tiles_va_p1",
+      "npz_sha256": "6220b36f8ee2d1181c2aa17a0d943ad2344aa5a308012fe58f735a8aa3b67655",
+      "meta_sha256": "1f87fefcbd0320a86b98f8abaae19245f1fbef8d73a9fd7f417f6cee01577549"
+    },
+    "t12s": {
+      "stem": "checkpoints/value_tiles_va_t12s",
+      "npz_sha256": "ce4d40a8f3fced3ef6fee01082f67c4a50dfc12e1e3374818588cbcad26a7b3e",
+      "meta_sha256": "5257ce389f8709a2a8957f952845ad368958536ed05c6eea68c61fe6cfaa111f"
+    }
+  },
+  "economic_sha256": "8269f66b07c64a75dcf1a17cb431627fa7dc5b08368859986198026e36bbee5c",
+  "matchups": [
+    {
+      "name": "t9",
+      "candidate": "ours:planner_pv2_tiles_va_t9",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+      ]
+    },
+    {
+      "name": "prod",
+      "candidate": "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+      ]
+    }
+  ],
+  "analysis": {
+    "alpha": 0.05,
+    "variance_floor": 0.25
+  },
+  "analysis_note": "Use four rotations per seed and report paired seed-clustered lift only when both arms pass health.",
+  "health": {
+    "max_unhealthy": 0,
+    "max_truncated": 0,
+    "max_rejected_actions": 0,
+    "max_external_poll_p95_ms": 150,
+    "max_our_decision_p95_ms": 2000
+  },
+  "budget": {
+    "workers": "all",
+    "total_wall_seconds": 3600
+  },
+  "purpose": "Fresh descriptive comparison of T9 and deployed P1+E+T+t12s against the selected, separately health-qualified CatanRL OpenHex v2 comparator. No ladder or promotion claim.",
+  "compatibility_receipt_sha256": "e1d0ffd65b58d27939a153e8771d9a95d2fd381342a7c1790cc8c90b837f4213",
+  "qualification_report_sha256": "625ec4ee8d081c6c1deca332003845952edb66be6934f2b405858f4609fe98b7",
+  "sealed_config_sha256": "b118f7e4706ce308085a9282e74358d2247a4c9310e707c3c5b7c84d85f063ce",
+  "sealed_producer": "cfd75cc814aa9c3024b05f6fd01342636e31f26f"
+}

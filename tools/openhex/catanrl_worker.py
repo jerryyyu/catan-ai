@@ -34,13 +34,46 @@ def load_local_critic(path, expected_sha256):
     return namespace['value_only_judge']
 
 
-def main(spec, expected_core=None, local_critic=None, critic_sha256=None, variant=None):
+def check_v2_rules():
+    from cppanatron import Action, ActionType, Game, HandTracker, MapType, PlayerSetup
+
+    game = Game(2, map_type=MapType.TOURNAMENT, seed=3)
+    game.apply_setup([
+        PlayerSetup(settlements=[7], roads=[(6, 7), (7, 8), (8, 9)], resources=(2, 2, 0, 0, 0)),
+        PlayerSetup(settlements=[1, 10]),
+    ], current_player=0, has_rolled=True)
+    color = game.colors[0]
+    for edge in ((1, 6), (9, 10)):
+        game.execute(Action(color, ActionType.BUILD_ROAD, edge))
+    if game.board.longest_road(color) != 5 or game.board.longest_road_color != color:
+        raise RuntimeError('native engine failed the two blocked endpoints fixture')
+
+    game = Game(2, map_type=MapType.TOURNAMENT, vps_to_win=4, seed=3)
+    game.apply_setup([
+        PlayerSetup(settlements=[7]),
+        PlayerSetup(cities=[1, 10]),
+    ], current_player=0, has_rolled=True)
+    if game.winning_color is not None or not HandTracker(game, 0).consistent_with(game):
+        raise RuntimeError('native engine failed the off-turn victory and tracker fixture')
+    game.execute(Action(game.colors[0], ActionType.END_TURN))
+    if game.winning_color != game.colors[1]:
+        raise RuntimeError('native engine failed the active-turn victory fixture')
+
+
+def main(spec, expected_core=None, variant=None, overlay=None, local_critic=None, critic_sha256=None):
+    if overlay:
+        root = Path(overlay).resolve()
+        sys.path[:0] = [str(root / 'native'), str(root / 'upstream')]
     if expected_core:
         check_compatibility(expected_core)
+    if overlay:
+        check_v2_rules()
     import torch
     from catanrl.bridge import openhex
     from catanrl.bridge.trading import TradeJudge
 
+    if overlay and Path(openhex.__file__).resolve() != root / 'upstream/catanrl/bridge/openhex.py':
+        raise RuntimeError('CatanRL imported an unexpected OpenHex bridge')
     torch.set_num_threads(1)
     torch.set_num_interop_threads(1)
     native, label = openhex.native_for(spec, device='cpu')
@@ -48,7 +81,7 @@ def main(spec, expected_core=None, local_critic=None, critic_sha256=None, varian
         judge = TradeJudge(native, device='cpu')
     else:
         factory = load_local_critic(local_critic, critic_sha256)
-        judge = factory(native, tight_batch=variant == 'openhex-v1-tight-batch')
+        judge = factory(native, tight_batch=variant in ('openhex-v1-tight-batch', 'openhex-v2-tight-batch'))
     seats, clocks = {}, {}
     now = 0
     # One virtual second per poll matches the upstream daemon's default poll interval.

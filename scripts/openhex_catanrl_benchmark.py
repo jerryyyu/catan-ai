@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT / 'src'))
 from catan_ai.engine import BACKEND  # noqa: E402
 from scripts.artifact_guard import refuse_existing, sha256  # noqa: E402
 from scripts.openhex_arena import _write, run  # noqa: E402
+from scripts.openhex_catanrl_qualify import CONFIG as QUALIFICATION_CONFIG, inspect_arm  # noqa: E402
 from tools.openhex import catanrl  # noqa: E402
 from tools.openhex.arena import (  # noqa: E402
     STRICT_ENV, _pin_economic_binding, check_artifacts, load_config, pair, parse_seat, resolve_workers, source_revision, verify_inventory,
@@ -37,18 +38,87 @@ def check_compatibility_receipt(path, expected_sha):
     return receipt['catanrl']
 
 
+def check_v2_qualification(path, paired_config, qualification_sha, expected_receipt_sha,
+                           qualification_config=QUALIFICATION_CONFIG):
+    raw = path.read_bytes()
+    if digest(raw).hexdigest() != qualification_sha:
+        raise SystemExit('the v2 qualification summary does not match the paired declaration')
+    qualification = json.loads(raw)
+    config, config_sha = load_config(qualification_config)
+    qualification_start, qualification_count = config['seeds']
+    paired_start, paired_count = paired_config['seeds']
+    if (paired_start < qualification_start + qualification_count
+            and qualification_start < paired_start + paired_count):
+        raise SystemExit('paired benchmark seed block overlaps the qualification')
+    if (qualification['config_sha256'] != config_sha or qualification['source']['dirty']
+            or qualification['wall_seconds'] > config['budget']['total_wall_seconds']):
+        raise SystemExit('the v2 qualification summary failed its producer or budget conditions')
+
+    receipts = {}
+    healthy = {}
+    traces = {}
+    for name, variant in (('full', 'openhex-v2'), ('tight', 'openhex-v2-tight-batch')):
+        arm = qualification['arms'][name]
+        raw_arm = (path.parent / f'{name}.json').read_bytes()
+        if digest(raw_arm).hexdigest() != arm['receipt_sha256']:
+            raise SystemExit(f'{name}: qualification arm receipt changed')
+        receipt = json.loads(raw_arm)
+        rows, health_pass = inspect_arm(receipt, config, config_sha, qualification['source'],
+                                        qualification['workers'])
+        spec = f'{catanrl.SEAT_SPEC}:{variant}'
+        if (set(receipt['catanrl']) != {spec} or receipt['matchup']['name'] != name
+                or receipt['catanrl'][spec]['variant'] != variant
+                or health_pass != arm['health_pass'] or receipt['elapsed_s'] != arm['elapsed_s']):
+            raise SystemExit(f'{name}: qualification arm differs from its summary')
+        receipts[name] = receipt
+        healthy[name] = health_pass
+        traces[name] = [(row['action_trace_sha256'], row['winner_position']) for row in rows]
+
+    full_pin = next(iter(receipts['full']['catanrl'].values()))
+    tight_pin = next(iter(receipts['tight']['catanrl'].values()))
+    variant_fields = {'variant', 'local_critic_sha256'}
+    if (full_pin.get('local_critic_sha256') is not None
+            or tight_pin.get('local_critic_sha256') not in (None, catanrl.LOCAL_CRITIC_SHA256)
+            or {k: v for k, v in full_pin.items() if k not in variant_fields} != {
+                k: v for k, v in tight_pin.items() if k not in variant_fields}):
+        raise SystemExit('v2 qualification arms used different comparator builds')
+    fraction = sum(a == b for a, b in zip(traces['full'], traces['tight'], strict=True)) / len(traces['full'])
+    ratio = receipts['full']['elapsed_s'] / receipts['tight']['elapsed_s']
+    tight_pass = (healthy['full'] and healthy['tight'] and fraction >= config['required_trace_fraction']
+                  and ratio >= config['minimum_tight_throughput_ratio'])
+    selected = 'tight' if tight_pass else 'full' if healthy['full'] else None
+    if (selected is None or qualification['selected_arm'] != selected
+            or qualification['trace_fraction'] != fraction or qualification['tight_throughput_ratio'] != ratio
+            or qualification['arms'][selected]['receipt_sha256'] != expected_receipt_sha):
+        raise SystemExit('the v2 qualification selected arm does not match the paired declaration')
+    return receipts[selected]['catanrl']
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--config', type=Path, default=CONFIG)
+    parser.add_argument('--qualification-report', type=Path)
+    parser.add_argument('--qualification-config', type=Path, default=QUALIFICATION_CONFIG)
     parser.add_argument('--compatibility-receipt', type=Path, default=HEALTH_RECEIPT)
     args = parser.parse_args()
     report_path = args.out / 'paired-report.json'
     refuse_existing(report_path)
-    config, config_sha = load_config(CONFIG)
+    config, config_sha = load_config(args.config)
     source = source_revision()
     if config['status'] != 'ready' or BACKEND != 'cython' or source['dirty']:
         raise SystemExit('a ready declaration and clean Cython producer are required')
-    comparator = check_compatibility_receipt(args.compatibility_receipt, config['compatibility_receipt_sha256'])
+    qualification_sha = config.get('qualification_report_sha256')
+    if qualification_sha:
+        if args.qualification_report is None:
+            parser.error('the v2 comparator requires --qualification-report')
+        comparator = check_v2_qualification(args.qualification_report, config, qualification_sha,
+                                            config['compatibility_receipt_sha256'], args.qualification_config)
+    else:
+        comparator = check_compatibility_receipt(args.compatibility_receipt, config['compatibility_receipt_sha256'])
+    for matchup in config['matchups']:
+        if set(matchup['opponents']) != comparator.keys():
+            raise SystemExit(f"{matchup['name']}: opponents differ from the qualified comparator")
     for spec, pin in comparator.items():
         if catanrl.identity(ROOT / 'runs/external/catanrl', parse_seat(spec)['arg']) != pin:
             raise SystemExit('the installed comparator differs from the health-verified build')
@@ -59,7 +129,7 @@ def main():
     os.environ[STRICT_ENV] = '1'
     workers = resolve_workers(config['budget']['workers'])
     start = perf_counter()
-    rc = run(CONFIG, args.out, workers, (0, 1), None, True)
+    rc = run(args.config, args.out, workers, (0, 1), None, True)
     elapsed = perf_counter() - start
     if check_artifacts(config) != artifacts or _pin_economic_binding() != economic or source_revision() != source:
         raise SystemExit('the producer or pinned weights changed during the benchmark')
