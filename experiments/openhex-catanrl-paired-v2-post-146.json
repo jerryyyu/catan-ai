@@ -1,0 +1,71 @@
+{
+  "kind": "openhex-arena",
+  "name": "openhex-catanrl-paired-v2-post-146",
+  "role": "external-descriptive",
+  "status": "draft",
+  "seeds": [
+    9944100,
+    256
+  ],
+  "max_actions": 5000,
+  "seed_check": "195 distinct Git branch revisions, 294 unique experiment blobs and 385 intervals. No overlap in either reserved block.",
+  "artifacts": {
+    "t9": {
+      "stem": "checkpoints/value_tiles_va_t9",
+      "npz_sha256": "a20be3e112c900653f73ec71aeda384f5ba6bcf36303fc189dcc7832fe8891a5",
+      "meta_sha256": "c105c436a4ca2a5c98d646c2f2c7c45a1ac4df1959f9139d0857f7b6badae360"
+    },
+    "p1": {
+      "stem": "checkpoints/value_tiles_va_p1",
+      "npz_sha256": "6220b36f8ee2d1181c2aa17a0d943ad2344aa5a308012fe58f735a8aa3b67655",
+      "meta_sha256": "1f87fefcbd0320a86b98f8abaae19245f1fbef8d73a9fd7f417f6cee01577549"
+    },
+    "t12s": {
+      "stem": "checkpoints/value_tiles_va_t12s",
+      "npz_sha256": "ce4d40a8f3fced3ef6fee01082f67c4a50dfc12e1e3374818588cbcad26a7b3e",
+      "meta_sha256": "5257ce389f8709a2a8957f952845ad368958536ed05c6eea68c61fe6cfaa111f"
+    }
+  },
+  "economic_sha256": "48475fc7761c945d4937491fc15b1c8b079fef2a18225b8cb86306d2f0c332cf",
+  "matchups": [
+    {
+      "name": "t9",
+      "candidate": "ours:planner_pv2_tiles_va_t9",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+      ]
+    },
+    {
+      "name": "prod",
+      "candidate": "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+      ]
+    }
+  ],
+  "analysis": {
+    "alpha": 0.05,
+    "variance_floor": 0.25
+  },
+  "analysis_note": "Estimate a paired, seed-clustered 95% interval after both arms pass health. The 0.25 planning floor implies a half-width of 3.06 points at 256 boards. Report a wider interval if observed variance exceeds the floor.",
+  "health": {
+    "max_unhealthy": 0,
+    "max_truncated": 0,
+    "max_rejected_actions": 0,
+    "max_external_poll_p95_ms": 150,
+    "max_our_decision_p95_ms": 2000
+  },
+  "budget": {
+    "workers": 30,
+    "total_wall_seconds": 3600
+  },
+  "purpose": "Fresh descriptive comparison of T9 and the exact post-#146 P1+E+T+t12s policy against three separately qualified clean v2 tight-batch CatanRL opponents. The paired estimate carries no ladder calibration or promotion claim.",
+  "compatibility_receipt_sha256": "UNBOUND",
+  "qualification_report_sha256": "UNBOUND",
+  "serving_main": "852fbd7ee3c846f13b8221f009e74eab4a8fd93b",
+  "qualification_config": "experiments/openhex-catanrl-qualification-v2-post-146.json"
+}
