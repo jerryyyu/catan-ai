@@ -2,6 +2,7 @@
 
 import argparse
 from concurrent.futures import ProcessPoolExecutor
+from functools import partial
 import io
 import json
 from pathlib import Path
@@ -12,7 +13,7 @@ import numpy as np
 
 from catan_ai.engine import BACKEND
 from scripts.artifact_guard import publish, sha256
-from scripts.joint_inputs import ReplayEncoder
+from scripts.joint_inputs import BoardEncoder, ReplayEncoder
 from scripts.joint_native import native_rows
 from scripts.joint_openhex import continuation_games, milestone_games, openhex_rows
 from scripts.t13_policy_data import records
@@ -56,10 +57,10 @@ def unpack(raw):
                     **{k: data[k] for k in ('actions', 'offsets', 'history', 'labels', 'belief')})
 
 
-def fold(job, *, fast=True):
+def fold(job, *, fast=True, board_cache=False):
     source, game = job
     winner = game['winner'] if source == 't13' else game['winnerBotId']
-    encoder = ReplayEncoder() if fast else None
+    encoder = BoardEncoder() if board_cache else ReplayEncoder() if fast else None
     rows = (native_rows(game, encoder=encoder) if source == 't13'
             else openhex_rows(game, typed=True, encoder=encoder))
     if not rows or sum('placement_value' in y for _, y in rows) != 8:
@@ -68,7 +69,7 @@ def fold(job, *, fast=True):
                  policy=sum(y.get('policy', -100) >= 0 for _, y in rows)), pack(rows))
 
 
-def build(root, source, index, out, workers):
+def build(root, source, index, out, workers, *, board_cache=False):
     start = time.monotonic()
     revision = source_revision()
     if revision['dirty'] or BACKEND != 'cython':
@@ -94,7 +95,7 @@ def build(root, source, index, out, workers):
 
     archive = out / 'games.zip'
     with ProcessPoolExecutor(max_workers=workers) as pool, ZipFile(archive, 'x', ZIP_STORED) as writer:
-        for info, raw in pool.map(fold, jobs(), buffersize=workers*2):
+        for info, raw in pool.map(partial(fold, board_cache=board_cache), jobs(), buffersize=workers*2):
             writer.writestr(str(info['seed']), raw)
             outcomes.append(info)
             if len(outcomes) % 128 == 0:
@@ -108,7 +109,7 @@ def build(root, source, index, out, workers):
         if expected != [r['seed'] for r in outcomes]:
             raise ValueError('eligible seed mismatch')
     done = dict(schema='joint-cache-v1', source=source, split='train', index=index, revision=revision,
-                workers=workers, backend=BACKEND, outcomes=outcomes, truncated_seeds=skipped,
+                workers=workers, board_cache=board_cache, backend=BACKEND, outcomes=outcomes, truncated_seeds=skipped,
                 input_sha256=digest, archive_sha256=sha256(archive), elapsed_s=time.monotonic()-start)
     publish(out / 'DONE.json', lambda path: path.write_text(json.dumps(done) + '\n'))
 
@@ -120,5 +121,6 @@ if __name__ == '__main__':
     parser.add_argument('index', type=int)
     parser.add_argument('out', type=Path)
     parser.add_argument('--workers', type=int, required=True)
+    parser.add_argument('--board-cache', action='store_true')
     args = parser.parse_args()
-    build(args.root, args.source, args.index, args.out, args.workers)
+    build(args.root, args.source, args.index, args.out, args.workers, board_cache=args.board_cache)
