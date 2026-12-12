@@ -2,7 +2,7 @@
  "kind": "openhex-arena",
  "name": "openhex-critic-a2-confirm",
  "role": "dev",
- "status": "predeclared",
+ "status": "ready",
  "status_note": "The arena refuses any status but 'ready'. Jerry flips status to 'ready' (no other field changes) to launch; until then no game under this declaration exists or may be produced.",
  "stage": "confirmation (paired OpenHex arena STRENGTH run in two fields; control = production planner_pv2_tiles_va_p1_oh_et_t12s): CRITIC ANSWER GATE (arm A2 vs production), a single confirmatory hypothesis",
  "declared": "2026-12-12, before any game of this declaration and after the completed openhex-critic-trades-a2-dev run (#183). No arena game was played for this declaration; only the --admit-only dry run.",
