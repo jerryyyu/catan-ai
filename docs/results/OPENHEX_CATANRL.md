@@ -378,3 +378,93 @@ Run `scripts/cross_eval_arch.py` for the fitted checkpoint and the pinned t12s
 reference on `runs/pv2-test-v2`. Pass both output receipts to
 `scripts/value_arms_gate.py` with the bound configuration. The offline gate
 precedes any fresh arena screen.
+
+## OpenHex rules comparator v2
+
+The first fresh paired benchmark finished on HOLD. T9 went 89/1,024 and
+production went 126/1,024. Ten production games hit premature replay
+terminals, which failed the zero-unhealthy gate. The raw scores are
+descriptive. See the [verified report](https://github.com/jerryyyu/catan-ai/issues/138#issuecomment-7624422495).
+
+The v2 build checks victory at the start of the winning seat's own turn or
+when that seat reaches the target during its turn. A live position only
+bounds the turn owner's hidden victory points, while the tracker retains
+bounds learned on prior turns. Longest Road counts routes between two
+blocked endpoints and resolves cut-road ties by the OpenHex incumbent and
+minimum-length rules. The isolated candidate closed all ten benchmark
+failures and nine corpus failures in targeted replays. See the
+[diagnostic receipt](https://github.com/jerryyyu/catan-ai/issues/138#issuecomment-7624579137).
+
+After the stock and v1 dependencies above are available, build v2 and
+run its fresh qualification from a clean checkout with the pinned P1 and
+T12s weights available:
+
+```sh
+python3 -m tools.openhex.catanrl_rules \
+  --local-edits runs/openhex-catanrl-rules-diagnostic-v2/rules-edits.json
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
+  uv run --group native --with numpy python scripts/cython_run.py -- \
+  uv run --group native --with numpy python scripts/openhex_catanrl_qualify.py \
+  --config "$CATANRL_V2_QUALIFICATION_CONFIG" \
+  --out runs/openhex-catanrl-qualification-v2
+```
+
+The edit artifact stays local and is required for the build. Its SHA-256
+is `6cd83ff57e8f797c22c7dcee88ac4f35f9a27f78755f61ec7887f3e955ee372d`.
+It is available in the original isolated self-play diagnostic checkout.
+The tight-batch worker on the clean stack also uses the pinned local critic
+described above. Its digest becomes part of the runtime identity. Use fresh
+qualification and benchmark declarations for that identity.
+Pass the same qualification declaration to the benchmark with
+`--qualification-config` alongside its sealed `--qualification-report`.
+The v2 variant is a modified offline opponent that uses the released weights.
+The helper uses a distinct local build directory and hashes the four
+rewritten sources, the Python overlay and the loaded native extension.
+Both arms rotate production across all four seats on 64 fresh boards.
+Use the faster tight-batch arm only when both arms pass health, all 256
+action traces and winners match, and tight improves throughput by at
+least 20%. A production-strength comparison still requires a separate
+fresh seed block and the exact admitted comparator. The existing 500,000
+game corpus keeps its original producer.
+
+### Sealed v2 offline comparison
+
+The 256-board comparator qualification passed. The full and tight-batch
+arms had identical action traces and winners, with zero crashes,
+rejections, or truncations. On 10 cores, tight batching took 177.39 s
+versus 288.10 s. The qualification SHA-256 is
+`625ec4ee8d081c6c1deca332003845952edb66be6934f2b405858f4609fe98b7`.
+
+The fresh paired benchmark then played 256 boards in four rotations per
+arm against three qualified v2 tight-batch CatanRL seats.
+
+| Policy | Wins | Win share | p95 decision |
+| --- | ---: | ---: | ---: |
+| T9 | 85 / 1,024 | 8.30% | 13.08 ms |
+| P1+E+T+t12s | 128 / 1,024 | 12.50% | 23.04 ms |
+
+Production gained 4.20 percentage points in this offline field. The
+seed-clustered paired 95% interval was +1.14 to +7.26 percentage points
+with the declared variance floor. All 2,048 games completed without
+crashes, rejected actions, or truncations. The run took 1,433.33 seconds
+on 10 Cython workers at source
+`cfd75cc814aa9c3024b05f6fd01342636e31f26f`, before the #146 legality fix.
+The sealed report SHA-256 is
+`6dd8bfb8a54ae1de4b966790713ea30c85e96e18683f4f10e38b7318697d01b0`.
+The archived declaration records the original config hash and source.
+A future run needs its own declaration and reserved seeds.
+[Verified results](https://github.com/jerryyyu/catan-ai/issues/138#issuecomment-7625865027)
+
+### Ladder reference comparison
+
+The 40 public T9 replays had one CatanRL seat each. Daddy-o-lite and
+GoodSettler were the other opponents in 18 games, and daddy-o-lite and
+Quid in 14. With the same event definitions used offline, T9 won 1/40,
+built 1.075 post-setup settlements per game, and participated in 8.15
+completed domestic trades per game. The sealed v2 three-copy T9 arm
+averaged 1.43 settlements and 5.70 trades. A completed trade involves T9
+as either actor or partner. The earlier provisional 0.75 and 0.9
+figures used different measures. Ladder calibration needs reproducible
+opponents matching the archived lineups and a separate prospective
+declaration.
+[Replay audit](https://github.com/jerryyyu/catan-ai/issues/138#issuecomment-7625632837)
