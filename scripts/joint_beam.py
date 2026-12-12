@@ -99,10 +99,12 @@ def beam(view, options, scores, rank, scorer, width, depth):
 class JointPolicy(ClonePolicy):
     """Use the OpenHex clone driver's broadcast/settlement hooks with our heads."""
 
-    def __init__(self, model, *, width=1, depth=8, scorer=None):
+    def __init__(self, model, *, width=1, depth=8, scorer=None, read_history=None):
         if width < 1 or depth < 1 or (width > 1 and scorer is None):
             raise ValueError('beam requires positive bounds and an afterstate scorer')
         self.model = model.eval()
+        self.read_history = read_history
+        self.pending_knight = None
         self.width, self.depth, self.scorer = width, depth, scorer
         self.turn, self.made, self.plan = None, [], []
         self.stats = {'decisions': 0, 'offers': 0}
@@ -119,14 +121,30 @@ class JointPolicy(ClonePolicy):
         moves = menu(decision, obs, **kwargs)
         if not moves:
             raise ValueError('empty candidate menu')
-        scores = self.rank(obs, moves, offer)
+        rank = self.rank
+        if self.read_history is not None:
+            cursor, events = self.read_history()
+            if decision == 'robber' and self.pending_knight == cursor:
+                # The bridge asks for the hex before it submits the combined action.
+                events += (dict(seat=seat, action=dict(type='play_development', card='knight')),)
+            self.pending_knight = None
+
+            def rank(view, actions, standing=None):
+                # Keep the economic scorer's synthetic hand summary intact.
+                # Only model inputs use public actions plus simulated continuations.
+                tail = view.events[len(obs.events):]
+                return self.rank(replace(view, events=events + tail), actions, standing)
+
+        scores = rank(obs, moves, offer)
         self.stats['decisions'] += 1
         if decision == 'actions':
-            action = beam(obs, moves, scores, self.rank, self.scorer, self.width, self.depth)
+            action = beam(obs, moves, scores, rank, self.scorer, self.width, self.depth)
         else:
             action = moves[max(range(len(scores)), key=scores.__getitem__)]
         if action not in moves:
             raise ValueError('choice outside masked candidates')
+        if self.read_history is not None and action.get('card') == 'knight':
+            self.pending_knight = cursor
         return Candidate(action, decision)
 
     def choose(self, obs, seat):
@@ -142,21 +160,29 @@ class JointPolicy(ClonePolicy):
         return action
 
 
-def research_driver(client, color, seed, model, *, width=3, depth=8):
+def research_driver(client, color, seed, model, *, width=3, depth=8, history=None):
     """Construct an offline seat from an already verified model."""
     from catan_ai.openhex_tuned import make
     from tools.openhex.arena import _recording_bridge
     from tools.openhex.clone import _driver_class
 
+    game_id = f'joint-{color}-{seed}'
+    read_history = None
+    if history is not None:
+        from scripts.joint_events import reader
+        if history not in ('pilot', 'corrected'):
+            raise ValueError('invalid history mode')
+        read_history = reader(client, game_id, dice=history == 'corrected')
+
     def factory(_seed):
         scorer = make('', base='p1_t12s') if width > 1 else None
-        return JointPolicy(model, width=width, depth=depth, scorer=scorer)
+        return JointPolicy(model, width=width, depth=depth, scorer=scorer, read_history=read_history)
 
     bridge = _recording_bridge()(f'joint-w{width}', seed=seed, factory=factory)
-    return _driver_class()(client, bridge, f'joint-{color}-{seed}')
+    return _driver_class()(client, bridge, game_id)
 
 
-def make(client, color, seed, arg):
+def make(client, color, seed, arg, *, history=None):
     """Arena argument is beam-width:sha256:local-checkpoint."""
     from hashlib import sha256
     from io import BytesIO
@@ -174,4 +200,4 @@ def make(client, color, seed, arg):
         raise ValueError('unknown joint checkpoint schema')
     model = JointModel(board_layout(), width=checkpoint['width'])
     model.load_state_dict(checkpoint['state_dict'], strict=True)
-    return research_driver(client, color, seed, model, width=int(width))
+    return research_driver(client, color, seed, model, width=int(width), history=history)

@@ -149,3 +149,66 @@ def test_smoke_gate_checks_candidate_timings_and_complete_rotations():
     rows[1]['diagnostics'][1][0]['ms'] = 20
     rows[1]['reply_fallbacks'][1] = 1
     assert not report(rows, cfg)['passed']
+
+
+def test_public_history_never_keeps_private_cards():
+    from scripts.joint_events import PublicHistory
+    from collections import deque
+    from tools.openhex.state import Seats
+
+    def stream(card):
+        h = PublicHistory.__new__(PublicHistory)
+        h.seats, h.events, h.cursor, h.dice = Seats(list('abcd')), deque(maxlen=48), -1, True
+        events = [dict(type='devCardBought', player='a', card=card),
+                  dict(type='resourcesDiscarded', player='b', resources={card: 2}),
+                  dict(type='resourceStolen', player='a', target='b', resource=card),
+                  dict(type='diceRolled', player='a', die1=2, die2=4)]
+        result = h.update([dict(seq=i, event=e) for i, e in enumerate(events)])
+        assert result[-1]['rolled'] == 6 and h.cursor == 3
+        assert result[1]['action'] == {'type': 'discard'}
+        with pytest.raises(ValueError, match='noncontiguous'):
+            h.update([dict(seq=5, event=events[0])])
+        return result
+    assert stream('ore') == stream('brick')
+
+
+def test_knight_projects_only_until_real_event_arrives():
+    bot = JointPolicy(Stub(), read_history=lambda: (7, ()))
+    obs = position()
+    seen = []
+
+    def rank(view, moves, standing=None):
+        seen.append(view.events)
+        return [0.] * len(moves)
+
+    bot.rank = rank
+    knight = dict(type='play_development', card='knight')
+    bot.pick('roll', replace(obs, phase='roll', actions=(knight,)), obs.seat)
+    robber = replace(obs, phase='robber', actions=(dict(type='move_robber', tile=1),))
+    bot.pick('robber', robber, obs.seat)
+    bot.pick('robber', robber, obs.seat)
+    assert seen == [(), (dict(seat=obs.seat, action=knight),), ()]
+
+
+def test_real_filtered_event_cursor():
+    torch = pytest.importorskip('torch')
+    if not Path('runs/external/openhex').exists():
+        pytest.skip('requires local OpenHex reference')
+    from tools.openhex.client import LocalTable
+    from scripts.joint_events import reader
+    from scripts.joint_beam import research_driver
+    from scripts.joint_model import JointModel
+    from scripts.t13_policy_data import board_layout
+
+    torch.manual_seed(172)
+    table = LocalTable(172)
+    color = table.colors[0]
+    client = table.client(color)
+    read = reader(client, 'local', dice=True)
+    assert read() == (-1, ())
+    driver = research_driver(client, color, 172, JointModel(board_layout(), width=16),
+                             width=1, history='corrected')
+    driver.step()
+    cursor, events = read()
+    assert cursor == 0 and events[0]['action']['type'] == 'build_settlement'
+    assert read() == (cursor, events)
