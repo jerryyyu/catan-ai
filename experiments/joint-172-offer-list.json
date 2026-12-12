@@ -1,0 +1,52 @@
+{
+  "stage": "Frozen #185 + #197. Test shortlist only on disjoint additional Greedy DEV games. Require paired game-bootstrap lower limits on offer and overall exact recall gains, and bounded ordinary recall loss in each cohort.",
+  "seed": 172211,
+  "bootstrap": 2000,
+  "minimum_offer_gain": 0.02,
+  "minimum_total_gain": 0.0,
+  "minimum_ordinary_gain": -0.01,
+  "intent_sha256": "f4bbee975e02b6c00563505bd386c3bc8f10f48ef5032c883cad18e2d84f0ced",
+  "inputs": [
+    "greedy-4",
+    "greedy-5",
+    "greedy-6",
+    "greedy-7",
+    "greedy-8",
+    "milestone-2",
+    "milestone-3"
+  ],
+  "cache_revisions": {
+    "greedy": "007e3686c087b3908f6e082dd374076cd3a2c3fe",
+    "milestone": "fa64239d67e5ae10d33444917ec8a8c1b955d13e"
+  },
+  "dev_modulus": 20,
+  "dev_residue": 19,
+  "fit_revision": "9eb1aa0181f7e48bd962e9156286aa159dcd2ed4",
+  "seed_sha256": {
+    "greedy-4": "1d647bed13411b819f3bb650585da8e7a8a8bc85abff0b1f94c3a34a30b0bc85",
+    "greedy-5": "37680399d38a09e1e734ec374adc5f8949cb62033b1f55fd0d39ec7e5574afc2",
+    "greedy-6": "8f62b3060424f17d7d7a6b820eca7f0b1dd92d125e56a388dea0f41a0c271dcb",
+    "greedy-7": "96299b0175274711da9672ed9c3af1f846f8fc383980c913c61ae0ed413d4b8b",
+    "greedy-8": "1596791f561bb402a488cd223baf42534bf0f56be29b92ae055553731f1b973e",
+    "milestone-2": "a550210733ed649219d033620db7839c96317091a37a59e9206c094b9a1d239d",
+    "milestone-3": "478d115d1e3e2c8d2bcbd700ed064285c97de951138de393e2c9d5530cb4306a"
+  },
+  "source_sha256": {
+    "greedy-4": "3db86cd5d51bd7f05c91d5c3fd28830f2c9a23f460bf65b93adaebc9eb2babee",
+    "greedy-5": "d86174b495062a3c7c866b95cdcb3f9741b29bb6d21f2eb49d2c4877e64d2d1a",
+    "greedy-6": "c29bbd0fe6fe1c551ce8c387bbd4caa4eecb6ac3185fce679768c3c574b95c0e",
+    "greedy-7": "694fd3f6e97cf12f3409ef44e450ef68360363183ca13cb08ad8028d9d71400c",
+    "greedy-8": "71f4a6f8b236ef14af9a2f4c5182f84d1c8def56fc025524f2ec0eee0d6d3801",
+    "milestone-2": "30c8dae0038e0a5aeda47e11814651eab10492cd1b18e2f72d13a56d052b327a",
+    "milestone-3": "7fded58ddecf9c151b3d76362572daccaa1191d59175ff6417bacbe3ce145be2"
+  },
+  "seal_sha256": {
+    "greedy-4": "3064c73a73309b8de0811258f3f0dbecb2273aa799ecb66bdb534f3a2265ca94",
+    "greedy-5": "fc01aaad121361a52fe990ca85beffe6dfa8a2a7ba4ecd6f2340f68539aa42e7",
+    "greedy-6": "dcde4f5860f2a79ed0b52811491df7218d7ab0b42e882083c40e72e1898f9d1c",
+    "greedy-7": "6add5de8fef51de6321212210b71298ef8fec25f261932f4ff65f7f75a8e6cca",
+    "greedy-8": "23ed5733efe55ddc3fbb01c48b90d4139f09f457b917c9d526f3c9b8131c3bb1",
+    "milestone-2": "f7a82c5ff204c888b4351500e8da5e20dd43b00f2f868671847da5a561a6aa56",
+    "milestone-3": "39fddda9ae5037a7c2401fc2c749864cce8ce29b9cf076bd88436da7f6b0c7db"
+  }
+}

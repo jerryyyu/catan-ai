@@ -1,0 +1,30 @@
+{
+  "seed": 172222,
+  "train_games": 1024,
+  "bootstrap": 2000,
+  "dev_modulus": 20,
+  "dev_residue": 19,
+  "inputs": [
+    "greedy-13",
+    "greedy-14"
+  ],
+  "shard_revisions": {
+    "greedy-13": "007e3686c087b3908f6e082dd374076cd3a2c3fe",
+    "greedy-14": "007e3686c087b3908f6e082dd374076cd3a2c3fe"
+  },
+  "source_sha256": {
+    "greedy-13": "9fb6c771ae3b72f11f27eee140277fdecc5867b3386e5253e18f153190fd3008",
+    "greedy-14": "29c762fae7f9fee538c1a4082be41237163b2f9f1c8000a134f1dd16dc98ae04"
+  },
+  "seed_sha256": {
+    "greedy-13": "6e7a3a6aabb978a8986797ba3e0189330e4d97810cdf091dd2415290c259ef7a",
+    "greedy-14": "0fb1f25a757e6409b570939e0eb69b953284907a4da0ccbf74aa11f2b9e32cbc"
+  },
+  "seal_sha256": {
+    "greedy-13": "4a0cf129fda2fddcb3028b257deba6531156b42f01bb07a109ecd58ada73f350",
+    "greedy-14": "a70ca0e07097826d41d7a0cef88b2c80f48cc1f4309bb9880cceb5c65a6b0129"
+  },
+  "ridge": 30,
+  "fit": "83406e6dadb9128f865e2a309c6088635f8c2ce0d4cbfc5124ac411299c6b4df",
+  "gate": "Primary: corrected unified actor probability must improve over T12s on all and late (7-9 public VP) end turns with positive paired game 95% lower bounds. Calibration-only and equal blend are diagnostic."
+}

@@ -1,0 +1,94 @@
+{
+  "kind": "openhex-arena",
+  "role": "dev",
+  "ladder_config": {
+    "victory_points": 10,
+    "discard_limit": 7,
+    "num_players": 4,
+    "robber_mode": "normal",
+    "dice_mode": "random"
+  },
+  "max_actions": 5000,
+  "analysis": {
+    "alpha": 0.0125,
+    "variance_floor": 0.25
+  },
+  "name": "joint-172-blend-arena",
+  "status": "ready",
+  "seeds": [
+    14780000,
+    384
+  ],
+  "stage": "DEV actor value ablation. Same #198 width 3 depth 8 plans, corrected event history, production trade hooks and opponents.",
+  "rationale": "Measure incremental gameplay strength of frozen #227 blend versus T12s scoring the same policy beam. No inference about beating production.",
+  "budget": "3072 games. Two low priority workers after #208. Both arms require p95 <= 2000 ms and no health failures.",
+  "artifacts": {
+    "joint": {
+      "stem": "runs/partner-172",
+      "npz_sha256": "967770330642613ecc6e04622cb24e12d388aac1a1a146dcb54fc43ade3f23c1",
+      "meta_sha256": "3147a52d8e347b20a7e5c6ce295e622ad4a34995cc57c62cc690d528e6bd69f5"
+    }
+  },
+  "matchups": [
+    {
+      "name": "blend",
+      "candidate": "plugin:scripts.joint_blend_arena:blend:runs/partner-172",
+      "opponents": [
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s"
+      ]
+    },
+    {
+      "name": "control",
+      "candidate": "plugin:scripts.joint_blend_arena:control:runs/partner-172",
+      "opponents": [
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s"
+      ]
+    }
+  ],
+  "power": {
+    "alternative_effect": 0.05,
+    "planning_sigma": 0.3,
+    "power": 0.8,
+    "source": "Previous T12 DEV paired SD 0.20784 over 240 seeds. Plan conservatively at 0.30 with variance floor 0.25."
+  },
+  "gates": [
+    {
+      "field": "blend",
+      "candidate": "blend",
+      "control": "control",
+      "min_lcb": 0.0,
+      "min_point": 0.03,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.05,
+      "planning_sigma": 0.3
+    }
+  ],
+  "fit": {
+    "receipt": "83406e6dadb9128f865e2a309c6088635f8c2ce0d4cbfc5124ac411299c6b4df",
+    "checkpoint": "30d2058dbd90390da6f9db52eb22e29b2cd5fdd6f6624a26be0123d99a460181",
+    "history": "corrected"
+  },
+  "multiplicity": 4,
+  "family": "Separate within-beam ablation, reserve four comparisons at alpha .0125. No pooled production claim.",
+  "blend_receipt": "d3fd2e3b1fbcba338f3b3e3e36e24dba1548fd0f361af6578005b723bb9f0f21",
+  "weights": [
+    -0.056172319610719876,
+    0.8663354377873722,
+    0.026297187822839706,
+    0.06939355439802627,
+    -0.07515889230268183,
+    0.0727589947750168,
+    0.020218507792446154,
+    -0.12205635673303808,
+    -0.10379011790393022,
+    -0.07950490078452498,
+    -0.3003973005471335,
+    0.062086824146200155
+  ],
+  "smoke": 14789999
+}

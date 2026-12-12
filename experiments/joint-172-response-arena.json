@@ -1,0 +1,72 @@
+{
+  "kind": "openhex-arena",
+  "role": "dev",
+  "ladder_config": {
+    "victory_points": 10,
+    "discard_limit": 7,
+    "num_players": 4,
+    "robber_mode": "normal",
+    "dice_mode": "random"
+  },
+  "max_actions": 5000,
+  "analysis": {
+    "alpha": 0.00625,
+    "variance_floor": 0.25
+  },
+  "name": "joint-172-response-arena",
+  "status": "ready",
+  "seeds": [
+    14810000,
+    416
+  ],
+  "stage": "Paired exploratory DEV of the #240 original incoming trade response, including #234 counter terms. Other decisions remain production.",
+  "rationale": "Verified #239 offline and #240 local integration. Require +3pp and positive LCB, with alpha .05/8 accounting for the seven prior production contrasts and this one. No promotion.",
+  "budget": "416 boards, 3328 games. One low-priority Mini worker after #241. Require zero failures, defaults, rejections or truncations, candidate and reply p95 <=2 seconds.",
+  "artifacts": {
+    "reply": {
+      "stem": "runs/response-172",
+      "npz_sha256": "3eef610c1c00c0c32595dcd6e88080d4f3ba5d92c87b7eb552e09bef68e0ca82",
+      "meta_sha256": "558900397256dc31c2d5032ee3ceaef856d0a938402d2a149d08e08cc7a2b646"
+    }
+  },
+  "matchups": [
+    {
+      "name": "hybrid",
+      "candidate": "plugin:scripts.joint_response_arena:driver:runs/response-172",
+      "opponents": [
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s"
+      ]
+    },
+    {
+      "name": "production",
+      "candidate": "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+      "opponents": [
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s"
+      ]
+    }
+  ],
+  "power": {
+    "alternative_effect": 0.05,
+    "planning_sigma": 0.3,
+    "power": 0.8,
+    "source": "Earlier T12 DEV paired board SD .20784. Conservative .30 planning SD, floor .25, alpha .05/8."
+  },
+  "gates": [
+    {
+      "field": "production",
+      "candidate": "hybrid",
+      "control": "production",
+      "min_lcb": 0.0,
+      "min_point": 0.03,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.05,
+      "planning_sigma": 0.3
+    }
+  ],
+  "multiplicity": 8
+}
