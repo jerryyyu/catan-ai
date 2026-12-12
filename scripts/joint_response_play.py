@@ -67,7 +67,10 @@ def select(head, graph, tokens, logits, masks, terms):
 
 def driver(*, client, color, seed, arg):
     seat = original(client=client, color=color, seed=seed, arg='runs/models')
-    head = load_head(arg)
+    return attach(seat, load_head(arg))
+
+
+def attach(seat, head):
 
     @torch.inference_mode()
     def choose(models, obs, moves, audit):

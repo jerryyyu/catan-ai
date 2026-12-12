@@ -119,11 +119,15 @@ class CounterDriver(SeatDriver):
 
 
 def driver(*, client, color, seed, arg):
+    return make_seat(client, color, seed, load(arg))
+
+
+def make_seat(client, color, seed, models):
     if seed % 4:
         raise ValueError('expected candidate slot')
     game_id = f'arena-{seed//16}-r{seed//4%4}-{color}'
     seat = CounterDriver(client, _recording_bridge()(PRODUCTION, seed=seed), game_id)
-    seat.models = load(arg)
+    seat.models = models
     seat.history = reader(client, game_id, dice=True)
     return seat
 
