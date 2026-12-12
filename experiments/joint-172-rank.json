@@ -1,0 +1,15 @@
+{
+  "stage": "Picker-only DEV on Greedy continuation shard 1, disjoint from #201 shard 0. Sample end-turn decisions too when an eligible plan exists. Same production, union and bounded policy rerank on matched positions. No strength claim.",
+  "fit_revision": "9eb1aa0181f7e48bd962e9156286aa159dcd2ed4",
+  "seed": 172203,
+  "width": 4,
+  "depth": 5,
+  "games": 102,
+  "sample_per_game": 16,
+  "bootstrap": 4000,
+  "shard": 1,
+  "prior_weight": 0.05,
+  "max_penalty": 0.15,
+  "gate": "Require positive lower endpoints for both paired game bootstrap 95% intervals of top-one teacher agreement gain versus production and union. Require purchase recall at least production, zero lost production starts, valid choices and picker p95 below 2s.",
+  "max_p95_ms": 2000
+}
