@@ -1,0 +1,131 @@
+"""Full-game joint supervision from event-verified OpenHex logs."""
+
+from collections import namedtuple
+from dataclasses import replace
+from itertools import combinations_with_replacement
+
+from catan_ai.engine import RESOURCES
+from catan_ai.unified_history import HISTORY
+from scripts.joint_inputs import bundle, joint_inputs
+from scripts.openhex_clone_data import GameExtractor, fold_steps, ohr, res_map
+from tools.openhex.clone import discard_sets, offer_candidates, offer_key
+
+Candidate = namedtuple('Candidate', 'action')
+
+
+def menu(decision, obs, *, made=(), max_offers=0, acceptors=()):
+    """Broadcast offers have no fixed partner. Confirmations select a public acceptor."""
+    hand = obs.players[obs.seat].resources
+    if decision == 'offer_settle':
+        return [dict(type='settle', partner=p) for p in [None, *sorted(acceptors)]]
+    if decision == 'discard':
+        return [dict(type='discard', resources={r.value: n for r, n in cards.items()})
+                for cards in discard_sets(hand, obs.discard_remaining[obs.seat])]
+    moves = list(obs.actions)
+    if decision == 'actions' and len(made) < max_offers:
+        for give, receive, _ in offer_candidates(obs, obs.seat, made):
+            moves.append(dict(type='offer_trade', give={r.value: n for r, n in give.items()},
+                              receive={r.value: n for r, n in receive.items()}))
+        for card in RESOURCES:
+            if not hand[card]:
+                continue
+            give = {card.value: 1}
+            for a, b in combinations_with_replacement([r for r in RESOURCES if r != card], 2):
+                receive = {a.value: 2} if a == b else {a.value: 1, b.value: 1}
+                if offer_key(give, receive) not in made:
+                    moves.append(dict(type='offer_trade', give=give, receive=receive))
+    return moves
+
+
+class JointExtractor(GameExtractor):
+    """Reuse the bridge's action mapping and turn bookkeeping, without T9 inference."""
+
+    def __init__(self, replay):
+        super().__init__(replay, {p['name'] for p in replay['players']}, 3, self, False)
+        self.order = replay['turnOrder']
+        self.history = []
+        self.rows = []
+
+    def view(self, state, color):
+        from openhex.json_codec import to_json
+        full = to_json(state)
+        # Capture privileged counts as labels only, before filtering the actor view.
+        hands = {p['color']: bundle(res_map(p['hand'])) for p in full['players']}
+        seat = self.order.index(color)
+        self.belief = [hands[self.order[(seat + i) % 4]] for i in range(1, 4)]
+        return ohr.seat_view(full, color)
+
+    def build(self, decision, obs, seat, *, offer=None, **kwargs):
+        options = menu(decision, obs, **kwargs)
+        self.pending.append((obs, options, offer))
+        return [Candidate(action) for action in options]
+
+    def on_action(self, state, action):
+        self.pending = []
+        super().on_action(state, action)
+        if self.unmapped:
+            raise ValueError(f'unmapped decisions: {self.unmapped}')
+        if len(self.pending) != len(self.decisions):
+            raise ValueError('missing decision context')
+        for (obs, options, offer), row in zip(self.pending, self.decisions):
+            seat = obs.seat
+            if seat != self.order.index(row['color']):
+                raise ValueError('seat order changed')
+            view = replace(obs, events=tuple(self.history[-HISTORY:]))
+            inputs = joint_inputs(view, candidates=options, settlement_offer=offer)
+            index = row['chosen']
+            labels = dict(policy=index if len(options) > 1 else -100, belief=self.belief)
+            self.rows.append((inputs, labels, seat, row['decision']))
+            chosen = options[index]
+            # A discard bundle is private even after the action.
+            public = dict(type='discard') if chosen['type'] == 'discard' else chosen
+            self.history.append(dict(seat=seat, action=public))
+        self.decisions.clear()
+
+
+def openhex_rows(replay):
+    extractor = JointExtractor(replay)
+    final = fold_steps(replay, extractor.on_action)
+    winner = final.winner.value
+    bots = {p['color']: p['botId'] for p in replay['players']}
+    if len(bots) != 4 or bots[winner] != replay['winnerBotId']:
+        raise ValueError('winner mismatch')
+    rows = []
+    for inputs, labels, seat, phase in extractor.rows:
+        labels['value'] = (extractor.order.index(winner) - seat) % 4
+        # The setup road decision is the same actor's post-settlement state.
+        if phase == 'setup_road':
+            labels['placement_value'] = labels['value']
+        rows.append((inputs, labels))
+    return rows
+
+
+CONTINUATION_SHA = 'd46d641876d4996fed006119f675060ef9f395308cde5e70069f063d72f1b909'
+CONTINUATION_HEAD = 'a5abec3c907fb6bbc1b848ff16b3c3bf2095c7d5'
+
+
+def continuation_games(root, index):
+    """Only fully sealed shards guaranteed in train even if every prior attempt succeeded."""
+    import gzip
+    import hashlib
+    import json
+    from scripts.openhex_build import verify
+    from scripts.openhex_catanrl_corpus import verify_shard
+
+    raw = (root / 'ready.json').read_bytes()
+    if hashlib.sha256(raw).hexdigest() != CONTINUATION_SHA:
+        raise ValueError('unknown continuation declaration')
+    cfg = json.loads(raw)
+    if index < 0 or (index + 1) * cfg['shard_games'] > cfg['selection']['train_completed_games']:
+        raise ValueError('shard could intersect held-out games')
+    receipt, inventory, _ = verify_shard(root, index, cfg, CONTINUATION_SHA)
+    if (receipt['source'] != {'head': CONTINUATION_HEAD, 'dirty': False}
+            or receipt['openhex'] != verify() or receipt['comparator']['variant'] != cfg['variant']):
+        raise ValueError('continuation producer mismatch')
+    records = (g for g in receipt['games'] if g['exported'])
+    with gzip.open(root / f'shard-{index:05d}.jsonl.gz') as stream:
+        for game, entry, line in zip(records, inventory, stream, strict=True):
+            if entry['seed'] != game['seed'] or hashlib.sha256(line).hexdigest() != entry['sha256']:
+                raise ValueError('replay changed after verification')
+            if game['native_fallbacks'] == 0:
+                yield json.loads(line)
