@@ -63,3 +63,35 @@ def test_seal_and_game_split(tmp_path):
         path.write_bytes(b'changed')
         with pytest.raises(ValueError):
             inventory(tmp_path, cfg, stack)
+
+
+def test_greedy_weight_masks_invalid_rows_and_scales_gradient():
+    from scripts.joint_fit import weighted_policy
+    scores = torch.zeros((3, 2), requires_grad=True)
+    targets = torch.tensor([0, 0, -100])
+    weights = torch.tensor([1., 4., 4.])
+    loss = weighted_policy(scores, targets, weights)
+    loss.backward()
+    assert torch.equal(scores.grad[0] * 4, scores.grad[1])
+    assert scores.grad[2].abs().sum() == 0
+    assert weighted_policy(scores, torch.full_like(targets, -100), weights).item() == 0
+
+
+def test_weight_gate_checks_both_sources_and_rejects_unpaired_labels():
+    from scripts.joint_fit import comparison
+    cfg = dict(minimum_relative_nll_gain=.05)
+    arm = dict(minimum_greedy_reduction=.02, maximum_t13_regression=.05)
+
+    def result(greedy, t13):
+        metrics = {k: dict(n=2, masked=1, uniform=2., nll=v, relative_gain=1-v/2.)
+                   for k, v in [('greedy', greedy), ('t13', t13)]}
+        return [dict(metrics=metrics, train_rows=4)]
+
+    control = dict(epochs=result(1., 1.))
+    assert comparison(control, result(.97, 1.04), arm, cfg)['passed']
+    assert not comparison(control, result(.97, 1.06), arm, cfg)['passed']
+    assert not comparison(control, result(.99, .99), arm, cfg)['passed']
+    changed = result(.97, 1.)
+    changed[0]['metrics']['greedy']['n'] += 1
+    with pytest.raises(ValueError, match='unpaired evaluation'):
+        comparison(control, changed, arm, cfg)
