@@ -52,8 +52,8 @@ def driver(*, client, color, seed, arg):
     game_id = candidate_game_id(seed, color)
     history = reader(client, game_id, dice=True)
     model = load(arg)
-    bridge = _recording_bridge()('joint-w1', seed=seed, factory=lambda _: policy)
     policy = JointPolicy(model, width=1, depth=1, read_history=history)
+    bridge = _recording_bridge()('joint-w1', seed=seed, factory=lambda _: policy)
     decide, settle = bridge.decide, policy.settle
 
     def timed(*args, **kwargs):
@@ -73,6 +73,29 @@ def driver(*, client, color, seed, arg):
     return _driver_class()(client, bridge, game_id)
 
 
+def validate(row, field):
+    seat = row['rotation']
+    if not healthy(row) or row['candidate_won'] != (row['winner_position'] == seat):
+        raise ValueError(f"unhealthy game {row['seed']} rotation {seat}: {row['crash']}")
+    if field == 'greedy':
+        diagnostics = row['plugin_diagnostics']
+        if set(diagnostics) != {str(i) for i in range(4) if i != seat} or any(
+            d[key] for d in diagnostics.values() for key in ('errors', 'native_fallbacks', 'replay_mismatches')
+        ):
+            raise ValueError('Greedy seat failure')
+
+
+def verify(field, folder):
+    cfg = json.loads(spec(field).read_bytes())
+    for arm in cfg['matchups']:
+        receipt = json.loads((folder / (arm['name'] + '.json')).read_bytes())
+        if receipt['config'] != cfg or receipt['matchup'] != arm:
+            raise ValueError('changed matchup')
+        for row in receipt['per_game']:
+            validate(row, field)
+    verify_screen(folder, spec(field))
+
+
 def smoke(field, out):
     cfg = json.loads(spec(field).read_bytes())
     base = json.loads(spec('production').read_bytes())
@@ -86,7 +109,8 @@ def smoke(field, out):
     for rotation in range(4):
         row, _ = play_game(cfg['smoke_seed'], rotation, [m['candidate'], *m['opponents']], cfg['max_actions'])
         measured = [d['candidate_ms'] for d in row['diagnostics'][rotation] if 'candidate_ms' in d]
-        if not healthy(row) or not measured:
+        validate(row, field)
+        if not measured:
             raise ValueError(f"unhealthy rotation {rotation}: {row['crash']}")
         times.extend(measured)
         rows.append(row)
@@ -104,6 +128,6 @@ if __name__ == '__main__':
     if mode == 'smoke':
         smoke(field, Path(target))
     elif mode == 'verify':
-        verify_screen(Path(target), spec(field))
+        verify(field, Path(target))
     else:
         raise SystemExit('expected smoke or verify')
