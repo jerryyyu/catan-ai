@@ -19,6 +19,7 @@ from scripts.joint_cache import LABELS, unpack
 from scripts.joint_inputs import HEADS, KINDS
 from catan_ai.unified_graph_features import PHASES
 from scripts.joint_model import JointModel, joint_losses
+from scripts.joint_proposal import ProposalModel, compare_gate, proposal_counts, rates
 from scripts.t13_policy_data import board_layout
 from tools.openhex.arena import source_revision
 
@@ -105,6 +106,7 @@ def evaluate(model, entries, archives, cfg, device):
     model.eval()
     totals = Counter()
     groups = defaultdict(Counter)
+    offers = Counter()
     for rows in batches(entries, archives, cfg, 0):
         x, y = tensors(rows, device)
         out = model(*x)
@@ -118,6 +120,7 @@ def evaluate(model, entries, archives, cfg, device):
             continue
         logits = out['policy'].cpu()[valid]
         target = y['policy'].cpu()[valid]
+        offers.update(proposal_counts(logits, x[2][:, :, 1].cpu()[valid], x[3].cpu()[valid], target))
         nll = torch.nn.functional.cross_entropy(logits, target, reduction='none')
         uniform = x[3].cpu()[valid].sum(-1).float().log()
         picks = logits.topk(min(4, logits.shape[1]), dim=1).indices.eq(target[:, None])
@@ -134,7 +137,7 @@ def evaluate(model, entries, archives, cfg, device):
         return dict(n=bucket['n'], relative_gain=1 - bucket['nll'] / bucket['uniform'],
                     **{k: bucket[k] / bucket['n'] for k in ('uniform', 'nll', 'top1', 'top4')})
 
-    return dict(**report(totals), masked=totals['masked'],
+    return dict(**report(totals), proposals=rates(offers) if 0 < offers['positives'] < offers['n'] else None, masked=totals['masked'],
                 value_nll=totals['value']/totals['value_count'],
                 placement_value_nll=totals['placement_value']/totals['placement_value_count'],
                 decisions={k: report(v) for k, v in groups.items()})
@@ -164,7 +167,7 @@ def comparison(control, logs, arm, cfg):
         and all(m['relative_gain'] >= cfg['minimum_relative_nll_gain'] for m in new.values())))
 
 
-def train(root, config, out, device, control_dir=None):
+def train(root, config, out, device, control_dir=None, *, proposal=False):
     start = time.monotonic()
     revision = source_revision()
     if BACKEND != 'cython' or revision['dirty']:
@@ -177,11 +180,16 @@ def train(root, config, out, device, control_dir=None):
     out.mkdir(parents=True, exist_ok=False)
     with ExitStack() as stack:
         archives, hashes, roles = inventory(root, cfg, stack)
+        if proposal and control_dir is None:
+            raise ValueError('proposal arm requires a matched control')
         arm = None
         if control_dir is not None:
-            arm = json.loads(Path('experiments/joint-172-weight.json').read_bytes())
+            tag = 'proposal' if proposal else 'weight'
+            arm = json.loads(Path(f'experiments/joint-172-{tag}.json').read_bytes())
             control_sha = sha256(control_dir / 'DONE.json')
             control = json.loads((control_dir / 'DONE.json').read_bytes())
+            if proposal and control_sha != arm['control_sha256']:
+                raise ValueError('unexpected proposal control')
             if (control['revision'] != dict(head=arm['control_revision'], dirty=False)
                     or control['device'] != device or control['inputs'] != hashes or control['config'] != cfg
                     or control['roles'] != json.loads(json.dumps(roles))
@@ -189,22 +197,34 @@ def train(root, config, out, device, control_dir=None):
                     or any(sha256(control_dir / f"epoch-{e['epoch']}.pt") != e['sha256']
                            for e in control['epochs'])):
                 raise ValueError('incompatible control fit')
-        model = JointModel(board_layout(), width=cfg['width']).to(device)
+        weighted = arm is not None and not proposal
+        model_type = ProposalModel if proposal else JointModel
+        model = model_type(board_layout(), width=cfg['width']).to(device)
+        schema = 'joint-172-proposal-v1' if proposal else 'joint-172-v1'
+        if proposal:
+            baseline = JointModel(board_layout(), width=cfg['width'])
+            path = control_dir / f"epoch-{cfg['epochs']}.pt"
+            baseline.load_state_dict(torch.load(path, map_location='cpu', weights_only=True)['state_dict'])
+            entries = [(s, k) for s, k in roles['dev'] if s.startswith('greedy-')]
+            flat = evaluate(baseline.to(device), entries, archives, cfg, device)
+            if abs(flat['nll'] - control['epochs'][-1]['metrics']['greedy']['nll']) > 1e-4:
+                raise ValueError('failed to reproduce flat control')
+            del baseline
         optimizer = torch.optim.AdamW(model.parameters(), lr=cfg['lr'])
         logs = []
         for epoch in range(1, cfg['epochs'] + 1):
             model.train()
             count = 0
             began = time.monotonic()
-            for i, rows in enumerate(batches(roles['train'], archives, cfg, epoch, weighted=arm is not None)):
-                if arm is not None:
+            for i, rows in enumerate(batches(roles['train'], archives, cfg, epoch, weighted=weighted)):
+                if weighted:
                     weights = torch.tensor([arm['policy_source_weights'][r[-1]] for r in rows], device=device)
                     rows = [r[:-1] for r in rows]
                 x, y = tensors(rows, device)
                 optimizer.zero_grad(set_to_none=True)
                 prediction = model(*x)
                 losses = joint_losses(prediction, y)
-                if arm is not None:
+                if weighted:
                     losses['policy'] = weighted_policy(prediction['policy'], y['policy'], weights)
                 loss = sum(cfg['weights'][k] * v for k, v in losses.items())
                 loss.backward()
@@ -217,7 +237,7 @@ def train(root, config, out, device, control_dir=None):
                 torch.mps.synchronize()
             elapsed = time.monotonic() - began
             path = out / f'epoch-{epoch}.pt'
-            publish(path, lambda p: torch.save(dict(schema='joint-172-v1', width=cfg['width'],
+            publish(path, lambda p: torch.save(dict(schema=schema, width=cfg['width'],
                                                     state_dict=model.state_dict()), p))
             metrics = {}
             for source in sorted(set(name.split('-')[0] for name in archives)):
@@ -240,6 +260,10 @@ def train(root, config, out, device, control_dir=None):
             if sha256(control_dir / 'DONE.json') != control_sha:
                 raise ValueError('changed control receipt')
             result = comparison(control, logs, arm, cfg)
+            if proposal:
+                result['flat_proposals'] = flat['proposals']
+                result['gate_passed'] = compare_gate(flat['proposals'], metrics['greedy']['proposals'], arm)
+                result['passed'] = result['passed'] and result['gate_passed']
             done.update(arm=arm, comparison=result, passed=result['passed'],
                         control_sha256=control_sha)
         publish(out / 'DONE.json', lambda p: p.write_text(json.dumps(done, allow_nan=False)))
@@ -251,6 +275,9 @@ if __name__ == '__main__':
     parser.add_argument('config', type=Path)
     parser.add_argument('out', type=Path)
     parser.add_argument('--device', choices=['cpu', 'mps'], required=True)
-    parser.add_argument('--weight-against', type=Path)
+    variants = parser.add_mutually_exclusive_group()
+    variants.add_argument('--weight-against', type=Path)
+    variants.add_argument('--proposal-against', type=Path)
     args = parser.parse_args()
-    train(args.root, args.config, args.out, args.device, args.weight_against)
+    train(args.root, args.config, args.out, args.device, args.weight_against or args.proposal_against,
+          proposal=args.proposal_against is not None)
