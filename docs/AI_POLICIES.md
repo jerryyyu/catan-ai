@@ -203,11 +203,12 @@ review.
 Jerry selected the 158,586-game hybrid on December 12. This was an owner decision.
 No strength gate passed. The 384-board #283 diagnostic (replacement run after HOLD)
 gave 266/1,536 wins against three Greedy bots versus 232 for T12s and 239 for #205.
-The +2.21 pp comparison missed +3 pp. The nominal lower bound against #205 was
-−0.34 pp. Those bounds omit family adjustment. The frozen #294 screen documents
-the separate T12s field. Keep its result separate from the promotion decision.
+The +2.21 pp comparison with T12s (nominal LB +0.115 pp) missed +3 pp.
+Against #205 the lift was +1.76 pp (nominal LB −0.34 pp). Those bounds omit family adjustment. The frozen #294 screen documents
+the separate three-T12s field, unmeasured at promotion. Keep its result separate from the promotion decision.
 
-Original hybrid context only. The #238 confirmation scored 836/3,072 vs 768/3,072
+The original hybrid gained +3.32 pp in #205 and +2.25 pp against three Greedy
+opponents in #208. The #238 confirmation scored 836/3,072 vs 768/3,072
 (+2.21 pp, adjusted lower bound +0.003 pp), below the +3 pp gate.
 Verified verdict SHA-256 values for #283 and #238 respectively are
 `0302bb9e0179bd8be356dd1a003700e954be4d577023719f97ba6dbe9d3a8399`

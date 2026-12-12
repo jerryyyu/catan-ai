@@ -7,8 +7,10 @@ import pytest
 
 from catan_ai import api, hybrid_serving as hs
 from catan_ai.bots import make_policy
+import test_p1_t10_serving
 from catan_ai.engine import BACKEND
 
+served_tmp = test_p1_t10_serving.served_tmp
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -64,3 +66,139 @@ def test_real_exports_recovery_and_live_fallback(tmp_path, monkeypatch):
             api.load_session(gid)
         assert exc.value.status_code == 409
     assert api.served_default()[0] == api.T12S_POLICY
+
+
+def test_dependency_mismatch_stops_import(monkeypatch):
+    hs._verify_dependencies()
+    monkeypatch.setitem(hs.DEPENDENCIES, 'scripts/joint_union.py', '0' * 64)
+    with pytest.raises(ValueError, match='joint_union'):
+        hs._runtime(b'')
+
+
+@pytest.fixture
+def release_fixture(served_tmp, monkeypatch, tmp_path):
+    from catan_ai.openhex_tuned import OpenHexTunedP1T12sPlanner
+
+    class StubPlanner(OpenHexTunedP1T12sPlanner):
+        enabled = ranking = E = T = True
+        broken = False
+
+        def __init__(self, rng, model, picker, read_history):
+            super().__init__(rng)
+
+        def choose(self, view, seat):
+            if self.enabled and self.broken:
+                self.rng.random()
+                self._oh_made.append('partial')
+                raise ValueError('bad prior')
+            return super().choose(view, seat)
+
+    def runtime(raw):
+        if raw == b'bad model':
+            raise RuntimeError('load error')
+        return StubPlanner, None
+
+    monkeypatch.setattr(hs, '_runtime', runtime)
+    monkeypatch.setattr(hs, 'CHECKPOINTS', tmp_path)
+
+    def install(name, raw):
+        stem = hs.RELEASES[name][0]
+        digest = hashlib.sha256(raw).hexdigest()
+        meta = json.dumps({'npz_sha256': digest}).encode()
+        (tmp_path / f'{stem}.npz').write_bytes(raw)
+        (tmp_path / f'{stem}.meta.json').write_bytes(meta)
+        monkeypatch.setitem(hs.RELEASES, name, (stem, digest, hashlib.sha256(meta).hexdigest()))
+
+    install(hs.PRIMARY, b'primary')
+    install(hs.ORIGINAL, b'original')
+    return StubPlanner, install
+
+
+@pytest.mark.skipif(BACKEND != 'python', reason='API checkpoint')
+def test_model_load_and_replay_refusal(release_fixture):
+    _, install = release_fixture
+    install(hs.PRIMARY, b'bad model')
+    assert api.served_default() == (hs.ORIGINAL, api.HYBRID_UNAVAILABLE)
+    gid = api.create_game(api.NewGame(seed=4, human_seat=1))['game_id']
+    assert api.sessions.pop(gid).metadata['opponent'] == hs.ORIGINAL
+    install(hs.ORIGINAL, b'changed')
+    with pytest.raises(api.HTTPException) as exc:
+        api.load_session(gid)
+    assert exc.value.status_code == 409
+    install(hs.ORIGINAL, b'bad model')
+    assert api.served_default() == (api.T12S_POLICY, api.BOTH_UNAVAILABLE)
+
+
+@pytest.mark.skipif(BACKEND != 'python', reason='API checkpoint')
+def test_midgame_fallback_replays_when_fault_clears(release_fixture, caplog):
+    from fastapi.testclient import TestClient
+    planner, _ = release_fixture
+    client = TestClient(api.app)
+    result = client.post('/api/games', json={'seed': 79}).json()
+    gid = result['game_id']
+    url = f'/api/games/{gid}'
+    state = result['state']
+    planner.broken = True
+    for _ in range(2):
+        response = client.post(url + '/actions', json={'action': state['legal_actions'][0]})
+        assert response.status_code == 200
+        state = response.json()
+    assert 'switching to T12s' in caplog.text
+    session = api.sessions.pop(gid)
+    assert [r['seat'] for r in session.trace if r.get('fallback') == api.T12S_POLICY] == [1, 2, 3]
+    planner.broken = False
+    response = client.get(url)
+    assert response.status_code == 200 and response.json() == state
+    for seat, bot in api.sessions[gid].bots.items():
+        assert not bot.enabled and bot.rng.getstate() == session.bots[seat].rng.getstate()
+        assert 'partial' not in bot._oh_made
+
+
+def _redealt_action():
+    import random
+    from catan_ai.engine import Game, Resource
+    from catan_ai.observation import Observation
+    from test_openhex_tuned import _scramble
+
+    game = Game.new(list('abcd'), 79)
+    while game.phase.startswith('setup'):
+        game.apply(game.current, game.legal_actions(game.current)[0])
+    game.phase = 'actions'
+    seat = game.current
+    for i, player in enumerate(game.players):
+        player.resources = {r: (1 if i == seat else int(j == i) * 3) for j, r in enumerate(Resource)}
+    other = _scramble(game, seat, random.Random(12))
+    assert any(x.resources != y.resources for x, y in zip(game.players, other.players, strict=True))
+    views = [Observation.from_game(g, seat) for g in (game, other)]
+    assert views[0] == views[1]
+    return game, seat, views
+
+
+@pytest.mark.skipif(BACKEND != 'python', reason='API checkpoint')
+def test_hybrid_hidden_redeal(release_fixture):
+    _, seat, views = _redealt_action()
+    a, b = [make_policy(hs.PRIMARY, 5).choose(view, seat) for view in views]
+    assert a == b
+
+
+@pytest.mark.skipif(BACKEND != 'python', reason='API checkpoint')
+def test_real_prior_failure_and_hidden_hands(monkeypatch):
+    pytest.importorskip('torch')
+    if not (hs.CHECKPOINTS / 'u158.npz').exists():
+        pytest.skip('local 158k export absent')
+    game, seat, views = _redealt_action()
+    hybrid = make_policy(hs.PRIMARY, 5)
+    assert hybrid.choose(views[0], seat) == make_policy(hs.PRIMARY, 5).choose(views[1], seat)
+    expected = make_policy(api.T12S_POLICY, 5).choose(views[0], seat)
+
+    def fail(*args):
+        raise RuntimeError('injected prior failure')
+
+    monkeypatch.setattr(type(hybrid), '_prior_scores', fail)
+    session = api.Session(game, (seat + 1) % 4, {seat: make_policy(hs.PRIMARY, 5)},
+                          metadata={'opponent': hs.PRIMARY})
+    # Stop immediately after the first transition.
+    with pytest.raises(RuntimeError, match='decision cap'):
+        api.advance_bots(session, decision_cap=1)
+    assert session.trace[0]['fallback'] == api.T12S_POLICY
+    assert session.trace[0]['action'] == expected

@@ -5,7 +5,7 @@ import os
 import re
 import secrets
 import time
-from copy import deepcopy
+from copy import copy, deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from threading import RLock
@@ -93,7 +93,14 @@ def load_session(game_id):
     for row in record['trace']:
         seat = row['seat']
         if seat != human_seat:
-            chosen = bots[seat].choose(Observation.for_policy(game, seat, bots[seat]), seat)
+            if row.get('fallback') == T12S_POLICY and record['opponent'] in hybrid_serving.RELEASES:
+                bots[seat] = _base_planner(bots[seat])
+            try:
+                chosen = bots[seat].choose(Observation.for_policy(game, seat, bots[seat]), seat)
+            except Exception as exc:
+                if record['opponent'] not in hybrid_serving.RELEASES:
+                    raise
+                raise HTTPException(409, 'Saved hybrid decision unavailable. Record preserved.') from exc
             if chosen != row['action']:
                 raise HTTPException(409, 'Saved bot decisions do not replay; record is preserved.')
         game.apply(seat, row['action'])
@@ -366,15 +373,41 @@ class ActionBody(BaseModel):
     action: dict
 
 
+def _base_planner(bot):
+    """Snapshot the T12s path before a potentially stateful neural decision."""
+    base = copy(bot)
+    base.rng = copy(bot.rng)
+    base.stats = bot.stats.copy()
+    if hasattr(bot, '_oh_made'):
+        base._oh_made = list(bot._oh_made)
+    # UnionPlanner and RankedPlanner delegate to their T12s parent in this mode.
+    base.ranking = base.enabled = False
+    base.prior = None
+    return base
+
+
 def advance_bots(session: Session, decision_cap: int = 200) -> None:
     decisions = 0
     while session.game.winner is None and session.game.current != session.human_seat:
         seat = session.game.current
         started = time.perf_counter()
-        action = session.bots[seat].choose(Observation.for_policy(session.game, seat, session.bots[seat]), seat)
+        bot = session.bots[seat]
+        view = Observation.for_policy(session.game, seat, bot)
+        transition = {}
+        if session.metadata.get('opponent') in hybrid_serving.RELEASES and bot.enabled:
+            base = _base_planner(bot)
+            try:
+                action = bot.choose(view, seat)
+            except Exception:
+                logging.getLogger(__name__).exception('Hybrid inference failed for seat %d, switching to T12s', seat)
+                action = base.choose(view, seat)
+                session.bots[seat] = base
+                transition['fallback'] = T12S_POLICY
+        else:
+            action = bot.choose(view, seat)
         session.game.apply(seat, action)
         session.trace.append({'seat': seat, 'action': deepcopy(action),
-                              'seconds': time.perf_counter() - started, 'actor': 'bot'})
+                              'seconds': time.perf_counter() - started, 'actor': 'bot', **transition})
         decisions += 1
         if decisions >= decision_cap:
             raise RuntimeError("bot decision cap reached")

@@ -17,6 +17,51 @@ RELEASES = {
 PICKER = dict(width=4, depth=5, prior_weight=.05, max_penalty=.15)
 
 
+# Included in the source-bound parameter checkpoint. Changes to these dependencies
+# require explicit release review even though they live outside src/catan_ai.
+TORCH_VERSION = '2.15.0'
+DEPENDENCIES = {
+    "scripts/artifact_guard.py": "eac91dcc5d2c0b594486875770c523e7dc76a1564391bfe0d77e5fb748886289",
+    "scripts/direct_shards.py": "b42108ca0c315487f0c1345e3d5521fabde0045aa2d306b6703e013df7b135a2",
+    "scripts/joint_beam.py": "74f454fb3f234dd9de9e4c7daf504603f6fc8ce42ec1bdb68507b6594ef1d919",
+    "scripts/joint_cache.py": "64846e3a20079a73870a3457ef57ac8e9676f84e0625cdac6aff9f031a20860b",
+    "scripts/joint_fit.py": "012f2bb565aba10866eb79333a4b53482909835ca1b66f5c967b8b4ed812e03d",
+    "scripts/joint_inputs.py": "c9a3228fc6de30e14f2703d777ad44ba8cb37c37550cbab087c192a565d38a3d",
+    "scripts/joint_model.py": "f80e1c817346a69df99416317338b5c56af512896e8ee066f54e26b91bf2cb38",
+    "scripts/joint_native.py": "38079cfc724dcbb327aa7efe111afc92a45e3d13d7b82490f98e88e8f417f816",
+    "scripts/joint_openhex.py": "040b713766f684c3b3fa3bfd656fefa486e032fb92a8e8f608ff39f427d11007",
+    "scripts/joint_proposal.py": "75d2b1672627d74fe8466888df8059791c02494e57dd317b729bc7a55e435826",
+    "scripts/joint_rank.py": "b01abc1815b3fffc5b46c2fc530d8938034de6bda09ddcf8763984c4fae57c36",
+    "scripts/joint_routing.py": "fa3957891396b78448098ac3e741e938c0529bc45617755ac64e6b214aef7351",
+    "scripts/joint_union.py": "ef4603f919dad864b8c1b04b8ee554d06511580fc363070c4362b6348ef685ae",
+    "scripts/openhex_clone_data.py": "426d44910ba8d63a1ffe3d670c6e27fd04378ed61f9990fd41b1126670d83912",
+    "scripts/t13_policy_data.py": "8b13747f51fbe7a918b273e7ddfa9c1636b50ec7758a8a3e79b6639cf87e1861",
+    "tools/openhex/__init__.py": "c5f0216c0f39c5ebf7ca8ef57bdde65a903ab704b3309fcb51d804b58015ec79",
+    "tools/openhex/arena.py": "55ef240bb1e09eea59ae456d26f950e81919e3a53f628f27232525f0a553ba96",
+    "tools/openhex/board.py": "d19a78a15e5f3545234fa48da8db5e5a4570548ce35ec52bb4da432c786d39b5",
+    "tools/openhex/client.py": "dd89969109cfb1f279c09dc2c071cd097dcbd881423caa5108f7de55007e3038",
+    "tools/openhex/clone.py": "e2f7e0aefce9aa837f3c4879cb56bf807ee57561536635b6d200136bc9f14525",
+    "tools/openhex/decide.py": "751a80ab5d345c2a3b9f121d6f59cc1bd5f47997323bd3a8121de83556c696ec",
+    "tools/openhex/state.py": "e3276c20623f3c8b3535aeddc8ae0220a684cdf4c11e6c1e5dd2143962d58f85"
+}
+
+
+def _verify_dependencies():
+    root = Path(__file__).resolve().parents[2]
+    for name, expected in DEPENDENCIES.items():
+        if hashlib.sha256((root / name).read_bytes()).hexdigest() != expected:
+            raise ValueError(f'unverified hybrid dependency {name}')
+
+
+def _runtime(raw):
+    _verify_dependencies()
+    import torch
+    if torch.__version__.split('+')[0] != TORCH_VERSION:
+        raise ValueError('unverified torch version')
+    from scripts.joint_rank import RankedPlanner
+    return RankedPlanner, _model(raw)
+
+
 @lru_cache(maxsize=2)
 def _model(raw):
     import numpy as np
@@ -40,8 +85,8 @@ def resolve(name):
         if (hashlib.sha256(raw).hexdigest() != digest or hashlib.sha256(meta).hexdigest() != meta_digest
                 or json.loads(meta)['npz_sha256'] != digest):
             raise ValueError('release hash mismatch')
-        from scripts.joint_rank import RankedPlanner
-        return RankedPlanner, _model(raw), digest
+        planner, model = _runtime(raw)
+        return planner, model, digest
     except Exception as exc:
         raise ValueError(f'{name} unavailable ({type(exc).__name__})') from exc
 
