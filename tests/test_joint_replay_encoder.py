@@ -46,3 +46,13 @@ def test_cache_graph_bits_match_reference_during_setup():
         assert fast['graph'].tobytes() == np.array(slow['graph'], dtype=np.float32).tobytes()
         assert fast['actions'] == slow['actions'] and fast['history'] == slow['history']
         game.apply(game.current, obs.actions[0])
+
+
+def test_offer_template_parity_all_supported_hand_thresholds():
+    from itertools import product
+    from types import SimpleNamespace
+
+    for counts in product(range(4), repeat=5):
+        player = SimpleNamespace(resources=dict(zip(RESOURCES, counts, strict=True)))
+        obs = SimpleNamespace(seat=0, players=[player], actions=())
+        assert replay_menu('actions', obs, max_offers=1) == menu('actions', obs, max_offers=1)

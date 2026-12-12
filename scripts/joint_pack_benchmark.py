@@ -41,8 +41,10 @@ def run(root, out):
                 row = dict(seed=game['seed'], sha256=sha256(raw).hexdigest())
                 for fast in (bool(i % 2), not bool(i % 2)):
                     began = time.perf_counter()
+                    cpu = time.process_time()
                     info, packed = fold((src, game), fast=fast)
                     row['fast' if fast else 'control'] = time.perf_counter() - began
+                    row['fast_cpu' if fast else 'control_cpu'] = time.process_time() - cpu
                     if packed != raw or info != done['outcomes'][i]:
                         raise ValueError(f"changed training data {src} {game['seed']}")
                     row.update(info)

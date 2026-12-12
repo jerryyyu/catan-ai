@@ -10,7 +10,7 @@ from catan_ai.engine import RESOURCES
 from catan_ai.unified_history import HISTORY
 from scripts.joint_inputs import bundle, joint_inputs
 from scripts.openhex_clone_data import GameExtractor, fold_steps, ohr, res_map
-from tools.openhex.clone import discard_sets, offer_candidates, offer_key
+from tools.openhex.clone import OFFER_SHAPES, discard_sets, offer_candidates, offer_key
 
 Candidate = namedtuple('Candidate', 'action')
 
@@ -39,14 +39,21 @@ def menu(decision, obs, *, made=(), max_offers=0, acceptors=()):
     return moves
 
 
+@cache
+def all_templates():
+    # Enumerate once with enough of each resource for every supported shape.
+    # Keep the reference generator's order. Store no mutable offers or hands.
+    player = SimpleNamespace(resources=dict.fromkeys(RESOURCES, max(max(shape) for shape in OFFER_SHAPES)))
+    view = SimpleNamespace(players=[player], seat=0, actions=())
+    return tuple((tuple((i, m['give'][r.value]) for i, r in enumerate(RESOURCES) if r.value in m['give']),
+                  offer_key(m['give'], m['receive']), tuple(m['give'].items()), tuple(m['receive'].items()))
+                 for m in menu('actions', view, max_offers=1))
+
+
 @lru_cache(maxsize=1024)
 def offer_templates(counts):
-    # Ask the original generator in its original order, then apply the
-    # per-turn exclusion list on each call. Store only immutable tuples.
-    player = SimpleNamespace(resources=dict(zip(RESOURCES, counts, strict=True)))
-    view = SimpleNamespace(players=[player], seat=0, actions=())
-    return tuple((offer_key(m['give'], m['receive']), tuple(m['give'].items()), tuple(m['receive'].items()))
-                 for m in menu('actions', view, max_offers=1))
+    return tuple((key, give, get) for need, key, give, get in all_templates()
+                 if all(counts[i] >= n for i, n in need))
 
 
 def replay_menu(decision, obs, *, made=(), max_offers=0, acceptors=()):
