@@ -33,7 +33,10 @@ def test_only_route_discards(monkeypatch):
     monkeypatch.setattr(arena, 'load', lambda stem: SimpleNamespace(eval=lambda: None))
     monkeypatch.setattr(arena.JointPolicy, 'choose', lambda *args: dict(type='learned'))
     for enabled in (False, True):
-        bot = arena.driver(None, 'red', 16, None, enabled).policy
+        captured = []
+        client = SimpleNamespace(enable_events=lambda captured=captured: captured.append(True))
+        bot = arena.driver(client, 'red', 16, None, enabled).policy
+        assert captured == ([] if enabled else [True])  # reader is mocked above
         for phase in ('setup_settlement', 'setup_road', 'roll', 'actions', 'free_roads',
                       'discard', 'steal', 'robber', 'trade_response'):
             expected = 'learned' if enabled and phase == 'discard' else 'served'

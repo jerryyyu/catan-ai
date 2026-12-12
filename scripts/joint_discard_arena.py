@@ -21,6 +21,10 @@ def driver(client, color, seed, arg, enabled):
     if enabled:
         history = reader(client, game_id, dice=True)
         model = load(arg)
+    else:
+        # The arena only hashes table.log when event capture is enabled.
+        # Do not pass any of those events to the production policy.
+        client.enable_events()
 
     class Bundle(JointPolicy):
         def rank(self, obs, moves, offer=None):
