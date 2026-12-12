@@ -13,6 +13,21 @@ from scripts.joint_openhex import continuation_games, menu  # noqa: E402
 from tools.openhex.clone import offer_key  # noqa: E402
 
 
+@pytest.fixture
+def short_replay():
+    from tools.openhex.arena import NativeRandomBot
+    from tools.openhex.catanrl_selfplay import replay_from_table
+    from tools.openhex.client import LocalTable, REFERENCE
+
+    if not (REFERENCE / 'openhex/engine.py').is_file():
+        pytest.skip('requires local OpenHex reference')
+    table = LocalTable(172, config={'victory_points': 3})
+    table._events = []
+    table.seats = {c: NativeRandomBot(table, c, i, offer_rate=0) for i, c in enumerate(table.colors)}
+    assert table.play()['winner']
+    return replay_from_table(table, 172, 'fixture')
+
+
 def test_public_menu_and_history_hide_private_cards():
     game = Game.new(list('abcd'), 91)
     game.phase = 'actions'
@@ -103,3 +118,38 @@ def test_extractor_separates_hidden_beliefs(monkeypatch):
     y, b = example('brick')
     assert x == y and a[0] != b[0]
     assert sum(a[0]) == sum(b[0]) == 2
+
+
+def test_hidden_swaps_preserve_every_emitted_input(short_replay, monkeypatch):
+    from itertools import combinations, product
+    from openhex import json_codec
+    from scripts.joint_openhex import JointExtractor, openhex_rows
+
+    baseline = openhex_rows(deepcopy(short_replay))
+    original_view = JointExtractor.view
+    serialize = json_codec.to_json
+
+    def swapped_view(self, state, color):
+        def swap_opponents(obj):
+            raw = serialize(obj)
+            if obj is state:
+                # Exchange unlike cards without changing the bank or any hand size.
+                hands = [p['hand'] for p in raw['players'] if p['color'] != color]
+                for left, right in combinations(hands, 2):
+                    for a, b in product(left, right):
+                        if a != b and left[a] and right[b]:
+                            left[a] -= 1
+                            right[b] -= 1
+                            left[b] = left.get(b, 0) + 1
+                            right[a] = right.get(a, 0) + 1
+                            return raw
+            return raw
+
+        with monkeypatch.context() as patch:
+            patch.setattr(json_codec, 'to_json', swap_opponents)
+            return original_view(self, state, color)
+
+    monkeypatch.setattr(JointExtractor, 'view', swapped_view)
+    altered = openhex_rows(short_replay)
+    assert [x for x, _ in baseline] == [x for x, _ in altered]
+    assert [y['belief'] for _, y in baseline] != [y['belief'] for _, y in altered]
