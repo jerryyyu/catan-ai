@@ -41,7 +41,9 @@ def smoke(root):
         outcomes.append(dict(seed=record['seed'], winner=record['winner'], rows=len(rows),
                              policy_labels=sum(t['policy'] >= 0 for _, t in rows if 'policy' in t),
                              losses={k: v.item() for k, v in losses.items()}))
-    return dict(seed=172, backend=BACKEND, outcomes=outcomes, elapsed_s=time.perf_counter() - start,
+    return dict(seed=172, width=16, lr=0.001, optimizer='AdamW', games=10, shard='train-0000',
+                sample='rows[:2] + rows[16::20]', torch_version=torch.__version__, root=str(root.resolve()),
+                backend=BACKEND, outcomes=outcomes, elapsed_s=time.perf_counter() - start,
                 seal_sha256=hashlib.sha256((root / 'DONE.json').read_bytes()).hexdigest(),
                 revision=subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
                 dirty=bool(subprocess.check_output(['git', 'status', '--porcelain'])))
