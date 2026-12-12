@@ -23,8 +23,8 @@ def extension(base, snapshot):
         raise ValueError('changed snapshot or prior shard')
 
 
-def validate(done, old, ancestor, hashes, roles, checkpoint):
-    if (done['revision'] != dict(head=PARENT, dirty=False) or done['backend'] != 'cython'
+def validate(done, old, ancestor, hashes, roles, checkpoint, *, revision=PARENT, prior="six"):
+    if (done['revision'] != dict(head=revision, dirty=False) or done['backend'] != 'cython'
             or done['device'] != 'mps' or done['config'] != old or done['parent'] != ancestor
             or done['inputs'] != hashes or done['roles'] != json.loads(json.dumps(roles))
             or len(done['epochs']) != 1):
@@ -32,7 +32,7 @@ def validate(done, old, ancestor, hashes, roles, checkpoint):
     epoch = done['epochs'][0]
     if (epoch['epoch'] != 1 or epoch['sha256'] != checkpoint or epoch['train_s'] <= 0
             or epoch['train_rows'] < len(roles['train'])
-            or set(done['baseline']) != set(panels(roles['dev'], recipe('six')))):
+            or set(done['baseline']) != set(panels(roles['dev'], recipe(prior)))):
         raise ValueError('incomplete continuation')
     result = compare(done['baseline'], epoch['metrics'], old)
     if any(done[k] != value for k, value in result.items()):
