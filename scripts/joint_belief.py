@@ -83,6 +83,18 @@ def summarize(games):
     return result
 
 
+def checked_inputs(projects, receipt, grown, stack):
+    if receipt:
+        arch, entries, _, _, path, fit = rescore.inputs(projects, receipt, grown, stack)
+        return arch, entries, path, fit
+    def runs(name):
+        return projects/f'catan-ai-joint-{name}-172'/'runs'
+    six = runs('six')/'six1'
+    arch, entries, fit = verify(runs('mixed')/'input', runs('scale')/'scale1',
+                                runs('expand')/'expand1', six, stack)
+    return arch, entries, six/f"epoch-{recipe('six')['epochs']}.pt", fit
+
+
 def run(projects, out, receipt=None, grown=None):
     start = time.monotonic()
     rev = source_revision()
@@ -92,20 +104,9 @@ def run(projects, out, receipt=None, grown=None):
     torch.set_num_threads(1)
     torch.manual_seed(PLAN['seed'])
 
-    def inputs(stack):
-        if receipt:
-            arch, entries, _, _, path, fit = rescore.inputs(projects, receipt, grown, stack)
-            return arch, entries, path, fit
-        def runs(name):
-            return projects/f'catan-ai-joint-{name}-172'/'runs'
-        six = runs('six')/'six1'
-        arch, entries, fit = verify(runs('mixed')/'input', runs('scale')/'scale1',
-                                    runs('expand')/'expand1', six, stack)
-        return arch, entries, six/f"epoch-{recipe('six')['epochs']}.pt", fit
-
     games = {}
     with ExitStack() as stack:
-        arch, entries, path, fit = inputs(stack)
+        arch, entries, path, fit = checked_inputs(projects, receipt, grown, stack)
         if sha256(path) != fit['checkpoint']:
             raise ValueError('checkpoint mismatch')
         model = JointModel(board_layout(), width=recipe('six')['width']).eval()
@@ -118,7 +119,7 @@ def run(projects, out, receipt=None, grown=None):
             prob = predict(model, graph, data['history'][idx])
             games[str(seed)] = losses(prob, sizes, data['belief'][idx], ask[idx])
     with ExitStack() as stack:
-        if len(games)!=PLAN['games'] or inputs(stack)[-1]!=fit or source_revision()!=rev:
+        if len(games)!=PLAN['games'] or checked_inputs(projects, receipt, grown, stack)[-1]!=fit or source_revision()!=rev:
             raise ValueError('changed fit or incomplete games')
     report = dict(config=PLAN, backend=BACKEND, revision=rev, fit=fit, games=games,
                   truncated_seeds=[], metrics=summarize(games), elapsed_s=time.monotonic()-start)
