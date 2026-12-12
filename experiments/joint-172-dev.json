@@ -1,0 +1,36 @@
+{
+  "stage": "offline learning check, no gameplay or promotion",
+  "seed": 172,
+  "width": 64,
+  "epochs": 3,
+  "batch": 128,
+  "lr": 0.0005,
+  "weights": {
+    "policy": 1,
+    "value": 1,
+    "placement_value": 0.5,
+    "belief": 0.2
+  },
+  "samples_per_route": [
+    10,
+    2,
+    2,
+    2,
+    2
+  ],
+  "placement_afterstates": 2,
+  "uniform_value_rows": 4,
+  "dev_modulus": 20,
+  "dev_residue": 19,
+  "cache_revision": "b46daeec7a6483a557650fd11e3f678edbc60de8",
+  "inputs": [
+    "t13-0",
+    "greedy-0"
+  ],
+  "dev_gate": "Last epoch policy NLL at least 5% below uniform on each source separately. Report top1 and top4 on all nonforced labels. Success permits further scaling only. Production comparisons and power gates remain separate.",
+  "minimum_relative_nll_gain": 0.05,
+  "source_sha256": {
+    "t13-0": "bbed2a2f5146c31ad2e3e3852102d362af9c8f769c3e0e50ba31b86fd2d8f5ea",
+    "greedy-0": "9865f3120366064d6ca36fe0eae646e21bb7453bf2e458e6417f9b38650c2237"
+  }
+}
