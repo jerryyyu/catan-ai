@@ -76,6 +76,9 @@ def verify_shard(root, shard, cfg, cfg_sha):
     return receipt, completed, hashlib.sha256(raw_receipt).hexdigest()
 
 
+MILESTONE_SPLIT = (95_000, 5_000)
+
+
 def corpus_usage(manifest):
     """Carry the role of the held-out games through the exporter receipts."""
     early = manifest.get('selection_kind') == 'early-training-prefix'

@@ -539,9 +539,13 @@ manifests by hash, so either feature export can use its own verified input.
 If the original producer completes all 500,000 games, pass its full corpus
 and raw shards as `--original-full` and `--original-shards` to the same tool,
 alongside `--prefix`, `--prefix-shards`, and `--out`. It verifies that every
-milestone game matches the full sealed prefix. Use the receipt's two training
-intervals, [0, 95,000) and [100,000, 480,000), for later training. The original
-producer's unfiltered train split includes the reserved milestone games.
+milestone game matches the full sealed prefix. Pass that receipt as
+`--original-splits` to `scripts/openhex_catanrl_value_rows.py` when exporting
+the full original corpus. The exporter requires it and reads the two training
+intervals [0, 95,000) and [100,000, 480,000). The resulting files contain
+475,000 training games and the same 20,000 final-test games, with the input
+receipt hash and exclusion range in `DONE.json`. Game indices are packed
+for the trainer. The sidecars still record the original replay IDs and hashes.
 
 After a passing Ultra qualification, use
 `scripts/openhex_catanrl_bind_continuation.py --qualification <qualification-dir>

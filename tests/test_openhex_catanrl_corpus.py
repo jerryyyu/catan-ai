@@ -120,19 +120,51 @@ def test_combined_corpus_rejects_overlap_and_tampering(tmp_path):
     assert not output.exists()
 
 
-def test_original_corpus_keeps_milestone_validation_out_of_training(tmp_path):
+def test_original_corpus_keeps_milestone_validation_out_of_training(tmp_path, monkeypatch):
+    from scripts import openhex_catanrl_value_rows as exporter
+
     config = fixture(tmp_path, games=4, comparator={'variant': 'openhex-v1-tight-batch'})
     full = tmp_path / 'corpus'
-    seal(tmp_path, config, full)
+    manifest = seal(tmp_path, config, full)
     prefix = tmp_path / 'prefix'
     prefix_manifest = seal(tmp_path, config, prefix, snapshot=(1, 1))
     lines = (full / 'games.jsonl').read_bytes().splitlines(keepends=True)
     early = (prefix / 'games.jsonl').read_bytes()
-    report = certify_original((prefix, tmp_path, config), (full, tmp_path, config),
-                              tmp_path / 'SPLITS.json', expected=((1, 1), (1, 1)))
+    receipt = tmp_path / 'SPLITS.json'
+    report = certify_original((prefix, tmp_path, config), (full, tmp_path, config), receipt,
+                              expected=((1, 1), (1, 1)))
     assert report['counts'] == {'train': 2, 'milestone_validation': 1, 'final_test': 1}
     assert report['roles'] == {'train': [[0, 1], [2, 1]], 'milestone_validation': [1, 1], 'final_test': [3, 1]}
     assert (full / 'games.jsonl').read_bytes() == b''.join(lines)
+
+    monkeypatch.setattr(exporter, 'MILESTONE_SPLIT', (1, 1))
+    manifest_digest = hashlib.sha256((full / 'DONE.json').read_bytes()).hexdigest()
+    assert exporter.original_export_split(manifest, manifest_digest, receipt.read_bytes()) == {
+        'train': [0, 2], 'test': [2, 1],
+    }
+    selected = [row for row, _ in exporter.omit_milestone(exporter.jobs(full, tmp_path, manifest))]
+    assert [(game['seed'], game['index'], game['split']) for game in selected] == [
+        (91, 0, 'train'), (94, 1, 'train'), (95, 2, 'test'),
+    ]
+    shifted = dict(report, roles={**report['roles'], 'milestone_validation': [2, 1]})
+    with pytest.raises(ValueError, match='does not match'):
+        exporter.original_export_split(manifest, manifest_digest, json.dumps(shifted).encode())
+
+    monkeypatch.setattr(exporter, 'ORIGINAL_PRODUCER', config)
+    monkeypatch.setattr(exporter, 'BACKEND', 'cython')
+    monkeypatch.setattr(exporter, 'source_revision', lambda: {'dirty': False})
+    monkeypatch.setattr(exporter, 'verify', lambda: manifest['identity']['openhex'])
+    with pytest.raises(ValueError, match='requires --original-splits'):
+        exporter.convert(full, tmp_path, tmp_path / 'unprotected', workers=1, shard_games=1)
+    assert not (tmp_path / 'unprotected').exists()
+
+    monkeypatch.setattr(exporter, 'ORIGINAL_RESERVED_SEEDS', tuple(manifest['config']['seeds']))
+    checked_config = config.read_bytes()
+    config.write_bytes(checked_config + b'\n')
+    with pytest.raises(ValueError, match='overlaps the reserved original producer seeds'):
+        exporter.convert(full, tmp_path, tmp_path / 'changed-config', workers=1, shard_games=1)
+    assert not (tmp_path / 'changed-config').exists()
+    config.write_bytes(checked_config)
 
     swapped = early.replace(b'"seed":93', b'"seed":94')
     (prefix / 'games.jsonl').write_bytes(swapped)

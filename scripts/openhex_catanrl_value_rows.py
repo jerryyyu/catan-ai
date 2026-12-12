@@ -25,7 +25,7 @@ from catan_ai.engine import BACKEND  # noqa: E402
 from scripts._worker_env import single_thread_blas  # noqa: E402
 from scripts.artifact_guard import publish, sha256  # noqa: E402
 from scripts.openhex_build import verify  # noqa: E402
-from scripts.openhex_catanrl_corpus import corpus_usage, verify_shard  # noqa: E402
+from scripts.openhex_catanrl_corpus import MILESTONE_SPLIT, corpus_usage, verify_shard  # noqa: E402
 from scripts.openhex_replay_rows import game_rows, write_shard  # noqa: E402
 from scripts.train_value_v2 import iter_shards  # noqa: E402
 from tools.openhex.arena import resolve_workers, source_revision  # noqa: E402
@@ -33,6 +33,8 @@ from tools.openhex.fast_state_copy import TYPED_COPY, fast_engine_type  # noqa: 
 
 SEAT_BOTS = {f'greedy-seat-{seat}': seat for seat in range(4)}
 PREFIX_CACHE_SOURCE = '0f45203926e31ec0c7d797472d9184506e799842'
+ORIGINAL_PRODUCER = ROOT / 'experiments/openhex-catanrl-selfplay-500k-v1.json'
+ORIGINAL_RESERVED_SEEDS = (11_000_000, 510_000)
 
 
 def sampled_turns(replay, count):
@@ -212,8 +214,39 @@ def run_split(pool, pending, out, name, interval, shard_games, workers, turns_pe
     return dict(sorted(written.items())), rows
 
 
+def original_export_split(manifest, manifest_sha, receipt_bytes):
+    milestone_start, milestone_games = MILESTONE_SPLIT
+    _, train_end = manifest['split']['train']
+    roles = {
+        'train': [[0, milestone_start], [milestone_start + milestone_games, train_end - milestone_start - milestone_games]],
+        'milestone_validation': [milestone_start, milestone_games],
+        'final_test': manifest['split']['test'],
+    }
+    receipt = json.loads(receipt_bytes)
+    if (receipt['kind'] != 'openhex-catanrl-original-corpus-splits-v1'
+            or receipt['done_sha256'] != manifest_sha
+            or receipt['index_sha256'] != manifest['index_sha256']
+            or receipt['config_sha256'] != manifest['config_sha256']
+            or receipt['producer'] != manifest['identity']
+            or receipt['selected'] != manifest['selected'] or receipt['roles'] != roles):
+        raise ValueError('the split receipt does not match the original corpus and milestone exclusion')
+    train_end -= milestone_games
+    return {'train': [0, train_end], 'test': [train_end, roles['final_test'][1]]}
+
+
+def omit_milestone(pending):
+    start, count = MILESTONE_SPLIT
+    for record, raw in pending:
+        index = record['index']
+        if start <= index < start + count:
+            continue
+        if index >= start + count:
+            record = dict(record, index=index - count)
+        yield record, raw
+
+
 def convert(corpus, shards, out, *, workers, shard_games, turns_per_game=None, fast_copy=False,
-            reuse_prefix=None):
+            reuse_prefix=None, original_splits=None):
     started = perf_counter()
     manifest_path = corpus / 'DONE.json'
     manifest_bytes = manifest_path.read_bytes()
@@ -232,8 +265,31 @@ def convert(corpus, shards, out, *, workers, shard_games, turns_per_game=None, f
             or not 1 <= shard_games <= 128 or workers < 1
             or (turns_per_game is not None and turns_per_game < 1)):
         raise ValueError('invalid split or conversion parameters')
-    out.mkdir(parents=True, exist_ok=False)
+    manifest_sha = hashlib.sha256(manifest_bytes).hexdigest()
+    snapshot = manifest.get('selection_kind') == 'early-training-prefix'
+    original_full = not snapshot and manifest['config_sha256'] == sha256(ORIGINAL_PRODUCER)
+    first, count = manifest['config']['seeds']
+    original_first, original_count = ORIGINAL_RESERVED_SEEDS
+    overlaps_original = first < original_first + original_count and original_first < first + count
+    if not snapshot and overlaps_original and not original_full:
+        raise ValueError('full corpus overlaps the reserved original producer seeds without its pinned declaration')
+    if original_full:
+        declared = json.loads(ORIGINAL_PRODUCER.read_bytes())
+        train = declared['selection']['train_completed_games']
+        if (manifest['config'] != declared or manifest['selected'] != declared['completed_games_target']
+                or split != {'train': [0, train], 'test': [train, declared['selection']['held_out_completed_games']]}):
+            raise ValueError('the original full corpus must match its declared game counts')
+    if original_full and original_splits is None:
+        raise ValueError('the full original producer export requires --original-splits')
+    if original_splits is not None and not original_full:
+        raise ValueError('--original-splits applies only to the full original producer')
     pending = jobs(corpus, shards, manifest)
+    split_receipt = None
+    if original_full:
+        split_receipt = original_splits.read_bytes()
+        split = original_export_split(manifest, manifest_sha, split_receipt)
+        pending = omit_milestone(pending)
+    out.mkdir(parents=True, exist_ok=False)
     written, counts = {}, {}
     reused = None
     prefix_games = prefix_rows = 0
@@ -251,10 +307,11 @@ def convert(corpus, shards, out, *, workers, shard_games, turns_per_game=None, f
             written.update(hashes)
     counts['train'] += prefix_rows
     if (next(pending, None) is not None or source_revision() != source or verify() != engine
-            or manifest_path.read_bytes() != manifest_bytes or sha256(corpus / 'games.jsonl') != manifest['index_sha256']):
+            or manifest_path.read_bytes() != manifest_bytes or sha256(corpus / 'games.jsonl') != manifest['index_sha256']
+            or (original_splits is not None and original_splits.read_bytes() != split_receipt)):
         raise ValueError('the corpus or converter identity changed during conversion')
     done = {'kind': 'openhex-catanrl-value-shards-v1', 'source': source, 'openhex': engine,
-            'corpus_sha256': hashlib.sha256(manifest_bytes).hexdigest(), 'corpus_usage': corpus_usage(manifest),
+            'corpus_sha256': manifest_sha, 'corpus_usage': corpus_usage(manifest),
             'rows': counts, 'shards': written,
             'config': {'split': split, 'shard_games': shard_games, 'point': 'end_turn', 'stride': 1},
             'elapsed_s': perf_counter() - started}
@@ -264,6 +321,9 @@ def convert(corpus, shards, out, *, workers, shard_games, turns_per_game=None, f
         done['state_copy'] = TYPED_COPY
     if reused is not None:
         done['reused_train_prefix'] = reused
+    if split_receipt is not None:
+        done['corpus_usage'].update(original_split_receipt_sha256=hashlib.sha256(split_receipt).hexdigest(),
+                                    excluded_milestone_interval=list(MILESTONE_SPLIT))
     done['arrays_sha256'] = hashlib.sha256(''.join(written[k] for k in sorted(written)).encode()).hexdigest()
     publish(out / 'DONE.json', lambda path: path.write_text(json.dumps(done, indent=2) + '\n'))
     return done
@@ -278,11 +338,12 @@ def main():
     parser.add_argument('--shard-games', type=int, default=64)
     parser.add_argument('--turns-per-game', type=int, help='encode only this many seeded turn-end snapshots per game')
     parser.add_argument('--fast-state-copy', action='store_true', help='use the pinned typed replay state copy')
+    parser.add_argument('--original-splits', type=Path, help='verified final split receipt for the original 500k producer')
     parser.add_argument('--reuse-prefix', type=Path, help='reuse checked train shards under a cache root')
     args = parser.parse_args()
     done = convert(args.corpus, args.shards, args.out, workers=args.workers, shard_games=args.shard_games,
                    turns_per_game=args.turns_per_game, fast_copy=args.fast_state_copy,
-                   reuse_prefix=args.reuse_prefix)
+                   reuse_prefix=args.reuse_prefix, original_splits=args.original_splits)
     print(json.dumps({'rows': done['rows'], 'elapsed_s': done['elapsed_s']}, indent=2))
 
 
