@@ -237,14 +237,50 @@ def expansion_gate(parent, metrics, cfg):
     return dict(paired_relative_gain=changes, passed=passed)
 
 
-def train(root, config, out, device, control_dir=None, parent_dir=None):
+PANELS = {'greedy', 'milestone', 't13', 'greedy_extra', 'milestone_extra', 't13_extra', 't14', 'public'}
+NEW_PANELS = {s + '_new' for s in ('greedy', 'milestone', 't13', 't14', 'public', 't10')}
+
+
+def matched_reference(folder, recipe, cfg, roles, identity):
+    seal = folder / 'DONE.json'
+    digest = sha256(seal)
+    ref = json.loads(seal.read_bytes())
+    expected = {k: [list(row) for row in rows if row[0] in recipe['inputs']] for k, rows in roles.items()}
+    epochs = ref['epochs']
+    if (ref['revision'] != dict(head=cfg['reference_revision'], dirty=False)
+            or ref['device'] != 'mps' or ref['parent'] != identity or ref['config'] != recipe
+            or ref['inputs'] != {n: cfg['seal_sha256'][n] for n in recipe['inputs']}
+            or ref['roles'] != expected or set(epochs[-1]['metrics']) != PANELS
+            or [e['epoch'] for e in epochs] != list(range(1, recipe['epochs'] + 1))
+            or any(sha256(folder / f"epoch-{e['epoch']}.pt") != e['sha256'] for e in epochs)
+            or sha256(seal) != digest):
+        raise ValueError('incompatible five-source reference')
+    return digest, epochs[-1]['metrics']
+
+
+def panel_gain(reference, metrics):
+    old = new = 0.
+    for key in sorted(PANELS):
+        a, b = reference[key], metrics[key]
+        if a['n'] <= 0 or any(a[k] != b[k] for k in ('n', 'masked', 'uniform')):
+            raise ValueError('changed reference DEV panel')
+        old += a['n'] * a['nll']
+        new += b['n'] * b['nll']
+    return 1 - new / old
+
+
+def train(root, config, out, device, control_dir=None, parent_dir=None, reference_dir=None):
     start = time.monotonic()
     revision = source_revision()
     if BACKEND != 'cython' or revision['dirty']:
         raise ValueError('requires a clean Cython checkout')
     cfg = json.loads(config.read_bytes())
     scale = cfg == json.loads(Path('experiments/joint-172-scale.json').read_bytes())
-    expanded = cfg == json.loads(Path('experiments/joint-172-expand.json').read_bytes())
+    recipe = json.loads(Path('experiments/joint-172-expand.json').read_bytes())
+    six = cfg == json.loads(Path('experiments/joint-172-six.json').read_bytes())
+    if six != (reference_dir is not None):
+        raise ValueError('six-source comparison requires the five-source reference')
+    expanded = six or cfg == recipe
     if expanded != (parent_dir is not None) or (expanded and device != 'mps'):
         raise ValueError('expansion requires the pinned MPS parent')
     if (scale or expanded) and control_dir is not None:
@@ -282,13 +318,16 @@ def train(root, config, out, device, control_dir=None, parent_dir=None):
             if hashlib.sha256(raw).hexdigest() != identity['checkpoint']:
                 raise ValueError('changed parent checkpoint')
             model.load_state_dict(torch.load(io.BytesIO(raw), map_location='cpu', weights_only=True)['state_dict'])
+        if six:
+            reference_hash, baseline = matched_reference(reference_dir, recipe, cfg, roles, identity)
         for name, seed in roles['dev']:
             source = name.split('-')[0]
-            if expanded and name not in parent['inputs'] and source in parent['epochs'][-1]['metrics']:
+            if six and name not in recipe['inputs']:
+                source += '_new'
+            elif expanded and name not in parent['inputs'] and source in parent['epochs'][-1]['metrics']:
                 source += '_extra'
             groups[source].append((name, seed))
-        if expanded and set(groups) != {'greedy', 'milestone', 't13', 'greedy_extra', 'milestone_extra',
-                                       't13_extra', 't14', 'public'}:
+        if expanded and set(groups) != (PANELS | NEW_PANELS if six else PANELS):
             raise ValueError('incomplete DEV groups')
         optimizer = torch.optim.AdamW(model.parameters(), lr=cfg['lr'])
         logs = []
@@ -340,6 +379,12 @@ def train(root, config, out, device, control_dir=None, parent_dir=None):
             if identity != scale_identity(parent_dir, root, cfg):
                 raise ValueError('parent changed during fit')
             done.update(parent=identity, **expansion_gate(parent, metrics, cfg))
+            if six:
+                if matched_reference(reference_dir, recipe, cfg, roles, identity)[0] != reference_hash:
+                    raise ValueError('changed reference during fit')
+                gain = panel_gain(baseline, metrics)
+                done.update(reference_sha256=reference_hash, panel_gain=gain,
+                            passed=done['passed'] and gain >= cfg['minimum_panel_gain'])
         if arm is not None:
             if sha256(control_dir / 'DONE.json') != control_sha:
                 raise ValueError('changed control receipt')
@@ -357,5 +402,6 @@ if __name__ == '__main__':
     parser.add_argument('--device', choices=['cpu', 'mps'], required=True)
     parser.add_argument('--weight-against', type=Path)
     parser.add_argument('--expand-from', type=Path)
+    parser.add_argument('--reference', type=Path)
     args = parser.parse_args()
-    train(args.root, args.config, args.out, args.device, args.weight_against, args.expand_from)
+    train(args.root, args.config, args.out, args.device, args.weight_against, args.expand_from, args.reference)

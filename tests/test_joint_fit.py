@@ -227,3 +227,51 @@ def test_mixed_producers_require_complete_shard_pins(tmp_path):
                     inventory(tmp_path, {**cfg, key: replacement}, stack)
         with pytest.raises(ValueError):
             inventory(tmp_path, dict(cfg, cache_revisions={'greedy': 'a'*40}), stack)
+
+
+def test_six_reference_preserves_order_and_weights_by_decisions(tmp_path):
+    import json
+    from scripts.joint_fit import PANELS, matched_reference, panel_gain, sha256
+
+    recipe = dict(inputs=['old'], epochs=1)
+    cfg = dict(reference_revision='a'*40, seal_sha256={'old': 'seal'})
+    roles = dict(train=[('old', 1), ('new', 2)], dev=[('old', 19), ('old', 39)])
+    metrics = {key: dict(n=1, masked=0, uniform=3., nll=2.) for key in PANELS}
+    metrics['t13']['n'] = 7
+    weights = tmp_path / 'epoch-1.pt'
+    weights.write_bytes(b'weights')
+    ref = dict(config=recipe, inputs={'old': 'seal'}, revision=dict(head='a'*40, dirty=False),
+               device='mps', parent='parent', roles=dict(train=[('old', 1)], dev=roles['dev']),
+               epochs=[dict(epoch=1, sha256=sha256(weights), metrics=metrics)])
+    (tmp_path / 'DONE.json').write_text(json.dumps(ref))
+    _, base = matched_reference(tmp_path, recipe, cfg, roles, 'parent')
+    metrics['t13']['nll'] = 1.
+    metrics['t10_new'] = dict(n=100, nll=100.)
+    assert panel_gain(base, metrics) == pytest.approx(.25)
+    metrics['public']['masked'] += 1
+    with pytest.raises(ValueError, match='panel'):
+        panel_gain(base, metrics)
+    roles['dev'].reverse()
+    with pytest.raises(ValueError, match='reference'):
+        matched_reference(tmp_path, recipe, cfg, roles, 'parent')
+    roles['dev'].reverse()
+    weights.write_bytes(b'changed')
+    with pytest.raises(ValueError, match='reference'):
+        matched_reference(tmp_path, recipe, cfg, roles, 'parent')
+
+
+def test_six_extends_five_without_changing_sampling_or_shared_data():
+    import json
+    from scripts.joint_fit import NEW_PANELS
+
+    five, six = [json.loads(Path(f'experiments/joint-172-{name}.json').read_bytes())
+                 for name in ('expand', 'six')]
+    assert six['inputs'][:len(five['inputs'])] == five['inputs']
+    assert {n.split('-')[0] + '_new' for n in set(six['inputs']) - set(five['inputs'])} == NEW_PANELS
+    for name in five['inputs']:
+        for key in ('seal_sha256', 'seed_sha256', 'source_sha256'):
+            assert six[key][name] == five[key][name]
+        assert six['shard_revisions'][name] == five['cache_revisions'][name.split('-')[0]]
+    for key in five.keys() - {'inputs', 'stage', 'dev_gate', 'seal_sha256', 'seed_sha256',
+                              'source_sha256', 'cache_revisions'}:
+        assert six[key] == five[key]
