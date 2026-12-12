@@ -10,7 +10,7 @@ from scripts.joint_routing import PHASES, RoutedPolicy, routed_driver  # noqa: E
 
 
 @pytest.mark.parametrize('arm,phases', [
-    ('robber', ['robber', 'steal']), ('road', ['setup_road']), ('pre_roll', ['roll']),
+    ('road_robber', ['setup_road', 'robber', 'steal']), ('robber', ['robber', 'steal']), ('road', ['setup_road']), ('pre_roll', ['roll']),
     ('responses', ['trade_response']), ('discard', ['discard']),
     ('placement', ['setup_settlement', 'setup_road']), ('plans', ['actions', 'free_roads'])
 ])
@@ -79,3 +79,50 @@ def test_scale_admission(tmp_path, monkeypatch):
     seal.write_text(json.dumps(dict(done, roles={})))
     with pytest.raises(ValueError, match='incompatible'):
         scale_identity(*args)
+
+
+def test_field_identity_and_power():
+    import json
+    from scripts.joint_field import SPEC, candidate_game_id
+    from tools.openhex.arena import participant_seed, check_power, validate_config
+    cfg = json.loads(SPEC.read_bytes())
+    validate_config(cfg)
+    assert check_power(cfg)['joint'] >= .8
+    start, n = cfg['seeds']
+    for seed in range(start, start+n):
+        for rotation in range(4):
+            value = participant_seed(seed, rotation, 0)
+            assert candidate_game_id(value, 'red') == f'arena-{seed}-r{rotation}-red'
+    with pytest.raises(ValueError):
+        candidate_game_id(1, 'red')
+
+
+def test_strict_health_rejects_opponent_defaults():
+    from scripts.joint_field import healthy
+    row = dict(winner_position=0, truncated=False, defaults=[0]*4, fallbacks=[0]*4,
+               reply_fallbacks=[0]*4, bridge_errors=[0]*4, rejected=[0]*4)
+    assert healthy(row)
+    for key in ('defaults', 'fallbacks', 'reply_fallbacks', 'bridge_errors', 'rejected'):
+        assert not healthy({**row, key: [0, 0, 1, 0]})
+
+
+def test_field_driver_real_reference_and_checkpoint():
+    import json
+    pytest.importorskip('torch')
+    from scripts.joint_field import SPEC
+    from tools.openhex.arena import make_seat, participant_seed
+    from tools.openhex.client import LocalTable
+    cfg = json.loads(SPEC.read_bytes())
+    if not Path('runs/external/openhex').exists() or not Path('runs/field-172.npz').exists():
+        pytest.skip('local reference and admitted scale export required')
+    table = LocalTable(9963100)
+    color = table.colors[0]
+    game_id = f'arena-9963100-r0-{color}'
+    seed = participant_seed(9963100, 0, 0)
+    seat = make_seat(cfg['matchups'][0]['candidate'], table, color, seed, game_id)
+    assert seat.game_id == game_id
+    seat.step()
+    seat.step()
+    timed = [d for d in seat.bridge.diagnostics if 'candidate_ms' in d]
+    assert [d['phase'] for d in timed] == ['setup_settlement', 'setup_road']
+    assert seat.bridge.policy_for(game_id).learned.stats['decisions'] == 1
