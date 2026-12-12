@@ -29,10 +29,20 @@ def turn_rows(data):
     valid = np.flatnonzero(y[:, 0] >= 0)
     kinds = data['actions'][data['offsets'][valid] + y[valid, 0], 1]
     known = valid[kinds == KINDS.index('end_turn')]
-    if (not len(idx) or not np.array_equal(idx[y[idx, 0] >= 0], known)
+    # A handoff can award victory to the next player before their first roll.
+    # In that case there is no successor row to inspect.
+    terminal = len(y)-1
+    handoff = phase[-1] == PHASES.index('actions') and y[-1, 1] == 1
+    if (not np.array_equal(idx[y[idx, 0] >= 0], known[known < terminal])
             or not np.all(data['history'][idx+1, -1] == END)
             or not np.isin(y[idx, 1], range(4)).all()):
         raise ValueError('inconsistent turn boundary')
+    if terminal in known or (handoff and y[-1, 0] < 0):
+        if not handoff:
+            raise ValueError('terminal end turn without successor win')
+        idx = np.append(idx, terminal)
+    if not len(idx):
+        raise ValueError('no turn ends')
     return idx
 
 
@@ -42,7 +52,10 @@ def encode(model, archives, entries):
     masked = 0
     for name, seed in entries:
         d = unpack(archives[name].read(str(seed)))
-        idx = turn_rows(d)
+        try:
+            idx = turn_rows(d)
+        except ValueError as exc:
+            raise ValueError(f'{name} game {seed}') from exc
         masked += int((d['labels'][idx, 0] < 0).sum())
         counts.append(len(idx))
         scores.append(d['labels'][idx, 1])
