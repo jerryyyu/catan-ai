@@ -1,0 +1,132 @@
+from dataclasses import replace
+
+import pytest
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from catan_ai.engine import Game, RESOURCES  # noqa: E402
+from catan_ai.observation import Observation  # noqa: E402
+from catan_ai.tactical import public_projection  # noqa: E402
+from scripts.joint_beam import JointPolicy  # noqa: E402
+
+
+def position():
+    game = Game.new(list('abcd'), 172)
+    while game.phase.startswith('setup'):
+        game.apply(game.current, game.legal_actions(game.current)[0])
+    game.phase = 'actions'
+    game.rolled = 6
+    game.players[game.current].resources = {r: 4 for r in RESOURCES}
+    return Observation.from_game(game, game.current)
+
+
+class Stub:
+    def eval(self):
+        return self
+
+    _world = staticmethod(public_projection)
+
+    def _score_sequences(self, view, seat, leaves, base_world):
+        self.leaves = leaves
+        return [(path, len(path), None) for path in leaves]
+
+
+def policy(order, width=1):
+    stub = Stub()
+    bot = JointPolicy(stub, width=width, scorer=stub)
+    bot.rank = lambda obs, actions, offer=None: [
+        -order.index(a['type']) if a['type'] in order else -99 for a in actions]
+    return bot
+
+
+def test_beam_scores_complete_turns_and_raw_policy_is_identical_at_width_one():
+    obs = position()
+    order = ['end_turn', 'build_city', 'build_road']
+    assert policy(order).choose(obs, obs.seat)['type'] == 'end_turn'
+    bot = policy(order, 3)
+    action = bot.choose(obs, obs.seat)
+    assert action in obs.actions and action['type'] == 'build_city'
+    assert any(len(seq) > 1 for seq in bot.scorer.leaves)
+    for seq in bot.scorer.leaves:
+        game = public_projection(obs)
+        game.deck = ["knight"]
+        for move in seq:
+            game.apply(obs.seat, move)
+        assert game.winner == obs.seat or {'type': 'end_turn'} in game.legal_actions(obs.seat)
+
+
+def test_policy_selects_robber_steal_and_trade_response():
+    obs = position()
+    bot = policy([], 3)
+    bot.rank = lambda view, moves, offer=None: list(range(len(moves)))
+    for phase, actions in [('robber', [dict(type='move_robber', tile=i) for i in (1, 2)]),
+                           ('steal', [dict(type='steal', victim=i) for i in (1, 2)]),
+                           ('trade_response', [dict(type='reject_trade'), dict(type='accept_trade')])]:
+        assert bot.choose(replace(obs, phase=phase, actions=tuple(actions)), obs.seat) == actions[-1]
+    assert bot.settle(obs, obs.seat, {}, [1, 2]) == 2
+
+
+def test_proposals_never_assume_acceptance():
+    obs = position()
+    bot = policy(['offer_trade', 'end_turn'], 3)
+    offers = [bot.choose(obs, obs.seat) for _ in range(3)]
+    assert all(o['type'] == 'offer_trade' for o in offers)
+    assert offers[0] != offers[1]
+    assert not hasattr(bot.scorer, 'leaves')
+    assert bot.choose(obs, obs.seat)['type'] in {a['type'] for a in obs.actions}
+
+
+def test_real_policy_and_pinned_value():
+    torch = pytest.importorskip('torch')
+    from pathlib import Path
+    from catan_ai.openhex_tuned import make
+    from scripts.joint_model import JointModel
+    from scripts.t13_policy_data import board_layout
+    if not Path('checkpoints/value_tiles_va_t12s.npz').exists():
+        pytest.skip('requires local release exports')
+    torch.manual_seed(172)
+    obs = position()
+    scorer = make('', base='p1_t12s')
+    bot = JointPolicy(JointModel(board_layout(), width=16), width=3, scorer=scorer)
+    bot.turn, bot.made = obs.turn, ['x'] * 3
+    assert bot.choose(obs, obs.seat) in obs.actions
+
+
+def test_driver_uses_verified_checkpoint(tmp_path):
+    torch = pytest.importorskip('torch')
+    from hashlib import sha256
+    from scripts.joint_beam import make
+    from scripts.joint_model import JointModel
+    from scripts.t13_policy_data import board_layout
+
+    torch.manual_seed(172)
+    model = JointModel(board_layout(), width=16)
+    path = tmp_path / 'joint.pt'
+    torch.save(dict(schema='joint-172-v1', width=16, state_dict=model.state_dict()), path)
+    arg = f'1:{sha256(path.read_bytes()).hexdigest()}:{path}'
+    driver = make(None, 'orange', 172, arg)
+    assert isinstance(driver.bridge.policy_for(driver.game_id), JointPolicy)
+    path.write_bytes(b'changed')
+    with pytest.raises(ValueError, match='digest'):
+        make(None, 'orange', 172, arg)
+
+
+def test_openhex_driver_plays_setup_without_fallback():
+    torch = pytest.importorskip('torch')
+    from pathlib import Path
+    from scripts.joint_beam import research_driver
+    from scripts.joint_model import JointModel
+    from scripts.t13_policy_data import board_layout
+    from tools.openhex.client import LocalTable
+
+    if not Path('runs/external/openhex').exists():
+        pytest.skip('requires local OpenHex reference')
+    torch.manual_seed(172)
+    table = LocalTable(172)
+    actor = table.colors[0]
+    driver = research_driver(table.client(actor), actor, 172, JointModel(board_layout(), width=16), width=1)
+    driver.step()
+    assert table.actions == 1
+    assert driver.bridge.reply_fallbacks == driver.stats['rejected'] == 0
