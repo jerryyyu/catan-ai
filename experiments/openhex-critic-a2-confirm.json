@@ -1,0 +1,148 @@
+{
+ "kind": "openhex-arena",
+ "name": "openhex-critic-a2-confirm",
+ "role": "dev",
+ "status": "predeclared",
+ "status_note": "The arena refuses any status but 'ready'. Jerry flips status to 'ready' (no other field changes) to launch; until then no game under this declaration exists or may be produced.",
+ "stage": "confirmation (paired OpenHex arena STRENGTH run in two fields; control = production planner_pv2_tiles_va_p1_oh_et_t12s): CRITIC ANSWER GATE (arm A2 vs production), a single confirmatory hypothesis",
+ "declared": "2026-12-12, before any game of this declaration and after the completed openhex-critic-trades-a2-dev run (#183). No arena game was played for this declaration; only the --admit-only dry run.",
+ "amendments": [],
+ "rationale": "Confirms the near-miss of arm A2 in openhex-critic-trades-a2-dev (#183): F-prod +1.42 pp (LCB -0.25 pp at one-sided alpha .05/3), F-crl +1.56 pp (LCB -0.10 pp), 1,024 seeds x 4 rotations per matchup. That screen's FAIL stands and is not re-judged: this is a new run on a fresh seed block with its own predeclared bars, and its games never merge with #183's. Multiplicity 1: this declaration tests one confirmatory hypothesis (A2 beats production) on its own, not a sibling family; the #183 screens are closed and their alpha is spent. The hypothesis needs both fields to pass, a conjunction (intersection-union), which holds the error at the per-field alpha and needs no correction. Bars were set before any game: point lift >= +0.5 pp and LCB > 0 at one-sided alpha .05 per field.",
+ "decision": "Caller (Claude author lane) 2026-12-12 after #183 merged: confirm the A2 near-miss under a fresh, powered declaration. Launch remains Jerry's call (status flip to 'ready').",
+ "hypothesis": "Arm A2 (critic answer gate) beats production by a positive paired win-share lift in both fields (F-prod and F-crl).",
+ "candidate": "arm A2 = planner_pv2_tiles_va_p1_oh_et_t12s_cta2 (src/catan_ai/bots.py CRITIC_TRADES, switch A2): production whose answers to domestic offers are gated by the critic: accept only when our t12s P(win) gain is > 0 and >= the proposer's estimated gain from its seat, else reject. Proposals stay production's (T). Unchanged since #183.",
+ "control": "planner_pv2_tiles_va_p1_oh_et_t12s (production, served since #131: OpenHexTunedP1T12sPlanner, P1 setup net 6220b36f..., t12s value net ce4d40a8..., E and T on, A off; RELEASE_NPZ pins checked by the bot)",
+ "multiplicity": 1,
+ "seeds": [
+  9970000,
+  2560
+ ],
+ "seed_check": "python3 scripts/check_seed_blocks.py 9970000 9972559 --tree . on origin/main 03d33bb (2026-12-12): 361 declared intervals, 0 overlap; and git grep -P '(?<![0-9.])997[0-2][0-9]{3}(?![0-9])' over all 385 refs/remotes after git fetch origin: no match. Disjoint from the #183 blocks 9960000-9963071 and the 147xxxxx joint blocks.",
+ "max_actions": 5000,
+ "ladder_config": {
+  "victory_points": 10,
+  "discard_limit": 7,
+  "num_players": 4,
+  "robber_mode": "normal",
+  "dice_mode": "random"
+ },
+ "fields": {
+  "F-prod": "3x production (ours:planner_pv2_tiles_va_p1_oh_et_t12s)",
+  "F-crl": "3x catanrl-greedy: the pinned public catanrl 4p release in its health-qualified OpenHex v2 tight-batch seat (tools/openhex/catanrl.py, the comparator of openhex-catanrl-paired-v2)"
+ },
+ "field_choice": "Both fields of #183, unchanged: F-prod (3x production) and F-crl (3x catanrl-greedy, the pinned public catanrl 4p release in its OpenHex v2 tight-batch seat, admitted by its sealed release identity from the untracked local install under the gitignored runs/). A1 is dropped (it lost in both fields in #183).",
+ "artifacts": {},
+ "matchups": [
+  {
+   "name": "prod-a2",
+   "candidate": "ours:planner_pv2_tiles_va_p1_oh_et_t12s_cta2",
+   "opponents": [
+    "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+    "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+    "ours:planner_pv2_tiles_va_p1_oh_et_t12s"
+   ]
+  },
+  {
+   "name": "prod-ctl",
+   "candidate": "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+   "opponents": [
+    "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+    "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+    "ours:planner_pv2_tiles_va_p1_oh_et_t12s"
+   ]
+  },
+  {
+   "name": "crl-a2",
+   "candidate": "ours:planner_pv2_tiles_va_p1_oh_et_t12s_cta2",
+   "opponents": [
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+   ]
+  },
+  {
+   "name": "crl-ctl",
+   "candidate": "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+   "opponents": [
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+   ]
+  }
+ ],
+ "analysis": {
+  "alpha": 0.05,
+  "variance_floor": 0.25
+ },
+ "pairing": "scripts/openhex_arena.py --verdict: seed-clustered paired normal per field (<field>-a2 vs <field>-ctl), one-sided alpha .05, SD floor .25, identical seeds, lineups, source and backend; clean tree required (gate_eligible)",
+ "gates": [
+  {
+   "field": "F-prod",
+   "candidate": "prod-a2",
+   "control": "prod-ctl",
+   "min_lcb": 0.0,
+   "min_point": 0.005,
+   "max_p95_ms": 2000,
+   "max_rejected": 0,
+   "alternative": 0.015,
+   "planning_sigma": 0.25,
+   "meaning": "CRITIC ANSWER GATE CONFIRMATION (arm A2 vs production) in F-prod: paired point lift >= +0.5 pp and paired LCB > 0 at one-sided alpha .05, 0 rejected actions, per-decision p95 <= 2 s; the receipt must be gate_eligible (clean tree, full inventory, <= 1% unhealthy) and the run carries zero truncation, unhealthy games, fallbacks and bridge errors (checked from the receipts before the verdict is reported)."
+  },
+  {
+   "field": "F-crl",
+   "candidate": "crl-a2",
+   "control": "crl-ctl",
+   "min_lcb": 0.0,
+   "min_point": 0.005,
+   "max_p95_ms": 2000,
+   "max_rejected": 0,
+   "alternative": 0.015,
+   "planning_sigma": 0.25,
+   "meaning": "CRITIC ANSWER GATE CONFIRMATION (arm A2 vs production) in F-crl: paired point lift >= +0.5 pp and paired LCB > 0 at one-sided alpha .05, 0 rejected actions, per-decision p95 <= 2 s; the receipt must be gate_eligible (clean tree, full inventory, <= 1% unhealthy) and the run carries zero truncation, unhealthy games, fallbacks and bridge errors (checked from the receipts before the verdict is reported)."
+  }
+ ],
+ "gate_rule": "PASS only if every entry of gates passes, i.e. A2 passes in both fields (tools/openhex/arena.verdict: gate_eligible, lcb, point, p95_ms, rejected_actions), and every receipt reports truncated 0, unhealthy 0, fallbacks 0 and bridge_errors 0. Fixed now, never changed after any result.",
+ "reported": [],
+ "power": {
+  "power": 0.8,
+  "alternative_effect": 0.015,
+  "planning_sigma": 0.25,
+  "gates": {
+   "F-prod": {
+    "alternative": 0.015,
+    "planning_sigma": 0.25,
+    "pass_probability_at_2560": 0.9179,
+    "pass_probability_at_bar_+0.005": 0.2634,
+    "point_threshold_at_2560": 0.00813
+   },
+   "F-crl": {
+    "alternative": 0.015,
+    "planning_sigma": 0.25,
+    "pass_probability_at_2560": 0.9179,
+    "pass_probability_at_bar_+0.005": 0.2634,
+    "point_threshold_at_2560": 0.00813
+   }
+  },
+  "joint_pass_probability_at_alternative": 0.8425,
+  "required_seeds_for_0.8": 2329,
+  "planning_sigma_source": "paired per-seed SD (tools/openhex/arena.pair 'sd', the stdev over 1,024 seeds of the candidate-minus-control win share across the 4 rotations) of the completed #183 receipts in /Users/jerryyu/catan-receipts/critic-trades-v1/openhex-critic-trades-a2-dev-v1: prod-a2/prod-ctl 0.21042, crl-a2/crl-ctl 0.21119 (A1 rows: prod-a1/prod-ctl 0.18281, crl-a1/crl-ctl 0.21064). Planned at 0.25: rounded up from the largest A2 SD 0.2112 (+18%) to the arena's SD floor .25, which the LCB uses anyway (se = max(.25, sd)/sqrt(n)).",
+  "method": "catan_ai.power.family_pass_probability, paired_normal, one panel per field, multiplicity 1 (alpha .05), gates {minimum_paired_win_lift 0.005, minimum_paired_lcb 0} at true lift 0.015 in both fields, variance floor .25; joint = product of the two field probabilities (independent fields); enforced at admission by tools/openhex/arena.check_power (refuses below power).",
+  "note": "power.power is the JOINT probability over both gates (check_power multiplies them), so each field needs about sqrt(.8) = .894. The minimum is 2,329 seeds; rounded up to 2,560 (a multiple of 256): each field passes with .918 and both with .842 at +1.5 pp. At 2,560 seeds the LCB > 0 bar binds above the +0.5 pp point bar (LCB > 0 needs about +0.81 pp at the .25 floor). +1.5 pp is near the #183 point estimates (+1.42, +1.56 pp)."
+ },
+ "admission": {
+  "enforced_by": "scripts/openhex_arena.py -> tools/openhex/arena.admit before any game (rc 2 on refusal)",
+  "checks": "no artifacts are declared; every ours seat loads under CATAN_ARENA_STRICT=1 with its value net (t12s) and P1 placement net checked against value_arms_serving.RELEASE_NPZ by the bot itself and its critic switches sealed (admission_identity critic_switches); every catanrl seat is verified by tools/openhex/catanrl.identity (commit, checkpoint, release bundle, compatibility sources, local critic) and its identity sealed; the seed count reaches power.power",
+  "launch": "uv run --group native --with numpy python scripts/cython_run.py -- uv run --group native --with numpy python scripts/openhex_arena.py --config experiments/openhex-critic-a2-confirm.json --out runs/openhex-critic-a2-confirm-v1 --workers 30",
+  "verdict": "python scripts/openhex_arena.py --verdict experiments/openhex-critic-a2-confirm.json runs/openhex-critic-a2-confirm-v1 --out runs/openhex-critic-a2-confirm-v1/verdict.json",
+  "economic": "every ours seat loads the served economic checkpoint (Cython: the parity-bound local copy cython_run binds at launch); its model_hash is sealed.",
+  "local_install": "the launching tree needs the untracked catanrl install (runs/external/catanrl, runs/external/catanrl-openhex-v2, runs/catanrl-local-critics/critic-v1.py) or admission refuses.",
+  "dry_run": "uv run --group native --with numpy python scripts/cython_run.py -- uv run --group native --with numpy python scripts/openhex_arena.py --admit-only experiments/openhex-critic-a2-confirm.json"
+ },
+ "latency": {
+  "gate": "per-decision p95 <= 2000 ms for the gated candidate (think_ms_ours.p95; a merged receipt uses its largest shard p95, an upper bound), applied by arena.verdict",
+  "reference": "#183 arena receipts (Cython, ultra, 30 workers): A2 think_ms p95 9.36 ms in F-prod and 17.38 ms in F-crl (max 1,340 / 1,469 ms); production 9.30 / 15.56 ms."
+ },
+ "cost": "4 matchups x 2,560 seeds x 4 rotations = 40,960 games on ultra at 30 workers. From the #183 receipts (30 workers, ultra): prod-a2 285 s and prod-ctl 285 s per 4,096 games, crl-a2 621 s and crl-ctl 517 s per 4,096 games. Scaled by 2.5: prod 2 x ~713 s, crl ~1,553 s + ~1,293 s, about 4,270 s, roughly 1.2 h wall plus admission and per-matchup startup (#183's three screens, ~49k games, took about 2 h 50 m including those).",
+ "limitations": "OpenHex shows every offer to all seats: A2 changes only answers; proposals are production's. The partner's critic view is our card-counted world (their hand is our estimate conditioned on the bundle they pay, at their public hand size; our hand is exact), not their private information. Field F-prod opponents accept by the production hand-score rule, which favours proposals; F-crl is the ladder-like trading field. A lift here is against these two fields, not the ladder.",
+ "next": "PASS: A2 is a confirmed candidate; any ladder or serving change is Jerry's decision. FAIL: recorded; the #183 FAIL also stands, and A2 is not retried at this size without a new idea."
+}

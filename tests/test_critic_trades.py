@@ -412,10 +412,42 @@ def test_declarations_fields_arms_gates_and_power():
     assert all(a[1] < b[0] for a, b in zip(spans, spans[1:]))
 
 
-@pytest.mark.parametrize('key', sorted(DECLS))
+CONFIRM = ROOT / 'experiments' / 'openhex-critic-a2-confirm.json'
+
+
+def test_a2_confirmation_is_powered_jointly_on_a_fresh_block():
+    from tools.openhex import arena
+    config, _ = arena.load_config(CONFIRM)
+    assert config['role'] == arena.DEV_ROLE and config['status'] in ('predeclared', 'ready') and config['artifacts'] == {}
+    assert config['multiplicity'] == 1 and config['analysis'] == {'alpha': .05, 'variance_floor': .25}
+    opp = {'prod': f'ours:{PROD}', 'crl': 'plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch'}
+    assert {m['name']: (m['candidate'], m['opponents']) for m in config['matchups']} == {
+        **{f'{f}-a2': (f'ours:{PROD}_cta2', [o] * 3) for f, o in opp.items()},
+        **{f'{f}-ctl': (f'ours:{PROD}', [o] * 3) for f, o in opp.items()}}
+    assert {(g['field'], g['candidate'], g['control']) for g in config['gates']} == {
+        ('F-prod', 'prod-a2', 'prod-ctl'), ('F-crl', 'crl-a2', 'crl-ctl')}
+    for g in config['gates']:
+        assert (g['min_point'], g['min_lcb'], g['max_rejected'], g['max_p95_ms']) == (.005, 0.0, 0, 2000)
+        assert (g['alternative'], g['planning_sigma']) == (.015, .25)
+    assert config['seeds'][1] % 256 == 0
+    power = arena.check_power(config)
+    block = config['power']
+    assert power['joint'] == block['joint_pass_probability_at_alternative'] >= .8 == block['power']
+    need = block['required_seeds_for_0.8']
+    assert need <= config['seeds'][1] < need + 256
+    assert arena.check_power(dict(config, seeds=[config['seeds'][0], need]))['joint'] >= .8
+    with pytest.raises(arena.AdmissionRefused, match='underpowered'):
+        arena.check_power(dict(config, seeds=[config['seeds'][0], need - 1]))
+    lo, hi = config['seeds'][0], sum(config['seeds']) - 1
+    for path in DECLS.values():
+        s, n = json.loads(path.read_text())['seeds']
+        assert hi < s or lo > s + n - 1
+
+
+@pytest.mark.parametrize('key', [*sorted(DECLS), 'confirm'])
 def test_a_predeclared_copy_is_refused_before_any_game(tmp_path, key):
     from scripts import openhex_arena as cli
-    data = json.loads(DECLS[key].read_text())
+    data = json.loads({**DECLS, 'confirm': CONFIRM}[key].read_text())
     data['status'] = 'predeclared'
     copy = tmp_path / 'decl.json'
     copy.write_text(json.dumps(data))
