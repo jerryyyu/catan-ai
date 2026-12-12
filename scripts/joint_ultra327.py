@@ -42,8 +42,7 @@ def smoke(spec, out):
     for arm in cfg['matchups']:
         for rotation in range(4):
             row, _ = play_game(cfg['smoke_seed'], rotation, [arm['candidate'], *arm['opponents']], cfg['max_actions'])
-            if not field.healthy(row):
-                raise ValueError('unhealthy smoke game')
+            joint_u158.validate(row, cfg['gates'][0]['field'])
             rows.append(row)
             print(arm['name'], rotation, row['action_trace_sha256'], flush=True)
     if source_revision() != rev:
@@ -52,7 +51,18 @@ def smoke(spec, out):
     field.publish(out, lambda p: p.write_text(json.dumps(result, allow_nan=False)))
 
 
+def verify(spec, folder):
+    cfg = json.loads(spec.read_bytes())
+    for arm in cfg['matchups']:
+        receipt = json.loads((folder / (arm['name'] + '.json')).read_bytes())
+        if receipt['config'] != cfg or receipt['matchup'] != arm:
+            raise ValueError('changed matchup')
+        for row in receipt['per_game']:
+            joint_u158.validate(row, cfg['gates'][0]['field'])
+    field.verify_screen(folder, spec)
+
+
 if __name__ == '__main__':
     mode, name, path = sys.argv[1:]
     spec = SPEC.with_name(f'joint-172-ultra327-{name}.json')
-    {'smoke': smoke, 'verify': lambda s, p: field.verify_screen(p, s)}[mode](spec, Path(path))
+    {'smoke': smoke, 'verify': verify}[mode](spec, Path(path))
