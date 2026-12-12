@@ -6,6 +6,7 @@ from contextlib import ExitStack
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import random
 import resource
@@ -23,6 +24,46 @@ from catan_ai.unified_graph_features import FEATURES, GLOBAL, PHASES
 from scripts.joint_model import JointModel, joint_losses
 from scripts.t13_policy_data import board_layout
 from tools.openhex.arena import source_revision
+
+
+def _identity(stat):
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+class _Shard(io.RawIOBase):
+    """Keep ZipFile's parsed directory, but no idle descriptors across inventories."""
+
+    def __init__(self, path):
+        self.path = path
+        self.identity = _identity(path.stat())
+        self.position = 0
+
+    def seekable(self):
+        return True
+
+    def readable(self):
+        return True
+
+    def tell(self):
+        return self.position
+
+    def seek(self, offset, whence=os.SEEK_SET):
+        base = {os.SEEK_SET: 0, os.SEEK_CUR: self.position, os.SEEK_END: self.identity[2]}
+        if whence not in base:
+            raise ValueError('invalid whence')
+        if base[whence] + offset < 0:
+            raise OSError('negative seek')
+        self.position = base[whence] + offset
+        return self.position
+
+    def read(self, size=-1):
+        with self.path.open('rb', buffering=0) as stream:
+            if _identity(os.fstat(stream.fileno())) != self.identity:
+                raise ValueError(f'cache archive changed: {self.path}')
+            stream.seek(self.position)
+            data = stream.read(size)
+            self.position += len(data)
+            return data
 
 
 def inventory(root, cfg, stack):
@@ -46,6 +87,7 @@ def inventory(root, cfg, stack):
             raise ValueError('cache seal changed')
         data = json.loads(seal.read_bytes())
         path = folder / 'games.zip'
+        shard = stack.enter_context(_Shard(path))
         if mixed:
             head = cfg['shard_revisions'][name]
             if not isinstance(head, str) or len(head) != 40 or any(c not in '0123456789abcdef' for c in head):
@@ -62,7 +104,7 @@ def inventory(root, cfg, stack):
                 or data['backend'] != 'cython' or name != f"{data['source']}-{data['index']}"
                 or data['archive_sha256'] != sha256(path)):
             raise ValueError(f'unexpected cache {name}')
-        archive = archives[name] = stack.enter_context(ZipFile(path))
+        archive = archives[name] = stack.enter_context(ZipFile(shard))
         seeds = [r['seed'] for r in data['outcomes']]
         if mixed or 'cache_revisions' in cfg:
             digest = hashlib.sha256(json.dumps(seeds, separators=(',', ':')).encode()).hexdigest()
