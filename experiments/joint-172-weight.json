@@ -1,0 +1,8 @@
+{
+  "control_revision": "555a14f9dad065d703429285cc4839c797524a49",
+  "policy_source_weights": {"greedy": 4.0, "t13": 1.0},
+  "purpose": "Change only the policy loss weights on identical mixed DEV rows. Both variants use pre-roll-fix inputs. No promotion or gameplay decision.",
+  "selection": "Compare final epoch only. Require relative Greedy policy NLL reduction >= 2%, T13 policy NLL regression <= 5%, and both sources >= 5% better than uniform. Report acceptance and rejection separately.",
+  "minimum_greedy_reduction": 0.02,
+  "maximum_t13_regression": 0.05
+}

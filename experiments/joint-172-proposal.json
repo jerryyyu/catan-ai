@@ -1,0 +1,12 @@
+{
+  "control_revision": "555a14f9dad065d703429285cc4839c797524a49",
+  "control_sha256": "1346fb3b6b7fa4e95ca07c18c3fad6cf16f46e0f5f3adf482d1cd8173f3f0afb",
+  "purpose": "Isolate a learned offer gate from the flat action softmax at unchanged teacher weights. Same pre-roll-fix pilot only.",
+  "selection": "Final epoch on supervised Greedy rows with both proposals and ordinary moves. Choose offer if total offer probability exceeds 0.5, then argmax within group. Compare against the same decoder applied to the flat control. Require binary log loss reduction >= 2%, recall >= 15%, false positive rate <= 10%, conditional bundle accuracy >= 5%, and at most 2% relative joint NLL regression per source. Both sources must beat uniform by 5%. Report never-propose and exact gated accuracy. No gameplay claims.",
+  "minimum_gate_reduction": 0.02,
+  "minimum_recall": 0.15,
+  "maximum_false_positive_rate": 0.10,
+  "minimum_bundle_accuracy": 0.05,
+  "minimum_greedy_reduction": -0.02,
+  "maximum_t13_regression": 0.02
+}
