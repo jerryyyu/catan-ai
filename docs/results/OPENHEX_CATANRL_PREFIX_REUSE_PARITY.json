@@ -1,0 +1,120 @@
+{
+  "kind": "openhex-catanrl-cache-reuse-parity-v1",
+  "fixture_config": {
+    "split": {
+      "train": [
+        0,
+        224
+      ],
+      "test": [
+        224,
+        32
+      ]
+    },
+    "shard_games": 16,
+    "point": "end_turn",
+    "stride": 1,
+    "turns_per_game": 2
+  },
+  "corpus_sha256": "c8746d8d62f2a75f06e0a588c7c229474fc39f21a855c4887faebf563536a436",
+  "reused_prefix": {
+    "games": 192,
+    "corpus_sha256": "d3c30f6ab14ac276064e280b2d2c80d4653272d3c732578fa8dc719724dc45ee",
+    "export_sha256": "95433a1252cba14bba7b85e8a6525ed526da88051a93d8217b5691086bdd1a45",
+    "source": {
+      "head": "0f45203926e31ec0c7d797472d9184506e799842",
+      "dirty": false
+    },
+    "train_arrays_sha256": "c24be4650b0983eab87a73b3beecf65cacd5dc20c3b60f5a014c0a0807cbe048"
+  },
+  "exporters": {
+    "reference": {
+      "done_sha256": "c8d8c1c6d523d49e3525b01c18cf92e27ebccabca2beee07843645dfd857ad9d",
+      "source": {
+        "head": "be9bccc182159440ded3d32de9ddbbb06673962a",
+        "dirty": false
+      },
+      "elapsed_s": 7.688805999932811
+    },
+    "reuse": {
+      "done_sha256": "8f3c81b2a5d54a8245c3c8ed1c2953653a740a3153ac75e6cc90af3916c228e7",
+      "source": {
+        "head": "be9bccc182159440ded3d32de9ddbbb06673962a",
+        "dirty": false
+      },
+      "elapsed_s": 4.392340791877359
+    }
+  },
+  "rows": {
+    "train": 1792,
+    "test": 256
+  },
+  "identical_feature_and_sidecar_shards": {
+    "test-0000": {
+      "npz": "2c4d193380ee256b3f18d6bda842f397fc8e4039ab6ca9077ba9fac768075530",
+      "json": "f12dfc48aea66bd479e62b93fd14bbbeeea06798e5802df89460b9cef9ca1eff"
+    },
+    "test-0001": {
+      "npz": "d33b5d7134ab9d0629bb38d693a1027e5e2bdaa6ed49a32db575fab8a7d5229d",
+      "json": "f7b7168698fb0a72d6d45febdedbe5f4bb4ff5c8b2c00a0a90b223e8d54d12aa"
+    },
+    "train-0000": {
+      "npz": "4a9223c8aa52dedd50edd6bba1257f4be6675e6a7b567092011290556c10c57a",
+      "json": "048b8ab97d1d71a0d3d14fe75fa407dfc1cd112748c1c37acc52f92481813c12"
+    },
+    "train-0001": {
+      "npz": "f4801114fe085593118e8c058e3ccacdee12fee85f71cd68bcfffba8f6c79d9b",
+      "json": "aa65b48af5f00cb84477fda3d01a31d33cc9bd1990ddea9ca536aed2d15ba265"
+    },
+    "train-0002": {
+      "npz": "bcdaa34f1b60e163e70d53c1653ceb7a42b76ae5938cc903af0ed0cf9f03e8d7",
+      "json": "12770f222a2d61cbfce9fbaa6b7203639c93fd314af393220a4f19a1da40f706"
+    },
+    "train-0003": {
+      "npz": "96535e2e934983465df6d168aeb47006e61a9d68208272a1e334172c59a39fc6",
+      "json": "8e617123a1e5eb191fd00a18ccc48c00e73c7e059e32547ab192fc1a284b2c48"
+    },
+    "train-0004": {
+      "npz": "ab7561ba16ca65e7442107dbd565141215938438a9270e4bc90f53f072f819fc",
+      "json": "3f1fa535fb92bdfd3915048e721785d58cc0920eec3fb257881ccc8a3c72b1aa"
+    },
+    "train-0005": {
+      "npz": "ac0380c821259dbf2b79998c3d7f25bd21549d3c6c8645a9021fba47e3d950cf",
+      "json": "00e61c91adc633add0c8f3975fce190556fe7f7cab74361e4b21fc1cd0a351bd"
+    },
+    "train-0006": {
+      "npz": "2f428f924a6737431c34d55db4cadc571e1031978aa587ee406b2753c2ae4690",
+      "json": "57e275f3f5f84e3398757d2ed7772a9fbdfd7f551c916bc91036b7ecee2bb95e"
+    },
+    "train-0007": {
+      "npz": "9aa24f24b23110f00bd5fdd7def9a9292cfee37c924595a5f0b36f9f11de655b",
+      "json": "fdd4f068e7cb5186fd8677cf39bfb54beccbd55d87c08a39c4c54a6709192713"
+    },
+    "train-0008": {
+      "npz": "40285f6050714abf961415bc8fdaa685f1bce1d40cfb2c24895058cabce4fcd2",
+      "json": "40a37e119917bf372dff44e6744f139099091a1fa8f6f88b001f951cd92a80a0"
+    },
+    "train-0009": {
+      "npz": "54ac263a2b63f66de5435aae0eb813d528e3d7ad19b6a6ab1420bee89455f0bb",
+      "json": "daa00eac9cc7e00c9dc36f33e88d7edac60470ed209b400417702bf065af7969"
+    },
+    "train-0010": {
+      "npz": "fdc8842096d2b5dfc57b901c84fe4d8797b7855439f3909f4563a6348b9a6211",
+      "json": "3e8f35a52f86f37542d63ee485d65990e41f0a5addebd2a7055bffdc08597da8"
+    },
+    "train-0011": {
+      "npz": "d0ab014ce74a9ba96c03ae6be03b96a287678ace0cd16a36f21e186f7493cdfe",
+      "json": "985888dc4cfd16f5f3c6d6a6affc174a1c7b4955b9cc649d66597baac02e8d9d"
+    },
+    "train-0012": {
+      "npz": "d85625bf33f8be55440690a892dc55895c40da3d6386b98e2c5b4020f32189e4",
+      "json": "c9c9eab982841bab379856e40dd9305dc45f6cc3db4f85784206d6af7efc261d"
+    },
+    "train-0013": {
+      "npz": "e98b5d687fad55a7e251b07ff6a54c6c7969afca1c66939449be31054287d443",
+      "json": "0039302fdd7f7d0319d0a117a2e579a39925992ae2bd7a38fea89be0eb273959"
+    }
+  },
+  "arrays_sha256": "440efecdb1051949688c6fdd8cc6cedacde08ace9baca4b7dd159bd88fa723fa",
+  "changed_replay_digest_refused": true
+}
