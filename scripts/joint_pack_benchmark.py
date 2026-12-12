@@ -18,12 +18,13 @@ from tools.openhex.arena import source_revision
 REFERENCE = '007e3686c087b3908f6e082dd374076cd3a2c3fe'
 
 
-def run(root, out):
+def run(root, out, board_cache=False):
     refuse_existing(out)
     revision = source_revision()
     if revision['dirty'] or BACKEND != 'cython':
         raise ValueError('clean Cython checkout required')
-    report = dict(revision=revision, backend=BACKEND, reference=REFERENCE, seed=172, count=16, sources={})
+    report = dict(revision=revision, backend=BACKEND, reference=REFERENCE, seed=172, count=16, sources={},
+                  board_cache=board_cache, minimum_cpu_speedup=1.10 if board_cache else None)
     start = time.monotonic()
     for src in ('t13', 'greedy'):
         cache = root / 'cache' / f'{src}-0'
@@ -42,7 +43,7 @@ def run(root, out):
                 for fast in (bool(i % 2), not bool(i % 2)):
                     began = time.perf_counter()
                     cpu = time.process_time()
-                    info, packed = fold((src, game), fast=fast)
+                    info, packed = fold((src, game), fast=fast or board_cache, board_cache=fast and board_cache)
                     row['fast' if fast else 'control'] = time.perf_counter() - began
                     row['fast_cpu' if fast else 'control_cpu'] = time.process_time() - cpu
                     if packed != raw or info != done['outcomes'][i]:
@@ -59,6 +60,14 @@ def run(root, out):
         boot = sorted(ratio(rng.choices(rows, k=len(rows))) for _ in range(2000))
         report['sources'][src] = dict(rows=rows, speedup=ratio(rows), ci95=[boot[49], boot[1949]],
                                       archive=done['archive_sha256'], truncated=0)
+        if board_cache:
+            def cpu_ratio(sample):
+                return sum(r['control_cpu'] for r in sample) / sum(r['fast_cpu'] for r in sample)
+
+            rng = random.Random(report['seed'])
+            cpu_boot = sorted(cpu_ratio(rng.choices(rows, k=len(rows))) for _ in range(2000))
+            report['sources'][src].update(cpu_speedup=cpu_ratio(rows), cpu_ci95=[cpu_boot[49], cpu_boot[1949]],
+                                          passed=cpu_boot[49] > report['minimum_cpu_speedup'])
         print(src, ratio(rows), boot[49], boot[1949], flush=True)
     if source_revision() != revision:
         raise ValueError('source changed')
@@ -70,4 +79,5 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('root', type=Path)
     parser.add_argument('out', type=Path)
+    parser.add_argument('--board-cache', action='store_true')
     run(**vars(parser.parse_args()))

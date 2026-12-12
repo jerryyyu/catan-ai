@@ -30,16 +30,26 @@ def topology(board):
 def graph_features(view):
     """A public board graph plus the observer's private hand and development cards."""
     rows = [[0.0] * FEATURES for _ in range(GLOBAL + 1)]
-    for index, tile in enumerate(view.board.tiles):
+    static_features(view.board, rows)
+    for index in range(len(view.board.tiles)):
+        rows[index][7] = index == view.robber_tile
+    return dynamic_features(view, rows, {edge: index for index, edge in enumerate(view.board.edges)})
+
+
+def static_features(board, rows):
+    """Fill terrain, number and port cells of an empty graph."""
+    for index, tile in enumerate(board.tiles):
         row = rows[index]
         row[RESOURCE_ID.get(tile.resource, 0)] = 1
         row[6] = (tile.number or 0) / 12
-        row[7] = index == view.robber_tile
 
-    for vertices, resource in view.board.ports:
+    for vertices, resource in board.ports:
         for vertex in vertices:
             rows[VERTEX_START + vertex][6 + RESOURCE_ID.get(resource, 0)] = 1
-    edge_ids = {edge: index for index, edge in enumerate(view.board.edges)}
+
+
+def dynamic_features(view, rows, edge_ids):
+    """Fill actor-relative pieces, players and global features on a fresh board copy."""
     for offset in range(PLAYERS):
         player = view.players[(view.seat + offset) % PLAYERS]
         for buildings, kind in ((player.settlements, 4), (player.cities, 5)):

@@ -60,6 +60,28 @@ class ReplayEncoder:
         return graph
 
 
+class BoardEncoder(ReplayEncoder):
+    """Reuse only immutable board features. Each decision owns a separate float32 array."""
+
+    board = None
+
+    def graph(self, view):
+        import numpy as np
+        from catan_ai.unified_graph_features import FEATURES, dynamic_features, static_features
+
+        # OpenHex reconstructs equivalent frozen boards on consecutive decisions.
+        if self.board is not view.board and self.board != view.board:
+            template = np.zeros((GLOBAL + 1, FEATURES), dtype=np.float32)
+            static_features(view.board, template)
+            self.edge_ids = {edge: i for i, edge in enumerate(view.board.edges)}
+            self.template = template
+            self.board = view.board
+        rows = self.template.copy()
+        if view.robber_tile is not None and 0 <= view.robber_tile < len(view.board.tiles):
+            rows[view.robber_tile, 7] = 1
+        return dynamic_features(view, rows, self.edge_ids)
+
+
 def joint_inputs(view, *, candidates=None, settlement_offer=None, encoder=None):
     """Use engine/bridge candidates in order. Never append the demonstrated action.
 

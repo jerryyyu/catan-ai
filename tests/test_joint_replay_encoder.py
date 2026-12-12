@@ -56,3 +56,31 @@ def test_offer_template_parity_all_supported_hand_thresholds():
         player = SimpleNamespace(resources=dict(zip(RESOURCES, counts, strict=True)))
         obs = SimpleNamespace(seat=0, players=[player], actions=())
         assert replay_menu('actions', obs, max_offers=1) == menu('actions', obs, max_offers=1)
+
+
+def test_static_cache_does_not_retain_robber_hand_or_pieces():
+    from dataclasses import replace
+    from scripts.joint_inputs import BoardEncoder
+    from catan_ai.unified_graph_features import graph_features
+
+    cached = BoardEncoder()
+    for seed in (172, 173):
+        game = Game.new(list('abcd'), seed)
+        prior = []
+        while game.phase.startswith('setup'):
+            obs = Observation.from_game(game, game.current)
+            for i in (None, 0, 18):
+                view = replace(obs, robber_tile=i, board=replace(obs.board))
+                expected = np.asarray(graph_features(view), dtype=np.float32)
+                actual = cached.graph(view)
+                assert actual.tobytes() == expected.tobytes()
+                prior.append((actual, expected))
+            game.apply(game.current, obs.actions[0])
+        game.players[0].resources = dict(zip(RESOURCES, [1, 2, 3, 4, 5]))
+        for seat in range(4):
+            view = Observation.from_game(game, seat)
+            assert cached.graph(view).tobytes() == np.asarray(graph_features(view), dtype=np.float32).tobytes()
+        for actual, expected in prior:
+            assert actual.tobytes() == expected.tobytes()
+        cached.graph(view).fill(999.)
+        assert cached.graph(view).tobytes() == np.asarray(graph_features(view), dtype=np.float32).tobytes()
