@@ -41,7 +41,7 @@ def test_hybrid_switch():
     accept, reject = {'type': 'accept_trade'}, {'type': 'reject_trade'}
     view = SimpleNamespace(phase='trade_response', trade_offer={}, actions=[accept, reject])
     for gains, action in [((.02,.01),accept), ((.01,.01),accept), ((.01,.02),reject), ((0,-.02),reject)]:
-        policy.answer_gains = lambda *_: gains
+        policy.answer_gains = lambda *_, fixed=gains: fixed
         assert policy.choose(view, 0) == action
         assert events[-1] == {'a2_answer': action['type'], 'could_accept': True}
     view.actions = [reject]
