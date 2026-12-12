@@ -103,3 +103,12 @@ def test_game_totals_cross_batches_and_paired_bootstrap(monkeypatch):
     x, y, idx = d.selected_batch([r for r, _ in orig], 'cpu')
     d.parity(model.train(), x, y, idx)
     assert all(p.grad is None for p in model.parameters())
+
+
+def test_paired_interval_uses_relative_brier_gain():
+    before = {1: [2, .3, 1.], 2: [4, .8, 2.]}
+    after = {1: [2, .27, 1.], 2: [4, .72, 2.]}
+    _, ci = d.paired(before, after)
+    assert ci == pytest.approx([.1, .1])
+    with pytest.raises(ValueError, match='undefined relative'):
+        d.paired({1: [2, 0., 1.]}, {1: after[1]})

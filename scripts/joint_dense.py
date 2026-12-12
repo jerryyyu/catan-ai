@@ -154,7 +154,10 @@ def paired(before, after):
     for start in range(0, CONFIG['bootstrap'], 32):
         idx = rng.integers(len(matrix), size=(min(32, CONFIG['bootstrap']-start), len(matrix)))
         batch = matrix[idx].sum(1)
-        gains.extend((batch[:, 1]-batch[:, 3])/batch[:, 0])
+        # Match compare() on each draw. Paired turn counts cancel in the ratio.
+        if np.any(batch[:, 1] <= 0):
+            raise ValueError('undefined relative Brier gain')
+        gains.extend(1 - batch[:, 3]/batch[:, 1])
     return games, np.quantile(gains, [.025, .975]).tolist()
 
 
@@ -272,6 +275,8 @@ def run(root, out):
                   max_rss=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
                   original=original, before=before, after=after, **compare(before, after),
                   steps=step, clip_rate=clipped.item()/step, brier_gain_ci95=ci, dev_sha256=sha256(panel),
+                  brier_gain_units='relative reduction (1 - after / before)',
+                  speed_gate='none, training speed measurements are descriptive only',
                   dev_columns=['ends', 'brier_sum_before', 'nll_sum_before', 'brier_sum_after', 'nll_sum_after'])
     publish(out/'DONE.json', lambda p: p.write_text(json.dumps(report, allow_nan=False)))
     print(sha256(out/'DONE.json'), report['passed'])
