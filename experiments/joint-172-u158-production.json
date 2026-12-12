@@ -1,0 +1,78 @@
+{
+  "kind": "openhex-arena",
+  "role": "dev",
+  "ladder_config": {
+    "victory_points": 10,
+    "discard_limit": 7,
+    "num_players": 4,
+    "robber_mode": "normal",
+    "dice_mode": "random"
+  },
+  "max_actions": 5000,
+  "analysis": {
+    "alpha": 0.05,
+    "variance_floor": 0.25
+  },
+  "name": "joint-172-u158-production",
+  "status": "ready",
+  "seeds": [
+    14860500,
+    384
+  ],
+  "stage": "Paired DEV. Hybrid slot runs direct #229 greedy policy, width one with corrected public history. No T12s scoring or production placement on this seat.",
+  "rationale": "Measure the full policy against the served bot on the same boards. Each field is a separate exploratory result. No promotion.",
+  "budget": "Ultra, low priority after 500k and #134 release. Zero faults. Candidate p95 <=2000 ms. External polls p95 <=150ms if applicable.",
+  "fit_revision": "57658357ca98aef4ea914a8a8142b8c40aad20cd",
+  "artifacts": {
+    "joint": {
+      "stem": "runs/u158",
+      "npz_sha256": "0f60c29f02fcf25a9c4444062bb6394ca7e14bf879ae4e3652a20c18e653c7b4",
+      "meta_sha256": "00453f286a71ed2fb2d01a4b2bac16487a4b6b763ea1414fc328ed5c0092181a"
+    }
+  },
+  "matchups": [
+    {
+      "name": "hybrid",
+      "candidate": "plugin:scripts.joint_u158:driver:runs/u158",
+      "opponents": [
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s"
+      ]
+    },
+    {
+      "name": "production",
+      "candidate": "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+      "opponents": [
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s"
+      ]
+    }
+  ],
+  "power": {
+    "alternative_effect": 0.05,
+    "planning_sigma": 0.3,
+    "power": 0.8,
+    "source": "Previous T12 DEV paired SD 0.20784 over 240 seeds. Plan conservatively at 0.30 with variance floor 0.25."
+  },
+  "gates": [
+    {
+      "field": "production",
+      "candidate": "hybrid",
+      "control": "production",
+      "min_lcb": 0.0,
+      "min_point": 0.03,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.05,
+      "planning_sigma": 0.3
+    }
+  ],
+  "fit": {
+    "checkpoint": "31d59bb7c04a734c3adc360bbac889015be13e029532965860a6c03d00c27d0d",
+    "receipt": "550b801c23904d917db57469399370b68eb59d97f11be291e63e96f8582b24f2"
+  },
+  "seed_check": "222 origin revisions, 330 configs, 404 distinct intervals. No overlap on 14860000 through 14861000.",
+  "smoke_seed": 14860884
+}
