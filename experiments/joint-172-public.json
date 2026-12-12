@@ -1,0 +1,23 @@
+{
+  "stage": "Public four-player replay conversion for #172. Use OH1 train only. Exclude failed reference folds and departures. Unsupported proposals are never policy targets.",
+  "meta": {
+    "DONE.json": "52cb65a0b46f3453d274d88302bbf7937ef92aea3e05019e1fe059d58422480d",
+    "train-0000.json": "ee98b8e352583cbc15798fdb93c7d51a992f2f1a962bccce54c014a0c2216d5f",
+    "train-0001.json": "d648aafdcb091b481d953684980793270d2ab48197ffdb11ec8244910fdbe897",
+    "train-0002.json": "ce2930840c213dc1077fff9acac29c885b46a3343bb2f9ad1d08e0e749e3a72b",
+    "train-0003.json": "f3b70f9f332baced8c029e0ab602ea520eb6b5850eda90298e57dfb5bd30704a",
+    "train-0004.json": "a7b32675e6b4d25b1ea3a3fc4e59936927ab278f41e0502548fc6c27c463b11e",
+    "train-0005.json": "700ad5909d8a00d1ed3453f1cb356f25c87b8b4e8b39b3a7f9ee2648cf773928",
+    "train-0006.json": "50c55753b4794fd1ecd8721638dcd5f954f0b8531a4584968d9de18b76be5c50",
+    "train-0007.json": "c65fecb36390a7fd7d6e571413c05c2a93ae233b48d56b93870f7dc0ed68b514",
+    "train-0008.json": "e29780be70f6f201d08192bcd3c9afd9ba6913d19fd154ff45140594ee6696e7",
+    "train-0009.json": "b5d747e2c5eec1aafbc0f3124b5f5e56d0c60a8859ec61aeaef72c9bd046f0a5",
+    "train-0010.json": "a7ffa26f6b0141f9412a6f41fae4dfdb7535f66e1ab23c8bf1d64567d87cfbc0",
+    "train-0011.json": "e92dadf0c75b74a88d3cf8675478fa29861b778872281a501f4ac9c9e10800ad",
+    "train-0012.json": "492f113861f7fe19fb695ea780131a9fc9430bdf39bb932de6d407554a04a7cc",
+    "train-0013.json": "b8ad0c40e1826c5d853e8203a9ec7d4d3bc1ac2106ae4cbf96b9566b9786691d",
+    "train-0014.json": "e6d845567882b476f92253e55e7eccacc4f331dc47431bd4f24d9b3ecacf599e",
+    "train-0015.json": "43b5f1a54e5015893f2a2b28d21add20f5ac3010a9146118c9891e8648a86956"
+  },
+  "train_ids_sha256": "50e43ac6b0031c299963e0eefebaa55674bab27df50c523743e06951b96cde87"
+}
