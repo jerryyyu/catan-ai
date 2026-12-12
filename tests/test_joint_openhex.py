@@ -13,6 +13,21 @@ from scripts.joint_openhex import continuation_games, menu  # noqa: E402
 from tools.openhex.clone import offer_key  # noqa: E402
 
 
+@pytest.fixture
+def short_replay():
+    from tools.openhex.arena import NativeRandomBot
+    from tools.openhex.catanrl_selfplay import replay_from_table
+    from tools.openhex.client import LocalTable, REFERENCE
+
+    if not (REFERENCE / 'openhex/engine.py').is_file():
+        pytest.skip('requires local OpenHex reference')
+    table = LocalTable(172, config={'victory_points': 3})
+    table._events = []
+    table.seats = {c: NativeRandomBot(table, c, i, offer_rate=0) for i, c in enumerate(table.colors)}
+    assert table.play()['winner']
+    return replay_from_table(table, 172, 'fixture')
+
+
 def test_public_menu_and_history_hide_private_cards():
     game = Game.new(list('abcd'), 91)
     game.phase = 'actions'
@@ -103,6 +118,14 @@ def test_extractor_separates_hidden_beliefs(monkeypatch):
     y, b = example('brick')
     assert x == y and a[0] != b[0]
     assert sum(a[0]) == sum(b[0]) == 2
+
+
+def test_typed_fold_matches_all_reference_rows(short_replay):
+    from scripts.joint_openhex import openhex_rows
+
+    expected = openhex_rows(deepcopy(short_replay))
+    assert expected
+    assert openhex_rows(short_replay, typed=True) == expected
 
 
 def test_typed_fold_leaves_reference_unchanged():
