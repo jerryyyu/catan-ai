@@ -1,0 +1,41 @@
+{
+  "stage": "Conditional bundle reranking only. Keep every original proposal slot and all nonproposal rankings. Gate each additional Greedy cohort on lower paired 95% bounds for exact mixed-menu top-four gain and conditional top-one gain on teacher proposal rows.",
+  "seed": 172214,
+  "bootstrap": 2000,
+  "train_per_source": 512,
+  "epochs": 6,
+  "lr": 0.003,
+  "minimum_top4_gain": 0.01,
+  "minimum_bundle_gain": 0.02,
+  "inputs": [
+    "greedy-9",
+    "greedy-10",
+    "milestone-4",
+    "milestone-5"
+  ],
+  "cache_revisions": {
+    "greedy": "007e3686c087b3908f6e082dd374076cd3a2c3fe",
+    "milestone": "fa64239d67e5ae10d33444917ec8a8c1b955d13e"
+  },
+  "dev_modulus": 20,
+  "dev_residue": 19,
+  "fit_revision": "9eb1aa0181f7e48bd962e9156286aa159dcd2ed4",
+  "seed_sha256": {
+    "greedy-9": "16b252a2389c0fb432beb41cecd436e2a803f0205561d58f7c0b50142c48360b",
+    "greedy-10": "0f51803cdc1188cb5570ad767e2a2576201746ddf088456933bf482b1285f244",
+    "milestone-4": "7168ea2f015e6f48b48ded9cc32e0d3b796d8a732d0399cb07ed8cfe72ccc1a4",
+    "milestone-5": "d9875c222da94cd7f6b2deea7a7409de247fb6c24a4dc7f2fb58b783bd31db2e"
+  },
+  "source_sha256": {
+    "greedy-9": "2e8998c6f57cbc4a1952b2b1169b01420dd88b1e5f653e56df33b7655ee4317f",
+    "greedy-10": "0ae279124c4be41786c02492167d6f8b436464efd5557cb6e7c8ef7e9e533d7a",
+    "milestone-4": "c2c8707452eae3c08aeb47c0b9da64e77945db935ba31a5cba341149cecfaf2d",
+    "milestone-5": "b0fc7461a8298e9378a903fe80dbf845ab26212c35efac2dde92bedce454cead"
+  },
+  "seal_sha256": {
+    "greedy-9": "fe0af37a988e419c15fd336b495742836a3c01e733ce3a3376ca938d71faa20d",
+    "greedy-10": "9e518eb9c8b10723d6a5022fe9eaf1e9368edde55bd173620eee2f34b8a53c28",
+    "milestone-4": "a197daeb9283af1e4a5c2aa2289af81450f5057d03d5bbe6b495f075a31375f7",
+    "milestone-5": "c05651d8eccf3254732817afb3548822f34c20d5d540cd948a4e81741f9b0452"
+  }
+}
