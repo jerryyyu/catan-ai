@@ -37,3 +37,12 @@ def test_gate_counts_unchanged_rows_and_games():
     m = s.summary(dict.fromkeys(range(21), [a, a, a, b]))
     assert m["passed"] and m["n"] == 84 and m["ci95"] == pytest.approx([0.075, 0.075])
     assert not s.summary(dict.fromkeys(range(19), [a] * 4))["passed"]
+
+
+def test_transfer_requires_same_production_scores_and_decisions():
+    old = dict(index=12, before=0.2, after=0.25)
+    new = dict(old, after=0.5)
+    assert s.paired({3: [new]}, {"3": [old]}) == dict(gain=0.25, ci95=[0.25, 0.25])
+    for invalid in ({"4": [old]}, {"3": []}, {"3": [dict(old, before=0)]}, {"3": [dict(old, index=13)]}):
+        with pytest.raises(ValueError):
+            s.paired({3: [new]}, invalid)
