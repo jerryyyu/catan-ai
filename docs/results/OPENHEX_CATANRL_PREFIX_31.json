@@ -1,0 +1,54 @@
+{
+  "attempts": 63488,
+  "completed": 63389,
+  "completed_missing_fallback_provenance": 0,
+  "completed_with_fallback": 785,
+  "config_sha256": "9f2b1231e2bc10574d6d520ee5e1708f7ef3d059bab0639da4154e405fdf2918",
+  "corpus_state": "not_sealed",
+  "crashes": {
+    "RuntimeError: RuntimeError: the upstream replay reports a winner while OpenHex is active": 99
+  },
+  "data_without_receipt": [],
+  "fallback_actions_in_completed": 1538,
+  "generation_seconds": 11108.455116625875,
+  "identity": {
+    "comparator": {
+      "board_sha256": "b341dcbf4b1bd6b4c7581098a1679a0bb047cb437447d88510033c25c982f2c7",
+      "checkpoint_sha256": "096bbe1af8a6c55c849cf42dd51f7e7612f7425dfb0ff680cd6169eba1187213",
+      "commit": "03037f56d5337ff14112c8ba5eab026f8ce20433",
+      "native_sha256": "6c2f99b95ff529e33443ee64dd2e209369b4d67f636f140da10bde8c9c6e878c",
+      "release_files_sha256": {
+        "config.json": "459f5053489f0b3eb0322cfc41a23823197654ffb3d8c5132b9b19ff921e333a",
+        "run.json": "9d86ee8f23a6edc90160d24a022191a687b0a00f22d3677426cc802a7a02b3db"
+      },
+      "spec": "POLICY:ckpt=ppo-4p/main@e3650#813b2c61338f",
+      "submodule_commits": [
+        "ec0792b470b0d42f46dac140bf46cc4b93a44445",
+        "75368408464fd777183b16c9dd35a6aa0fc19e0b",
+        "2120ee6d72bcc65383414637ebd1dca59ffd0cff"
+      ],
+      "trades": true,
+      "variant": "openhex-v1-tight-batch"
+    },
+    "engine_backend": "cython",
+    "openhex": {
+      "commit": "77febb9ff7c16335ec4e2d79009129a834ca400d",
+      "path": "runs/external/openhex",
+      "repo": "https://github.com/bovard/open-hex.git"
+    },
+    "source": {
+      "dirty": false,
+      "head": "2e3e4edc3d041973bccd98e3ed9ff40fcf07bd8e"
+    }
+  },
+  "rejected_actions": 0,
+  "replay_bytes": 274088024,
+  "sealed_shards": 31,
+  "truncations": 0,
+  "wins_by_seat": [
+    16175,
+    15615,
+    15994,
+    15605
+  ]
+}
