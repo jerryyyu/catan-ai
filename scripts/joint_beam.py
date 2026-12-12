@@ -40,6 +40,21 @@ def beam(view, options, scores, rank, scorer, width, depth):
     if width == 1 or view.phase != 'actions' or (
             not predictable(best) and best['type'] not in ('end_turn', 'buy_development')):
         return best
+    root, leaves, won = continuations(view, options, scores, rank, scorer, width, depth)
+    if won:
+        return leaves[0][0]
+    if not leaves:
+        return best
+    scored = scorer._score_sequences(view, seat, leaves, base_world=root)
+    if not scored:
+        return best
+    winner = max(scored, key=lambda row: row[1])[0]
+    return winner[0] if winner else {'type': 'end_turn'}
+
+
+def continuations(view, options, scores, rank, scorer, width, depth):
+    """Return complete deterministic paths, terminal wins and purchase boundaries."""
+    seat = view.seat
     root = scorer._world(view)
     root.rolled = view.rolled
     root.setup_index = view.setup_index
@@ -69,7 +84,7 @@ def beam(view, options, scores, rank, scorer, width, depth):
                 child = world.clone()
                 child.apply(seat, move)
                 if child.winner == seat:
-                    return (path + [move])[0]
+                    return root, [path + [move]], True
                 if child.current != seat or child.phase not in ('actions', 'free_roads'):
                     continue
                 after = Observation.from_game(child, seat, include_events=False)
@@ -87,13 +102,7 @@ def beam(view, options, scores, rank, scorer, width, depth):
         frontier = sorted(children, key=lambda item: -item[0])[:width]
         if not frontier:
             break
-    if not leaves:
-        return best
-    scored = scorer._score_sequences(view, seat, leaves, base_world=root)
-    if not scored:
-        return best
-    winner = max(scored, key=lambda row: row[1])[0]
-    return winner[0] if winner else {'type': 'end_turn'}
+    return root, leaves, False
 
 
 class JointPolicy(ClonePolicy):
