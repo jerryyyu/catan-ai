@@ -1,0 +1,128 @@
+{
+  "kind": "openhex-catanrl-value-export-parity-v1",
+  "predeclaration": "https://github.com/jerryyyu/catan-ai/pull/155#issuecomment-7628756692",
+  "source": {
+    "head": "eadec23225c75262d52985cc8251e4adbb1987bd",
+    "dirty": false
+  },
+  "openhex": {
+    "repo": "https://github.com/bovard/open-hex.git",
+    "commit": "77febb9ff7c16335ec4e2d79009129a834ca400d",
+    "path": "runs/external/openhex"
+  },
+  "backend": "cython",
+  "workers": 10,
+  "completed_replays": 256,
+  "inclusive_seed_ranges": [
+    [
+      11000000,
+      11000164
+    ],
+    [
+      11000166,
+      11000256
+    ]
+  ],
+  "source_replay_index_sha256": "8c4144abb7914e4351631b1149df9f9dc7ba2ed2561d0006458fdf2431e6b67f",
+  "source_corpus_manifest_sha256": "4cfab83a24f66caffa727f937297c242fc40ba6628a0c2ca6e9767e6e43f7d35",
+  "source_shard_receipt_sha256": "b37f59d228e92ef3bfe2b0f9cf5a477385956e44861a067321a55909fa6f3e0f",
+  "config": {
+    "split": {
+      "train": [
+        0,
+        192
+      ],
+      "test": [
+        192,
+        64
+      ]
+    },
+    "shard_games": 16,
+    "point": "end_turn",
+    "stride": 1,
+    "turns_per_game": 2
+  },
+  "rows": {
+    "train": 1536,
+    "test": 512
+  },
+  "shards_match_byte_for_byte": true,
+  "shards": {
+    "test-0000": {
+      "npz_sha256": "d85625bf33f8be55440690a892dc55895c40da3d6386b98e2c5b4020f32189e4",
+      "sidecar_sha256": "68c6d442a03525d83d9cc37b4f9bbfcb678368664dabb8c9b930bf300b0365a0"
+    },
+    "test-0001": {
+      "npz_sha256": "e98b5d687fad55a7e251b07ff6a54c6c7969afca1c66939449be31054287d443",
+      "sidecar_sha256": "824e888c0c47bb5dd89effe56f9cd7defbe0d2ba9acd55229d184e6df6ad4e5c"
+    },
+    "test-0002": {
+      "npz_sha256": "2c4d193380ee256b3f18d6bda842f397fc8e4039ab6ca9077ba9fac768075530",
+      "sidecar_sha256": "f12dfc48aea66bd479e62b93fd14bbbeeea06798e5802df89460b9cef9ca1eff"
+    },
+    "test-0003": {
+      "npz_sha256": "d33b5d7134ab9d0629bb38d693a1027e5e2bdaa6ed49a32db575fab8a7d5229d",
+      "sidecar_sha256": "f7b7168698fb0a72d6d45febdedbe5f4bb4ff5c8b2c00a0a90b223e8d54d12aa"
+    },
+    "train-0000": {
+      "npz_sha256": "4a9223c8aa52dedd50edd6bba1257f4be6675e6a7b567092011290556c10c57a",
+      "sidecar_sha256": "048b8ab97d1d71a0d3d14fe75fa407dfc1cd112748c1c37acc52f92481813c12"
+    },
+    "train-0001": {
+      "npz_sha256": "f4801114fe085593118e8c058e3ccacdee12fee85f71cd68bcfffba8f6c79d9b",
+      "sidecar_sha256": "aa65b48af5f00cb84477fda3d01a31d33cc9bd1990ddea9ca536aed2d15ba265"
+    },
+    "train-0002": {
+      "npz_sha256": "bcdaa34f1b60e163e70d53c1653ceb7a42b76ae5938cc903af0ed0cf9f03e8d7",
+      "sidecar_sha256": "12770f222a2d61cbfce9fbaa6b7203639c93fd314af393220a4f19a1da40f706"
+    },
+    "train-0003": {
+      "npz_sha256": "96535e2e934983465df6d168aeb47006e61a9d68208272a1e334172c59a39fc6",
+      "sidecar_sha256": "8e617123a1e5eb191fd00a18ccc48c00e73c7e059e32547ab192fc1a284b2c48"
+    },
+    "train-0004": {
+      "npz_sha256": "ab7561ba16ca65e7442107dbd565141215938438a9270e4bc90f53f072f819fc",
+      "sidecar_sha256": "3f1fa535fb92bdfd3915048e721785d58cc0920eec3fb257881ccc8a3c72b1aa"
+    },
+    "train-0005": {
+      "npz_sha256": "ac0380c821259dbf2b79998c3d7f25bd21549d3c6c8645a9021fba47e3d950cf",
+      "sidecar_sha256": "00e61c91adc633add0c8f3975fce190556fe7f7cab74361e4b21fc1cd0a351bd"
+    },
+    "train-0006": {
+      "npz_sha256": "2f428f924a6737431c34d55db4cadc571e1031978aa587ee406b2753c2ae4690",
+      "sidecar_sha256": "57e275f3f5f84e3398757d2ed7772a9fbdfd7f551c916bc91036b7ecee2bb95e"
+    },
+    "train-0007": {
+      "npz_sha256": "9aa24f24b23110f00bd5fdd7def9a9292cfee37c924595a5f0b36f9f11de655b",
+      "sidecar_sha256": "fdd4f068e7cb5186fd8677cf39bfb54beccbd55d87c08a39c4c54a6709192713"
+    },
+    "train-0008": {
+      "npz_sha256": "40285f6050714abf961415bc8fdaa685f1bce1d40cfb2c24895058cabce4fcd2",
+      "sidecar_sha256": "40a37e119917bf372dff44e6744f139099091a1fa8f6f88b001f951cd92a80a0"
+    },
+    "train-0009": {
+      "npz_sha256": "54ac263a2b63f66de5435aae0eb813d528e3d7ad19b6a6ab1420bee89455f0bb",
+      "sidecar_sha256": "daa00eac9cc7e00c9dc36f33e88d7edac60470ed209b400417702bf065af7969"
+    },
+    "train-0010": {
+      "npz_sha256": "fdc8842096d2b5dfc57b901c84fe4d8797b7855439f3909f4563a6348b9a6211",
+      "sidecar_sha256": "3e8f35a52f86f37542d63ee485d65990e41f0a5addebd2a7055bffdc08597da8"
+    },
+    "train-0011": {
+      "npz_sha256": "d0ab014ce74a9ba96c03ae6be03b96a287678ace0cd16a36f21e186f7493cdfe",
+      "sidecar_sha256": "985888dc4cfd16f5f3c6d6a6affc174a1c7b4955b9cc649d66597baac02e8d9d"
+    }
+  },
+  "arrays_sha256": "082fac1c12598b5d94c5a95a4a54344a580da82cf55c4f12da2febce2ceea246",
+  "reference": {
+    "done_sha256": "707ef9a1b56bc98ca545031b7a7b9f63fcee8252b585b8bde969c814a6c5f602",
+    "elapsed_s": 11.062063917052
+  },
+  "typed": {
+    "done_sha256": "0ca37a17babc93c3d65732e679cad056cdb55b004305bee7a8f0e44ac368ec6b",
+    "elapsed_s": 3.002434541005641
+  },
+  "throughput_ratio": 3.6843647266817188,
+  "target_ratio": 1.2,
+  "target_met": true
+}

@@ -1,0 +1,93 @@
+{
+  "name": "value-catanrl-100k",
+  "stage": "draft; bind verified milestone arrays before launch",
+  "reference": {
+    "pt": "value-t12-v1/t12s.pt",
+    "pt_sha256": "570f2b3db7d51c02ab67ecb16c890b06bd8507a0e1f186b05d332f42d89bbb6e",
+    "note": "Pinned t12s initialization and comparison checkpoint for the CatanRL offline transfer evaluation."
+  },
+  "out_dir": "value-catanrl-100k-v1",
+  "roots": {
+    "catanrl": {
+      "shards": "openhex-catanrl-100k-value-v1",
+      "declaration": "value-data-catanrl-100k.json",
+      "validation_games": 1000,
+      "pin": {
+        "arrays_sha256": "UNBOUND",
+        "openhex_commit": "77febb9ff7c16335ec4e2d79009129a834ca400d"
+      }
+    },
+    "original": {
+      "shards": "value-v2-100k-shards",
+      "declaration": "value-v2-100k.json"
+    },
+    "onpolicy": {
+      "shards": "value-v2-tiles-shards",
+      "declaration": "value-v2-tiles.json"
+    },
+    "t13": {
+      "shards": "value-data-t13-shards",
+      "declaration": "value-data-t13.json",
+      "validation_games": 0
+    }
+  },
+  "selection": [
+    "catanrl"
+  ],
+  "common": {
+    "optimizer": "adamw",
+    "learning_rate": 0.0001,
+    "weight_decay": 0.05,
+    "schedule": "cosine",
+    "warmup_fraction": 0.03,
+    "augment": "one of the 12 hex symmetries per row per batch (encoder-v2 permutation applied before any structuring)",
+    "epochs": 6,
+    "batch": 4096,
+    "validation_games": 5000,
+    "seed": 0,
+    "epoch_selection": "Lowest CatanRL BCE on the last 1,000 games within the training block."
+  },
+  "arms": {
+    "cr100k": {
+      "purpose": "Warm start t12s on two seeded turn ends per CatanRL game plus an equal-size seeded T13 fit sample.",
+      "init_from": "reference",
+      "data": [
+        "catanrl",
+        "t13"
+      ],
+      "sample": {
+        "t13": 752000
+      }
+    }
+  },
+  "gate": {
+    "tests": {
+      "catanrl": 0.0,
+      "original": -0.01,
+      "onpolicy": -0.01,
+      "t13": -0.01
+    },
+    "all_arms": {
+      "original_test_lcb_gt": -0.01,
+      "onpolicy_test_lcb_gt": -0.01,
+      "xeval_margin": 0.002,
+      "xeval": "scripts/cross_eval_arch.py on runs/pv2-test-v2 (both receipts from this tree, no TTA, corpus recomputed): new pick - served >= reference (t12s) pick - served - margin, new receipt eligible"
+    },
+    "capacity_arms": {
+      "arms": [
+        "cr100k"
+      ],
+      "gain_root": "catanrl",
+      "gain_lcb_gt": 0.0
+    },
+    "evidence": "Offline transfer: require CatanRL validation gain plus original, on-policy and T13 non-regression and cross-eval. A separately declared arena comparison is required for gameplay strength."
+  },
+  "power": {
+    "alternative_effect": 0.014,
+    "planning_sigma": 0.00214262688649589,
+    "power": 0.9999871001378944,
+    "note": "Pre-training game-bootstrap standard deviation of paired t12s/T9 AUC on 1,024 CatanRL training-prefix games. Used directly for planning the 5,000-game milestone validation. Power is conditional on the declared alternative and this proxy variance.",
+    "planning_receipt_sha256": "e6dec8232d3a285069689d933d998fc311462109df82363ef30af40bd57818df"
+  },
+  "launch": "Bind the verified milestone export and the measured power receipt before starting this draft."
+}

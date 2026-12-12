@@ -344,3 +344,37 @@ qualification before generating, seals every shard, verifies completed
 shards before resuming, and stops once it can seal the declared corpus.
 Larger 2,048-game shards amortize process startup. The audit fraction
 stays at 16 per 2,048 attempts.
+
+### Faster value export from sealed replays
+
+On the fixed 256-game fixture from the first production shard, the typed
+state copier reduced ten-worker Cython export time from 11.06 s to 3.00 s
+(3.68× throughput). All 16 NPZ files and all 16 sidecars matched byte for
+byte. The [parity receipt](OPENHEX_CATANRL_VALUE_EXPORT_PARITY.json) records
+both producer receipts, the selected seeds, and each output digest. The
+comparison measures feature extraction from existing replays.
+
+### Milestone value fine-tune
+
+The binder accepts the sealed first-100k snapshot and the measured power
+receipt in `experiments/value-catanrl-100k-power.json`. Put the sealed
+feature export at `runs/openhex-catanrl-100k-value-v1` in the training
+checkout alongside the other roots listed in `experiments/value-catanrl-100k.json`.
+The arm fits on 752,000 CatanRL rows and a fixed equal-sized T13 sample.
+Epoch selection uses the last 1,000 CatanRL training games. All 5,000
+milestone validation games stay out of fit and epoch selection.
+
+```sh
+python scripts/openhex_catanrl_bind_value.py \
+  --corpus "$CATANRL_MILESTONE_CORPUS" \
+  --value runs/openhex-catanrl-100k-value-v1 \
+  --power-receipt experiments/value-catanrl-100k-power.json \
+  --out runs/value-catanrl-100k-bound.json
+python scripts/value_arms.py --config runs/value-catanrl-100k-bound.json \
+  --arm cr100k --runs runs --out runs/value-catanrl-100k-v1 --device mps
+```
+
+Run `scripts/cross_eval_arch.py` for the fitted checkpoint and the pinned t12s
+reference on `runs/pv2-test-v2`. Pass both output receipts to
+`scripts/value_arms_gate.py` with the bound configuration. The offline gate
+precedes any fresh arena screen.

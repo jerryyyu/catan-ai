@@ -1,0 +1,16 @@
+{
+  "split": {
+    "train": [
+      0,
+      95000
+    ],
+    "test": [
+      95000,
+      5000
+    ]
+  },
+  "point": "end_turn",
+  "stride": 1,
+  "shard_games": 64,
+  "turns_per_game": 2
+}
