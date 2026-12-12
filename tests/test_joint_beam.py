@@ -1,11 +1,15 @@
 from dataclasses import replace
 
 import pytest
+from pathlib import Path
+import sys
 
-from catan_ai.engine import Game, RESOURCES
-from catan_ai.observation import Observation
-from catan_ai.tactical import public_projection
-from scripts.joint_beam import JointPolicy
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from catan_ai.engine import Game, RESOURCES  # noqa: E402
+from catan_ai.observation import Observation  # noqa: E402
+from catan_ai.tactical import public_projection  # noqa: E402
+from scripts.joint_beam import JointPolicy  # noqa: E402
 
 
 def position():
