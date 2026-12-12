@@ -1,0 +1,76 @@
+{
+  "kind": "openhex-arena",
+  "role": "dev",
+  "ladder_config": {
+    "victory_points": 10,
+    "discard_limit": 7,
+    "num_players": 4,
+    "robber_mode": "normal",
+    "dice_mode": "random"
+  },
+  "max_actions": 5000,
+  "analysis": {
+    "alpha": 0.05,
+    "variance_floor": 0.25
+  },
+  "name": "joint-172-partner",
+  "status": "ready",
+  "seeds": [
+    14760000,
+    256
+  ],
+  "stage": "Paired DEV. Change only partner choice with multiple acceptors. Preserve production offers, replies and cancellation.",
+  "rationale": "Test #198 partner-only after #225 offline agreement. No promotion.",
+  "budget": "Two low-priority workers on Mini. 2048 games. Require no truncations, defaults, fallbacks, audit failures or rejections and candidate bridge p95 <= 2000 ms in addition to arena verdict. Includes multi-acceptor selection. Transport excluded.",
+  "artifacts": {
+    "joint": {
+      "stem": "runs/partner-172",
+      "npz_sha256": "967770330642613ecc6e04622cb24e12d388aac1a1a146dcb54fc43ade3f23c1",
+      "meta_sha256": "3147a52d8e347b20a7e5c6ce295e622ad4a34995cc57c62cc690d528e6bd69f5"
+    }
+  },
+  "matchups": [
+    {
+      "name": "hybrid",
+      "candidate": "plugin:scripts.joint_partner:driver:runs/partner-172",
+      "opponents": [
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s"
+      ]
+    },
+    {
+      "name": "production",
+      "candidate": "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+      "opponents": [
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s",
+        "ours:planner_pv2_tiles_va_p1_oh_et_t12s"
+      ]
+    }
+  ],
+  "power": {
+    "alternative_effect": 0.05,
+    "planning_sigma": 0.3,
+    "power": 0.8,
+    "source": "Previous T12 DEV paired SD 0.20784 over 240 seeds. Plan conservatively at 0.30 with variance floor 0.25."
+  },
+  "gates": [
+    {
+      "field": "production",
+      "candidate": "hybrid",
+      "control": "production",
+      "min_lcb": 0.0,
+      "min_point": 0.03,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.05,
+      "planning_sigma": 0.3
+    }
+  ],
+  "fit": {
+    "receipt": "83406e6dadb9128f865e2a309c6088635f8c2ce0d4cbfc5124ac411299c6b4df",
+    "checkpoint": "30d2058dbd90390da6f9db52eb22e29b2cd5fdd6f6624a26be0123d99a460181",
+    "history": "corrected"
+  }
+}

@@ -39,12 +39,12 @@ def export(root, fit):
 
 
 @lru_cache(maxsize=1)
-def load(stem):
+def load(stem, spec=SPEC):
     import torch
     import numpy as np
     from scripts.t13_policy_data import board_layout
     from scripts.joint_model import JointModel
-    cfg = json.loads(SPEC.read_bytes())
+    cfg = json.loads(spec.read_bytes())
     pin = cfg['artifacts']['joint']
     if stem != pin['stem']:
         raise ValueError('wrong plugin stem')
