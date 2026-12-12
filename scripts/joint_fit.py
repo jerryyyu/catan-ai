@@ -63,7 +63,7 @@ def select(data, cfg, rng):
     return sorted(chosen)
 
 
-def batches(entries, archives, cfg, epoch):
+def batches(entries, archives, cfg, epoch, *, weighted=False):
     rng = random.Random(cfg['seed'] + epoch)
     entries = list(entries)
     if epoch:
@@ -76,6 +76,8 @@ def batches(entries, archives, cfg, epoch):
             lo, hi = data['offsets'][i:i+2]
             pending.append((data['graph'][i].copy(), data['history'][i], data['actions'][lo:hi],
                             data['labels'][i], data['belief'][i]))
+            if weighted:
+                pending[-1] += (name.split('-')[0],)
             if len(pending) == cfg['batch']:
                 yield pending
                 pending = []
@@ -138,7 +140,31 @@ def evaluate(model, entries, archives, cfg, device):
                 decisions={k: report(v) for k, v in groups.items()})
 
 
-def train(root, config, out, device):
+def weighted_policy(logits, target, weights):
+    # Masked rows contribute neither loss nor denominator weight.
+    valid_weights = weights * target.ne(-100)
+    ce = torch.nn.functional.cross_entropy(logits, target, reduction='none')
+    return (ce * valid_weights).sum() / valid_weights.sum().clamp_min(1)
+
+
+def comparison(control, logs, arm, cfg):
+    old = control['epochs'][-1]['metrics']
+    new = logs[-1]['metrics']
+    if [r['train_rows'] for r in control['epochs']] != [r['train_rows'] for r in logs]:
+        raise ValueError('unpaired training rows')
+    changes = {}
+    for source in ('greedy', 't13'):
+        a, b = old[source], new[source]
+        if (a['n'], a['masked'], a['uniform']) != (b['n'], b['masked'], b['uniform']):
+            raise ValueError('unpaired evaluation rows')
+        changes[source] = b['nll'] / a['nll'] - 1
+    return dict(relative_nll_change=changes, passed=(
+        new['greedy']['nll'] <= old['greedy']['nll'] * (1 - arm['minimum_greedy_reduction'])
+        and new['t13']['nll'] <= old['t13']['nll'] * (1 + arm['maximum_t13_regression'])
+        and all(m['relative_gain'] >= cfg['minimum_relative_nll_gain'] for m in new.values())))
+
+
+def train(root, config, out, device, control_dir=None):
     start = time.monotonic()
     revision = source_revision()
     if BACKEND != 'cython' or revision['dirty']:
@@ -151,6 +177,18 @@ def train(root, config, out, device):
     out.mkdir(parents=True, exist_ok=False)
     with ExitStack() as stack:
         archives, hashes, roles = inventory(root, cfg, stack)
+        arm = None
+        if control_dir is not None:
+            arm = json.loads(Path('experiments/joint-172-weight.json').read_bytes())
+            control_sha = sha256(control_dir / 'DONE.json')
+            control = json.loads((control_dir / 'DONE.json').read_bytes())
+            if (control['revision'] != dict(head=arm['control_revision'], dirty=False)
+                    or control['device'] != device or control['inputs'] != hashes or control['config'] != cfg
+                    or control['roles'] != json.loads(json.dumps(roles))
+                    or [e['epoch'] for e in control['epochs']] != list(range(1, cfg['epochs'] + 1))
+                    or any(sha256(control_dir / f"epoch-{e['epoch']}.pt") != e['sha256']
+                           for e in control['epochs'])):
+                raise ValueError('incompatible control fit')
         model = JointModel(board_layout(), width=cfg['width']).to(device)
         optimizer = torch.optim.AdamW(model.parameters(), lr=cfg['lr'])
         logs = []
@@ -158,10 +196,16 @@ def train(root, config, out, device):
             model.train()
             count = 0
             began = time.monotonic()
-            for i, rows in enumerate(batches(roles['train'], archives, cfg, epoch)):
+            for i, rows in enumerate(batches(roles['train'], archives, cfg, epoch, weighted=arm is not None)):
+                if arm is not None:
+                    weights = torch.tensor([arm['policy_source_weights'][r[-1]] for r in rows], device=device)
+                    rows = [r[:-1] for r in rows]
                 x, y = tensors(rows, device)
                 optimizer.zero_grad(set_to_none=True)
-                losses = joint_losses(model(*x), y)
+                prediction = model(*x)
+                losses = joint_losses(prediction, y)
+                if arm is not None:
+                    losses['policy'] = weighted_policy(prediction['policy'], y['policy'], weights)
                 loss = sum(cfg['weights'][k] * v for k, v in losses.items())
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(model.parameters(), 1., error_if_nonfinite=True)
@@ -192,6 +236,12 @@ def train(root, config, out, device):
         done = dict(config=cfg, revision=revision, inputs=hashes, roles=roles, epochs=logs,
                     device=device, elapsed_s=time.monotonic()-start, max_rss=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
                     passed=all(m['relative_gain'] >= cfg['minimum_relative_nll_gain'] for m in metrics.values()))
+        if arm is not None:
+            if sha256(control_dir / 'DONE.json') != control_sha:
+                raise ValueError('changed control receipt')
+            result = comparison(control, logs, arm, cfg)
+            done.update(arm=arm, comparison=result, passed=result['passed'],
+                        control_sha256=control_sha)
         publish(out / 'DONE.json', lambda p: p.write_text(json.dumps(done, allow_nan=False)))
 
 
@@ -201,5 +251,6 @@ if __name__ == '__main__':
     parser.add_argument('config', type=Path)
     parser.add_argument('out', type=Path)
     parser.add_argument('--device', choices=['cpu', 'mps'], required=True)
+    parser.add_argument('--weight-against', type=Path)
     args = parser.parse_args()
-    train(args.root, args.config, args.out, args.device)
+    train(args.root, args.config, args.out, args.device, args.weight_against)
