@@ -2,6 +2,7 @@
 
 from contextlib import ExitStack
 from dataclasses import replace
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -22,7 +23,8 @@ PLAN = dict(
     seed=172276,
     shard=4,
     bootstrap=4000,
-    parent="16540290d4a155b705b199cf0cd45508c46ac698ea9dcf3b72c8d73fa0d9d8e2",
+    parent="e48a6673c6d736a67f10ab4a792a1228121f7d0c0b666655102fb44f21b7e5b3",
+    reference="f4a4d283faf40c2c010b12a15460b4b990a6b65e53fd9b802061736ca5492ab0",
     gate="On all multi-victim steals require game-bootstrap lower 95% bound above +1pp "
     "newly affordable cost probability vs production, >=50 changes across >=20 games, "
     "no fallback and candidate bridge p95 <2000ms. No subsequent legality or strength claim.",
@@ -165,10 +167,29 @@ def summary(games):
     )
 
 
+def paired(games, reference):
+    if set(map(str, games)) != set(reference):
+        raise ValueError("different games")
+    totals = []
+    for seed, rows in games.items():
+        delta = 0.0
+        for new, old in zip(rows, reference[str(seed)], strict=True):
+            if new["index"] != old["index"] or new["before"] != old["before"]:
+                raise ValueError("different decision or production score")
+            delta += new["after"] - old["after"]
+        totals.append((len(rows), delta))
+    draws = np.random.default_rng(PLAN["seed"]).integers(len(games), size=(PLAN["bootstrap"], len(games)))
+    n, d = np.asarray(totals)[draws].sum(1).T
+    if min(n) <= 0:
+        raise ValueError("empty resample")
+    count, gain = np.sum(totals, axis=0)
+    return dict(gain=gain / count, ci95=np.quantile(d / n, [0.025, 0.975]).tolist())
+
+
 def run(out):
     start = time.monotonic()
     rev = b.source_revision()
-    parent = Path("../catan-ai-joint-victim-172/runs/six-1.json")
+    parent = Path("../catan-ai-joint-victim-172/runs/continue-1.json")
     if rev["dirty"] or b.BACKEND != "cython" or b.sha256(parent) != PLAN["parent"]:
         raise ValueError("wrong inputs")
     previous = json.loads(parent.read_bytes())
@@ -182,7 +203,7 @@ def run(out):
     if b.sha256(receipt) != pin:
         raise ValueError("changed replay source")
     with ExitStack() as stack:
-        arch, _, path, fit = b.checked_inputs(Path(".."), None, None, stack)
+        arch, _, path, fit = b.checked_inputs(Path(".."), previous["fit"]["receipt"], None, stack)
         if fit != previous["fit"] or not previous["metrics"]["passed"] or b.sha256(path) != fit["checkpoint"]:
             raise ValueError("unexpected fit")
         model = b.JointModel(b.board_layout(), width=b.recipe("six")["width"]).eval()
@@ -205,7 +226,15 @@ def run(out):
         or b.sha256(parent) != PLAN["parent"]
     ):
         raise ValueError("incomplete or changed run")
+    reference = Path("../catan-ai-joint-steal-172/runs/steal1.json")
+    raw = reference.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != PLAN["reference"]:
+        raise ValueError("changed reference")
+    old = json.loads(raw)
+    if old["fit"] != fit["parent"] or old["truncated_seeds"] or old["metrics"] != summary(old["games"]):
+        raise ValueError("invalid prior comparison")
     report = dict(
+        vs_six=paired(games, old["games"]),
         config=PLAN,
         revision=rev,
         fit=fit,
