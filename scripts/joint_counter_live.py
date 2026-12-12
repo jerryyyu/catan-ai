@@ -70,7 +70,7 @@ def pick(base, terms, mask):
 
 
 @torch.inference_mode()
-def choose(models, obs, moves):
+def choose(models, obs, moves, audit=None):
     base, specialist = models
     batch, _ = collate_joint([(joint_inputs(obs, candidates=moves), {})])
     x = base.encode(batch['graph'], batch['history'])
@@ -79,6 +79,8 @@ def choose(models, obs, moves):
     if not (~mask).any() or int(mask.sum()) != len(moves)-len(obs.actions):
         raise ValueError('wrong response menu')
     scores, terms = [m.policy_logits(x, *args)[0] for m in (base, specialist)]
+    if audit is not None:
+        audit(scores, batch)
     return moves[pick(scores, terms, mask)]
 
 
@@ -101,7 +103,7 @@ class CounterDriver(SeatDriver):
                                      trade_answers=self.trade_answers())
         obs = replace(obs, actions=openhex_allowed(obs, ctx, game), events=self.history()[1])
         moves = responses(obs, state, me, offer)
-        move = choose(self.models, obs, moves)
+        move = choose(self.models, obs, moves, getattr(self, 'audit_reply', None))
         action = wire(move, offer)
         ms = (time.perf_counter()-start)*1000
         self.stats['decisions'] += 1
