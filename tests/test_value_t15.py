@@ -143,3 +143,96 @@ def test_seal_refuses_a_shard_that_differs_from_its_pin(tmp_path, temp_checkpoin
     config.write_text(json.dumps(partial))
     with pytest.raises(ValueError, match='pin exactly'):
         sp.seal(config, runs)
+
+
+# ---- T14b precision (Codex HOLD on #397): float32 on Accelerate for T14b only, qualified, bound, fail closed ----
+def _t14b_ready():
+    return {**_load('value-data-t14b.json'), 'status': 'ready'}
+
+
+def test_only_t14b_declares_float32_accelerate():
+    b = _load('value-data-t14b.json')
+    assert b['tiles_dtype'] == 'float32' and b['tiles_accel'] is True
+    assert b['qualification']['games'] == 16 and b['qualification']['seed'] < 1_000_000  # scratch, below data blocks
+    for name in ('value-data-t14.json', 'value-data-t14a.json', 'value-data-t13.json'):
+        assert 'tiles_dtype' not in _load(name) and 'tiles_accel' not in _load(name)
+    text = (ROOT / 'scripts' / 'launch_t14.sh').read_text()
+    block = text[text.index('if [[ ${T14_PART:-} == b ]]'):text.index('elif [[ -n ${T14_PART:-} ]]')]
+    assert 'export CATAN_TILES_ACCEL=1' in block and text.count('export CATAN_TILES_ACCEL=1') == 1
+    assert text.index('unset CATAN_PARAMETER_MODEL CATAN_MODEL_PATH CATAN_TILES_ACCEL') < text.index(block)
+    assert 'QUALIFY=(--qualify 16)' in block and 'RECEIPT=$RANK/runs/value-data-t14b-preflight.json' in block
+    assert 'TRACE=$(env -u CATAN_TILES_ACCEL "$PY" scripts/cython_run.py -- "$PY" scripts/trace_hash.py' in text
+    assert '(set -o noclobber; printf' in text
+
+
+@pytest.mark.parametrize('environ', [{}, {'CATAN_TILES_ACCEL': '0'}])
+def test_t14b_preflight_refuses_missing_acceleration(environ):
+    import t14_preflight
+    with pytest.raises(SystemExit, match='CATAN_TILES_ACCEL=1 is not set'):
+        t14_preflight.check(_t14b_ready(), environ=environ)
+    with pytest.raises(SystemExit, match='CATAN_TILES_ACCEL=1 is not set'):
+        t14_preflight.qualify(_t14b_ready(), 2, environ=environ, trace=lambda *a: ['x', 'x'])
+
+
+def test_t14b_preflight_takes_the_flag_and_legacy_still_refuses_it():
+    import t14_preflight
+    with pytest.raises(SystemExit, match="not 'ready'"):  # past the flag check, stopped by the status
+        t14_preflight.check(_load('value-data-t14b.json'), environ={'CATAN_TILES_ACCEL': '1'})
+    legacy = {**_load('value-data-t14.json'), 'status': 'ready',
+              'selected_policy': 'planner_pv2_tiles_p1et_t12dev_explore'}
+    with pytest.raises(SystemExit, match='refusing: CATAN_TILES_ACCEL=1 is set'):
+        t14_preflight.check(legacy, environ={'CATAN_TILES_ACCEL': '1'})
+    for half in ({**_t14b_ready(), 'tiles_dtype': 'float64'}, {**legacy, 'tiles_dtype': 'float32'}):
+        with pytest.raises(SystemExit, match='declared together'):
+            t14_preflight.check(half, environ={'CATAN_TILES_ACCEL': '1'})
+
+
+class _Net:
+    def __init__(self, dtype, native):
+        self.dtype_name, self._native_engine = dtype, (object() if native else None)
+
+
+class _Bot:
+    def __init__(self, dtype, native, setup_native=None):
+        self.net = _Net(dtype, native)
+        self.setup_net = _Net(dtype, native if setup_native is None else setup_native)
+
+
+@pytest.mark.parametrize('bot', [_Bot('float64', False), _Bot('float32', False), _Bot('float32', True, False)])
+def test_t14b_preflight_refuses_nets_not_float32_on_accelerate(monkeypatch, bot):
+    import catan_ai.bots
+    import t14_preflight
+    monkeypatch.setattr(catan_ai.bots, 'make_policy', lambda name, seed: bot)
+    with pytest.raises(SystemExit, match='refusing: loaded nets run'):
+        t14_preflight.accel_identity('planner_pv2_tiles_p1et_t12dev_explore')
+
+
+def test_t14b_preflight_refuses_an_inactive_kernel(monkeypatch):
+    import catan_ai.bots
+    import catan_ai.tiles_value
+    import t14_preflight
+    monkeypatch.setattr(catan_ai.bots, 'make_policy', lambda name, seed: _Bot('float32', True))
+    monkeypatch.setattr(catan_ai.tiles_value, 'native_accel_binary', lambda: None)
+    with pytest.raises(SystemExit, match='Accelerate kernel is not active'):
+        t14_preflight.accel_identity('planner_pv2_tiles_p1et_t12dev_explore')
+
+
+def test_t14b_qualification_is_a_matched_float64_control():
+    import t14_preflight
+    seen = []
+
+    def trace(policy, seed, games, dtype):
+        seen.append((policy, seed, games, dtype))
+        return [f'g{i}' for i in range(games)]
+    env = {'CATAN_TILES_ACCEL': '1'}
+    out = t14_preflight.qualify(_t14b_ready(), 3, environ=env, trace=trace)
+    assert out['pass'] and out['differing_seeds'] == [] and out['float64_sha256'] == out['float32_sha256']
+    policy = 'planner_pv2_tiles_p1et_t12dev_explore'
+    assert seen == [(policy, 910000, 3, 'float64'), (policy, 910000, 3, 'float32')]
+
+    def drift(policy, seed, games, dtype):
+        return ['a', 'b' if dtype == 'float64' else 'c', 'd']
+    with pytest.raises(SystemExit, match=r'differ from float64 on seeds \[910001\]'):
+        t14_preflight.qualify(_t14b_ready(), 3, environ=env, trace=drift)
+    with pytest.raises(SystemExit, match='for a tiles_accel declaration'):
+        t14_preflight.qualify(_load('value-data-t14a.json'), 3, environ=env, trace=trace)

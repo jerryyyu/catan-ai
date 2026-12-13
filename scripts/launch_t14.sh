@@ -37,8 +37,15 @@ REPO=$(cd "$(dirname "$0")/.." && pwd)
 SNAP=$RANK/snapshots/t14-${REV:0:12}
 OUT=$RANK/runs/value-data-t14-shards
 CONFIG=experiments/value-data-t14.json
+RECEIPT=
+QUALIFY=()
 if [[ ${T14_PART:-} == b ]]; then  # T14b (experiments/value-data-t14b.json): the 450,000 games T14 never wrote
   CONFIG=experiments/value-data-t14b.json; OUT=$RANK/runs/value-data-t14b-shards; SNAP=$RANK/snapshots/t14b-${REV:0:12}
+  # Codex HOLD on #397: T14b alone is float32 on the Accelerate kernel (its declaration's tiles_accel); the preflight
+  # requires the flag, the float32 t12s + P1 nets on that kernel, and the --qualify matched control, bound below.
+  export CATAN_TILES_ACCEL=1
+  RECEIPT=$RANK/runs/value-data-t14b-preflight.json
+  QUALIFY=(--qualify 16)
 elif [[ -n ${T14_PART:-} ]]; then
   echo "T14_PART must be unset or b: $T14_PART" >&2; exit 2
 fi
@@ -62,6 +69,7 @@ guard() {
 guard
 [[ -x $PY ]] || { log "no python at $PY"; exit 2; }
 [[ ! -e $OUT ]] || { log "refusing: $OUT exists (completed results are preserved; a new run needs a new path)"; exit 2; }
+[[ -z $RECEIPT || ! -e $RECEIPT ]] || { log "refusing: $RECEIPT exists"; exit 2; }
 [[ ! -e $SNAP ]] || { log "refusing: snapshot $SNAP exists"; exit 2; }
 git -C "$REPO" cat-file -e "$REV^{commit}" || { log "commit $REV not in $REPO"; exit 2; }
 
@@ -102,14 +110,17 @@ done
 
 cd "$SNAP"
 log "serial prep: native build + Cython bind + preflight ($("$PY" -V 2>&1))"
-PRE=$("$PY" scripts/cython_run.py -- "$PY" scripts/t14_preflight.py --config "$CONFIG" | tail -1)
+PRE=$("$PY" scripts/cython_run.py -- "$PY" scripts/t14_preflight.py --config "$CONFIG" ${QUALIFY[@]+"${QUALIFY[@]}"} | tail -1)
+if [[ -n $RECEIPT ]]; then  # the runtime (dtype, kernels, Accelerate binary sha256, qualification) bound before any game
+  (set -o noclobber; printf '%s\n' "$PRE" > "$RECEIPT")
+fi
 CKPT=$(printf '%s' "$PRE" | "$PY" -c 'import json, sys; print(json.load(sys.stdin)["checkpoint_sha256"])')
 [[ $CKPT =~ ^[0-9a-f]{64}$ ]] || { log "refusing: preflight gave no checkpoint sha256"; exit 4; }
 log "preflight ok: $PRE"
 log "asserted economic checkpoint sha256 $CKPT"
 
 log "frozen T9 trace (row 9) on this interpreter under Cython"
-TRACE=$("$PY" scripts/cython_run.py -- "$PY" scripts/trace_hash.py --policy planner_pv2_tiles_va_t9 \
+TRACE=$(env -u CATAN_TILES_ACCEL "$PY" scripts/cython_run.py -- "$PY" scripts/trace_hash.py --policy planner_pv2_tiles_va_t9 \
   --seed 2690000 --games 16 | tail -1)
 GOT=$(printf '%s' "$TRACE" | "$PY" -c 'import json, sys; print(json.load(sys.stdin)["combined_sha256"])')
 if [[ $GOT != "$ROW9_TRACE" ]]; then
