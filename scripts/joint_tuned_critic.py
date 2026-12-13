@@ -10,11 +10,17 @@ PARENT = "d94855695609aa21ded98fdc230decb9a3f8cacf25b6d81029b50505eb9ef4e8"
 
 
 class ValueOnly:
-    """Expose only the two operations needed by the plan scorer."""
+    """Expose only value scoring operations."""
 
     def __init__(self, model):
+        self._model = model
         self.encode = model.encode
         self.value = model.value
+
+    def menu_logits(self, graph, history):
+        from scripts.joint_value_reuse import menu_logits
+
+        return menu_logits(self._model, graph, history)
 
 
 def bind(parent, weights):

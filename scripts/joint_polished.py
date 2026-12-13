@@ -119,7 +119,7 @@ def variants(obs, prior, points):
     return rows
 
 
-def score(model, view, seqs, root, history):
+def score(model, view, seqs, root, history, *, reuse=False):
     import torch
     from catan_ai.unified_graph_features import GLOBAL, graph_features
     from catan_ai.unified_history import history_ids
@@ -141,9 +141,12 @@ def score(model, view, seqs, root, history):
         plans.append((seq, spec, world))
     if rows:
         with torch.inference_mode():
-            tokens = model.encode(torch.tensor([graph_features(r) for r in rows], dtype=torch.float32),
-                                  torch.tensor([history_ids(r.events, seat) for r in rows], dtype=torch.long))
-            logits = model.value(tokens[:, GLOBAL]).double()
+            graphs = torch.tensor([graph_features(r) for r in rows], dtype=torch.float32)
+            histories = torch.tensor([history_ids(r.events, seat) for r in rows], dtype=torch.long)
+            if reuse:
+                logits = model.menu_logits(graphs, histories).double()
+            else:
+                logits = model.value(model.encode(graphs, histories)[:, GLOBAL]).double()
             if not logits.isfinite().all() or logits.shape != (len(rows), 4):
                 raise ValueError('bad values')
             probs = logits.softmax(1)[:, 0].tolist()
