@@ -10,6 +10,7 @@ import time
 from unittest.mock import patch
 
 from catan_ai.engine import BACKEND
+from scripts.joint_teacher_wire import reconcile
 from scripts.artifact_guard import publish, refuse_existing
 from tools.openhex import catanrl
 from tools.openhex.arena import source_revision
@@ -101,6 +102,7 @@ def run(out):
     with ExitStack() as stack:
         mirror = Mirror(stack)
         table = LocalTable(seed)
+        board = table.static_board()['board']
         for i, color in enumerate(table.colors):
             driver = catanrl.CatanRLSeat(table.client(color), color, seed+i, mirror)
             stack.callback(driver.close)
@@ -113,6 +115,7 @@ def run(out):
     if not counts['policy'] or rev != source_revision():
         raise ValueError('missing signals or source drift')
     coverage = audit(mirror.polls, table.colors)
+    coverage['policy_wire'] = reconcile(mirror.polls, table.colors, board)
     if sum(len(poll['actions']) for poll in mirror.polls) != outcome['actions']:
         raise ValueError('wrong action count')
     data = dict(use='training-only', coverage=coverage, seed=seed, revision=rev, backend=BACKEND, teacher=mirror.stock.identity,

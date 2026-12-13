@@ -53,7 +53,11 @@ def install(records):
                 if space.index(game, action) != index or not any(action == a for a in game.playable_actions):
                     raise AssertionError('invalid decoded action')
                 menu.append(action_to_json(to_catanatron_action(action))[1:])
-            records.append(dict(kind='policy', forced=forced, menu=menu,
+            geometry = {}
+            if not getattr(self, '_teacher_geometry_sent', False):
+                geometry['vertices'] = {str(i): list(v) for i, v in self.board.vertex.items()}
+                self._teacher_geometry_sent = True
+            records.append(dict(kind='policy', forced=forced, menu=menu, **geometry,
                                 observation_sha256=hashlib.sha256(row.tobytes()).hexdigest(), **result))
 
         def _act(self, row, mask, seed, game, tracker):
