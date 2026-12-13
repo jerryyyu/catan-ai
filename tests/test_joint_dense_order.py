@@ -36,6 +36,7 @@ def test_same_prefix_and_reproducible_shuffle(steps, monkeypatch):
     control, a = collect('control')
     assert control == expected
     assert collect('light') == (control, a)
+    assert collect('placement') == (control, a)
     mixed, b = collect('shuffle')
     assert collect('shuffle') == (mixed, b)
     assert Counter(mixed) == Counter(control)

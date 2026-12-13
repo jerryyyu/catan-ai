@@ -18,6 +18,7 @@ from scripts import joint_dense_order as order
 from scripts.joint_panels import CFG, recipe
 
 d = order.d
+PLACEMENT_HEAD = '3549fdb9aa9fba7718e37130683c3ad8525032db'
 HEAD = 'd330a59f0c0e7e57798eddcf572886773bd032ff'
 # Independently permuted (row, seed) IDs from sealed Full500 lengths on Ultra.
 MIXED = 'bd0ab69c549f3623bdc246530aa39c1d2177ef86d579a691a64d95a1c606b9fe'
@@ -35,17 +36,17 @@ def read(path, digest):
 def validate(arm, receipt, embedded):
     expected = dict(arm=arm, weights=order.weights(arm), steps=order.STEPS, config=d.CONFIG,
                     window=order.WINDOW if arm == 'shuffle' else d.CONFIG['games_per_block'],
-                    revision=dict(head=HEAD, dirty=False), parent=d.PARENT, backend='cython', device='mps',
+                    revision=dict(head=PLACEMENT_HEAD if arm == 'placement' else HEAD, dirty=False), parent=d.PARENT, backend='cython', device='mps',
                     threads=1, rows=order.STEPS*d.CONFIG['batch'], prefix_sha256=order.PREFIX,
                     order_sha256=MIXED if arm == 'shuffle' else order.PREFIX)
     if embedded != expected or any(receipt.get(k) != v for k, v in expected.items()):
         raise ValueError(f'invalid training receipt for {arm}')
 
 
-def inputs(parent, runs, pins):
+def inputs(parent, runs, pins, arms):
     base = json.loads(read(parent/'DONE.json', d.PARENT))
     snapshots = {'parent': read(parent/'epoch-1.pt', base['epochs'][0]['sha256'])}
-    for arm, pin in zip(order.ARMS, pins, strict=True):
+    for arm, pin in zip(arms, pins, strict=True):
         folder = runs/arm
         receipt = json.loads(read(folder/'DONE.json', pin))
         raw = read(folder/'snapshot.pt', receipt['checkpoint'])
@@ -98,9 +99,10 @@ def score(root, entries, snapshots):
     return counts, totals, games
 
 
-def compare(games):
-    """Resample the same games for both challengers. Weight each end turn equally."""
-    a = np.asarray([[row[n] for n in NAMES] for row in games.values()])
+def compare(games, *, placement=False):
+    """Resample the same games for all challengers. Weight each end turn equally."""
+    names = ('parent', 'control', 'placement') if placement else NAMES
+    a = np.asarray([[row[n] for n in names] for row in games.values()])
     if (not np.isfinite(a).all() or (a < 0).any() or (a[:, :, 0] == 0).any()
             or not (a[:, :, 0] == a[:, :1, 0]).all()):
         raise ValueError('invalid paired scores')
@@ -113,20 +115,21 @@ def compare(games):
     bounds = np.quantile(diffs, PLAN['one_sided_alpha'], axis=0)
     reproduced = bool(means[1] - means[0] >= PLAN['min_degradation'])
     result = {}
-    for i, arm in enumerate(order.ARMS[1:]):
+    for i, arm in enumerate(names[2:]):
         excess = means[i+2] - means[0]
         result[arm] = dict(excess=excess, gain=means[1]-means[i+2], lower=bounds[i],
                            passed=bool(reproduced and excess <= PLAN['max_excess'] and bounds[i] > 0))
-    return dict(reproduced=reproduced, nll=dict(zip(NAMES, means, strict=True)), arms=result)
+    return dict(reproduced=reproduced, nll=dict(zip(names, means, strict=True)), arms=result)
 
 
-def run(ref, parent, runs, pins, out, workers):
+def run(ref, parent, runs, pins, out, workers, *, placement=False):
     start = time.monotonic()
     revision = d.source_revision()
     if revision['dirty'] or d.BACKEND != 'cython' or workers not in range(1, 9):
         raise ValueError('requires clean Cython and 1–8 workers')
     out.mkdir(exist_ok=False)
-    base, snapshots = inputs(parent, runs, pins)
+    arms = ('control', 'placement') if placement else order.ARMS
+    base, snapshots = inputs(parent, runs, pins, arms)
     target = json.loads(read(ref/'eval1.json', CFG['end']))
     root = ref/'input'
 
@@ -153,17 +156,19 @@ def run(ref, parent, runs, pins, out, workers):
     if (verify() != entries or counts['end_nll'] != 25476 or set(games) != {s for _, s in entries}
             or any(row['parent'][0] != len(target['games'][str(s)]) for s, row in games.items())):
         raise ValueError('incomplete handoffs')
-    result = compare(games)
+    result = compare(games, placement=placement)
     metrics = {n: {k: t[k]/v for k, v in counts.items()} for n, t in totals.items()}
-    for n in NAMES:
+    for n in snapshots:
         np.testing.assert_allclose(metrics[n]['end_nll'], result['nll'][n], atol=2e-6)
     np.testing.assert_allclose(result['nll']['parent'], 1.18042, atol=1e-5)
-    data = dict(revision=revision, parent=d.PARENT, receipts=dict(zip(order.ARMS, pins, strict=True)),
+    data = dict(revision=revision, parent=d.PARENT, receipts=dict(zip(arms, pins, strict=True)),
                 reference=CFG['end'], backend=d.BACKEND, workers=workers, threads=1, plan=PLAN,
                 result=result, metrics=metrics, counts=counts, games=games, elapsed=time.monotonic()-start)
     d.publish(out/'DONE.json', lambda p: p.write_text(json.dumps(data, allow_nan=False)))
 
 
 if __name__ == '__main__':
-    _, ref, parent, runs, control, shuffle, light, out, workers = sys.argv
-    run(Path(ref), Path(parent), Path(runs), [control, shuffle, light], Path(out), int(workers))
+    args = sys.argv[1:]
+    placement = args[:1] == ['--placement']
+    ref, parent, runs, *pins, out, workers = args[1:] if placement else args
+    run(Path(ref), Path(parent), Path(runs), pins, Path(out), int(workers), placement=placement)
