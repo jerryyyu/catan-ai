@@ -8,7 +8,7 @@ import sys
 
 from scripts import joint_plan_panel as p
 
-PRODUCER = 'c1128b3f13851e6b022859bc053603d8cb63b320'
+PRODUCER = 'd1bbe2b15e6181b8e743234cecc777937bf20068'
 
 
 def read(path, pin):
@@ -22,7 +22,7 @@ def check_manifest(meta):
     flags = dict(OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', VECLIB_MAXIMUM_THREADS='1',
                  MKL_NUM_THREADS='1', CATAN_TILES_ACCEL='1', PYTHONHASHSEED='0')
     expected = dict(declaration_sha256=p.declaration(), polish_meta=p.META, flags=flags, design=p.DESIGN,
-                    power=p.check_design(p.DESIGN), source=dict(head=PRODUCER, dirty=False), workers=24,
+                    power=p.check_design(p.DESIGN), source=dict(head=PRODUCER, dirty=False), workers=8,
                     backend='cython', release=list(p.RELEASES[p.PRIMARY]), polish=p.WEIGHTS)
     binaries = meta['binaries']
     if (any(meta[k] != v for k, v in expected.items())
@@ -90,7 +90,7 @@ def audit(folder, start_pin, done_pin):
         if result['tests'][key] != dict(lift=lift, lcb=lower, passed=lift >= .01 and lower > 0):
             raise ValueError('independent contrast mismatch')
         counts[key] = dict(only_a=won, only_b=lost, tied_forks=result['forks']-won-lost)
-    return dict(result=result, discordant=counts, no_fork_seats=4096-result['forks'],
+    return dict(eligibility="actor win or own actions phase ready for handoff", result=result, discordant=counts, no_fork_seats=4096-result['forks'],
                 boards_with_forks=sum(any(row['forks']) for row in rows))
 
 

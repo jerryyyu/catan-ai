@@ -43,7 +43,7 @@ def test_paired_board_denominator_and_seals(tmp_path, monkeypatch):
     start = dict(flags=dict(flags, PYTHONHASHSEED='0'), parameters='b'*64, binaries=binaries,
                  design=p.DESIGN, declaration_sha256=p.declaration(), power=p.check_design(p.DESIGN),
                  release=list(p.RELEASES[p.PRIMARY]), polish_meta=p.META, polish=p.WEIGHTS,
-                 source=dict(head=audit.PRODUCER, dirty=False), workers=24, backend='cython')
+                 source=dict(head=audit.PRODUCER, dirty=False), workers=8, backend='cython')
     pin = write('start.json', start)
     rows = [dict(seed=15700000+i, turns=80, winner=2, precision=p.PRECISION, seconds=1.,
                  forks=[fork() if i < 128 else None, None, None, None]) for i in range(1024)]
@@ -52,10 +52,13 @@ def test_paired_board_denominator_and_seals(tmp_path, monkeypatch):
     seal = write('DONE.json', done)
     report = audit.audit(tmp_path, pin, seal)
     assert report['no_fork_seats'] == 3968 and report['boards_with_forks'] == 128
+    assert "handoff" in report["eligibility"]
+    with pytest.raises(ValueError, match="runtime"):
+        audit.check_manifest(dict(start, source=dict(head="c1128b3f13851e6b022859bc053603d8cb63b320", dirty=False)))
     assert report['discordant']['native-t12s']['only_a'] == 128
     assert report['result']['tests']['native-t12s']['lift'] == 128/4096
     with pytest.raises(ValueError, match='runtime'):
-        audit.check_manifest(dict(start, workers=1))
+        audit.check_manifest(dict(start, workers=24))
     bad = deepcopy(done)
     bad['result']['tests']['native-t12s']['lift'] = 1.
     forged = write('DONE.json', bad)
