@@ -180,6 +180,39 @@ def sizing(games_by_seed: dict, effect: float, alpha: float, power: float, per_f
     return out
 
 
+def delta_sizing(results: list[dict], effect: float, alpha: float, power: float, per_fork_s: float,
+                 trunk_s: float, workers: int, forks_per_trunk: float) -> dict:
+    """Trunks needed so each bucket's mean per-fork win delta has a +-``effect`` resolution.
+
+    A bucket's contribution resolves to disagreements per game x ``effect``. The per-fork sigma is inflated by
+    the board design effect (between-board variance of board-mean deltas over the within-bucket fork variance)."""
+    z = NormalDist().inv_cdf(1 - alpha / 2) + NormalDist().inv_cdf(power)
+    n_trunks = len(results)
+    out = {'effect': effect, 'alpha_two_sided': alpha, 'power': power, 'buckets': {}}
+    worst = 0
+    for b in BUCKETS:
+        forks = [(r['trunk']['seed'], f['b_won'] - f['a_won']) for r in results for f in r['forks'] if f['bucket'] == b]
+        if len(forks) < 2:
+            continue
+        sigma = stdev([d for _, d in forks])
+        boards = {}
+        for seed, d in forks:
+            boards.setdefault(seed, []).append(d)
+        m = len(forks) / len(boards)
+        board_means = [mean(v) for v in boards.values()]
+        deff = max(1.0, (stdev(board_means) ** 2 * m) / sigma ** 2) if len(boards) > 1 and sigma else 1.0
+        need = math.ceil((z * sigma / effect) ** 2 * deff) if sigma else 0
+        trunks = math.ceil(need / (len(forks) / n_trunks))
+        out['buckets'][b] = {'fork_sigma': round(sigma, 4), 'design_effect': round(deff, 3), 'forks': need,
+                             'forks_per_trunk': round(len(forks) / n_trunks, 3), 'trunks': trunks}
+        worst = max(worst, trunks)
+    boards = math.ceil(worst / 4)
+    cost = 4 * boards * (trunk_s + forks_per_trunk * per_fork_s)
+    out.update(boards=boards, trunks=4 * boards, cpu_hours=round(cost / 3600, 2),
+               wall_hours_at_workers=round(cost / 3600 / workers, 2), workers=workers)
+    return out
+
+
 def analyze(receipt: dict, effect=.01, alpha=.05, power=.8, workers=6, reps=2000) -> dict:
     results = receipt['results']
     healthy = [r for r in results if r['trunk'].get('healthy')]
@@ -198,7 +231,7 @@ def analyze(receipt: dict, effect=.01, alpha=.05, power=.8, workers=6, reps=2000
     forks = [f for r in healthy for f in r['forks']]
     fork_s = [f['seconds'] for f in forks]
     trunk_s = [r['trunk']['seconds'] for r in healthy]
-    shadow_ms = [rec['shadow_ms'] for r in healthy for rec in r['trunk']['records'] if 'shadow_ms' in rec]
+    shadow_ms = [rec['shadow_ms'] for r in healthy for rec in r['trunk']['records'] if rec.get('shadow_ms') is not None]
     fid = {'trunks': len(results), 'unhealthy_trunks': len(results) - len(healthy),
            'unhealthy_branches': sum(not f['b_healthy'] for f in forks),
            'prefix_mismatches': sum(not (f['override_applied'] or {}).get('prefix_ok') for f in forks),
@@ -229,6 +262,8 @@ def analyze(receipt: dict, effect=.01, alpha=.05, power=.8, workers=6, reps=2000
     if len(by_seed) > 1 and fork_s:
         out['sizing'] = sizing(by_seed, effect, alpha, power, mean(fork_s), mean(trunk_s), workers,
                                len(forks) / len(healthy))
+        out['delta_sizing'] = {str(e): delta_sizing(healthy, e, alpha, power, mean(fork_s), mean(trunk_s), workers,
+                                                    len(forks) / len(healthy)) for e in (.01, .02, .03)}
     return out
 
 
@@ -274,14 +309,16 @@ def main(argv=None) -> int:
                'seeds': config['split'][args.block], 'limit': args.limit, 'source': source_revision(),
                'openhex': pinned, 'catanrl': crl_identity, 'engine_backend': backend, 'python_hash_seed': '0',
                'workers': args.workers, 'elapsed_s': round(elapsed, 2), 'results': results}
-    receipt['analysis'] = analyze(receipt, workers=args.workers)
     args.out.mkdir(parents=True, exist_ok=True)
+    raw_path = args.out / 'results.json'   # the games first: an analysis failure never loses them
+    raw_path.write_text(json.dumps(receipt, indent=1, default=str) + '\n')
+    receipt['analysis'] = analyze(receipt, workers=args.workers)
     tmp = receipt_path.with_suffix('.tmp')
     tmp.write_text(json.dumps(receipt, indent=1, default=str) + '\n')
     os.link(tmp, receipt_path)
     tmp.unlink()
-    summary = {k: v for k, v in receipt['analysis'].items()}
-    print(json.dumps(summary, indent=2))
+    raw_path.unlink()
+    print(json.dumps(receipt['analysis'], indent=2))
     return 0 if receipt['analysis']['fidelity']['passed'] else 1
 
 

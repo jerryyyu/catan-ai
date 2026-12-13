@@ -54,7 +54,8 @@ def test_fork_draw_is_seeded_stratified_and_capped():
 
 def _result(seed, rotation, won, tally, forks):
     return {'trunk': {'seed': seed, 'rotation': rotation, 'healthy': True, 'won': won, 'seconds': 4.0,
-                      'decisions_ours': 90, 'truncated': False, 'records': [{'shadow_ms': 3.0}]},
+                      'decisions_ours': 90, 'truncated': False,
+                      'records': [{'shadow_ms': 3.0}, {'crl': None, 'shadow_ms': None, 'unpaired': 'after a knight'}]},
             'tally': tally, 'forks': forks, 'fidelity': {'replay_a': {'trace_equal': True, 'healthy': True}}}
 
 
