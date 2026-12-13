@@ -171,6 +171,10 @@ def test_declaration_fields_gate_and_power():
     assert power['joint'] >= cfg['power']['power'] >= 0.8
     assert power['joint'] == cfg['power']['joint_pass_probability_at_alternative']
     assert 'native' in cfg['transfer_check']
+    assert (cfg['tiles_dtype'], cfg['tiles_accel']) == ('float32', True)   # #323 default for new runs
+    assert cfg['tiles_qualification']['games'] >= 1
+    for key in ('launch', 'admit_only'):
+        assert 'CATAN_TILES_ACCEL=1' in cfg['admission'][key] and 'scripts/cython_run.py' in cfg['admission'][key]
 
 
 def test_declaration_seed_block_is_free_in_this_tree():

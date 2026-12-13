@@ -163,6 +163,17 @@ class HeuristicBot:
 
 
 def make_policy(name: str, seed: int) -> Policy:
+    """The named policy; under a declared arena dtype (``catan_ai.arena_tiles``) built float32 and attested."""
+    from .arena_tiles import attest, bound_dtype
+    dtype = bound_dtype()
+    if dtype is None:
+        return _make_policy(name, seed)
+    from .tiles_value import use_tiles_dtype
+    with use_tiles_dtype(dtype):
+        return attest(_make_policy(name, seed))
+
+
+def _make_policy(name: str, seed: int) -> Policy:
     from .local_checkpoint import select_parameter_checkpoint
     select_parameter_checkpoint()  # Cython runs load the local Cython-bound checkpoint (no-op under Python)
     rng = random.Random(seed)
