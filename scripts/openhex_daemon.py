@@ -32,6 +32,34 @@ RECORDS = ROOT / 'runs' / 'openhex'
 MODES = {'1v1': 2, '3p': 3, '4p': 4}
 
 
+WARM_GAME_ID = 'startup-check'
+WARM_GAME_SEED = 2690000  # a fixed setup position
+
+
+def warm(bridge, game_seed: int = WARM_GAME_SEED) -> dict:
+    """Load the bridge's policy and make one throwaway decision on a fixed setup position, then drop that instance.
+
+    The first ``make_policy`` in a process pays the imports and weight loads (about 2.3 s for the hybrid in the
+    2026-12-12 perf audit; later calls take 15-25 ms), so the daemon spends it here instead of inside the first ladder
+    move. The warm instance has its own game id and is discarded; each game still gets a fresh ``policy_for``
+    instance seeded from its game id, so no decision changes. Fails at start-up, not mid-game, if the policy cannot
+    load or decide."""
+    from catan_ai.engine import Game
+    from catan_ai.observation import Observation
+    started = time.perf_counter()
+    policy = bridge.policy_for(WARM_GAME_ID)
+    loaded = time.perf_counter()
+    try:
+        game = Game.new([f'warm-{i}' for i in range(4)], game_seed)
+        seat = game.current
+        action = policy.choose(Observation.for_policy(game, seat, policy), seat)
+    finally:
+        bridge.end_game(WARM_GAME_ID)
+    done = time.perf_counter()
+    return {'policy': bridge.policy_name, 'load_ms': round(1e3 * (loaded - started), 1),
+            'decide_ms': round(1e3 * (done - loaded), 1), 'action_type': action.get('type')}
+
+
 def _summary(stats: dict) -> dict:
     think = sorted(stats['think_ms'])
     out = {k: v for k, v in stats.items() if k != 'think_ms'}
@@ -114,8 +142,9 @@ def main(argv=None) -> int:
     if args.mode != '4p':
         parser.error('the bridge plays 4-player games only (--mode 4p)')
     bridge = Bridge(args.policy, seed=args.seed)
-    bridge.policy_for('startup-check')  # fail now, not mid-game, if the policy cannot load
-    bridge.end_game('startup-check')
+    # Load the policy and make one throwaway decision now: fails at start-up, not mid-game, if the policy cannot load,
+    # and moves the cold-start import + weight load out of the first ladder move. Decisions are unchanged.
+    print(json.dumps({'warm': warm(bridge)}), file=sys.stderr)
     client = LadderClient(args.api_key, args.base_url)
     try:
         run(client, bridge, mode=args.mode, games=args.games, records=args.records)

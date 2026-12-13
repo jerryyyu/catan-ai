@@ -235,3 +235,62 @@ def test_real_prior_failure_and_hidden_hands(monkeypatch):
         api.advance_bots(session, decision_cap=1)
     assert session.trace[0]['fallback'] == api.T12S_POLICY
     assert session.trace[0]['action'] == expected
+
+
+def test_screened_counter_preserves_setup_and_engine():
+    pytest.importorskip('torch')
+    from catan_ai.engine import Game
+    from catan_ai.observation import Observation
+    from catan_ai.unified_graph_features import GLOBAL, graph_features
+    from scripts.joint_rank import screened_context
+
+    game = Game.new(list('abcd'), 172)
+    while game.phase.startswith('setup'):
+        view = Observation.from_game(game, game.current)
+        assert screened_context(view) is view
+        game.apply(game.current, game.legal_actions(game.current)[0])
+    view = Observation.from_game(game, game.current)
+    assert graph_features(view)[GLOBAL][11] == 1
+    assert graph_features(screened_context(view))[GLOBAL][11] == 0
+    assert game.setup_index == view.setup_index == 8
+
+
+@pytest.mark.skipif(BACKEND != 'python', reason='API checkpoint')
+def test_openhex_and_native_hybrid_policy_parity(monkeypatch):
+    pytest.importorskip('torch')
+    import random
+    from dataclasses import replace
+    from tools.openhex.client import REFERENCE
+    if not (REFERENCE / 'openhex/engine.py').exists() or not (hs.CHECKPOINTS / 'u158.npz').exists():
+        pytest.skip('needs local reference and release export')
+    monkeypatch.syspath_prepend(str(ROOT / 'scripts'))
+    import openhex_replay_rows as ohr
+    from catan_ai.observation import Observation
+    from scripts.joint_inputs import joint_inputs
+    from scripts.joint_rank import RankedPlanner, screened_context
+    from tools.openhex.state import reconstruct
+
+    archive = ROOT / 'tests/fixtures/openhex/archive/replays'
+    replay = json.loads(next(iter(sorted(archive.glob('*.json')))).read_text())
+    snapshots, _ = ohr.fold(replay)
+    board = ohr.static_board(replay)
+    for _, state, colors in snapshots:
+        for color in colors:
+            game, arena, _ = reconstruct(ohr.seat_view(state, color), color, board, decision='actions')
+            if not any(a['type'].startswith('build_') for a in arena.actions):
+                continue
+            # Isolate the counter on a common board, menu and public history.
+            assert arena.setup_index == 0
+            game.setup_index = 8
+            native = replace(Observation.from_game(game, arena.seat), events=arena.events)
+            assert joint_inputs(screened_context(native)) == joint_inputs(arena)
+            served = make_policy(hs.PRIMARY, 5)
+            control = RankedPlanner(random.Random(5), served.model, hs.PICKER.copy(), None)
+            for call in ('_prior_scores', '_beam_scores'):
+                expected = getattr(control, call)(arena, arena.actions)
+                assert getattr(served, call)(native, native.actions) == expected
+                assert getattr(control, call)(native, native.actions) != expected
+            assert served.choose(native, native.seat) == control.choose(arena, arena.seat)
+            assert game.setup_index == native.setup_index == 8
+            return
+    pytest.fail('no build decision in reference replay')

@@ -6,7 +6,7 @@ import random
 from catan_ai import hybrid_serving as serving
 from scripts import joint_polished as polished
 from scripts.artifact_guard import sha256
-from scripts.joint_rank import RankedPlanner, first
+from scripts.joint_rank import ServingPlanner, first
 
 # Exact exported artifacts of the #305 screen, including the #304 fit receipt.
 META = '26f9a5d6b03171bbedf2a5fdf0afbdd2fdfc1c48f5468a9f54e7ee583a0a1ad3'
@@ -22,12 +22,12 @@ def critic():
     return polished.value_model()
 
 
-class NativeCritic(RankedPlanner):
+class NativeCritic(ServingPlanner):
     """Keep the release policy, native observations and card counting in both arms."""
 
     def __init__(self, seed, *, use_polish, audit=None):
         planner, model, digest = serving.resolve(serving.PRIMARY)
-        if planner is not RankedPlanner:
+        if planner is not ServingPlanner:
             raise ValueError('native control changed')
         super().__init__(random.Random(seed), model, serving.PICKER.copy(), None)
         self.joint_sha256 = digest
