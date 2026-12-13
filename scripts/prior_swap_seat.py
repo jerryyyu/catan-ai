@@ -60,10 +60,21 @@ def load(stem: str):
 
 
 def make_planner(stem: str, rng):
-    """Release 13 with the prior of ``stem``; everything else as ``hybrid_serving.make_hybrid``."""
+    """Release 13 with the prior of ``stem``; everything else as ``hybrid_serving.make_hybrid``.
+
+    Under a declared arena dtype (``catan_ai.arena_tiles``, set by ``openhex_arena.bind_tiles``) the planner is built
+    exactly as ``catan_ai.bots.make_policy`` builds an ``ours`` seat: inside ``use_tiles_dtype`` and then ``attest``ed,
+    so the T12s and P1 nets must run float32 on Accelerate or construction raises. Unset, nothing changes."""
+    from catan_ai.arena_tiles import attest, bound_dtype
     from catan_ai.hybrid_serving import PICKER
+    from catan_ai.tiles_value import use_tiles_dtype
+    dtype = bound_dtype()   # refuses a bad declaration before anything loads
     planner, model, digest = load(stem)
-    bot = planner(rng, model, PICKER.copy(), None)
+    if dtype is None:
+        bot = planner(rng, model, PICKER.copy(), None)
+    else:
+        with use_tiles_dtype(dtype):
+            bot = attest(planner(rng, model, PICKER.copy(), None))
     bot.joint_sha256 = digest
     return bot
 
@@ -80,7 +91,8 @@ def make(*, client, color, seed, arg):
     from tools.openhex.arena import _recording_bridge
     from tools.openhex.client import SeatDriver
 
-    load(arg)   # fail closed at seat construction, before the first decision
+    select_parameter_checkpoint()
+    make_planner(arg, random.Random(0))   # fail closed at seat construction (pins, runtime, float32 attestation)
 
     def factory(derived_seed):
         select_parameter_checkpoint()   # as catan_ai.bots.make_policy

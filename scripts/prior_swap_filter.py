@@ -25,10 +25,14 @@ is scored by each model:
   translating every allowed move with the bridge and matching the logged OpenHex action). Favors 158k by
   construction.
 
-Every game is one cluster: rates are ratio estimates with a game-cluster bootstrap 95% interval (fixed seed).
+Every board seed (its four rotations together) is one cluster: rates are ratio estimates with a board-cluster
+percentile bootstrap 95% interval, and every model and paired difference vs the control uses the same resampled
+boards (fixed seed). The run refuses a dirty tree (``--allow-dirty`` records it) and records the revision, dirty
+paths and producer file digests at start and end; ``resummarize`` recomputes a receipt's summary from its saved rows.
 
     python scripts/prior_swap_filter.py export prior-d100_300 SRC.pt [SRC.pt ...]
     python scripts/prior_swap_filter.py filter PILOT_DIR OUT.json --models u158,prior-full500,... [--games N]
+    python scripts/prior_swap_filter.py resummarize OUT.json NEW.json
 """
 from __future__ import annotations
 
@@ -38,7 +42,6 @@ from dataclasses import replace
 import hashlib
 import io
 import json
-import os
 from pathlib import Path
 import random
 import sys
@@ -224,52 +227,111 @@ def replay_game(path: str, names: list[str]) -> dict:
 
 
 # ----------------------------------------------------------------------------------------------- summary
-def cluster_ratio(num, den, draws=BOOT['draws'], seed=BOOT['seed']):
-    """Ratio of per-game sums with a game-cluster percentile bootstrap 95% interval."""
+def board(game: str) -> str:
+    """The board seed of a ``<seed>-<rotation>`` game id: all four rotations form one cluster."""
+    return game.rsplit('-', 1)[0]
+
+
+def boards_draws(n: int, draws=BOOT['draws'], seed=BOOT['seed']):
+    """One shared matrix of resampled board indices, reused for every model and every paired difference."""
+    import numpy as np
+    return np.random.default_rng(seed).integers(n, size=(draws, n))
+
+
+def cluster_ratio(num, den, idx):
+    """Ratio of per-board sums with a board-cluster percentile bootstrap 95% interval over the shared ``idx``."""
     import numpy as np
     num, den = np.asarray(num, float), np.asarray(den, float)
     if den.sum() == 0:
         return dict(point=None, lo=None, hi=None, n=0)
-    rng = np.random.default_rng(seed)
-    idx = rng.integers(len(num), size=(draws, len(num)))
     boot = num[idx].sum(1) / np.maximum(den[idx].sum(1), 1e-12)
     return dict(point=float(num.sum() / den.sum()), lo=float(np.quantile(boot, .025)),
                 hi=float(np.quantile(boot, .975)), n=int(den.sum()))
 
 
-def summarize(games: list[dict], names: list[str]) -> dict:
-    out = {}
-    for n in names:
-        per = []
-        for gm in games:
-            rows = gm['rows']
-            lab = [r for r in rows if n in r['top1']]
-            per.append(dict(
-                decisions=len(rows),
-                change=sum(r['pick'][n] != r['pick'][CONTROL] for r in rows),
-                rerank_change=sum(r['rerank'].get(n, r['pick'][CONTROL]) != r['pick'][CONTROL] for r in rows),
-                turn_starts=sum(r['first_of_turn'] for r in rows),
-                change_turn_start=sum(r['first_of_turn'] and r['pick'][n] != r['pick'][CONTROL] for r in rows),
-                labeled=len(lab),
-                pick_matches_played=sum(r['pick'][n] == r['played'] for r in lab),
-                top1=sum(r['top1'][n] for r in lab),
-                nll=sum(r['nll'][n] for r in lab)))
+def paired_ratio(num, ref, den, idx):
+    """(num - ref) / den on the same boards and the same resampled boards (paired difference vs the control)."""
+    import numpy as np
+    return cluster_ratio(np.asarray(num, float) - np.asarray(ref, float), den, idx)
 
-        def col(k, per=per):
-            return [p[k] for p in per]
-        out[n] = dict(
-            change_rate=cluster_ratio(col('change'), col('decisions')),
-            rerank_change_rate=cluster_ratio(col('rerank_change'), col('decisions')),
-            change_rate_turn_start=cluster_ratio(col('change_turn_start'), col('turn_starts')),
-            pick_matches_played=cluster_ratio(col('pick_matches_played'), col('labeled')),
-            policy_top1=cluster_ratio(col('top1'), col('labeled')),
-            policy_ce=cluster_ratio(col('nll'), col('labeled')))
+
+def per_board(games: list[dict], n: str) -> dict:
+    """Per-board sums for model ``n`` (rotations of one board pooled), keyed by board seed."""
+    out = {}
+    for gm in games:
+        rows = gm['rows']
+        lab = [r for r in rows if n in r['top1']]
+        add = dict(
+            decisions=len(rows),
+            change=sum(r['pick'][n] != r['pick'][CONTROL] for r in rows),
+            rerank_change=sum(r['rerank'].get(n, r['pick'][CONTROL]) != r['pick'][CONTROL] for r in rows),
+            turn_starts=sum(r['first_of_turn'] for r in rows),
+            change_turn_start=sum(r['first_of_turn'] and r['pick'][n] != r['pick'][CONTROL] for r in rows),
+            labeled=len(lab),
+            pick_matches_played=sum(r['pick'][n] == r['played'] for r in lab),
+            top1=sum(r['top1'][n] for r in lab),
+            nll=sum(r['nll'][n] for r in lab))
+        acc = out.setdefault(board(gm['game']), dict.fromkeys(add, 0))
+        for k, v in add.items():
+            acc[k] += v
     return out
 
 
-def run_filter(pilot: Path, out: Path, names: list[str], games: int | None, workers: int) -> dict:
+def summarize(games: list[dict], names: list[str]) -> dict:
+    keys = sorted({board(g['game']) for g in games})
+    idx = boards_draws(len(keys))
+    sums = {n: per_board(games, n) for n in names}
+
+    def col(n, k):
+        return [sums[n][b][k] for b in keys]
+    out = dict(_clusters=dict(unit='board seed (all rotations together)', boards=len(keys), games=len(games),
+                              shared_draws=True, **BOOT))
+    for n in names:
+        rec = dict(
+            change_rate=cluster_ratio(col(n, 'change'), col(n, 'decisions'), idx),
+            rerank_change_rate=cluster_ratio(col(n, 'rerank_change'), col(n, 'decisions'), idx),
+            change_rate_turn_start=cluster_ratio(col(n, 'change_turn_start'), col(n, 'turn_starts'), idx),
+            pick_matches_played=cluster_ratio(col(n, 'pick_matches_played'), col(n, 'labeled'), idx),
+            policy_top1=cluster_ratio(col(n, 'top1'), col(n, 'labeled'), idx),
+            policy_ce=cluster_ratio(col(n, 'nll'), col(n, 'labeled'), idx))
+        if n != CONTROL:
+            if col(n, 'labeled') != col(CONTROL, 'labeled'):
+                raise ValueError('labels differ between models')
+            rec['vs_control'] = {k: paired_ratio(col(n, k), col(CONTROL, k), col(n, 'labeled'), idx)
+                                 for k in ('top1', 'nll', 'pick_matches_played')}
+        out[n] = rec
+    return out
+
+
+# ----------------------------------------------------------------------------------------------- provenance
+PRODUCER_FILES = ('scripts/prior_swap_filter.py', 'scripts/prior_swap_seat.py', 'scripts/joint_rank.py',
+                  'scripts/joint_union.py', 'scripts/joint_beam.py', 'src/catan_ai/hybrid_serving.py',
+                  'src/catan_ai/openhex_tuned.py', 'tools/openhex/client.py', 'tools/openhex/decide.py',
+                  'tools/openhex/state.py')
+
+
+def provenance(root: Path = ROOT) -> dict:
+    """Clean revision, dirty state (tracked and untracked, ignored files excluded) and producer file digests."""
+    import subprocess
+
+    def git(*args):
+        return subprocess.run(['git', '-C', str(root), *args], check=True, capture_output=True, text=True).stdout
+    status = git('status', '--porcelain', '--untracked-files=all').splitlines()
+    return dict(revision=git('rev-parse', 'HEAD').strip(), dirty=status,
+                files={f: hashlib.sha256((root / f).read_bytes()).hexdigest() for f in PRODUCER_FILES})
+
+
+def check_clean(prov: dict, allow_dirty: bool) -> None:
+    if prov['dirty'] and not allow_dirty:
+        raise SystemExit(f'refused: dirty tree ({len(prov["dirty"])} paths); commit first or pass --allow-dirty')
+
+
+def run_filter(pilot: Path, out: Path, names: list[str], games: int | None, workers: int,
+               allow_dirty: bool = False) -> dict:
     if CONTROL not in names:
         raise ValueError('the 158k control must be scored')
+    at_start = provenance()
+    check_clean(at_start, allow_dirty)
     dev = dev_boards()
     paths = sorted(str(p) for p in pilot.glob('shard-*/[0-9]*-[0-3].json') if int(p.stem.split('-')[0]) in dev)
     if games is not None:
@@ -284,15 +346,43 @@ def run_filter(pilot: Path, out: Path, names: list[str], games: int | None, work
                 results.append(fut.result())
             except Exception as exc:  # noqa: BLE001 (listed, never dropped silently)
                 failures.append(dict(game=Path(p).name, error=f'{type(exc).__name__}: {exc}'))
+    at_end = provenance()
+    games_raw = json.dumps(results).encode()
     report = dict(
         kind='prior-swap-offline-filter', pilot=str(pilot),
         pilot_done_sha256=hashlib.sha256((pilot / 'DONE.json').read_bytes()).hexdigest(),
         models=hashes, control=CONTROL, games_requested=len(paths), games_scored=len(results),
         failures=failures, decisions=sum(len(g['rows']) for g in results), bootstrap=BOOT,
-        source_revision=os.popen(f'git -C {ROOT} rev-parse HEAD').read().strip(),
+        producer=dict(start=at_start, end=at_end, verified=not at_start['dirty'] and at_start == at_end),
+        games_sha256=hashlib.sha256(games_raw).hexdigest(),
         elapsed_s=round(time.time() - start, 1), summary=summarize(results, names))
+    out.with_suffix('.games.json').write_bytes(games_raw)
     out.write_text(json.dumps(report, indent=1, sort_keys=True) + '\n')
-    (out.with_suffix('.games.json')).write_text(json.dumps(results))
+    if at_start != at_end:
+        raise SystemExit('producer changed during the run; report written with producer.verified false')
+    return report
+
+
+def resummarize(receipt: Path, out: Path) -> dict:
+    """Recompute the summary of an existing receipt from its saved rows (no replay); the original is untouched."""
+    old = json.loads(receipt.read_text())
+    games_path = receipt.with_suffix('.games.json')
+    raw = games_path.read_bytes()
+    games = json.loads(raw)
+    names = list(old['models'])
+    if len(games) != old['games_scored'] or sum(len(g['rows']) for g in games) != old['decisions']:
+        raise ValueError('saved rows do not match the receipt')
+    producer = old.get('producer') or dict(
+        verified=False, recorded_revision=old.get('source_revision'),
+        note='Recorded revision lacks scripts/prior_swap_filter.py; the run used an uncommitted tree with no dirty '
+             'state or script digest recorded. Producer unverified.')
+    report = dict(
+        kind='prior-swap-offline-filter-resummary', source_receipt=str(receipt),
+        source_receipt_sha256=hashlib.sha256(receipt.read_bytes()).hexdigest(),
+        games_sha256=hashlib.sha256(raw).hexdigest(), models=old['models'], control=old['control'],
+        games_scored=old['games_scored'], decisions=old['decisions'], source_producer=producer,
+        summarizer=provenance(), bootstrap=BOOT, summary=summarize(games, names))
+    out.write_text(json.dumps(report, indent=1, sort_keys=True) + '\n')
     return report
 
 
@@ -308,11 +398,18 @@ def main(argv=None):
     f.add_argument('--models', required=True)
     f.add_argument('--games', type=int)
     f.add_argument('--workers', type=int, default=4)
+    f.add_argument('--allow-dirty', action='store_true', help='run on a dirty tree; recorded, producer unverified')
+    r = sub.add_parser('resummarize')
+    r.add_argument('receipt', type=Path)
+    r.add_argument('out', type=Path)
     args = parser.parse_args(argv)
     if args.cmd == 'export':
         print(json.dumps(export(args.name, args.sources), indent=1))
+    elif args.cmd == 'resummarize':
+        print(json.dumps(resummarize(args.receipt, args.out)['summary'], indent=1))
     else:
-        report = run_filter(args.pilot, args.out, args.models.split(','), args.games, args.workers)
+        report = run_filter(args.pilot, args.out, args.models.split(','), args.games, args.workers,
+                            args.allow_dirty)
         print(json.dumps(dict(games=report['games_scored'], failures=len(report['failures']),
                               decisions=report['decisions'], summary=report['summary']), indent=1))
 

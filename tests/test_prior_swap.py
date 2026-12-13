@@ -70,10 +70,58 @@ def test_export_is_a_float64_mean_cast_to_float32(tmp_path):
     assert again['npz_sha256'] == meta['npz_sha256'] and again['meta_sha256'] == meta['meta_sha256']
 
 
-def test_cluster_ratio_is_a_ratio_of_game_sums():
+def _game(seed, rotation, rows):
+    return {'game': f'{seed}-{rotation}', 'rows': rows}
+
+
+def _row(pick, top1, nll, control_top1=1, control_nll=.5):
+    return {'first_of_turn': True, 'played': 'p', 'pick': {'u158': 'p', 'c': pick}, 'rerank': {'c': 'p'},
+            'top1': {'u158': control_top1, 'c': top1}, 'nll': {'u158': control_nll, 'c': nll}}
+
+
+def test_bootstrap_clusters_board_seeds_and_pairs_models():
     pytest.importorskip('numpy')
-    r = pf.cluster_ratio([1, 0, 3], [10, 10, 10])
-    assert r['point'] == pytest.approx(4 / 30) and r['lo'] <= r['point'] <= r['hi'] and r['n'] == 30
+    games = [_game(7, r, [_row('q' if r == 0 else 'p', 0, 1.0)]) for r in range(4)]
+    games += [_game(9, r, [_row('p', 1, .5)]) for r in range(4)]
+    out = pf.summarize(games, ['u158', 'c'])
+    assert out['_clusters']['boards'] == 2 and out['_clusters']['games'] == 8
+    assert out['c']['change_rate']['point'] == pytest.approx(1 / 8)
+    paired = out['c']['vs_control']['top1']
+    assert paired['point'] == pytest.approx(-4 / 8)
+    # Resampling whole boards: the paired top-1 difference is -1 or 0 per board, so draws lie in [-1, 0].
+    assert -1 <= paired['lo'] <= paired['hi'] <= 0
+    sums = pf.per_board(games, 'c')
+    assert set(sums) == {'7', '9'} and sums['7']['decisions'] == 4 and sums['7']['change'] == 1
+
+
+def test_resummarize_marks_an_unrecorded_producer_unverified(tmp_path):
+    pytest.importorskip('numpy')
+    games = [_game(7, r, [_row('p', 1, .5)]) for r in range(4)]
+    (tmp_path / 'r.games.json').write_text(json.dumps(games))
+    (tmp_path / 'r.json').write_text(json.dumps(dict(models={'u158': 'a', 'c': 'b'}, control='u158', games_scored=4,
+                                                     decisions=4, source_revision='c159329')))
+    before = (tmp_path / 'r.json').read_bytes()
+    rep = pf.resummarize(tmp_path / 'r.json', tmp_path / 'new.json')
+    assert (tmp_path / 'r.json').read_bytes() == before
+    assert rep['source_producer']['verified'] is False and rep['source_producer']['recorded_revision'] == 'c159329'
+    assert rep['games_sha256'] == hashlib.sha256((tmp_path / 'r.games.json').read_bytes()).hexdigest()
+
+
+def test_provenance_refuses_a_dirty_tree():
+    prov = pf.provenance()
+    assert len(prov['revision']) == 40 and set(prov['files']) == set(pf.PRODUCER_FILES)
+    pf.check_clean(dict(prov, dirty=[]), allow_dirty=False)
+    with pytest.raises(SystemExit, match='dirty'):
+        pf.check_clean(dict(prov, dirty=['?? x']), allow_dirty=False)
+    pf.check_clean(dict(prov, dirty=['?? x']), allow_dirty=True)
+
+
+def test_seat_refuses_float32_without_accelerate(monkeypatch):
+    from catan_ai.arena_tiles import ENV
+    monkeypatch.setenv(ENV, 'float32')
+    monkeypatch.delenv('CATAN_TILES_ACCEL', raising=False)
+    with pytest.raises(ValueError, match='CATAN_TILES_ACCEL'):
+        seat.make_planner('checkpoints/prior-d100_300', random.Random(0))
 
 
 @pytest.mark.parametrize('path', CONFIGS, ids=lambda p: p.name)
@@ -105,13 +153,19 @@ def test_config_is_a_predeclared_prior_swap(path):
     prob, _, _ = family_pass_probability(gate['alternative'], gate['planning_sigma'], cfg['seeds'][1], rule,
                                          'paired_normal', 1, cfg['analysis']['variance_floor'], m)
     assert prob >= cfg['power']['power'] and round(prob, 4) == cfg['power']['pass_probability_at_alternative']
+    # Declared float32 Accelerate arena binding (arena_tiles / openhex_arena.bind_tiles).
+    assert cfg['tiles_dtype'] == 'float32' and cfg['tiles_accel'] is True
+    q = cfg['tiles_qualification']
+    lo, n = cfg['seeds']
+    assert q['games'] >= 1 and not lo <= q['seed'] < lo + 4 * n
 
 
 def test_config_seeds_are_fresh_in_this_tree():
     for path in CONFIGS:
         cfg = json.loads(path.read_text())
         lo, n = cfg['seeds']
-        out = subprocess.run([sys.executable, str(ROOT / 'scripts/check_seed_blocks.py'), str(lo), str(lo + n - 1),
+        hi = max(lo + n - 1, cfg['tiles_qualification']['seed'] + cfg['tiles_qualification']['games'] - 1)
+        out = subprocess.run([sys.executable, str(ROOT / 'scripts/check_seed_blocks.py'), str(lo), str(hi),
                               '--tree', str(ROOT), '--self', *[c.name for c in CONFIGS]],
                              capture_output=True, text=True)
         assert out.returncode == 0, out.stdout + out.stderr

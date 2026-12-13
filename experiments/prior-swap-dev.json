@@ -6,7 +6,9 @@
   "status_note": "The arena refuses any status but 'ready'. Jerry flips status to 'ready' (no other field changes) to launch; until then no game under this declaration exists or may be produced.",
   "stage": "dev (paired OpenHex arena STRENGTH screen; control = Release 13 planner_hybrid_158k): Release 13 with the #307 100k-300k weight-averaged unified policy as its prior, a straight prior swap",
   "declared": "2026-12-13, before any game of this declaration. Only the offline filter (scripts/prior_swap_filter.py, archived #387 mixed-pilot DEV replays, no new games) was run.",
-  "amendments": [],
+  "amendments": [
+    "2026-12-13, before any game: adopt the declared float32 Accelerate arena binding (claude/no-offer-screen 2182b9c, Codex HOLD on #442): tiles_dtype, tiles_accel, tiles_qualification; launch with CATAN_TILES_ACCEL=1. Selection table recomputed with board-seed clusters (all rotations together) and shared draws for paired differences; the original filter receipt's producer is unverified (see selection)."
+  ],
   "decision": "Side lever in Jerry's reset plan (board #1 comment 7679027262): the only success metric is win rate vs catanrl lineups.",
   "history": "The Full500 prior swap was already screened in #299 (frozen 69df66b5, RankedPlanner path before #306): vs 3x catanrl openhex-v2 332/2048 vs 332/2048, +0.00 pp, adjusted bounds -3.02..+3.02 (FAIL); vs 3x Release 13 1089/4096 vs 1024/4096, +1.59 pp, adjusted LCB -0.55 (FAIL). The atlas 13.3% vs 14.0% is the width-1 direct Full500 policy vs catanrl, not a hybrid. No #307 checkpoint has been screened as a prior. Full500 is therefore not re-declared here.",
   "hypothesis": "Release 13 with the #307 100k-300k averaged prior beats Release 13 by at least +1.5 pp win rate against three catanrl-greedy seats.",
@@ -14,8 +16,8 @@
   "candidate_weights": "#307 dense run (catan-fleet-172/dense1/src/runs/fit1) steps 100000, 200000, 300000: float64 arithmetic mean of every state tensor, cast to float32, as declared on #172 comment 7672633332. Exported by scripts/prior_swap_filter.py export (deterministic zip); sources and their sha256 are in checkpoints/prior-d100_300.meta.json. Weights stay local; only hashes are committed.",
   "control": "ours:planner_hybrid_158k (Release 13, served; hybrid_serving.RELEASES pins u158 npz 0f60c29f... and meta 00453f28...)",
   "selection": {
-    "rule": "Offline filter on 1,792 archived #387 internal DEV games (Hybrid158 vs catanrl tight-batch; 156,756 Hybrid158 actions decisions; game-clustered bootstrap 95%). Candidates scored: Full500, #307 100k-300k mean, #307 900k. Pick the candidate with the best policy CE and top-1 on production's own choices among those with a non-trivial change rate; Full500 excluded (already screened).",
-    "receipt": "runs/prior-swap/filter-dev.json sha256 7d8fc09cba5a4836b57efb9a57799a717d243a08c26811f7fc0918bca6e37863 (local, not committed)",
+    "rule": "Offline filter on 1,792 archived #387 internal DEV games (Hybrid158 vs catanrl tight-batch; 156,756 Hybrid158 actions decisions; board-seed-clustered bootstrap 95% over 448 boards, shared draws). Candidates scored: Full500, #307 100k-300k mean, #307 900k. Pick the candidate with the best policy CE and top-1 on production's own choices among those with a non-trivial change rate; Full500 excluded (already screened).",
+    "receipt": "runs/prior-swap/filter-dev.json sha256 7d8fc09cba5a4836b57efb9a57799a717d243a08c26811f7fc0918bca6e37863, rows filter-dev.games.json sha256 cb28af282dee4947... (local, preserved). PRODUCER UNVERIFIED: it records revision c159329, which lacks scripts/prior_swap_filter.py, and no dirty state or script digest. Board-clustered resummary from the saved rows without replay: runs/prior-swap/filter-dev-board.json (prior_swap_filter.py resummarize).",
     "table": {
       "u158": {
         "change": 0.0,
@@ -28,24 +30,52 @@
         "rerank_change": 0.0388,
         "policy_top1": 0.7988,
         "policy_ce": 0.675,
-        "pick_matches_played": 0.9169
+        "d_top1_vs_u158": [
+          -0.0055,
+          -0.0073,
+          -0.0037
+        ],
+        "d_ce_vs_u158": [
+          0.0543,
+          0.0504,
+          0.0584
+        ]
       },
       "prior-d100_300": {
         "change": 0.0452,
         "rerank_change": 0.0389,
         "policy_top1": 0.8102,
         "policy_ce": 0.6228,
-        "pick_matches_played": 0.9209
+        "d_top1_vs_u158": [
+          0.0059,
+          0.004,
+          0.0078
+        ],
+        "d_ce_vs_u158": [
+          0.0022,
+          -0.002,
+          0.0063
+        ]
       },
       "prior-d900": {
         "change": 0.0509,
         "rerank_change": 0.0447,
         "policy_top1": 0.8079,
         "policy_ce": 0.6455,
-        "pick_matches_played": 0.9156
+        "d_top1_vs_u158": [
+          0.0036,
+          0.0017,
+          0.0055
+        ],
+        "d_ce_vs_u158": [
+          0.0248,
+          0.0197,
+          0.03
+        ]
       }
     },
-    "caveat": "Full500 changes the hybrid pick about as often (4.47%) as the selected candidate (4.52%) and was null vs catanrl in #299; the change rate alone does not predict a gain. The selected candidate is the only one that matches 158k on CE and exceeds it on top-1 against production's own choices."
+    "caveat": "Full500 changes the hybrid pick about as often (4.47%) as the selected candidate (4.52%) and was null vs catanrl in #299; the change rate alone does not predict a gain. The selected candidate is the only one that matches 158k on CE and exceeds it on top-1 against production's own choices.",
+    "table_note": "Paired differences vs u158 are [point, lo, hi] on the same 93,086 labels and the same resampled boards."
   },
   "family": {
     "multiplicity_note": "One gated screen (this file); F-prod is reported only. LCB one-sided at alpha .05.",
@@ -58,7 +88,14 @@
     16300000,
     1024
   ],
-  "seed_check": "scripts/check_seed_blocks.py 16300000 16304095 across every remote branch (fetched 2026-12-13): 462 declared intervals, 0 overlaps. Rerun after git fetch origin immediately before the status flips to ready.",
+  "seed_check": "scripts/check_seed_blocks.py 16300000 16304103 (arena block 16300000+1024 x 4-rotation range checked to 16304095, plus the tiles qualification block 16304096+8) across every remote branch, fetched 2026-12-13: 465 declared intervals, 0 overlaps (--self prior-swap-dev.json). Rerun after git fetch origin immediately before the status flips to ready.",
+  "tiles_dtype": "float32",
+  "tiles_accel": true,
+  "tiles_qualification": {
+    "seed": 16304096,
+    "games": 8,
+    "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles, run by admission and --admit-only): for the ours policy planner_hybrid_158k, 8 seeded native self-play games' action traces (scripts/t14_preflight.traces) under float64 NumPy and float32 Accelerate must be identical, else admission refuses. The swapped-prior plugin seat uses the same T12s and P1 nets and builds through scripts/prior_swap_seat.make_planner under use_tiles_dtype + arena_tiles.attest, so it fails closed in every worker unless both nets run float32 on Accelerate; its unified policy (torch) is unaffected by the tiles dtype. Seeds 16304096-16304103: adjacent to and disjoint from the arena block; free on all remote refs (seed_check)."
+  },
   "max_actions": 5000,
   "ladder_config": {
     "victory_points": 10,
@@ -158,8 +195,8 @@
   "transfer_check": "Arena results are OpenHex-bridge results. Before any promotion, a PASS needs a native transfer check of the same arm vs Release 13, declared separately.",
   "admission": {
     "enforced_by": "scripts/openhex_arena.py -> tools/openhex/arena.admit before any game (rc 2 on refusal)",
-    "checks": "artifacts.prior must match checkpoints/prior-d100_300.npz/.meta.json; the plugin seat re-checks scripts/prior_swap_seat.PINS and hybrid_serving's pinned dependencies and torch version before loading; Release 13 seats verify u158 and the t12s/P1 nets; catanrl seats are verified by catanrl.identity; the seed count reaches power.power",
-    "launch": "uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_arena.py --config experiments/prior-swap-dev.json --out runs/prior-swap-dev-v1 --workers 30",
+    "checks": "artifacts.prior must match checkpoints/prior-d100_300.npz/.meta.json; the plugin seat re-checks scripts/prior_swap_seat.PINS and hybrid_serving's pinned dependencies and torch version before loading; Release 13 seats verify u158 and the t12s/P1 nets; catanrl seats are verified by catanrl.identity; the seed count reaches power.power; bind_tiles qualifies planner_hybrid_158k float64 vs float32 traces, then every ours seat and every prior_swap_seat seat attests float32 Accelerate T12s and P1 nets",
+    "launch": "CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_arena.py --config experiments/prior-swap-dev.json --out runs/prior-swap-dev-v1 --workers 30",
     "verdict": "python scripts/openhex_arena.py --verdict experiments/prior-swap-dev.json runs/prior-swap-dev-v1 --out runs/prior-swap-dev-v1/verdict.json",
     "local_install": "the launching tree needs checkpoints/u158.npz, the t12s and P1 exports, checkpoints/prior-d100_300.npz (rebuild: python scripts/prior_swap_filter.py export prior-d100_300 step-100000.pt step-200000.pt step-300000.pt; must reproduce the pinned hash) and the untracked catanrl install, or admission refuses."
   },
