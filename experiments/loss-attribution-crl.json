@@ -1,0 +1,47 @@
+{
+  "kind": "openhex-loss-attribution",
+  "name": "loss-attribution-crl",
+  "status": "predeclared",
+  "status_note": "Declaration only for the full block: scripts/loss_attribution_crl.py refuses --block full unless status is 'ready' (Jerry's call after Codex review). The pilot block may run under this status.",
+  "stage": "descriptive diagnostic, reset plan step 2 (board #1 comment 7679027262): at which kinds of decisions does production lose to 3x catanrl-greedy in the OpenHex arena?",
+  "declared": "2026-12-13, before any game of this declaration.",
+  "amendments": [],
+  "candidate": "ours:planner_hybrid_158k",
+  "candidate_note": "Release 13 (T12s value + 158k unified policy prior, hybrid_serving.PRIMARY), through the arena's SeatDriver + Bridge path unchanged.",
+  "opponents": [
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+  ],
+  "shadow_variant": "openhex-v2-tight-batch",
+  "max_actions": 5000,
+  "ladder_config": {"victory_points": 10, "discard_limit": 7, "num_players": 4, "robber_mode": "normal", "dice_mode": "random"},
+  "split": {
+    "pilot": [16200000, 10],
+    "full": [16200064, 2048]
+  },
+  "seed_split": "TRAIN (fresh, not DEV): every seed is played in all four seat rotations of the candidate.",
+  "seed_check": "PENDING",
+  "sampling": {
+    "per_bucket": 2,
+    "max_forks": 8,
+    "note": "The shadow catanrl is asked at every decision of ours (disagreement rates are exact); up to per_bucket disagreements per bucket and max_forks per trunk are forked, drawn by a seeded stratified draw (tools/openhex/loss_attribution.select_forks). Bucket deltas weight each trunk's forks by its disagreements / forks in that bucket."
+  },
+  "buckets": ["setup", "robber", "discard", "trade", "dev", "build_stop", "roll", "other"],
+  "fidelity": {
+    "replay_a_every": 1,
+    "replay_plain_every": 4,
+    "checks": "fail closed: every branch's action log up to the fork equals the trunk's; branch A (our action through the override path) replays to the trunk's action_trace_sha256 (every trunk with a fork); the trunk replayed without the shadow probe has the same trace (every 4th trunk); zero rejected actions, bridge errors, crashes or audit failures in any trunk or branch; the catanrl worker's #410 placeholder-winner stand-aside is kept (a shadow that stands aside is recorded crl_none, never forked)."
+  },
+  "analysis": {
+    "estimands": "per bucket: decisions and disagreements per game, disagreement rate, mean paired win delta (B catanrl action minus A ours, both continued by the candidate), mean VP delta, contribution per game = disagreements per game x mean win delta; 95% bootstrap intervals clustered by board (2000 resamples of seeds).",
+    "gate": "none (descriptive); buckets ranked by contribution_per_game"
+  },
+  "power": {
+    "alternative_effect": 0.01,
+    "effect_note": "resolution of each bucket's contribution to total win rate: +-1 pp (two-sided alpha .05, power .8, against zero)",
+    "planning_sigma": "PENDING (pilot)",
+    "power": 0.8
+  },
+  "workers": 6
+}
