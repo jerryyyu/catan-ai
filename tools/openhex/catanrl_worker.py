@@ -91,6 +91,57 @@ def awaits(state, color):
     return state.get('currentPlayer') == color
 
 
+RESOURCES = ('wood', 'brick', 'sheep', 'wheat', 'ore')
+
+
+def hex_vertices(h):
+    """OpenHex's six vertices of a hex (types.HexPoint.vertices), as coordinate tuples."""
+    x, y, z = h['x'], h['y'], h['z']
+    return {(x + 1, y, z + 1), (x + 1, y, z), (x + 1, y + 1, z), (x, y + 1, z), (x, y + 1, z + 1), (x, y, z + 1)}
+
+
+def mandatory_move(state, color, tiles):
+    """The move OpenHex awaits from ``color`` that needs no plan, from the seat-visible state only.
+
+    A stood-aside seat's replay is frozen at its placeholder win, so nothing here reads it:
+    roll, end the turn after the roll, discard the most-held cards of the seat's own hand,
+    move the robber to the first tile (board order) without our buildings, and steal from
+    the first listed target. ``tiles`` is the static board from the seat's first state. Any
+    other awaited transition is refused before anything is submitted.
+    """
+    pending = state.get('pendingAction') or {}
+    kind = pending.get('type')
+    if kind == 'discardResources':
+        owed = (pending.get('players') or {}).get(color)
+        hand = dict(next(p for p in state['players'] if p['color'] == color).get('hand') or {})
+        if not isinstance(owed, int) or owed <= 0 or sum(hand.values()) < owed:
+            raise RuntimeError(f'unsupported placeholder transition: discard {owed!r} from {hand!r}')
+        picked = {}
+        for _ in range(owed):
+            resource = max((r for r in RESOURCES if hand.get(r, 0) > 0), key=lambda r: hand[r])
+            picked[resource] = picked.get(resource, 0) + 1
+            hand[resource] -= 1
+        return [{'type': 'discardResources', 'resources': picked}]
+    if state.get('currentPlayer') != color or state.get('isSetupPhase') or state.get('winner'):
+        raise RuntimeError(f'unsupported placeholder transition: {kind!r} awaited outside our main turn')
+    if kind == 'rollDice':
+        return [{'type': 'rollDice'}]
+    if kind is None and state.get('dice'):
+        return [{'type': 'endTurn'}]
+    if kind == 'moveRobber' and (state.get('config') or {}).get('robberMode') == 'normal':
+        board = state.get('board') or {}
+        robber = board.get('robberHex')
+        ours = {tuple(b['vertex'][k] for k in 'xyz') for kind_ in ('settlements', 'cities')
+                for b in board.get(kind_) or [] if b['player'] == color}
+        legal = [t['hex'] for t in tiles if t['hex'] != robber]
+        clear = [h for h in legal if not hex_vertices(h) & ours]
+        if clear or legal:
+            return [{'type': 'moveRobber', 'location': (clear or legal)[0]}]
+    if kind == 'stealFromPlayer' and pending.get('targets'):
+        return [{'type': 'stealFromPlayer', 'target': pending['targets'][0]}]
+    raise RuntimeError(f'unsupported placeholder transition: {kind!r} awaited')
+
+
 def load_kernel(path, module_name, class_name):
     filename = Path(__file__).with_name(f'{module_name}.py')
     spec = importlib.util.spec_from_file_location(module_name, filename)
@@ -129,7 +180,7 @@ def main(spec, expected_core=None, variant=None, overlay=None, local_critic=None
             judge = factory(native, tight_batch=True, shared_topology=True, sparse=sparse, residual=residual)
         else:
             judge = factory(native, tight_batch=variant in ('openhex-v1-tight-batch', 'openhex-v2-tight-batch'))
-    seats, clocks, aside, fallbacks = {}, {}, {}, {}
+    seats, clocks, aside, fallbacks, tiles = {}, {}, {}, {}, {}
     now = 0
     # One virtual second per poll matches the upstream daemon's default poll interval.
     # No wall-clock jitter influences trading, and no real sleeps enter the arena.
@@ -146,6 +197,7 @@ def main(spec, expected_core=None, variant=None, overlay=None, local_critic=None
                 clocks.pop(cmd['id'])
                 aside.pop(cmd['id'], None)
                 fallbacks.pop(cmd['id'], None)
+                tiles.pop(cmd['id'], None)
                 result = None
             elif op == 'step':
                 key = cmd['id']
@@ -153,6 +205,7 @@ def main(spec, expected_core=None, variant=None, overlay=None, local_critic=None
                 now = clocks.setdefault(key, 0)
                 if key not in seats:
                     seats[key] = openhex.OpenHexSeat(native, key, cmd['state'], cmd['color'], judge=judge)
+                    tiles[key] = (cmd['state'].get('board') or {}).get('tiles') or []
                 seat = seats[key]
                 if key not in aside:
                     for action, events in cmd['sent']:
@@ -167,9 +220,10 @@ def main(spec, expected_core=None, variant=None, overlay=None, local_critic=None
                     # The replay has ended on a placeholder win, and OpenHex ends the game at the off-turn
                     # holder's turn. Like the released daemon (plan() is None once over), the seat stands
                     # aside meanwhile: no game waits on its answers. A move OpenHex waits on (its turn or
-                    # its discard) has no plan, so the seat plays the released daemon's planning-failure
-                    # fallback (seed 16132614, crl-arm of devcard-d12-dev-v2).
-                    actions = seat.fallback(cmd['state']) if awaits(cmd['state'], cmd['color']) else []
+                    # its discard; seed 16132614, crl-arm of devcard-d12-dev-v2) has no plan, and the
+                    # daemon's fallback reads the frozen replay, so the seat plays mandatory_move.
+                    awaited = awaits(cmd['state'], cmd['color'])
+                    actions = mandatory_move(cmd['state'], cmd['color'], tiles[key]) if awaited else []
                     if actions:
                         fallbacks[key] = fallbacks.get(key, 0) + 1
                 else:
