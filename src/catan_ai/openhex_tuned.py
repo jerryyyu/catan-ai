@@ -40,7 +40,7 @@ from pathlib import Path
 from .engine import COSTS, RESOURCES, Resource
 from .purchase_scoring import _sigmoid, deck_prior, purchase_variants
 from .pv_search import _replay, candidate_sequences
-from .encoding import encode_world
+from .turn_encoder import TurnRootEncoder
 from .unified_planner import HELP_WEIGHT, LAMBDA, LEADER_POINTS
 from .value_arms_serving import T12_ARMS, PlacementValuePlanner, ValueArmPlanner, _load_pinned
 
@@ -250,6 +250,7 @@ class OpenHexTunedPlanner(ValueArmPlanner):
         """[(seq, value, world)] by ``planner_pv2_tiles_buyfix``'s comparison (``PVSearchTilesBuyFixPlanner._pick``):
         raw logit, inf for an immediate win, purchases as the deck-prior mean win probability."""
         base_world = self._world(view) if base_world is None else base_world
+        root_enc = TurnRootEncoder(base_world, seat)
         prior, options, rows = None, [], []
         for seq in seqs:
             replayed = _replay(base_world.clone() if seq else base_world, seat, seq)
@@ -261,12 +262,12 @@ class OpenHexTunedPlanner(ValueArmPlanner):
                 continue
             if not bought:
                 options.append((seq, [(1.0, False, len(rows))], world))
-                rows.append(encode_world(world, seat))
+                rows.append(root_enc.encode_afterstate(world))
                 continue
             if prior is None:
                 prior = deck_prior(view, seat)
             spec = []
-            for weight, won, x in purchase_variants(world, seat, view, prior=prior):
+            for weight, won, x in purchase_variants(world, seat, view, prior=prior, _root_encoder=root_enc):
                 spec.append((weight, True, None) if won else (weight, False, len(rows)))
                 if not won:
                     rows.append(x)
