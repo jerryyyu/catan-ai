@@ -341,6 +341,18 @@ collecting derived statistics without written consent.
   4-game t12s traces (`015f03f5…`, seed 2690000) on float64, float32 NumPy and
   float32 Accelerate. Serving float32 would still need its own promotion
   decision.
+- **Default for new runs: float32 Accelerate** (Jerry 2026-12-12: "Yes float32").
+  Every data-generation producer and screen declared from 2026-12-12 on sets
+  `tiles_dtype: "float32"` and runs under `scripts/cython_run.py` with
+  `CATAN_TILES_ACCEL=1`. Each records its dtype and kernel in its identity or
+  manifest. Codex's `scripts/joint_fast_picker.py` `AcceleratedPicker` (#322)
+  is the unified-hybrid equivalent. A declaration that keeps float64 says why,
+  for example to compare against a float64 control. Production serving stays
+  float64 NumPy, and existing declarations, live producers and receipts keep
+  their dtype. A float32 candidate screened against a float64 production
+  control measures the candidate and the dtype together, so either use
+  float32 for both arms or show float32/float64 trace parity for that policy
+  first.
 - **Perf audit 2026-12-12** (Mini, `nice -n 15`). The float32 Accelerate tiles
   forward is about 3.6x the float64 NumPy forward (0.58 ms/row before), with max
   logit difference about 1e-6 and 0 argmax flips in 283 calls. t12s self-play
