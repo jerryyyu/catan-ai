@@ -20,7 +20,9 @@ BASE = "d330a59f0c0e7e57798eddcf572886773bd032ff"
 CPU = "a33fb3b8853b6041ae2adc589d042a0d7e3a34c3"
 RATE = "7c2fc4ccaa4516a55f40283e2d204e470d1e6f81"
 ORDER_RATE = "0b807cd1c06c9d2bf733c3ae07a69ca1ab0d8c19"
+UNIFORM = "b03f8cee4cd1577730abb8138f3acaf31958bd0b"
 PRODUCERS = dict(
+    uniform_placement=UNIFORM,
     slow_encoder=RATE,
     cpu_shuffle=ORDER_RATE,
     slow_shuffle=ORDER_RATE,
@@ -65,7 +67,7 @@ def pilot(arm, folder, pin, parent):
         weights=weights,
         config=config,
         backend="cython",
-        device="cpu" if head in (CPU, RATE, ORDER_RATE) or arm == "handoff" else "mps",
+        device="cpu" if head in (CPU, RATE, ORDER_RATE, UNIFORM) or arm == "handoff" else "mps",
         rows=12800000,
         steps=100000,
         threads=1,
@@ -81,6 +83,8 @@ def pilot(arm, folder, pin, parent):
         )
     if head in (RATE, ORDER_RATE):
         expected["declaration"] = 7675165713 if head == RATE else 7676549864
+    if head == UNIFORM:
+        expected.update(declaration=7677401724, placement_targets=262558, placement_batches=93012)
     if head == CPU:
         expected.update(declaration=7673108786, frozen=[k for k, v in weights.items() if not v])
     if arm == "handoff":

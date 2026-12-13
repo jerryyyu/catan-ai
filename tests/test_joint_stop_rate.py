@@ -27,9 +27,9 @@ CONFIG = {
 }
 
 
-@pytest.mark.parametrize("arm", ["slow_encoder", "cpu_shuffle", "slow_shuffle"])
+@pytest.mark.parametrize("arm", ["slow_encoder", "cpu_shuffle", "slow_shuffle", "uniform_placement"])
 def test_rate_identity(tmp_path, arm):
-    shuffled = arm != "slow_encoder"
+    shuffled = arm in ("cpu_shuffle", "slow_shuffle")
     audit = dict(
         arm=arm,
         revision=dict(head=m.ORDER_RATE if shuffled else m.RATE, dirty=False),
@@ -46,7 +46,14 @@ def test_rate_identity(tmp_path, arm):
         order_sha256=m.MIXED if shuffled else m.PREFIX,
         declaration=7676549864 if shuffled else 7675165713,
     )
-    if arm != "cpu_shuffle":
+    if arm == "uniform_placement":
+        audit.update(
+            revision=dict(head="b03f8cee4cd1577730abb8138f3acaf31958bd0b", dirty=False),
+            declaration=7677401724,
+            placement_targets=262558,
+            placement_batches=93012,
+        )
+    if arm in ("slow_encoder", "slow_shuffle"):
         audit.update(
             encoder_lr=2e-6,
             readout_lr=2e-5,
@@ -63,6 +70,12 @@ def test_rate_identity(tmp_path, arm):
         return m.pilot(arm, tmp_path, hashlib.sha256(raw).hexdigest(), model)
 
     assert not load(audit).training
+    if arm == "uniform_placement":
+        for key in ("placement_targets", "placement_batches"):
+            altered = audit | {key: audit[key] - 1}
+            for embedded, external in ((altered, altered), (altered, audit), (audit, altered)):
+                with pytest.raises(ValueError, match="pilot identity"):
+                    load(embedded, external)
     for change in (
         dict(encoder_lr=2e-5),
         dict(device="mps"),
