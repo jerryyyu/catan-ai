@@ -156,8 +156,9 @@ class CountedHistory(PublicHistory):
             changes = {seat: bundle}
         elif kind == 'monopolyPlayed':
             resource = event['resource']
-            changes = {seat: {resource: sum(int(n) for n in event['collected'].values())}}
-            for color, n in event['collected'].items():
+            collected = event.get('collected') or {}   # the reference table omits it when nobody held any
+            changes = {seat: {resource: sum(int(n) for n in collected.values())}}
+            for color, n in collected.items():
                 changes[self.seats.engine(color)] = {resource: -int(n)}
         *before, last = new
         for entry in before:

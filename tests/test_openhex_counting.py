@@ -298,6 +298,10 @@ def test_player_trade_and_monopoly_deltas_are_public():
     assert settle['resource_deltas'] == [{'lumber': -2, 'ore': 1}, {'lumber': 2, 'ore': -1}, {}, {}]
     assert monopoly['resource_deltas'] == [{}, {'ore': -2}, {'ore': 2}, {}]
     assert monopoly['counts'] == [2, 2, 5, 3]
+    # The reference table omits ``collected`` when nobody held the resource (seen in a Release 13 arena smoke).
+    history.consume({'type': 'monopolyPlayed', 'player': 'c', 'resource': 'ore'})
+    assert history.events[-1]['counts'] == [2, 2, 5, 3]
+    assert not any(history.events[-1]['resource_deltas'][i] for i in (0, 1, 3))
 
 
 class _Inner:
@@ -337,3 +341,12 @@ def test_counted_arena_seat_plays_a_healthy_game():
     counted = row['diagnostics'][1]
     assert counted and all('events' in d['card_counting'] for d in counted)
     assert any(d['decision'] == 'discard' for d in counted) or len(counted) > 20
+
+
+def test_release13_stem_runs_release13():
+    """The R13 arena stem selects planner_hybrid_158k, and that stem is the one hybrid_serving pins for it."""
+    from catan_ai import hybrid_serving as hs
+    from tools.openhex.decide_counted import STEM_POLICIES
+    stem = 'checkpoints/u158'
+    assert STEM_POLICIES[stem] == hs.PRIMARY
+    assert f'checkpoints/{hs.RELEASES[hs.PRIMARY][0]}' == stem

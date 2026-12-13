@@ -12,10 +12,12 @@ reply records why.
 
 Arena seat (no arena change; ``plugin`` seats are admitted by a declared artifact stem)::
 
-    plugin:tools.openhex.decide_counted:make_seat:checkpoints/value_tiles_va_t9
+    plugin:tools.openhex.decide_counted:make_seat:checkpoints/value_tiles_va_t9   (T9)
+    plugin:tools.openhex.decide_counted:make_seat:checkpoints/u158                (Release 13)
 
 The argument is the artifact stem the policy loads (``STEM_POLICIES`` maps it to the policy name); a bare
-policy name is accepted for local runs, which arena admission refuses.
+policy name is accepted for local runs, which arena admission refuses. ``checkpoints/u158`` runs
+``planner_hybrid_158k``, whose loader (``hybrid_serving.resolve``) re-verifies the same npz/meta pins.
 """
 from __future__ import annotations
 
@@ -23,7 +25,7 @@ from .counting import CountingError, counted_view, reader
 from .decide import POLICY, Bridge
 
 IDENTITY = 'openhex-card-counting-v1'
-STEM_POLICIES = {'checkpoints/value_tiles_va_t9': POLICY}
+STEM_POLICIES = {'checkpoints/value_tiles_va_t9': POLICY, 'checkpoints/u158': 'planner_hybrid_158k'}
 
 
 def is_snapshot(view) -> bool:
