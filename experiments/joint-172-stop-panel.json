@@ -1,0 +1,15 @@
+{
+  "role": "train",
+  "seeds": [15930000, 512],
+  "policy": "Hybrid158",
+  "first_turn": 40,
+  "selection": "First eligible stop comparison per seat. Best active raw T12s plan must be one road or a bank trade followed by construction. No forced-win menus.",
+  "setup_feature": 0,
+  "tiles_dtype": "float32",
+  "minimum_pairs": 128,
+  "minimum_boards": 64,
+  "bootstrap_seed": 172405,
+  "draws": 4000,
+  "outcome": "613a2eec84212d8943daa1a749e416cf02f6e0d3ddf6e19aa4d8037a6d1efb55",
+  "diagnostic": "Pooled outcome-only minus T12s stop rate. Investigate over-stopping if lower 95% bound exceeds 0.10. Realized win delta secondary. No strength gate."
+}
