@@ -52,7 +52,13 @@ def test_labels_absent(monkeypatch):
 def test_control_and_original():
     folder = Path(os.environ["STOP_CONTROL"])
     pin = "c0c71fb241ba2c17db9a3c3e998ea53d3f6920da6c70a5e1a50551a907917432"
-    parent = m.fit.full.field.load("runs/u500", m.fit.full.SPEC).eval().requires_grad_(False)
+    cached = m.fit.full.field.load("runs/u500", m.fit.full.SPEC)
+    before = cached.value.weight.detach().clone()
+    parent, original = m.baselines()
+    assert torch.equal(before, cached.value.weight)
+    assert torch.equal(before, parent.value.weight)
+    assert not torch.equal(before, original.value.weight)
+    assert parent.value.weight.data_ptr() != original.value.weight.data_ptr()
     control = m.pilot("control", folder, pin, parent)
     with pytest.raises(ValueError):
         m.pilot("shuffle", folder, pin, parent)
@@ -69,5 +75,5 @@ def test_control_and_original():
             m.validate(*(torch.from_numpy(a) for a in pair[:4]), r["turn"])
         raw.append((game, [pair[:4] for pair in pairs]))
     expected = [row for k in seeds for row in games[k]["rows"]]
-    m.replay.check_scores(expected, m.score(m.s.student(), raw))
+    m.replay.check_scores(expected, m.score(original, raw))
     assert len(m.score(control, raw)) == len(expected) > 0

@@ -160,13 +160,25 @@ def report(rows, arm, baseline):
     return result
 
 
+def baselines():
+    # The panel's student() replaces the cached Full500 readout in place.
+    # Build both critics from an independently verified, uncached parent.
+    parent = fit.full.field.load.__wrapped__("runs/u500", fit.full.SPEC).eval().requires_grad_(False)
+    original = deepcopy(parent)
+    raw = fit.checked(Path("runs/outcome.pt"), s.CFG["outcome"])
+    state = torch.load(io.BytesIO(raw), weights_only=True, map_location="cpu")["state_dict"]
+    original.load_state_dict(state, strict=True)
+    if {k for k, v in parent.state_dict().items() if not torch.equal(v, state[k])} != {"value.weight", "value.bias"}:
+        raise ValueError("encoder mismatch")
+    return parent, original
+
+
 def run(reference, cache, cache_pin, arm, folder, pin, out):
     started = time.monotonic()
     manifest = s.manifest(1)
     _, games = replay.reference(reference)
-    parent = fit.full.field.load("runs/u500", fit.full.SPEC).eval().requires_grad_(False)
+    parent, original = baselines()
     models = {"parent": parent, arm: pilot(arm, folder, pin, parent)}
-    original = s.student()
     rows = []
     for batch in blocks(cache, cache_pin, games):
         expected = [row for g, _ in batch for row in g["rows"]]
