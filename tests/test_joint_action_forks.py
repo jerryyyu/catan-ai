@@ -33,7 +33,12 @@ def test_restore_on_error():
 
 
 @pytest.mark.skipif("STOP_REFERENCE" not in os.environ, reason="requires sealed #405 fixture")
-def test_native(monkeypatch):
+@pytest.mark.parametrize("policy", ["hybrid158", "full500"])
+def test_native(monkeypatch, policy):
+    import random
+    import torch
+    from scripts.joint_rank import ServingPlanner
+    from catan_ai import hybrid_serving as serving
     import json
     from scripts.joint_plan_fork import finish
 
@@ -46,19 +51,35 @@ def test_native(monkeypatch):
     field = s.fit.full.field
     monkeypatch.setattr(field, "load", field.load.__wrapped__)
     model = s.student()
+    # Simulate a prior in-process student fit poisoning the shared cache.
+    from functools import lru_cache
+
+    monkeypatch.setattr(field, "load", lru_cache(maxsize=1)(field.load))
+    cached = field.load("runs/u500", s.fit.full.SPEC)
+    reference = field.load.__wrapped__("runs/u500", s.fit.full.SPEC)
+    cached.load_state_dict(model.state_dict())
     changed = agreed = 0
     for seed in range(s.FIRST, s.FIRST + 4):
         name = f"{seed}.json"
         g = json.loads(s.fit.checked(ref / name, done["files"][name]))
         game = s.c.base.Game.new(list("abcd"), seed)
         with s.c.base.use_tiles_dtype("float32"):
-            bots = [f.ActionProbe(seed * 17 + i + 1, use_polish=False) for i in range(4)]
+            bots = f.control_planners(seed, policy)
+            rngs = [random.Random(seed * 17 + i + 1) for i in range(4)]
+            if policy == "hybrid158":
+                control = [serving.make_hybrid(serving.PRIMARY, rng) for rng in rngs]
+            else:
+                control = [ServingPlanner(rng, reference, serving.PICKER.copy(), None) for rng in rngs]
+                assert all(b.model is not cached and b.joint_sha256 == s.PINS["runs/u500.npz"] for b in bots)
+                assert torch.equal(bots[0].model.value.weight, reference.value.weight)
+                assert not torch.equal(bots[0].model.value.weight, cached.value.weight)
         assert all(s.c.base.float32_identity(b) == s.c.base.PRECISION and not b.load_error for b in bots)
         native = game.clone(copy_events=True, copy_rng=True)
-        control = f.fork_bots(bots)
         expected = finish(native, control)
         result = f.board(game, bots, model, first_turn=40)
-        assert (game.winner, game.turn) == (g["winner"], g["turns"]) == (expected["winner"], expected["turns"])
+        if policy == "hybrid158":
+            assert (game.winner, game.turn) == (g["winner"], g["turns"])
+        assert (game.winner, game.turn) == (expected["winner"], expected["turns"])
         assert game.events == native.events and game.rng.getstate() == native.rng.getstate()
         delta = 0
         for i, r in enumerate(result["decisions"]):
@@ -70,7 +91,7 @@ def test_native(monkeypatch):
             else:
                 agreed += 1
                 assert r["outcome"] == expected
-            delta += int(r["outcome"]["winner"] == i) - int(g["winner"] == i)
+            delta += int(r["outcome"]["winner"] == i) - int(expected["winner"] == i)
         assert result["lift"] == delta / 4
     assert changed and agreed
 

@@ -6,6 +6,7 @@ decisions use the ordinary continuation policy. No forced plan suffix.
 """
 
 from dataclasses import replace
+import json
 import math
 
 from catan_ai.observation import Observation
@@ -37,6 +38,28 @@ class ActionProbe(NativeCritic):
         if [r[0] for r in rows] != [r[0] for r in other] or any(not math.isfinite(r[1]) for r in other):
             raise ValueError("changed menu or invalid candidate logit")
         return other
+
+
+def control_planners(seed, policy):
+    """A homogeneous native T12s trunk. Keep policy weights separate from the candidate critic."""
+    if policy not in ("hybrid158", "full500"):
+        raise ValueError("unknown policy")
+    bots = [ActionProbe(seed * 17 + i + 1, use_polish=False) for i in range(4)]
+    if policy == "full500":
+        import torch
+        from scripts import joint_full500 as full
+
+        cfg = json.loads(full.SPEC.read_bytes())
+        if any(bot.cfg != cfg["picker"] for bot in bots):
+            raise ValueError("Full500 picker mismatch")
+        # #405 student() mutates the lru-cached model. Revalidate the export
+        # on disk and never alias that cache, even if the student loaded first.
+        with torch.random.fork_rng(devices=[]):
+            model = full.field.load.__wrapped__("runs/u500", full.SPEC).requires_grad_(False)
+        for bot in bots:
+            bot.model = model
+            bot.joint_sha256 = cfg["artifacts"]["joint"]["npz_sha256"]
+    return bots
 
 
 def choose_once(bot, view, seat, model):
@@ -71,10 +94,13 @@ def board(game, bots, model, *, first_turn):
     if (
         len(bots) != 4
         or len(game.players) != 4
+        or model is None
         or not game.record_events
         or game.winner is not None
         or any(
             not isinstance(b, ActionProbe)
+            or b.model is model
+            or b.joint_sha256 != bots[0].joint_sha256
             or b.use_polish
             or b.audit is not None
             or b.candidate is not None
