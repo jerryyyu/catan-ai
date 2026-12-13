@@ -93,18 +93,22 @@ def audit(polls, colors):
 
 
 def run(out):
+    with ExitStack() as stack:
+        capture(out, 11608192, Mirror(stack), 11608192)
+
+
+def capture(out, seed, mirror, seat_base):
     refuse_existing(out)
     start = time.monotonic()
     rev = source_revision()
     if rev['dirty'] or BACKEND != 'cython':
         raise ValueError('requires clean Cython')
-    seed = 11608192
+    mirror.polls = []
     with ExitStack() as stack:
-        mirror = Mirror(stack)
         table = LocalTable(seed)
         board = table.static_board()['board']
         for i, color in enumerate(table.colors):
-            driver = catanrl.CatanRLSeat(table.client(color), color, seed+i, mirror)
+            driver = catanrl.CatanRLSeat(table.client(color), color, seat_base+i, mirror)
             stack.callback(driver.close)
             table.seats[color] = driver
         outcome = table.play()
@@ -118,12 +122,15 @@ def run(out):
     coverage['policy_wire'] = reconcile(mirror.polls, table.colors, board)
     if sum(len(poll['actions']) for poll in mirror.polls) != outcome['actions']:
         raise ValueError('wrong action count')
-    data = dict(use='training-only', coverage=coverage, seed=seed, revision=rev, backend=BACKEND, teacher=mirror.stock.identity,
+    trace = hashlib.sha256(json.dumps(table.log, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    data = dict(seat_base=seat_base, action_trace_sha256=trace, use='training-only', coverage=coverage, seed=seed, revision=rev, backend=BACKEND, teacher=mirror.stock.identity,
                 outcome=outcome, counts=counts, colors=table.colors, polls=mirror.polls,
                 seconds=time.monotonic()-start, truncated=False)
     raw = json.dumps(data, allow_nan=False, separators=(',', ':')).encode()
     publish(out, lambda tmp: tmp.write_bytes(raw))
-    print(hashlib.sha256(raw).hexdigest(), len(raw), counts, outcome, data['seconds'])
+    digest = hashlib.sha256(raw).hexdigest()
+    print(digest, len(raw), counts, outcome, data['seconds'], flush=True)
+    return digest
 
 
 if __name__ == '__main__':
