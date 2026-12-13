@@ -71,3 +71,22 @@ def test_soft_target_cannot_rescale_clipped_hard_update():
         assert norms[0] > .01
     assert torch.equal(a(data)[0], b(data)[0])
     assert not torch.equal(a(data)[1], b(data)[1])
+
+
+def test_one_pass_fit_with_synthetic_sparse_blocks(monkeypatch):
+    from scripts import joint_search_twin_fit as s
+    model, rows = example()
+    seen = []
+
+    def synthetic(load, seed):
+        seen.append(seed)
+        return rows if seed in (0, 18432) else []
+
+    monkeypatch.setattr(s, 'examples', synthetic)
+    twins, report = s.fit(model, range(18432), range(18432, 20480), None)
+    assert sorted(seen[:18432]) == list(range(18432))
+    assert seen[18432:] == list(range(18432, 20480))
+    assert report['steps'] == 1 and report['train_decisions'] == 2
+    assert not report['dev']['advance'] and report['dev']['zero_games'] == 2047
+    assert report['dev']['full']['means']['soft']['nll'] > report['dev']['support']['means']['soft']['nll']
+    assert not twins.training
