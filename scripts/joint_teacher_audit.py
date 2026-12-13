@@ -13,7 +13,7 @@ from scripts.openhex_build import verify
 from tools.openhex.client import LocalTable
 from tools.openhex.fast_state_copy import fast_engine_type
 
-PRODUCER = dict(head='075768ecc725608dcb094119813783074a8093f2', dirty=False)
+PRODUCER = dict(head='5ba629e7fc84cb0f160388db32a97cf23bc9259f', dirty=False)
 TEMPS = (1, 2, 4, 8)
 
 
