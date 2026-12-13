@@ -56,11 +56,12 @@ def match(labels, action, nodes):
         raise ValueError(f'policy payload mismatch for {kind}')
 
 
-def reconcile(polls, colors, board):
+def reconcile(polls, colors, board, *, terminal=None):
     geometry = board_map(board)
     nodes = pending = None
     totals = Counter()
     mapped = set()
+    last = None
     for poll in polls:
         actor = poll['color']
         labels = []
@@ -80,6 +81,7 @@ def reconcile(polls, colors, board):
             labels.append(record['menu'][record['ids'].index(record['pick'])])
         moves = []
         for action in poll['actions']:
+            last = action
             kind = action['type']
             if pending is not None and kind != 'stealFromPlayer':
                 raise ValueError('missing deferred steal')
@@ -101,6 +103,16 @@ def reconcile(polls, colors, board):
             pending = actor, victim
         totals['labels'] += len(labels)
         totals['moves'] += 1
+    # Largest Army can end play on the knight itself. The selected victim is
+    # still a teacher label, but no steal was submitted or executed.
+    if pending is not None and terminal is not None and terminal.winner is not None:
+        request = terminal.pending_action
+        if (last['type'] == 'playKnight' and terminal.winner.value == pending[0]
+                and request is not None and request.type == 'stealFromPlayer'
+                and pending[1] in {color.value for color in request.targets}
+                and cube(last['location']) == (request.location.x, request.location.y, request.location.z)):
+            totals['terminal_unplayed_victims'] += 1
+            pending = None
     if pending is not None or nodes is None:
         raise ValueError('incomplete policy trace')
     return dict(totals)

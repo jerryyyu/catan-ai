@@ -44,6 +44,20 @@ def test_knight_and_deferred_steal():
         reconcile([start, dict(steal, color='orange')], colors, board)
     with pytest.raises(ValueError, match='incomplete'):
         reconcile([start], colors, board)
+    from types import SimpleNamespace as Obj
+    request = Obj(type='stealFromPlayer', targets=[Obj(value='blue')], location=Obj(x=0, y=1, z=-1))
+    terminal = Obj(winner=Obj(value=actor), pending_action=request)
+    assert reconcile([start], colors, board, terminal=terminal) == dict(
+        labels=2, moves=1, terminal_unplayed_victims=1)
+    for state in (Obj(winner=None), Obj(winner=Obj(value='orange'), pending_action=request),
+                  Obj(winner=terminal.winner, pending_action=None)):
+        with pytest.raises(ValueError, match='incomplete'):
+            reconcile([start], colors, board, terminal=state)
+    for override in (dict(targets=[Obj(value='orange')]), dict(type='rollDice'),
+                     dict(location=Obj(x=1, y=0, z=-1))):
+        state = Obj(winner=terminal.winner, pending_action=Obj(**(vars(request) | override)))
+        with pytest.raises(ValueError, match='incomplete'):
+            reconcile([start], colors, board, terminal=state)
     with pytest.raises(ValueError, match='location'):
         reconcile([dict(start, actions=[dict(knight, location=point((1, 0, -1)))])], colors, board)
     with pytest.raises(ValueError, match='node map'):

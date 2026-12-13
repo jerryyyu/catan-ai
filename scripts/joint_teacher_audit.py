@@ -67,7 +67,7 @@ def check_game(game, stats):
             vp={c.value: state.compute_vp(c) for c in state.turn_order}):
         raise ValueError('terminal outcome mismatch')
     coverage = audit(polls, colors)
-    coverage['policy_wire'] = reconcile(polls, colors, table.static_board()['board'])
+    coverage['policy_wire'] = reconcile(polls, colors, table.static_board()['board'], terminal=table.state)
     counts = Counter(r['kind'] for p in polls for r in p['records'])
     if coverage != game['coverage'] or counts != game['counts']:
         raise ValueError('broken label coverage')

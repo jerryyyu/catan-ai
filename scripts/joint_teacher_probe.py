@@ -119,7 +119,7 @@ def capture(out, seed, mirror, seat_base):
     if not counts['policy'] or rev != source_revision():
         raise ValueError('missing signals or source drift')
     coverage = audit(mirror.polls, table.colors)
-    coverage['policy_wire'] = reconcile(mirror.polls, table.colors, board)
+    coverage['policy_wire'] = reconcile(mirror.polls, table.colors, board, terminal=table.state)
     if sum(len(poll['actions']) for poll in mirror.polls) != outcome['actions']:
         raise ValueError('wrong action count')
     trace = hashlib.sha256(json.dumps(table.log, sort_keys=True, separators=(',', ':')).encode()).hexdigest()

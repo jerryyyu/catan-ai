@@ -65,7 +65,14 @@ def block(folder, seeds):
         mirror = Mirror(stack)
         if mirror.stock.identity != mirror.shadow.identity:
             raise ValueError('different shadow teacher')
-        return {s: capture(folder/f'{s}.json', s, mirror, participant_seed(s, 0, 0)) for s in seeds}
+        files = {}
+        for seed in seeds:
+            try:
+                files[seed] = capture(folder/f'{seed}.json', seed, mirror, participant_seed(seed, 0, 0))
+            except Exception as exc:
+                write(folder/f'{seed}.failed.json', dict(seed=seed, error=type(exc).__name__))
+                raise
+        return files
 
 
 def compare(data, old):
