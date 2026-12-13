@@ -1,0 +1,13 @@
+{
+  "role": "train",
+  "reference": "6e81cf004d9ea3052a1ff1d66f6eaf802c4239172a94f3552ae4d45fa9c45cef",
+  "seeds": [15930000, 64],
+  "policies": ["hybrid158", "full500"],
+  "first_turn": 40,
+  "candidate": "613a2eec84212d8943daa1a749e416cf02f6e0d3ddf6e19aa4d8037a6d1efb55",
+  "selection": "First nonterminal control picker menu containing stop and an active plan per seat from turn 40. Change the critic for one emitted action, then resume ordinary T12s replanning. All four seats use the same policy on each trunk.",
+  "diagnostic": "Reuse #405 TRAIN seeds only. Estimate changes, elapsed cost and board dispersion. Include agreement and missing opportunities as zero. No selection or strength claim. Investigate instrumentation if fewer than 16 boards per policy have a changed decision.",
+  "minimum_changed_boards": 16,
+  "bootstrap_seed": 172425,
+  "draws": 4000
+}
