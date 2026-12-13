@@ -50,7 +50,7 @@ def batches(entries, archives, arm, audit, *, steps=STEPS, window=WINDOW):
     """Apply #307's exact truncation BEFORE the independent second shuffle."""
     width = d.CONFIG['games_per_block']
     size = d.CONFIG['batch']
-    if arm not in (*ARMS, 'placement', 'handoff', *AUX) or window < width or window % width or steps <= 0:
+    if arm not in (*ARMS, 'placement', 'handoff', 'slow_encoder', *AUX) or window < width or window % width or steps <= 0:
         raise ValueError('invalid arm, window or steps')
     seed = d.CONFIG['seed']
     order = random.Random(seed)
@@ -112,7 +112,7 @@ def batches(entries, archives, arm, audit, *, steps=STEPS, window=WINDOW):
 
 
 def weights(arm):
-    if arm not in (*ARMS, 'placement', 'handoff', *AUX):
+    if arm not in (*ARMS, 'placement', 'handoff', 'slow_encoder', *AUX):
         raise ValueError(arm)
     w = d.CONFIG['weights'].copy()
     if arm == 'light':
@@ -148,13 +148,36 @@ def weighted_parity(model, x, y, idx, w):
     torch.testing.assert_close(*samples, atol=2e-5, rtol=2e-5)
 
 
+ENCODER = ('project', 'kind', 'node_position', 'local', 'history', 'history_position', 'global_attention')
+READOUTS = ('action_kind', 'resources', 'second_resource', 'card', 'bundle', 'policy',
+            'value', 'placement_value', 'belief', 'after_delta', 'after_value')
+RATE = dict(declaration=7675165713, encoder_lr=2e-6, readout_lr=2e-5, encoder_modules=list(ENCODER))
+
+
+def slow_optimizer(model):
+    groups = [[], []]
+    seen = set()
+    for name, parameter in model.named_parameters():
+        module = name.split('.')[0]
+        seen.add(module)
+        groups[int(module not in ENCODER)].append(parameter)
+    if seen != set(ENCODER + READOUTS) or d.CONFIG['lr'] != RATE['readout_lr']:
+        raise ValueError('unexpected model or base rate')
+    # Keep the shared clipping step over all parameters in their original order.
+    return torch.optim.AdamW([dict(params=groups[0], lr=RATE['encoder_lr']),
+                              dict(params=groups[1], lr=RATE['readout_lr'])],
+                             lr=d.CONFIG['lr'], weight_decay=d.CONFIG['weight_decay'])
+
+
 def run(root, out, arm, device='mps'):
     start = time.monotonic()
     rev = d.source_revision()
     w = weights(arm)
+    if arm == 'slow_encoder' and device != 'cpu':
+        raise ValueError('slow encoder requires CPU control')
     if arm == 'handoff' and device != 'cpu':
         raise ValueError('handoff requires CPU control')
-    if device != 'mps' and not (device == 'cpu' and arm in (*AUX, 'handoff')):
+    if device != 'mps' and not (device == 'cpu' and arm in (*AUX, 'handoff', 'slow_encoder')):
         raise ValueError('invalid device or arm')
     if rev['dirty'] or d.BACKEND != 'cython' or (device == 'mps' and not torch.backends.mps.is_available()):
         raise ValueError('requires clean Cython and available device')
@@ -171,6 +194,8 @@ def run(root, out, arm, device='mps'):
     audit = dict(arm=arm, weights=w, steps=STEPS, config=d.CONFIG, window=WINDOW if arm == 'shuffle' else d.CONFIG['games_per_block'],
                  revision=rev,
                  parent=d.PARENT, backend=d.BACKEND, device=device, threads=torch.get_num_threads())
+    if arm == 'slow_encoder':
+        audit.update(RATE)
     if arm in AUX:
         audit.update(declaration=7673108786, frozen=[k for k, v in w.items() if not v])
     if arm == 'handoff':
@@ -184,7 +209,10 @@ def run(root, out, arm, device='mps'):
                                          weights_only=True)['state_dict'])
         model.train()
         freeze_disabled(model, w)
-        optimizer = torch.optim.AdamW(model.parameters(), lr=d.CONFIG['lr'], weight_decay=d.CONFIG['weight_decay'])
+        if arm == 'slow_encoder':
+            optimizer = slow_optimizer(model)
+        else:
+            optimizer = torch.optim.AdamW(model.parameters(), lr=d.CONFIG['lr'], weight_decay=d.CONFIG['weight_decay'])
         begin = time.monotonic()
         for step, rows in enumerate(batches(roles['train'], archives, arm, audit), 1):
             x, y, idx = d.selected_batch(rows, device)

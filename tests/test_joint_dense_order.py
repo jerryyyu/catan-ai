@@ -35,6 +35,7 @@ def test_same_prefix_and_reproducible_shuffle(steps, monkeypatch):
 
     control, a = collect('control')
     assert control == expected
+    assert collect('slow_encoder') == (control, a)
     assert collect('light') == (control, a)
     assert collect('placement') == (control, a)
     for arm in order.AUX:
@@ -116,3 +117,40 @@ def test_handoff_retains_masked_turns_and_only_changes_value(monkeypatch):
             assert packed(row) == packed(expected)
     assert audit == dict(baseline, handoffs=count, masked_handoffs=count)
     assert count > 0 and order.weights('handoff') == order.weights('aux_control')
+
+
+def test_slow_encoder_updates_only_shared_parameters_at_lower_rate():
+    import copy
+    import torch
+
+    assert order.weights('slow_encoder') == order.weights('aux_control')
+    model = d.JointModel(d.board_layout(), width=64)
+    original = copy.deepcopy(model)
+    opt = order.slow_optimizer(model)
+    expected = dict(original.named_parameters())
+    # Determine encoder membership independently from the forward computation.
+    graph = torch.zeros(1, d.GLOBAL+1, model.project.in_features)
+    history = torch.zeros(1, len(model.history_position), dtype=torch.long)
+    original.encode(graph, history).sum().backward()
+    shared = {k for k, v in expected.items() if v.grad is not None}
+    assert shared and 'node_position' in shared and 'action_kind.weight' not in shared
+    for group, rate in zip(opt.param_groups, (2e-6, 2e-5), strict=True):
+        assert group['lr'] == rate and group['weight_decay'] == .01
+        assert {k for k, v in model.named_parameters() if any(v is p for p in group['params'])} == (
+            shared if rate == 2e-6 else set(expected)-shared)
+    # Use independent optimizers as a reference including momentum and decay.
+    refs = [torch.optim.AdamW([v for k, v in expected.items() if (k in shared) == encoder],
+                              lr=rate, weight_decay=.01) for encoder, rate in [(True, 2e-6), (False, 2e-5)]]
+    for g in (1., -.25):
+        for m in (model, original):
+            for v in m.parameters():
+                v.grad = torch.full_like(v, g)
+            torch.nn.utils.clip_grad_norm_(m.parameters(), 1.)
+        opt.step()
+        for ref in refs:
+            ref.step()
+        for k, v in model.named_parameters():
+            assert torch.equal(v, expected[k])
+    model.unclassified = torch.nn.Linear(1, 1)
+    with pytest.raises(ValueError):
+        order.slow_optimizer(model)
