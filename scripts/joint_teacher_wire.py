@@ -60,6 +60,7 @@ def reconcile(polls, colors, board):
     geometry = board_map(board)
     nodes = pending = None
     totals = Counter()
+    mapped = set()
     for poll in polls:
         actor = poll['color']
         labels = []
@@ -73,10 +74,15 @@ def reconcile(polls, colors, board):
                         or (nodes is not None and nodes != mapping)):
                     raise ValueError('inconsistent public node map')
                 nodes = mapping
+                mapped.add(actor)
+            if actor not in mapped:
+                raise ValueError('missing seat node map')
             labels.append(record['menu'][record['ids'].index(record['pick'])])
         moves = []
         for action in poll['actions']:
             kind = action['type']
+            if pending is not None and kind != 'stealFromPlayer':
+                raise ValueError('missing deferred steal')
             if kind == 'stealFromPlayer':
                 if pending != (actor, action['target']):
                     raise ValueError('unmatched victim')
