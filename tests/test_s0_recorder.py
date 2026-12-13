@@ -1,6 +1,7 @@
 """Distillation S0 recorder: trace identity, join integrity and the private-information boundary."""
 import gzip
 import json
+import functools
 import random
 import sys
 from copy import deepcopy
@@ -33,9 +34,9 @@ def _cheap_game(seed, steps=None):
         action = rng.choice(legal)
         rows.append({'schema': s0.SCHEMA, 'game_id': f'{seed}:r0', 'seed': seed, 'rotation': 0,
                      'decision_index': len(moves), 'seat': seat, 'turn': game.turn, 'phase': game.phase,
-                     'legal_actions': menu, 'action': action, 'action_index': menu.index(action),
+                     'legal_actions': menu, 'action': action, 'menu_size': len(menu), 'submitted': menu.index(action),
                      'obs_sha256': s0.obs_digest(view), 'kind': 'forced' if len(menu) == 1 else 'skipped',
-                     'source': 'single_legal_action' if len(menu) == 1 else 'served'})
+                     'source': 'single_legal_action' if len(menu) == 1 else 'served', **s0.unsearched()})
         moves.append([seat, action, {}])
         game.apply(seat, action)
     return game, moves, rows, players
@@ -68,7 +69,7 @@ def test_join_integrity_and_drift_fails_closed(cheap_run):
     with pytest.raises(ValueError, match='no sidecar row'):
         s0.verify_join(*_write(tmp_path, records, rows[:forced] + rows[forced + 1:]))
     shifted = deepcopy(rows)
-    shifted[50]['action_index'] = (shifted[50]['action_index'] + 1) % max(2, len(shifted[50]['legal_actions']))
+    shifted[50]['submitted'] = (shifted[50]['submitted'] + 1) % max(2, shifted[50]['menu_size'])
     with pytest.raises(ValueError):
         s0.verify_join(*_write(tmp_path, records, shifted))
     extra = rows + [dict(rows[0], game_id='1:r0')]
@@ -122,22 +123,26 @@ def _release13():
     sys.path.insert(0, str(ROOT))
 
 
+@functools.lru_cache(maxsize=1)
+def _recorded(seed):
+    moves, trace, rows, game, _ = s0.play(seed, record=True)
+    return moves, trace, rows, game
+
+
 @pytest.mark.parametrize('seed', SEEDS)
 def test_recorded_trace_equals_unrecorded_release13(seed, tmp_path):
     _release13()
-    moves, trace, rows, game, _ = s0.play(seed, record=True)
+    moves, trace, rows, game = _recorded(seed)
     assert trace == s0.trace_sha(seed)
     assert len(rows) == len(moves) and [r['decision_index'] for r in rows] == list(range(len(moves)))
     searched = [r for r in rows if r['kind'] == 'searched']
     assert searched and any(r['kind'] == 'forced' for r in rows)
     for r in searched:
-        s = r['search']
-        best = s['plans'][s['selected_plan']]
-        if s['override'] is None:
-            assert r['action_index'] == best['first_index']
-        for p in s['plans']:
-            if all(isinstance(p[k], float) for k in ('raw_t12s', 'final_score')):
-                assert p['final_score'] == pytest.approx(p['raw_t12s'] + p['road_adjustment'] - p['penalty'], abs=1e-9)
+        if not r['overridden']:
+            assert r['submitted'] == r['first_moves'][r['chosen']]
+        for p in r['plans']:
+            if all(isinstance(p[k], float) for k in ('raw', 'final')):
+                assert p['final'] == pytest.approx(p['raw'] + p['road_bias'] - p['penalty'], abs=1e-9)
                 assert 0 <= p['penalty'] <= 0.15 and p['log_prior'] <= 0
     record = _verified_record(seed, [f'{s0.POLICY}-{i}' for i in range(4)], game, moves, s0.POLICY, {})
     assert s0.verify_join(*_write(tmp_path, [record], rows)) == len(rows)
@@ -162,3 +167,27 @@ def test_search_record_ignores_private_information():
         chosen = bot.choose(obs, seat)
         records.append((chosen, s0.obs_digest(obs), s0.search_record(bot.last_capture, obs, chosen, bot.cfg)))
     assert records[0] == records[1] and records[0][2][0] == 'searched'
+
+
+def test_rows_round_trip_through_the_s1_targets():
+    """Feed recorded Release 13 rows to #324's ``joint_search_twin.targets`` (skips until it is on the tree)."""
+    _release13()
+    twin = pytest.importorskip('scripts.joint_search_twin')
+    *_, rows, _ = _recorded(SEEDS[0])
+    built = 0
+    for r in rows:
+        if r['submitted'] is None:  # an offer the menu does not enumerate: never a plain searched target
+            assert r['kind'] != 'searched' or r['overridden']
+            continue
+        if not all(isinstance(x, float) for x in r['scores']):
+            assert 'inf' in r['scores']  # an immediate win; the join decides how to treat it
+            continue
+        out = twin.targets(r['menu_size'], r['submitted'], r['first_moves'], r['scores'], r['chosen'],
+                           temperature=1.0, overridden=r['overridden'])
+        if r['kind'] != 'searched':
+            assert out is None
+        elif out is not None:
+            built += 1
+            assert out.menu_size == r['menu_size'] and r['submitted'] in out.support
+            assert out.hard[out.support.index(r['submitted'])] == 1.0 and abs(sum(out.soft) - 1) < 1e-9
+    assert built > 0

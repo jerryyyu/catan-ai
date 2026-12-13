@@ -23,35 +23,42 @@ Sidecar row (all decisions):
 
 * ``legal_actions``: the canonical engine payloads ``game.legal_actions(seat)`` in engine order; a menu index
   is a position in this list (``end_turn`` included when legal).
-* ``action``, ``action_index``: the submitted payload and its menu index (``null`` if the payload is not a
-  menu entry, e.g. an ``offer_trade`` proposed by the T switch).
+* ``menu_size``: ``len(legal_actions)``. ``action``, ``submitted``: the submitted payload and its zero-based menu
+  index, ``null`` when the payload is not a menu entry: the engine accepts ``offer_trade`` proposals that
+  ``legal_actions`` does not enumerate (the T switch's offers).
 * ``obs_sha256``: SHA-256 of the canonical JSON of ``Observation.from_game(game, seat)`` (``obs_digest``),
   the public actor observation the planner received. No other state enters any recorded field.
-* ``kind``: ``searched`` (the ranked plan picker ran), ``forced`` (one legal action, not searched) or
-  ``skipped`` (several legal actions, decided by another served path named in ``source``: ``setup_net``,
-  ``expansion``, ``served`` for robber/discard/roll/trade-response/other rules).
+* ``kind``: ``searched`` (the ``fixed=True`` ranking picker ran), ``forced`` (one legal action, submitted, not
+  searched) or ``skipped`` (decided by another served path named in ``source``: ``setup_net``, ``expansion``
+  (runs before the picker, without the prior), ``served`` for robber/discard/roll/trade-response/offer rules).
 
-Searched rows add ``search``:
+Search fields, present on every row (field names follow the S1 consumer ``scripts/joint_search_twin.targets``,
+#324); unsearched and forced rows have empty lists, ``chosen: null`` and ``overridden: false``:
 
-* ``plans``: the ordered candidate plans exactly as scored, each ``{plan, first_index, raw_t12s, log_prior,
-  road_adjustment, penalty, final_score}``. An empty ``plan`` means end_turn.
-* ``selected_plan``: the index of the plan the picker returned (first maximum of ``final_score``).
-* ``override``: ``null`` when the submitted action is the selected plan's first move, otherwise the served
-  reason: ``end_of_turn_offer`` (empty plan, the T switch proposed a trade), ``development_fallback`` (empty
-  plan with a development card playable) or ``no_plan`` (nothing scored; the served action stands).
+* ``plans``: the candidate plans in the exact order the final ``RankedPlanner._argmax`` received them, not
+  deduplicated (plans may share a first move), each ``{plan, first_move, raw, road_bias, log_prior, penalty,
+  final}``. An empty ``plan`` means end_turn; its ``first_move`` is the end_turn menu index (``joint_rank.first``).
+* ``first_moves``, ``scores``: the plans' ``first_move`` and ``final``, as ``targets()`` takes them.
+* ``chosen``: zero-based index of the plan the picker returned (first maximum of ``final``), ``null`` if none.
+* ``overridden``, ``override_reason``: true when the submitted action is not the chosen plan's first move, with
+  the served reason: ``end_of_turn_offer`` (empty plan, the T switch proposed a trade), ``development_fallback``
+  (empty plan with a development card playable) or ``no_plan`` (nothing scored; the served action stands).
 
 Score units (all natural-log units; non-finite values are written as the strings ``"inf"``/``"-inf"``):
 
-* ``raw_t12s``: the released t12s value net's logit (log-odds) that the acting seat wins, after the plan, from
+* ``raw``: the released t12s value net's logit (log-odds) that the acting seat wins, after the plan, from
   ``OpenHexTunedPlanner._score_sequences``. For plans ending in a development purchase it is the log-odds of the
   deck-prior-weighted mean win probability (clipped at 1e-12). ``"inf"`` for a plan that wins immediately.
-* ``road_adjustment``: ``ROAD_WEIGHT`` (0.05 logits per pip) times the race-value gain, for finite plans that
+* ``road_bias``: ``ROAD_WEIGHT`` (0.05 logits per pip) times the race-value gain, for finite plans that
   build a road and no settlement; 0 otherwise. Same logit units.
 * ``log_prior``: natural-log softmax of the joint model's policy head over the full legal menu (not over the
   plans), read at the plan's first move, with the #306 setup convention (``screened_context``).
 * ``penalty``: ``min(max_penalty, prior_weight * (max plan log_prior - log_prior))`` with
   ``hybrid_serving.PICKER`` (0.15, 0.05); in logits, >= 0.
-* ``final_score``: ``raw_t12s + road_adjustment - penalty``; the picker takes the first maximum.
+* ``final``: ``raw + road_bias - penalty`` exactly as the last ``_argmax`` saw it (the recorder checks
+  ``final == (raw + road) - penalty`` bit for bit; ``road_bias`` is stored as that difference); the picker takes
+  the first maximum. An immediate win is ``"inf"`` in ``raw`` and ``final`` (``math.inf`` in production);
+  ``targets()`` accepts only finite scores, so the join must treat such rows explicitly.
 
 Usage (fixture only; bulk generation is a separate, declared run):
 
@@ -174,15 +181,15 @@ def search_record(capture, view, action, cfg):
     if not picks:
         if calls:
             raise ValueError('ranked argmax outside the plan picker')
-        if len(menu) == 1:
-            return 'forced', 'single_legal_action', None
+        if len(menu) == 1 and action == menu[0]:
+            return 'forced', 'single_legal_action', unsearched()
         if view.phase == 'setup_settlement':
             source = 'setup_net'
         elif capture['expansion'] is not None and action == capture['expansion']:
             source = 'expansion'
         else:
             source = 'served'
-        return 'skipped', source, None
+        return 'skipped', source, unsearched()
     if len(picks) != 1 or len(calls) != 2:
         raise ValueError(f'expected one ranked pick with two argmax calls, got {len(picks)} / {len(calls)}')
     moves, pick = picks[0]
@@ -195,11 +202,11 @@ def search_record(capture, view, action, cfg):
     peak = max((prior[menu.index(_first(s))] for s, _ in raw), default=0.0)
     for i, ((seq, r), (_, b), (_, final, _)) in enumerate(zip(raw, biased, adjusted, strict=True)):
         lp = prior[menu.index(_first(seq))]
-        plans.append({'plan': [dict(a) for a in seq], 'first_index': menu.index(_first(seq)),
-                      'raw_t12s': _num(r), 'log_prior': _num(lp),
-                      'road_adjustment': _num(b - r) if math.isfinite(r) else 0.0,
+        plans.append({'plan': [dict(a) for a in seq], 'first_move': menu.index(_first(seq)),
+                      'raw': _num(r), 'log_prior': _num(lp),
+                      'road_bias': _num(b - r) if math.isfinite(r) else 0.0,
                       'penalty': _num(min(cfg['max_penalty'], cfg['prior_weight'] * (peak - lp))),
-                      'final_score': _num(final)})
+                      'final': _num(final)})
         if final != b - min(cfg['max_penalty'], cfg['prior_weight'] * (peak - lp)):
             raise ValueError('reconstructed penalty differs from the served adjustment')
         if final > best:
@@ -214,7 +221,13 @@ def search_record(capture, view, action, cfg):
         override = 'end_of_turn_offer' if action['type'] == 'offer_trade' else 'development_fallback'
     else:
         raise ValueError(f'submitted {action} differs from the selected plan {pick} with no served reason')
-    return 'searched', 'ranked_picker', {'plans': plans, 'selected_plan': selected, 'override': override}
+    return 'searched', 'ranked_picker', {'plans': plans, 'first_moves': [p['first_move'] for p in plans],
+                                         'scores': [p['final'] for p in plans], 'chosen': selected,
+                                         'overridden': override is not None, 'override_reason': override}
+
+
+def unsearched():
+    return {'plans': [], 'first_moves': [], 'scores': [], 'chosen': None, 'overridden': False, 'override_reason': None}
 
 
 # ------------------------------------------------------------------------------------------------ driver
@@ -273,10 +286,8 @@ def play(seed, *, record=True, tiles_dtype='float64', max_turns=1000, rotation=0
             row = {'schema': SCHEMA, 'game_id': game_id, 'seed': seed, 'rotation': rotation,
                    'decision_index': len(moves), 'seat': seat, 'turn': game.turn, 'phase': game.phase,
                    'legal_actions': menu, 'action': json.loads(json.dumps(action)),
-                   'action_index': menu.index(action) if action in menu else None,
-                   'obs_sha256': obs_digest(view), 'kind': kind, 'source': source}
-            if search is not None:
-                row['search'] = search
+                   'menu_size': len(menu), 'submitted': menu.index(action) if action in menu else None,
+                   'obs_sha256': obs_digest(view), 'kind': kind, 'source': source, **search}
             rows.append(row)
         moves.append([seat, json.loads(json.dumps(action)), {}])
         game.apply(seat, action)
@@ -316,15 +327,18 @@ def verify_join(replay_path, sidecar_path):
                 raise ValueError(f'no sidecar row joins {game_id} decision {i} seat {seat}')
             menu = [dict(a) for a in game.legal_actions(seat)]
             if (seat != game.current or row['legal_actions'] != menu or row['action'] != action
-                    or row['action_index'] != (menu.index(action) if action in menu else None)
+                    or row['menu_size'] != len(menu)
+                    or row['submitted'] != (menu.index(action) if action in menu else None)
                     or row['obs_sha256'] != obs_digest(Observation.from_game(game, seat))):
                 raise ValueError(f'sidecar row {game_id} decision {i} does not match the replay')
             if row['kind'] == 'forced' and len(menu) != 1:
                 raise ValueError(f'{game_id} decision {i}: forced row with {len(menu)} legal actions')
-            if row['kind'] == 'searched':
-                s = row['search']
-                if not all(0 <= p['first_index'] < len(menu) for p in s['plans']):
-                    raise ValueError(f'{game_id} decision {i}: plan index outside the menu')
+            if row['kind'] != 'searched' and (row['plans'] or row['scores'] or row['chosen'] is not None):
+                raise ValueError(f'{game_id} decision {i}: unsearched row carries plans')
+            if (row['first_moves'] != [p['first_move'] for p in row['plans']]
+                    or row['scores'] != [p['final'] for p in row['plans']]
+                    or not all(0 <= m < len(menu) for m in row['first_moves'])):
+                raise ValueError(f'{game_id} decision {i}: plan index outside the menu or inconsistent')
             game.apply(seat, action)
             seen += 1
         if (game.winner, game.turn) != (record['winner'], record['turns']):
@@ -354,11 +368,11 @@ def compare_runs(a, b):
                 margins = [_margin(r) for r in (x, y)]
                 differ.append({'game_id': gid, 'decision_index': i, 'kind': [x['kind'], y['kind']],
                                'margin_a': margins[0], 'margin_b': margins[1]})
-            if 'search' in x and 'search' in y and len(x['search']['plans']) == len(y['search']['plans']):
-                for p, q in zip(x['search']['plans'], y['search']['plans']):
+            if x['plans'] and len(x['plans']) == len(y['plans']):
+                for p, q in zip(x['plans'], y['plans']):
                     if p['plan'] != q['plan']:
                         continue
-                    for key, acc in (('raw_t12s', 'raw'), ('final_score', 'final')):
+                    for key, acc in (('raw', 'raw'), ('final', 'final')):
                         if isinstance(p[key], float) and isinstance(q[key], float):
                             d = abs(p[key] - q[key])
                             if acc == 'raw':
@@ -373,8 +387,7 @@ def compare_runs(a, b):
 
 def _margin(row):
     """Best minus runner-up final score of a searched row (None if not searched or fewer than two plans)."""
-    finals = sorted((p['final_score'] for p in row.get('search', {}).get('plans', [])
-                     if isinstance(p['final_score'], float)), reverse=True)
+    finals = sorted((x for x in row['scores'] if isinstance(x, float)), reverse=True)
     return finals[0] - finals[1] if len(finals) > 1 else None
 
 
