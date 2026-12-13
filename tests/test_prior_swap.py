@@ -166,7 +166,7 @@ def test_config_seeds_are_fresh_in_this_tree():
         lo, n = cfg['seeds']
         hi = max(lo + n - 1, cfg['tiles_qualification']['seed'] + cfg['tiles_qualification']['games'] - 1)
         out = subprocess.run([sys.executable, str(ROOT / 'scripts/check_seed_blocks.py'), str(lo), str(hi),
-                              '--tree', str(ROOT), '--self', *[c.name for c in CONFIGS]],
+                              '--tree', str(ROOT), *[a for c in CONFIGS for a in ('--self', c.name)]],
                              capture_output=True, text=True)
         assert out.returncode == 0, out.stdout + out.stderr
 

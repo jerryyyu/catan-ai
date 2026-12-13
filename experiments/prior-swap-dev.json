@@ -7,7 +7,8 @@
   "stage": "dev (paired OpenHex arena STRENGTH screen; control = Release 13 planner_hybrid_158k): Release 13 with the #307 100k-300k weight-averaged unified policy as its prior, a straight prior swap",
   "declared": "2026-12-13, before any game of this declaration. Only the offline filter (scripts/prior_swap_filter.py, archived #387 mixed-pilot DEV replays, no new games) was run.",
   "amendments": [
-    "2026-12-13, before any game: adopt the declared float32 Accelerate arena binding (claude/no-offer-screen 2182b9c, Codex HOLD on #442): tiles_dtype, tiles_accel, tiles_qualification; launch with CATAN_TILES_ACCEL=1. Selection table recomputed with board-seed clusters (all rotations together) and shared draws for paired differences; the original filter receipt's producer is unverified (see selection)."
+    "2026-12-13, before any game: adopt the declared float32 Accelerate arena binding (claude/no-offer-screen 2182b9c, Codex HOLD on #442): tiles_dtype, tiles_accel, tiles_qualification; launch with CATAN_TILES_ACCEL=1. Selection table recomputed with board-seed clusters (all rotations together) and shared draws for paired differences; the original filter receipt's producer is unverified (see selection).",
+    "2026-12-13, before any game: family widened to two gated screens (sibling prior-swap-po-dev, the policy-only continuation, which passed the predeclared offline add rule); analysis.alpha .05 -> .025 and power recomputed at multiplicity 2 (seeds unchanged at 1,024)."
   ],
   "decision": "Side lever in Jerry's reset plan (board #1 comment 7679027262): the only success metric is win rate vs catanrl lineups.",
   "history": "The Full500 prior swap was already screened in #299 (frozen 69df66b5, RankedPlanner path before #306): vs 3x catanrl openhex-v2 332/2048 vs 332/2048, +0.00 pp, adjusted bounds -3.02..+3.02 (FAIL); vs 3x Release 13 1089/4096 vs 1024/4096, +1.59 pp, adjusted LCB -0.55 (FAIL). The atlas 13.3% vs 14.0% is the width-1 direct Full500 policy vs catanrl, not a hybrid. No #307 checkpoint has been screened as a prior. Full500 is therefore not re-declared here.",
@@ -78,12 +79,13 @@
     "table_note": "Paired differences vs u158 are [point, lo, hi] on the same 93,086 labels and the same resampled boards."
   },
   "family": {
-    "multiplicity_note": "One gated screen (this file); F-prod is reported only. LCB one-sided at alpha .05.",
+    "multiplicity_note": "Bonferroni over the two gated prior-swap screens (prior-swap-dev: #307 100k-300k mean; prior-swap-po-dev: policy-only continuation): each F-crl gate's LCB is one-sided at alpha .05/2. F-prod is reported only.",
     "siblings": [
-      "prior-swap-dev"
+      "prior-swap-dev",
+      "prior-swap-po-dev"
     ]
   },
-  "multiplicity": 1,
+  "multiplicity": 2,
   "seeds": [
     16300000,
     1024
@@ -154,10 +156,10 @@
     }
   ],
   "analysis": {
-    "alpha": 0.05,
+    "alpha": 0.025,
     "variance_floor": 0.25
   },
-  "pairing": "scripts/openhex_arena.py --verdict: seed-clustered paired normal per field (<field>-arm vs <field>-ctl), one-sided alpha .05, SD floor .25, identical seeds, lineups, source and backend; clean tree required (gate_eligible)",
+  "pairing": "scripts/openhex_arena.py --verdict: seed-clustered paired normal per field (<field>-arm vs <field>-ctl), one-sided alpha .05/2, SD floor .25, identical seeds, lineups, source and backend; clean tree required (gate_eligible)",
   "gates": [
     {
       "field": "F-crl",
@@ -169,7 +171,7 @@
       "max_rejected": 0,
       "alternative": 0.03,
       "planning_sigma": 0.27,
-      "meaning": "PRIOR-SWAP GATE in F-crl: paired point lift >= +1.5 pp and paired LCB > 0 at one-sided alpha .05, 0 rejected actions, per-decision p95 <= 2 s."
+      "meaning": "PRIOR-SWAP GATE in F-crl: paired point lift >= +1.5 pp and paired LCB > 0 at one-sided alpha .05/2 (Bonferroni over the two prior-swap screens), 0 rejected actions, per-decision p95 <= 2 s."
     }
   ],
   "reported": [
@@ -184,13 +186,13 @@
     "power": 0.8,
     "alternative_effect": 0.03,
     "planning_sigma": 0.27,
-    "pass_probability_at_alternative": 0.9623,
-    "pass_probability_at_bar_+0.015": 0.5,
-    "point_threshold_at_1024": 0.015,
+    "pass_probability_at_alternative": 0.9447,
+    "pass_probability_at_bar_+0.015": 0.4277,
+    "point_threshold_at_1024": 0.01654,
+    "pass_probability_at_768": 0.8685,
     "planning_sigma_source": "paired per-seed SD of the catanrl tight-batch field in the latest completed two-field arena receipts (critic-trades-v1, 1024 seeds): crl-a1 0.2106, crl-a2 0.2112, crl-p 0.2175, crl-pa2 0.2198, as recorded in experiments/devcard-d2-dev.json; scripts/screen_power.py reads evaluator receipts only. Planned at 0.27: above every measured SD and the 0.25 floor.",
-    "method": "catan_ai.power.family_pass_probability, paired_normal, one gate, multiplicity 1, gates {minimum_paired_win_lift 0.015, minimum_paired_lcb 0} at true lift 0.03, variance floor .25; enforced at admission by tools/openhex/arena.check_power",
-    "note": "At 1,024 seeds LCB > 0 needs about +1.47 pp, so the +1.5 pp point bar binds. 512 seeds would give 0.808; 1,024 kept for a tighter F-prod read.",
-    "pass_probability_at_512": 0.8077
+    "method": "catan_ai.power.family_pass_probability, paired_normal, one gate, multiplicity 2 (alpha .05/2), gates {minimum_paired_win_lift 0.015, minimum_paired_lcb 0} at true lift 0.03, variance floor .25; enforced at admission by tools/openhex/arena.check_power",
+    "note": "At 1,024 seeds and alpha .025 LCB > 0 needs about +1.65 pp, which binds above the +1.5 pp point bar. 768 seeds would give 0.869; 1,024 kept (also for the F-prod read)."
   },
   "transfer_check": "Arena results are OpenHex-bridge results. Before any promotion, a PASS needs a native transfer check of the same arm vs Release 13, declared separately.",
   "admission": {
