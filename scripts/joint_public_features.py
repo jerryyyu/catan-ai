@@ -20,12 +20,21 @@ class PublicEncoder(BoardEncoder):
     public award holders. The number and observer's global award flags remain.
     """
 
-    schema = "joint-public-v2"
+    schema = "joint-public-v3"
 
     def history(self, events, seat):
         tokens = super().history(events, seat)
         for i, event in enumerate(reversed(events[-HISTORY:]), 1):
             action = event["action"]
+            field = {"settle": "partner", "offer_trade": "recipient"}.get(action["type"])
+            if field and action.get(field) is not None:
+                target, actor = action[field], event["seat"]
+                if target == actor or any(type(s) is not int or not 0 <= s < PLAYERS
+                                          for s in (target, actor, seat)):
+                    raise ValueError("invalid trade seats")
+                relative = {**action, field: (target - seat) % PLAYERS}
+                tokens[-i] = history_ids([dict(event, action=relative)], seat)[-1]
+                continue
             if action["type"] != "steal":
                 continue
             actor, victim = event["seat"], action["victim"]

@@ -127,3 +127,21 @@ def test_native_replay_matches_live_observations():
     for a, b in zip(actual, expected, strict=True):
         np.testing.assert_array_equal(a['graph'], b['graph'])
         assert a['history'] == b['history'] and a['actions'] == b['actions']
+
+
+@pytest.mark.parametrize('kind,field', [('offer_trade', 'recipient'), ('settle', 'partner')])
+def test_relative_trade_history_preserves_public_terms(kind, field):
+    encoder = PublicEncoder()
+    terms = dict(give={'ore': 1}, receive={'wood': 1}) if kind == 'offer_trade' else {}
+    for other in (0, 2, 3):
+        expected = history_ids([dict(seat=1, action={'type': kind, field: other, **terms})], 0)
+        for seat in range(4):
+            event = dict(seat=(1+seat) % 4, action={'type': kind, field: (other+seat) % 4, **terms})
+            original = deepcopy(event)
+            assert encoder.history([event], seat) == expected
+            assert event == original
+    for fields in ({}, {field: None}):
+        event = dict(seat=1, action={'type': kind, **terms, **fields})
+        assert encoder.history([event], 2) == history_ids([event], 2)
+    with pytest.raises(ValueError):
+        encoder.history([dict(seat=1, action={'type': kind, field: True})], 0)
