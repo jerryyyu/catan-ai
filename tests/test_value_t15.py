@@ -164,6 +164,11 @@ def test_only_t14b_declares_float32_accelerate():
     assert 'QUALIFY=(--qualify 16)' in block and 'RECEIPT=$RANK/runs/value-data-t14b-preflight.json' in block
     assert 'TRACE=$(env -u CATAN_TILES_ACCEL "$PY" scripts/cython_run.py -- "$PY" scripts/trace_hash.py' in text
     assert '(set -o noclobber; printf' in text
+    # Codex HOLD on #408: b defaults to its declared launch_workers and records the effective count before any game
+    assert b['launch_workers'] == 22 and b['workers'] == _load('value-data-t14.json')['workers'] == 30
+    assert 'WORKERS=${T14_WORKERS:-22}' in block and 'WORKERS=${T14_WORKERS:-30}' in text[:text.index(block)]
+    assert 'RUNREC=$RANK/runs/value-data-t14b-run.json' in block
+    assert text.index('"effective_workers": %d') < text.index('scripts/direct_shards.py --config')
 
 
 @pytest.mark.parametrize('environ', [{}, {'CATAN_TILES_ACCEL': '0'}])
