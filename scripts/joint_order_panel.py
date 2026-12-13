@@ -18,12 +18,16 @@ from scripts import joint_dense_order as order
 from scripts.joint_panels import CFG, recipe
 
 d = order.d
+AUX_HEAD = 'a33fb3b8853b6041ae2adc589d042a0d7e3a34c3'
 PLACEMENT_HEAD = '3549fdb9aa9fba7718e37130683c3ad8525032db'
 HEAD = 'd330a59f0c0e7e57798eddcf572886773bd032ff'
 # Independently permuted (row, seed) IDs from sealed Full500 lengths on Ultra.
 MIXED = 'bd0ab69c549f3623bdc246530aa39c1d2177ef86d579a691a64d95a1c606b9fe'
 NAMES = ('parent', *order.ARMS)
 PLAN = dict(seed=172307, draws=4000, one_sided_alpha=.025, min_degradation=.002, max_excess=.001)
+
+
+AUX_PLAN = dict(PLAN, declaration=7673108786, one_sided_alpha=.05/3, policy_limit=1.01, device='cpu')
 
 
 def read(path, digest):
@@ -39,6 +43,10 @@ def validate(arm, receipt, embedded):
                     revision=dict(head=PLACEMENT_HEAD if arm == 'placement' else HEAD, dirty=False), parent=d.PARENT, backend='cython', device='mps',
                     threads=1, rows=order.STEPS*d.CONFIG['batch'], prefix_sha256=order.PREFIX,
                     order_sha256=MIXED if arm == 'shuffle' else order.PREFIX)
+    if arm in order.AUX:
+        expected.update(device=AUX_PLAN['device'], revision=dict(head=AUX_HEAD, dirty=False),
+                        declaration=AUX_PLAN['declaration'],
+                        frozen=[k for k, v in expected['weights'].items() if not v])
     if embedded != expected or any(receipt.get(k) != v for k, v in expected.items()):
         raise ValueError(f'invalid training receipt for {arm}')
 
@@ -46,11 +54,19 @@ def validate(arm, receipt, embedded):
 def inputs(parent, runs, pins, arms):
     base = json.loads(read(parent/'DONE.json', d.PARENT))
     snapshots = {'parent': read(parent/'epoch-1.pt', base['epochs'][0]['sha256'])}
+    if arms == order.AUX:
+        parent_state = torch.load(io.BytesIO(snapshots['parent']), map_location='cpu', weights_only=True)['state_dict']
     for arm, pin in zip(arms, pins, strict=True):
         folder = runs/arm
         receipt = json.loads(read(folder/'DONE.json', pin))
         raw = read(folder/'snapshot.pt', receipt['checkpoint'])
-        validate(arm, receipt, torch.load(io.BytesIO(raw), map_location='cpu', weights_only=True)['audit'])
+        checkpoint = torch.load(io.BytesIO(raw), map_location='cpu', weights_only=True)
+        validate(arm, receipt, checkpoint['audit'])
+        if arms == order.AUX:
+            for name in receipt['frozen']:
+                for k, v in parent_state.items():
+                    if k.startswith(name+'.') and not torch.equal(v, checkpoint['state_dict'][k]):
+                        raise ValueError('disabled head changed')
         snapshots[arm] = raw
     return base, snapshots
 
@@ -99,9 +115,10 @@ def score(root, entries, snapshots):
     return counts, totals, games
 
 
-def compare(games, *, placement=False):
+def compare(games, *, placement=False, auxiliary=False):
     """Resample the same games for all challengers. Weight each end turn equally."""
-    names = ('parent', 'control', 'placement') if placement else NAMES
+    names = ('parent', *panel_arms(placement, auxiliary))
+    plan = AUX_PLAN if auxiliary else PLAN
     a = np.asarray([[row[n] for n in names] for row in games.values()])
     if (not np.isfinite(a).all() or (a < 0).any() or (a[:, :, 0] == 0).any()
             or not (a[:, :, 0] == a[:, :1, 0]).all()):
@@ -112,7 +129,7 @@ def compare(games, *, placement=False):
     rng = np.random.default_rng(PLAN['seed'])
     draws = rng.multinomial(len(a), np.full(len(a), 1/len(a)), PLAN['draws'])
     diffs = (draws @ (nll[:, 1:2] - nll[:, 2:])) / (draws @ sizes)[:, None]
-    bounds = np.quantile(diffs, PLAN['one_sided_alpha'], axis=0)
+    bounds = np.quantile(diffs, plan['one_sided_alpha'], axis=0)
     reproduced = bool(means[1] - means[0] >= PLAN['min_degradation'])
     result = {}
     for i, arm in enumerate(names[2:]):
@@ -122,13 +139,30 @@ def compare(games, *, placement=False):
     return dict(reproduced=reproduced, nll=dict(zip(names, means, strict=True)), arms=result)
 
 
-def run(ref, parent, runs, pins, out, workers, *, placement=False):
+def panel_arms(placement, auxiliary):
+    if auxiliary:
+        if placement:
+            raise ValueError('choose one panel')
+        return order.AUX
+    return ('control', 'placement') if placement else order.ARMS
+
+
+def policy_check(result, metrics):
+    for arm, verdict in result['arms'].items():
+        verdict['policy_ok'] = all(metrics[arm][k] <= AUX_PLAN['policy_limit'] * metrics['aux_control'][k]
+                                   for k in ('policy', 'route_placement'))
+        verdict['passed'] = verdict['passed'] and verdict['policy_ok']
+
+
+def run(ref, parent, runs, pins, out, workers, *, placement=False, auxiliary=False):
     start = time.monotonic()
     revision = d.source_revision()
     if revision['dirty'] or d.BACKEND != 'cython' or workers not in range(1, 9):
         raise ValueError('requires clean Cython and 1–8 workers')
+    arms = panel_arms(placement, auxiliary)
+    if len(pins) != len(arms):
+        raise ValueError('wrong number of pins')
     out.mkdir(exist_ok=False)
-    arms = ('control', 'placement') if placement else order.ARMS
     base, snapshots = inputs(parent, runs, pins, arms)
     target = json.loads(read(ref/'eval1.json', CFG['end']))
     root = ref/'input'
@@ -156,13 +190,15 @@ def run(ref, parent, runs, pins, out, workers, *, placement=False):
     if (verify() != entries or counts['end_nll'] != 25476 or set(games) != {s for _, s in entries}
             or any(row['parent'][0] != len(target['games'][str(s)]) for s, row in games.items())):
         raise ValueError('incomplete handoffs')
-    result = compare(games, placement=placement)
+    result = compare(games, placement=placement, auxiliary=auxiliary)
     metrics = {n: {k: t[k]/v for k, v in counts.items()} for n, t in totals.items()}
+    if auxiliary:
+        policy_check(result, metrics)
     for n in snapshots:
         np.testing.assert_allclose(metrics[n]['end_nll'], result['nll'][n], atol=2e-6)
     np.testing.assert_allclose(result['nll']['parent'], 1.18042, atol=1e-5)
     data = dict(revision=revision, parent=d.PARENT, receipts=dict(zip(arms, pins, strict=True)),
-                reference=CFG['end'], backend=d.BACKEND, workers=workers, threads=1, plan=PLAN,
+                reference=CFG['end'], backend=d.BACKEND, workers=workers, threads=1, plan=AUX_PLAN if auxiliary else PLAN,
                 result=result, metrics=metrics, counts=counts, games=games, elapsed=time.monotonic()-start)
     d.publish(out/'DONE.json', lambda p: p.write_text(json.dumps(data, allow_nan=False)))
 
@@ -170,5 +206,6 @@ def run(ref, parent, runs, pins, out, workers, *, placement=False):
 if __name__ == '__main__':
     args = sys.argv[1:]
     placement = args[:1] == ['--placement']
-    ref, parent, runs, *pins, out, workers = args[1:] if placement else args
-    run(Path(ref), Path(parent), Path(runs), pins, Path(out), int(workers), placement=placement)
+    auxiliary = args[:1] == ['--aux']
+    ref, parent, runs, *pins, out, workers = args[1:] if placement or auxiliary else args
+    run(Path(ref), Path(parent), Path(runs), pins, Path(out), int(workers), placement=placement, auxiliary=auxiliary)

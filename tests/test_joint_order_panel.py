@@ -66,3 +66,25 @@ def test_placement_only_panel():
                 dict(audit, weights=panel.order.weights('light'))]:
         with pytest.raises(ValueError, match='invalid training'):
             panel.validate('placement', bad, bad)
+
+
+def test_auxiliary_cpu_receipts_and_policy_guard():
+    names = ('parent', *panel.order.AUX)
+    games = {i: {k: [10, 1, 13 if k == 'aux_control' else 12] for k in names} for i in range(8)}
+    result = panel.compare(games, auxiliary=True)
+    assert panel.AUX_PLAN['one_sided_alpha'] == pytest.approx(.05/3)
+    assert all(r['passed'] for r in result['arms'].values())
+    metrics = {k: dict(policy=1., route_placement=1.) for k in names}
+    metrics['no_placement']['route_placement'] = 1.02
+    metrics['no_aux']['policy'] = 1.02
+    panel.policy_check(result, metrics)
+    assert [k for k, r in result['arms'].items() if r['passed']] == ['no_belief']
+    audit = dict(arm='no_aux', weights=panel.order.weights('no_aux'), steps=100000,
+                 config=panel.d.CONFIG, window=64, revision=dict(head=panel.AUX_HEAD, dirty=False),
+                 parent=panel.d.PARENT, backend='cython', device='cpu', threads=1, rows=12800000,
+                 prefix_sha256=panel.order.PREFIX, order_sha256=panel.order.PREFIX,
+                 frozen=['placement_value', 'belief'], declaration=7673108786)
+    panel.validate('no_aux', audit, audit)
+    for bad in [dict(audit, frozen=[]), dict(audit, device='mps'), dict(audit, declaration=0)]:
+        with pytest.raises(ValueError):
+            panel.validate('no_aux', bad, bad)
