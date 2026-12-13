@@ -22,7 +22,19 @@ from tools.openhex.decide import Bridge  # noqa: E402
 from tools.openhex.state import reconstruct  # noqa: E402
 
 
-@pytest.mark.parametrize('seed', [172, 306])
+def _unknown_opponents(view):
+    """Mirror the arena hand snapshot on openings without trades or dev purchases."""
+    own = view.players[view.seat].resources
+    counts = [player.resource_count for player in view.players]
+    deltas = [{r.value: own[r] if j == view.seat else count / len(own) for r in own}
+              for j, count in enumerate(counts)]
+    event = dict(seat=view.seat, action={'type': 'openhex_hands'}, counts=counts,
+                 resource_deltas=deltas, turn=view.turn, phase='openhex',
+                 turn_owner=view.seat, public_points=[0]*4, winner=None)
+    return replace(view, events=(event,))
+
+
+@pytest.mark.parametrize('seed', [172, *range(306, 323)])
 def test_independent_histories(seed):
     if not (REFERENCE / 'openhex/engine.py').exists():
         pytest.skip('needs local OpenHex')
@@ -40,8 +52,12 @@ def test_independent_histories(seed):
                               lambda i=i: streams[i]()[1]) for i, bot in enumerate(served)]
     baseline = [RankedPlanner(random.Random(seed+i), bot.model, hs.PICKER.copy(),
                               lambda i=i: streams[i]()[1]) for i, bot in enumerate(served)]
+    histories = [None]*4
+    reverse = [hs.make_hybrid(hs.PRIMARY, random.Random(seed+i), lambda i=i: histories[i])
+               for i in range(4)]
     phases = set()
-    differing_offers = []
+    decisions = 0
+    differences = []
     for i in range(26):
         seat = game.current
         phases.add(game.phase)
@@ -63,6 +79,7 @@ def test_independent_histories(seed):
         assert left['actions'] == right['actions'], i
         assert left['graph'] == right['graph'], (i, native.turn, arena.turn)
         if game.phase == 'actions':
+            decisions += 1
             control = controls[seat]
             for name in ('_prior_scores', '_beam_scores'):
                 expected = getattr(control, name)(arena, arena.actions)
@@ -78,8 +95,14 @@ def test_independent_histories(seed):
             adjusted = replace(original, events=(*original.events[:-1], dict(last, resource_deltas=deltas)))
             matched = control.choose(adjusted, seat)
             if actual != reference:
-                assert actual['type'] == reference['type'] == 'offer_trade'
-                differing_offers.append(i)
+                differences.append((i, actual['type'], reference['type']))
+            # Reverse intervention. Keep native history for both learned policy
+            # calls and provide only the public totals to the planner.
+            histories[seat] = native.events
+            proxy = _unknown_opponents(native)
+            assert len(original.events) == 1
+            assert resource_estimates(proxy.events) == resource_estimates(original.events)
+            assert reverse[seat].choose(proxy, seat) == reference
             assert actual == matched
             assert native.setup_index == 8 and arena.setup_index == 0
             # Fixed trajectory: compare the recommendations without feeding either
@@ -102,6 +125,12 @@ def test_independent_histories(seed):
         game.apply(seat, action)
     assert {'setup_settlement', 'setup_road', 'roll', 'actions'} <= phases
     # Characterization of the pinned release, not a requirement for future trade models.
-    assert differing_offers == {172: [17, 23], 306: [21]}[seed]
+    print('DIFF', seed, decisions, differences)
+    if seed in (172, 306):
+        assert differences == [(i, 'offer_trade', 'offer_trade') for i in {172: [17, 23], 306: [21]}[seed]]
+    if seed == 308:
+        assert (19, 'offer_trade', 'end_turn') in differences
+    if seed == 311:
+        assert (19, 'build_road', 'build_road') in differences
     if seed == 172:
         assert {'robber', 'steal'} <= phases
