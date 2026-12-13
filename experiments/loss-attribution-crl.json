@@ -15,19 +15,40 @@
   ],
   "shadow_variant": "openhex-v2-tight-batch",
   "max_actions": 5000,
-  "ladder_config": {"victory_points": 10, "discard_limit": 7, "num_players": 4, "robber_mode": "normal", "dice_mode": "random"},
+  "ladder_config": {
+    "victory_points": 10,
+    "discard_limit": 7,
+    "num_players": 4,
+    "robber_mode": "normal",
+    "dice_mode": "random"
+  },
   "split": {
-    "pilot": [16200000, 10],
-    "full": [16200064, 2048]
+    "pilot": [
+      16200000,
+      10
+    ],
+    "full": [
+      16200064,
+      2048
+    ]
   },
   "seed_split": "TRAIN (fresh, not DEV): every seed is played in all four seat rotations of the candidate.",
-  "seed_check": "PENDING",
+  "seed_check": "2026-12-13 after git fetch origin: [16200000, 16299999] against experiments/*.json on all 661 remote branches (scripts/check_seed_blocks.py's declared() over every branch's blobs, deduplicated by blob) overlaps only this config's own split (pilot 16200000+10, full 16200064+2048). Rerun scripts/check_seed_blocks.py 16200000 16299999 --self loss-attribution-crl.json immediately before the status flips to ready.",
   "sampling": {
     "per_bucket": 2,
     "max_forks": 8,
     "note": "The shadow catanrl is asked at every decision of ours (disagreement rates are exact); up to per_bucket disagreements per bucket and max_forks per trunk are forked, drawn by a seeded stratified draw (tools/openhex/loss_attribution.select_forks). Bucket deltas weight each trunk's forks by its disagreements / forks in that bucket."
   },
-  "buckets": ["setup", "robber", "discard", "trade", "dev", "build_stop", "roll", "other"],
+  "buckets": [
+    "setup",
+    "robber",
+    "discard",
+    "trade",
+    "dev",
+    "build_stop",
+    "roll",
+    "other"
+  ],
   "fidelity": {
     "replay_a_every": 1,
     "replay_plain_every": 4,
