@@ -277,8 +277,8 @@ class NativeTable:
             fresh = Counter({OH_DEV[c]: n for c, n in (p.get('devCardsBoughtThisTurn') or {}).items() if n})
             native_held = Counter(c for c, _ in mine.development)
             native_fresh = Counter(c for c, bought in mine.development if bought >= g.turn)
-            if native_held != held + fresh and native_held != held:
-                problems.append(f'seat {s} development {dict(native_held)} != {dict(held)} + {dict(fresh)}')
+            if native_held != held:  # OpenHex devCards already include the cards bought this turn
+                problems.append(f'seat {s} development {dict(native_held)} != {dict(held)}')
             if native_fresh != fresh:
                 problems.append(f'seat {s} bought-this-turn {dict(native_fresh)} != {dict(fresh)}')
             if mine.knights != int(p.get('knightsPlayed', 0)):
@@ -303,10 +303,11 @@ class NativeTable:
             raise NativeReplayError('; '.join(problems[:6]))
 
 
-def native_replay(replay, on_end_turn=None):
+def native_replay(replay, on_end_turn=None, on_compared=None):
     """Replay ``replay`` in the reference and native engines in lockstep; returns the finished native Game.
 
-    ``on_end_turn(game, seat)`` sees the native game just before each native end_turn."""
+    ``on_end_turn(game, seat)`` sees the native game just before each native end_turn; ``on_compared(table,
+    state_json, j)`` (tests) sees each agreed pair after the action whose primary event is ``j``."""
     from tools.openhex.client import reference
     oh = reference()
     from openhex.json_codec import _event_to_json, game_log_from_json, to_json
@@ -339,9 +340,12 @@ def native_replay(replay, on_end_turn=None):
         try:
             for e in made:
                 table.event(e, hook)
-            table.compare(to_json(result.state))
+            after = to_json(result.state)
+            table.compare(after)
         except NativeReplayError as exc:
             raise NativeReplayError(f'event {j} ({events[j]["type"]}): {exc}') from exc
+        if on_compared is not None:
+            on_compared(table, after, j)
         state = result.state
         check_invariants(oh, state)
         i += len(made)

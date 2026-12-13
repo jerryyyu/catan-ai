@@ -176,3 +176,28 @@ def test_producer_refuses_a_predeclared_declaration(tmp_path):
     with pytest.raises(ValueError, match='ready'):
         cvr.run(cfg, tmp_path, tmp_path, tmp_path / 'out', 1)
     assert not (tmp_path / 'out').exists()
+
+
+@needs_openhex
+def test_extra_old_copy_of_a_fresh_development_card_is_refused():
+    """Codex HOLD on #401: OpenHex devCards already count cards bought this turn, so a native hand holding an
+    extra old copy of a fresh card must not pass the comparison (fixture 33530b7f8a7a4ab4, event 23)."""
+    from collections import Counter
+    replay = catanrl_like(FAITHFUL[0], 7)
+    seen = []
+
+    def on_compared(table, state_json, j):
+        if j != 23:
+            return
+        p = next(p for p in state_json['players'] if table.seat(p['color']) == 0)
+        assert p['devCards'] == p['devCardsBoughtThisTurn'] == {'roadBuilding': 1}
+        assert Counter(c for c, _ in table.game.players[0].development) == {'road_building': 1}
+        table.game.players[0].development.append(('road_building', -1))
+        with pytest.raises(cvr.NativeReplayError, match='seat 0 development'):
+            table.compare(state_json)
+        table.game.players[0].development.pop()
+        table.compare(state_json)
+        seen.append(j)
+
+    cvr.native_replay(replay, on_compared=on_compared)
+    assert seen == [23]
