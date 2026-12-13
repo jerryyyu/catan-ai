@@ -34,6 +34,13 @@ CRITIC_TRADES = {
     'planner_pv2_tiles_va_p1_oh_et_t12s_cta2': 'A2',
     'planner_pv2_tiles_va_p1_oh_et_t12s_ctp_a2': 'P+A2',
 }
+# Release 13 with opt-in development-card switches (src/catan_ai/devcard_planner.py, experiments/devcard-*.json):
+# name -> switches on. Arena candidates only; never served.
+DEVCARD = {
+    'planner_hybrid_158k_d1': 'D1',
+    'planner_hybrid_158k_d2': 'D2',
+    'planner_hybrid_158k_d12': 'D1+D2',
+}
 
 
 class Policy(Protocol):
@@ -232,6 +239,9 @@ def make_policy(name: str, seed: int) -> Policy:
     if name in OPENHEX_TUNED_P1_T12S:
         from .openhex_tuned import make as make_openhex_tuned
         return make_openhex_tuned(OPENHEX_TUNED_P1_T12S[name], rng, base='p1_t12s')
+    if name in DEVCARD:
+        from .devcard_planner import make as make_devcard
+        return make_devcard(DEVCARD[name], rng)
     if name in CRITIC_TRADES:
         from .critic_trades import make as make_critic_trades
         return make_critic_trades(CRITIC_TRADES[name], rng)
