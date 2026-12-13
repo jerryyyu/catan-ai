@@ -2,7 +2,7 @@
   "kind": "openhex-arena",
   "name": "prior-swap-po-dev",
   "role": "dev",
-  "status": "predeclared",
+  "status": "ready",
   "status_note": "The arena refuses any status but 'ready'. Jerry flips status to 'ready' (no other field changes) to launch; until then no game under this declaration exists or may be produced.",
   "stage": "dev (paired OpenHex arena STRENGTH screen; control = Release 13 planner_hybrid_158k): Release 13 with the #172 policy-only continuation as its prior, a straight prior swap",
   "declared": "2026-12-13, before any game of this declaration. Only the offline filter (scripts/prior_swap_filter.py, archived #387 mixed-pilot DEV replays, no new games) was run.",

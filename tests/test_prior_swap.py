@@ -129,7 +129,7 @@ def test_config_is_a_predeclared_prior_swap(path):
     from catan_ai.power import family_pass_probability
     from tools.openhex.arena import parse_seat
     cfg = json.loads(path.read_text())
-    assert cfg['status'] == 'predeclared' and cfg['role'] == 'dev' and cfg['kind'] == 'openhex-arena'
+    assert cfg['status'] in ('predeclared', 'ready') and cfg['role'] == 'dev' and cfg['kind'] == 'openhex-arena'
     m = cfg['multiplicity']
     assert cfg['analysis']['alpha'] == .05 / m and len(cfg['family']['siblings']) == m
     assert {p.name.removesuffix('.json') for p in CONFIGS} == set(cfg['family']['siblings'])
