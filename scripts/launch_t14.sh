@@ -3,6 +3,7 @@
 # in ONE pass through scripts/direct_shards.py on Cython, with v2 per-game move records (no later replay).
 #
 #   nohup scripts/launch_t14.sh <40-hex commit> > ~/catan-rank/runs/value-data-t14.log 2>&1 &
+#   T14_PART=b nohup scripts/launch_t14.sh <40-hex commit> > ~/catan-rank/runs/value-data-t14b.log 2>&1 &  # T14b
 #
 # The commit must set selected_policy (the launch commit, citing the #120 receipt) and status ready (Jerry's go);
 # scripts/t14_preflight.py refuses otherwise.
@@ -36,6 +37,11 @@ REPO=$(cd "$(dirname "$0")/.." && pwd)
 SNAP=$RANK/snapshots/t14-${REV:0:12}
 OUT=$RANK/runs/value-data-t14-shards
 CONFIG=experiments/value-data-t14.json
+if [[ ${T14_PART:-} == b ]]; then  # T14b (experiments/value-data-t14b.json): the 450,000 games T14 never wrote
+  CONFIG=experiments/value-data-t14b.json; OUT=$RANK/runs/value-data-t14b-shards; SNAP=$RANK/snapshots/t14b-${REV:0:12}
+elif [[ -n ${T14_PART:-} ]]; then
+  echo "T14_PART must be unset or b: $T14_PART" >&2; exit 2
+fi
 
 stamp() { TZ=America/New_York date '+%Y-%m-%d %H:%M:%S ET'; }
 log() { echo "[$(stamp)] $*"; }
