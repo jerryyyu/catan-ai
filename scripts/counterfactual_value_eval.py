@@ -210,6 +210,7 @@ def evaluate_counterfactual_menus(
     cand_scores: list[list[float]],
     ctrl_scores: list[list[float]],
     *,
+    target_kind: str = 'win_rate',
     bootstrap: int = 2000,
     seed: int = 172,
 ) -> dict:
@@ -218,15 +219,19 @@ def evaluate_counterfactual_menus(
     Each menu dict contains:
       - ``game_id``: hashable game/board cluster identifier for whole-game bootstrap
       - ``kinds``: list of candidate action kinds (e.g. ``'end_turn'``, ``'build_city'``, ...)
-      - ``ref_rates``: list of reference win rates / teacher values per candidate
+      - ``ref_rates``: 1-D list of reference playout win rates in ``[0, 1]`` (when
+        ``target_kind='win_rate'``) or unbounded finite teacher scores (``target_kind='teacher_score'``).
 
-    Returns playout win-rate lift + game-clustered 95% CI, pairwise concordance,
-    build-vs-end bias diagnostics, and median top-2 logit gap ratio (temperature check).
+    Returns paired lift + game-clustered 95% CI/LCB, pairwise concordance, build-vs-end bias
+    diagnostics, and median top-2 logit gap ratio (``None`` when controls are tied so strict
+    ``json.dumps(..., allow_nan=False)`` receipts remain valid).
     """
+    if target_kind not in ('win_rate', 'teacher_score'):
+        raise ValueError(f'unsupported target_kind {target_kind!r}; expected "win_rate" or "teacher_score"')
     if not (len(menus) == len(cand_scores) == len(ctrl_scores)) or not menus:
         raise ValueError('menus, cand_scores, and ctrl_scores must be non-empty lists of equal length')
 
-    by_game: dict = defaultdict(lambda: [0, 0.0, 0.0])  # [count, cand_rate_sum, ctrl_rate_sum]
+    by_game: dict = defaultdict(lambda: [0, 0.0, 0.0])  # [count, cand_ref_sum, ctrl_ref_sum]
     cand_conc_ok = cand_conc_tot = 0
     ctrl_conc_ok = ctrl_conc_tot = 0
     cand_gaps, ctrl_gaps = [], []
@@ -241,8 +246,12 @@ def evaluate_counterfactual_menus(
         c_arr = np.asarray(cs, dtype=np.float64)
         k_arr = np.asarray(ks, dtype=np.float64)
         r_arr = np.asarray(rates, dtype=np.float64)
+        if c_arr.ndim != 1 or k_arr.ndim != 1 or r_arr.ndim != 1:
+            raise ValueError('menu scores and ref_rates must be 1-D sequences')
         if not (np.isfinite(c_arr).all() and np.isfinite(k_arr).all() and np.isfinite(r_arr).all()):
             raise ValueError('non-finite menu score or reference rate')
+        if target_kind == 'win_rate' and np.any((r_arr < 0.0) | (r_arr > 1.0)):
+            raise ValueError('win_rate ref_rates must lie in [0, 1]; use target_kind="teacher_score" for unbounded scores')
 
         c_pick = int(np.argmax(c_arr))
         k_pick = int(np.argmax(k_arr))
@@ -276,11 +285,11 @@ def evaluate_counterfactual_menus(
 
         if 'end_turn' in kinds:
             e_idx = kinds.index('end_turn')
-            for target_kind in ('build_city', 'build_settlement', 'buy_development', 'build_road'):
-                idxs = [i for i, kd in enumerate(kinds) if kd == target_kind]
+            for action_kind in ('build_city', 'build_settlement', 'buy_development', 'build_road'):
+                idxs = [i for i, kd in enumerate(kinds) if kd == action_kind]
                 if not idxs:
                     continue
-                bc = bias_counts[target_kind]
+                bc = bias_counts[action_kind]
                 bc[0] += 1
                 bc[1] += int(max(c_arr[i] for i in idxs) > c_arr[e_idx])
                 bc[2] += int(max(k_arr[i] for i in idxs) > k_arr[e_idx])
@@ -301,7 +310,7 @@ def evaluate_counterfactual_menus(
 
     med_c_gap = float(np.median(cand_gaps))
     med_k_gap = float(np.median(ctrl_gaps))
-    gap_ratio = (med_c_gap / med_k_gap) if med_k_gap > 1e-12 else math.nan
+    gap_ratio = (med_c_gap / med_k_gap) if med_k_gap > 1e-12 else None
 
     build_vs_end = {
         k: {
@@ -314,14 +323,10 @@ def evaluate_counterfactual_menus(
         if v[0] > 0
     }
 
-    return {
+    out = {
+        'target_kind': target_kind,
         'games': len(mat),
         'menus': int(total_menus),
-        'cand_mean_rate': cand_mean,
-        'ctrl_mean_rate': ctrl_mean,
-        'rate_lift': lift,
-        'rate_lift_ci95': [float(ci95[0]), float(ci95[1])],
-        'rate_lift_lcb95': lcb95,
         'cand_concordance': (cand_conc_ok / cand_conc_tot) if cand_conc_tot else None,
         'ctrl_concordance': (ctrl_conc_ok / ctrl_conc_tot) if ctrl_conc_tot else None,
         'median_top2_gap_cand': med_c_gap,
@@ -329,6 +334,23 @@ def evaluate_counterfactual_menus(
         'top2_gap_ratio': gap_ratio,
         'build_vs_end': build_vs_end,
     }
+    if target_kind == 'win_rate':
+        out.update({
+            'cand_mean_rate': cand_mean,
+            'ctrl_mean_rate': ctrl_mean,
+            'rate_lift': lift,
+            'rate_lift_ci95': [float(ci95[0]), float(ci95[1])],
+            'rate_lift_lcb95': lcb95,
+        })
+    else:
+        out.update({
+            'cand_mean_score': cand_mean,
+            'ctrl_mean_score': ctrl_mean,
+            'score_lift': lift,
+            'score_lift_ci95': [float(ci95[0]), float(ci95[1])],
+            'score_lift_lcb95': lcb95,
+        })
+    return out
 
 
 def check_monotonicity_invariants(

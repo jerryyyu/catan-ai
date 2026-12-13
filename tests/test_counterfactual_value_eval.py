@@ -116,3 +116,33 @@ def test_monotonicity_invariants_catch_negative_longest_road_residual():
     assert bad['passed'] is False
     assert bad['by_kind']['gain_longest_road']['reversals'] == 1
     assert bad['by_kind']['advance_8_to_9']['reversals'] == 1
+
+
+def test_tied_controls_strict_json_and_out_of_range_win_rates():
+    """Verify Codex #414 HOLD: tied controls yield null ratio (allow_nan=False safe),
+    win_rate validates [0, 1], and teacher_score is explicitly separated."""
+    import json
+
+    menus = [{'game_id': g, 'kinds': ['end_turn', 'build_city'], 'ref_rates': [0.2, 0.8]} for g in range(10)]
+    cand = [[0.0, 1.0] for _ in range(10)]
+    tied_ctrl = [[0.0, 0.0] for _ in range(10)]
+    res = evaluate_counterfactual_menus(menus, cand, tied_ctrl, bootstrap=200, seed=3)
+    assert res['target_kind'] == 'win_rate'
+    assert res['top2_gap_ratio'] is None
+    # Must serialize cleanly under strict JSON (allow_nan=False).
+    dumped = json.dumps(res, allow_nan=False)
+    assert '"top2_gap_ratio": null' in dumped
+
+    # Out-of-range win_rate [0, 2] fails closed!
+    bad_menus = [{'game_id': 0, 'kinds': ['end_turn', 'build_city'], 'ref_rates': [0.0, 2.0]}]
+    with pytest.raises(ValueError, match='\\[0, 1\\]'):
+        evaluate_counterfactual_menus(bad_menus, [[0.0, 1.0]], [[0.0, 0.0]], target_kind='win_rate')
+
+    # Unbounded teacher scores require explicit target_kind='teacher_score' and omit win-rate keys.
+    teacher_res = evaluate_counterfactual_menus(
+        bad_menus, [[0.0, 1.0]], [[0.0, 0.0]], target_kind='teacher_score', bootstrap=100, seed=5,
+    )
+    assert teacher_res['target_kind'] == 'teacher_score'
+    assert 'score_lift' in teacher_res
+    assert 'rate_lift' not in teacher_res
+    json.dumps(teacher_res, allow_nan=False)
