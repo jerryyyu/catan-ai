@@ -112,3 +112,16 @@ def test_terminal_receipt_rechecks_artifacts(tmp_path, monkeypatch):
     assert data['result'] == s.summary(rows, seeds)
     with pytest.raises(FileExistsError):
         s.run(folder, 1)
+
+
+def test_experiment_reserves_the_exact_screen_block(tmp_path, monkeypatch):
+    import json
+    from scripts.check_seed_blocks import declared
+    spec = json.loads(s.SPEC.read_bytes())
+    assert declared(spec, [], s.SPEC.name) == [(15600000, 15601535, s.SPEC.name)]
+    path = tmp_path/'changed.json'
+    monkeypatch.setattr(s, 'SPEC', path)
+    for key in ('seeds', 'gates', 'power'):
+        path.write_text(json.dumps(dict(spec, **{key: None})))
+        with pytest.raises(ValueError, match='declaration'):
+            s.declaration()

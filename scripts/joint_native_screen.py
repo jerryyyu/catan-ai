@@ -6,6 +6,7 @@ seeds. Play that control once per board, then both critics in every seat.
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import replace
 import json
+import hashlib
 import math
 import multiprocessing
 import os
@@ -23,7 +24,7 @@ from catan_ai.local_checkpoint import CYTHON_PARAMETER_CHECKPOINT, select_parame
 from catan_ai.observation import Observation
 from catan_ai.power import check_design
 from scripts.artifact_guard import publish, sha256
-from scripts.joint_native_critic import NativeCritic, WEIGHTS, critic
+from scripts.joint_native_critic import META, NativeCritic, WEIGHTS, critic
 from tools.openhex.arena import source_revision
 
 ARMS = ('native', 'zero')
@@ -32,6 +33,16 @@ DESIGN = dict(start=15600000, seeds_per_panel=1536, panels=['Hybrid158'], multip
               inference='paired_normal', max_turns=2000, max_p95_seconds=2.,
               gates=dict(minimum_paired_win_lift=.01, minimum_paired_lcb=0.),
               power=dict(alternative_effect=.03, planning_sigma=.30, power=.90))
+
+
+SPEC = Path(__file__).resolve().parents[1]/'experiments/joint-172-native-screen.json'
+
+
+def declaration():
+    raw = SPEC.read_bytes()
+    if json.loads(raw) != dict(DESIGN, seeds=[DESIGN['start'], DESIGN['seeds_per_panel']]):
+        raise ValueError('native screen declaration mismatch')
+    return hashlib.sha256(raw).hexdigest()
 
 
 class ZeroValue(NativeCritic):
@@ -121,6 +132,7 @@ def write(path, data):
 
 def run(folder, workers):
     start = time.monotonic()
+    pin = declaration()
     power = check_design(DESIGN)
     revision = source_revision()
     select_parameter_checkpoint()
@@ -134,7 +146,7 @@ def run(folder, workers):
     critic()
     folder.mkdir()
     seeds = range(DESIGN['start'], DESIGN['start']+DESIGN['seeds_per_panel'])
-    manifest = dict(binaries=source_files(), flags=flags, design=DESIGN, power=power, source=revision, workers=workers, backend=BACKEND,
+    manifest = dict(declaration_sha256=pin, polish_meta=META, binaries=source_files(), flags=flags, design=DESIGN, power=power, source=revision, workers=workers, backend=BACKEND,
                     release=RELEASES[PRIMARY], polish=WEIGHTS, parameters=sha256(CYTHON_PARAMETER_CHECKPOINT))
     write(folder/'start.json', manifest)
     rows, hashes = [], {}
@@ -144,7 +156,7 @@ def run(folder, workers):
             write(path, block)
             hashes[path.name] = sha256(path)
             rows.extend(block)
-    if (source_revision() != revision or source_files() != manifest['binaries']
+    if (declaration() != pin or source_revision() != revision or source_files() != manifest['binaries']
             or sha256(CYTHON_PARAMETER_CHECKPOINT) != manifest['parameters']
             or any(sha256(folder/k) != v for k, v in hashes.items())):
         raise ValueError('inputs or results changed')
