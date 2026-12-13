@@ -37,6 +37,8 @@ def test_same_prefix_and_reproducible_shuffle(steps, monkeypatch):
     assert control == expected
     assert collect('light') == (control, a)
     assert collect('placement') == (control, a)
+    for arm in order.AUX:
+        assert collect(arm) == (control, a)
     mixed, b = collect('shuffle')
     assert collect('shuffle') == (mixed, b)
     assert Counter(mixed) == Counter(control)
@@ -67,3 +69,28 @@ def test_weight_isolation():
     assert d.CONFIG['weights'] == base
     with pytest.raises(ValueError):
         order.weights('other')
+
+
+@pytest.mark.parametrize('arm,disabled', [
+    ('aux_control', set()), ('no_placement', {'placement_value'}),
+    ('no_belief', {'belief'}), ('no_aux', {'placement_value', 'belief'}),
+])
+def test_frozen_heads_do_not_decay(arm, disabled):
+    import torch
+    w = order.weights(arm)
+    assert w == dict(d.CONFIG['weights'], **dict.fromkeys(disabled, 0.))
+    m = d.JointModel(d.board_layout(), width=64)
+    order.freeze_disabled(m, w)
+    rows = [r for r, _ in d.positions(d.unpack(game(1)), Counter(), False)]
+    x, y, idx = d.selected_batch(rows, 'cpu')
+    order.weighted_parity(m, x, y, idx, w)
+    opt = torch.optim.AdamW(m.parameters(), lr=.1, weight_decay=.1)
+    before = {k: v.detach().clone() for k, v in m.named_parameters()}
+    order.weighted_loss(d.forward(m, *x, idx), y, w).backward()
+    for k, v in m.named_parameters():
+        if k.split('.')[0] in ('placement_value', 'belief', 'policy', 'value'):
+            assert (v.grad is None) == (k.split('.')[0] in disabled)
+    opt.step()
+    for k, v in m.named_parameters():
+        if k.split('.')[0] in disabled:
+            assert torch.equal(v, before[k])

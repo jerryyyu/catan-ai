@@ -15,6 +15,7 @@ from scripts import joint_dense as d
 
 STEPS = 100_000
 ARMS = ('control', 'shuffle', 'light')
+AUX = ('aux_control', 'no_placement', 'no_belief', 'no_aux')
 WINDOW = 4096
 # Independently replayed the #307 shuffle from the sealed Full500 metadata only.
 # Digest over (zero-based row within game, seed), little-endian signed int64.
@@ -49,7 +50,7 @@ def batches(entries, archives, arm, audit, *, steps=STEPS, window=WINDOW):
     """Apply #307's exact truncation BEFORE the independent second shuffle."""
     width = d.CONFIG['games_per_block']
     size = d.CONFIG['batch']
-    if arm not in (*ARMS, 'placement') or window < width or window % width or steps <= 0:
+    if arm not in (*ARMS, 'placement', *AUX) or window < width or window % width or steps <= 0:
         raise ValueError('invalid arm, window or steps')
     seed = d.CONFIG['seed']
     order = random.Random(seed)
@@ -97,7 +98,7 @@ def batches(entries, archives, arm, audit, *, steps=STEPS, window=WINDOW):
 
 
 def weights(arm):
-    if arm not in (*ARMS, 'placement'):
+    if arm not in (*ARMS, 'placement', *AUX):
         raise ValueError(arm)
     w = d.CONFIG['weights'].copy()
     if arm == 'light':
@@ -105,15 +106,42 @@ def weights(arm):
             w[name] *= .1
     elif arm == 'placement':
         w['placement_value'] *= .1
+    if arm in ('no_placement', 'no_aux'):
+        w['placement_value'] = 0.
+    if arm in ('no_belief', 'no_aux'):
+        w['belief'] = 0.
     return w
 
 
-def run(root, out, arm):
+def freeze_disabled(model, w):
+    # Zero gradients alone would still allow decoupled AdamW weight decay.
+    for name in ('placement_value', 'belief'):
+        if not w[name]:
+            getattr(model, name).requires_grad_(False)
+
+
+def weighted_loss(outputs, targets, w):
+    return sum(w[k]*v for k, v in d.joint_losses(outputs, targets).items() if w[k])
+
+
+def weighted_parity(model, x, y, idx, w):
+    params = tuple(p for p in model.parameters() if p.requires_grad)
+    samples = []
+    for dense in (True, False):
+        outputs = model(*x) if dense else d.forward(model, *x, idx)
+        loss = weighted_loss(outputs, y, w)
+        samples.append((loss.detach(), torch.autograd.grad(loss, params, allow_unused=True)))
+    torch.testing.assert_close(*samples, atol=2e-5, rtol=2e-5)
+
+
+def run(root, out, arm, device='mps'):
     start = time.monotonic()
     rev = d.source_revision()
     w = weights(arm)
-    if rev['dirty'] or d.BACKEND != 'cython' or not torch.backends.mps.is_available():
-        raise ValueError('requires clean Cython and MPS')
+    if device != 'mps' and not (device == 'cpu' and arm in AUX):
+        raise ValueError('invalid device or arm')
+    if rev['dirty'] or d.BACKEND != 'cython' or (device == 'mps' and not torch.backends.mps.is_available()):
+        raise ValueError('requires clean Cython and available device')
     torch.set_num_threads(1)
     torch.manual_seed(d.CONFIG['seed'])
     receipt = root/'fit/DONE.json'
@@ -126,24 +154,26 @@ def run(root, out, arm):
     out.mkdir(exist_ok=False)
     audit = dict(arm=arm, weights=w, steps=STEPS, config=d.CONFIG, window=WINDOW if arm == 'shuffle' else d.CONFIG['games_per_block'],
                  revision=rev,
-                 parent=d.PARENT, backend=d.BACKEND, device='mps', threads=torch.get_num_threads())
+                 parent=d.PARENT, backend=d.BACKEND, device=device, threads=torch.get_num_threads())
+    if arm in AUX:
+        audit.update(declaration=7673108786, frozen=[k for k, v in w.items() if not v])
     with ExitStack() as stack:
         archives, hashes, roles = d.inventory(root/'input', parent['config'], stack)
         if hashes != parent['inputs'] or roles['train'] != list(map(tuple, parent['roles']['train'])):
             raise ValueError('changed training inputs')
-        model = d.JointModel(d.board_layout(), width=parent['config']['width']).to('mps')
+        model = d.JointModel(d.board_layout(), width=parent['config']['width']).to(device)
         model.load_state_dict(torch.load(io.BytesIO(checkpoint.read_bytes()), map_location='cpu',
                                          weights_only=True)['state_dict'])
         model.train()
+        freeze_disabled(model, w)
         optimizer = torch.optim.AdamW(model.parameters(), lr=d.CONFIG['lr'], weight_decay=d.CONFIG['weight_decay'])
         begin = time.monotonic()
         for step, rows in enumerate(batches(roles['train'], archives, arm, audit), 1):
-            x, y, idx = d.selected_batch(rows, 'mps')
+            x, y, idx = d.selected_batch(rows, device)
             if step <= 3:
-                d.parity(model, x, y, idx)
+                weighted_parity(model, x, y, idx, w)
             optimizer.zero_grad(set_to_none=True)
-            losses = d.joint_losses(d.forward(model, *x, idx), y)
-            loss = sum(w[k]*v for k, v in losses.items())
+            loss = weighted_loss(d.forward(model, *x, idx), y, w)
             loss.backward()
             norm = torch.nn.utils.clip_grad_norm_(model.parameters(), d.CONFIG['clip'], error_if_nonfinite=True)
             optimizer.step()
@@ -161,4 +191,4 @@ def run(root, out, arm):
 
 
 if __name__ == '__main__':
-    run(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3])
+    run(Path(sys.argv[1]), Path(sys.argv[2]), *sys.argv[3:])
