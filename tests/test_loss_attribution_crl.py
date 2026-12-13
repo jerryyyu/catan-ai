@@ -52,24 +52,41 @@ def test_fork_draw_is_seeded_stratified_and_capped():
     assert len(capped) == 3 and {r['bucket'] for r in capped} == {'build_stop', 'trade'}
 
 
-def _result(seed, rotation, won, tally, forks):
-    return {'trunk': {'seed': seed, 'rotation': rotation, 'healthy': True, 'won': won, 'seconds': 4.0,
-                      'decisions_ours': 90, 'truncated': False,
-                      'records': [{'shadow_ms': 3.0}, {'crl': None, 'shadow_ms': None, 'unpaired': 'after a knight'}]},
-            'tally': tally, 'forks': forks, 'fidelity': {'replay_a': {'trace_equal': True, 'healthy': True}}}
+def _result(seed, rotation, won, tally, forks, requested=None):
+    """A trunk whose eligible records reproduce ``tally`` {bucket: [decisions, disagreements, forks]}; ``forks``
+    are (bucket, a_won, b_won) and take the first disagreeing records of their bucket."""
+    records, pool = [], {}
+    for b, (dec, dis, _) in tally.items():
+        for k in range(dec):
+            rec = {'index': len(records), 'bucket': b, 'agree': k >= dis, 'crl': {'type': 'endTurn'},
+                   'shadow_ms': 3.0}
+            records.append(rec)
+            if not rec['agree']:
+                pool.setdefault(b, []).append(rec['index'])
+    rows = [_fork(b, a, w, pool[b].pop(0)) for b, a, w in forks]
+    out = {'trunk': {'seed': seed, 'rotation': rotation, 'healthy': True, 'won': won, 'seconds': 4.0,
+                     'decisions_ours': 90, 'truncated': False, 'records': records},
+           'forks': rows, 'fidelity': {'replay_a': {'trace_equal': True, 'healthy': True}}}
+    if requested is not None:
+        out['requested'] = requested
+    return out
 
 
-def _fork(bucket, a, b):
-    return {'bucket': bucket, 'a_won': a, 'b_won': b, 'a_vp': 7, 'b_vp': 7 + (b - a), 'seconds': 5.0,
-            'b_healthy': True, 'b_truncated': False, 'override_applied': {'prefix_ok': True, 'decision_ok': True}}
+def _fork(bucket, a, b, index=0):
+    return {'index': index, 'bucket': bucket, 'a_won': a, 'b_won': b, 'a_vp': 7, 'b_vp': 7 + (b - a),
+            'seconds': 5.0, 'b_healthy': True, 'b_truncated': False,
+            'override_applied': {'prefix_ok': True, 'decision_ok': True}}
+
+
+def _pilot():
+    return [_result(1, 0, False, {'build_stop': [40, 4, 2], 'trade': [10, 1, 1]},
+                    [('build_stop', 0, 1), ('build_stop', 0, 0), ('trade', 0, 0)]),
+            _result(2, 0, True, {'build_stop': [50, 2, 1], 'dev': [5, 1, 1]},
+                    [('build_stop', 1, 1), ('dev', 1, 0)])]
 
 
 def test_estimates_weight_forks_by_disagreements_and_rank_contributions():
-    results = [_result(1, 0, False, {'build_stop': [40, 4, 2], 'trade': [10, 1, 1]},
-                       [_fork('build_stop', 0, 1), _fork('build_stop', 0, 0), _fork('trade', 0, 0)]),
-               _result(2, 0, True, {'build_stop': [50, 2, 1], 'dev': [5, 1, 1]},
-                       [_fork('build_stop', 1, 1), _fork('dev', 1, 0)])]
-    out = cli.analyze({'results': results}, reps=50)
+    out = cli.analyze({'results': _pilot()}, reps=50)
     rows = {r['bucket']: r for r in out['table']}
     # build_stop: trunk 1 has 4 disagreements x mean .5, trunk 2 has 2 x 0 -> contribution 2/2 games = 1.0
     assert rows['build_stop']['contribution_per_game'] == 1.0
@@ -81,14 +98,81 @@ def test_estimates_weight_forks_by_disagreements_and_rank_contributions():
     assert out['sizing']['boards'] > 0 and out['sizing']['effect'] == .01
 
 
+def test_delta_sizing_plans_the_reported_ratio_of_sums():
+    results = _pilot() + [_result(3, 0, False, {'build_stop': [30, 3, 2]}, [('build_stop', 0, 1), ('build_stop', 1, 1)])]
+    out = cli.analyze({'results': results}, reps=20)
+    rows = {r['bucket']: r for r in out['table']}
+    plan = out['delta_sizing']['0.02']['buckets']['build_stop']
+    assert plan['ratio'] == pytest.approx(rows['build_stop']['mean_win_delta'], abs=1e-4)
+    # board totals Y = (2, 0, 1.5), X = (4, 2, 3): R = 3.5/9, sigma = sd(Y - R X) / mean(X)
+    from statistics import stdev
+    r = 3.5 / 9
+    sigma = stdev([2 - 4 * r, 0 - 2 * r, 1.5 - 3 * r]) / 3
+    assert plan['planning_sigma_per_board'] == pytest.approx(sigma, abs=1e-4)
+    assert plan['boards'] == pytest.approx((2.8016 * sigma / .02) ** 2, rel=.01)
+
+
+def test_fidelity_fails_on_shadow_errors_and_missing_answers_but_not_declared_gaps():
+    for extra, ok, key in (({'crl': None, 'error': 'worker timed out', 'agree': None}, False, 'shadow_errors'),
+                           ({'crl': None, 'agree': None}, False, 'shadow_missing'),
+                           ({'crl': None, 'agree': None, 'unpaired': 'after a knight'}, True, 'shadow_unpaired_steals'),
+                           ({'crl': None, 'agree': None, 'placeholder_winner': 'WHITE'}, True,
+                            'shadow_placeholder_stand_asides')):
+        res = _result(1, 0, False, {'trade': [5, 1, 1]}, [('trade', 0, 1)])
+        res['trunk']['records'].append({'index': 99, 'bucket': 'trade', 'shadow_ms': None, **extra})
+        fid = cli.analyze({'results': [res]}, reps=5)['fidelity']
+        assert fid['passed'] is ok and fid[key] == 1, key
+        assert fid['answers_eligible'] == 5
+
+
+def test_tally_and_fork_pool_share_eligibility():
+    mismatch = {'index': 7, 'bucket': 'trade', 'agree': False, 'crl': {'type': 'endTurn'}, 'error': 'replay mismatch'}
+    ok = {'index': 8, 'bucket': 'trade', 'agree': False, 'crl': {'type': 'endTurn'}}
+    assert la.answer_status(mismatch) == 'error' and la.answer_status(ok) == 'eligible'
+    assert la.tally([mismatch, ok], [8]) == {'trade': [1, 1, 1]}
+    assert [r['index'] for r in la.select_forks([mismatch, ok], 1, 0, 2, 8)] == [8]
+    res = _result(1, 0, False, {'trade': [5, 1, 1]}, [('trade', 0, 1)])
+    res['trunk']['records'].append(mismatch)
+    out = cli.analyze({'results': [res]}, reps=5)
+    assert {r['bucket']: r for r in out['table']}['trade']['decisions_per_game'] == 5
+    assert out['fidelity']['shadow_errors'] == 1 and not out['fidelity']['passed']
+
+
 def test_fidelity_fails_closed_on_a_prefix_mismatch_or_replay_difference():
-    bad = _fork('trade', 0, 1)
-    bad['override_applied'] = {'prefix_ok': False, 'decision_ok': True}
-    res = _result(1, 0, False, {'trade': [5, 1, 1]}, [bad])
+    res = _result(1, 0, False, {'trade': [5, 1, 1]}, [('trade', 0, 1)])
+    res['forks'][0]['override_applied'] = {'prefix_ok': False, 'decision_ok': True}
     assert not cli.analyze({'results': [res]}, reps=5)['fidelity']['passed']
-    res = _result(1, 0, False, {'trade': [5, 1, 1]}, [_fork('trade', 0, 1)])
+    res = _result(1, 0, False, {'trade': [5, 1, 1]}, [('trade', 0, 1)])
     res['fidelity']['replay_a']['trace_equal'] = False
     assert not cli.analyze({'results': [res]}, reps=5)['fidelity']['passed']
+
+
+def test_a_scheduled_replay_that_did_not_run_fails_fidelity():
+    due = {'replay_a': True, 'replay_plain': True}
+    res = _result(1, 2, False, {'trade': [5, 1, 1]}, [('trade', 0, 1)], requested=due)
+    fid = cli.analyze({'results': [res]}, reps=5)['fidelity']
+    assert fid['replays_missing'] == 1 and not fid['passed']           # replay_plain was due, absent
+    res['fidelity']['replay_plain'] = {'trace_equal': True, 'healthy': True}
+    fid = cli.analyze({'results': [res]}, reps=5)['fidelity']
+    assert fid['passed'] and fid['replay_coverage']['replay_plain'] == [0, 0, 1, 0]
+
+
+def test_thinned_replays_rotate_through_every_seat():
+    config = json.loads(CONFIG.read_text())
+    tasks = cli.tasks_for(config, 'full')
+    boards = config['split']['full'][1]
+    for key, every in (('replay_a', config['fidelity']['replay_a_every']),
+                       ('replay_plain', config['fidelity']['replay_plain_every'])):
+        picked = [t for t in tasks if t[key]]
+        assert len(picked) == 4 * boards // every
+        by_rotation = [sum(t['rotation'] == r for t in picked) for r in range(4)]
+        assert by_rotation == [len(picked) // 4] * 4, (key, by_rotation)
+    for every in (1, 2, 4, 8, 16):
+        flags = [cli.replay_scheduled(every, i, r) for i in range(64) for r in range(4)]
+        assert sum(flags) == 256 // every
+        assert {r for i in range(64) for r in range(4) if cli.replay_scheduled(every, i, r)} == {0, 1, 2, 3}
+    with pytest.raises(ValueError):
+        cli.replay_scheduled(6, 0, 0)
 
 
 class _Bridge:

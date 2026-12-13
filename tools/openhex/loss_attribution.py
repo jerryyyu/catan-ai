@@ -22,7 +22,8 @@ steals, the development deck) and the opponents' state up to the fork. Fidelity 
 * ``replay_a``: branch A replayed through the override path ends with the trunk's ``action_trace_sha256``;
 * ``replay_plain``: the trunk replayed without the shadow probe ends with the same trace;
 * no rejected action, bridge error, crash or audit failure in any trunk or branch (the #410 placeholder-winner
-  handling of the catanrl worker is kept: a shadow that stands aside is recorded as ``crl_none``).
+  handling of the catanrl worker is kept: a shadow that stands aside is a declared placeholder gap);
+* no shadow error (a failed query or a replay mismatch) and no missing answer (``answer_status``).
 
 catanrl chooses its steal victim together with its robber hex, so after our robber move the shadow seat stays
 open and answers the steal itself when its hex was ours; a steal after another hex or after our knight has no
@@ -272,12 +273,42 @@ def play(seed: int, rotation: int, opponents: list[str], candidate: str, max_act
     return row
 
 
+def answer_status(rec: dict) -> str | None:
+    """How a decision record's catanrl answer counts: ``eligible`` (compared; in the rates and fork pool),
+    ``unpaired`` (a declared unpaired steal), ``placeholder`` (the #410 stand-aside), ``error`` (a failed or
+    mismatched shadow query) or ``missing`` (no answer for any other reason). None for a record never asked."""
+    if 'agree' not in rec and 'crl' not in rec:
+        return None
+    if rec.get('error'):
+        return 'error'
+    if rec.get('crl') is None:
+        if 'unpaired' in rec:
+            return 'unpaired'
+        if 'placeholder_winner' in rec:
+            return 'placeholder'
+        return 'missing'
+    return 'eligible' if rec.get('agree') in (True, False) else 'missing'
+
+
+def tally(records: list[dict], chosen_indices=()) -> dict:
+    """Per bucket [decisions, disagreements, forks] over eligible records only (the fork pool's records)."""
+    chosen = set(chosen_indices)
+    out = {}
+    for rec in records:
+        if answer_status(rec) == 'eligible':
+            row = out.setdefault(rec['bucket'], [0, 0, 0])
+            row[0] += 1
+            row[1] += not rec['agree']
+            row[2] += rec['index'] in chosen
+    return out
+
+
 def select_forks(records: list[dict], seed: int, rotation: int, per_bucket: int, max_forks: int) -> list[dict]:
-    """Seeded stratified draw of disagreements: up to ``per_bucket`` per bucket, ``max_forks`` in all."""
+    """Seeded stratified draw of eligible disagreements: up to ``per_bucket`` per bucket, ``max_forks`` in all."""
     rng = random.Random(f'loss-attribution:{seed}:{rotation}')
     pools = {}
     for rec in records:
-        if rec.get('agree') is False and rec.get('crl') is not None and not rec.get('error'):
+        if answer_status(rec) == 'eligible' and rec['agree'] is False:
             pools.setdefault(rec['bucket'], []).append(rec)
     for name in pools:
         rng.shuffle(pools[name])
@@ -296,19 +327,13 @@ def run_trunk(task: dict) -> dict:
     common = dict(opponents=task['opponents'], candidate=task['candidate'], max_actions=task['max_actions'])
     t0 = time.perf_counter()
     trunk = play(seed, rotation, variant=task['variant'], **common)
-    out = {'trunk': trunk, 'forks': [], 'fidelity': {}}
+    out = {'trunk': trunk, 'forks': [], 'fidelity': {},
+           'requested': {k: bool(task.get(k)) for k in ('replay_a', 'replay_plain')}}
     if not trunk['healthy']:
         out['seconds'] = round(time.perf_counter() - t0, 3)
         return out
     chosen = select_forks(trunk['records'], seed, rotation, task['per_bucket'], task['max_forks'])
-    tally = {}
-    for rec in trunk['records']:
-        if rec.get('agree') is not None:
-            row = tally.setdefault(rec['bucket'], [0, 0, 0])
-            row[0] += 1
-            row[1] += not rec['agree']
-            row[2] += any(c['index'] == rec['index'] for c in chosen)
-    out['tally'] = tally
+    out['tally'] = tally(trunk['records'], [c['index'] for c in chosen])
     for rec in chosen:
         override = {k: rec[k] for k in ('index', 'decision', 'prefix_sha256')}
         f0 = time.perf_counter()

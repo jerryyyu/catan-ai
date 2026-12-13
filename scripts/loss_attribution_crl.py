@@ -14,7 +14,8 @@ disagreements per game, the disagreement rate, forks played, the mean paired win
 minus ours, both continued by our policy against the same catanrl opponents on the same RNG stream), the mean VP
 delta, and the contribution to the gap per game (disagreements per game x mean delta), each with a 95% bootstrap
 interval clustered by board (seed: its four seat rotations resample together). Descriptive: no gate. Exit 1 on
-any fidelity failure (unhealthy trunk or branch, prefix mismatch, replay trace mismatch), 3 when ``--out``
+any fidelity failure (unhealthy trunk or branch, prefix mismatch, replay trace mismatch, a scheduled replay
+that did not run, a shadow error or missing answer), 3 when ``--out``
 exists.
 """
 from __future__ import annotations
@@ -29,6 +30,7 @@ import os
 import random
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 from statistics import NormalDist, mean, stdev
 
@@ -36,7 +38,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'src'))
 
-from tools.openhex.loss_attribution import BUCKETS  # noqa: E402
+from tools.openhex.loss_attribution import BUCKETS, answer_status  # noqa: E402
+from tools.openhex.loss_attribution import tally as la_tally  # noqa: E402
 
 KIND = 'openhex-loss-attribution'
 SCHEMA = 'loss-attribution-crl-v1'
@@ -55,18 +58,31 @@ def validate(config: dict) -> None:
         raise ValueError('three opponents required')
 
 
+def replay_scheduled(every: int, board: int, rotation: int) -> bool:
+    """Whether trunk (board, rotation) gets a fidelity replay at a 1-in-``every`` rate, the seat rotating.
+
+    ``every`` 1 or 2: rotations ``r`` with ``(r - board) % every == 0``. A multiple of 4: every ``every // 4``-th
+    board, at rotation ``(board // (every // 4)) % 4``, so the sampled seat cycles through all four positions."""
+    if every in (1, 2):
+        return (rotation - board) % every == 0
+    if every < 4 or every % 4:
+        raise ValueError('a replay rate must be 1, 2 or a multiple of 4')
+    stride = every // 4
+    return board % stride == 0 and rotation == (board // stride) % 4
+
+
 def tasks_for(config: dict, block: str) -> list[dict]:
     first, count = config['split'][block]
     s, f = config['sampling'], config['fidelity']
     out = []
     for i, seed in enumerate(range(first, first + count)):
         for rotation in range(4):
-            k = i * 4 + rotation
             out.append({'seed': seed, 'rotation': rotation, 'candidate': config['candidate'],
                         'opponents': config['opponents'], 'max_actions': config['max_actions'],
                         'variant': config['shadow_variant'], 'per_bucket': s['per_bucket'],
-                        'max_forks': s['max_forks'], 'replay_a': k % f['replay_a_every'] == 0,
-                        'replay_plain': k % f['replay_plain_every'] == 0})
+                        'max_forks': s['max_forks'],
+                        'replay_a': replay_scheduled(f['replay_a_every'], i, rotation),
+                        'replay_plain': replay_scheduled(f['replay_plain_every'], i, rotation)})
     return out
 
 
@@ -107,7 +123,7 @@ def run_tasks(tasks, workers, log=None):
 def per_game(result: dict) -> dict:
     """Per-bucket counts and the fork-weighted sums of one trunk (weights: disagreements / forks in the bucket)."""
     out = {}
-    tally = result.get('tally') or {}
+    tally = la_tally(result['trunk'].get('records') or [], [f['index'] for f in result['forks']])
     for b in BUCKETS:
         dec, dis, _ = tally.get(b, [0, 0, 0])
         forks = [f for f in result['forks'] if f['bucket'] == b]
@@ -180,35 +196,32 @@ def sizing(games_by_seed: dict, effect: float, alpha: float, power: float, per_f
     return out
 
 
-def delta_sizing(results: list[dict], effect: float, alpha: float, power: float, per_fork_s: float,
+def delta_sizing(games_by_seed: dict, effect: float, alpha: float, power: float, per_fork_s: float,
                  trunk_s: float, workers: int, forks_per_trunk: float) -> dict:
-    """Trunks needed so each bucket's mean per-fork win delta has a +-``effect`` resolution.
+    """Boards needed so each bucket's ``mean_win_delta`` (the ``estimate`` ratio of sums) resolves to +-``effect``.
 
-    A bucket's contribution resolves to disagreements per game x ``effect``. The per-fork sigma is inflated by
-    the board design effect (between-board variance of board-mean deltas over the within-bucket fork variance)."""
+    ``estimate`` reports R = sum Y / sum X over trunks, Y = disagreements x mean fork delta and X = disagreements
+    (trunks with a fork in the bucket). With board totals Y_s, X_s and S boards, the linearised variance is
+    var_s(Y_s - R X_s) / (S mean(X_s)^2), so S = (z sigma / effect)^2 with sigma = sd(Y_s - R X_s) / mean(X_s),
+    the fork draw per trunk kept as in the pilot."""
     z = NormalDist().inv_cdf(1 - alpha / 2) + NormalDist().inv_cdf(power)
-    n_trunks = len(results)
-    out = {'effect': effect, 'alpha_two_sided': alpha, 'power': power, 'buckets': {}}
+    out = {'effect': effect, 'alpha_two_sided': alpha, 'power': power,
+           'estimand': 'mean_win_delta (disagreement-weighted ratio of sums, as estimate())', 'buckets': {}}
     worst = 0
     for b in BUCKETS:
-        forks = [(r['trunk']['seed'], f['b_won'] - f['a_won']) for r in results for f in r['forks'] if f['bucket'] == b]
-        if len(forks) < 2:
+        totals = []
+        for games in games_by_seed.values():
+            totals.append((sum(g[b]['contribution'] for g in games), sum(g[b]['weight_dis_with_forks'] for g in games)))
+        x_mean = mean(x for _, x in totals)
+        if len(totals) < 2 or not x_mean:
             continue
-        sigma = stdev([d for _, d in forks])
-        boards = {}
-        for seed, d in forks:
-            boards.setdefault(seed, []).append(d)
-        m = len(forks) / len(boards)
-        board_means = [mean(v) for v in boards.values()]
-        deff = max(1.0, (stdev(board_means) ** 2 * m) / sigma ** 2) if len(boards) > 1 and sigma else 1.0
-        need = math.ceil((z * sigma / effect) ** 2 * deff) if sigma else 0
-        trunks = math.ceil(need / (len(forks) / n_trunks))
-        out['buckets'][b] = {'fork_sigma': round(sigma, 4), 'design_effect': round(deff, 3), 'forks': need,
-                             'forks_per_trunk': round(len(forks) / n_trunks, 3), 'trunks': trunks}
-        worst = max(worst, trunks)
-    boards = math.ceil(worst / 4)
-    cost = 4 * boards * (trunk_s + forks_per_trunk * per_fork_s)
-    out.update(boards=boards, trunks=4 * boards, cpu_hours=round(cost / 3600, 2),
+        ratio = sum(y for y, _ in totals) / sum(x for _, x in totals)
+        sigma = stdev([y - ratio * x for y, x in totals]) / x_mean
+        boards = math.ceil((z * sigma / effect) ** 2)
+        out['buckets'][b] = {'ratio': round(ratio, 5), 'planning_sigma_per_board': round(sigma, 5), 'boards': boards}
+        worst = max(worst, boards)
+    cost = 4 * worst * (trunk_s + forks_per_trunk * per_fork_s)
+    out.update(boards=worst, trunks=4 * worst, cpu_hours=round(cost / 3600, 2),
                wall_hours_at_workers=round(cost / 3600 / workers, 2), workers=workers)
     return out
 
@@ -232,15 +245,14 @@ def analyze(receipt: dict, effect=.01, alpha=.05, power=.8, workers=6, reps=2000
     fork_s = [f['seconds'] for f in forks]
     trunk_s = [r['trunk']['seconds'] for r in healthy]
     shadow_ms = [rec['shadow_ms'] for r in healthy for rec in r['trunk']['records'] if rec.get('shadow_ms') is not None]
+    status = Counter(answer_status(rec) for r in healthy for rec in r['trunk']['records'])
     fid = {'trunks': len(results), 'unhealthy_trunks': len(results) - len(healthy),
            'unhealthy_branches': sum(not f['b_healthy'] for f in forks),
            'prefix_mismatches': sum(not (f['override_applied'] or {}).get('prefix_ok') for f in forks),
-           'replay_a': [0, 0], 'replay_plain': [0, 0],
-           'shadow_errors': sum(bool(rec.get('error')) for r in healthy for rec in r['trunk']['records']),
-           'shadow_none': sum('crl' in rec and rec['crl'] is None and 'unpaired' not in rec
-                              for r in healthy for rec in r['trunk']['records']),
-           'shadow_unpaired_steals': sum('unpaired' in rec for r in healthy for rec in r['trunk']['records']),
-           'shadow_placeholder': sum('placeholder_winner' in rec for r in healthy for rec in r['trunk']['records']),
+           'replay_a': [0, 0], 'replay_plain': [0, 0], 'replays_missing': 0, 'replay_coverage': None,
+           'answers_eligible': status['eligible'], 'shadow_errors': status['error'],
+           'shadow_missing': status['missing'], 'shadow_unpaired_steals': status['unpaired'],
+           'shadow_placeholder_stand_asides': status['placeholder'],
            'truncated_trunks': sum(r['trunk'].get('truncated', False) for r in healthy),
            'truncated_branches': sum(f['b_truncated'] for f in forks)}
     for r in healthy:
@@ -248,8 +260,20 @@ def analyze(receipt: dict, effect=.01, alpha=.05, power=.8, workers=6, reps=2000
             if k in r['fidelity']:
                 fid[k][0] += r['fidelity'][k]['trace_equal'] and r['fidelity'][k]['healthy']
                 fid[k][1] += 1
+    if all('requested' in r for r in results):
+        # every scheduled replay ran (replay_a needs a fork to replay), by seat rotation
+        coverage = {k: [0, 0, 0, 0] for k in ('replay_a', 'replay_plain')}
+        for r in healthy:
+            for k in coverage:
+                due = r['requested'][k] and (k == 'replay_plain' or bool(r['forks']))
+                if due and k not in r['fidelity']:
+                    fid['replays_missing'] += 1
+                if k in r['fidelity']:
+                    coverage[k][r['trunk']['rotation']] += 1
+        fid['replay_coverage'] = coverage
     fid['passed'] = (fid['unhealthy_trunks'] == 0 and fid['unhealthy_branches'] == 0 and fid['prefix_mismatches'] == 0
-                     and all(a == b for a, b in (fid['replay_a'], fid['replay_plain'])))
+                     and all(a == b for a, b in (fid['replay_a'], fid['replay_plain']))
+                     and fid['shadow_errors'] == 0 and fid['shadow_missing'] == 0 and fid['replays_missing'] == 0)
     wins = sum(r['trunk']['won'] for r in healthy)
     out = {'trunk_games': len(healthy), 'boards': len(by_seed), 'trunk_wins': wins,
            'trunk_win_share': round(wins / len(healthy), 4) if healthy else None,
@@ -262,7 +286,7 @@ def analyze(receipt: dict, effect=.01, alpha=.05, power=.8, workers=6, reps=2000
     if len(by_seed) > 1 and fork_s:
         out['sizing'] = sizing(by_seed, effect, alpha, power, mean(fork_s), mean(trunk_s), workers,
                                len(forks) / len(healthy))
-        out['delta_sizing'] = {str(e): delta_sizing(healthy, e, alpha, power, mean(fork_s), mean(trunk_s), workers,
+        out['delta_sizing'] = {str(e): delta_sizing(by_seed, e, alpha, power, mean(fork_s), mean(trunk_s), workers,
                                                     len(forks) / len(healthy)) for e in (.01, .02, .03)}
     return out
 
