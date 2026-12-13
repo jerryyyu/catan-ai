@@ -1,0 +1,11 @@
+{
+  "role": "train",
+  "seeds": [15910000, 512],
+  "policy": "Hybrid158",
+  "first_turn": 40,
+  "rotation": ["between", "within", "between", "stop"],
+  "selection": "First eligible fixed picker menu per seat. Best finite active raw T12s plan vs best in assigned contrast. Exclude forced-win menus.",
+  "setup_feature": 0,
+  "tiles_dtype": "float32",
+  "minimum_pairs": {"between": 512, "within": 256, "stop": 256}
+}
