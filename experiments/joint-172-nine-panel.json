@@ -1,0 +1,49 @@
+{
+  "role": "dev",
+  "panels": [
+    "Hybrid158"
+  ],
+  "start": 15900000,
+  "seeds_per_panel": 2048,
+  "inference": "paired_normal",
+  "variance_floor": 0.05,
+  "multiplicity": 2,
+  "precision": {
+    "tiles_dtype": "float32",
+    "setup_dtype": "float32",
+    "tiles_kernel": "accelerate",
+    "setup_kernel": "accelerate"
+  },
+  "critics": [
+    "raw",
+    "calibrated",
+    "blend"
+  ],
+  "gate_receipt": "8611a1b2b485fef6cbf33be31becbfb4df0ef9baf3479d9deaede5e3fbfdce07",
+  "fit": "0ddcbe7ea07ac750d4c79776bb6dc0c0ec28df7a4e50e59b995c4376005ab426",
+  "parent": "d94855695609aa21ded98fdc230decb9a3f8cacf25b6d81029b50505eb9ef4e8",
+  "beta": [
+    [
+      0.4260697616700334,
+      0.9256522336742509
+    ],
+    [
+      0.21722541082919042,
+      1.2036092316886144
+    ]
+  ],
+  "eligibility": "first complete plan disagreement per seat at own nine in the picker",
+  "gates": {
+    "minimum_paired_win_lift": 0.0025,
+    "minimum_paired_lcb": 0.0
+  },
+  "power": {
+    "alternative_effect": 0.01,
+    "planning_sigma": 0.12,
+    "power": 0.9
+  },
+  "seeds": [
+    15900000,
+    2048
+  ]
+}
