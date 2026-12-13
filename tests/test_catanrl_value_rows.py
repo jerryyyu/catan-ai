@@ -129,7 +129,7 @@ def test_world_binding_is_declared_only_for_the_t14_policy():
 
 def test_data_declaration_keeps_catanrl_dev_and_test_out_of_training():
     cfg = cvr.load_config(ROOT / 'experiments/value-data-catanrl-tiles.json')
-    assert cfg['status'] == 'predeclared'
+    assert cfg['status'] == 'ready'
     (lo, n), (t_lo, t_n) = cfg['split']['train'], cfg['split']['test']
     corpus, = cfg['roots']
     c_train, c_test = corpus['corpus_split']['train'], corpus['corpus_split']['test']
@@ -172,7 +172,7 @@ def test_gate_control_checks():
 
 
 def test_producer_refuses_a_predeclared_declaration(tmp_path):
-    cfg = cvr.load_config(ROOT / 'experiments/value-data-catanrl-tiles.json')
+    cfg = {**cvr.load_config(ROOT / 'experiments/value-data-catanrl-tiles.json'), 'status': 'predeclared'}
     with pytest.raises(ValueError, match='ready'):
         cvr.run(cfg, tmp_path, tmp_path, tmp_path / 'out', 1)
     assert not (tmp_path / 'out').exists()
