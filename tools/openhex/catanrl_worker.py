@@ -129,7 +129,7 @@ def main(spec, expected_core=None, variant=None, overlay=None, local_critic=None
             judge = factory(native, tight_batch=True, shared_topology=True, sparse=sparse, residual=residual)
         else:
             judge = factory(native, tight_batch=variant in ('openhex-v1-tight-batch', 'openhex-v2-tight-batch'))
-    seats, clocks, aside = {}, {}, {}
+    seats, clocks, aside, fallbacks = {}, {}, {}, {}
     now = 0
     # One virtual second per poll matches the upstream daemon's default poll interval.
     # No wall-clock jitter influences trading, and no real sleeps enter the arena.
@@ -145,6 +145,7 @@ def main(spec, expected_core=None, variant=None, overlay=None, local_critic=None
                 seats.pop(cmd['id']).close()
                 clocks.pop(cmd['id'])
                 aside.pop(cmd['id'], None)
+                fallbacks.pop(cmd['id'], None)
                 result = None
             elif op == 'step':
                 key = cmd['id']
@@ -165,11 +166,12 @@ def main(spec, expected_core=None, variant=None, overlay=None, local_critic=None
                 if key in aside:
                     # The replay has ended on a placeholder win, and OpenHex ends the game at the off-turn
                     # holder's turn. Like the released daemon (plan() is None once over), the seat stands
-                    # aside meanwhile: no game waits on its answers, only on its own moves.
-                    if awaits(cmd['state'], cmd['color']):
-                        raise RuntimeError(f'the upstream replay reports a placeholder win for {aside[key]} '
-                                           'while OpenHex awaits this seat')
-                    actions = []
+                    # aside meanwhile: no game waits on its answers. A move OpenHex waits on (its turn or
+                    # its discard) has no plan, so the seat plays the released daemon's planning-failure
+                    # fallback (seed 16132614, crl-arm of devcard-d12-dev-v2).
+                    actions = seat.fallback(cmd['state']) if awaits(cmd['state'], cmd['color']) else []
+                    if actions:
+                        fallbacks[key] = fallbacks.get(key, 0) + 1
                 else:
                     try:
                         plan = seat.plan(cmd['state'])
@@ -177,15 +179,16 @@ def main(spec, expected_core=None, variant=None, overlay=None, local_critic=None
                         # Match the released hosted daemon's fallback for a planning failure.
                         plan = openhex.Plan(seat.fallback(cmd['state']))
                     actions = plan.actions if plan else []
-                if actions:
+                if actions and key not in aside:  # an over replay is no longer fed, so it is not compared
                     seat.check(cmd['state'])
-                else:
+                elif not actions:
                     clocks[key] += 1
                 result = {'actions': actions, 'upstream_ms': (perf_counter() - started) * 1000,
                           'native_fallbacks': seat.fallbacks,
                           'replay_mismatches': seat.stats.get('mismatches', 0)}
                 if key in aside:
                     result['placeholder_winner'] = aside[key]
+                    result['placeholder_fallbacks'] = fallbacks.get(key, 0)
             else:
                 raise ValueError(f'unknown operation {op!r}')
             reply = {'result': result}
