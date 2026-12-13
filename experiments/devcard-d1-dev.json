@@ -2,7 +2,7 @@
   "kind": "openhex-arena",
   "name": "devcard-d1-dev",
   "role": "dev",
-  "status": "predeclared",
+  "status": "ready",
   "status_note": "The arena refuses any status but 'ready'. Jerry flips status to 'ready' (no other field changes) to launch; until then no game under this declaration exists or may be produced.",
   "stage": "dev (paired OpenHex arena STRENGTH screen in two fields; control = Release 13 planner_hybrid_158k): DEV-CARD D1 (dev-buy candidates) vs Release 13",
   "declared": "2026-12-12, before any game of this declaration. Only the seeded engine-native headroom diagnostic (scripts/devcard_headroom.py, runs/devcard-headroom-v1, seeds 16120000+264) and small test fixtures (tests/test_devcard_planner.py) were played; no arena game.",
