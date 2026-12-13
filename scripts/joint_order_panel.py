@@ -18,6 +18,7 @@ from scripts import joint_dense_order as order
 from scripts.joint_panels import CFG, recipe
 
 d = order.d
+HANDOFF_HEAD = '50afa2343a3bf38b77fe3f82d6fe99fbf7426e60'
 AUX_HEAD = 'a33fb3b8853b6041ae2adc589d042a0d7e3a34c3'
 PLACEMENT_HEAD = '3549fdb9aa9fba7718e37130683c3ad8525032db'
 HEAD = 'd330a59f0c0e7e57798eddcf572886773bd032ff'
@@ -28,6 +29,9 @@ PLAN = dict(seed=172307, draws=4000, one_sided_alpha=.025, min_degradation=.002,
 
 
 AUX_PLAN = dict(PLAN, declaration=7673108786, one_sided_alpha=.05/3, policy_limit=1.01, device='cpu')
+
+
+HANDOFF_PLAN = dict(AUX_PLAN, declaration=7673439491, one_sided_alpha=.05)
 
 
 def read(path, digest):
@@ -47,6 +51,13 @@ def validate(arm, receipt, embedded):
         expected.update(device=AUX_PLAN['device'], revision=dict(head=AUX_HEAD, dirty=False),
                         declaration=AUX_PLAN['declaration'],
                         frozen=[k for k, v in expected['weights'].items() if not v])
+    if arm == 'handoff':
+        n, masked = embedded.get('handoffs'), embedded.get('masked_handoffs')
+        if type(n) is not int or type(masked) is not int or not 0 < masked < n <= expected['rows']:
+            raise ValueError('invalid handoff coverage')
+        expected.update(device='cpu', revision=dict(head=HANDOFF_HEAD, dirty=False),
+                        declaration=HANDOFF_PLAN['declaration'], value_scope='pre_end_turn',
+                        handoffs=n, masked_handoffs=masked)
     if embedded != expected or any(receipt.get(k) != v for k, v in expected.items()):
         raise ValueError(f'invalid training receipt for {arm}')
 
@@ -115,10 +126,10 @@ def score(root, entries, snapshots):
     return counts, totals, games
 
 
-def compare(games, *, placement=False, auxiliary=False):
+def compare(games, *, placement=False, auxiliary=False, handoff=False):
     """Resample the same games for all challengers. Weight each end turn equally."""
-    names = ('parent', *panel_arms(placement, auxiliary))
-    plan = AUX_PLAN if auxiliary else PLAN
+    names = ('parent', *panel_arms(placement, auxiliary, handoff))
+    plan = HANDOFF_PLAN if handoff else AUX_PLAN if auxiliary else PLAN
     a = np.asarray([[row[n] for n in names] for row in games.values()])
     if (not np.isfinite(a).all() or (a < 0).any() or (a[:, :, 0] == 0).any()
             or not (a[:, :, 0] == a[:, :1, 0]).all()):
@@ -139,7 +150,11 @@ def compare(games, *, placement=False, auxiliary=False):
     return dict(reproduced=reproduced, nll=dict(zip(names, means, strict=True)), arms=result)
 
 
-def panel_arms(placement, auxiliary):
+def panel_arms(placement, auxiliary, handoff=False):
+    if handoff:
+        if placement or auxiliary:
+            raise ValueError('choose one panel')
+        return ('aux_control', 'handoff')
     if auxiliary:
         if placement:
             raise ValueError('choose one panel')
@@ -154,12 +169,12 @@ def policy_check(result, metrics):
         verdict['passed'] = verdict['passed'] and verdict['policy_ok']
 
 
-def run(ref, parent, runs, pins, out, workers, *, placement=False, auxiliary=False):
+def run(ref, parent, runs, pins, out, workers, *, placement=False, auxiliary=False, handoff=False):
     start = time.monotonic()
     revision = d.source_revision()
     if revision['dirty'] or d.BACKEND != 'cython' or workers not in range(1, 9):
         raise ValueError('requires clean Cython and 1–8 workers')
-    arms = panel_arms(placement, auxiliary)
+    arms = panel_arms(placement, auxiliary, handoff)
     if len(pins) != len(arms):
         raise ValueError('wrong number of pins')
     out.mkdir(exist_ok=False)
@@ -190,15 +205,15 @@ def run(ref, parent, runs, pins, out, workers, *, placement=False, auxiliary=Fal
     if (verify() != entries or counts['end_nll'] != 25476 or set(games) != {s for _, s in entries}
             or any(row['parent'][0] != len(target['games'][str(s)]) for s, row in games.items())):
         raise ValueError('incomplete handoffs')
-    result = compare(games, placement=placement, auxiliary=auxiliary)
+    result = compare(games, placement=placement, auxiliary=auxiliary, handoff=handoff)
     metrics = {n: {k: t[k]/v for k, v in counts.items()} for n, t in totals.items()}
-    if auxiliary:
+    if auxiliary or handoff:
         policy_check(result, metrics)
     for n in snapshots:
         np.testing.assert_allclose(metrics[n]['end_nll'], result['nll'][n], atol=2e-6)
     np.testing.assert_allclose(result['nll']['parent'], 1.18042, atol=1e-5)
     data = dict(revision=revision, parent=d.PARENT, receipts=dict(zip(arms, pins, strict=True)),
-                reference=CFG['end'], backend=d.BACKEND, workers=workers, threads=1, plan=AUX_PLAN if auxiliary else PLAN,
+                reference=CFG['end'], backend=d.BACKEND, workers=workers, threads=1, plan=HANDOFF_PLAN if handoff else AUX_PLAN if auxiliary else PLAN,
                 result=result, metrics=metrics, counts=counts, games=games, elapsed=time.monotonic()-start)
     d.publish(out/'DONE.json', lambda p: p.write_text(json.dumps(data, allow_nan=False)))
 
@@ -207,5 +222,6 @@ if __name__ == '__main__':
     args = sys.argv[1:]
     placement = args[:1] == ['--placement']
     auxiliary = args[:1] == ['--aux']
-    ref, parent, runs, *pins, out, workers = args[1:] if placement or auxiliary else args
-    run(Path(ref), Path(parent), Path(runs), pins, Path(out), int(workers), placement=placement, auxiliary=auxiliary)
+    handoff = args[:1] == ['--handoff']
+    ref, parent, runs, *pins, out, workers = args[1:] if placement or auxiliary or handoff else args
+    run(Path(ref), Path(parent), Path(runs), pins, Path(out), int(workers), placement=placement, auxiliary=auxiliary, handoff=handoff)

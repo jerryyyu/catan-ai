@@ -88,3 +88,24 @@ def test_auxiliary_cpu_receipts_and_policy_guard():
     for bad in [dict(audit, frozen=[]), dict(audit, device='mps'), dict(audit, declaration=0)]:
         with pytest.raises(ValueError):
             panel.validate('no_aux', bad, bad)
+
+
+def test_handoff_panel_uses_cpu_control_only():
+    games = {i: {'parent': [10, 1, 12], 'aux_control': [10, 1, 13], 'handoff': [10, 1, 12]}
+             for i in range(8)}
+    result = panel.compare(games, handoff=True)
+    assert result['arms']['handoff']['passed']
+    panel.policy_check(result, {n: dict(policy=1.02 if n == 'handoff' else 1., route_placement=1.)
+                                for n in games[0]})
+    assert not result['arms']['handoff']['passed']
+    with pytest.raises(ValueError):
+        panel.compare(games, auxiliary=True, handoff=True)
+    audit = dict(arm='handoff', weights=panel.order.weights('handoff'), steps=100000,
+                 config=panel.d.CONFIG, window=64, revision=dict(head=panel.HANDOFF_HEAD, dirty=False),
+                 parent=panel.d.PARENT, backend='cython', device='cpu', threads=1, rows=12800000,
+                 prefix_sha256=panel.order.PREFIX, order_sha256=panel.order.PREFIX,
+                 declaration=7673439491, value_scope='pre_end_turn', handoffs=20, masked_handoffs=5)
+    panel.validate('handoff', audit, audit)
+    for bad in [dict(audit, masked_handoffs=0), dict(audit, device='mps'), dict(audit, declaration=0)]:
+        with pytest.raises(ValueError):
+            panel.validate('handoff', bad, bad)
