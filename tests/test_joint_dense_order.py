@@ -35,6 +35,7 @@ def test_same_prefix_and_reproducible_shuffle(steps, monkeypatch):
 
     control, a = collect('control')
     assert control == expected
+    assert collect('slow_input') == (control, a)
     assert collect('slow_encoder') == (control, a)
     assert collect('light') == (control, a)
     assert collect('placement') == (control, a)
@@ -119,14 +120,15 @@ def test_handoff_retains_masked_turns_and_only_changes_value(monkeypatch):
     assert count > 0 and order.weights('handoff') == order.weights('aux_control')
 
 
-def test_slow_encoder_updates_only_shared_parameters_at_lower_rate():
+@pytest.mark.parametrize('input_only', [False, True])
+def test_slow_group_matches_reference_adamw(input_only):
     import copy
     import torch
 
-    assert order.weights('slow_encoder') == order.weights('aux_control')
+    assert order.weights('slow_input' if input_only else 'slow_encoder') == order.weights('aux_control')
     model = d.JointModel(d.board_layout(), width=64)
     original = copy.deepcopy(model)
-    opt = order.slow_optimizer(model)
+    opt = order.slow_optimizer(model, input_only=input_only)
     expected = dict(original.named_parameters())
     # Determine encoder membership independently from the forward computation.
     graph = torch.zeros(1, d.GLOBAL+1, model.project.in_features)
@@ -134,6 +136,8 @@ def test_slow_encoder_updates_only_shared_parameters_at_lower_rate():
     original.encode(graph, history).sum().backward()
     shared = {k for k, v in expected.items() if v.grad is not None}
     assert shared and 'node_position' in shared and 'action_kind.weight' not in shared
+    if input_only:
+        shared = {'project.weight', 'project.bias', 'kind.weight'}
     for group, rate in zip(opt.param_groups, (2e-6, 2e-5), strict=True):
         assert group['lr'] == rate and group['weight_decay'] == .01
         assert {k for k, v in model.named_parameters() if any(v is p for p in group['params'])} == (
@@ -153,4 +157,4 @@ def test_slow_encoder_updates_only_shared_parameters_at_lower_rate():
             assert torch.equal(v, expected[k])
     model.unclassified = torch.nn.Linear(1, 1)
     with pytest.raises(ValueError):
-        order.slow_optimizer(model)
+        order.slow_optimizer(model, input_only=input_only)
