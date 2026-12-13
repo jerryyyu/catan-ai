@@ -71,3 +71,35 @@ def test_worker():
     assert (first["winner"], first["turns"]) == expected[p.FIRST]
     assert first["policy_sha256"] != second["policy_sha256"]
     assert first["precision"] == second["precision"] == p.base.PRECISION
+
+
+def test_board_cancellation_and_zero_variance():
+    rows = sample()
+    rows[0]["decisions"][0] = dict(
+        seat=0, turn=43, changed=True, control="buy_dev", candidate="end_turn", outcome=dict(winner=1, turns=75)
+    )
+    rows[0]["decisions"][2]["outcome"]["winner"] = 1
+    rows[0]["lift"] = 0
+    r = p.summary(rows, "full500")
+    assert r["seat_wins_gained"] == r["seat_wins_lost"] == r["cancelled_boards"] == 1
+    assert r["nonzero_boards"] == r["board_sd"] == 0
+    assert r["changed_boards"] == 1
+    assert len(r["sensitivity"]["scenarios"]) == 9
+    for scenario in r["sensitivity"]["scenarios"]:
+        assert scenario["boards_per_policy"] > p.COUNT
+        assert scenario["worker_hours"] == pytest.approx(scenario["boards_per_policy"] / 3600)
+
+
+def test_normal_sensitivity_and_cost():
+    import math
+    from statistics import NormalDist
+
+    r = p.sensitivity(3)
+    for scenario in r["scenarios"]:
+        z = NormalDist().inv_cdf(.975) + NormalDist().inv_cdf(.90)
+        n = math.ceil((scenario["board_sd"] * z / scenario["lift"]) ** 2)
+        assert scenario["boards_per_policy"] == n
+        assert scenario["worker_hours"] == pytest.approx(n / 1200)
+    for bad in (0, -1, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="board cost"):
+            p.sensitivity(bad)

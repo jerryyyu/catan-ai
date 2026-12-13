@@ -11,6 +11,7 @@ import time
 import numpy as np
 import torch
 
+from catan_ai.power import required_clusters
 from scripts import joint_action_forks as forks, joint_stop_panel as s
 
 SPEC = s.SPEC.with_name("joint-172-action-pilot.json")
@@ -79,21 +80,47 @@ def collect(key):
     )
 
 
+def sensitivity(seconds_per_board):
+    """Cost scenarios only. Never estimate required N from sparse observed variance.
+
+    One candidate, two potentially dependent policies. Bonferroni for both
+    false positives and misses so the normal approximation targets at least
+    80% joint power for positive lower bounds. No point-estimate bar here.
+    """
+    if not np.isfinite(seconds_per_board) or seconds_per_board <= 0:
+        raise ValueError("invalid board cost")
+    scenarios = []
+    for sigma in (.05, .10, .20):
+        for lift in (.0025, .005, .01):
+            boards = required_clusters(sigma, lift, alpha=.025, power=.90)
+            scenarios.append(dict(
+                board_sd=sigma, lift=lift, boards_per_policy=boards,
+                worker_hours=boards * seconds_per_board / 3600,
+            ))
+    return dict(
+        method="normal approximation, sensitivity only, no admission or seed allocation",
+        one_sided_alpha_per_policy=.025, power_per_policy=.90, scenarios=scenarios,
+    )
+
+
 def summary(rows, policy):
     if len(rows) != COUNT or policy not in POLICIES:
         raise ValueError("incomplete panel")
     lifts = []
     eligible = changed = changed_boards = added_stops = removed_stops = 0
+    gains = losses = cancellation_boards = 0
     for seed, row in enumerate(rows, FIRST):
         if (
             row["seed"] != seed
             or row["policy"] != policy
             or row["winner"] not in range(4)
             or len(row["decisions"]) != 4
+            or not np.isfinite(row["seconds"]) or row["seconds"] <= 0
         ):
             raise ValueError("unexpected trunk")
         delta = 0
         before = changed
+        previous_swings = gains + losses
         for seat, r in enumerate(row["decisions"]):
             if r is None:
                 continue
@@ -113,7 +140,11 @@ def summary(rows, policy):
             changed += 1
             added_stops += r["candidate"] == "end_turn" and r["control"] != "end_turn"
             removed_stops += r["control"] == "end_turn" and r["candidate"] != "end_turn"
-            delta += int(out["winner"] == seat) - int(row["winner"] == seat)
+            swing = int(out["winner"] == seat) - int(row["winner"] == seat)
+            gains += swing > 0
+            losses += swing < 0
+            delta += swing
+        cancellation_boards += gains + losses > previous_swings and delta == 0
         changed_boards += changed > before
         if row["lift"] != delta / 4:
             raise ValueError("incorrect denominator")
@@ -121,8 +152,14 @@ def summary(rows, policy):
     x = np.array(lifts)
     rng = np.random.default_rng(CFG["bootstrap_seed"])
     draws = rng.choice(x, (CFG["draws"], COUNT))
+    cost = sum(r["seconds"] for r in rows)
     return dict(
         boards=COUNT,
+        seat_wins_gained=gains,
+        seat_wins_lost=losses,
+        cancelled_boards=cancellation_boards,
+        nonzero_boards=int(np.count_nonzero(x)),
+        sensitivity=sensitivity(cost / COUNT),
         eligible=eligible,
         missing=4 * COUNT - eligible,
         changed=changed,
@@ -133,7 +170,7 @@ def summary(rows, policy):
         lift=float(x.mean()),
         ci95=np.quantile(draws.mean(1), [0.025, 0.975]).tolist(),
         board_sd=float(x.std(ddof=1)),
-        worker_seconds=sum(r["seconds"] for r in rows),
+        worker_seconds=cost,
     )
 
 
