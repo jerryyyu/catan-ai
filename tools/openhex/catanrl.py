@@ -267,6 +267,8 @@ class CatanRLSeat:
         actions = result['actions']
         self.stats['native_fallbacks'] = result['native_fallbacks']
         self.stats['replay_mismatches'] = result['replay_mismatches']
+        if 'placeholder_winner' in result:  # the worker's replay ended on a placeholder win (catanrl_worker.py)
+            self.stats['placeholder_winner'] = result['placeholder_winner']
         if result['replay_mismatches']:
             self.stats['errors'] += 1
             raise RuntimeError('catanrl replay persistently differs from its OpenHex seat view')
