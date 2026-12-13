@@ -149,3 +149,62 @@ def test_rate_road_loss_ignores_masked_and_non_setup():
     graph.zero_()
     loss, n = panel.road_loss(pred, targets, graph)
     assert n == loss == 0
+
+
+@pytest.mark.parametrize('arm', panel.order.CPU_SHUFFLE)
+def test_cpu_mixing_identity(arm):
+    audit = dict(arm=arm, weights=panel.order.weights('aux_control'), steps=100000,
+                 config=panel.d.CONFIG, window=4096, revision=dict(head=panel.ORDER_RATE_HEAD, dirty=False),
+                 parent=panel.d.PARENT, backend='cython', device='cpu', threads=1, rows=12800000,
+                 prefix_sha256=panel.order.PREFIX, order_sha256=panel.order.MIXED)
+    if arm == 'slow_shuffle':
+        audit.update(panel.order.RATE)
+    audit.update(declaration=panel.ORDER_RATE_PLAN['declaration'])
+    panel.validate(arm, audit, audit)
+    for bad in [dict(audit, device='mps'), dict(audit, order_sha256=panel.order.PREFIX),
+                dict(audit, window=64), dict(audit, encoder_lr=2e-5), dict(audit, arm='shuffle')]:
+        with pytest.raises(ValueError):
+            panel.validate(arm, bad, bad)
+
+
+def test_joint_order_rate_contrasts_guard_each_single_intervention():
+    names = ('parent', 'aux_control', 'slow_encoder', 'cpu_shuffle', 'slow_shuffle')
+    metrics = {n: dict(policy=1., route_placement=1., setup_road=1.) for n in names}
+
+    def compare(losses):
+        games = {i: {n: [10, 0, v] for n, v in zip(names, losses, strict=True)} for i in range(9)}
+        return panel.order_rate_comparison(games, metrics)
+
+    scores = [10, 14, 13, 12, 10]
+    result = compare(scores)
+    assert result['passed']
+    assert result['contrasts']['interaction']['gain'] == pytest.approx(.1)
+    for i in (2, 3):
+        other = scores.copy()
+        other[i] = 10
+        assert not compare(other)['passed']
+    assert not compare([9, 14, 13, 12, 10])['passed']
+    for name in ('parent', 'aux_control'):
+        for metric in metrics[name]:
+            metrics[name][metric] = .95
+            assert not compare(scores)['passed']
+            metrics[name][metric] = 1.
+    metrics['slow_shuffle']['setup_road'] = float('nan')
+    with pytest.raises(ValueError, match='retention'):
+        compare(scores)
+
+
+def test_order_rate_weights_handoffs_and_resamples_whole_games():
+    names = ('parent', *panel.ORDER_RATE_ARMS)
+    metrics = {n: dict(policy=1., route_placement=1., setup_road=1.) for n in names}
+    games = {0: {n: [1, 0, 1] for n in names}, 1: {n: [9, 0, 12] for n in names}}
+    games[0]['slow_shuffle'][2] = 2
+    games[1]['slow_shuffle'][2] = 9
+    result = panel.order_rate_comparison(games, metrics)
+    assert result['nll']['slow_shuffle'] == pytest.approx(1.1)
+    assert result['contrasts']['vs_cpu_shuffle']['gain'] == pytest.approx(.2)
+    assert result['contrasts']['vs_cpu_shuffle']['lower'] == pytest.approx(-1)
+    assert not result['passed']
+    games[0]['slow_shuffle'][0] = 2
+    with pytest.raises(ValueError, match='paired'):
+        panel.order_rate_comparison(games, metrics)
