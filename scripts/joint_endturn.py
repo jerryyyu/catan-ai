@@ -29,8 +29,9 @@ def compare_event(data, index, inputs, target):
         raise ValueError('end-turn input differs from verified cache')
 
 
-def baseline(bot, replay, data):
-    extractor = JointExtractor(replay)
+def baseline(bot, replay, data, *, extractor=None, driver=fold_steps):
+    if extractor is None:
+        extractor = JointExtractor(replay)
     rows = []
 
     def capture(state, action):
@@ -53,7 +54,7 @@ def baseline(bot, replay, data):
         rows.append(dict(index=i, seat=seat, turn=obs.turn, points=obs.players[seat].public_points,
                          t12s=float(np.exp(-np.logaddexp(0., -logit)))))
 
-    final = fold_steps(replay, capture)
+    final = driver(replay, capture)
     if not rows or len(extractor.rows) != len(data['labels']):
         raise ValueError('incomplete game')
     winner = final.winner.value
