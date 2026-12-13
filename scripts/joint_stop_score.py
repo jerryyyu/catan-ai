@@ -18,7 +18,12 @@ fit = s.fit
 CACHE = "e66f56abe5320180d62e1d30c60aa73b80e234db"
 BASE = "d330a59f0c0e7e57798eddcf572886773bd032ff"
 CPU = "a33fb3b8853b6041ae2adc589d042a0d7e3a34c3"
+RATE = "7c2fc4ccaa4516a55f40283e2d204e470d1e6f81"
+ORDER_RATE = "0b807cd1c06c9d2bf733c3ae07a69ca1ab0d8c19"
 PRODUCERS = dict(
+    slow_encoder=RATE,
+    cpu_shuffle=ORDER_RATE,
+    slow_shuffle=ORDER_RATE,
     control=BASE,
     shuffle=BASE,
     light=BASE,
@@ -52,6 +57,7 @@ def pilot(arm, folder, pin, parent):
         weights["placement_value"] = 0
     if arm in ("no_belief", "no_aux"):
         weights["belief"] = 0
+    shuffled = arm in ("shuffle", "cpu_shuffle", "slow_shuffle")
     expected = dict(
         arm=arm,
         revision=dict(head=head, dirty=False),
@@ -59,14 +65,22 @@ def pilot(arm, folder, pin, parent):
         weights=weights,
         config=config,
         backend="cython",
-        device="cpu" if head == CPU or arm == "handoff" else "mps",
+        device="cpu" if head in (CPU, RATE, ORDER_RATE) or arm == "handoff" else "mps",
         rows=12800000,
         steps=100000,
         threads=1,
-        window=4096 if arm == "shuffle" else 64,
+        window=4096 if shuffled else 64,
         prefix_sha256=PREFIX,
-        order_sha256=MIXED if arm == "shuffle" else PREFIX,
+        order_sha256=MIXED if shuffled else PREFIX,
     )
+    if arm in ("slow_encoder", "slow_shuffle"):
+        expected.update(
+            encoder_lr=2e-6,
+            readout_lr=2e-5,
+            encoder_modules=["project", "kind", "node_position", "local", "history", "history_position", "global_attention"],
+        )
+    if head in (RATE, ORDER_RATE):
+        expected["declaration"] = 7675165713 if head == RATE else 7676549864
     if head == CPU:
         expected.update(declaration=7673108786, frozen=[k for k, v in weights.items() if not v])
     if arm == "handoff":
