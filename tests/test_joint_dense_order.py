@@ -62,6 +62,7 @@ def test_weight_isolation():
     base = d.CONFIG['weights'].copy()
     assert order.weights('control') == order.weights('shuffle') == base
     assert order.weights('light') == dict(base, value=.1, placement_value=.05)
+    assert order.weights('placement') == dict(base, placement_value=.05)
     assert d.CONFIG['weights'] == base
     with pytest.raises(ValueError):
         order.weights('other')

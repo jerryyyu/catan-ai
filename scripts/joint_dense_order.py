@@ -49,7 +49,7 @@ def batches(entries, archives, arm, audit, *, steps=STEPS, window=WINDOW):
     """Apply #307's exact truncation BEFORE the independent second shuffle."""
     width = d.CONFIG['games_per_block']
     size = d.CONFIG['batch']
-    if arm not in ARMS or window < width or window % width or steps <= 0:
+    if arm not in (*ARMS, 'placement') or window < width or window % width or steps <= 0:
         raise ValueError('invalid arm, window or steps')
     seed = d.CONFIG['seed']
     order = random.Random(seed)
@@ -97,12 +97,14 @@ def batches(entries, archives, arm, audit, *, steps=STEPS, window=WINDOW):
 
 
 def weights(arm):
-    if arm not in ARMS:
+    if arm not in (*ARMS, 'placement'):
         raise ValueError(arm)
     w = d.CONFIG['weights'].copy()
     if arm == 'light':
         for name in ('value', 'placement_value'):
             w[name] *= .1
+    elif arm == 'placement':
+        w['placement_value'] *= .1
     return w
 
 
