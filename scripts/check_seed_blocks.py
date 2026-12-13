@@ -9,6 +9,7 @@ ranges on all open experiment branches, not only main. Recognised fields: ``seed
 ``fresh_seeds``. Exits 1 when anything other than the ``--self`` configs overlaps [LO, HI].
 """
 import argparse
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -17,8 +18,41 @@ import sys
 MIN_SEED = 1_000_000
 
 
-def _sh(*args):
-    return subprocess.run(args, capture_output=True, text=True).stdout
+def _git(*args, data=None):
+    return subprocess.run(['git', *args], input=data, stdout=subprocess.PIPE, check=True).stdout
+
+
+def remote_configs():
+    """Snapshot tips, then read each unique JSON blob once, retaining every source name."""
+    tips = set(_git('for-each-ref', '--format=%(objectname)', 'refs/remotes').splitlines())
+    if not tips:
+        raise RuntimeError('no remote tips available for seed checks')
+    names = {}
+    for tip in sorted(tips):
+        listing = _git('ls-tree', '--full-tree', '-rz', tip.decode('ascii'), '--', 'experiments')
+        for entry in listing.split(b'\0'):
+            if not entry.endswith(b'.json'):
+                continue
+            meta, path = entry.split(b'\t', 1)
+            _, kind, oid = meta.split()
+            if kind == b'blob':
+                names.setdefault(oid, set()).add(path.rsplit(b'/', 1)[-1].decode())
+    if not names:
+        return
+    contents = io.BytesIO(_git('cat-file', '--batch', data=b'\n'.join(names)+b'\n'))
+    for oid, sources in names.items():
+        header = contents.readline().split()
+        if len(header) != 3 or header[:2] != [oid, b'blob']:
+            raise RuntimeError(f'cannot read config {oid!r}')
+        raw = contents.read(int(header[2]))
+        if contents.read(1) != b'\n':
+            raise RuntimeError('truncated git batch')
+        try:
+            config = json.loads(raw)
+        except ValueError:
+            continue
+        for source in sorted(sources):
+            yield config, source
 
 
 def declared(config, out, source):
@@ -57,14 +91,8 @@ def intervals(tree=None):
             except ValueError:
                 continue
         return sorted(set(out))
-    for branch in (b.strip() for b in _sh('git', 'branch', '-r').splitlines() if 'HEAD' not in b):
-        for name in _sh('git', 'ls-tree', '-r', '--name-only', branch, 'experiments').split():
-            if not name.endswith('.json'):
-                continue
-            try:
-                declared(json.loads(_sh('git', 'show', f'{branch}:{name}')), out, name.rsplit('/', 1)[-1])
-            except ValueError:
-                continue
+    for config, name in remote_configs():
+        declared(config, out, name)
     return sorted(set(out))
 
 
