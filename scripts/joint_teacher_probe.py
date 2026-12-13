@@ -3,6 +3,7 @@ from contextlib import ExitStack
 from collections import Counter
 import hashlib
 import json
+import math
 from pathlib import Path
 import sys
 import time
@@ -36,24 +37,50 @@ class Mirror:
         return result
 
 
+def confirmation(record, colors):
+    """Validate actor-relative tie order, strict margin and the partner on the wire."""
+    actor = record['actor']
+    rows = record['candidates']
+    partners = [r['partner'] for r in rows]
+    if (len(colors) != 4 or any(type(q) is not int or q == actor or q not in range(4) for q in partners)
+            or partners != sorted(set(partners), key=lambda q: (q-actor) % 4)):
+        raise ValueError('invalid confirmation slots')
+    if not math.isfinite(record['margin']) or any(not math.isfinite(r['gain']) for r in rows):
+        raise ValueError('invalid confirmation gain')
+    best = max(rows, key=lambda r: r['gain'], default=None)
+    expected = best['partner'] if best and best['gain'] > record['margin'] else None
+    if record['pick'] != expected or type(record['pick']) is not type(expected):
+        raise ValueError('confirmation score mismatch')
+    return None if expected is None else colors[expected].lower()
+
+
 def audit(polls, colors):
     ends = forced = 0
     for poll in polls:
         actor = colors.index(poll['color'])
         actions = poll['actions']
         picks = []
+        confirmations = []
         for record in poll['records']:
             if record['kind'] == 'unsupported':
                 raise ValueError('unsupported teacher action')
             if record['kind'] != 'policy':
                 if record['actor'] != actor:
                     raise ValueError('wrong trade seat')
+                if record['kind'] == 'confirm':
+                    confirmations.append(confirmation(record, colors))
                 continue
             if record['seats'][0] != actor:
                 raise ValueError('wrong policy seat')
             choice = record['menu'][record['ids'].index(record['pick'])][0]
             if choice == 'END_TURN':
                 picks.append(record)
+        # Counteroffers may have a partnerless confirmTrade without a judge call.
+        wire = [None if a['type'] == 'cancelTrade' else a['partner'] for a in actions
+                if a['type'] == 'cancelTrade' or (a['type'] == 'confirmTrade' and 'partner' in a)]
+        # Cancel with no eligible acceptee bypasses the judge entirely.
+        if confirmations != wire and (confirmations or wire != [None]):
+            raise ValueError('unmatched confirmation')
         actual = sum(a['type'] == 'endTurn' for a in actions)
         if actual != len(picks):
             raise ValueError('unmatched end turn')
@@ -88,7 +115,7 @@ def run(out):
     coverage = audit(mirror.polls, table.colors)
     if sum(len(poll['actions']) for poll in mirror.polls) != outcome['actions']:
         raise ValueError('wrong action count')
-    data = dict(coverage=coverage, seed=seed, revision=rev, backend=BACKEND, teacher=mirror.stock.identity,
+    data = dict(use='training-only', coverage=coverage, seed=seed, revision=rev, backend=BACKEND, teacher=mirror.stock.identity,
                 outcome=outcome, counts=counts, colors=table.colors, polls=mirror.polls,
                 seconds=time.monotonic()-start, truncated=False)
     raw = json.dumps(data, allow_nan=False, separators=(',', ':')).encode()

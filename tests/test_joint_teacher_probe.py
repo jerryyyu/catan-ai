@@ -34,3 +34,27 @@ def test_reconcile_forced_ends_per_poll():
         audit([poll], list('bcda'))
     with pytest.raises(ValueError, match='unmatched end turn'):
         audit([dict(poll, records=[]), dict(poll, actions=[])], list('abcd'))
+
+
+def test_confirmations_match_margin_slot_order_and_wire():
+    colors = list('abcd')
+    candidates = [dict(partner=3, gain=.25), dict(partner=0, gain=.25)]
+    record = dict(kind='confirm', actor=2, margin=.1, pick=3, candidates=candidates)
+    pick = dict(type='confirmTrade', partner='d')
+    end = dict(kind='policy', seats=[2], ids=[0], pick=0, menu=[['END_TURN', None]], forced=True)
+
+    def check(row, wire):
+        audit([dict(color='c', records=[row], actions=[wire]),
+               dict(color='c', records=[end], actions=[dict(type='endTurn')])], colors)
+
+    check(record, pick)
+    check(dict(record, margin=.25, pick=None), dict(type='cancelTrade'))
+    with pytest.raises(ValueError, match='confirmation score'):
+        check(dict(record, pick=0), dict(pick, partner='a'))
+    with pytest.raises(ValueError, match='confirmation slots'):
+        check(dict(record, candidates=candidates[::-1]), pick)
+    with pytest.raises(ValueError, match='unmatched confirmation'):
+        check(record, dict(pick, partner='b'))
+    check(dict(kind='trade_front', actor=2), dict(type='cancelTrade'))
+    with pytest.raises(ValueError, match='unmatched confirmation'):
+        check(dict(kind='trade_front', actor=2), pick)
