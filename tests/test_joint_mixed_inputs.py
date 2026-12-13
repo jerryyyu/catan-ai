@@ -1,10 +1,13 @@
+import sys
 from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from scripts import joint_mixed_inputs as m
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / "src")]
+from scripts import joint_mixed_inputs as m  # noqa: E402
 
 
 def test_order():

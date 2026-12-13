@@ -1,7 +1,11 @@
+import sys
+from pathlib import Path
 import numpy as np
 import pytest
 
-from scripts import joint_mixed_panel as m
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / "src")]
+from scripts import joint_mixed_panel as m  # noqa: E402
 
 
 def test_scores(monkeypatch):
