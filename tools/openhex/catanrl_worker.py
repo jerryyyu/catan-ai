@@ -61,6 +61,36 @@ def check_v2_rules():
         raise RuntimeError('native engine failed the active-turn victory fixture')
 
 
+def placeholder_winner(seat, victory_point_card):
+    """The color whose upstream replay win rests on placeholder victory point cards, else None.
+
+    OpenHex checks victory for the current player only, so another seat may hold ten points
+    off-turn (a Longest Road award moved by someone else's build) until its own turn. The
+    upstream replay re-deals placeholder victory point cards on the assumption that no seat
+    holds a winning count, which can hand that seat's card to the current player and make
+    it win the replay (seed 16131581, crl-ctl of devcard-d2-dev-v1). Only another seat's win
+    without a gameWon event, at fewer public points than the target, matches that case.
+    """
+    game = seat.replay.game
+    winner = game.winning_color
+    if seat.log.won is not None or winner is None:
+        return None
+    index = seat.colors.index(winner.name)
+    player = game.player(index)
+    public, cards = player.victory_points, player.development_cards[victory_point_card]
+    if index == seat.seat or public >= game.vps_to_win or public + cards < game.vps_to_win:
+        return None
+    return winner.name
+
+
+def awaits(state, color):
+    """Whether OpenHex waits on ``color``: its discard, or any other pending move of its turn."""
+    pending = state.get('pendingAction') or {}
+    if pending.get('type') == 'discardResources':
+        return color in (pending.get('players') or {})
+    return state.get('currentPlayer') == color
+
+
 def load_kernel(path, module_name, class_name):
     filename = Path(__file__).with_name(f'{module_name}.py')
     spec = importlib.util.spec_from_file_location(module_name, filename)
@@ -80,6 +110,7 @@ def main(spec, expected_core=None, variant=None, overlay=None, local_critic=None
         check_v2_rules()
     import torch
     from catanrl.bridge import openhex
+    from catanrl.bridge.position import VICTORY_POINT
     from catanrl.bridge.trading import TradeJudge
 
     if overlay and Path(openhex.__file__).resolve() != root / 'upstream/catanrl/bridge/openhex.py':
@@ -98,7 +129,7 @@ def main(spec, expected_core=None, variant=None, overlay=None, local_critic=None
             judge = factory(native, tight_batch=True, shared_topology=True, sparse=sparse, residual=residual)
         else:
             judge = factory(native, tight_batch=variant in ('openhex-v1-tight-batch', 'openhex-v2-tight-batch'))
-    seats, clocks = {}, {}
+    seats, clocks, aside = {}, {}, {}
     now = 0
     # One virtual second per poll matches the upstream daemon's default poll interval.
     # No wall-clock jitter influences trading, and no real sleeps enter the arena.
@@ -113,6 +144,7 @@ def main(spec, expected_core=None, variant=None, overlay=None, local_critic=None
             elif op == 'close':
                 seats.pop(cmd['id']).close()
                 clocks.pop(cmd['id'])
+                aside.pop(cmd['id'], None)
                 result = None
             elif op == 'step':
                 key = cmd['id']
@@ -121,17 +153,30 @@ def main(spec, expected_core=None, variant=None, overlay=None, local_critic=None
                 if key not in seats:
                     seats[key] = openhex.OpenHexSeat(native, key, cmd['state'], cmd['color'], judge=judge)
                 seat = seats[key]
-                for action, events in cmd['sent']:
-                    seat.sent(action, {'events': events})
-                seat.feed(cmd['events'])
-                if seat.over:
-                    raise RuntimeError('the upstream replay reports a winner while OpenHex is active')
-                try:
-                    plan = seat.plan(cmd['state'])
-                except (openhex.OpenHexError, ValueError, RuntimeError):
-                    # Match the released hosted daemon's fallback for a planning failure.
-                    plan = openhex.Plan(seat.fallback(cmd['state']))
-                actions = plan.actions if plan else []
+                if key not in aside:
+                    for action, events in cmd['sent']:
+                        seat.sent(action, {'events': events})
+                    seat.feed(cmd['events'])
+                    if seat.over:
+                        winner = placeholder_winner(seat, VICTORY_POINT)
+                        if winner is None:
+                            raise RuntimeError('the upstream replay reports a winner while OpenHex is active')
+                        aside[key] = winner
+                if key in aside:
+                    # The replay has ended on a placeholder win, and OpenHex ends the game at the off-turn
+                    # holder's turn. Like the released daemon (plan() is None once over), the seat stands
+                    # aside meanwhile: no game waits on its answers, only on its own moves.
+                    if awaits(cmd['state'], cmd['color']):
+                        raise RuntimeError(f'the upstream replay reports a placeholder win for {aside[key]} '
+                                           'while OpenHex awaits this seat')
+                    actions = []
+                else:
+                    try:
+                        plan = seat.plan(cmd['state'])
+                    except (openhex.OpenHexError, ValueError, RuntimeError):
+                        # Match the released hosted daemon's fallback for a planning failure.
+                        plan = openhex.Plan(seat.fallback(cmd['state']))
+                    actions = plan.actions if plan else []
                 if actions:
                     seat.check(cmd['state'])
                 else:
@@ -139,6 +184,8 @@ def main(spec, expected_core=None, variant=None, overlay=None, local_critic=None
                 result = {'actions': actions, 'upstream_ms': (perf_counter() - started) * 1000,
                           'native_fallbacks': seat.fallbacks,
                           'replay_mismatches': seat.stats.get('mismatches', 0)}
+                if key in aside:
+                    result['placeholder_winner'] = aside[key]
             else:
                 raise ValueError(f'unknown operation {op!r}')
             reply = {'result': result}
