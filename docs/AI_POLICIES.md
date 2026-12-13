@@ -213,6 +213,13 @@ The paired lift of +3.54 pp cleared the +3 pp bar, with adjusted bounds of +1.40
 (one-sided α = 0.05/16 per bound). The original #205 hybrid won 1,115/4,096 games.
 The descriptive difference versus #205 was +1.32 pp (−0.82 to +3.46 pp).
 This comparison leaves the Greedy result and held-out status unchanged.
+Both #283 and #294 used the OpenHex bridge. Its post-setup GLOBAL feature 11
+was zero, while native Release 13 originally supplied one (8 completed placements).
+The historical solo trace below predates the correction. The serving adapter
+now presents zero to the root and continuation policy after setup, preserving
+the engine counter and the original setup features. The arena results alone
+do not establish solo strength or equivalence of the two event histories.
+
 The verified #294 verdict SHA-256 is
 `d8c2773eb15ead2395ccfd004b5e283aab6eb3be82d312baab2c52bd456b63c8`.
 
