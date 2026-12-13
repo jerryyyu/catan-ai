@@ -81,3 +81,12 @@ class AcceleratedPicker(LazyPicker):
         for net in (self.net, self.setup_net):
             if net.dtype_name != 'float32' or net._native_engine is None:
                 raise ValueError('requires float32 Accelerate for both P1 and T12s')
+
+    def admission_identity(self):
+        from scripts.trace_hash import float32_identity
+
+        precision = float32_identity(self)
+        if precision != dict(tiles_dtype='float32', setup_dtype='float32',
+                             tiles_kernel='accelerate', setup_kernel='accelerate'):
+            raise ValueError('accelerated picker backend changed before admission')
+        return {**super().admission_identity(), 'lazy_picker': True, **precision}

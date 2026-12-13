@@ -40,3 +40,24 @@ def test_precision_scope_and_native_required(monkeypatch, bad):
 def test_native_history_path_is_excluded():
     with pytest.raises(ValueError, match='OpenHex'):
         AcceleratedPicker(None, None, {}, None)
+
+
+def test_admission_identifies_both_kernels_and_preserves_control():
+    from types import SimpleNamespace
+    from scripts.joint_rank import RankedPlanner
+
+    control = RankedPlanner.__new__(RankedPlanner)
+    fast = AcceleratedPicker.__new__(AcceleratedPicker)
+    for bot, dtype in ((control, 'float64'), (fast, 'float32')):
+        bot.clone_status = 'off'
+        for key in ('net', 'setup_net'):
+            setattr(bot, key, SimpleNamespace(dtype_name=dtype, meta={'npz_sha256': 'same'},
+                                               _native_engine=object() if bot is fast else None))
+    baseline = control.admission_identity()
+    identity = fast.admission_identity()
+    assert baseline != identity
+    assert identity == dict(baseline, lazy_picker=True, tiles_dtype='float32', setup_dtype='float32',
+                            tiles_kernel='accelerate', setup_kernel='accelerate')
+    fast.setup_net._native_engine = None
+    with pytest.raises(ValueError, match='backend changed'):
+        fast.admission_identity()
