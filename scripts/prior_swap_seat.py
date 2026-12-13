@@ -31,6 +31,10 @@ PINS = {
     # #307 dense step 900k
     'checkpoints/prior-d900': ('a658f3a584d45984210aaf73b7b9058a0ce612f6dc65fbb521c36b18c40b5aa0',
                                'c83a1aebabc84cad3c257c140af57cd741fdcb3d6b33197c2478212376996c1c'),
+    # policy-only continuation (#172; Ultra policy-only-172-out/policy_only_shuffle/snapshot.pt 3e34fc92...,
+    # DONE.json 0239f088...)
+    'checkpoints/prior-policy-only': ('37de711b6de843d822b24404e4f3d24f91c51ac229b9b84149ba0ccf40f87a5f',
+                                      '3d8420675c2b7615500af4dea658215e0f3c5e1a6b11a4cbbf23b1d7315613c5'),
     # Full500 (u500 2fa81873..., fit 69df66b5...), already screened as a hybrid in #299; offline reference only
     'checkpoints/prior-full500': ('9eefc89961c5a7192c1de44831e2ae2580ceb3fdf6088bb407fb827a1a7cd12b',
                                   '014e8d275e57f034f729f4bd42ed807fa13b76a76bce44708d4431df9d3cb201'),
