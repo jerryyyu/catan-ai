@@ -1,0 +1,339 @@
+"""OpenHex public-event card counting: native parity on matched boards, and the hidden-information boundary."""
+import copy
+from pathlib import Path
+import random
+import sys
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from catan_ai.card_planner import resource_estimates  # noqa: E402
+from catan_ai.engine import Game, RESOURCES  # noqa: E402
+from catan_ai.observation import Observation  # noqa: E402
+from tools.openhex.client import REFERENCE, LocalTable, hidden_info  # noqa: E402
+from tools.openhex.counting import CountedHistory, counted_view, reader  # noqa: E402
+from tools.openhex.decide import Bridge  # noqa: E402
+from tools.openhex.state import DEV_CARDS, reconstruct  # noqa: E402
+
+needs_openhex = pytest.mark.skipif(not (REFERENCE / 'openhex/engine.py').exists(), reason='needs local OpenHex')
+SEEDS = [172, *range(306, 323)]
+
+
+def _choices(native):
+    """Random trajectory moves the harness can mirror on both engines (no player trades or knights)."""
+    out = []
+    for a in native.actions:
+        if a['type'] == 'offer_trade':
+            continue
+        if a['type'] == 'play_development' and a['card'] == 'knight':
+            continue
+        if a['type'] == 'play_development' and a['card'] == 'year_of_plenty' and len(a['resources']) != 2:
+            continue
+        out.append(a)
+    return out
+
+
+class Matched:
+    """A native Game and an OpenHex LocalTable on the same board, driven by the same moves."""
+
+    def __init__(self, seed):
+        self.table = LocalTable(seed)
+        self.board = self.table.static_board()['board']
+        self.colors = self.table.colors
+        self.reads = [reader(self.table.client(c).get_events, self.colors, self.board, c) for c in self.colors]
+        self.table.client(self.colors[0]).enable_events()
+        self.game = Game.new(self.colors, seed)
+        self.rng = random.Random(seed)
+        self.bridge = Bridge()
+        self.started = False
+
+    def raw(self, start):
+        return self.table._events[start:]
+
+    def shell(self, seat):
+        shell, view, ctx = reconstruct(self.table.view(self.colors[seat])['state'], self.colors[seat], self.board)
+        if not self.started:
+            self.game.board, self.game.robber_tile = shell.board, shell.robber_tile
+            self.started = True
+        return shell, view, ctx
+
+    def submit(self, seat, action, shell, ctx):
+        """Mirror ``action`` (engine) on OpenHex; False when OpenHex refuses it (nothing applied)."""
+        game, color = self.game, self.colors[seat]
+        if action['type'] == 'discard':
+            wire = {'type': 'discardResources', 'resources': action['wire']}
+        else:
+            wire = self.bridge._translate(action, shell, None, seat, ctx)['action']
+        start = len(self.table._events)
+        if not self.table.submit(color, wire)['success']:
+            return False
+        events = self.raw(start)
+        if action['type'] == 'discard':
+            for resource in action['cards']:
+                game.apply(seat, {'type': 'discard', 'resource': resource})
+            return True
+        if action['type'] == 'roll':
+            rolled, = [e for e in events if e['type'] == 'diceRolled']
+            rolls = iter([rolled['die1'], rolled['die2']])
+            game.rng.randint = lambda a, b, rolls=rolls: next(rolls)
+        if action['type'] == 'steal':
+            stolen = [e for e in events if e['type'] == 'resourceStolen']
+            if stolen:
+                from tools.openhex.board import RESOURCE
+                name = RESOURCE[stolen[0]['resource']].value
+                game.rng.choice = lambda cards, name=name: next(c for c in cards if c.value == name)
+        if action['type'] == 'buy_development':
+            bought, = [e for e in events if e['type'] == 'devCardBought']
+            game.deck[-1] = DEV_CARDS[bought['card']]
+        game.apply(seat, action)
+        return True
+
+    def step(self):
+        """One mirrored move; returns (seat, native observation, reconstructed view) before it."""
+        game = self.game
+        seat = game.current
+        native = Observation.from_game(game, seat)
+        shell, view, ctx = self.shell(seat)
+        if game.phase == 'discard':
+            hand = dict(game.players[seat].resources)
+            cards = []
+            for _ in range(game.discard_remaining[seat]):
+                r = self.rng.choice([r for r in RESOURCES for _ in range(hand[r])])
+                hand[r] -= 1
+                cards.append(r.value)
+            from tools.openhex.board import RESOURCE_NAME
+            from catan_ai.engine import Resource
+            wire = {}
+            for c in cards:
+                wire[RESOURCE_NAME[Resource(c)]] = wire.get(RESOURCE_NAME[Resource(c)], 0) + 1
+            assert self.submit(seat, {'type': 'discard', 'cards': cards, 'wire': wire}, shell, ctx)
+            return seat, native, view
+        options = _choices(native)
+        if game.phase == 'actions':
+            # Bias toward ending the turn so games advance through many rolls.
+            ends = [a for a in options if a['type'] == 'end_turn']
+            options = ends * 3 + options
+        self.rng.shuffle(options)
+        for action in options:
+            if self.submit(seat, action, shell, ctx):
+                return seat, native, view
+        raise AssertionError(f'no mirrored move at {game.phase}')
+
+
+def _check_all_seats(m):
+    for s in range(4):
+        history = m.reads[s]()
+        native = Observation.from_game(m.game, s)
+        assert [e['action'] for e in history.events] == [e['action'] for e in native.events]
+        assert [e['counts'] for e in history.events] == [list(e['counts']) for e in native.events]
+        assert resource_estimates(history.events) == resource_estimates(native.events), s
+
+
+@needs_openhex
+@pytest.mark.parametrize('seed', SEEDS)
+def test_counted_estimates_equal_native(seed):
+    """Every seat's counted history folds to exactly the native ``resource_estimates`` after every move."""
+    m = Matched(seed)
+    kinds = set()
+    for _ in range(400):
+        if m.game.winner is not None:
+            break
+        seat, native, view = m.step()
+        kinds.update(e['action']['type'] for e in native.events)
+        _check_all_seats(m)
+        if m.game.winner is None:
+            seat = m.game.current
+            _, view, _ = m.shell(seat)
+            counted = counted_view(view, m.reads[seat]())
+            assert resource_estimates(counted.events) == resource_estimates(Observation.from_game(m.game, seat).events)
+    assert {'roll', 'build_settlement', 'build_road', 'steal', 'discard', 'bank_trade'} <= kinds or seed != 172
+
+
+def _policies(name, seed):
+    if name == 'planner_hybrid_158k':
+        from catan_ai import hybrid_serving as hs
+        if not all((hs.CHECKPOINTS / f'{s}.npz').exists() for s in ('u158',)):
+            pytest.skip('needs local release weights')
+        return [hs.make_hybrid(hs.PRIMARY, random.Random(seed + i)) for i in range(4)]
+    from catan_ai.bots import make_policy
+    return [make_policy(name, seed + i) for i in range(4)]
+
+
+@needs_openhex
+@pytest.mark.parametrize('policy', ['planner_pv2_tiles_va_t9', 'planner_hybrid_158k'])
+def test_counted_decisions_match_native(policy):
+    """Fixed trajectories: the counted bridge chooses what native play chooses; the snapshot often does not."""
+    pytest.importorskip('torch')
+    try:
+        _policies(policy, 0)
+    except (OSError, ValueError, ImportError) as exc:
+        pytest.skip(f'{policy} unavailable: {exc}')
+    total = counted_match = snapshot_match = 0
+    residual = []
+    for seed in SEEDS:
+        m = Matched(seed)
+        arms = {k: _policies(policy, seed) for k in ('native', 'counted', 'snapshot')}
+        for _ in range(160):
+            if m.game.winner is not None:
+                break
+            seat = m.game.current
+            if m.game.phase == 'actions':
+                native = Observation.from_game(m.game, seat)
+                _, view, _ = m.shell(seat)
+                counted = counted_view(view, m.reads[seat]())
+                want = arms['native'][seat].choose(native, seat)
+                got = arms['counted'][seat].choose(counted, seat)
+                old = arms['snapshot'][seat].choose(view, seat)
+                total += 1
+                counted_match += got == want
+                snapshot_match += old == want
+                if got != want:
+                    residual.append((seed, m.game.turn, want, got))
+            m.step()
+    print('DECISIONS', policy, 'counted', counted_match, 'snapshot', snapshot_match, 'of', total, residual[:5])
+    assert total >= 77
+    assert counted_match == total, residual[:5]
+
+
+# -- boundary ---------------------------------------------------------------------------------------------
+
+
+def _play_raw(seed, steps=300):
+    m = Matched(seed)
+    for _ in range(steps):
+        if m.game.winner is not None:
+            break
+        m.step()
+    return m
+
+
+def _history(raw, order, board, me):
+    history = CountedHistory(order, board, me)
+    filt = hidden_info().filter_event_for_player
+    from openhex.json_codec import convert_event_field_names
+    history.update([{'seq': i, 'event': convert_event_field_names(filt(copy.deepcopy(e), me))}
+                    for i, e in enumerate(raw)])
+    return history.events
+
+
+def _perturb(raw, me):
+    """Change only what ``me`` must not learn: other seats' steals among themselves, their discard cards and
+    their drawn development cards."""
+    out = copy.deepcopy(raw)
+    names = ['wood', 'brick', 'sheep', 'wheat', 'ore']
+    changed = 0
+    for e in out:
+        if e['type'] == 'resourceStolen' and me not in (e['player'], e['target']):
+            e['resource'] = names[(names.index(e['resource']) + 1) % 5]
+            changed += 1
+        elif e['type'] == 'resourcesDiscarded' and e['player'] != me:
+            n = sum(e['resources'].values())
+            e['resources'] = {'ore': n}
+            changed += 1
+        elif e['type'] == 'devCardBought' and e['player'] != me:
+            e['card'] = 'monopoly' if e['card'] != 'monopoly' else 'knight'
+            changed += 1
+    return out, changed
+
+
+@needs_openhex
+@pytest.mark.parametrize('seed', [172, 306, 309])
+def test_counted_view_ignores_hidden_information(seed):
+    m = _play_raw(seed)
+    raw = m.table._events
+    total = 0
+    for me in m.colors:
+        perturbed, changed = _perturb(raw, me)
+        total += changed
+        assert _history(perturbed, m.colors, m.board, me) == _history(raw, m.colors, m.board, me)
+    assert total > 0
+    # Opponent hands in the state never reach the counted view either.
+    seat = m.game.current
+    color = m.colors[seat]
+    state = m.table.view(color)['state']
+    _, view, _ = reconstruct(state, color, m.board)
+    history = m.reads[seat]()
+    leaked = copy.deepcopy(state)
+    for p in leaked['players']:
+        if p['color'] != color:
+            p['hand'] = {'ore': p['handSize']}
+            p['devCards'] = {'monopoly': 5}
+    _, leaked_view, _ = reconstruct(leaked, color, m.board)
+    assert counted_view(leaked_view, history).events == counted_view(view, history).events
+
+
+def test_hidden_steal_and_discard_carry_no_resource_deltas():
+    """Unit check without OpenHex: other seats' steals and discards fold like native (no deltas)."""
+    history = _bare_history()
+    history.consume({'type': 'resourceStolen', 'player': 'b', 'target': 'c'})
+    history.consume({'type': 'resourcesDiscarded', 'player': 'd', 'resources': {'ore': 2}})
+    history.consume({'type': 'resourceStolen', 'player': 'b', 'target': 'a', 'resource': 'ore'})
+    history.consume({'type': 'resourcesDiscarded', 'player': 'a', 'resources': {'ore': 1}})
+    kinds = [(e['action']['type'], 'resource_deltas' in e) for e in history.events]
+    assert kinds == [('steal', False), ('discard', False), ('discard', False), ('steal', True), ('discard', True)]
+    assert history.events[-1]['counts'] == [1, 5, 2, 1]
+
+
+def _bare_history(me=0, counts=(3, 3, 3, 3)):
+    from tools.openhex.state import Seats
+    history = CountedHistory.__new__(CountedHistory)
+    history.events, history.counts, history.turn = [], list(counts), 0
+    history.seats, history.me = Seats(['a', 'b', 'c', 'd']), me
+    history.dice, history.accepted, history.counters, history.cursor, history.mapping = True, {}, set(), -1, None
+    return history
+
+
+def test_player_trade_and_monopoly_deltas_are_public():
+    history = _bare_history(me=3)
+    history.consume({'type': 'tradeProposed', 'player': 'a', 'tradeId': 1, 'offering': {'wood': 2},
+                     'requesting': {'ore': 1}})
+    history.consume({'type': 'tradeAccepted', 'player': 'b', 'tradeId': 1})
+    history.consume({'type': 'tradeExecuted', 'player': 'a', 'partner': 'b', 'tradeId': 1,
+                     'offering': {'wood': 2}, 'requesting': {'ore': 1}})
+    history.consume({'type': 'monopolyPlayed', 'player': 'c', 'resource': 'ore', 'collected': {'b': 2}})
+    settle, monopoly = history.events[-2:]
+    assert settle['action'] == {'type': 'settle', 'partner': 1}
+    assert settle['resource_deltas'] == [{'lumber': -2, 'ore': 1}, {'lumber': 2, 'ore': -1}, {}, {}]
+    assert monopoly['resource_deltas'] == [{}, {'ore': -2}, {'ore': 2}, {}]
+    assert monopoly['counts'] == [2, 2, 5, 3]
+
+
+class _Inner:
+    diagnostics = {'identity': 'inner'}
+
+    def __init__(self):
+        self.seen = []
+
+    def choose(self, view, seat):
+        self.seen.append(view.events)
+        return {'type': 'end_turn'}
+
+
+def test_counted_policy_passes_native_views_through():
+    from tools.openhex.decide_counted import CountedPolicy
+    inner = _Inner()
+    policy = CountedPolicy(inner, read=lambda: pytest.fail('must not read the stream'))
+    game = Game.new(['a', 'b', 'c', 'd'], 3)
+    view = Observation.from_game(game, game.current)
+    policy.choose(view, game.current)
+    assert inner.seen == [view.events] and policy.last is None and policy.diagnostics == {'identity': 'inner'}
+
+
+@needs_openhex
+def test_counted_arena_seat_plays_a_healthy_game():
+    """The arena plugin seat (no arena change) counts cards at every decision, strictly, on a full game."""
+    pytest.importorskip('numpy')
+    from tools.openhex import arena
+    try:
+        from catan_ai.bots import make_policy
+        make_policy('planner_pv2_tiles_va_t9', 0)
+    except (OSError, ValueError, ImportError) as exc:
+        pytest.skip(f'served policy unavailable: {exc}')
+    spec = 'plugin:tools.openhex.decide_counted:make_seat:checkpoints/value_tiles_va_t9'
+    row, think = arena.play_game(172, 1, [spec, 'native:random', 'native:random', 'native:random'], max_actions=1500)
+    assert row['healthy'] and row['crash'] is None, row
+    counted = row['diagnostics'][1]
+    assert counted and all('events' in d['card_counting'] for d in counted)
+    assert any(d['decision'] == 'discard' for d in counted) or len(counted) > 20

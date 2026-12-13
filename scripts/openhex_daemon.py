@@ -10,6 +10,11 @@ discards and trade offers while not the current player, polls our trade offers f
 records every state snapshot it decided on, our decisions and replies, every submitted action with
 the server's answer (refusals included) and think times under ``runs/openhex/<game_id>/``.
 
+``--count-cards`` (off by default) plays the opt-in card-counting identity
+(``tools.openhex.decide_counted.CountedBridge``): the planner sees the native per-viewer hand history rebuilt
+from the server's seat-filtered event stream instead of the pinned hand snapshot. A decision whose history
+disagrees with the view falls back to the snapshot and its reply says so (``card_counting``).
+
 ``--replay runs/openhex/<game_id>`` re-runs the recorded decisions offline through the bridge (no
 network, no API key) and reports which replies differ.
 """
@@ -91,6 +96,9 @@ def run(client, bridge, *, mode: str = '4p', games: int | None = None, records: 
                 record_dir.mkdir(parents=True, exist_ok=True)
                 meta = {'game_id': game_id, 'policy': bridge.policy_name, 'seed': bridge.seed, 'mode': mode,
                         'started': time.strftime('%Y-%m-%dT%H:%M:%S%z')}
+                if getattr(bridge, 'events_for', None) is not None:
+                    from tools.openhex.decide_counted import IDENTITY
+                    meta['card_counting'] = IDENTITY
                 (record_dir / 'meta.json').write_text(json.dumps(meta, indent=2))
                 driver = SeatDriver(client, bridge, game_id, record_dir=record_dir, poll=poll,
                                     offer_wait=offer_wait, log=log)
@@ -130,7 +138,11 @@ def main(argv=None) -> int:
     parser.add_argument('--base-url', default=API_BASE)
     parser.add_argument('--records', type=Path, default=RECORDS)
     parser.add_argument('--replay', type=Path, help='replay a recorded game directory offline and exit')
+    parser.add_argument('--count-cards', action='store_true',
+                        help='opt-in identity: count cards from the seat-filtered event stream (default off)')
     args = parser.parse_args(argv)
+    if args.replay and args.count_cards:
+        parser.error('--count-cards cannot replay: recorded games do not keep the event stream')
     if args.replay:
         meta_path = args.replay / 'meta.json'
         meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
@@ -141,11 +153,15 @@ def main(argv=None) -> int:
         parser.error('--api-key is required (the daemon never registers a bot)')
     if args.mode != '4p':
         parser.error('the bridge plays 4-player games only (--mode 4p)')
-    bridge = Bridge(args.policy, seed=args.seed)
+    client = LadderClient(args.api_key, args.base_url)
+    if args.count_cards:
+        from tools.openhex.decide_counted import CountedBridge, ladder_events
+        bridge = CountedBridge(args.policy, seed=args.seed, events_for=ladder_events(client), strict=False)
+    else:
+        bridge = Bridge(args.policy, seed=args.seed)
     # Load the policy and make one throwaway decision now: fails at start-up, not mid-game, if the policy cannot load,
     # and moves the cold-start import + weight load out of the first ladder move. Decisions are unchanged.
     print(json.dumps({'warm': warm(bridge)}), file=sys.stderr)
-    client = LadderClient(args.api_key, args.base_url)
     try:
         run(client, bridge, mode=args.mode, games=args.games, records=args.records)
     except KeyboardInterrupt:
