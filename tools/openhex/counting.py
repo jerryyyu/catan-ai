@@ -23,6 +23,13 @@ Nothing else is read: no opponent hand, no development card drawn by another sea
 
 ``counted_view`` replaces the ``openhex_hands`` snapshot of a reconstructed observation with the counted
 history, after checking that the history's hand sizes equal the view's and that it folds to our exact hand.
+
+Discard debts (v2). On a 7, native ``Observation.discard_remaining`` lists every seat that still owes a
+discard (seat order; the seat being asked first). The pinned ``reconstruct`` sets only ours. The other debts
+are public: OpenHex's filtered state keeps ``pendingAction.players`` (color -> cards still owed) for every
+seat, as anyone can count hands over seven. ``public_debts`` reads exactly that field, and ``counted_view``
+restores the other seats' debts at a discard decision (``unified_graph_features`` sums all debts; the
+belief world copies the dict).
 """
 from __future__ import annotations
 
@@ -228,9 +235,40 @@ def counted_events(history: CountedHistory, view) -> tuple[dict, ...]:
     return tuple(events)
 
 
-def counted_view(view, history: CountedHistory):
-    """``view`` with its ``openhex_hands`` snapshot replaced by the counted per-viewer history."""
-    return replace(view, events=counted_events(history, view))
+def public_debts(state: dict, me: str) -> dict[int, int]:
+    """Engine seat -> cards still owed, for every seat in the public ``pendingAction`` of a discard.
+
+    Reads only ``turnOrder`` and ``pendingAction.players`` (public); empty outside a discard.
+    """
+    pending = state.get('pendingAction') or {}
+    if pending.get('type') != 'discardResources':
+        return {}
+    order = list(state['turnOrder'])
+    if me not in order:
+        raise CountingError(f'{me} is not seated in {order}')
+    return {order.index(color): int(n) for color, n in (pending.get('players') or {}).items() if int(n) > 0}
 
 
-__all__ = ['CountedHistory', 'CountingError', 'counted_events', 'counted_view', 'reader']
+def discard_debts(view, me: int, debts: dict[int, int]) -> dict[int, int]:
+    """Native-ordered ``discard_remaining`` at our discard decision: ours (from the view) first, then the
+    other public debtors in seat order. Our own debt in ``view`` is what is still owed after the cards this
+    decision already chose, so it may be below the public figure but never above it."""
+    own = view.discard_remaining.get(me)
+    if not own:
+        raise CountingError(f'discard view without a debt for seat {me}: {view.discard_remaining}')
+    if own > debts.get(me, 0):
+        raise CountingError(f'own debt {own} exceeds the public debt {debts.get(me)}')
+    return {me: own, **{s: n for s, n in sorted(debts.items()) if s != me}}
+
+
+def counted_view(view, history: CountedHistory, debts: dict[int, int] | None = None):
+    """``view`` with its ``openhex_hands`` snapshot replaced by the counted per-viewer history; at a discard
+    decision with ``debts`` (``public_debts``), also with every seat's public discard debt."""
+    out = replace(view, events=counted_events(history, view))
+    if debts is not None and view.phase == 'discard':
+        out = replace(out, discard_remaining=discard_debts(view, history.me, debts))
+    return out
+
+
+__all__ = ['CountedHistory', 'CountingError', 'counted_events', 'counted_view', 'discard_debts', 'public_debts',
+           'reader']

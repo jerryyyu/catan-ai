@@ -21,13 +21,13 @@ needs_openhex = pytest.mark.skipif(not (REFERENCE / 'openhex/engine.py').exists(
 SEEDS = [172, *range(306, 323)]
 
 
-def _choices(native):
-    """Random trajectory moves the harness can mirror on both engines (no player trades or knights)."""
+def _choices(native, knights=False):
+    """Random trajectory moves the harness can mirror on both engines (no player trades; knights opt-in)."""
     out = []
     for a in native.actions:
         if a['type'] == 'offer_trade':
             continue
-        if a['type'] == 'play_development' and a['card'] == 'knight':
+        if a['type'] == 'play_development' and a['card'] == 'knight' and not knights:
             continue
         if a['type'] == 'play_development' and a['card'] == 'year_of_plenty' and len(a['resources']) != 2:
             continue
@@ -38,7 +38,8 @@ def _choices(native):
 class Matched:
     """A native Game and an OpenHex LocalTable on the same board, driven by the same moves."""
 
-    def __init__(self, seed):
+    def __init__(self, seed, knights=False):
+        self.knights = knights
         self.table = LocalTable(seed)
         self.board = self.table.static_board()['board']
         self.colors = self.table.colors
@@ -64,6 +65,8 @@ class Matched:
         game, color = self.game, self.colors[seat]
         if action['type'] == 'discard':
             wire = {'type': 'discardResources', 'resources': action['wire']}
+        elif action['type'] == 'play_development' and action['card'] == 'knight':
+            return self._knight(seat, action, ctx)
         else:
             wire = self.bridge._translate(action, shell, None, seat, ctx)['action']
         start = len(self.table._events)
@@ -90,6 +93,24 @@ class Matched:
         game.apply(seat, action)
         return True
 
+    def _knight(self, seat, action, ctx):
+        """``playKnight`` carries the robber hex: mirror the knight and a random robber move together."""
+        from tools.openhex.board import point
+        probe = self.game.clone()
+        probe.apply(seat, action)
+        moves = [a for a in probe.legal_actions(seat) if a['type'] == 'move_robber'] if probe.winner is None else []
+        self.rng.shuffle(moves)
+        for move in moves or [None]:
+            wire = {'type': 'playKnight'}
+            if move is not None:
+                wire['hex'] = point(ctx['board_map'].tile_to_hex[move['tile']])
+            if self.table.submit(self.colors[seat], wire)['success']:
+                self.game.apply(seat, action)
+                if move is not None and self.game.winner is None:
+                    self.game.apply(seat, move)
+                return True
+        return False
+
     def step(self):
         """One mirrored move; returns (seat, native observation, reconstructed view) before it."""
         game = self.game
@@ -110,7 +131,7 @@ class Matched:
                 wire[RESOURCE_NAME[Resource(c)]] = wire.get(RESOURCE_NAME[Resource(c)], 0) + 1
             assert self.submit(seat, {'type': 'discard', 'cards': cards, 'wire': wire}, shell, ctx)
             return seat, native, view
-        options = _choices(native)
+        options = _choices(native, self.knights)
         if game.phase == 'actions':
             # Bias toward ending the turn so games advance through many rolls.
             ends = [a for a in options if a['type'] == 'end_turn']
@@ -196,6 +217,126 @@ def test_counted_decisions_match_native(policy):
     assert total >= 77
     assert counted_match == total, residual[:5]
 
+
+
+# -- development plays and multi-player discards (Codex #172 comment 7673475407) -------------------------
+
+def _plays(view):
+    return [e['action'].get('card') for e in view.events if e['action']['type'] == 'play_development']
+
+
+@needs_openhex
+def test_dev_plays_of_each_type_and_deck_availability_match_native():
+    """With knights mirrored too, the counted history carries every public play like native does: the deck
+    count the planners read (purchases < 25) and ``purchase_scoring.deck_prior`` (full deck minus our cards
+    and public plays) equal native at every decision. The pinned snapshot has the same purchase count but no
+    plays, so its deck prior is wrong once anyone has played a card (the #353 gap)."""
+    from catan_ai.purchase_scoring import deck_prior
+    played, snapshot_wrong, decisions = set(), 0, 0
+    for seed in SEEDS:
+        m = Matched(seed, knights=True)
+        for _ in range(400):
+            if m.game.winner is not None:
+                break
+            seat = m.game.current
+            native = Observation.from_game(m.game, seat)
+            _, view, _ = m.shell(seat)
+            counted = counted_view(view, m.reads[seat]())
+            buys = [sum(e['action']['type'] == 'buy_development' for e in v.events) for v in (native, counted, view)]
+            assert buys[0] == buys[1] == buys[2]
+            assert _plays(counted) == _plays(native)
+            assert deck_prior(counted, seat) == deck_prior(native, seat)
+            assert [(p.knights, p.development_count) for p in view.players] == \
+                [(p.knights, p.development_count) for p in native.players]
+            assert view.largest_army_holder == native.largest_army_holder
+            snapshot_wrong += deck_prior(view, seat) != deck_prior(native, seat)
+            played.update(_plays(native))
+            decisions += 1
+            m.step()
+            _check_all_seats(m)
+    assert played == {'knight', 'road_building', 'monopoly', 'year_of_plenty'}, played
+    assert snapshot_wrong > 0
+    print('PLAYS', decisions, 'decisions; snapshot deck prior wrong at', snapshot_wrong)
+
+
+@needs_openhex
+def test_discard_debts_of_every_seat_match_native():
+    """At every discard decision the counted view lists every seat's outstanding discard exactly as native
+    ``discard_remaining`` does (same seats, amounts and order), from the public ``pendingAction`` only; the
+    pinned reconstruction lists only ours."""
+    from tools.openhex.counting import public_debts
+    total = several = pinned_wrong = 0
+    for seed in SEEDS:
+        m = Matched(seed, knights=True)
+        for _ in range(400):
+            if m.game.winner is not None:
+                break
+            seat = m.game.current
+            if m.game.phase == 'discard':
+                native = Observation.from_game(m.game, seat)
+                color = m.colors[seat]
+                _, view, _ = m.shell(seat)
+                debts = public_debts(m.table.view(color)['state'], color)
+                counted = counted_view(view, m.reads[seat](), debts)
+                assert list(counted.discard_remaining.items()) == list(native.discard_remaining.items())
+                assert view.discard_remaining == {seat: native.discard_remaining[seat]}
+                total += 1
+                several += len(native.discard_remaining) > 1
+                pinned_wrong += view.discard_remaining != native.discard_remaining
+            m.step()
+    assert several >= 10 and pinned_wrong == several
+    print('DISCARDS', total, 'decisions;', several, 'with several debtors')
+
+
+class _Recorder:
+    def __init__(self):
+        self.debts = []
+
+    def choose(self, view, seat):
+        self.debts.append(dict(view.discard_remaining))
+        return view.actions[0]
+
+
+@needs_openhex
+def test_counted_bridge_discard_sees_every_public_debt():
+    """End to end through ``CountedBridge.decide``: every per-card discard step of a several-debtor 7 sees
+    the other seats' public debts and our own debt shrinking card by card."""
+    from tools.openhex.decide_counted import CountedBridge
+    for seed in SEEDS:
+        m = Matched(seed)
+        for _ in range(400):
+            if m.game.winner is not None:
+                break
+            if m.game.phase == 'discard' and len(m.game.discard_remaining) > 1:
+                seat = m.game.current
+                color = m.colors[seat]
+                others = {s: n for s, n in m.game.discard_remaining.items() if s != seat}
+                owed = m.game.discard_remaining[seat]
+                recorder = _Recorder()
+                source = (m.table.client(color).get_events, m.colors, m.board, color)
+                bridge = CountedBridge(factory=lambda _seed, r=recorder: r, events_for=lambda _g, s=source: s)
+                reply = bridge.decide(m.table.view(color)['state'], color, m.board, game_id='g')
+                assert reply['card_counting'].get('events') and 'fallback' not in reply['card_counting']
+                assert recorder.debts == [{seat: owed - i, **others} for i in range(owed)]
+                return
+            m.step()
+    pytest.fail('no several-debtor discard in the seed block')
+
+
+def test_public_debts_read_only_the_pending_discard():
+    from tools.openhex.counting import CountingError, discard_debts, public_debts
+    state = {'turnOrder': ['a', 'b', 'c', 'd'], 'pendingAction': {'type': 'discardResources',
+                                                                  'players': {'d': 5, 'b': 4}}}
+    assert public_debts(state, 'b') == {3: 5, 1: 4}
+    assert public_debts({**state, 'pendingAction': {'type': 'moveRobber'}}, 'b') == {}
+    assert public_debts({**state, 'pendingAction': None}, 'b') == {}
+
+    class View:
+        discard_remaining = {1: 3}
+    assert list(discard_debts(View, 1, {3: 5, 1: 4}).items()) == [(1, 3), (3, 5)]
+    View.discard_remaining = {1: 5}
+    with pytest.raises(CountingError):
+        discard_debts(View, 1, {3: 5, 1: 4})
 
 # -- boundary ---------------------------------------------------------------------------------------------
 

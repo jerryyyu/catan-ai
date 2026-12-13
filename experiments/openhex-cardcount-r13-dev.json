@@ -4,6 +4,7 @@
   "role": "dev",
   "status": "ready",
   "status_note": "Queued, not launched. Jerry approved queuing the card-counting screens 2026-12-12. No game under this declaration exists yet; the smoke under runs/ (gitignored) is admission evidence, never a measured result.",
+  "revision_note": "2026-12-13, before any game: the candidate identity is openhex-card-counting-v2. At a discard decision the counted view also carries every seat's public discard debt (OpenHex pendingAction.players), as native discard_remaining does; v1 carried only ours. Planner_hybrid_158k never reads graph features at a discard (0 of 203 discard decisions changed), so this aligns the input with native without changing the hypothesis or the bar.",
   "stage": "dev (paired OpenHex arena BRIDGE screen in two fields; control = Release 13 planner_hybrid_158k on the snapshot bridge): Release 13 with OpenHex card counting vs Release 13 with the hand snapshot",
   "declared": "2026-12-12, before any game of this declaration. Only the #336 unit tests (tests/test_openhex_counting.py) and a 2-game admission smoke were played; no measured arena game.",
   "amendments": [],

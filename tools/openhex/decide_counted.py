@@ -4,7 +4,9 @@
 policy is asked on a reconstructed OpenHex observation (its history is the single ``openhex_hands``
 snapshot), the snapshot is replaced by ``counting.counted_view``, the native-style per-viewer history built
 from our seat's filtered event stream. Any other observation (e.g. the daemon's warm-up on a native game)
-passes through unchanged. Each reply carries ``card_counting`` (events used, or the fallback reason).
+passes through unchanged. At a discard decision the view also gets every seat's public discard debt
+(``counting.public_debts`` of the decided state; v2). Each reply carries ``card_counting`` (events used, or
+the fallback reason).
 
 ``strict`` (default): a history that disagrees with the view raises, so the driver counts a bridge error.
 With ``strict=False`` (the ladder) the policy falls back to the pinned snapshot for that decision and the
@@ -21,10 +23,10 @@ policy name is accepted for local runs, which arena admission refuses. ``checkpo
 """
 from __future__ import annotations
 
-from .counting import CountingError, counted_view, reader
+from .counting import CountingError, counted_view, public_debts, reader
 from .decide import POLICY, Bridge
 
-IDENTITY = 'openhex-card-counting-v1'
+IDENTITY = 'openhex-card-counting-v2'   # v2: public discard debts of every seat
 STEM_POLICIES = {'checkpoints/value_tiles_va_t9': POLICY, 'checkpoints/u158': 'planner_hybrid_158k'}
 
 
@@ -39,12 +41,13 @@ class CountedPolicy:
     def __init__(self, inner, read, *, strict: bool = True):
         self.inner, self.read, self.strict = inner, read, strict
         self.last: dict | None = None
+        self.debts: dict[int, int] | None = None   # public discard debts of the state being decided
 
     def choose(self, view, seat):
         if not is_snapshot(view):
             return self.inner.choose(view, seat)
         try:
-            view = counted_view(view, self.read())
+            view = counted_view(view, self.read(), self.debts)
             self.last = {'identity': IDENTITY, 'events': len(view.events)}
         except (CountingError, KeyError, ValueError) as exc:
             if self.strict:
@@ -83,6 +86,7 @@ class CountedBridge(Bridge):
     def decide(self, state, me, board, *, game_id, **kw):
         policy = self.policy_for(game_id)
         policy.last = None
+        policy.debts = public_debts(state, me)
         reply = super().decide(state, me, board, game_id=game_id, **kw)
         if policy.last is not None:
             reply['card_counting'] = policy.last
