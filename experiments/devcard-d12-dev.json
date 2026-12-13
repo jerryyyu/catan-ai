@@ -1,153 +1,154 @@
 {
- "kind": "openhex-arena",
- "name": "devcard-d12-dev",
- "role": "dev",
- "status": "predeclared",
- "status_note": "The arena refuses any status but 'ready'. Jerry flips status to 'ready' (no other field changes) to launch; until then no game under this declaration exists or may be produced.",
- "stage": "dev (paired OpenHex arena STRENGTH screen in two fields; control = Release 13 planner_hybrid_158k): DEV-CARD D1+D2 (dev-buy candidates and scored dev-card play) vs Release 13",
- "declared": "2026-12-12, before any game of this declaration. Only the seeded engine-native headroom diagnostic (scripts/devcard_headroom.py, runs/devcard-headroom-v1, seeds 16120000+264) and small test fixtures (tests/test_devcard_planner.py) were played; no arena game.",
- "amendments": [],
- "decision": "Jerry 2026-12-12: \"Yea to the dev card proposals\". Against catanrl-greedy Release 13 loses about 0.69 VP/game on development cards (VP cards -0.42, largest army -0.28; #241) and buys about 3.8 cards/game to its 4.7, while out-building it on settlements and roads.",
- "hypothesis": "Release 13 with switch D1+D2 (dev-buy candidates and scored dev-card play, src/catan_ai/devcard_planner.py) beats Release 13 by at least +1.5 pp win rate in both fields.",
- "candidate": "ours:planner_hybrid_158k_d12 = Release 13 (scripts.joint_rank.ServingPlanner, u158 0f60c29f..., picker {width 4, depth 5, prior_weight .05, max_penalty .15}) with devcard_planner.DevCardMixin switch D1+D2 in front; every other decision is the release's. Constants KNIGHT_TILES 3, ROAD_PAIRS 24, PREFIX_STEPS 3, declared before any game.",
- "control": "ours:planner_hybrid_158k (Release 13, served; hybrid_serving.RELEASES pins u158 npz 0f60c29f... and meta 00453f28...)",
- "family": {
-  "multiplicity_note": "Bonferroni over the three gated devcard screens (devcard-d1-dev, devcard-d2-dev, devcard-d12-dev): each gate's LCB is one-sided at alpha .05/3. Applied by arena.pair (analysis.alpha) and planned by arena.check_power (multiplicity).",
-  "siblings": [
-   "devcard-d1-dev",
-   "devcard-d2-dev",
-   "devcard-d12-dev"
-  ]
- },
- "multiplicity": 3,
- "seeds": [
-  16132048,
-  1024
- ],
- "seed_check": "python3 scripts/check_seed_blocks.py --tree . 16130000 16133071 (with the three devcard configs as --self) on 2026-12-12: 386 declared intervals, 0 overlap; 16120000-16120263 (the diagnostic block): 0 overlap. The all-remote-branches form (no --tree) did not finish in this session and must be rerun after git fetch origin before the status flips to ready. The three sibling blocks 16130000+1024, 16131024+1024, 16132048+1024 are disjoint, and disjoint from the diagnostic block 16120000+264.",
- "max_actions": 5000,
- "ladder_config": {
-  "victory_points": 10,
-  "discard_limit": 7,
-  "num_players": 4,
-  "robber_mode": "normal",
-  "dice_mode": "random"
- },
- "fields": {
-  "F-prod": "3x Release 13 (ours:planner_hybrid_158k)",
-  "F-crl": "3x catanrl-greedy: the qualified pinned public catanrl 4p release in its OpenHex v2 tight-batch seat (tools/openhex/catanrl.py; docs/CONTRACT.md 'Greedy seat for new screens')"
- },
- "artifacts": {},
- "matchups": [
-  {
-   "name": "prod-arm",
-   "candidate": "ours:planner_hybrid_158k_d12",
-   "opponents": [
-    "ours:planner_hybrid_158k",
-    "ours:planner_hybrid_158k",
-    "ours:planner_hybrid_158k"
-   ]
+  "kind": "openhex-arena",
+  "name": "devcard-d12-dev",
+  "role": "dev",
+  "status": "predeclared",
+  "status_note": "The arena refuses any status but 'ready'. Jerry flips status to 'ready' (no other field changes) to launch; until then no game under this declaration exists or may be produced.",
+  "stage": "dev (paired OpenHex arena STRENGTH screen in two fields; control = Release 13 planner_hybrid_158k): DEV-CARD D1+D2 (dev-buy candidates and scored dev-card play) vs Release 13",
+  "declared": "2026-12-12, before any game of this declaration. Only the seeded engine-native headroom diagnostic (scripts/devcard_headroom.py, runs/devcard-headroom-v1, seeds 16120000+264) and small test fixtures (tests/test_devcard_planner.py) were played; no arena game.",
+  "amendments": [],
+  "decision": "Jerry 2026-12-12: \"Yea to the dev card proposals\". Against catanrl-greedy Release 13 loses about 0.69 VP/game on development cards (VP cards -0.42, largest army -0.28; #241) and buys about 3.8 cards/game to its 4.7, while out-building it on settlements and roads.",
+  "hypothesis": "Release 13 with switch D1+D2 (dev-buy candidates and scored dev-card play, src/catan_ai/devcard_planner.py) beats Release 13 by at least +1.5 pp win rate in both fields.",
+  "candidate": "ours:planner_hybrid_158k_d12 = Release 13 (scripts.joint_rank.ServingPlanner, u158 0f60c29f..., picker {width 4, depth 5, prior_weight .05, max_penalty .15}) with devcard_planner.DevCardMixin switch D1+D2 in front; every other decision is the release's. Constants KNIGHT_TILES 3, ROAD_PAIRS 24, PREFIX_STEPS 3, declared before any game.",
+  "control": "ours:planner_hybrid_158k (Release 13, served; hybrid_serving.RELEASES pins u158 npz 0f60c29f... and meta 00453f28...)",
+  "family": {
+    "multiplicity_note": "Bonferroni over the three gated devcard screens (devcard-d1-dev, devcard-d2-dev, devcard-d12-dev): each gate's LCB is one-sided at alpha .05/3. Applied by arena.pair (analysis.alpha) and planned by arena.check_power (multiplicity).",
+    "siblings": [
+      "devcard-d1-dev",
+      "devcard-d2-dev",
+      "devcard-d12-dev"
+    ]
   },
-  {
-   "name": "prod-ctl",
-   "candidate": "ours:planner_hybrid_158k",
-   "opponents": [
-    "ours:planner_hybrid_158k",
-    "ours:planner_hybrid_158k",
-    "ours:planner_hybrid_158k"
-   ]
+  "multiplicity": 3,
+  "seeds": [
+    16132048,
+    1024
+  ],
+  "seed_check": "All remote branches (fetched 2026-12-12, #334 fast checker at 2d57e8a, which scans remote tips by blob): 16120000-16133071 overlaps only the three devcard blocks themselves (16130000+1024, 16131024+1024, 16132048+1024). The diagnostic block 16120000+264 is disjoint. Rerun after git fetch origin immediately before the status flips to ready.",
+  "max_actions": 5000,
+  "ladder_config": {
+    "victory_points": 10,
+    "discard_limit": 7,
+    "num_players": 4,
+    "robber_mode": "normal",
+    "dice_mode": "random"
   },
-  {
-   "name": "crl-arm",
-   "candidate": "ours:planner_hybrid_158k_d12",
-   "opponents": [
-    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
-    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
-    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
-   ]
+  "fields": {
+    "F-prod": "3x Release 13 (ours:planner_hybrid_158k)",
+    "F-crl": "3x catanrl-greedy: the qualified pinned public catanrl 4p release in its OpenHex v2 tight-batch seat (tools/openhex/catanrl.py; docs/CONTRACT.md 'Greedy seat for new screens')"
   },
-  {
-   "name": "crl-ctl",
-   "candidate": "ours:planner_hybrid_158k",
-   "opponents": [
-    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
-    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
-    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
-   ]
-  }
- ],
- "analysis": {
-  "alpha": 0.016666666666666666,
-  "variance_floor": 0.25
- },
- "pairing": "scripts/openhex_arena.py --verdict: seed-clustered paired normal per field (<field>-arm vs <field>-ctl), one-sided alpha .05/3, SD floor .25, identical seeds, lineups, source and backend; clean tree required (gate_eligible)",
- "gates": [
-  {
-   "field": "F-prod",
-   "candidate": "prod-arm",
-   "control": "prod-ctl",
-   "min_lcb": 0.0,
-   "min_point": 0.015,
-   "max_p95_ms": 2000,
-   "max_rejected": 0,
-   "alternative": 0.03,
-   "planning_sigma": 0.27,
-   "meaning": "DEV-CARD GATE (D1+D2 vs Release 13) in F-prod: paired point lift >= +1.5 pp and paired LCB > 0 at one-sided alpha .05/3 (Bonferroni over the three devcard screens), 0 rejected actions, per-decision p95 <= 2 s."
+  "artifacts": {},
+  "matchups": [
+    {
+      "name": "prod-arm",
+      "candidate": "ours:planner_hybrid_158k_d12",
+      "opponents": [
+        "ours:planner_hybrid_158k",
+        "ours:planner_hybrid_158k",
+        "ours:planner_hybrid_158k"
+      ]
+    },
+    {
+      "name": "prod-ctl",
+      "candidate": "ours:planner_hybrid_158k",
+      "opponents": [
+        "ours:planner_hybrid_158k",
+        "ours:planner_hybrid_158k",
+        "ours:planner_hybrid_158k"
+      ]
+    },
+    {
+      "name": "crl-arm",
+      "candidate": "ours:planner_hybrid_158k_d12",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+      ]
+    },
+    {
+      "name": "crl-ctl",
+      "candidate": "ours:planner_hybrid_158k",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+      ]
+    }
+  ],
+  "analysis": {
+    "alpha": 0.016666666666666666,
+    "variance_floor": 0.25
   },
-  {
-   "field": "F-crl",
-   "candidate": "crl-arm",
-   "control": "crl-ctl",
-   "min_lcb": 0.0,
-   "min_point": 0.015,
-   "max_p95_ms": 2000,
-   "max_rejected": 0,
-   "alternative": 0.03,
-   "planning_sigma": 0.27,
-   "meaning": "DEV-CARD GATE (D1+D2 vs Release 13) in F-crl: paired point lift >= +1.5 pp and paired LCB > 0 at one-sided alpha .05/3 (Bonferroni over the three devcard screens), 0 rejected actions, per-decision p95 <= 2 s."
-  }
- ],
- "gate_rule": "PASS only if every entry of gates passes, i.e. the arm passes in both fields (tools/openhex/arena.verdict: gate_eligible, lcb, point, p95_ms, rejected_actions). Fixed now, never changed after any result.",
- "power": {
-  "power": 0.8,
-  "alternative_effect": 0.03,
-  "planning_sigma": 0.27,
-  "gates": {
-   "F-prod": {
-    "alternative": 0.03,
+  "pairing": "scripts/openhex_arena.py --verdict: seed-clustered paired normal per field (<field>-arm vs <field>-ctl), one-sided alpha .05/3, SD floor .25, identical seeds, lineups, source and backend; clean tree required (gate_eligible)",
+  "gates": [
+    {
+      "field": "F-prod",
+      "candidate": "prod-arm",
+      "control": "prod-ctl",
+      "min_lcb": 0.0,
+      "min_point": 0.015,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.03,
+      "planning_sigma": 0.27,
+      "meaning": "DEV-CARD GATE (D1+D2 vs Release 13) in F-prod: paired point lift >= +1.5 pp and paired LCB > 0 at one-sided alpha .05/3 (Bonferroni over the three devcard screens), 0 rejected actions, per-decision p95 <= 2 s."
+    },
+    {
+      "field": "F-crl",
+      "candidate": "crl-arm",
+      "control": "crl-ctl",
+      "min_lcb": 0.0,
+      "min_point": 0.015,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.03,
+      "planning_sigma": 0.27,
+      "meaning": "DEV-CARD GATE (D1+D2 vs Release 13) in F-crl: paired point lift >= +1.5 pp and paired LCB > 0 at one-sided alpha .05/3 (Bonferroni over the three devcard screens), 0 rejected actions, per-decision p95 <= 2 s."
+    }
+  ],
+  "gate_rule": "PASS only if every entry of gates passes, i.e. the arm passes in both fields (tools/openhex/arena.verdict: gate_eligible, lcb, point, p95_ms, rejected_actions). Fixed now, never changed after any result.",
+  "power": {
+    "power": 0.8,
+    "alternative_effect": 0.03,
     "planning_sigma": 0.27,
-    "pass_probability_at_1024": 0.9233,
-    "pass_probability_at_bar_+0.015": 0.3631,
-    "point_threshold_at_1024": 0.01796
-   },
-   "F-crl": {
-    "alternative": 0.03,
-    "planning_sigma": 0.27,
-    "pass_probability_at_1024": 0.9233,
-    "pass_probability_at_bar_+0.015": 0.3631,
-    "point_threshold_at_1024": 0.01796
-   }
+    "gates": {
+      "F-prod": {
+        "alternative": 0.03,
+        "planning_sigma": 0.27,
+        "pass_probability_at_1024": 0.9233,
+        "pass_probability_at_bar_+0.015": 0.3631,
+        "point_threshold_at_1024": 0.01796
+      },
+      "F-crl": {
+        "alternative": 0.03,
+        "planning_sigma": 0.27,
+        "pass_probability_at_1024": 0.9233,
+        "pass_probability_at_bar_+0.015": 0.3631,
+        "point_threshold_at_1024": 0.01796
+      }
+    },
+    "joint_pass_probability_at_alternative": 0.8525,
+    "joint_pass_probability_at_bar": 0.1318,
+    "required_seeds_for_0.8": 925,
+    "planning_sigma_source": "paired per-seed SD (tools/openhex/arena.pair) of every candidate-vs-control pair in the latest completed two-field arena receipts, /Users/jerryyu/catan-receipts/critic-trades-v1 (production field and catanrl tight-batch field, 1024 seeds each): prod-a1 0.1828, prod-a2 0.2104, prod-p 0.1927, prod-pa2 0.1963, crl-a1 0.2106, crl-a2 0.2112, crl-p 0.2175, crl-pa2 0.2198 (range 0.183-0.220; scripts/screen_power.py reads evaluator receipts only, so the arena pairs were read directly). Planned at 0.27: above every measured SD and the 0.25 floor.",
+    "method": "catan_ai.power.family_pass_probability, paired_normal, one panel per field, multiplicity 3 (alpha .05/3), gates {minimum_paired_win_lift 0.015, minimum_paired_lcb 0} at true lift 0.03 in both fields, variance floor .25; enforced at admission by tools/openhex/arena.check_power (refuses below power)",
+    "note": "1,024 seeds. At 1,024 seeds LCB > 0 needs about +1.80 pp, which binds above the +1.5 pp point bar. The alternative +3 pp (bar + 1.5 pp) passes both fields with 0.852; a true lift equal to the bar passes both with 0.132."
   },
-  "joint_pass_probability_at_alternative": 0.8525,
-  "joint_pass_probability_at_bar": 0.1318,
-  "required_seeds_for_0.8": 925,
-  "planning_sigma_source": "paired per-seed SD (tools/openhex/arena.pair) of every candidate-vs-control pair in the latest completed two-field arena receipts, /Users/jerryyu/catan-receipts/critic-trades-v1 (production field and catanrl tight-batch field, 1024 seeds each): prod-a1 0.1828, prod-a2 0.2104, prod-p 0.1927, prod-pa2 0.1963, crl-a1 0.2106, crl-a2 0.2112, crl-p 0.2175, crl-pa2 0.2198 (range 0.183-0.220; scripts/screen_power.py reads evaluator receipts only, so the arena pairs were read directly). Planned at 0.27: above every measured SD and the 0.25 floor.",
-  "method": "catan_ai.power.family_pass_probability, paired_normal, one panel per field, multiplicity 3 (alpha .05/3), gates {minimum_paired_win_lift 0.015, minimum_paired_lcb 0} at true lift 0.03 in both fields, variance floor .25; enforced at admission by tools/openhex/arena.check_power (refuses below power)",
-  "note": "1,024 seeds. At 1,024 seeds LCB > 0 needs about +1.80 pp, which binds above the +1.5 pp point bar. The alternative +3 pp (bar + 1.5 pp) passes both fields with 0.852; a true lift equal to the bar passes both with 0.132."
- },
- "transfer_check": "Arena results here are OpenHex-bridge results. Before any promotion, a PASS needs a native (solo, engine-native) transfer check of the same arm vs Release 13 (#315/#316), declared separately on the model of Codex's #318 native screen harness (not edited here).",
- "admission": {
-  "enforced_by": "scripts/openhex_arena.py -> tools/openhex/arena.admit before any game (rc 2 on refusal)",
-  "checks": "no artifacts are declared; every ours seat loads under CATAN_ARENA_STRICT=1: Release 13 seats verify the u158 export, its metadata and the hash-pinned joint_* / tools.openhex dependencies (hybrid_serving.resolve), the t12s and P1 nets against value_arms_serving.RELEASE_NPZ, and seal admission_identity (devcard switch, value and setup npz); every catanrl seat is verified by tools/openhex/catanrl.identity and sealed; the seed count reaches power.power",
-  "launch": "uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_arena.py --config experiments/devcard-d12-dev.json --out runs/devcard-d12-dev-v1 --workers 30",
-  "verdict": "python scripts/openhex_arena.py --verdict experiments/devcard-d12-dev.json runs/devcard-d12-dev-v1 --out runs/devcard-d12-dev-v1/verdict.json",
-  "local_install": "the launching tree needs checkpoints/u158.npz (Release 13, never committed), the t12s and P1 exports, and the untracked catanrl install (runs/external/catanrl, runs/external/catanrl-openhex-v2, runs/catanrl-local-critics/critic-v1.py) or admission refuses."
- },
- "latency": {
-  "gate": "per-decision p95 <= 2000 ms for the gated candidate (arena.verdict)",
-  "reference": "engine-native smoke, pure-Python engine, D1+D2 at seat 0 vs 3x Release 13, seeds 7 and 11-16 on a Mac under load: candidate mean 14-21 ms per decision, max 256 ms."
- },
- "cost": "4 matchups x 1024 seeds x 4 rotations = 16,384 games per arm; the three sibling screens total 49,152 games (the control matchups are not shared across siblings because each has its own seed block).",
- "limitations": "Plans are scored on the card-counted world (our exact hand, opponents' hands estimated from public history, opponents' development cards as placeholders); a steal is averaged over the victim's estimated hand. The pre-roll knight keeps the served gate (robber on one of our producing tiles). The E expansion override still compares settlements against production's candidates only.",
- "next": "PASS: the arm needs the native transfer check (transfer_check) and any serving change is Jerry's decision. FAIL: recorded; the headroom receipt and dev_stats guide any revision under a new declaration."
+  "transfer_check": "Arena results here are OpenHex-bridge results. Before any promotion, a PASS needs a native (solo, engine-native) transfer check of the same arm vs Release 13 (#315/#316), declared separately on the model of Codex's #318 native screen harness (not edited here).",
+  "admission": {
+    "enforced_by": "scripts/openhex_arena.py -> tools/openhex/arena.admit before any game (rc 2 on refusal)",
+    "checks": "no artifacts are declared; every ours seat loads under CATAN_ARENA_STRICT=1: Release 13 seats verify the u158 export, its metadata and the hash-pinned joint_* / tools.openhex dependencies (hybrid_serving.resolve), the t12s and P1 nets against value_arms_serving.RELEASE_NPZ, and seal admission_identity (devcard switch, value and setup npz); every catanrl seat is verified by tools/openhex/catanrl.identity and sealed; the seed count reaches power.power",
+    "launch": "uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_arena.py --config experiments/devcard-d12-dev.json --out runs/devcard-d12-dev-v1 --workers 30",
+    "verdict": "python scripts/openhex_arena.py --verdict experiments/devcard-d12-dev.json runs/devcard-d12-dev-v1 --out runs/devcard-d12-dev-v1/verdict.json",
+    "local_install": "the launching tree needs checkpoints/u158.npz (Release 13, never committed), the t12s and P1 exports, and the untracked catanrl install (runs/external/catanrl, runs/external/catanrl-openhex-v2, runs/catanrl-local-critics/critic-v1.py) or admission refuses."
+  },
+  "latency": {
+    "gate": "per-decision p95 <= 2000 ms for the gated candidate (arena.verdict)",
+    "reference": "engine-native smoke, pure-Python engine, D1+D2 at seat 0 vs 3x Release 13, seeds 7 and 11-16 on a Mac under load: candidate mean 14-21 ms per decision, max 256 ms."
+  },
+  "cost": "4 matchups x 1024 seeds x 4 rotations = 16,384 games per arm; the three sibling screens total 49,152 games (the control matchups are not shared across siblings because each has its own seed block).",
+  "limitations": "Plans are scored on the card-counted world (our exact hand, opponents' hands estimated from public history, opponents' development cards as placeholders); a steal is averaged over the victim's estimated hand. The pre-roll knight keeps the served gate (robber on one of our producing tiles). The E expansion override still compares settlements against production's candidates only.",
+  "next": "PASS: the arm needs the native transfer check (transfer_check) and any serving change is Jerry's decision. FAIL: recorded; the headroom receipt and dev_stats guide any revision under a new declaration.",
+  "precision": "float64 NumPy in all arms. The control is the served Release 13 (float64), and the D variants wrap the same ServingPlanner, so candidate and control share precision and the comparison measures only the dev-card change. #323 default exception: switching both arms to float32 needs the #322 AcceleratedPicker wired under the D mixin, which is not in this PR."
 }
