@@ -1,0 +1,12 @@
+{
+  "role": "mixed-value-pilot",
+  "seeds": [15920000, 2048],
+  "shards": 32,
+  "rotations": 4,
+  "ordering": "sha256(mixed-172-v1:<decimal seed>)",
+  "dev_every": 4,
+  "boards_per_shard": [["HGGG", 32], ["HHGG", 8], ["HGHG", 8], ["HHHG", 8], ["GGGG", 8]],
+  "hybrid": "planner_hybrid_158k",
+  "greedy": "openhex-v2-tight-batch",
+  "max_actions": 5000
+}
