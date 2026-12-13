@@ -60,7 +60,12 @@ Score units (all natural-log units; non-finite values are written as the strings
   the first maximum. An immediate win is ``"inf"`` in ``raw`` and ``final`` (``math.inf`` in production);
   ``targets()`` accepts only finite scores, so the join must treat such rows explicitly.
 
-Usage (fixture only; bulk generation is a separate, declared run):
+Bulk runs (``experiments/s0-bulk.json``) tile each declared role block into ``shard_games``-sized shards, one
+process and one run directory per shard (``--shard ROLE INDEX``), so collection and ``verify_join`` buffer at
+most one shard's rows. Such a config pins ``tiles_accel`` (checked against ``CATAN_TILES_ACCEL`` and the loaded
+kernel) and ``fail_on_truncation`` (a truncated game aborts the shard before any artifact is written).
+
+Usage (fixture):
 
     scripts/cython_run.py -- .venv/bin/python scripts/s0_recorder.py \\
         --config experiments/s0-recorder-fixture.json --out runs/s0-fixture/float32 --tiles-dtype float32
@@ -74,6 +79,7 @@ import gzip
 import hashlib
 import json
 import math
+import os
 from collections.abc import Mapping
 from pathlib import Path
 import random
@@ -396,7 +402,36 @@ def _sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def run(config_path, out, tiles_dtype):
+def shard_range(cfg, shard=None):
+    """(role, start, count) of one run. Without ``shard`` the config declares exactly one split (fixture form).
+    With ``shard=(role, index)`` the role's block is tiled from its start into ``cfg['shard_games']``-game shards
+    (the last may be shorter); only ``cfg['shard_roles']`` are produced, so a reserve block never is."""
+    if shard is None:
+        if 'shard_games' in cfg:
+            raise ValueError('a sharded config runs only with --shard ROLE INDEX')
+        (role, (start, count)), = cfg['split'].items()
+        return role, start, count
+    role, index = shard
+    size = cfg.get('shard_games')
+    if (not isinstance(size, int) or isinstance(size, bool) or size < 1 or role not in cfg.get('shard_roles', ())
+            or not isinstance(index, int) or isinstance(index, bool)):
+        raise ValueError(f'config does not shard role {role!r}')
+    start, count = cfg['split'][role]
+    offset = index * size
+    if not 0 <= offset < count:
+        raise ValueError(f'{role} shard {index} is outside its {count}-game block')
+    return role, start + offset, min(size, count - offset)
+
+
+def check_pins(cfg, tiles_dtype, env):
+    """Refuse a run whose policy, dtype or Tiles kernel request differs from the config's pins."""
+    if cfg['policy'] != POLICY or tiles_dtype not in cfg['tiles_dtypes']:
+        raise ValueError('config does not declare this policy and dtype')
+    if 'tiles_accel' in cfg and cfg['tiles_accel'] != (env.get('CATAN_TILES_ACCEL') == '1'):
+        raise ValueError(f'config pins tiles_accel={cfg["tiles_accel"]}; CATAN_TILES_ACCEL disagrees')
+
+
+def run(config_path, out, tiles_dtype, shard=None):
     from catan_ai.engine import BACKEND
     from scripts.direct_shards import _verified_record
     from tools.openhex.arena import source_revision
@@ -408,9 +443,14 @@ def run(config_path, out, tiles_dtype):
     if revision['dirty'] or BACKEND != 'cython':
         raise ValueError('clean Cython checkout required (scripts/cython_run.py)')
     cfg = json.loads(Path(config_path).read_bytes())
-    if cfg['policy'] != POLICY or tiles_dtype not in cfg['tiles_dtypes']:
-        raise ValueError('config does not declare this policy and dtype')
-    (split, (start, count)), = cfg['split'].items()
+    check_pins(cfg, tiles_dtype, os.environ)
+    kernel = None
+    if cfg.get('tiles_accel'):
+        from catan_ai.tiles_value import native_accel_binary
+        kernel = native_accel_binary()  # verified against the native manifest, Accelerate required
+        if kernel is None:
+            raise ValueError('tiles_accel pinned but the verified Accelerate kernel is not active')
+    split, start, count = shard_range(cfg, shard)
     out.mkdir(parents=True)
     lines, rows, games, identity = [], [], [], None
     for seed in range(start, start + count):
@@ -419,6 +459,8 @@ def run(config_path, out, tiles_dtype):
         if any(i != ids[0] for i in ids) or (identity is not None and ids[0] != identity):
             raise ValueError(f'seed {seed}: loaded bot identity differs between seats or games')
         identity = ids[0]
+        if game.winner is None and cfg.get('fail_on_truncation'):
+            raise ValueError(f'seed {seed} truncated at turn {game.turn}; shard aborted, no artifact written')
         if tiles_dtype == 'float32' and set(identity['net_dtypes'].values()) != {'float32'}:
             raise ValueError(f'float32 declared, loaded {identity["net_dtypes"]}')
         lines.append(_verified_record(seed, [f'{POLICY}-{i}' for i in range(4)], game, moves, POLICY, identity))
@@ -437,14 +479,17 @@ def run(config_path, out, tiles_dtype):
         raise ValueError('source changed during the run')
     manifest = {'schema': SCHEMA, 'config': cfg, 'config_sha256': _sha(config_path), 'revision': revision,
                 'backend': BACKEND, 'policy': POLICY, 'bot_identity': identity, 'tiles_dtype': tiles_dtype,
-                'tiles_accel': __import__('os').environ.get('CATAN_TILES_ACCEL') == '1',
+                'tiles_accel': os.environ.get('CATAN_TILES_ACCEL') == '1',
+                'tiles_kernel': kernel and {'binary': Path(kernel).name, 'sha256': _sha(kernel)},
                 'picker': __import__('catan_ai.hybrid_serving', fromlist=['PICKER']).PICKER,
                 'feature_convention': FEATURE_CONVENTION, 'seed_split': {split: [start, count]},
+                'shard': None if shard is None else {'role': shard[0], 'index': shard[1],
+                                                     'shard_games': cfg['shard_games']},
                 'join_key': ['game_id', 'decision_index', 'seat'], 'rotation': 0,
                 'replay': {'path': replay.name, 'sha256': _sha(replay), 'format': 'catan-action-record-v2'},
                 'sidecar': {'path': sidecar.name, 'sha256': _sha(sidecar), 'rows': len(rows)},
                 'games': games, 'truncated': sum(g['truncated'] for g in games),
-                'uncertainty_interval': None, 'note': 'fixture: no gameplay-strength claim',
+                'uncertainty_interval': None, 'note': cfg.get('claim', 'fixture: no gameplay-strength claim'),
                 'elapsed_s': round(time.monotonic() - started, 1)}
     (out / 'manifest.json').write_text(json.dumps(manifest, indent=1, sort_keys=True, allow_nan=False))
     return manifest
@@ -456,6 +501,8 @@ def main(argv=None):
     parser.add_argument('--out', type=Path)
     parser.add_argument('--tiles-dtype', choices=('float32', 'float64'), default='float32',
                         help='t12s/T9/P1 tiles net precision (float32 = new-data default; served is float64)')
+    parser.add_argument('--shard', nargs=2, metavar=('ROLE', 'INDEX'),
+                        help='one shard of a sharded config (experiments/s0-bulk.json)')
     parser.add_argument('--verify', type=Path, help='check the join of an existing run directory')
     parser.add_argument('--compare', type=Path, nargs=2, help='trace and score parity of two runs')
     args = parser.parse_args(argv)
@@ -464,7 +511,8 @@ def main(argv=None):
     elif args.compare:
         print(json.dumps(compare_runs(*args.compare), indent=1))
     else:
-        m = run(args.config, args.out, args.tiles_dtype)
+        shard = None if args.shard is None else (args.shard[0], int(args.shard[1]))
+        m = run(args.config, args.out, args.tiles_dtype, shard)
         print(json.dumps({k: m[k] for k in ('replay', 'sidecar', 'truncated', 'elapsed_s')}))
 
 
