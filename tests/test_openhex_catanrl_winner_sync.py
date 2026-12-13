@@ -58,7 +58,7 @@ def test_awaits_only_the_current_seat_or_its_discard():
 
 @pytest.mark.skipif(not (catanrl.V2_ROOT.exists() and catanrl.LOCAL_CRITIC.is_file()),
                     reason='requires the hash-pinned CatanRL OpenHex v2 artifacts')
-def test_seat_stands_aside_after_an_off_turn_ten_and_fails_closed_on_its_move():
+def test_seat_stands_aside_after_an_off_turn_ten():
     fixture = json.loads(gzip.decompress(FIXTURE.read_bytes()))
     worker = catanrl.Runtime(catanrl.ROOT / 'runs/external/catanrl', 'openhex-v2-tight-batch')
     try:
@@ -70,7 +70,6 @@ def test_seat_stands_aside_after_an_off_turn_ten_and_fails_closed_on_its_move():
         assert result['replay_mismatches'] == 0
         idle = {**last, 'events': [], 'sent': []}
         assert worker.call(idle)['placeholder_winner'] == 'WHITE'
-        with pytest.raises(RuntimeError, match='placeholder win for WHITE while OpenHex awaits this seat'):
-            worker.call({**idle, 'state': {**last['state'], 'currentPlayer': 'red'}})
+        # A move OpenHex awaits from this seat is covered by test_openhex_catanrl_awaits_fallback.py.
     finally:
         worker.close()

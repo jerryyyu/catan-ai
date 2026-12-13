@@ -12,6 +12,11 @@ one-sided 1st-percentile bound = Bonferroni over 5 arms at .05):
 Reported: AUC, log loss, ECE10 per test set; the end-now diagnostic on endnow-v1 test rows when that root is
 complete. Anything missing leaves ``pass`` null; a smoke run never passes.
 
+Optional ``gate`` keys (value-t15c.json): ``reported_tests`` names test roots scored against the reference and
+reported, never gated; ``control`` = {``arm``, ``declaration``, ``tests``: {root: bar}} also pairs the arm against
+a matched control arm's full checkpoint (``runs/<its out_dir>/<arm>.pt``, trained under that declaration, its
+training roots checked as here) on each named test root, each a ``control_<root>_auc`` check (lower bound > bar).
+
     value_arms_gate.py --arm t9 --runs runs --xeval runs/value-arms-v1/t9-xeval.json \\
         --reference-xeval runs/value-arms-v1/reference-xeval.json --pv2-data runs/pv2-test-v2 --out runs/value-arms-v1/t9-gate.json
 """
@@ -89,6 +94,9 @@ def verdict(arm, gate, parts, xe, xr, binding):
     allb = gate['all_arms']
     checks = {f'{root}_auc': None if root not in parts else bool(parts[root]['lcb_1pct'] > bar)
               for root, bar in test_bars(gate).items()}
+    for root, bar in (gate.get('control') or {}).get('tests', {}).items():
+        part = (parts.get('control') or {}).get(root)
+        checks[f'control_{root}_auc'] = None if part is None else bool(part['lcb_1pct'] > bar)
     ok = not binding and xe is not None and xr is not None
     checks['xeval'] = bool(xe['eligible_for_next_gate'] and xe['pick_minus_served'] >= xr['pick_minus_served'] - allb['xeval_margin']) if ok else None
     cap = gate['capacity_arms']
@@ -113,6 +121,21 @@ def parity_check(cfg, arm, saved):
                 and ev.get('reference_pt_sha256') == cfg['reference']['pt_sha256']
                 and isinstance(ev.get('max_abs_logit_error'), (int, float)) and math.isfinite(ev['max_abs_logit_error'])
                 and ev['max_abs_logit_error'] <= decl['tolerance'])
+
+
+def load_control(torch, gate, runs):
+    """(declaration, checkpoint) of the matched control arm, or None; refuses anything but its full checkpoint."""
+    control = gate.get('control')
+    if not control:
+        return None
+    ccfg = json.loads((ROOT / 'experiments' / control['declaration']).read_text())
+    va.arm_spec(ccfg, control['arm'])
+    path = Path(runs) / ccfg.get('out_dir', 'value-arms-v1') / f'{control["arm"]}.pt'
+    saved = torch.load(path, weights_only=False, map_location='cpu')
+    if saved.get('value_arm') != control['arm'] or saved['config'] != ccfg or saved.get('smoke'):
+        raise ValueError(f'{path} is not a full {control["arm"]} checkpoint trained under {control["declaration"]}')
+    va.check_training(ccfg, control['arm'], saved, runs)
+    return ccfg, saved, va.sha256(path)
 
 
 def main(argv=None):
@@ -141,16 +164,19 @@ def main(argv=None):
         raise ValueError('reference is not the served checkpoint')
     ref = torch.load(ref_path, weights_only=False, map_location='cpu')
     device = ab.device_of(torch, args.device)
+    control = load_control(torch, gate, args.runs)
     nets = {}
-    for name, saved in (('new', new), ('ref', ref)):
+    for name, saved in (('new', new), ('ref', ref)) + ((('control', control[1]),) if control else ()):
         net = ab.make_net(torch, 'tiles', ab.layout(), size=saved.get('size'), phase='phase_vec' in saved['state'])
         net.load_state_dict(saved['state'])
         nets[name] = (net.to(device), saved)
     va.check_training(cfg, args.arm, new, args.runs)  # every training root, exactly (Codex HOLD @e19e5a1)
-    roots = va.check_roots(cfg, args.runs, list(test_bars(gate)))
+    control_tests = list((gate.get('control') or {}).get('tests', {}))
+    reported = list(gate.get('reported_tests', []))
+    roots = va.check_roots(cfg, args.runs, list(dict.fromkeys([*test_bars(gate), *control_tests, *reported])))
     if 'endnow' in cfg['roots'] and (args.runs / cfg['roots']['endnow']['shards'] / 'DONE.json').exists():
         roots.update(va.check_roots(cfg, args.runs, ['endnow']))  # end-now diagnostic, reported once complete
-    parts = {}
+    parts, control_parts = {}, {}
     for label, (path, split) in roots.items():
         test = ab.subsample(shards(path, 'test'), args.max_rows, 0)
         lo, n = split['test']
@@ -161,6 +187,8 @@ def main(argv=None):
                  for k, (net, s) in nets.items()}
         parts[label] = {**paired_auc(preds['new'], preds['ref'], test['y'].astype(np.float64), test['game']),
                         'test_identity': test['identity'], 'test_arrays_sha256': test['arrays_sha256']}
+        if control and label in control_tests + reported:
+            control_parts[label] = paired_auc(preds['new'], preds['control'], test['y'].astype(np.float64), test['game'])
     diagnostic = parts.pop('endnow', None)
     corpus = None
     if args.pv2_data is not None:
@@ -171,6 +199,9 @@ def main(argv=None):
     script = va.sha256(XEVAL_SCRIPT)
     binding = [f'new: {p}' for p in bind_xeval(xe, va.sha256(model), script, corpus)] + \
               [f'reference: {p}' for p in bind_xeval(xr, cfg['reference']['pt_sha256'], script, corpus)]
+    reported_parts = {label: parts.pop(label) for label in reported if label in parts and label not in test_bars(gate)}
+    if control:
+        parts['control'] = control_parts
     checks, passed = verdict(args.arm, gate, parts, xe, xr, binding)
     parity = parity_check(cfg, args.arm, new)
     if parity is not None:
@@ -180,7 +211,8 @@ def main(argv=None):
         passed = None
     out = {'arm': args.arm, 'declaration_sha256': va.sha256(args.config), 'script_sha256': va.sha256(__file__),
            'model_sha256': va.sha256(model), 'reference_sha256': cfg['reference']['pt_sha256'], 'parts': parts,
-           'endnow_diagnostic': diagnostic, 'checks': checks, 'pass': passed, 'smoke': smoke,
+           'endnow_diagnostic': diagnostic, 'reported_parts': reported_parts,
+           'control_sha256': control and control[2], 'checks': checks, 'pass': passed, 'smoke': smoke,
            'xeval': xe and {k: xe.get(k) for k in ('pick_minus_served', 'pick_minus_served_lcb95', 'eligible_for_next_gate',
                                                    'city_ranked_above_end_by_model')},
            'reference_xeval': xr and {k: xr.get(k) for k in ('pick_minus_served', 'city_ranked_above_end_by_model')},

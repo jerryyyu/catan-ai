@@ -3,7 +3,7 @@
 # in ONE pass through scripts/direct_shards.py on Cython, with v2 per-game move records (no later replay).
 #
 #   nohup scripts/launch_t14.sh <40-hex commit> > ~/catan-rank/runs/value-data-t14.log 2>&1 &
-#   T14_PART=b nohup scripts/launch_t14.sh <40-hex commit> > ~/catan-rank/runs/value-data-t14b.log 2>&1 &  # T14b
+#   T14_PART=b nohup scripts/launch_t14.sh <40-hex commit> > ~/catan-rank/runs/value-data-t14b.log 2>&1 &  # T14b, 22 workers
 #
 # The commit must set selected_policy (the launch commit, citing the #120 receipt) and status ready (Jerry's go);
 # scripts/t14_preflight.py refuses otherwise.
@@ -46,6 +46,10 @@ if [[ ${T14_PART:-} == b ]]; then  # T14b (experiments/value-data-t14b.json): th
   export CATAN_TILES_ACCEL=1
   RECEIPT=$RANK/runs/value-data-t14b-preflight.json
   QUALIFY=(--qualify 16)
+  # Codex HOLD on #408: T14b defaults to 22 workers (its declaration's launch_workers; the declared 'workers' stays
+  # T14's 30 for identity) and records the effective count in a separate run record before any game.
+  WORKERS=${T14_WORKERS:-22}
+  RUNREC=$RANK/runs/value-data-t14b-run.json
 elif [[ -n ${T14_PART:-} ]]; then
   echo "T14_PART must be unset or b: $T14_PART" >&2; exit 2
 fi
@@ -130,6 +134,12 @@ fi
 log "T9 trace ok: $TRACE"
 
 guard
+if [[ -n ${RUNREC:-} ]]; then  # the effective worker count, written exclusively before any game (DONE.json carries cfg's 30)
+  [[ ! -e $RUNREC ]] || { log "refusing: $RUNREC exists"; exit 3; }
+  printf '{"config": "%s", "source_revision": "%s", "effective_workers": %d, "declared_workers": 30, "started": "%s"}\n' \
+    "$CONFIG" "$REV" "$WORKERS" "$(stamp)" > "$RUNREC"
+  log "run record $RUNREC: effective_workers=$WORKERS"
+fi
 log "start: direct_shards $CONFIG workers=$WORKERS -> $OUT"
 set +e
 "$PY" scripts/cython_run.py -- "$PY" scripts/direct_shards.py --config "$CONFIG" --output "$OUT" --workers "$WORKERS" \

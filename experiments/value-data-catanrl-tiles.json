@@ -1,0 +1,52 @@
+{
+ "name": "value-data-catanrl-tiles",
+ "status": "ready",
+ "producer": "scripts/catanrl_value_rows.py",
+ "point": "end_turn",
+ "stride": 3,
+ "shard_games": 2000,
+ "world_policy": "planner_pv2_tiles_p1et_t12dev_explore",
+ "roots": [
+  {
+   "corpus": "catanrl continuation-400k (openhex-catanrl-selfplay, seeds 11600000+408000, variant openhex-v1-fused-residual)",
+   "corpus_done_sha256": "db0bb3957999e01bdc02fdd56b1a725b513afa9d094be2af938b908cfacf4b18",
+   "index_sha256": "129f5addd9d3ab7562a9598c8eafafbee8d508d3d5bb53c111cd013e93857a92",
+   "corpus_split": {
+    "train": [
+     0,
+     380000
+    ],
+    "test": [
+     380000,
+     20000
+    ]
+   },
+   "openhex_commit": "77febb9ff7c16335ec4e2d79009129a834ca400d"
+  }
+ ],
+ "max_turns": null,
+ "split": {
+  "train": [
+   90000000,
+   200000
+  ],
+  "test": [
+   90200000,
+   20000
+  ]
+ },
+ "status_note": "scripts/catanrl_value_rows.py refuses any status but 'ready'. Jerry flips status to 'ready' (no other field changes) to produce; until then no row under this declaration exists or may be produced.",
+ "stage": "data generation (native replay of an existing sealed corpus; no game is played)",
+ "purpose": "catanrl-Greedy self-play positions as native tiles value rows, the catanrl root of experiments/value-t15c.json (Jerry 2026-12-13: \"For t14, I would want to try catan rl data too\").",
+ "source_note": "The continuation-400k corpus of the unified lane's Full500 (catan-fleet-172/full500: milestone 100k + greedy 400k). On ultra: ~/Projects/catanrl-clean-native-134/runs/v1-clean-ultra-handoff/continuation-400k/{corpus,shards} (catan-fleet-172/greedy links the same shards). Every shard receipt (openhex-catanrl-selfplay-shard-v1, OpenHex 77febb9f, producer a5abec3c, config d46d6418...) is re-verified against the manifest by openhex_catanrl_value_rows.jobs before use.",
+ "split_note": "train: corpus train indices 0-199,999 (the first 200,000 of its 380,000 train games in seed order) as game ids 90000000+i. test: the corpus's own final test (indices 380,000-399,999, 20,000 games) as 90200000+j, never trained on. Corpus train indices 200,000-379,999 are verified and unused (reserve for a later scale-up). The milestone corpus is not read: its 5,000 held-out games are the unified lane's DEV (corpus_usage exclude_from_later_training) and its 95,000 train games come from an earlier producer variant (openhex-v1-tight-batch). No catanrl DEV or TEST game enters training. The id block overlaps no native seed block.",
+ "size_choice": "200,000 games (~4.2M rows at the audited 21.1 rows/game), between T13 (9.46M rows) and T10/original/onpolicy (~2.36M each): large enough to move a from-scratch fit if catanrl transfers, ~13% of t15c's rows so it cannot swamp the native roots, and bounded by memory: t15c holds ~31.6M rows (~78 GiB float16) in value_arms.load_bounded on ultra's 96 GiB, while all 380,000 corpus train games (~8.0M rows) would need ~88 GiB with no headroom.",
+ "replay": "Native lockstep replay (scripts/catanrl_value_rows.py docstring): reference engine and native Game.apply step together; after every OpenHex action every hand, piece, development card, knight count, award, robber hex, deck and winner must agree, or the producer refuses the whole run (native_replay_failures must be 0).",
+ "view": "Rows mirror direct_shards._walk at end_turn: Observation.for_policy(game, seat, policy) (actor-filtered native view with native history: steals and discards private, drawn cards private, trades public) and the declared policy's _world (UnifiedPlanner._world, the T14 producer's; bound without weights, identity asserted). Native semantics, not the bridge view: no setup-counter feature (encoder v2 has none), no bridge history loss or dev-deck miscount (#353). Unexecuted OpenHex trade proposals and answers leave no native event.",
+ "precision": "No network is evaluated: features are encoder-v2 arithmetic on the native state and leaf/shared are NaN, so float32 Accelerate (#323) does not apply and there is no tiles dtype to match.",
+ "fidelity_audit": "2026-12-13, local, before declaring (scripts/catanrl_value_rows.py --audit): 1,000 games of this corpus (the first 200 of shard 0 and 800 of shard 9, read from a local copy of the same shard files) replayed natively in lockstep: 1,000/1,000 faithful on Cython and on the Python engine, 63,058 end_turns, 21,022 rows (21.02 rows/game), 0.18 s/game on Cython. The first pass failed 23/1,000 on one rule gap (a knight that wins by largest army: native ends the game at the card, OpenHex still places the robber in that action); handled explicitly (no row can see a finished game's robber), then every audited game replayed faithfully. The producer still refuses the whole run on any failure. Re-run after the Codex HOLD on #401 made the development-card comparison strict (native held == OpenHex devCards, which already count cards bought this turn; bought-this-turn compared separately): again 1,000/1,000 faithful on Cython and Python, 63,058 end_turns, 21,022 rows.",
+ "cost": "Cython, one core: 0.19 s/game (200-game audit) -> 220,000 games = ~42,000 cpu-s, ~23 min on 30 ultra cores plus a serial corpus verify pass (all 400,000 replays are hashed). ~21.1 rows/game -> ~4.22M train + ~0.42M test rows; compressed npz measured 147 bytes/row -> ~0.7 GB on disk (~12 GB as float16 in memory).",
+ "workers": 30,
+ "note": "Predeclared 2026-12-13 before any row was produced. Declaration and code only: nothing has been replayed at scale, trained or gated. A changed corpus, budget, stride or world policy is a new declaration.",
+ "ready_note": "Status ready 2026-12-13 (Claude; Jerry authorized Claude learning runs and asked to use all compute). Producer, split, size and fidelity check unchanged. Runs on Ultra's idle CPU alongside T14b; workers is a pool size and changes no row; the effective count is recorded in the run log."
+}
