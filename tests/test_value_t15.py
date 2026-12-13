@@ -68,9 +68,10 @@ def test_t14a_and_t14b_partition_t14_and_keep_its_test_block():
     assert {f'{k}.json': v for k, v in a['partial_of']['sidecar_sha256'].items()} == joint['sidecars']
     assert a['partial_of']['bot_identity'] == joint['bot_identity']
     assert sorted(train_value_v2.expected_shards(a, 'train')) == sorted(a['partial_of']['sidecar_sha256'])
-    # T14b is not producible until Jerry flips status; then its effective config is its own shard declaration
+    # T14b is producible only once its status is ready (flipped 2026-12-13); the gate still refuses predeclared
+    assert b['status'] == 'ready'
     with pytest.raises(ValueError, match="not 'ready'"):
-        direct_shards.build_effective_config(b)
+        direct_shards.build_effective_config({**b, 'status': 'predeclared'})
     made = direct_shards.build_effective_config({**b, 'status': 'ready'})
     assert made['policy'] == b['selected_policy']
     assert all(made.get(k) == b.get(k) for k in train_value_v2.DATA_KEYS)
@@ -163,6 +164,11 @@ def test_only_t14b_declares_float32_accelerate():
     assert 'QUALIFY=(--qualify 16)' in block and 'RECEIPT=$RANK/runs/value-data-t14b-preflight.json' in block
     assert 'TRACE=$(env -u CATAN_TILES_ACCEL "$PY" scripts/cython_run.py -- "$PY" scripts/trace_hash.py' in text
     assert '(set -o noclobber; printf' in text
+    # Codex HOLD on #408: b defaults to its declared launch_workers and records the effective count before any game
+    assert b['launch_workers'] == 22 and b['workers'] == _load('value-data-t14.json')['workers'] == 30
+    assert 'WORKERS=${T14_WORKERS:-22}' in block and 'WORKERS=${T14_WORKERS:-30}' in text[:text.index(block)]
+    assert 'RUNREC=$RANK/runs/value-data-t14b-run.json' in block
+    assert text.index('"effective_workers": %d') < text.index('scripts/direct_shards.py --config')
 
 
 @pytest.mark.parametrize('environ', [{}, {'CATAN_TILES_ACCEL': '0'}])
@@ -177,7 +183,7 @@ def test_t14b_preflight_refuses_missing_acceleration(environ):
 def test_t14b_preflight_takes_the_flag_and_legacy_still_refuses_it():
     import t14_preflight
     with pytest.raises(SystemExit, match="not 'ready'"):  # past the flag check, stopped by the status
-        t14_preflight.check(_load('value-data-t14b.json'), environ={'CATAN_TILES_ACCEL': '1'})
+        t14_preflight.check({**_load('value-data-t14b.json'), 'status': 'predeclared'}, environ={'CATAN_TILES_ACCEL': '1'})
     legacy = {**_load('value-data-t14.json'), 'status': 'ready',
               'selected_policy': 'planner_pv2_tiles_p1et_t12dev_explore'}
     with pytest.raises(SystemExit, match='refusing: CATAN_TILES_ACCEL=1 is set'):
