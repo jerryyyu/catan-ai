@@ -109,3 +109,43 @@ def test_handoff_panel_uses_cpu_control_only():
     for bad in [dict(audit, masked_handoffs=0), dict(audit, device='mps'), dict(audit, declaration=0)]:
         with pytest.raises(ValueError):
             panel.validate('handoff', bad, bad)
+
+
+def test_rate_panel_parent_and_control_guards():
+    games = {i: {'parent': [10, 1, 12], 'aux_control': [10, 1, 13], 'slow_encoder': [10, 1, 12]}
+             for i in range(8)}
+    for ref in ('parent', 'aux_control'):
+        for key in ('route_placement', 'policy'):
+            result = panel.compare(games, rate=True)
+            assert result['arms']['slow_encoder']['passed']
+            metrics = {k: dict(policy=1., route_placement=1.) for k in games[0]}
+            metrics[ref][key] = .98
+            panel.policy_check(result, metrics)
+            v = result['arms']['slow_encoder']
+            assert not v['passed']
+            assert v['parent_ok'] == (ref != 'parent')
+            assert v['policy_ok'] == (ref != 'aux_control')
+    with pytest.raises(ValueError):
+        panel.compare(games, handoff=True, rate=True)
+    audit = dict(arm='slow_encoder', weights=panel.order.weights('aux_control'), steps=100000,
+                 config=panel.d.CONFIG, window=64, revision=dict(head=panel.RATE_HEAD, dirty=False),
+                 parent=panel.d.PARENT, backend='cython', device='cpu', threads=1, rows=12800000,
+                 prefix_sha256=panel.order.PREFIX, order_sha256=panel.order.PREFIX, **panel.order.RATE)
+    panel.validate('slow_encoder', audit, audit)
+    for bad in [dict(audit, encoder_lr=2e-5), dict(audit, readout_lr=2e-6),
+                dict(audit, encoder_modules=[]), dict(audit, device='mps')]:
+        with pytest.raises(ValueError):
+            panel.validate('slow_encoder', bad, bad)
+
+
+def test_rate_road_loss_ignores_masked_and_non_setup():
+    import torch
+    graph = torch.zeros(3, panel.d.GLOBAL+1, 16)
+    graph[:2, panel.d.GLOBAL, panel.d.SETUP[1]] = 1
+    pred = {'policy': torch.zeros(3, 2)}
+    targets = {'policy': torch.tensor([1, -100, 0])}
+    loss, n = panel.road_loss(pred, targets, graph)
+    assert n == 1 and loss.item() == pytest.approx(.69314718)
+    graph.zero_()
+    loss, n = panel.road_loss(pred, targets, graph)
+    assert n == loss == 0

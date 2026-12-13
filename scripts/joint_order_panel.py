@@ -18,6 +18,7 @@ from scripts import joint_dense_order as order
 from scripts.joint_panels import CFG, recipe
 
 d = order.d
+RATE_HEAD = '7c2fc4ccaa4516a55f40283e2d204e470d1e6f81'
 HANDOFF_HEAD = '50afa2343a3bf38b77fe3f82d6fe99fbf7426e60'
 AUX_HEAD = 'a33fb3b8853b6041ae2adc589d042a0d7e3a34c3'
 PLACEMENT_HEAD = '3549fdb9aa9fba7718e37130683c3ad8525032db'
@@ -32,6 +33,15 @@ AUX_PLAN = dict(PLAN, declaration=7673108786, one_sided_alpha=.05/3, policy_limi
 
 
 HANDOFF_PLAN = dict(AUX_PLAN, declaration=7673439491, one_sided_alpha=.05)
+
+
+RATE_PLAN = dict(AUX_PLAN, declaration=7675165713, one_sided_alpha=.05, references=['parent', 'aux_control'])
+
+
+def design(auxiliary, handoff, rate):
+    if rate:
+        return RATE_PLAN
+    return HANDOFF_PLAN if handoff else AUX_PLAN if auxiliary else PLAN
 
 
 def read(path, digest):
@@ -51,6 +61,8 @@ def validate(arm, receipt, embedded):
         expected.update(device=AUX_PLAN['device'], revision=dict(head=AUX_HEAD, dirty=False),
                         declaration=AUX_PLAN['declaration'],
                         frozen=[k for k, v in expected['weights'].items() if not v])
+    if arm == 'slow_encoder':
+        expected.update(device='cpu', revision=dict(head=RATE_HEAD, dirty=False), **order.RATE)
     if arm == 'handoff':
         n, masked = embedded.get('handoffs'), embedded.get('masked_handoffs')
         if type(n) is not int or type(masked) is not int or not 0 < masked < n <= expected['rows']:
@@ -111,6 +123,8 @@ def score(root, entries, snapshots):
                     for k in pred:
                         torch.testing.assert_close(pred[k], full[k], atol=2e-5, rtol=2e-5)
                 stats = d.metrics(pred, y, x[2], torch.tensor(ends), panel=panel[name])
+                if 'slow_encoder' in snapshots:
+                    stats['setup_road'] = road_loss(pred, y, x[0])
                 for k, (loss, n) in stats.items():
                     totals[name][k] += float(loss)
                     if name == 'parent':
@@ -126,10 +140,17 @@ def score(root, entries, snapshots):
     return counts, totals, games
 
 
-def compare(games, *, placement=False, auxiliary=False, handoff=False):
+def road_loss(pred, y, graph):
+    # The placement route only covers settlement picks. Roads use the ordinary policy.
+    mask = graph[:, d.GLOBAL, d.SETUP[1]].bool() & (y['policy'] >= 0)
+    loss = torch.nn.functional.cross_entropy(pred['policy'][mask], y['policy'][mask], reduction='sum')
+    return loss, mask.sum()
+
+
+def compare(games, *, placement=False, auxiliary=False, handoff=False, rate=False):
     """Resample the same games for all challengers. Weight each end turn equally."""
-    names = ('parent', *panel_arms(placement, auxiliary, handoff))
-    plan = HANDOFF_PLAN if handoff else AUX_PLAN if auxiliary else PLAN
+    names = ('parent', *panel_arms(placement, auxiliary, handoff, rate))
+    plan = design(auxiliary, handoff, rate)
     a = np.asarray([[row[n] for n in names] for row in games.values()])
     if (not np.isfinite(a).all() or (a < 0).any() or (a[:, :, 0] == 0).any()
             or not (a[:, :, 0] == a[:, :1, 0]).all()):
@@ -150,7 +171,11 @@ def compare(games, *, placement=False, auxiliary=False, handoff=False):
     return dict(reproduced=reproduced, nll=dict(zip(names, means, strict=True)), arms=result)
 
 
-def panel_arms(placement, auxiliary, handoff=False):
+def panel_arms(placement, auxiliary, handoff=False, rate=False):
+    if rate:
+        if placement or auxiliary or handoff:
+            raise ValueError('choose one panel')
+        return ('aux_control', 'slow_encoder')
     if handoff:
         if placement or auxiliary:
             raise ValueError('choose one panel')
@@ -166,15 +191,19 @@ def policy_check(result, metrics):
     for arm, verdict in result['arms'].items():
         verdict['policy_ok'] = all(metrics[arm][k] <= AUX_PLAN['policy_limit'] * metrics['aux_control'][k]
                                    for k in ('policy', 'route_placement'))
+        if arm == 'slow_encoder':
+            verdict['parent_ok'] = all(metrics[arm][k] <= RATE_PLAN['policy_limit'] * metrics['parent'][k]
+                                       for k in ('policy', 'route_placement'))
+            verdict['passed'] = verdict['passed'] and verdict['parent_ok']
         verdict['passed'] = verdict['passed'] and verdict['policy_ok']
 
 
-def run(ref, parent, runs, pins, out, workers, *, placement=False, auxiliary=False, handoff=False):
+def run(ref, parent, runs, pins, out, workers, *, placement=False, auxiliary=False, handoff=False, rate=False):
     start = time.monotonic()
     revision = d.source_revision()
     if revision['dirty'] or d.BACKEND != 'cython' or workers not in range(1, 9):
         raise ValueError('requires clean Cython and 1–8 workers')
-    arms = panel_arms(placement, auxiliary, handoff)
+    arms = panel_arms(placement, auxiliary, handoff, rate)
     if len(pins) != len(arms):
         raise ValueError('wrong number of pins')
     out.mkdir(exist_ok=False)
@@ -205,15 +234,17 @@ def run(ref, parent, runs, pins, out, workers, *, placement=False, auxiliary=Fal
     if (verify() != entries or counts['end_nll'] != 25476 or set(games) != {s for _, s in entries}
             or any(row['parent'][0] != len(target['games'][str(s)]) for s, row in games.items())):
         raise ValueError('incomplete handoffs')
-    result = compare(games, placement=placement, auxiliary=auxiliary, handoff=handoff)
+    result = compare(games, placement=placement, auxiliary=auxiliary, handoff=handoff, rate=rate)
     metrics = {n: {k: t[k]/v for k, v in counts.items()} for n, t in totals.items()}
-    if auxiliary or handoff:
+    if rate and (counts['setup_road'], counts['route_placement'], counts['policy']) != (3208, 3208, 116322):
+        raise ValueError('unexpected action coverage')
+    if auxiliary or handoff or rate:
         policy_check(result, metrics)
     for n in snapshots:
         np.testing.assert_allclose(metrics[n]['end_nll'], result['nll'][n], atol=2e-6)
     np.testing.assert_allclose(result['nll']['parent'], 1.18042, atol=1e-5)
     data = dict(revision=revision, parent=d.PARENT, receipts=dict(zip(arms, pins, strict=True)),
-                reference=CFG['end'], backend=d.BACKEND, workers=workers, threads=1, plan=HANDOFF_PLAN if handoff else AUX_PLAN if auxiliary else PLAN,
+                reference=CFG['end'], backend=d.BACKEND, workers=workers, threads=1, plan=design(auxiliary, handoff, rate),
                 result=result, metrics=metrics, counts=counts, games=games, elapsed=time.monotonic()-start)
     d.publish(out/'DONE.json', lambda p: p.write_text(json.dumps(data, allow_nan=False)))
 
@@ -223,5 +254,6 @@ if __name__ == '__main__':
     placement = args[:1] == ['--placement']
     auxiliary = args[:1] == ['--aux']
     handoff = args[:1] == ['--handoff']
-    ref, parent, runs, *pins, out, workers = args[1:] if placement or auxiliary or handoff else args
-    run(Path(ref), Path(parent), Path(runs), pins, Path(out), int(workers), placement=placement, auxiliary=auxiliary, handoff=handoff)
+    rate = args[:1] == ['--rate']
+    ref, parent, runs, *pins, out, workers = args[1:] if placement or auxiliary or handoff or rate else args
+    run(Path(ref), Path(parent), Path(runs), pins, Path(out), int(workers), placement=placement, auxiliary=auxiliary, handoff=handoff, rate=rate)
