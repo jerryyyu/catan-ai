@@ -4,6 +4,7 @@ from dataclasses import replace
 import math
 
 from catan_ai.engine import Game
+from catan_ai.local_checkpoint import select_parameter_checkpoint
 from catan_ai.observation import Observation
 from scripts.joint_native_critic import NativeCritic, critic, first, polished
 
@@ -28,6 +29,34 @@ def disagreement(arms):
     return {name: plans[i] for name, i in picks.items()}
 
 
+def complete_disagreement(arms, seat):
+    """Rank only plans ready for a forced handoff, without looking at the real game."""
+    def eligible(world):
+        # Engine actions phase always offers end_turn. Other phases may require
+        # e.g. free roads even after the final action in a scored sequence.
+        return world.winner == seat or (
+            world.winner is None and world.current == seat and world.phase == 'actions'
+        )
+
+    filtered = {name: [] for name in ARMS}
+    if set(arms) != set(ARMS):
+        raise ValueError('missing critic')
+    for group in zip(*(arms[name] for name in ARMS), strict=True):
+        plan = group[0][0]
+        if any(seq != plan for seq, _, _ in group):
+            raise ValueError('different candidate menus')
+        if any(math.isnan(v) or v == -math.inf for _, v, _ in group):
+            raise ValueError('bad critic score')
+        if len({eligible(world) for _, _, world in group}) != 1:
+            raise ValueError('different handoff eligibility')
+        if eligible(group[0][2]):
+            for name, row in zip(ARMS, group, strict=True):
+                filtered[name].append(row)
+    if not any(not row[0] for row in filtered['t12s']):
+        raise ValueError('missing immediate handoff')
+    return disagreement(filtered)
+
+
 class Probe(NativeCritic):
     observing = False
     fork = None
@@ -38,7 +67,7 @@ class Probe(NativeCritic):
             arms = {'t12s': rows}
             for name, obs in (('native', view), ('zero', replace(view, setup_index=0))):
                 arms[name] = polished.score(critic(), obs, seqs, base_world, view.events)
-            self.fork = disagreement(arms)
+            self.fork = complete_disagreement(arms, seat)
         return rows
 
 
@@ -77,6 +106,7 @@ def finish(game, bots):
 
 
 def fixture():
+    select_parameter_checkpoint()
     # Reuse #316. Diagnostic only. No seed sweep, model fitting or production changes.
     seed = 172
     game = Game.new(list('abcd'), seed)

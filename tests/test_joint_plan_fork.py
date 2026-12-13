@@ -1,3 +1,4 @@
+import math
 from pathlib import Path
 import sys
 
@@ -46,3 +47,29 @@ def test_reused_board():
     assert len(set(result['first_move_groups'])) >= 2
     assert set(result['outcomes']) == set(ARMS)
     assert all(r['winner'] in range(4) for r in result['outcomes'].values())
+
+
+def test_only_complete_plans_can_trigger_a_fork():
+    from types import SimpleNamespace
+    from scripts.joint_plan_fork import complete_disagreement
+
+    card = [{'type': 'play_development', 'card': 'road_building'}]
+    road = card + [{'type': 'build_road', 'edge': [1, 2]}]
+    active = SimpleNamespace(current=0, phase='actions', winner=None)
+    pending = SimpleNamespace(current=0, phase='free_roads', winner=None)
+    won = SimpleNamespace(current=0, phase='free_roads', winner=0)
+    control = [([], 0., active), (card, -1., pending), (road, -1., active)]
+    arms = dict.fromkeys(ARMS, control)
+    arms['zero'] = [control[0], (card, 3., pending), control[2]]
+    assert complete_disagreement(arms, 0) is None
+    arms['zero'][2] = (road, 1., active)
+    assert complete_disagreement(arms, 0) == dict(t12s=[], native=[], zero=road)
+    assert len(arms['zero']) == 3
+    arms['zero'][1] = (card, 3., active)
+    with pytest.raises(ValueError, match='eligibility'):
+        complete_disagreement(arms, 0)
+    with pytest.raises(ValueError, match='menus'):
+        complete_disagreement(dict(arms, zero=control[::-1]), 0)
+    with pytest.raises(ValueError, match='immediate'):
+        complete_disagreement(dict.fromkeys(ARMS, control[1:]), 0)
+    assert complete_disagreement(dict.fromkeys(ARMS, [control[0], (road, math.inf, won)]), 0) is None
