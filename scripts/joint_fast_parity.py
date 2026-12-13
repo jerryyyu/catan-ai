@@ -43,14 +43,23 @@ def run(out):
             specs = [m['candidate'], *m['opponents']]
             bots = []
 
+            from tools.openhex.client import SeatDriver
+            original = SeatDriver.__init__
+
+            def logged(self, *args, init=original, **kwargs):
+                init(self, *args, **kwargs)
+                self.log = print
+
             class Probe(AcceleratedPicker):
                 def __init__(self, *args, seen=bots):
                     super().__init__(*args)
                     seen.append(self)
 
-            with patch.object(joint_rank, 'RankedPlanner', Probe), \
+            with patch.object(SeatDriver, '__init__', logged), patch.object(joint_rank, 'RankedPlanner', Probe), \
                     patch.object(reference(), 'OpenHexEngine', fast_engine_type()):
                 row, _ = play_game(cfg['smoke_seed'], seat, specs, cfg['max_actions'])
+            if row["crash"]:
+                print(row["turn_order"], row["bridge_errors"], row["rejected"], row["actions"], row.get("plugin_diagnostics"), flush=True)
             screen.joint_u158.validate(row, field)
             if len(bots) != (4 if field == 'production' else 1) or not bots[seat if len(bots) == 4 else 0].calls:
                 raise ValueError('fast path inactive')
