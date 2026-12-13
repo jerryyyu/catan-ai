@@ -20,6 +20,8 @@ SLOW = ('slow_encoder', 'slow_shuffle')
 ORDER_RATE = 7676549864
 MIXED = 'bd0ab69c549f3623bdc246530aa39c1d2177ef86d579a691a64d95a1c606b9fe'
 ARMS = ('control', 'shuffle', 'light')
+UNIFORM = 'uniform_placement'
+MASS = dict(declaration=7677401724, placement_targets=262558, placement_batches=93012)
 AUX = ('aux_control', 'no_placement', 'no_belief', 'no_aux')
 WINDOW = 4096
 # Independently replayed the #307 shuffle from the sealed Full500 metadata only.
@@ -55,7 +57,7 @@ def batches(entries, archives, arm, audit, *, steps=STEPS, window=WINDOW):
     """Apply #307's exact truncation BEFORE the independent second shuffle."""
     width = d.CONFIG['games_per_block']
     size = d.CONFIG['batch']
-    if arm not in (*ARMS, 'placement', 'handoff', 'slow_encoder', *CPU_SHUFFLE, *AUX) or window < width or window % width or steps <= 0:
+    if arm not in (*ARMS, UNIFORM, 'placement', 'handoff', 'slow_encoder', *CPU_SHUFFLE, *AUX) or window < width or window % width or steps <= 0:
         raise ValueError('invalid arm, window or steps')
     seed = d.CONFIG['seed']
     order = random.Random(seed)
@@ -117,7 +119,7 @@ def batches(entries, archives, arm, audit, *, steps=STEPS, window=WINDOW):
 
 
 def weights(arm):
-    if arm not in (*ARMS, 'placement', 'handoff', 'slow_encoder', *CPU_SHUFFLE, *AUX):
+    if arm not in (*ARMS, UNIFORM, 'placement', 'handoff', 'slow_encoder', *CPU_SHUFFLE, *AUX):
         raise ValueError(arm)
     w = d.CONFIG['weights'].copy()
     if arm == 'light':
@@ -139,16 +141,22 @@ def freeze_disabled(model, w):
             getattr(model, name).requires_grad_(False)
 
 
-def weighted_loss(outputs, targets, w):
-    return sum(w[k]*v for k, v in d.joint_losses(outputs, targets).items() if w[k])
+def weighted_loss(outputs, targets, w, *, uniform=False):
+    losses = d.joint_losses(outputs, targets)
+    if uniform:
+        # Undo the per-batch mean, then use one denominator for the sealed prefix.
+        count = targets['placement_value'].ne(-100).sum()
+        losses['placement_value'] = losses['placement_value'] * count * (
+            MASS['placement_batches'] / MASS['placement_targets'])
+    return sum(w[k]*v for k, v in losses.items() if w[k])
 
 
-def weighted_parity(model, x, y, idx, w):
+def weighted_parity(model, x, y, idx, w, *, uniform=False):
     params = tuple(p for p in model.parameters() if p.requires_grad)
     samples = []
     for dense in (True, False):
         outputs = model(*x) if dense else d.forward(model, *x, idx)
-        loss = weighted_loss(outputs, y, w)
+        loss = weighted_loss(outputs, y, w, uniform=uniform)
         samples.append((loss.detach(), torch.autograd.grad(loss, params, allow_unused=True)))
     torch.testing.assert_close(*samples, atol=2e-5, rtol=2e-5)
 
@@ -177,12 +185,15 @@ def slow_optimizer(model):
 def run(root, out, arm, device='mps'):
     start = time.monotonic()
     rev = d.source_revision()
+    uniform = arm == UNIFORM
+    if uniform and device != 'cpu':
+        raise ValueError('uniform placement requires CPU control')
     w = weights(arm)
     if arm in ('slow_encoder', *CPU_SHUFFLE) and device != 'cpu':
         raise ValueError('slow encoder requires CPU control')
     if arm == 'handoff' and device != 'cpu':
         raise ValueError('handoff requires CPU control')
-    if device != 'mps' and not (device == 'cpu' and arm in (*AUX, 'handoff', 'slow_encoder', *CPU_SHUFFLE)):
+    if device != 'mps' and not (device == 'cpu' and arm in (*AUX, UNIFORM, 'handoff', 'slow_encoder', *CPU_SHUFFLE)):
         raise ValueError('invalid device or arm')
     if rev['dirty'] or d.BACKEND != 'cython' or (device == 'mps' and not torch.backends.mps.is_available()):
         raise ValueError('requires clean Cython and available device')
@@ -220,13 +231,18 @@ def run(root, out, arm, device='mps'):
             optimizer = slow_optimizer(model)
         else:
             optimizer = torch.optim.AdamW(model.parameters(), lr=d.CONFIG['lr'], weight_decay=d.CONFIG['weight_decay'])
+        targets = active = 0
         begin = time.monotonic()
         for step, rows in enumerate(batches(roles['train'], archives, arm, audit), 1):
             x, y, idx = d.selected_batch(rows, device)
+            if uniform:
+                count = int(y['placement_value'].ne(-100).sum())
+                targets += count
+                active += int(count > 0)
             if step <= 3:
-                weighted_parity(model, x, y, idx, w)
+                weighted_parity(model, x, y, idx, w, uniform=uniform)
             optimizer.zero_grad(set_to_none=True)
-            loss = weighted_loss(d.forward(model, *x, idx), y, w)
+            loss = weighted_loss(d.forward(model, *x, idx), y, w, uniform=uniform)
             loss.backward()
             norm = torch.nn.utils.clip_grad_norm_(model.parameters(), d.CONFIG['clip'], error_if_nonfinite=True)
             optimizer.step()
@@ -237,6 +253,10 @@ def run(root, out, arm, device='mps'):
             raise ValueError('changed #307 prefix or incorrect shuffle')
         if step != STEPS or d.source_revision() != rev or d.sha256(receipt) != d.PARENT:
             raise ValueError('incomplete or changed training run')
+        if uniform:
+            if (targets, active) != (MASS['placement_targets'], MASS['placement_batches']):
+                raise ValueError('unexpected placement label coverage')
+            audit.update(MASS)
         path = out/'snapshot.pt'
         d.publish(path, lambda p: torch.save(dict(audit=audit, state_dict=model.state_dict()), p))
         audit.update(checkpoint=d.sha256(path), elapsed=time.monotonic()-start)
