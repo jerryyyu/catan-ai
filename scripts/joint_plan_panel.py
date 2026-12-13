@@ -45,11 +45,11 @@ def declaration():
     return hashlib.sha256(raw).hexdigest()
 
 
-def branches(game, bots, plans):
+def branches(game, bots, plans, arms=ARMS):
     outcomes = {}
     unique = []
-    moves = [first(plans[name]) for name in ARMS]
-    for name in ARMS:
+    moves = [first(plans[name]) for name in arms]
+    for name in arms:
         plan = plans[name]
         if plan not in unique:
             unique.append(plan)
@@ -61,12 +61,12 @@ def branches(game, bots, plans):
                 unique=len(unique))
 
 
-def cluster(seed):
+def cluster(seed, probe_cls=Probe, arms=ARMS, first_turn=DESIGN['first_turn'], timings=None):
     start = time.monotonic()
     select_parameter_checkpoint()
     game = Game.new(list('abcd'), seed)
     with use_tiles_dtype('float32'):
-        bots = [Probe(seed*17+i+1, use_polish=False) for i in range(4)]
+        bots = [probe_cls(seed*17+i+1, use_polish=False) for i in range(4)]
     if any(float32_identity(b) != PRECISION or b.load_error for b in bots):
         raise ValueError('wrong continuation backend')
     forks = [None]*4
@@ -74,12 +74,14 @@ def cluster(seed):
         actor = game.current
         bot = bots[actor]
         view = Observation.for_policy(game, actor, bot)
-        if forks[actor] is None and game.turn >= DESIGN['first_turn'] and game.phase == 'actions':
+        if forks[actor] is None and game.turn >= first_turn and game.phase == 'actions':
             probe = fork_bots([bot])[0]
             probe.observing = True
+            if timings is not None:
+                probe.timings = timings
             probe.choose(view, actor)
             if probe.fork is not None:
-                forks[actor] = branches(game, bots, probe.fork)
+                forks[actor] = branches(game, bots, probe.fork, arms)
         game.apply(actor, bot.choose(view, actor))
         if game.winner is not None:
             return dict(seed=seed, winner=game.winner, turns=game.turn, forks=forks,
@@ -87,36 +89,36 @@ def cluster(seed):
     raise ValueError('truncated trunk')
 
 
-def summary(rows):
-    if [r['seed'] for r in rows] != list(range(DESIGN['start'], DESIGN['start']+DESIGN['seeds_per_panel'])):
+def summary(rows, design=DESIGN, pairs=PAIRS, arms=ARMS):
+    if [r['seed'] for r in rows] != list(range(design['start'], design['start']+design['seeds_per_panel'])):
         raise ValueError('wrong DEV block')
-    contrasts = {pair: [] for pair in PAIRS}
+    contrasts = {pair: [] for pair in pairs}
     count = games = 0
     for row in rows:
         if row['precision'] != PRECISION or row['winner'] not in range(4) or len(row['forks']) != 4:
             raise ValueError('bad trunk')
-        wins = dict.fromkeys(ARMS, 0)
+        wins = dict.fromkeys(arms, 0)
         for seat, fork in enumerate(row['forks']):
             if fork is None:
                 continue
             outcomes = fork['outcomes']
-            if (fork['seat'] != seat or not DESIGN['first_turn'] <= fork['turn'] <= row['turns']
-                    or len(set(fork['groups'])) < 2 or set(outcomes) != set(ARMS)
+            if (fork['seat'] != seat or not design['first_turn'] <= fork['turn'] <= row['turns']
+                    or len(set(fork['groups'])) < 2 or set(outcomes) != set(arms)
                     or any(o['winner'] not in range(4) or o['turns'] < fork['turn'] for o in outcomes.values())):
                 raise ValueError('bad branch')
             count += 1
             games += fork['unique']
             for name, outcome in outcomes.items():
                 wins[name] += int(outcome['winner'] == seat)
-        for a, b in PAIRS:
+        for a, b in pairs:
             contrasts[a, b].append((wins[a]-wins[b])/4)
     if not count:
         raise ValueError('no forks')
     tests = {}
     for (a, b), values in contrasts.items():
         delta = statistics.mean(values)
-        lower = paired_normal_lcb(values, alpha=.05/len(PAIRS))
-        gates = DESIGN['gates']
+        lower = paired_normal_lcb(values, alpha=.05/len(pairs))
+        gates = design['gates']
         tests[f'{a}-{b}'] = dict(lift=delta, lcb=lower,
                                   passed=delta >= gates['minimum_paired_win_lift'] and lower > gates['minimum_paired_lcb'])
     return dict(truncated=0, forks=count, unique_continuations=games, tests=tests)
@@ -126,10 +128,10 @@ def write(path, data):
     publish(path, lambda tmp: tmp.write_text(json.dumps(data, allow_nan=False)))
 
 
-def run(folder, workers):
+def run(folder, workers, *, design=DESIGN, declare=declaration, simulate=cluster, summarize=summary):
     start = time.monotonic()
-    pin = declaration()
-    power = check_design(DESIGN)
+    pin = declare()
+    power = check_design(design)
     revision = source_revision()
     select_parameter_checkpoint()
     if (BACKEND != 'cython' or revision['dirty'] or not revision['head'] or workers < 1
@@ -141,23 +143,23 @@ def run(folder, workers):
         raise ValueError('require single-thread math and PYTHONHASHSEED=0')
     critic()
     folder.mkdir()
-    seeds = range(DESIGN['start'], DESIGN['start']+DESIGN['seeds_per_panel'])
-    manifest = dict(declaration_sha256=pin, polish_meta=META, binaries=source_files(), flags=flags, design=DESIGN, power=power, source=revision, workers=workers, backend=BACKEND,
+    seeds = range(design['start'], design['start']+design['seeds_per_panel'])
+    manifest = dict(declaration_sha256=pin, polish_meta=META, binaries=source_files(), flags=flags, design=design, power=power, source=revision, workers=workers, backend=BACKEND,
                     release=RELEASES[PRIMARY], polish=WEIGHTS, parameters=sha256(CYTHON_PARAMETER_CHECKPOINT))
     write(folder/'start.json', manifest)
     rows, hashes = [], {}
     with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context('spawn')) as pool:
-        for seed, block in zip(seeds, pool.map(cluster, seeds), strict=True):
+        for seed, block in zip(seeds, pool.map(simulate, seeds), strict=True):
             path = folder/f'{seed}.json'
             write(path, block)
             hashes[path.name] = sha256(path)
             rows.append(block)
-    if (declaration() != pin or source_revision() != revision or source_files() != manifest['binaries']
+    if (declare() != pin or source_revision() != revision or source_files() != manifest['binaries']
             or sha256(CYTHON_PARAMETER_CHECKPOINT) != manifest['parameters']
             or any(sha256(folder/k) != v for k, v in hashes.items())):
         raise ValueError('inputs or results changed')
     write(folder/'DONE.json', dict(**manifest, files=hashes, seconds=time.monotonic()-start,
-                                   result=summary(rows)))
+                                   result=summarize(rows)))
 
 
 if __name__ == '__main__':
