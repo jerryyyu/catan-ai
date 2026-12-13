@@ -11,7 +11,6 @@ import sys
 from unittest.mock import patch
 
 from scripts import joint_mixed_capture as m
-from scripts.joint_rank import adjust, first
 from tools.openhex.board import cube
 from tools.openhex.decide import Bridge, openhex_allowed
 from tools.openhex.state import reconstruct
@@ -40,7 +39,7 @@ def key(action):
 
 def margin(scored, target):
     def best(move):
-        return max((v for seq, v, _ in scored if first(seq) == move), default=None)
+        return max((v for seq, v, _ in scored if (seq[0] if seq else {"type": "end_turn"}) == move), default=None)
 
     stop = best({"type": "end_turn"})
     if stop is None or not math.isfinite(stop):
@@ -56,6 +55,8 @@ def margin(scored, target):
 
 
 def trace(bot, view):
+    from scripts.joint_rank import adjust
+
     # Capture the actual two comparisons before and after the road adjustment.
     stages = []
     plans = []
@@ -81,6 +82,8 @@ def trace(bot, view):
 
 
 def measure(client, color, seed, wire):
+    from scripts.joint_rank import first
+
     m.select_parameter_checkpoint()
     game_id = f"rank-{seed}-{color}"
     history = m.reader(client, game_id, dice=True)
