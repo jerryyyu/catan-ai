@@ -1,0 +1,96 @@
+{
+ "name": "s0-bulk",
+ "status": "predeclared",
+ "stage": "distillation S0 bulk (#172): Release 13 native self-play with search-score sidecars for the S1 search twin",
+ "policy": "planner_hybrid_158k",
+ "max_turns": 1000,
+ "split": {
+  "train": [
+   31210000,
+   18432
+  ],
+  "dev": [
+   31230000,
+   2048
+  ],
+  "reserve": [
+   31240000,
+   2048
+  ]
+ },
+ "shard_roles": [
+  "train",
+  "dev"
+ ],
+ "shard_games": 64,
+ "shards": {
+  "train": 288,
+  "dev": 32
+ },
+ "tiles_dtypes": [
+  "float32"
+ ],
+ "tiles_accel": true,
+ "fail_on_truncation": true,
+ "rotation": 0,
+ "claim": "S1 training/DEV data: no gameplay-strength claim",
+ "consumer": {
+  "spec": "jerryyyu/catan-ai #172 comment 7664868797; S1 prereg comment 7665273533",
+  "splits": "scripts/joint_search_twin_fit.splits(range(31210000, 31228432), range(31230000, 31232048)) (#332)",
+  "reader": "scripts/joint_search_twin_reader.sealed_reader: shards yield (dir, manifest sha256, role, start, count); checked_manifest requires revision == {head: producer, dirty: false}, seed_split == {role: [start, count]}, truncated == 0, rotation 0, tiles_dtype float32, tiles_accel true, net_dtypes float32 (#333)"
+ },
+ "producer": {
+  "script": "scripts/s0_recorder.py",
+  "revision": "the reviewed head of claude/s0-bulk that adds this file (one clean producer commit); the recorder refuses a dirty or non-Cython tree and every shard manifest records revision.head, which S1 binds as checked_manifest(producer=...)",
+  "pinned_by_hybrid_serving": false,
+  "pins": {
+   "tiles_dtype": "float32 (t12s value and setup nets; the recorder refuses unless both load as float32)",
+   "tiles_kernel": "Apple Accelerate _tiles_accel under CATAN_TILES_ACCEL=1; check_pins refuses an env that disagrees with tiles_accel, run() refuses unless native_accel_binary() is active, and the manifest records tiles_kernel {binary, sha256}; every shard must carry the same kernel sha256",
+   "backend": "cython via scripts/cython_run.py (builds, binds the parity-checked checkpoint, fails closed)"
+  }
+ },
+ "truncation_scheme": {
+  "rule": "fail loudly: fail_on_truncation aborts a shard at the first truncated game (nonzero exit, no manifest), so no sealed shard can contain one and the exact 18,432/2,048 counts hold or the run fails",
+  "expectation": "fixture 31200000-05: 0 truncated, 45-83 turns against max_turns 1000",
+  "on_truncation": "the affected seed block is void for S1; no seed is replayed under changed settings. A truncated DEV game: a reviewed amendment may substitute the whole reserve block [31240000, 2048] for DEV. A truncated TRAIN game: a new reviewed declaration on a fresh block. Neither is automatic.",
+  "transient_failures": "a shard that dies without a truncation (OOM, host restart) is rerun at the same producer, seeds and settings into a fresh directory after deleting the incomplete one; play is deterministic, and trace_sha256 per game binds the rerun",
+  "reserve": "[31240000, 2048] is reserved only; it is never produced under this declaration (not in shard_roles)"
+ },
+ "host": {
+  "name": "ultra",
+  "workers": 30,
+  "data_gen": "pause any data generation on ultra first (literal-pid SIGSTOP), resume after"
+ },
+ "output_layout": {
+  "root": "runs/s0-bulk/ (gitignored, local artifacts)",
+  "shard_dir": "runs/s0-bulk/<role>/<NNN>/ with NNN = zero-padded shard index; shard k of a role covers [block_start + 64k, 64] (seed_split {role: [start, 64]})",
+  "files": [
+   "replay.actions.jsonl.gz",
+   "sidecar.jsonl",
+   "manifest.json"
+  ],
+  "logs": "runs/s0-bulk/logs/<role>-<k>.log",
+  "manifest_fields": "games[] {seed, game_id '<seed>:r0', winner, turns, truncated, decisions, searched, trace_sha256}; per-row obs_sha256 in sidecar.jsonl; replay/sidecar sha256; revision; bot_identity; tiles_dtype; tiles_accel; tiles_kernel; shard; truncated; elapsed_s"
+ },
+ "launch": {
+  "do_not_run_before": "Codex PASS on this producer head",
+  "cwd": "a clean checkout of the producer head on ultra",
+  "command": "mkdir -p runs/s0-bulk/logs && CATAN_TILES_ACCEL=1 .venv/bin/python scripts/cython_run.py -- sh -c '{ seq 0 31 | sed s/^/dev\\ /; seq 0 287 | sed s/^/train\\ /; } | xargs -P 30 -L 1 sh -c \".venv/bin/python scripts/s0_recorder.py --config experiments/s0-bulk.json --tiles-dtype float32 --shard \\$0 \\$1 --out runs/s0-bulk/\\$0/\\$(printf %03d \\$1) > runs/s0-bulk/logs/\\$0-\\$1.log 2>&1\"'"
+ },
+ "verification": [
+  "per shard: .venv/bin/python scripts/s0_recorder.py --verify runs/s0-bulk/<role>/<NNN> exits 0 and prints rows == manifest.sidecar.rows",
+  "coverage: exactly 32 dev and 288 train manifests; their seed_split blocks tile [31230000, 2048] and [31210000, 18432] with no gap or overlap",
+  "every manifest: revision == {head: producer, dirty: false}, backend cython, truncated 0, rotation 0, tiles_dtype float32, tiles_accel true, net_dtypes float32, one bot_identity and one tiles_kernel.sha256 across all shards",
+  "seal: write runs/s0-bulk/index.json listing (dir, manifest sha256, role, start, count) per shard, the receipt S1 passes to sealed_reader",
+  "consumer smoke: #333 sealed_reader over the index completes one pass (S1 side, after merge of #332/#333)"
+ ],
+ "memory_bound": "a shard buffers at most 64 games: about 26k sidecar rows (~27 MB JSON at ~0.42 MB/game from the fixture), well under 1 GB per worker; verify_join holds one shard's rows",
+ "cost_estimate": {
+  "basis": "fixture float32: 121.9 s / 6 games on one Mini worker (20.3 s/game; 80.9 s at c759616 = 13.5 s/game)",
+  "worker_hours": "20,480 games x 13.5-20.3 s = 77-116 worker-hours",
+  "wall_clock": "about 2.6-3.9 h on 30 ultra workers if a worker matches a Mini core, plus per-shard verify; budget 6 h",
+  "disk": "~9 GB sidecars, ~20 MB replays"
+ },
+ "seed_check": "python3 scripts/check_seed_blocks.py 31210000 31242047 after git fetch origin: no overlap beyond this config",
+ "note": "Declared 2026-12-12 before any bulk game. Declaration and producer sharding/pin changes only; not launched."
+}
