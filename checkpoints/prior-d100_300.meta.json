@@ -1,0 +1,20 @@
+{
+ "method": "float64 arithmetic mean of state tensors, cast to float32",
+ "name": "prior-d100_300",
+ "npz_sha256": "1e2b46639416bbfdbe7476b001ea8ff7af3faf139ecd75e6d54871c498ded8a0",
+ "sources": [
+  {
+   "file": "step-100000.pt",
+   "sha256": "862f40058ca30eee1f5ef193fef6127d9b2466c3d70486cdf084bc8d8562df68"
+  },
+  {
+   "file": "step-200000.pt",
+   "sha256": "35a306111642ffd15ddeaadc86bf839ba6c7349a500b0a7a5e1014a73311f6ce"
+  },
+  {
+   "file": "step-300000.pt",
+   "sha256": "cabf93a89441a07d1148475dca93a31fc95a8bb1f53a3c9ede57606032914d6d"
+  }
+ ],
+ "width": 64
+}

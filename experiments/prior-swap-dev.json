@@ -1,0 +1,171 @@
+{
+  "kind": "openhex-arena",
+  "name": "prior-swap-dev",
+  "role": "dev",
+  "status": "predeclared",
+  "status_note": "The arena refuses any status but 'ready'. Jerry flips status to 'ready' (no other field changes) to launch; until then no game under this declaration exists or may be produced.",
+  "stage": "dev (paired OpenHex arena STRENGTH screen; control = Release 13 planner_hybrid_158k): Release 13 with the #307 100k-300k weight-averaged unified policy as its prior, a straight prior swap",
+  "declared": "2026-12-13, before any game of this declaration. Only the offline filter (scripts/prior_swap_filter.py, archived #387 mixed-pilot DEV replays, no new games) was run.",
+  "amendments": [],
+  "decision": "Side lever in Jerry's reset plan (board #1 comment 7679027262): the only success metric is win rate vs catanrl lineups.",
+  "history": "The Full500 prior swap was already screened in #299 (frozen 69df66b5, RankedPlanner path before #306): vs 3x catanrl openhex-v2 332/2048 vs 332/2048, +0.00 pp, adjusted bounds -3.02..+3.02 (FAIL); vs 3x Release 13 1089/4096 vs 1024/4096, +1.59 pp, adjusted LCB -0.55 (FAIL). The atlas 13.3% vs 14.0% is the width-1 direct Full500 policy vs catanrl, not a hybrid. No #307 checkpoint has been screened as a prior. Full500 is therefore not re-declared here.",
+  "hypothesis": "Release 13 with the #307 100k-300k averaged prior beats Release 13 by at least +1.5 pp win rate against three catanrl-greedy seats.",
+  "candidate": "plugin:scripts.prior_swap_seat:make:checkpoints/prior-d100_300 = joint_rank.ServingPlanner with hybrid_serving.PICKER {width 4, depth 5, prior_weight .05, max_penalty .15}, read_history None and the same per-game RNG as ours:planner_hybrid_158k; only the JointModel(width=64) weights differ (beam continuations and capped re-rank prior). Setup placement (P1 net), T12s and every other decision are the release's.",
+  "candidate_weights": "#307 dense run (catan-fleet-172/dense1/src/runs/fit1) steps 100000, 200000, 300000: float64 arithmetic mean of every state tensor, cast to float32, as declared on #172 comment 7672633332. Exported by scripts/prior_swap_filter.py export (deterministic zip); sources and their sha256 are in checkpoints/prior-d100_300.meta.json. Weights stay local; only hashes are committed.",
+  "control": "ours:planner_hybrid_158k (Release 13, served; hybrid_serving.RELEASES pins u158 npz 0f60c29f... and meta 00453f28...)",
+  "selection": {
+    "rule": "Offline filter on 1,792 archived #387 internal DEV games (Hybrid158 vs catanrl tight-batch; 156,756 Hybrid158 actions decisions; game-clustered bootstrap 95%). Candidates scored: Full500, #307 100k-300k mean, #307 900k. Pick the candidate with the best policy CE and top-1 on production's own choices among those with a non-trivial change rate; Full500 excluded (already screened).",
+    "receipt": "runs/prior-swap/filter-dev.json sha256 7d8fc09cba5a4836b57efb9a57799a717d243a08c26811f7fc0918bca6e37863 (local, not committed)",
+    "table": {
+      "u158": {
+        "change": 0.0,
+        "policy_top1": 0.8043,
+        "policy_ce": 0.6206,
+        "pick_matches_played": 0.9404
+      },
+      "prior-full500": {
+        "change": 0.0447,
+        "rerank_change": 0.0388,
+        "policy_top1": 0.7988,
+        "policy_ce": 0.675,
+        "pick_matches_played": 0.9169
+      },
+      "prior-d100_300": {
+        "change": 0.0452,
+        "rerank_change": 0.0389,
+        "policy_top1": 0.8102,
+        "policy_ce": 0.6228,
+        "pick_matches_played": 0.9209
+      },
+      "prior-d900": {
+        "change": 0.0509,
+        "rerank_change": 0.0447,
+        "policy_top1": 0.8079,
+        "policy_ce": 0.6455,
+        "pick_matches_played": 0.9156
+      }
+    },
+    "caveat": "Full500 changes the hybrid pick about as often (4.47%) as the selected candidate (4.52%) and was null vs catanrl in #299; the change rate alone does not predict a gain. The selected candidate is the only one that matches 158k on CE and exceeds it on top-1 against production's own choices."
+  },
+  "family": {
+    "multiplicity_note": "One gated screen (this file); F-prod is reported only. LCB one-sided at alpha .05.",
+    "siblings": [
+      "prior-swap-dev"
+    ]
+  },
+  "multiplicity": 1,
+  "seeds": [
+    16300000,
+    1024
+  ],
+  "seed_check": "scripts/check_seed_blocks.py 16300000 16304095 across every remote branch (fetched 2026-12-13): 462 declared intervals, 0 overlaps. Rerun after git fetch origin immediately before the status flips to ready.",
+  "max_actions": 5000,
+  "ladder_config": {
+    "victory_points": 10,
+    "discard_limit": 7,
+    "num_players": 4,
+    "robber_mode": "normal",
+    "dice_mode": "random"
+  },
+  "fields": {
+    "F-crl": "3x catanrl-greedy: the qualified pinned public catanrl 4p release in its OpenHex v2 tight-batch seat (tools/openhex/catanrl.py). PRIMARY.",
+    "F-prod": "3x Release 13 (ours:planner_hybrid_158k). Secondary, reported only."
+  },
+  "artifacts": {
+    "prior": {
+      "stem": "checkpoints/prior-d100_300",
+      "npz_sha256": "1e2b46639416bbfdbe7476b001ea8ff7af3faf139ecd75e6d54871c498ded8a0",
+      "meta_sha256": "2bb155e8b9c0e91736395840c609e1d545747642dc6fee5b5283fac261151a12"
+    }
+  },
+  "matchups": [
+    {
+      "name": "crl-arm",
+      "candidate": "plugin:scripts.prior_swap_seat:make:checkpoints/prior-d100_300",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+      ]
+    },
+    {
+      "name": "crl-ctl",
+      "candidate": "ours:planner_hybrid_158k",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+      ]
+    },
+    {
+      "name": "prod-arm",
+      "candidate": "plugin:scripts.prior_swap_seat:make:checkpoints/prior-d100_300",
+      "opponents": [
+        "ours:planner_hybrid_158k",
+        "ours:planner_hybrid_158k",
+        "ours:planner_hybrid_158k"
+      ]
+    },
+    {
+      "name": "prod-ctl",
+      "candidate": "ours:planner_hybrid_158k",
+      "opponents": [
+        "ours:planner_hybrid_158k",
+        "ours:planner_hybrid_158k",
+        "ours:planner_hybrid_158k"
+      ]
+    }
+  ],
+  "analysis": {
+    "alpha": 0.05,
+    "variance_floor": 0.25
+  },
+  "pairing": "scripts/openhex_arena.py --verdict: seed-clustered paired normal per field (<field>-arm vs <field>-ctl), one-sided alpha .05, SD floor .25, identical seeds, lineups, source and backend; clean tree required (gate_eligible)",
+  "gates": [
+    {
+      "field": "F-crl",
+      "candidate": "crl-arm",
+      "control": "crl-ctl",
+      "min_lcb": 0.0,
+      "min_point": 0.015,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.03,
+      "planning_sigma": 0.27,
+      "meaning": "PRIOR-SWAP GATE in F-crl: paired point lift >= +1.5 pp and paired LCB > 0 at one-sided alpha .05, 0 rejected actions, per-decision p95 <= 2 s."
+    }
+  ],
+  "reported": [
+    {
+      "field": "F-prod",
+      "candidate": "prod-arm",
+      "control": "prod-ctl"
+    }
+  ],
+  "gate_rule": "PASS only if the F-crl gate passes. F-prod is descriptive and never gates. Fixed now, never changed after any result.",
+  "power": {
+    "power": 0.8,
+    "alternative_effect": 0.03,
+    "planning_sigma": 0.27,
+    "pass_probability_at_alternative": 0.9623,
+    "pass_probability_at_bar_+0.015": 0.5,
+    "point_threshold_at_1024": 0.015,
+    "planning_sigma_source": "paired per-seed SD of the catanrl tight-batch field in the latest completed two-field arena receipts (critic-trades-v1, 1024 seeds): crl-a1 0.2106, crl-a2 0.2112, crl-p 0.2175, crl-pa2 0.2198, as recorded in experiments/devcard-d2-dev.json; scripts/screen_power.py reads evaluator receipts only. Planned at 0.27: above every measured SD and the 0.25 floor.",
+    "method": "catan_ai.power.family_pass_probability, paired_normal, one gate, multiplicity 1, gates {minimum_paired_win_lift 0.015, minimum_paired_lcb 0} at true lift 0.03, variance floor .25; enforced at admission by tools/openhex/arena.check_power",
+    "note": "At 1,024 seeds LCB > 0 needs about +1.47 pp, so the +1.5 pp point bar binds. 512 seeds would give 0.808; 1,024 kept for a tighter F-prod read.",
+    "pass_probability_at_512": 0.8077
+  },
+  "transfer_check": "Arena results are OpenHex-bridge results. Before any promotion, a PASS needs a native transfer check of the same arm vs Release 13, declared separately.",
+  "admission": {
+    "enforced_by": "scripts/openhex_arena.py -> tools/openhex/arena.admit before any game (rc 2 on refusal)",
+    "checks": "artifacts.prior must match checkpoints/prior-d100_300.npz/.meta.json; the plugin seat re-checks scripts/prior_swap_seat.PINS and hybrid_serving's pinned dependencies and torch version before loading; Release 13 seats verify u158 and the t12s/P1 nets; catanrl seats are verified by catanrl.identity; the seed count reaches power.power",
+    "launch": "uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_arena.py --config experiments/prior-swap-dev.json --out runs/prior-swap-dev-v1 --workers 30",
+    "verdict": "python scripts/openhex_arena.py --verdict experiments/prior-swap-dev.json runs/prior-swap-dev-v1 --out runs/prior-swap-dev-v1/verdict.json",
+    "local_install": "the launching tree needs checkpoints/u158.npz, the t12s and P1 exports, checkpoints/prior-d100_300.npz (rebuild: python scripts/prior_swap_filter.py export prior-d100_300 step-100000.pt step-200000.pt step-300000.pt; must reproduce the pinned hash) and the untracked catanrl install, or admission refuses."
+  },
+  "latency": {
+    "gate": "per-decision p95 <= 2000 ms for the gated candidate (arena.verdict)",
+    "reference": "offline filter on this Mac (6 workers, Cython): seven Release 13 picks per decision (four models plus three prior-only re-ranks) took 0.22 s in total, about 32 ms per pick; the swap adds no computation over Release 13."
+  },
+  "cost": "4 matchups x 1024 seeds x 4 rotations = 16,384 games."
+}

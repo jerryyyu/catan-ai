@@ -1,0 +1,12 @@
+{
+ "method": "copy",
+ "name": "prior-full500",
+ "npz_sha256": "9eefc89961c5a7192c1de44831e2ae2580ceb3fdf6088bb407fb827a1a7cd12b",
+ "sources": [
+  {
+   "file": "u500.npz",
+   "sha256": "2fa818736f1d090885598becaba1d6a123f37f5eb6695babd7c6e0f9c2c20e71"
+  }
+ ],
+ "width": 64
+}
