@@ -62,3 +62,9 @@ def test_cache_corruption_fails_before_scoring(monkeypatch, key):
     monkeypatch.setattr(check, 'unpack', corrupt)
     with pytest.raises(ValueError, match='cache .* row 1'):
         list(check.cache_pairs(islice(fixture(172), 2)))
+
+
+@pytest.mark.parametrize('compatible', [True, False])
+def test_actual_converter_matches_xor_cache(compatible):
+    result = compare(islice(fixture(172), 33), probe_model(), cache_compatible=compatible)
+    assert result['passed'] and result['decisions'] == 33

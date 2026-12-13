@@ -62,7 +62,7 @@ def cache_pairs(views):
 
 
 @torch.inference_mode()
-def compare(views, model, convert=upgrade_cached_graph_v2):
+def compare(views, model, convert=None, *, cache_compatible=False):
     if model.training:
         raise ValueError('requires eval mode')
     columns, heads, phases = Counter(), Counter(), Counter()
@@ -86,8 +86,18 @@ def compare(views, model, convert=upgrade_cached_graph_v2):
         rows.clear()
 
     for view, graph, menu, saved_menu in cache_pairs(views):
-        live = graph_features_v2(view)
-        cached = convert(graph, view.board)
+        live = graph_features_v2(view, cache_compatible=cache_compatible)
+        if convert is not None:
+            cached = convert(graph, view.board)
+        elif cache_compatible:
+            cached = upgrade_cached_graph_v2(graph, view.board, cache_compatible=True)
+        else:
+            actor = view.players[view.seat]
+            counts = Counter(card for card, bought in zip(actor.development, actor.development_turns, strict=True)
+                             if bought < view.turn)
+            cached = upgrade_cached_graph_v2(
+                graph, view.board, seat=view.seat, longest_road_holder=view.longest_road_holder,
+                largest_army_holder=view.largest_army_holder, playable_dev=[counts[c] for c in CARDS[:4]])
         if live.keys() != cached.keys():
             raise ValueError('feature keys')
         mismatch = False
@@ -95,7 +105,7 @@ def compare(views, model, convert=upgrade_cached_graph_v2):
             y = cached[name]
             if x.shape != y.shape or not np.isfinite(x).all() or not np.isfinite(y).all():
                 raise ValueError('invalid ' + name)
-            bad = (np.abs(x-y) > 1e-5).reshape(-1, x.shape[-1]).any(0)
+            bad = (x != y).reshape(-1, x.shape[-1]).any(0)
             mismatch |= bool(bad.any())
             columns.update(f'{name}.{i}' for i in np.flatnonzero(bad))
         changed += mismatch
@@ -121,43 +131,15 @@ def probe_model():
                               branch_layers=1, n_heads=4, dropout=0.).eval()
 
 
-def diagnostic_converter(views, *, recover_counts):
-    """Counterfactual only. The v1 graph does not contain all this metadata."""
-    iterator = iter(views)
-
-    def convert(graph, board):
-        view = next(iterator)
-        feats = upgrade_cached_graph_v2(graph, board)
-        feats['global'][38:42] = 0
-        feats['global'][38 + view.seat] = 1
-        players = feats['player']
-        players[:, 9:11] = 0
-        for col, holder in enumerate((view.longest_road_holder, view.largest_army_holder), 9):
-            if holder is not None:
-                players[(holder - view.seat) % 4, col] = 1
-        actor = view.players[view.seat]
-        players[0, 41:45] = 0
-        for card, bought in zip(actor.development, actor.development_turns, strict=True):
-            if bought < view.turn and card != 'victory_point':
-                players[0, 41 + CARDS.index(card)] += 0.2
-        if recover_counts:
-            for col, denom in ((11, 14), (13, 19)):
-                players[:, col] = np.rint(players[:, col] * denom) / denom
-        return feats
-    return convert
-
-
 if __name__ == '__main__':
     torch.set_num_threads(1)
     model = probe_model()
     passed = True
     for seed in (172, 173, 174):
         views = list(fixture(seed))
-        result = compare(views, model)
-        passed &= result['passed']
-        report = dict(seed=seed, weights='initialized', actual=result)
-        if not result['passed']:
-            for name, recover in (('live_metadata', False), ('live_metadata_and_counts', True)):
-                report[name] = compare(views, model, diagnostic_converter(views, recover_counts=recover))
-        print(json.dumps(report, allow_nan=False), flush=True)
+        for compatible in (True, False):
+            result = compare(views, model, cache_compatible=compatible)
+            passed &= result['passed']
+            print(json.dumps(dict(seed=seed, weights='initialized', cache_compatible=compatible,
+                                  **result), allow_nan=False), flush=True)
     raise SystemExit(0 if passed else 1)
