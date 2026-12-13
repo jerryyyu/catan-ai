@@ -191,3 +191,62 @@ def test_rows_round_trip_through_the_s1_targets():
             assert out.menu_size == r['menu_size'] and r['submitted'] in out.support
             assert out.hard[out.support.index(r['submitted'])] == 1.0 and abs(sum(out.soft) - 1) < 1e-9
     assert built > 0
+
+
+# ------------------------------------------------------------------------------------------------ bulk declaration
+BULK = json.loads((ROOT / 'experiments' / 's0-bulk.json').read_text())
+
+
+def test_bulk_shards_tile_exact_disjoint_blocks():
+    """Every train/DEV seed lands in exactly one bounded shard; the reserve and fixture are never produced."""
+    split, size = BULK['split'], BULK['shard_games']
+    assert split['train'][1] == 18432 and split['dev'][1] == 2048 and size == 64
+    covered = {}
+    for role in BULK['shard_roles']:
+        index, seeds = 0, []
+        while True:
+            try:
+                got, start, count = s0.shard_range(BULK, (role, index))
+            except ValueError:
+                break
+            assert got == role and 0 < count <= size
+            seeds.extend(range(start, start + count))
+            index += 1
+        assert index == BULK['shards'][role]
+        assert seeds == list(range(split[role][0], split[role][0] + split[role][1]))
+        covered[role] = set(seeds)
+    blocks = [set(range(s, s + c)) for s, c in split.values()] + [set(range(31200000, 31200006))]
+    assert sum(map(len, blocks)) == len(set().union(*blocks))
+    with pytest.raises(ValueError):
+        s0.shard_range(BULK, ('reserve', 0))
+    for bad in (('train', -1), ('dev', 32), ('train', True), ('fixture', 0)):
+        with pytest.raises(ValueError):
+            s0.shard_range(BULK, bad)
+    with pytest.raises(ValueError, match='--shard'):
+        s0.shard_range(BULK)
+
+
+def test_bulk_blocks_pass_the_s1_splits_check():
+    """#332's exact-count, fixture-disjoint, no-leakage check (skips until it is on the tree)."""
+    split = BULK['split']
+    fit = pytest.importorskip('scripts.joint_search_twin_fit')
+    fit.splits(range(split['train'][0], split['train'][0] + 18432), range(split['dev'][0], split['dev'][0] + 2048))
+
+
+def test_shard_range_keeps_the_fixture_form_and_short_last_shard():
+    fixture = json.loads((ROOT / 'experiments' / 's0-recorder-fixture.json').read_text())
+    assert s0.shard_range(fixture) == ('fixture', 31200000, 6)
+    cfg = {'split': {'train': [100, 10]}, 'shard_roles': ['train'], 'shard_games': 4}
+    assert [s0.shard_range(cfg, ('train', i)) for i in range(3)] == [('train', 100, 4), ('train', 104, 4),
+                                                                      ('train', 108, 2)]
+
+
+def test_bulk_pins_dtype_kernel_and_truncation():
+    assert BULK['status'] == 'predeclared' and BULK['tiles_dtypes'] == ['float32']
+    assert BULK['tiles_accel'] is True and BULK['fail_on_truncation'] is True and BULK['rotation'] == 0
+    s0.check_pins(BULK, 'float32', {'CATAN_TILES_ACCEL': '1'})
+    for dtype, env in (('float64', {'CATAN_TILES_ACCEL': '1'}), ('float32', {}), ('float32', {'CATAN_TILES_ACCEL': '0'})):
+        with pytest.raises(ValueError):
+            s0.check_pins(BULK, dtype, env)
+    fixture = json.loads((ROOT / 'experiments' / 's0-recorder-fixture.json').read_text())
+    s0.check_pins(fixture, 'float64', {})  # the fixture pins no kernel
