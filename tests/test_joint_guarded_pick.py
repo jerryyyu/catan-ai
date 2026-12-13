@@ -1,6 +1,12 @@
 import math
+import sys
+from pathlib import Path
+
 import pytest
-from scripts import joint_guarded_pick as g
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from scripts import joint_guarded_pick as g  # noqa: E402
 
 
 @pytest.mark.parametrize(

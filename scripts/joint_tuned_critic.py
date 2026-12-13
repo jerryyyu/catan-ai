@@ -10,7 +10,7 @@ PARENT = "d94855695609aa21ded98fdc230decb9a3f8cacf25b6d81029b50505eb9ef4e8"
 
 
 class ValueOnly:
-    """Expose only value scoring operations."""
+    """Keep the full tuned model for dense and menu value scoring."""
 
     def __init__(self, model):
         self._model = model
