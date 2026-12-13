@@ -198,6 +198,58 @@ def test_knight_plans_average_the_steal_over_the_victims_estimated_hand():
     assert found > 0
 
 
+def _yop_one_ore(base_cls, seed=172, turn=10):
+    """Codex's #335 repro shape: seed 172, our actions phase from turn ``turn`` on, a hand of one ore and a playable Year
+    of Plenty, the real deck untouched. Returns (game, seat, view)."""
+    pol = [base()(random.Random(seed * 17 + s + 1)) for s in range(4)]
+    game = Game.new([f'p{s}' for s in range(4)], seed)
+    while game.winner is None:
+        seat = game.current
+        view = Observation.for_policy(game, seat, pol[seat])
+        if view.phase == 'actions' and view.turn >= turn and not game.played_development:
+            game.players[seat].resources = {r: int(r == Resource.ORE) for r in Resource}
+            game.players[seat].development = [('year_of_plenty', game.turn - 1)]
+            view = Observation.for_policy(game, seat, pol[seat])
+            assert any(a['type'] == 'play_development' and a['card'] == 'year_of_plenty' for a in view.actions)
+            assert not any(a['type'] == 'buy_development' for a in view.actions) and len(game.deck) > 0
+            return game, seat, view
+        game.apply(seat, pol[seat].choose(view, seat))
+    raise AssertionError('no actions phase reached')
+
+
+def _yop_buys(plans):
+    return [p for p in plans if p and p[0].get('card') == 'year_of_plenty' and p[-1]['type'] == 'buy_development']
+
+
+@needs_model
+@pytest.mark.parametrize('switches', ['D2', 'D1+D2'])
+def test_year_of_plenty_then_purchase_is_a_candidate(switches):
+    """#335 HOLD: the card-counted world has no deck, so a purchase after a play must come from the public remaining
+    count and the post-play hand. With one ore, Year of Plenty for wool and grain then a purchase is a plan (D2 alone
+    too), it is the only Year of Plenty purchase shape, and the variant's choice stays legal."""
+    game, seat, view = _yop_one_ore(base())
+    b = bot(switches, 3)
+    plans = b._play_plans(view, seat) if switches == 'D2' else b._openhex_sequences(view, seat)
+    buys = _yop_buys(plans)
+    assert buys and {tuple(sorted(p[0]['resources'])) for p in buys} == {('grain', 'wool')}
+    assert len(buys) == len({json.dumps(p, sort_keys=True) for p in buys})
+    scored = b._score_sequences(view, seat, buys)
+    assert scored and all(v == v for _, v, _ in scored)    # scored as a marginalized purchase
+    action = bot(switches, 3).choose(view, seat)
+    assert action in view.legal_actions(seat) or action['type'] == 'offer_trade'
+
+
+@needs_model
+@pytest.mark.parametrize('switches', ['D2', 'D1+D2'])
+def test_no_purchase_plan_once_the_public_deck_is_exhausted(monkeypatch, switches):
+    game, seat, view = _yop_one_ore(base())
+    bought = sum((e.get('action') or {}).get('type') == 'buy_development' for e in view.events)
+    monkeypatch.setattr(dc, 'DECK_SIZE', bought)       # every card is publicly accounted for
+    b = bot(switches, 3)
+    plans = b._play_plans(view, seat) if switches == 'D2' else b._openhex_sequences(view, seat)
+    assert plans and not any(a['type'] == 'buy_development' for p in plans for a in p)
+
+
 # ------------------------------------------------------------------------------------------------ Release 13
 def _r13_ready():
     try:
@@ -237,13 +289,20 @@ def test_release13_d12_plays_legal_moves():
     assert game.winner is not None and pol[0].dev_stats['d2_plans'] > 0
 
 
+@needs_r13
+def test_release13_d2_alone_adds_the_post_play_purchase():
+    from catan_ai.bots import make_policy
+    _, seat, view = _yop_one_ore(base())
+    assert _yop_buys(make_policy('planner_hybrid_158k_d2', 1)._play_plans(view, seat))
+
+
 # ------------------------------------------------------------------------------------------------ declarations
 @pytest.mark.parametrize('arm', sorted(DECLS))
 def test_declarations_fields_gates_and_power(arm):
     from catan_ai.power import check_design  # noqa: F401  (the evaluator's planner; arena.check_power wraps it)
     from tools.openhex.arena import check_power
     cfg = json.loads(DECLS[arm].read_bytes())
-    assert cfg['kind'] == 'openhex-arena' and cfg['role'] == 'dev' and cfg['status'] == 'predeclared'
+    assert cfg['kind'] == 'openhex-arena' and cfg['role'] == 'dev' and cfg['status'] in ('predeclared', 'ready')
     name = {'d1': 'planner_hybrid_158k_d1', 'd2': 'planner_hybrid_158k_d2', 'd12': 'planner_hybrid_158k_d12'}[arm]
     greedy = 'plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch'
     seats = {m['name']: (m['candidate'], m['opponents']) for m in cfg['matchups']}

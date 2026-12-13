@@ -251,6 +251,7 @@ class DevCardMixin:
         if not plays:
             return []
         world = self._world(view)
+        deck = _deck_left(view)
         out = []
         for a in plays:
             card = a['card']
@@ -265,8 +266,12 @@ class DevCardMixin:
                 child.apply_trusted(seat, a)
                 out.append([a])
                 if child.winner is None:
-                    out += [[a, b] for b in child.legal_actions(seat)
-                            if b['type'] in ('build_city', 'build_settlement', 'buy_development')]
+                    out += [[a, b] for b in child.legal_actions(seat) if b['type'] in ('build_city', 'build_settlement')]
+                    # The card-counted world keeps no deck (its contents are hidden), so its legal set never offers a
+                    # purchase: check the public remaining count and the post-play hand instead, as _buy_plans does.
+                    # The draw stays marginalized over the deck estimate when the plan is scored.
+                    if deck and child.phase == 'actions' and child.players[seat].can_afford('development'):
+                        out.append([a, dict(BUY)])
         return out
 
     def _knight_plans(self, world, seat, knight):

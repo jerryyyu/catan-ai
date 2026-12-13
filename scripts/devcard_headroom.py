@@ -42,12 +42,21 @@ def _game(seed):
     return Game.new([f'p{s}' for s in range(4)], seed)
 
 
-def headroom_game(seed):
+SELECTED = list(ARMS)
+
+
+def _select(arms):
+    SELECTED[:] = arms
+
+
+def headroom_game(job):
+    seed, arms = job
+    _select(arms)
     from catan_ai.bots import make_policy
     from catan_ai.observation import Observation
     start = time.monotonic()
     prod = [make_policy(PROD, seed * 17 + s + 1) for s in range(4)]
-    shadows = {arm: [make_policy(name, seed * 17 + s + 1) for s in range(4)] for arm, name in ARMS.items()}
+    shadows = {arm: [make_policy(ARMS[arm], seed * 17 + s + 1) for s in range(4)] for arm in SELECTED}
     for arm in shadows:
         for bot in shadows[arm]:
             bot.probe = []
@@ -133,7 +142,7 @@ def summarize_headroom(games):
     rows = [r for g in games for r in g['rows']]
     out = {'decisions': len(rows), 'actions_phase': sum(r['phase'] == 'actions' for r in rows),
            'roll_knight': sum(r['phase'] == 'roll' for r in rows)}
-    for arm in ARMS:
+    for arm in SELECTED:
         diff = [r for r in rows if r['arms'][arm]['differs']]
         margins = [r['arms'][arm]['margin'] for r in diff if r['arms'][arm]['margin'] is not None]
         kinds = {}
@@ -151,7 +160,7 @@ def summarize_headroom(games):
 
 def summarize_behaviour(games):
     out = {}
-    for arm in ['prod', *ARMS]:
+    for arm in sorted({g['arm'] for g in games}, key=['prod', *ARMS].index):
         rows = [g for g in games if g['arm'] == arm]
         n = max(1, len(rows))
         cards = {}
@@ -175,6 +184,8 @@ def main():
     parser.add_argument('--workers', type=int, default=4)
     parser.add_argument('--headroom-games', type=int, default=HEADROOM_SEEDS[1])
     parser.add_argument('--behaviour-games', type=int, default=BEHAVIOUR_SEEDS[1])
+    parser.add_argument('--arms', default='d1,d2,d12', help='comma-separated subset of d1,d2,d12')
+    parser.add_argument('--no-prod', action='store_true', help='skip the production behaviour arm')
     args = parser.parse_args()
     from catan_ai.engine import BACKEND
     from tools.openhex.arena import source_revision
@@ -182,14 +193,21 @@ def main():
         raise SystemExit(f'{args.out} exists; a new run needs a new folder')
     args.out.mkdir(parents=True)
     os.environ.setdefault('PYTHONHASHSEED', '0')
+    arms = args.arms.split(',')
+    if not arms or set(arms) - set(ARMS):
+        raise SystemExit(f'unknown arms {args.arms!r}')
+    _select(arms)
+    beh_arms = arms if args.no_prod else ['prod', *arms]
     rev = source_revision()
     start = time.monotonic()
     config = {'production': PROD, 'arms': ARMS, 'headroom_seeds': [HEADROOM_SEEDS[0], args.headroom_games],
               'behaviour_seeds': [BEHAVIOUR_SEEDS[0], args.behaviour_games], 'max_decisions': MAX_DECISIONS,
-              'workers': args.workers, 'backend': BACKEND}
+              'workers': args.workers, 'backend': BACKEND,
+              'selected_arms': arms, 'behaviour_arms': beh_arms}
     with ProcessPoolExecutor(args.workers) as pool:
-        head = list(pool.map(headroom_game, range(HEADROOM_SEEDS[0], HEADROOM_SEEDS[0] + args.headroom_games)))
-        jobs = [(arm, BEHAVIOUR_SEEDS[0] + i, i) for arm in ['prod', *ARMS] for i in range(args.behaviour_games)]
+        head = list(pool.map(headroom_game, [(seed, arms) for seed in range(HEADROOM_SEEDS[0],
+                                                                            HEADROOM_SEEDS[0] + args.headroom_games)]))
+        jobs = [(arm, BEHAVIOUR_SEEDS[0] + i, i) for arm in beh_arms for i in range(args.behaviour_games)]
         beh = list(pool.map(behaviour_game, jobs))
     if source_revision() != rev:
         raise SystemExit('source changed during the run')
