@@ -51,8 +51,8 @@ def inventory(root, done, stack):
 
 
 @torch.no_grad()
-def extract(model, archives, entries, device):
-    features = Production(base.board_layout())
+def extract(model, archives, entries, device, *, pool=None):
+    features = Production(base.board_layout()) if pool is None else None
     query = torch.full((PLAN["width"], 1), GLOBAL, dtype=torch.long, device=device)
     blocks = []
     counts = []
@@ -68,14 +68,20 @@ def extract(model, archives, entries, device):
             raise ValueError("unexpected setup counter or opponent-private input")
         own = g[:, PLAYER_START]
         points = (10 * own[:, 6]).round() + (5 * own[:, 17]).round()
-        roots = []
+        roots, extras = [], []
         for i, n in base.fixed_batches(len(g), PLAN["width"]):
             x, history = g[i].to(device), h[i].long().to(device)
-            root = selected_tokens(model, x, history, query)[:, GLOBAL]
+            if pool is None:
+                root = selected_tokens(model, x, history, query)[:, GLOBAL]
+            else:
+                root, other = pool(model, x, history)
+                extras.append(other[:n].contiguous().cpu())
             if not blocks and not roots:
-                torch.testing.assert_close(root, model.encode(x, history)[:, GLOBAL], atol=2e-5, rtol=2e-5)
+                reference = model.encode(x, history) if pool is None else selected_tokens(model, x, history, query)
+                torch.testing.assert_close(root, reference[:, GLOBAL], atol=2e-5, rtol=2e-5)
             roots.append(root[:n].contiguous().cpu())
-        blocks.append((torch.cat(roots), features(g).flatten(1), y[:, 1].long(), points, y[:, 0] < 0))
+        extra = features(g).flatten(1) if pool is None else torch.cat(extras)
+        blocks.append((torch.cat(roots), extra, y[:, 1].long(), points, y[:, 0] < 0))
         if start % 960 == 0:
             print("encoded", len(counts), sum(counts), flush=True)
     result = tuple(torch.cat(t) for t in zip(*blocks, strict=True))
@@ -97,9 +103,10 @@ class Readout(nn.Module):
         return z if self.extra is None else z + self.extra(f)
 
 
-def fit(parent, data):
+def fit(parent, data, *, heads=None):
     x, f, y, _, _ = data
-    heads = nn.ModuleDict({k: Readout(parent, k == "production") for k in ("ordinary", "production")})
+    if heads is None:
+        heads = nn.ModuleDict({k: Readout(parent, k == "production") for k in ("ordinary", "production")})
     opt = {k: torch.optim.AdamW(h.parameters(), lr=PLAN["lr"], weight_decay=PLAN["decay"]) for k, h in heads.items()}
     rng = torch.Generator().manual_seed(PLAN["seed"])
     for _ in range(PLAN["epochs"]):
@@ -143,7 +150,7 @@ def compare(scores, labels, points, counts):
     )
 
 
-def run(root, full, out):
+def run(root, full, out, *, pool=None, fit_heads=fit, evaluate=compare, experiment=None):
     start = time.monotonic()
     rev = base.source_revision()
     flags = {
@@ -178,17 +185,17 @@ def run(root, full, out):
     out.mkdir()
     with ExitStack() as stack:
         archives, hashes, roles = inventory(root, done, stack)
-        train, train_counts = extract(model, archives, roles["train"], "mps")
+        train, train_counts = extract(model, archives, roles["train"], "mps", pool=pool)
         masked_train = int(train[-1].sum())
-        heads = fit(parent, train)
+        heads = fit_heads(parent, train)
         del train
         path = out / "heads.pt"
         base.publish(path, lambda p: torch.save(heads.state_dict(), p))
         pin = base.sha256(path)
-        (x, f, y, points, masked), counts = extract(model, archives, roles["dev"], "mps")
+        (x, f, y, points, masked), counts = extract(model, archives, roles["dev"], "mps", pool=pool)
     with torch.no_grad():
         scores = dict(parent=parent(x), **{k: h(x, f) for k, h in heads.items()})
-        result = compare(scores, y, points, counts)
+        result = evaluate(scores, y, points, counts)
     panel = out / "dev.pt"
     base.publish(
         panel, lambda p: torch.save(dict(scores=scores, labels=y, points=points, masked=masked, counts=counts), p)
@@ -203,11 +210,11 @@ def run(root, full, out):
         ):
             raise ValueError("changed inputs")
     report = dict(
-        plan=PLAN,
+        plan=PLAN if experiment is None else experiment,
         source=rev,
         backend=base.BACKEND,
         flags=flags,
-        device="MPS global queries, CPU readouts",
+        device="MPS global queries, CPU readouts" if pool is None else "MPS all nodes, CPU readouts",
         parent=base.PARENT,
         checkpoint=digest,
         heads=pin,
