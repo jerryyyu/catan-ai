@@ -53,6 +53,23 @@ class RankedPlanner(UnionPlanner):
         return super()._argmax(scored)
 
 
+def screened_context(view):
+    """Match the post-setup OpenHex input without changing engine or planner state."""
+    if view.phase in ('setup_settlement', 'setup_road') or view.setup_index == 0:
+        return view
+    return replace(view, setup_index=0)
+
+
+class ServingPlanner(RankedPlanner):
+    """Apply the arena convention only at the two served joint-policy calls."""
+
+    def _prior_scores(self, context, moves):
+        return super()._prior_scores(screened_context(context), moves)
+
+    def _beam_scores(self, obs, moves):
+        return super()._beam_scores(screened_context(obs), moves)
+
+
 class RankProbe(RankedPlanner, Probe):
     def compare(self, view, target):
         self.ranking = False
