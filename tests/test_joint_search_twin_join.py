@@ -86,3 +86,42 @@ def test_manifest_binds_producer_and_files(tmp_path):
     (tmp_path/'sidecar.jsonl').write_bytes(b'changed')
     with pytest.raises(ValueError, match='artifact'):
         checked_manifest(tmp_path, **kwargs)
+
+
+@pytest.mark.parametrize(('change', 'message'), [
+    ('drop', 'decision mismatch'), ('duplicate', 'decision mismatch'),
+    ('digest', 'actor observation drift'), ('forced', 'false forced label'),
+])
+def test_checked_game_rejects_misaligned_setup(change, message):
+    pytest.importorskip('torch')
+    from catan_ai.engine import Game
+    from catan_ai.observation import Observation
+    from scripts.joint_search_twin_join import checked_game
+
+    def digest(obs):
+        return (obs.seat, obs.phase, obs.setup_index)
+
+    game = Game.new(list('abcd'), 172)
+    moves, rows = [], []
+    for i in range(4):
+        seat = game.current
+        obs = Observation.from_game(game, seat)
+        action = obs.actions[0]
+        rows.append(dict(schema='catan-s0-search-sidecar-v1', seed=172, game_id='172:r0',
+                         seat=seat, rotation=0, decision_index=i, turn=game.turn, phase=game.phase,
+                         action=action, kind='skipped', obs_sha256=digest(obs), submitted=0,
+                         legal_actions=list(obs.actions), menu_size=len(obs.actions), plans=[],
+                         scores=[], first_moves=[], chosen=None, overridden=False, override_reason=None))
+        moves.append((seat, action, {}))
+        game.apply(seat, action)
+    if change == 'drop':
+        rows.pop(1)
+    elif change == 'duplicate':
+        rows.insert(1, rows[0])
+    elif change == 'digest':
+        rows[2]['obs_sha256'] = rows[0]['obs_sha256']
+    else:
+        assert rows[2]['menu_size'] > 1
+        rows[2]['kind'] = 'forced'
+    with pytest.raises(ValueError, match=message):
+        checked_game(dict(seed=172, players=list('abcd'), actions=moves), rows, temperature=.1, obs_digest=digest)

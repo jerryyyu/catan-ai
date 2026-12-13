@@ -1,12 +1,15 @@
 from dataclasses import fields, replace
 from hashlib import sha256
 import json
+from pathlib import Path
+import sys
 
 import pytest
 
-from catan_ai.engine import Game, freeze
-from catan_ai.observation import Observation
-from scripts.joint_search_digest import ReplayDigest
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from catan_ai.engine import Game, freeze  # noqa: E402
+from catan_ai.observation import Observation  # noqa: E402
+from scripts.joint_search_digest import ReplayDigest  # noqa: E402
 
 
 class Codec:
