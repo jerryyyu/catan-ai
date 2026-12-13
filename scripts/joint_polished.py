@@ -170,7 +170,9 @@ def build(version, *, client, color, seed, arg):
 
     class Planner(RankedPlanner):
         def _score_sequences(self, view, seat, seqs, base_world=None):
-            if self.prior is None or base_world is None:
+            # LazyPicker computes the prior only AFTER scoring. Its context
+            # marks the same fixed picker scope, excluding expansion overrides.
+            if base_world is None or (self.prior is None and getattr(self, 'context', None) is None):
                 return super()._score_sequences(view, seat, seqs, base_world)
             result = score(critic, view, seqs, base_world, self.read_history())
             driver.bridge.diagnostics.append(dict(polished_plans=len(result)))
