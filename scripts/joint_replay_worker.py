@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 
 
-def extract(native, openhex, request):
+def extract(native, openhex, request, menus=None):
     import numpy as np
 
     seats = {}
@@ -39,7 +39,18 @@ def extract(native, openhex, request):
             if not any(a.action_type.name == "END_TURN" for a in legal):
                 raise ValueError("handoff unavailable")
             for action in legal:
-                mask[int(space.index(game, action))] = 1.0
+                index = int(space.index(game, action))
+                if menus is not None and (not 0 <= index < len(mask) or mask[index]):
+                    raise ValueError("invalid or duplicate policy index")
+                mask[index] = 1.0
+            if menus is not None:
+                menu = []
+                for i in np.flatnonzero(mask):
+                    action = space.decode(game, int(i))
+                    if space.index(game, action) != i or action not in legal:
+                        raise ValueError("policy index drift")
+                    menu.append((int(i), action.action_type.name))
+                menus.append(menu)
             row = native.encode(game, seat.seat).copy()
             row[-len(mask) :] = mask
             rows.append(row)
@@ -70,13 +81,17 @@ def main(spec, core, variant, overlay):
         cmd = json.loads(line)
         if cmd["op"] == "probe":
             result = label
-        elif cmd["op"] == "replay":
-            rows = extract(native, openhex, cmd)
-            _, values = evaluator(rows)
+        elif cmd["op"] in ("replay", "handoff_policy"):
+            menus = [] if cmd["op"] == "handoff_policy" else None
+            rows = extract(native, openhex, cmd, menus)
+            logits, values = evaluator(rows)
             result = [
                 dict(digest=sha256(row.tobytes()).hexdigest(), values=v.tolist())
                 for row, v in zip(rows, values, strict=True)
             ]
+            if menus is not None:
+                for response, menu, scores in zip(result, menus, logits, strict=True):
+                    response["menu"] = [[i, k, float(scores[i])] for i, k in menu]
         else:
             raise ValueError("unknown operation")
         print(json.dumps(dict(result=result), allow_nan=False), file=wire, flush=True)
