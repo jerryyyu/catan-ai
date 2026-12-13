@@ -61,7 +61,10 @@ def test_pinned_control():
         assert h == json.loads(q.read(ref / "eval1.json", q.CFG["end"]))["inputs"]
         entries = sorted((k, s) for k, s in roles["dev"] if k.startswith("greedy-"))
         assert len(entries) == 401 and set(entries) <= set(map(tuple, base["roles"]["dev"]))
-        a = t.score(entries, archives, models)
+        a, audit = t.score(entries, archives, models)
+        for row in audit.values():
+            assert row["choices"] == 6416 and row["legal_logits"] >= 6416
+        print(audit)
         assert a.shape == (401, 2, 3)
         summary = t.summarize(a, list(models))
         for phase, parent_loss, control_loss in [
@@ -70,3 +73,21 @@ def test_pinned_control():
         ]:
             assert summary[phase]["count"] == 3208
             assert summary[phase]["nll"] == pytest.approx({"parent": parent_loss, "control": control_loss}, abs=2e-6)
+
+
+def test_batch_audit_counts_legal_drift_and_flips():
+    audit = dict(choices=0, legal_logits=0, flips=0, violations=0, max_abs=0.)
+    dense = torch.tensor([[1., 0., -torch.inf]])
+    selected = torch.tensor([[0., 1., -100.]])
+    mask = torch.tensor([[True, True, False]])
+    labels = torch.tensor([0])
+    for logits in (dense, selected, dense):
+        t.check_batch(logits, dense, mask, labels, audit)
+    assert audit == dict(choices=3, legal_logits=6, flips=1, violations=2, max_abs=1.)
+    with pytest.raises(ValueError, match="illegal setup label"):
+        t.check_batch(selected, dense, mask, torch.tensor([2]), audit)
+    with pytest.raises(ValueError, match="illegal setup choice"):
+        t.check_batch(selected, selected, ~mask, torch.tensor([2]), audit)
+    selected[0, 0] = torch.nan
+    with pytest.raises(ValueError, match="nonfinite"):
+        t.check_batch(selected, dense, mask, labels, audit)

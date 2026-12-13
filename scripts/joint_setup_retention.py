@@ -54,9 +54,29 @@ def decisions(data):
         )
 
 
+def check_batch(selected, dense, mask, labels, audit):
+    if selected.shape != dense.shape or selected.shape != mask.shape:
+        raise ValueError("misaligned setup logits")
+    if (labels < 0).any() or not mask[torch.arange(len(labels)), labels].all():
+        raise ValueError("illegal setup label")
+    a, b = selected[mask], dense[mask]
+    if not (torch.isfinite(a).all() and torch.isfinite(b).all()):
+        raise ValueError("nonfinite legal setup logits")
+    flips = selected.argmax(1) != dense.argmax(1)
+    for logits in (selected, dense):
+        if not mask[torch.arange(len(labels)), logits.argmax(1)].all():
+            raise ValueError("illegal setup choice")
+    audit["choices"] += len(labels)
+    audit["legal_logits"] += len(a)
+    audit["flips"] += int(flips.sum())
+    audit["violations"] += int((~torch.isclose(a, b, atol=2e-5, rtol=2e-5)).sum())
+    audit["max_abs"] = max(audit["max_abs"], float((a - b).abs().max()))
+
+
 @torch.inference_mode()
 def score(entries, archives, models):
     ids, rows = [], []
+    parity = {name: dict(choices=0, legal_logits=0, flips=0, violations=0, max_abs=0.) for name in models}
     for j, (name, seed) in enumerate(entries):
         for row in decisions(d.unpack(archives[name].read(str(seed)))):
             ids.append(j)
@@ -68,13 +88,13 @@ def score(entries, archives, models):
         labels = y["policy"]
         group = (ids[start : start + 128], phases(x, labels).numpy())
         np.add.at(totals[:, :, 0], group, 1)
-        for column, m in enumerate(models.values(), 1):
+        for column, (name, m) in enumerate(models.items(), 1):
             logits = d.forward(m, *x, idx)["policy"]
-            if start == 0 or len(batch) < 128:
-                torch.testing.assert_close(logits, m(*x)["policy"], atol=2e-5, rtol=2e-5)
-            loss = torch.nn.functional.cross_entropy(logits, labels, reduction="none")
+            dense = m(*x)["policy"]
+            check_batch(logits, dense, x[3], labels, parity[name])
+            loss = torch.nn.functional.cross_entropy(dense, labels, reduction="none")
             np.add.at(totals[:, :, column], group, loss.numpy())
-    return totals
+    return totals, parity
 
 
 def summarize(totals, names):
@@ -142,7 +162,7 @@ def run(mode, ref, parent, runs, panel, pin, out):
             or set(data["games"]) != {str(s) for _, s in entries}
         ):
             raise ValueError("unmatched DEV games")
-        totals = score(entries, archives, models)
+        totals, parity = score(entries, archives, models)
     names = list(models)
     result = summarize(totals, names)
     if result["settlement"]["count"] != data["counts"]["route_placement"] or revision != d.source_revision():
@@ -159,6 +179,9 @@ def run(mode, ref, parent, runs, panel, pin, out):
         threads=1,
         backend=d.BACKEND,
         names=names,
+        reference_path="dense",
+        parity=parity,
+        selected_parity_ok=all(not (a["violations"] or a["flips"]) for a in parity.values()),
         summary=result,
         seconds=time.monotonic() - start,
         games={s: r.tolist() for (_, s), r in zip(entries, totals, strict=True)},
