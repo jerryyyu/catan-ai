@@ -44,3 +44,40 @@ def test_bad_game_and_digest(tmp_path):
     receipt.write_text('{}')
     with pytest.raises(ValueError):
         a.pinned(receipt, '0'*64)
+
+
+def test_stored_controls_join_by_seed_and_weight_by_turns():
+    roles = [('t13-0', 1), ('t13-1', 2)]
+    stored = {'1': [1, .25, 1, .2, .8], '2': [3, .75, 3, .6, 2.4]}
+    games = {'2': [3, .9, 4, .3, 1.5], '1': [1, .3, 2, .1, .5]}
+    data = dict(rows=4, games=2, brier=[.25, .2], nll=[1., .8])
+    fit = dict(overall=data, dev=dict(t13=data))
+    report = {k: dict(metrics=dict(end_brier=dict(original=.25), end_nll=dict(original=1.)))
+              for k in ('all', 't13')}
+    a.add_comparators(roles, games, report, stored, fit)
+    for source in report.values():
+        metrics = source['metrics']
+        assert metrics['end_brier']['vs_original']['gain'] == pytest.approx(.15)
+        assert metrics['end_brier']['vs_polish']['gain_ci95'] == pytest.approx([.1, .1])
+        assert metrics['end_nll']['vs_polish']['gain'] == pytest.approx(.3)
+        assert metrics['end_nll']['vs_original']['gain_ci95'] == pytest.approx([.5, .5])
+    with pytest.raises(ValueError, match='unmatched polish'):
+        a.add_comparators(roles, games, report, {'1': stored['1']}, fit)
+    with pytest.raises(ValueError, match='unmatched handoffs'):
+        a.add_comparators(roles, games, report, {'1': stored['2'], '2': stored['1']}, fit)
+    report['all']['metrics']['end_brier']['original'] = .3
+    with pytest.raises(ValueError, match='inconsistent stored'):
+        a.add_comparators(roles, games, report, stored, fit)
+
+
+def test_publish_once_with_audit_pin(tmp_path, monkeypatch):
+    path = tmp_path/'audit.json'
+    revision = dict(head='a'*40, dirty=False)
+    monkeypatch.setattr(a.d, 'source_revision', lambda: revision)
+    digest = a.write_report(path, {'test': 1}, revision)
+    assert a.pinned(path, digest) == dict(test=1, audit_revision=revision)
+    with pytest.raises(FileExistsError):
+        a.write_report(path, {'test': 2}, revision)
+    for change in (dict(dirty=True), dict(head='b'*40)):
+        with pytest.raises(ValueError, match='audit source'):
+            a.write_report(tmp_path/'other.json', {}, {**revision, **change})
