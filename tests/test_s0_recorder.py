@@ -1,0 +1,164 @@
+"""Distillation S0 recorder: trace identity, join integrity and the private-information boundary."""
+import gzip
+import json
+import random
+import sys
+from copy import deepcopy
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from catan_ai.engine import RESOURCES, Game  # noqa: E402
+from catan_ai.observation import Observation  # noqa: E402
+from scripts import s0_recorder as s0  # noqa: E402
+from scripts.direct_shards import _verified_record  # noqa: E402
+
+SEEDS = (31200100, 31200101, 31200102, 31200103)  # inside no declared block; tests only
+
+
+def _cheap_game(seed, steps=None):
+    """A seeded random-legal game: (game, moves, sidecar rows) with forced/skipped rows only."""
+    rng = random.Random(seed)
+    players = [f'r-{i}' for i in range(4)]
+    game = Game.new(players, seed)
+    moves, rows = [], []
+    while game.winner is None and game.turn < 400 and (steps is None or len(moves) < steps):
+        seat = game.current
+        view = Observation.from_game(game, seat)
+        menu = [dict(a) for a in view.actions]
+        legal = [a for a in menu if a['type'] != 'offer_trade'] or menu
+        action = rng.choice(legal)
+        rows.append({'schema': s0.SCHEMA, 'game_id': f'{seed}:r0', 'seed': seed, 'rotation': 0,
+                     'decision_index': len(moves), 'seat': seat, 'turn': game.turn, 'phase': game.phase,
+                     'legal_actions': menu, 'action': action, 'action_index': menu.index(action),
+                     'obs_sha256': s0.obs_digest(view), 'kind': 'forced' if len(menu) == 1 else 'skipped',
+                     'source': 'single_legal_action' if len(menu) == 1 else 'served'})
+        moves.append([seat, action, {}])
+        game.apply(seat, action)
+    return game, moves, rows, players
+
+
+def _write(tmp_path, records, rows):
+    replay, sidecar = tmp_path / 'replay.actions.jsonl.gz', tmp_path / 'sidecar.jsonl'
+    with gzip.open(replay, 'wt') as stream:
+        stream.write(''.join(r + '\n' for r in records))
+    sidecar.write_text(''.join(json.dumps(r) + '\n' for r in rows))
+    return replay, sidecar
+
+
+@pytest.fixture
+def cheap_run(tmp_path):
+    game, moves, rows, players = _cheap_game(31200200, steps=300)
+    record = _verified_record(31200200, players, game, moves, 'random', {})
+    return tmp_path, [record], rows
+
+
+def test_join_integrity_and_drift_fails_closed(cheap_run):
+    tmp_path, records, rows = cheap_run
+    assert any(r['kind'] == 'forced' for r in rows) and any(r['kind'] == 'skipped' for r in rows)
+    assert s0.verify_join(*_write(tmp_path, records, rows)) == len(rows)
+    corrupted = deepcopy(rows)
+    corrupted[40]['decision_index'] += 1
+    with pytest.raises(ValueError):
+        s0.verify_join(*_write(tmp_path, records, corrupted))
+    forced = next(i for i, r in enumerate(rows) if r['kind'] == 'forced')
+    with pytest.raises(ValueError, match='no sidecar row'):
+        s0.verify_join(*_write(tmp_path, records, rows[:forced] + rows[forced + 1:]))
+    shifted = deepcopy(rows)
+    shifted[50]['action_index'] = (shifted[50]['action_index'] + 1) % max(2, len(shifted[50]['legal_actions']))
+    with pytest.raises(ValueError):
+        s0.verify_join(*_write(tmp_path, records, shifted))
+    extra = rows + [dict(rows[0], game_id='1:r0')]
+    with pytest.raises(ValueError, match='join no replay'):
+        s0.verify_join(*_write(tmp_path, records, extra))
+
+
+def _perturb_private(game, seat):
+    """Change only what ``seat`` cannot see: opponents' hand composition and dev card types, and the deck order."""
+    other = deepcopy(game)
+    rng = random.Random(7)
+    for i, p in enumerate(other.players):
+        if i == seat:
+            continue
+        total = sum(p.resources.values())
+        hand = {r: 0 for r in RESOURCES}
+        for _ in range(total):
+            hand[rng.choice(RESOURCES)] += 1
+        p.resources = hand
+        p.development = [('victory_point' if card != 'victory_point' else 'knight', turn) for card, turn in p.development]
+    other.deck = list(reversed(other.deck))
+    rng.shuffle(other.deck)
+    return other
+
+
+def test_obs_digest_reads_only_the_public_actor_observation():
+    game, *_ = _cheap_game(31200201, steps=250)
+    seat = game.current
+    digest = s0.obs_digest(Observation.from_game(game, seat))
+    other = _perturb_private(game, seat)
+    assert other.deck != game.deck or not game.deck
+    assert s0.obs_digest(Observation.from_game(other, seat)) == digest
+    own = deepcopy(game)
+    hand = own.players[seat].resources
+    if sum(hand.values()):
+        give = next(r for r in RESOURCES if hand[r])
+        hand[give] -= 1
+        hand[next(r for r in RESOURCES if r != give)] += 1
+        assert s0.obs_digest(Observation.from_game(own, seat)) != digest
+    with pytest.raises(TypeError):
+        s0.obs_digest(game)
+
+
+def _release13():
+    pytest.importorskip('torch')
+    from catan_ai import hybrid_serving as hs
+    try:
+        hs.resolve(hs.PRIMARY)
+    except ValueError:
+        pytest.skip('Release 13 exports not installed')
+    sys.path.insert(0, str(ROOT))
+
+
+@pytest.mark.parametrize('seed', SEEDS)
+def test_recorded_trace_equals_unrecorded_release13(seed, tmp_path):
+    _release13()
+    moves, trace, rows, game, _ = s0.play(seed, record=True)
+    assert trace == s0.trace_sha(seed)
+    assert len(rows) == len(moves) and [r['decision_index'] for r in rows] == list(range(len(moves)))
+    searched = [r for r in rows if r['kind'] == 'searched']
+    assert searched and any(r['kind'] == 'forced' for r in rows)
+    for r in searched:
+        s = r['search']
+        best = s['plans'][s['selected_plan']]
+        if s['override'] is None:
+            assert r['action_index'] == best['first_index']
+        for p in s['plans']:
+            if all(isinstance(p[k], float) for k in ('raw_t12s', 'final_score')):
+                assert p['final_score'] == pytest.approx(p['raw_t12s'] + p['road_adjustment'] - p['penalty'], abs=1e-9)
+                assert 0 <= p['penalty'] <= 0.15 and p['log_prior'] <= 0
+    record = _verified_record(seed, [f'{s0.POLICY}-{i}' for i in range(4)], game, moves, s0.POLICY, {})
+    assert s0.verify_join(*_write(tmp_path, [record], rows)) == len(rows)
+
+
+def test_search_record_ignores_private_information():
+    _release13()
+    game = Game.new([f'{s0.POLICY}-{i}' for i in range(4)], SEEDS[0])
+    driver = s0.make_bots(SEEDS[0], record=True)
+    while True:  # play to the first searched decision after the opening
+        seat = game.current
+        view = Observation.from_game(game, seat)
+        action = driver[seat].choose(view, seat)
+        if game.turn >= 20 and driver[seat].last_capture['picks']:
+            break
+        game.apply(seat, action)
+    other = _perturb_private(game, seat)
+    records = []
+    for state in (game, other):  # fresh, identically seeded recorders on the true and the perturbed game
+        bot = s0.make_bots(SEEDS[0], record=True)[seat]
+        obs = Observation.from_game(state, seat)
+        chosen = bot.choose(obs, seat)
+        records.append((chosen, s0.obs_digest(obs), s0.search_record(bot.last_capture, obs, chosen, bot.cfg)))
+    assert records[0] == records[1] and records[0][2][0] == 'searched'

@@ -1,0 +1,17 @@
+{
+ "name": "s0-recorder-fixture",
+ "stage": "distillation S0 interface fixture (#172): Release 13 search-score sidecar beside the native replay",
+ "policy": "planner_hybrid_158k",
+ "max_turns": 1000,
+ "split": {
+  "fixture": [
+   31200000,
+   6
+  ]
+ },
+ "tiles_dtypes": [
+  "float32",
+  "float64"
+ ],
+ "note": "Declared 2026-12-12 before any fixture game. Six self-play games of the served Release 13 hybrid on a fresh seed block, recorded by scripts/s0_recorder.py once with float32 tiles nets (CATAN_TILES_ACCEL=1, the new-data default) and once with float64 (served), for Codex to round-trip the join and to compare traces across dtypes. Interface review only: no gameplay-strength claim, no training, no bulk generation. Outputs stay local under runs/s0-fixture/ (gitignored); the manifest binds hashes."
+}
