@@ -11,6 +11,7 @@ import time
 import torch
 
 from scripts import joint_stop_replay as replay
+from scripts.joint_plan_metrics import paired_metrics
 
 s = replay.s
 fit = s.fit
@@ -157,6 +158,19 @@ def report(rows, arm, baseline):
     if rows:
         result["baseline"] = result.pop("t12s")
         result["pilot"] = result.pop("outcome")
+    if "win_delta" in result:
+        result["plan_metrics"] = paired_metrics(
+            [r["seed"] - s.FIRST for r in rows],
+            [r["labels"] for r in rows],
+            [r[arm] for r in rows],
+            [r[baseline] for r in rows],
+            boards=s.COUNT,
+            draws=s.CFG["draws"],
+            seed=s.CFG["bootstrap_seed"],
+        )
+        choice = result["plan_metrics"]["choice_win"]
+        if choice["delta"] != result["win_delta"]["mean"] or choice["delta_ci95"] != result["win_delta"]["ci95"]:
+            raise ValueError("inconsistent paired choice statistics")
     return result
 
 
@@ -207,7 +221,7 @@ def run(reference, cache, cache_pin, arm, folder, pin, out):
                     rows=rows,
                     results=results,
                     seconds=time.monotonic() - started,
-                    interpretation="Deltas are pilot minus named baseline. Reused TRAIN only.",
+                    interpretation="Deltas are pilot minus named baseline. Advantage is stop minus continue. Unadjusted intervals, reused TRAIN only.",
                 ),
                 allow_nan=False,
             )
