@@ -1,0 +1,126 @@
+{
+ "name": "value-t15",
+ "status": "predeclared",
+ "status_note": "No training or gate run under this declaration until value-data-t14b-shards/DONE.json exists and value-data-t14a-shards is sealed (scripts/seal_partial_shards.py). Training and gating then need no further go (2026-12-11 standing go for reviewed runs); the next stages (decision panel, native screen) are declared separately.",
+ "stage": "offline gate (t12s recipe, retrained on every native self-play root through T14)",
+ "decision": "Jerry 2026-12-13: \"What is t12s trained on? Can we try extending it on all our newest data with same training recipe.\" t12s is experiments/value-t12.json's from-scratch arm (original + onpolicy + T13, 14.18M end_turn rows). T15 is that recipe, unchanged, on those roots plus T10 (T9-explore, 100k) and T14 (P1+E+T+t12s explore, 500k = t14a sealed partial + t14b completion). catanrl-greedy data is excluded: another policy, and the unified work found it does not transfer to the native sources.",
+ "reference": {
+  "pt": "value-t12-v1/t12s.pt",
+  "pt_sha256": "570f2b3db7d51c02ab67ecb16c890b06bd8507a0e1f186b05d332f42d89bbb6e",
+  "npz_sha256": "ce4d40a8f3fced3ef6fee01082f67c4a50dfc12e1e3374818588cbcad26a7b3e",
+  "note": "the served t12s (src/catan_ai/value_arms_serving.py T12_ARMS['t12s'] pt sha; RELEASE_NPZ['t12s'] npz, the value net of the served P1+E+T+t12s, release row 12, and of T14's producing policy). t15a warm-starts from it (weights, size and standardization); every arm is gated against it on the same rows."
+ },
+ "out_dir": "value-t15-v1",
+ "roots": {
+  "original": {
+   "shards": "value-v2-100k-shards",
+   "declaration": "value-v2-100k.json"
+  },
+  "onpolicy": {
+   "shards": "value-v2-tiles-shards",
+   "declaration": "value-v2-tiles.json"
+  },
+  "t13": {
+   "shards": "value-data-t13-shards",
+   "declaration": "value-data-t13.json"
+  },
+  "t10": {
+   "shards": "value-v2-t10-shards",
+   "declaration": "value-v2-t10.json"
+  },
+  "t14a": {
+   "shards": "value-data-t14a-shards",
+   "declaration": "value-data-t14a.json"
+  },
+  "t14b": {
+   "shards": "value-data-t14b-shards",
+   "declaration": "value-data-t14b.json"
+  }
+ },
+ "selection": [
+  "original",
+  "onpolicy",
+  "t13",
+  "t10",
+  "t14a",
+  "t14b"
+ ],
+ "common": {
+  "optimizer": "adamw",
+  "learning_rate": 0.0007,
+  "weight_decay": 0.05,
+  "schedule": "cosine",
+  "warmup_fraction": 0.03,
+  "augment": "one of the 12 hex symmetries per row per batch (encoder-v2 permutation applied before any structuring)",
+  "epochs": 12,
+  "batch": 4096,
+  "validation_games": 5000,
+  "seed": 0,
+  "epoch_selection": "lowest validation BCE of P(I win) on the last 5,000 train games of every selection root; never test"
+ },
+ "arms": {
+  "t15s": {
+   "purpose": "the t12s recipe from scratch on every native root (what the new data alone buys)",
+   "data": [
+    "original",
+    "onpolicy",
+    "t13",
+    "t10",
+    "t14a",
+    "t14b"
+   ]
+  },
+  "t15a": {
+   "purpose": "t12s warm start (weights and standardization) fine-tuned on every native root, t12a-style",
+   "data": [
+    "original",
+    "onpolicy",
+    "t13",
+    "t10",
+    "t14a",
+    "t14b"
+   ],
+   "init_from": "reference",
+   "common": {
+    "learning_rate": 0.0002,
+    "epochs": 4
+   }
+  }
+ },
+ "gate": {
+  "reference_note": "every arm vs the served t12s on the same rows; game-clustered bootstrap, 1000 resamples, seed 31; one-sided 1st-percentile lower bound (Bonferroni over the 2 arms at .05 is .025; the 1st percentile is stricter)",
+  "tests": {
+   "original": -0.005,
+   "onpolicy": -0.005,
+   "t13": -0.005,
+   "t10": -0.005,
+   "t14b": 0.0
+  },
+  "all_arms": {
+   "original_test_lcb_gt": -0.005,
+   "onpolicy_test_lcb_gt": -0.005,
+   "xeval_margin": 0.002,
+   "xeval": "scripts/cross_eval_arch.py on runs/pv2-test-v2 (both receipts from this tree, no TTA, corpus recomputed): new pick - served >= reference pick - served - margin, new receipt eligible"
+  },
+  "capacity_arms": {
+   "arms": [
+    "t15s",
+    "t15a"
+   ],
+   "gain_root": "t14b",
+   "gain_lcb_gt": 0.0
+  },
+  "selection": "among passing arms, the highest T14-test AUC point goes to the next stage; ties to t15a (no new standardization)",
+  "reported": [
+   "test AUC, log loss, ECE10 on every gated test (original, on-policy, T13 4880000+20000, T10 3595000+5000, T14 5575000+25000)",
+   "params, chosen epoch, train seconds",
+   "peak RSS of each training run (bounded loader)"
+  ],
+  "on_fail": "recorded; no next stage for that arm",
+  "on_pass": "not a promotion. Offline AUC is necessary, not sufficient: offline value gains have repeatedly failed to transfer to play (#305, #329). A passing arm next faces (1) a decision-level check, a #329-style forced-plan panel of the arm vs t12s inside the served P1+E+T planner, and (2) a native in-game screen vs 3x the served policy, each predeclared separately with its own power block before it runs."
+ },
+ "order": "ultra: (0) seal t14a (seconds of hashing and linking); (1) T14b generation on ultra CPU (value-data-t14b.json projection: ~4.6 h on 30 free cores; it waits for the dev-card screens and pilot); (2) train t15s then t15a on ultra MPS once Codex's #307 dense run releases it (ultra is the only host with the RAM: ~27.4M rows x 1,324 float16 = ~72 GB in the bounded loader; the Mini has 16 GB); gate each as it finishes.",
+ "memory_note": "Rows from the sidecars on ultra 2026-12-13: original 2,376,389, onpolicy 2,341,125, T13 9,458,757 (t12s total 14,176,271; its train receipt: 13,804,068 fit + 372,203 selection rows, peak RSS 37.98 GB), T10 2,356,921, T14a 1,138,223 (22.76 rows/game); T14b ~425,000 x 22.76 = ~9.67M. Total ~27.35M train rows (1.93x t12s), ~72 GB float16 in value_arms.load_bounded, peak RSS projected ~73 GB on ultra's 96 GiB. The exact count is the sum of the sidecars (value_arms.shard_rows).",
+ "cost_note": "From value-t12-v1/t12s-train.json (ultra MPS, 12 epochs, 3,586 s; t12a 4 epochs 1,593 s), scaled by rows: t15s ~6,900 s (~1.9 h), t15a ~3,100 s (~0.9 h), plus loading; longer if MPS is shared.",
+ "note": "Predeclared 2026-12-13 before any training, sealing or test read on T10's test split (never read by T12) or on T14. Same recipe, selection rule (lowest validation BCE on the last 5,000 train games of every selection root, never test) and gate structure as value-t12.json; only the roots, the reference (t12s for T9) and the gain root (T14b's test: data played by the served P1+E+T+t12s itself) change. t14a and t14b are one dataset (T14) split at its crash; t14a has no test split and the T14 test block 5575000+25000 is T14b's, never trained on. Weights stay local (no committed weights)."
+}

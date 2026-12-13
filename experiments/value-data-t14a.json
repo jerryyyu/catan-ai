@@ -1,0 +1,50 @@
+{
+ "name": "value-data-t14a",
+ "stage": "seal of the completed shards of the interrupted T14 run (no game played, no row encoded)",
+ "schema": 2,
+ "producer": "scripts/direct_shards.py",
+ "sealed_by": "scripts/seal_partial_shards.py",
+ "policy": "planner_pv2_tiles_p1et_t12dev_explore",
+ "max_turns": 1000,
+ "point": "end_turn",
+ "stride": 3,
+ "shard_games": 5000,
+ "seeds": [
+  5100000,
+  50000
+ ],
+ "split": {
+  "train": [
+   5100000,
+   50000
+  ]
+ },
+ "action_record_schema": "catan-action-record-v2",
+ "partial_of": {
+  "declaration": "value-data-t14.json",
+  "declaration_sha256": "271a4526d01c4691a4428dc846216cf78fefe6f9ce00d9a56c0116608b80eb33",
+  "producer_commit": "69eb6a5e84c4e89cbee7c255ba6e5d691f2f9404",
+  "shards": "value-data-t14-shards",
+  "log_sha256": "16d74bc7117dddd6034fb878300561090f13ea2c653217183d1388171ec6005b",
+  "bot_identity": {
+   "checkpoint_sha256": "9f3c70aa565654e1e048799bb29ee9bc333c18df8c8536d367a398e26209855f",
+   "value_net_sha256": "ce4d40a8f3fced3ef6fee01082f67c4a50dfc12e1e3374818588cbcad26a7b3e",
+   "tiles_dtype": "float64",
+   "setup_net_sha256": "6220b36f8ee2d1181c2aa17a0d943ad2344aa5a308012fe58f735a8aa3b67655"
+  },
+  "sidecar_sha256": {
+   "train-0000": "4612d0f028ae52cdde8a378bb297740751632b6eac04a8196ad9359b8acfde2d",
+   "train-0001": "bc358696c7f37806dc85e029e683a2677740a2c2ef7a803683002c21f9c42768",
+   "train-0002": "71bf318bc610fcd4992f29746c2a54badd2fd2fc1cdb9af262ddd9ac40922c12",
+   "train-0003": "cf32f396ae02b414c5ad2af232d409d3129c23950e93e88e03efa908aaf8d2a7",
+   "train-0004": "0c6ffe6ae1c06a160f91c33b7b09d6d9a9ad030d05b912667ca42cc8f77e0934",
+   "train-0005": "2ea657f33737f2bce0786ca2b9d06a4d8d85647e94e1b851e0814ec8f1aeb881",
+   "train-0006": "4114daef94502774e98ef0cffe2b1f86ea0e523e72e56ed5145137b33fb9c941",
+   "train-0007": "2e99cb7dcf6606daface6772ab9ce4f2c6f0d4fcb8a439ea8a0fe725f47ef755",
+   "train-0008": "840d23c5a8a2c2f3e30096fa70e247d352ca3ac89c2194e4c83fefce74a2b73b",
+   "train-0009": "de4df5a3acc6f7a5f0c955258efe70e438b142897817a8e7cd584acf7c233852"
+  },
+  "failure": "value-data-t14.log: shards train-0000..0009 written (1830 s on 30 ultra workers), then a worker raised IllegalAction (bank_trade grain->brick, seed 5151598, shard train-0010) and the run exited rc=1 at 2026-12-11 08:01 ET without DONE.json. Fixed on main by #146 (d3090c9: E never returns a bank trade the real bank cannot fill; behaviour unchanged whenever the old pick was legal)."
+ },
+ "note": "T14a (experiments/value-t15.json): the ten shards the T14 producer wrote in full before it crashed, 50,000 games (seeds 5100000-5149999), 1,138,223 end_turn rows, every one written by the launch commit 69eb6a5e (direct_shards.py b42108ca, the hybrid_serving pin) and already pinned sidecar by sidecar by experiments/joint-172-t14.json. scripts/seal_partial_shards.py verifies each sidecar against these pins, each npz and move record against its sidecar, links them into runs/value-data-t14a-shards and writes the DONE.json the crash never wrote (sealed_after_the_fact, with this declaration as config), so value_arms.check_roots admits them. It never reads or writes runs/value-data-t14-shards beyond hashing. No test split: T14's test block 5575000+25000 is produced by value-data-t14b.json. Weights stay local. Predeclared 2026-12-13 before any training or test read on T14."
+}

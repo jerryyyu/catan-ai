@@ -84,7 +84,7 @@ def test_t14_declaration():
     assert T14['seeds'][0] > 5000767  # clear of the T12 screen block 5000000-5000767
     from check_seed_blocks import overlaps
     first, count = T14['seeds']
-    _, hits = overlaps(first, first + count - 1, tree=ROOT, own={'value-data-t14.json'})
+    _, hits = overlaps(first, first + count - 1, tree=ROOT, own={'value-data-t14.json', 'value-data-t14a.json', 'value-data-t14b.json'})  # T14 family
     assert hits == []
 
 
