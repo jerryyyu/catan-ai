@@ -1,6 +1,6 @@
 {
  "name": "value-data-catanrl-tiles",
- "status": "predeclared",
+ "status": "ready",
  "producer": "scripts/catanrl_value_rows.py",
  "point": "end_turn",
  "stride": 3,
@@ -47,5 +47,6 @@
  "fidelity_audit": "2026-12-13, local, before declaring (scripts/catanrl_value_rows.py --audit): 1,000 games of this corpus (the first 200 of shard 0 and 800 of shard 9, read from a local copy of the same shard files) replayed natively in lockstep: 1,000/1,000 faithful on Cython and on the Python engine, 63,058 end_turns, 21,022 rows (21.02 rows/game), 0.18 s/game on Cython. The first pass failed 23/1,000 on one rule gap (a knight that wins by largest army: native ends the game at the card, OpenHex still places the robber in that action); handled explicitly (no row can see a finished game's robber), then every audited game replayed faithfully. The producer still refuses the whole run on any failure. Re-run after the Codex HOLD on #401 made the development-card comparison strict (native held == OpenHex devCards, which already count cards bought this turn; bought-this-turn compared separately): again 1,000/1,000 faithful on Cython and Python, 63,058 end_turns, 21,022 rows.",
  "cost": "Cython, one core: 0.19 s/game (200-game audit) -> 220,000 games = ~42,000 cpu-s, ~23 min on 30 ultra cores plus a serial corpus verify pass (all 400,000 replays are hashed). ~21.1 rows/game -> ~4.22M train + ~0.42M test rows; compressed npz measured 147 bytes/row -> ~0.7 GB on disk (~12 GB as float16 in memory).",
  "workers": 30,
- "note": "Predeclared 2026-12-13 before any row was produced. Declaration and code only: nothing has been replayed at scale, trained or gated. A changed corpus, budget, stride or world policy is a new declaration."
+ "note": "Predeclared 2026-12-13 before any row was produced. Declaration and code only: nothing has been replayed at scale, trained or gated. A changed corpus, budget, stride or world policy is a new declaration.",
+ "ready_note": "Status ready 2026-12-13 (Claude; Jerry authorized Claude learning runs and asked to use all compute). Producer, split, size and fidelity check unchanged. Runs on Ultra's idle CPU alongside T14b; workers is a pool size and changes no row; the effective count is recorded in the run log."
 }
