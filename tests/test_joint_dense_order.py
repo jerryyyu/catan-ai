@@ -94,3 +94,25 @@ def test_frozen_heads_do_not_decay(arm, disabled):
     for k, v in m.named_parameters():
         if k.split('.')[0] in disabled:
             assert torch.equal(v, before[k])
+
+
+def test_handoff_retains_masked_turns_and_only_changes_value(monkeypatch):
+    monkeypatch.setitem(d.CONFIG, 'batch', 4)
+    monkeypatch.setitem(d.CONFIG, 'games_per_block', 2)
+    entries = [('t13-0', i) for i in range(6)]
+    archives = {'t13-0': Archive({str(i): game(i) for _, i in entries})}
+    audit = {}
+    baseline = {}
+    ref = list(order.batches(entries, archives, 'aux_control', baseline, steps=6))
+    batches = list(order.batches(entries, archives, 'handoff', audit, steps=6))
+    count = 0
+    for batch, control in zip(batches, ref, strict=True):
+        for row, expected in zip(batch, control, strict=True):
+            if int(expected[0][0, 0]) % 5 == 2:
+                count += 1
+                assert row[3].tolist() == [-100, 0, -100]
+            else:
+                expected[3][1] = -100
+            assert packed(row) == packed(expected)
+    assert audit == dict(baseline, handoffs=count, masked_handoffs=count)
+    assert count > 0 and order.weights('handoff') == order.weights('aux_control')

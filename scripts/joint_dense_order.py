@@ -50,7 +50,7 @@ def batches(entries, archives, arm, audit, *, steps=STEPS, window=WINDOW):
     """Apply #307's exact truncation BEFORE the independent second shuffle."""
     width = d.CONFIG['games_per_block']
     size = d.CONFIG['batch']
-    if arm not in (*ARMS, 'placement', *AUX) or window < width or window % width or steps <= 0:
+    if arm not in (*ARMS, 'placement', 'handoff', *AUX) or window < width or window % width or steps <= 0:
         raise ValueError('invalid arm, window or steps')
     seed = d.CONFIG['seed']
     order = random.Random(seed)
@@ -65,7 +65,15 @@ def batches(entries, archives, arm, audit, *, steps=STEPS, window=WINDOW):
     for start in range(0, len(entries), width):
         block = []
         for name, key in entries[start:start+width]:
-            game = Game(d.unpack(archives[name].read(str(key))))
+            data = d.unpack(archives[name].read(str(key)))
+            if arm == 'handoff':
+                # Resolve on the complete game, before row shuffling and prefix truncation.
+                ends = d.turn_rows(data)
+                labels = data['labels'].copy()
+                labels[:, 1] = -100
+                labels[ends, 1] = data['labels'][ends, 1]
+                data['labels'] = labels
+            game = Game(data)
             n = len(game.index)
             block.extend((len(games), i, key) for i in range(n))
             games.append(game)
@@ -84,6 +92,12 @@ def batches(entries, archives, arm, audit, *, steps=STEPS, window=WINDOW):
         for g, i in zip(rows[:, 0], rows[:, 1], strict=True):
             pending.append(games[g].row(i))
             if len(pending) == size:
+                if arm == 'handoff':
+                    targets = np.stack([row[3] for row in pending])
+                    valid = targets[:, 1] >= 0
+                    audit['handoffs'] = audit.get('handoffs', 0) + int(valid.sum())
+                    audit['masked_handoffs'] = audit.get('masked_handoffs', 0) + int(
+                        (valid & (targets[:, 0] < 0)).sum())
                 yield pending
                 pending = []
         pending = [tuple(a.copy() for a in row) for row in pending]
@@ -98,7 +112,7 @@ def batches(entries, archives, arm, audit, *, steps=STEPS, window=WINDOW):
 
 
 def weights(arm):
-    if arm not in (*ARMS, 'placement', *AUX):
+    if arm not in (*ARMS, 'placement', 'handoff', *AUX):
         raise ValueError(arm)
     w = d.CONFIG['weights'].copy()
     if arm == 'light':
@@ -138,7 +152,9 @@ def run(root, out, arm, device='mps'):
     start = time.monotonic()
     rev = d.source_revision()
     w = weights(arm)
-    if device != 'mps' and not (device == 'cpu' and arm in AUX):
+    if arm == 'handoff' and device != 'cpu':
+        raise ValueError('handoff requires CPU control')
+    if device != 'mps' and not (device == 'cpu' and arm in (*AUX, 'handoff')):
         raise ValueError('invalid device or arm')
     if rev['dirty'] or d.BACKEND != 'cython' or (device == 'mps' and not torch.backends.mps.is_available()):
         raise ValueError('requires clean Cython and available device')
@@ -157,6 +173,8 @@ def run(root, out, arm, device='mps'):
                  parent=d.PARENT, backend=d.BACKEND, device=device, threads=torch.get_num_threads())
     if arm in AUX:
         audit.update(declaration=7673108786, frozen=[k for k, v in w.items() if not v])
+    if arm == 'handoff':
+        audit.update(declaration=7673439491, value_scope='pre_end_turn')
     with ExitStack() as stack:
         archives, hashes, roles = d.inventory(root/'input', parent['config'], stack)
         if hashes != parent['inputs'] or roles['train'] != list(map(tuple, parent['roles']['train'])):
