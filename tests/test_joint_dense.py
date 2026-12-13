@@ -112,3 +112,45 @@ def test_paired_interval_uses_relative_brier_gain():
     assert ci == pytest.approx([.1, .1])
     with pytest.raises(ValueError, match='undefined relative'):
         d.paired({1: [2, 0., 1.]}, {1: after[1]})
+
+
+def test_compact_gate(tmp_path):
+    import json
+    import random
+    from scripts.joint_compact_policy import compare_speed
+    done = dict(roles=dict(train=[['train', i] for i in range(150)]), epochs=[dict(sha256='weights')])
+    pairs = [[12., 10.]]*24
+    report = dict(source=dict(head=d.BENCHMARK, dirty=False), parent=d.PARENT, checkpoint='weights',
+                  config=d.CONFIG, device='mps', backend='cython', torch=torch.__version__,
+                  entries=random.Random(d.CONFIG['seed']).sample(done['roles']['train'], 128),
+                  timing='seconds per eight updates, selected and compact, cached rows',
+                  parity=[[0., 1e-6]]*200, pairs=pairs, result=compare_speed(pairs))
+    path = tmp_path/'receipt.json'
+
+    def check(**change):
+        path.write_text(json.dumps({**report, **change}))
+        return d.qualify(path, d.sha256(path), done)
+
+    assert check()['timing']['passed']
+    with pytest.raises(ValueError, match='changed'):
+        d.qualify(path, 'bad', done)
+    for change in [dict(entries=[]), dict(device='cpu'), dict(checkpoint='other'), dict(parent='wrong'),
+                   dict(parity=[[0., .001]]*200), dict(parity=[[float('nan'), 0.]]*200),
+                   dict(pairs=[[10., 10.]]*24), dict(result=dict(passed=True))]:
+        with pytest.raises(ValueError):
+            check(**change)
+
+
+def test_compact_adam_update():
+    import copy
+    torch.manual_seed(172307)
+    model = d.JointModel(d.board_layout(), width=16)
+    other = copy.deepcopy(model)
+    rows = [r for r, _ in next(d.stream([('t', 0)], {'t': Archive({'0': game(0)})}, defaultdict(Counter)))]
+    for compact, net in [(False, model), (True, other)]:
+        opt = torch.optim.AdamW(net.parameters(), lr=d.CONFIG['lr'])
+        loss = d.train_backward(net, rows, 'cpu', compact=compact, check=True)
+        assert torch.isfinite(loss) and not loss.requires_grad
+        torch.nn.utils.clip_grad_norm_(net.parameters(), d.CONFIG['clip'], error_if_nonfinite=True)
+        opt.step()
+    torch.testing.assert_close(model.state_dict(), other.state_dict(), atol=1e-5, rtol=0)

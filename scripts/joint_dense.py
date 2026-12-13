@@ -6,7 +6,8 @@ import json
 from pathlib import Path
 import random
 import resource
-import sys
+import argparse
+import hashlib
 import time
 
 import numpy as np
@@ -199,7 +200,53 @@ def compare(before, after):
     return dict(gains=gain, failed=failed, passed=not failed)
 
 
-def run(root, out):
+BENCHMARK = '4a11ca1f9fb6441eb80640bfee86532fbc690ec4'
+
+
+def qualify(path, pin, done):
+    """Require independent #341 timing evidence from a frozen TRAIN sample."""
+    from scripts.joint_compact_policy import compare_speed
+
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != pin:
+        raise ValueError('changed compact benchmark')
+    data = json.loads(raw)
+    entries = random.Random(CONFIG['seed']).sample(done['roles']['train'], 128)
+    if (data['source'] != dict(head=BENCHMARK, dirty=False) or data['parent'] != PARENT
+            or data['checkpoint'] != done['epochs'][0]['sha256'] or data['config'] != CONFIG
+            or data['entries'] != entries or data['device'] != 'mps' or data['backend'] != 'cython'
+            or data['torch'] != torch.__version__
+            or data['timing'] != 'seconds per eight updates, selected and compact, cached rows'):
+        raise ValueError('wrong compact benchmark identity')
+    peaks = np.asarray(data['parity'])
+    if (peaks.shape != (200, 2) or peaks.dtype.kind != 'f' or not np.isfinite(peaks).all()
+            or (peaks < 0).any() or (peaks > [3e-5, 1e-4]).any()):
+        raise ValueError('compact parity failed')
+    result = compare_speed(data['pairs'])
+    if not result['passed'] or result != data['result']:
+        raise ValueError('compact speed gate failed')
+    return dict(benchmark_sha256=pin, producer=BENCHMARK, timing=result,
+                torch=str(torch.__version__), peak_errors=peaks.max(0).tolist())
+
+
+def train_backward(model, rows, device, *, compact, check):
+    if check or not compact:
+        x, y, idx = selected_batch(rows, device)
+        if check:
+            parity(model, x, y, idx)
+    if compact:
+        from scripts import joint_compact_policy as packed
+        if check:
+            packed.parity(model, rows, device)
+        # backward clears the probe gradients before computing this update.
+        return packed.backward(model, rows, device, True)[1]
+    model.zero_grad(set_to_none=True)
+    loss = train_loss(model, x, y, idx)
+    loss.backward()
+    return loss.detach()
+
+
+def run(root, out, compact=None):
     start = time.monotonic()
     rev = source_revision()
     if rev['dirty'] or BACKEND != 'cython' or not torch.backends.mps.is_available():
@@ -207,13 +254,16 @@ def run(root, out):
     device = 'mps'
     torch.set_num_threads(1)
     torch.manual_seed(CONFIG['seed'])
-    out.mkdir(exist_ok=False)
     receipt = root/'fit/DONE.json'
     checkpoint = root/'fit/epoch-1.pt'
     if sha256(receipt) != PARENT:
         raise ValueError('unexpected parent')
     done = json.loads(receipt.read_bytes())
     cfg = done['config']
+    evidence = qualify(Path(compact[0]), compact[1], done) if compact else None
+    out.mkdir(exist_ok=False)
+    if evidence:
+        publish(out/'compact.json', lambda p: p.write_text(json.dumps(evidence, allow_nan=False)))
 
     def check(stack):
         archives, hashes, roles = inventory(root/'input', cfg, stack)
@@ -240,12 +290,8 @@ def run(root, out):
         began = time.monotonic()
         count = 0
         for step, batch in enumerate(stream(roles['train'], archives, coverage), 1):
-            x, y, idx = selected_batch([row for row, _ in batch], device)
-            if step <= 3:
-                parity(model, x, y, idx)
-            optimizer.zero_grad(set_to_none=True)
-            loss = train_loss(model, x, y, idx)
-            loss.backward()
+            loss = train_backward(model, [row for row, _ in batch], device,
+                                  compact=evidence is not None, check=step <= 3)
             norm = torch.nn.utils.clip_grad_norm_(model.parameters(), CONFIG['clip'], error_if_nonfinite=True)
             clipped.add_(norm > CONFIG['clip'])
             optimizer.step()
@@ -254,7 +300,7 @@ def run(root, out):
                 print('train', step, count, count/(time.monotonic()-began), loss.item(), norm.item(), clipped.item()/step, flush=True)
             if step % 100000 == 0:
                 publish(out/f'step-{step}.pt', lambda p, step=step: torch.save(dict(step=step, config=CONFIG, revision=rev,
-                        parent=PARENT, state_dict=model.state_dict(), optimizer=optimizer.state_dict()), p))
+                        parent=PARENT, compact=evidence, state_dict=model.state_dict(), optimizer=optimizer.state_dict()), p))
         total = sum(coverage.values(), Counter())
         if (total['games'], count, total['policy']) != EXPECTED or total['rows'] != count:
             raise ValueError('incomplete TRAIN coverage')
@@ -268,9 +314,11 @@ def run(root, out):
         publish(panel, lambda p: p.write_text(json.dumps(games, allow_nan=False)))
     with ExitStack() as stack:
         check(stack)
+    if compact and qualify(Path(compact[0]), compact[1], done) != evidence:
+        raise ValueError('changed compact evidence')
     if sha256(path) != digest:
         raise ValueError('changed checkpoint')
-    report = dict(parent=PARENT, revision=rev, config=CONFIG, coverage=coverage, checkpoint=digest,
+    report = dict(parent=PARENT, revision=rev, config=CONFIG, compact=evidence, coverage=coverage, checkpoint=digest,
                   backend=BACKEND, device=device, elapsed_s=time.monotonic()-start,
                   max_rss=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
                   original=original, before=before, after=after, **compare(before, after),
@@ -283,4 +331,8 @@ def run(root, out):
 
 
 if __name__ == '__main__':
-    run(*map(Path, sys.argv[1:]))
+    parser = argparse.ArgumentParser()
+    parser.add_argument('root', type=Path)
+    parser.add_argument('out', type=Path)
+    parser.add_argument('--compact', nargs=2, metavar=('BENCHMARK', 'SHA256'))
+    run(**vars(parser.parse_args()))
