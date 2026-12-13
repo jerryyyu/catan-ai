@@ -2,7 +2,7 @@
   "kind": "openhex-arena",
   "name": "no-offer-dev",
   "role": "dev",
-  "status": "predeclared",
+  "status": "ready",
   "status_note": "The arena refuses any status but 'ready'. Jerry flips status to 'ready' (no other field changes) to launch; until then no game under this declaration exists or may be produced.",
   "stage": "dev (paired OpenHex arena STRENGTH screen in two fields; control = Release 13 planner_hybrid_158k): NO-OFFER (Release 13 that never makes a proactive player-trade offer) vs Release 13; primary field 3x catanrl",
   "declared": "2026-12-13, before any game of this declaration. Only small engine-native test fixtures (tests/test_no_offer.py) and the production trace-hash check (scripts/trace_hash.py, seed 2690000, 16 self-play games) were played; no arena game.",
