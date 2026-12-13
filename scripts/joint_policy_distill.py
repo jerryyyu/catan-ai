@@ -138,24 +138,33 @@ def logits(head, x, mask):
     return flat.new_full(mask.shape, torch.finfo(flat.dtype).min).masked_scatter(mask, flat)
 
 
-def objective(scores, y, mask, teacher):
+def objective(scores, y, mask, teacher, *, temperature=None, weight=0.5):
     hard = F.cross_entropy(scores, y)
     if teacher is None:
         return hard
-    t = CONFIG["temperature"]
+    t = CONFIG["temperature"] if temperature is None else temperature
     target = scores.new_full(mask.shape, torch.finfo(scores.dtype).min).masked_scatter(mask, teacher)
     kl = F.kl_div((scores / t).log_softmax(1), (target / t).softmax(1), reduction="batchmean")
-    return 0.5 * (hard + t * t * kl)
+    if weight == 0.5:  # Preserve the original operation order for exact replay.
+        return 0.5 * (hard + t * t * kl)
+    return (1 - weight) * hard + weight * (t * t * kl)
 
 
-def train(parent, data, mixed):
+def train(parent, data, mixed, *, temperature=None, weight=0.5):
     layer = deepcopy(parent).requires_grad_(True)
     opt = torch.optim.AdamW(layer.parameters(), lr=CONFIG["lr"], weight_decay=CONFIG["weight_decay"])
     gen = torch.Generator().manual_seed(CONFIG["seed"])
     for _ in range(CONFIG["epochs"]):
         for _, x, mask, y, teacher in batches(data, torch.randperm(len(data[1]), generator=gen)):
             opt.zero_grad(set_to_none=True)
-            loss = objective(logits(layer, x, mask), y, mask, teacher if mixed else None)
+            loss = objective(
+                logits(layer, x, mask),
+                y,
+                mask,
+                teacher if mixed else None,
+                temperature=temperature,
+                weight=weight,
+            )
             if not torch.isfinite(loss):
                 raise ValueError("nonfinite loss")
             loss.backward()
@@ -204,7 +213,7 @@ def compare(parent, hard, mixed):
     )
 
 
-def run(root, receipt, pin, menu_file, out):
+def measure(root, receipt, pin, menu_file, out, extra=None):
     started = time.monotonic()
     rev = fit.source_revision()
     if rev["dirty"] or fit.BACKEND != "cython":
@@ -253,14 +262,18 @@ def run(root, receipt, pin, menu_file, out):
         heads = dict(
             parent=model.policy, hard=train(model.policy, data, False), mixed=train(model.policy, data, True)
         )
+        for name, (temp, weight) in (extra or {}).items():
+            if name in heads:
+                raise ValueError("reserved control")
+            heads[name] = train(model.policy, data, True, temperature=temp, weight=weight)
+        del data
         test = panel(model, archives, dev)
         if len(test[1]) != 105738:
             raise ValueError("wrong conditional DEV count")
         scores = {k: evaluate(v, test) for k, v in heads.items()}
     if fit.source_revision() != rev or any(fit.sha256(k) != v for k, v in pins.items()):
         raise ValueError("changed producer or archives")
-    report = compare(**scores)
-    report.update(
+    report = dict(
         source=rev,
         parent=PARENT,
         targets=pin,
@@ -274,6 +287,12 @@ def run(root, receipt, pin, menu_file, out):
         torch=str(torch.__version__),
         elapsed_s=time.monotonic() - started,
     )
+    return report, scores
+
+
+def run(root, receipt, pin, menu_file, out):
+    report, scores = measure(root, receipt, pin, menu_file, out)
+    report = {**compare(**scores), **report}
     fit.publish(out / "DONE.json", lambda p: p.write_text(json.dumps(report, allow_nan=False)))
     print(fit.sha256(out / "DONE.json"), report["advance"])
 
