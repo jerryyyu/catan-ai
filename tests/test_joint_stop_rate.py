@@ -27,7 +27,7 @@ CONFIG = {
 }
 
 
-@pytest.mark.parametrize("arm", ["slow_encoder", "cpu_shuffle", "slow_shuffle", "uniform_placement"])
+@pytest.mark.parametrize("arm", ["slow_encoder", "cpu_shuffle", "slow_shuffle", "uniform_placement", "slow_input"])
 def test_rate_identity(tmp_path, arm):
     shuffled = arm in ("cpu_shuffle", "slow_shuffle")
     audit = dict(
@@ -46,6 +46,14 @@ def test_rate_identity(tmp_path, arm):
         order_sha256=m.MIXED if shuffled else m.PREFIX,
         declaration=7676549864 if shuffled else 7675165713,
     )
+    if arm == "slow_input":
+        audit.update(
+            revision=dict(head="2d66ed925826f3d6b24908cf2495f41b1b33ebec", dirty=False),
+            declaration=7677630992,
+            input_lr=2e-6,
+            other_lr=2e-5,
+            input_modules=["project", "kind"],
+        )
     if arm == "uniform_placement":
         audit.update(
             revision=dict(head="b03f8cee4cd1577730abb8138f3acaf31958bd0b", dirty=False),
@@ -70,12 +78,23 @@ def test_rate_identity(tmp_path, arm):
         return m.pilot(arm, tmp_path, hashlib.sha256(raw).hexdigest(), model)
 
     assert not load(audit).training
-    if arm == "uniform_placement":
-        for key in ("placement_targets", "placement_batches"):
-            altered = audit | {key: audit[key] - 1}
-            for embedded, external in ((altered, altered), (altered, audit), (audit, altered)):
-                with pytest.raises(ValueError, match="pilot identity"):
-                    load(embedded, external)
+    if arm == "slow_input":
+        changes = [
+            dict(input_lr=2e-5),
+            dict(other_lr=2e-6),
+            dict(input_modules=["project"]),
+            dict(input_modules=["project", "kind", "global_attention"]),
+            dict(revision=dict(head=m.RATE, dirty=False)),
+        ]
+    elif arm == "uniform_placement":
+        changes = [{key: audit[key] - 1} for key in ("placement_targets", "placement_batches")]
+    else:
+        changes = []
+    for change in changes:
+        altered = audit | change
+        for embedded, external in ((altered, altered), (altered, audit), (audit, altered)):
+            with pytest.raises(ValueError, match="pilot identity"):
+                load(embedded, external)
     for change in (
         dict(encoder_lr=2e-5),
         dict(device="mps"),
