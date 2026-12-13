@@ -172,3 +172,75 @@ def test_rate_road_loss_ignores_masked_and_non_setup():
     graph.zero_()
     loss, n = panel.road_loss(pred, targets, graph)
     assert n == loss == 0
+
+
+def test_policy_only_receipt_binds_current_head(monkeypatch):
+    order = panel.order
+    head = 'f'*40
+    monkeypatch.setattr(panel.d, 'source_revision', lambda: dict(head=head, dirty=False))
+    audit = dict(arm=order.POLICY_ONLY, weights=order.weights(order.POLICY_ONLY), steps=100000,
+                 config=panel.d.CONFIG, window=4096, revision=dict(head=head, dirty=False),
+                 parent=panel.d.PARENT, backend='cython', device='mps', threads=1, rows=12800000,
+                 prefix_sha256=order.PREFIX, order_sha256=panel.MIXED, frozen=['value', 'placement_value', 'belief'])
+    panel.validate(order.POLICY_ONLY, dict(audit, elapsed=1), audit)
+    for bad in [dict(audit, revision=dict(head=panel.HEAD, dirty=False)), dict(audit, device='cpu'),
+                dict(audit, order_sha256=order.PREFIX), dict(audit, frozen=['placement_value', 'belief']),
+                dict(audit, weights=order.weights('shuffle')), dict(audit, window=64)]:
+        with pytest.raises(ValueError, match='invalid training'):
+            panel.validate(order.POLICY_ONLY, bad, bad)
+    assert panel.panel_arms(False, False, policy=True) == ('control', 'shuffle', order.POLICY_ONLY)
+    with pytest.raises(ValueError, match='choose one'):
+        panel.panel_arms(False, True, policy=True)
+
+
+def policy_game(route, settlement, size=10):
+    # One row per key: mask, loss, hits. Columns follow POLICY_KEYS.
+    row = []
+    for k in panel.POLICY_KEYS:
+        ce = route if k == 'route_policy' else settlement if k == 'route_placement' else .5
+        row += [size, size*ce, size/2]
+    return row
+
+
+@pytest.mark.parametrize('route,settlement,passed', [
+    (.43, .41, True), (.4401, .40, False), (.40, .40622*1.0101, False), (.44, .40622*1.0099, True),
+])
+def test_policy_bar(route, settlement, passed):
+    names = ('parent', 'control', 'shuffle', panel.order.POLICY_ONLY)
+    choice = {i: {'parent': policy_game(.45611, .40622), 'control': policy_game(.45, .41),
+                  'shuffle': policy_game(.44, .405), names[3]: policy_game(route, settlement)} for i in range(8)}
+    r = panel.policy_compare(choice, names)
+    assert r['passed'] is passed and r['games'] == 8
+    assert r['metrics'][names[3]]['route_policy']['ce'] == pytest.approx(route)
+    assert r['metrics']['parent']['route_placement']['top1'] == pytest.approx(.5)
+    assert r['route_gain'] == pytest.approx(.44 - route)
+    choice[0]['shuffle'][0] = 9
+    with pytest.raises(ValueError, match='invalid paired policy'):
+        panel.policy_compare(choice, names)
+
+
+def test_policy_rows_match_dense_metrics():
+    from collections import Counter
+
+    import torch
+    from test_joint_dense import game
+
+    d = panel.d
+    torch.manual_seed(0)
+    model = d.JointModel(d.board_layout(), width=64).eval()
+    rows = [r for g in range(3) for r, _ in d.positions(d.unpack(game(g)), Counter(), False)]
+    x, y, idx = d.selected_batch(rows, 'cpu')
+    with torch.inference_mode():
+        pred = d.forward(model, *x, idx)
+        stats = d.metrics(pred, y, x[2], torch.zeros(len(rows), dtype=torch.bool))
+        stats['setup_road'] = panel.road_loss(pred, y, x[0])
+        matrix = panel.policy_rows(pred, y, x)
+    totals = matrix.sum(0)
+    for i, k in enumerate(panel.POLICY_KEYS):
+        loss, n = stats[k]
+        assert totals[3*i] == int(n)
+        assert totals[3*i+1] == pytest.approx(float(loss), rel=1e-5)
+    valid = (y['policy'] >= 0).numpy()
+    top1 = (pred['policy'].argmax(-1) == y['policy']).numpy() & valid
+    assert totals[2] == top1.sum()
+    assert totals[0] > 0
