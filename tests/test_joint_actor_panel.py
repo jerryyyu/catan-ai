@@ -65,3 +65,50 @@ def test_calibration_includes_edges_and_decomposes_brier():
     assert r["brier"] == pytest.approx(r["centered_mse"] + r["bias"] ** 2)
     with pytest.raises(ValueError):
         a.calibration(np.array([np.nan]), np.array([1]))
+
+
+def test_paired_deltas_preserve_game_clusters_and_opponent_cancellation():
+    ids = np.array([0, 0, 1, 1, 1])
+    vp = np.array([7, 3, 8, 4, 2])
+    p = np.full(5, .5)
+    base = np.column_stack((np.ones(5), np.ones(5), p))
+    trial = base.copy()
+    trial[ids == 0, :2] += [.5, -.5]
+    refs = dict(parent=base, aux_control=base, cpu_shuffle=base, slow_encoder=base, slow_shuffle=trial)
+    result = a.summarize(ids, vp, np.zeros(5), p, refs, 2)
+    for ref in ("aux_control", "cpu_shuffle", "slow_encoder"):
+        paired = result["all"]["models"]["slow_shuffle"]["paired_loss_delta"][ref]
+        assert paired["actor"] == pytest.approx([.2, 0, .5])
+        assert paired["opponent"] == pytest.approx([-.2, -.5, 0])
+        assert paired["four_seat"] == pytest.approx([0, 0, 0])
+        assert result["late"]["models"]["slow_shuffle"]["paired_loss_delta"][ref]["actor"][0] == .25
+
+
+@pytest.mark.parametrize("arm", ["cpu_shuffle", "slow_shuffle", "uniform_placement", "slow_input"])
+def test_new_pilot_receipts(arm):
+    q = a.q
+    audit = dict(arm=arm, weights=q.order.weights("aux_control"), steps=100000, config=q.d.CONFIG,
+                 window=64, parent=q.d.PARENT, backend="cython", device="cpu", threads=1,
+                 rows=12800000, prefix_sha256=q.order.PREFIX, order_sha256=q.order.PREFIX)
+    if arm == "slow_input":
+        head = "2d66ed925826f3d6b24908cf2495f41b1b33ebec"
+        audit.update(declaration=7677630992, input_modules=["project", "kind"], input_lr=2e-6, other_lr=2e-5)
+        invalid = dict(input_modules=["project"])
+    elif arm == "uniform_placement":
+        head = "b03f8cee4cd1577730abb8138f3acaf31958bd0b"
+        audit.update(declaration=7677401724, placement_targets=262558, placement_batches=93012)
+        invalid = dict(placement_batches=93011)
+    else:
+        head = "0b807cd1c06c9d2bf733c3ae07a69ca1ab0d8c19"
+        if arm == "slow_shuffle":
+            audit.update(q.order.RATE)
+        audit.update(window=4096, order_sha256=q.MIXED, declaration=7676549864)
+        invalid = dict(encoder_lr=2e-5)
+    audit.update(revision=dict(head=head, dirty=False))
+    q.validate(arm, dict(audit, elapsed=1, checkpoint="abc"), audit)
+    for change in (invalid, dict(device="mps"), dict(declaration=0), dict(window=128),
+                   dict(revision=dict(head=q.AUX_HEAD, dirty=False)), dict(order_sha256="bad")):
+        bad = audit | change
+        for external, embedded in [(audit, bad), (bad, audit), (bad, bad)]:
+            with pytest.raises(ValueError, match="invalid training receipt"):
+                q.validate(arm, external, embedded)

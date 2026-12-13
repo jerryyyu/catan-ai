@@ -21,6 +21,9 @@ MODES = {
     "aux": q.order.AUX,
     "handoff": ("aux_control", "handoff"),
     "rate": ("aux_control", "slow_encoder"),
+    "order-rate": ("aux_control", "slow_encoder", "cpu_shuffle", "slow_shuffle"),
+    "uniform": ("aux_control", "uniform_placement"),
+    "input-rate": ("aux_control", "slow_input"),
 }
 THREADS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS")
 
@@ -93,6 +96,16 @@ def summarize(ids, vp, actor_win, t12s, predictions, games):
                 actor_bias=ci(prob - actor_win),
                 calibration=calibration(prob[mask], actor_win[mask]),
             )
+            # Use the same game draws for all endpoints. Quantiles of the
+            # four-seat contrast must be computed after summing both terms.
+            matched = {}
+            for ref in ("control", "aux_control", "slow_encoder", "cpu_shuffle"):
+                if ref == name or ref not in predictions or name == "parent":
+                    continue
+                da = actor - predictions[ref][:, 0]
+                do = opp - predictions[ref][:, 1]
+                matched[ref] = dict(actor=ci(da), opponent=ci(do), four_seat=ci(da + do))
+            stats[name]["paired_loss_delta"] = matched
         result[key] = dict(
             rows=int(count.sum()),
             games=int((count > 0).sum()),
@@ -183,6 +196,8 @@ def run(mode, ref, parent, runs, pins, out):
         reference=q.CFG["end"],
         parent=d.PARENT,
         training=dict(zip(arms, pins, strict=True)),
+        paired_design=dict(unit="game", seed=172307, draws=4000, quantiles=[0.025, 0.975],
+                           delta="model minus reference, lower is better", role="descriptive DEV"),
         workers=1,
         flags=flags,
         backend=d.BACKEND,

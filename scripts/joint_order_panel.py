@@ -51,12 +51,37 @@ def read(path, digest):
     return raw
 
 
+# Evaluation-only identities from #430, #433 and #435. These use the original
+# CPU control loss weights. Keep the training arm allowlist unchanged.
+CPU_SHUFFLE = '0b807cd1c06c9d2bf733c3ae07a69ca1ab0d8c19'
+EXTRA_PRODUCERS = {
+    'cpu_shuffle': CPU_SHUFFLE,
+    'slow_shuffle': CPU_SHUFFLE,
+    'uniform_placement': 'b03f8cee4cd1577730abb8138f3acaf31958bd0b',
+    'slow_input': '2d66ed925826f3d6b24908cf2495f41b1b33ebec',
+}
+
+
 def validate(arm, receipt, embedded):
-    expected = dict(arm=arm, weights=order.weights(arm), steps=order.STEPS, config=d.CONFIG,
+    weight_arm = 'aux_control' if arm in EXTRA_PRODUCERS else arm
+    expected = dict(arm=arm, weights=order.weights(weight_arm), steps=order.STEPS, config=d.CONFIG,
                     window=order.WINDOW if arm == 'shuffle' else d.CONFIG['games_per_block'],
                     revision=dict(head=PLACEMENT_HEAD if arm == 'placement' else HEAD, dirty=False), parent=d.PARENT, backend='cython', device='mps',
                     threads=1, rows=order.STEPS*d.CONFIG['batch'], prefix_sha256=order.PREFIX,
                     order_sha256=MIXED if arm == 'shuffle' else order.PREFIX)
+    if arm in EXTRA_PRODUCERS:
+        head = EXTRA_PRODUCERS[arm]
+        expected.update(device='cpu', revision=dict(head=head, dirty=False))
+        if head == CPU_SHUFFLE:
+            if arm == 'slow_shuffle':
+                expected.update(order.RATE)
+            expected.update(declaration=7676549864, window=4096, order_sha256=MIXED)
+        elif arm == 'uniform_placement':
+            expected.update(declaration=7677401724, placement_targets=262558, placement_batches=93012)
+        elif arm == 'slow_input':
+            expected.update(declaration=7677630992, input_lr=2e-6, other_lr=2e-5, input_modules=['project', 'kind'])
+        if {k: v for k, v in receipt.items() if k not in ('elapsed', 'checkpoint')} != expected:
+            raise ValueError(f'invalid training receipt for {arm}')
     if arm in order.AUX:
         expected.update(device=AUX_PLAN['device'], revision=dict(head=AUX_HEAD, dirty=False),
                         declaration=AUX_PLAN['declaration'],
