@@ -63,3 +63,24 @@ def test_reused_cython_fixture():
     assert row["timings"] and (row["winner"], row["turns"]) == (control["winner"], control["turns"])
     for fork in filter(None, row["forks"]):
         assert set(fork["outcomes"]) == set(m.ARMS)
+
+
+def test_partial_card_not_a_handoff():
+    from types import SimpleNamespace
+
+    def state(phase):
+        return SimpleNamespace(winner=None, current=0, phase=phase, legal_actions=lambda seat: [{"type": "end_turn"}])
+
+    active, pending = state("actions"), state("free_roads")
+    card = [{"type": "play_development", "card": "road_building"}]
+    stop = ([], 0.0, active)
+    road = card + [{"type": "build_road", "edge": [0, 1]}]
+    control = [stop, (card, 1.0, pending), (road, -1.0, active)]
+    zero = [stop, (card, 3.0, pending), (road, 2.0, active)]
+    picks = m.complete_picks(control, zero, 0)
+    assert picks["zero"] == road and picks["t12s"] == []
+    assert m.complete_picks(control[:2], zero[:2], 0) is None
+    with pytest.raises(ValueError, match="eligibility"):
+        m.complete_picks(control, [stop, (card, 3.0, active), zero[2]], 0)
+    with pytest.raises(ValueError, match="immediate"):
+        m.complete_picks(control[1:], zero[1:], 0)

@@ -14,9 +14,14 @@ from scripts.joint_native_critic import NativeCritic, critic, first, polished
 ARMS = ("t12s", "zero", "mean")
 PAIRS = (("mean", "t12s"), ("mean", "zero"))
 DESIGN = dict(
-    base.DESIGN, start=15830000, multiplicity=len(PAIRS), critics=list(ARMS), blend="equal actor probabilities"
+    base.DESIGN,
+    start=15850000,
+    eligibility="actor win or actions handoff",
+    multiplicity=len(PAIRS),
+    critics=list(ARMS),
+    blend="equal actor probabilities",
 )
-SPEC = base.SPEC.with_name("joint-172-mean-panel.json")
+SPEC = base.SPEC.with_name("joint-172-mean-complete.json")
 
 
 def declaration():
@@ -49,6 +54,29 @@ def choose_plans(control, zero):
     return picks if any(first(p) != first(picks["t12s"]) for p in picks.values()) else None
 
 
+def complete_picks(control, zero, seat):
+    """Filter only the comparison, using the two actor-visible replay worlds."""
+
+    def complete(world):
+        return world.winner == seat or (
+            world.winner is None
+            and world.current == seat
+            and world.phase == "actions"
+            and {"type": "end_turn"} in world.legal_actions(seat)
+        )
+
+    left, right = [], []
+    for a, b in zip(control, zero, strict=True):
+        if a[0] != b[0] or complete(a[2]) != complete(b[2]):
+            raise ValueError("different menus or handoff eligibility")
+        if complete(a[2]):
+            left.append(a)
+            right.append(b)
+    if not any(not row[0] for row in left):
+        raise ValueError("missing immediate handoff")
+    return choose_plans(left, right)
+
+
 class MeanProbe(NativeCritic):
     observing = False
     fork = None
@@ -60,7 +88,7 @@ class MeanProbe(NativeCritic):
         rows = super()._score_sequences(view, seat, seqs, base_world)
         mid = time.perf_counter()
         zero = polished.score(critic(), replace(view, setup_index=0), seqs, base_world, view.events)
-        self.fork = choose_plans(rows, zero)
+        self.fork = complete_picks(rows, zero, seat)
         self.timings.append((mid - start, time.perf_counter() - mid, len(rows)))
         return rows
 
