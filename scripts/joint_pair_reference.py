@@ -153,7 +153,7 @@ def verify_runtime(folder, done, manifest):
 
     previous = normalized(folder.parent.parent / "checkpoints/planner_parameter.cython.json", done)
     current = normalized(c.base.CYTHON_PARAMETER_CHECKPOINT, manifest)
-    if previous != current or any(done[k] != manifest[k] for k in ("release", "flags")):
+    if previous != current or any(done[k] != json.loads(json.dumps(manifest[k])) for k in ("release", "flags")):
         raise ValueError("runtime identity changed")
 
     def sources(record):

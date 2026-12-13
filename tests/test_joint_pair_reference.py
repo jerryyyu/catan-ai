@@ -39,6 +39,7 @@ def test_runtime(tmp_path, monkeypatch):
         return dict(parameters=m.c.sha256(path), binaries=src, flags={}, release="same")
 
     a, b = write(previous, "a", 1), write(current, "b", 1)
+    a["release"], b["release"] = ["same"], ("same",)
     m.verify_runtime(folder, a, b)
     with pytest.raises(ValueError, match="identity"):
         m.verify_runtime(folder, a, write(current, "b", 2))
