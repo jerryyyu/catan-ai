@@ -36,6 +36,34 @@ class Mirror:
         return result
 
 
+def audit(polls, colors):
+    ends = forced = 0
+    for poll in polls:
+        actor = colors.index(poll['color'])
+        actions = poll['actions']
+        picks = []
+        for record in poll['records']:
+            if record['kind'] == 'unsupported':
+                raise ValueError('unsupported teacher action')
+            if record['kind'] != 'policy':
+                if record['actor'] != actor:
+                    raise ValueError('wrong trade seat')
+                continue
+            if record['seats'][0] != actor:
+                raise ValueError('wrong policy seat')
+            choice = record['menu'][record['ids'].index(record['pick'])][0]
+            if choice == 'END_TURN':
+                picks.append(record)
+        actual = sum(a['type'] == 'endTurn' for a in actions)
+        if actual != len(picks):
+            raise ValueError('unmatched end turn')
+        ends += actual
+        forced += sum(r['forced'] for r in picks)
+    if not ends:
+        raise ValueError('no end turns')
+    return dict(end_turns=ends, forced_ends=forced)
+
+
 def run(out):
     refuse_existing(out)
     start = time.monotonic()
@@ -57,7 +85,10 @@ def run(out):
     counts = Counter(r['kind'] for r in records)
     if not counts['policy'] or rev != source_revision():
         raise ValueError('missing signals or source drift')
-    data = dict(seed=seed, revision=rev, backend=BACKEND, teacher=mirror.stock.identity,
+    coverage = audit(mirror.polls, table.colors)
+    if sum(len(poll['actions']) for poll in mirror.polls) != outcome['actions']:
+        raise ValueError('wrong action count')
+    data = dict(coverage=coverage, seed=seed, revision=rev, backend=BACKEND, teacher=mirror.stock.identity,
                 outcome=outcome, counts=counts, colors=table.colors, polls=mirror.polls,
                 seconds=time.monotonic()-start, truncated=False)
     raw = json.dumps(data, allow_nan=False, separators=(',', ':')).encode()

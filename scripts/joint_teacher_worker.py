@@ -82,6 +82,54 @@ def install(records):
             return chosen
 
     class Judge(judge):
+        # Use exactly the samples scored by the judge. Never serialize sampled
+        # worlds, features, or the per-world value vectors.
+        capture_values = False
+        scored = None
+
+        def _values(self, rows):
+            values = super()._values(rows)
+            if self.capture_values:
+                if self.scored is not None:
+                    raise AssertionError('unexpected repeated judge evaluation')
+                self.scored = values
+            return values
+
+        def _observe(self, fn, *args):
+            self.capture_values = True
+            try:
+                choice = fn(*args)
+                return choice, self.scored
+            finally:
+                self.capture_values = False
+                self.scored = None
+
+        def answer(self, game, seat, tracker, seed):
+            give, get, proposer = trading.offer_of(game)
+            choice, values = self._observe(super().answer, game, seat, tracker, seed)
+            row = dict(kind='answer', actor=seat, proposer=proposer, give=list(give), get=list(get),
+                       margin=self.accept_margin, accepted=bool(choice), samples=0, gain=None, std=None)
+            if values is not None:
+                k = (seat-proposer) % 4
+                if len(values) % 2 or not len(values):
+                    raise AssertionError('unpaired answer evaluations')
+                gains = values[1::2, k] - values[0::2, k]
+                row.update(samples=len(gains), gain=float(gains.mean()), std=float(gains.std()))
+                if choice != (row['gain'] > self.accept_margin):
+                    raise AssertionError('answer score mismatch')
+            records.append(row)
+            return choice
+
+        def confirm(self, game, seat):
+            partners = sorted(trading.acceptees_of(game), key=lambda q: (q-seat) % 4)
+            choice, values = self._observe(super().confirm, game, seat)
+            gains = (values[1:, 0]-values[0, 0]).tolist()
+            candidates = [dict(partner=q, gain=g) for q, g in zip(partners, gains, strict=True)]
+            records.append(dict(kind='confirm', actor=seat, margin=self.margin, pick=choice,
+                                candidates=candidates))
+            return choice
+
+
         def _front(self, game, seat, tracker, seed, offered):
             front = super()._front(game, seat, tracker, seed, offered)
             candidates = [dict(give=list(c.trade.give), get=list(c.trade.get), partner=int(c.partner),
