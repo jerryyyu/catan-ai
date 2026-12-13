@@ -91,7 +91,8 @@ class Reader:
 @contextmanager
 def sealed_reader(shards, train, dev, *, producer, identity, scratch):
     """shards yields (directory, manifest digest, role, start, count) from pinned run config."""
-    from scripts.s0_recorder import FEATURE_CONVENTION, obs_digest
+    from scripts import s0_recorder
+    from scripts.joint_search_digest import ReplayDigest
 
     splits(train, dev)
     index = {}
@@ -102,7 +103,7 @@ def sealed_reader(shards, train, dev, *, producer, identity, scratch):
             if count <= 0 or start not in allowed or seeds[-1] not in allowed:
                 raise ValueError('split mismatch')
             meta = checked_manifest(folder, digest=digest, producer=producer, split={role: [start, count]})
-            if (meta['feature_convention'] != FEATURE_CONVENTION or meta['bot_identity'] != identity
+            if (meta['feature_convention'] != s0_recorder.FEATURE_CONVENTION or meta['bot_identity'] != identity
                     or meta['tiles_dtype'] != 'float32' or meta['tiles_accel'] is not True
                     or identity['net_dtypes'] != {'setup_net': 'float32', 'value_net': 'float32'}
                     or meta['join_key'] != ['game_id', 'decision_index', 'seat']):
@@ -110,6 +111,6 @@ def sealed_reader(shards, train, dev, *, producer, identity, scratch):
             index_shard(folder, meta, seeds, cache, index)
         if set(index) != set(train).union(dev):
             raise ValueError('missing games')
-        yield Reader(cache, index, obs_digest)
+        yield Reader(cache, index, ReplayDigest(s0_recorder))
         if index:
             raise ValueError('incomplete pass')
