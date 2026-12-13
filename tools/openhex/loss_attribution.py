@@ -24,6 +24,10 @@ steals, the development deck) and the opponents' state up to the fork. Fidelity 
 * no rejected action, bridge error, crash or audit failure in any trunk or branch (the #410 placeholder-winner
   handling of the catanrl worker is kept: a shadow that stands aside is recorded as ``crl_none``).
 
+catanrl chooses its steal victim together with its robber hex, so after our robber move the shadow seat stays
+open and answers the steal itself when its hex was ours; a steal after another hex or after our knight has no
+catanrl answer (``unpaired``, excluded from the rates). Decisions without a catanrl answer are not counted.
+
 Buckets (``bucket``): setup, robber (move or steal), discard, trade (responses, offers, bank trades), dev (buy or
 play, free roads), build_stop (builds and end turn), roll (a plain roll), other.
 """
@@ -96,7 +100,8 @@ class Shadow:
         self.worker = runtime(variant)
         self.board = None
 
-    def ask(self, decision: str, offer: dict | None) -> dict:
+    def ask(self, decision: str, offer: dict | None, keep: bool = False) -> dict:
+        """catanrl's first action now; ``keep`` leaves the seat open for the next question (a robber move's steal)."""
         reply = self.client.get_state(self.key)
         state = reply['state']
         if reply.get('your_color') != self.color:
@@ -121,12 +126,16 @@ class Shadow:
             if result.get('replay_mismatches'):
                 out['error'] = 'replay mismatch'
         finally:
-            try:
-                self.worker.call({'op': 'close', 'id': self.key})
-            except (RuntimeError, KeyError):
-                pass
+            if not keep:
+                self.close()
         out['ms'] = round(1000 * (time.perf_counter() - t0), 2)
         return out
+
+    def close(self) -> None:
+        try:
+            self.worker.call({'op': 'close', 'id': self.key})
+        except (RuntimeError, KeyError):
+            pass
 
 
 class Probe:
@@ -136,11 +145,31 @@ class Probe:
         self.bridge, self.table, self.color = bridge, table, color
         self.shadow, self.override = shadow, override
         self.index = 0
+        self.held = None   # an open shadow seat after our robber move: True when its hex was ours
         self.records: list[dict] = []
         self.override_applied = None
 
     def __getattr__(self, name):  # diagnostics, reply_fallbacks, end_game, ...
         return getattr(self.bridge, name)
+
+    def _ask(self, decision, offer, ours):
+        """The shadow's answer. catanrl picks its steal victim with its robber move (``OpenHexSeat.victim``), so
+        after a robber move of ours the shadow seat stays open and answers the steal itself when it had chosen the
+        same hex; a steal after a different hex, or after our knight, has no catanrl answer (``unpaired``)."""
+        held, self.held = self.held, None
+        if decision == 'steal':
+            if held is None or not held:
+                if held is not None:
+                    self.shadow.close()
+                return {'action': None, 'unpaired': 'after a knight' if held is None else 'after another hex'}
+            return self.shadow.ask(decision, offer)
+        if held is not None:
+            self.shadow.close()
+        if decision == 'robber' and (ours or {}).get('type') == 'moveRobber':
+            ask = self.shadow.ask(decision, offer, keep=True)
+            self.held = ask['action'] is not None and canonical(ask['action']) == canonical(ours)
+            return ask
+        return self.shadow.ask(decision, offer)
 
     def decide(self, state, me, board, **kw):
         prefix = _sha(self.table.log)
@@ -153,12 +182,12 @@ class Probe:
                'turn': state.get('turnNumber'),
                'vp_max': max((p.get('victoryPoints') or 0) for p in state.get('players') or [{}])}
         if self.shadow is not None and ours is not None:
-            ask = self.shadow.ask(decision, kw.get('offer'))
-            rec.update(crl=ask['action'], shadow_ms=ask['ms'])
-            for key in ('error', 'placeholder_winner', 'n_actions'):
+            ask = self._ask(decision, kw.get('offer'), ours)
+            rec.update(crl=ask['action'], shadow_ms=ask.get('ms'))
+            for key in ('error', 'placeholder_winner', 'n_actions', 'unpaired'):
                 if key in ask:
                     rec[key] = ask[key]
-            rec['agree'] = ask['action'] is not None and canonical(ask['action']) == canonical(ours)
+            rec['agree'] = None if ask['action'] is None else canonical(ask['action']) == canonical(ours)
             rec['bucket'] = bucket(decision, ours, ask['action'])
         self.records.append(rec)
         if self.override is not None and i == self.override['index']:
@@ -207,6 +236,8 @@ def play(seed: int, rotation: int, opponents: list[str], candidate: str, max_act
         crash = f'{type(exc).__name__}: {exc}'[:500]
         outcome = {'winner': None, 'actions': table.actions, 'turns': table.state.turn_number,
                    'vp': {c.value: table.state.compute_vp(c) for c in table.state.turn_order}}
+    if probe.held is not None:
+        probe.shadow.close()
     errors, audit_failures, placeholder = 0, 0, 0
     for color in colors:
         seat = seats[color]
@@ -246,7 +277,7 @@ def select_forks(records: list[dict], seed: int, rotation: int, per_bucket: int,
     rng = random.Random(f'loss-attribution:{seed}:{rotation}')
     pools = {}
     for rec in records:
-        if 'agree' in rec and not rec['agree'] and rec.get('crl') is not None and not rec.get('error'):
+        if rec.get('agree') is False and rec.get('crl') is not None and not rec.get('error'):
             pools.setdefault(rec['bucket'], []).append(rec)
     for name in pools:
         rng.shuffle(pools[name])
@@ -272,7 +303,7 @@ def run_trunk(task: dict) -> dict:
     chosen = select_forks(trunk['records'], seed, rotation, task['per_bucket'], task['max_forks'])
     tally = {}
     for rec in trunk['records']:
-        if 'bucket' in rec:
+        if rec.get('agree') is not None:
             row = tally.setdefault(rec['bucket'], [0, 0, 0])
             row[0] += 1
             row[1] += not rec['agree']

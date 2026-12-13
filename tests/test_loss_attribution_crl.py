@@ -164,3 +164,32 @@ def test_shadow_sees_only_our_seat_view():
         if player.get('color') != me:
             assert not player.get('hand') and not player.get('devCards')
     assert sent[0]['events'] == client.get_events(-1) and sent[0]['color'] == me
+
+
+class _Shadow:
+    def __init__(self, answers):
+        self.answers, self.asked, self.closed = list(answers), [], 0
+
+    def ask(self, decision, offer, keep=False):
+        self.asked.append((decision, keep))
+        return {'action': self.answers.pop(0), 'ms': 1.0}
+
+    def close(self):
+        self.closed += 1
+
+
+def test_steal_is_answered_by_the_shadow_that_chose_the_same_robber_hex(monkeypatch):
+    monkeypatch.setattr(la, 'canonical', lambda a: json.dumps(a, sort_keys=True))
+    hex_a, hex_b = {'type': 'moveRobber', 'hex': 1}, {'type': 'moveRobber', 'hex': 2}
+    steal = {'type': 'stealFromPlayer', 'target': 'red'}
+    probe = la.Probe(_Bridge(), _Table(), 'blue', shadow=_Shadow([hex_a, steal]))
+    assert probe._ask('robber', None, hex_a) == {'action': hex_a, 'ms': 1.0} and probe.held is True
+    assert probe._ask('steal', None, steal)['action'] == steal
+    assert probe.shadow.asked == [('robber', True), ('steal', False)] and probe.held is None
+    other = la.Probe(_Bridge(), _Table(), 'blue', shadow=_Shadow([hex_b]))
+    other._ask('robber', None, hex_a)
+    assert other._ask('steal', None, steal) == {'action': None, 'unpaired': 'after another hex'}
+    assert other.shadow.closed == 1
+    knight = la.Probe(_Bridge(), _Table(), 'blue', shadow=_Shadow([]))
+    assert knight._ask('steal', None, steal)['unpaired'] == 'after a knight'
+    assert la.select_forks([{'index': 0, 'bucket': 'robber', 'agree': None, 'crl': None}], 1, 0, 2, 8) == []

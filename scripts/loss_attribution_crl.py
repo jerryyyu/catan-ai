@@ -204,7 +204,9 @@ def analyze(receipt: dict, effect=.01, alpha=.05, power=.8, workers=6, reps=2000
            'prefix_mismatches': sum(not (f['override_applied'] or {}).get('prefix_ok') for f in forks),
            'replay_a': [0, 0], 'replay_plain': [0, 0],
            'shadow_errors': sum(bool(rec.get('error')) for r in healthy for rec in r['trunk']['records']),
-           'shadow_none': sum('crl' in rec and rec['crl'] is None for r in healthy for rec in r['trunk']['records']),
+           'shadow_none': sum('crl' in rec and rec['crl'] is None and 'unpaired' not in rec
+                              for r in healthy for rec in r['trunk']['records']),
+           'shadow_unpaired_steals': sum('unpaired' in rec for r in healthy for rec in r['trunk']['records']),
            'shadow_placeholder': sum('placeholder_winner' in rec for r in healthy for rec in r['trunk']['records']),
            'truncated_trunks': sum(r['trunk'].get('truncated', False) for r in healthy),
            'truncated_branches': sum(f['b_truncated'] for f in forks)}
