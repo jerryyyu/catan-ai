@@ -24,7 +24,7 @@
   16132048,
   1024
  ],
- "seed_check": "python3 scripts/check_seed_blocks.py 16130000 16133071 after git fetch origin on 2026-12-12 (all remote branches) and --tree .: 0 overlap. The three sibling blocks 16130000+1024, 16131024+1024, 16132048+1024 are disjoint, and disjoint from the diagnostic block 16120000+264.",
+ "seed_check": "python3 scripts/check_seed_blocks.py --tree . 16130000 16133071 (with the three devcard configs as --self) on 2026-12-12: 386 declared intervals, 0 overlap; 16120000-16120263 (the diagnostic block): 0 overlap. The all-remote-branches form (no --tree) did not finish in this session and must be rerun after git fetch origin before the status flips to ready. The three sibling blocks 16130000+1024, 16131024+1024, 16132048+1024 are disjoint, and disjoint from the diagnostic block 16120000+264.",
  "max_actions": 5000,
  "ladder_config": {
   "victory_points": 10,
