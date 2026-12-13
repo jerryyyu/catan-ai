@@ -35,6 +35,10 @@ CRITIC_TRADES = {
     'planner_pv2_tiles_va_p1_oh_et_t12s_ctp_a2': 'P+A2',
 }
 
+# Release 13 without proactive player-trade offers (src/catan_ai/no_offer.py, experiments/no-offer-dev.json).
+# Arena candidate only; never served.
+NO_OFFER = ('planner_hybrid_158k_no_offer',)
+
 
 class Policy(Protocol):
     def choose(self, game: Game, seat: int) -> dict: ...
@@ -232,6 +236,9 @@ def make_policy(name: str, seed: int) -> Policy:
     if name in OPENHEX_TUNED_P1_T12S:
         from .openhex_tuned import make as make_openhex_tuned
         return make_openhex_tuned(OPENHEX_TUNED_P1_T12S[name], rng, base='p1_t12s')
+    if name in NO_OFFER:
+        from .no_offer import make as make_no_offer
+        return make_no_offer(rng)
     if name in CRITIC_TRADES:
         from .critic_trades import make as make_critic_trades
         return make_critic_trades(CRITIC_TRADES[name], rng)
