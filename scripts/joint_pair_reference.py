@@ -208,6 +208,8 @@ def run(folder, pin, trained, digest, out, workers):
         out / "DONE.json",
         dict(
             runtime=manifest,
+            validation_seeds=[FIRST, 128],
+            truncated=0,
             corpus=pin,
             fit=digest,
             files=files,

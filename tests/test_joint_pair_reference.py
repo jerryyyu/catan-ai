@@ -41,8 +41,10 @@ def test_runtime(tmp_path, monkeypatch):
     a, b = write(previous, "a", 1), write(current, "b", 1)
     a["release"], b["release"] = ["same"], ("same",)
     m.verify_runtime(folder, a, b)
+    altered = write(current, "b", 2)
+    altered["release"] = b["release"]
     with pytest.raises(ValueError, match="identity"):
-        m.verify_runtime(folder, a, write(current, "b", 2))
+        m.verify_runtime(folder, a, altered)
     a["binaries"]["engine_binary"] = "other"
     with pytest.raises(ValueError, match="binary"):
         m.verify_runtime(folder, a, b)
