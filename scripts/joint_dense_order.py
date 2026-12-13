@@ -1,0 +1,162 @@
+"""Matched TRAIN prefixes for #172 (issue comment 7671780835). No model selection here."""
+from contextlib import ExitStack
+import hashlib
+import io
+import json
+from pathlib import Path
+import random
+import sys
+import time
+
+import numpy as np
+import torch
+
+from scripts import joint_dense as d
+
+STEPS = 100_000
+ARMS = ('control', 'shuffle', 'light')
+WINDOW = 4096
+# Independently replayed the #307 shuffle from the sealed Full500 metadata only.
+# Digest over (zero-based row within game, seed), little-endian signed int64.
+PREFIX = '7a255e591f49ab70b2e1a60f22cb4532bfeb54c6f3cd55771d9177ce3ca93972'
+
+
+class Game:
+    """Losslessly store node changes instead of ~35 GB of repeated graph rows per window."""
+
+    def __init__(self, data):
+        graph = data.pop('graph')
+        d.normalize(graph)
+        bits = graph.view(np.uint32)
+        changed = np.ones(graph.shape[:2], dtype=bool)
+        changed[1:] = (bits[1:] != bits[:-1]).any(axis=2)
+        self.nodes = graph[changed]
+        # Index the last update of each node along the time axis.
+        indices = np.zeros(changed.shape, dtype=np.int32)
+        indices[changed] = np.arange(len(self.nodes), dtype=np.int32)
+        self.index = np.maximum.accumulate(indices, axis=0)
+        self.data = data
+
+    def row(self, i):
+        g = self.data
+        y = g['labels'][i]
+        lo, hi = g['offsets'][i:i+2]
+        return (self.nodes[self.index[i]], g['history'][i], g['actions'][lo:hi if y[0] >= 0 else lo],
+                y, g['belief'][i])
+
+
+def batches(entries, archives, arm, audit, *, steps=STEPS, window=WINDOW):
+    """Apply #307's exact truncation BEFORE the independent second shuffle."""
+    width = d.CONFIG['games_per_block']
+    size = d.CONFIG['batch']
+    if arm not in ARMS or window < width or window % width or steps <= 0:
+        raise ValueError('invalid arm, window or steps')
+    seed = d.CONFIG['seed']
+    order = random.Random(seed)
+    mix = np.random.default_rng(seed)
+    entries = list(entries)
+    order.shuffle(entries)
+    population = hashlib.sha256()
+    sequence = hashlib.sha256()
+    games, ids = [], []
+    left = steps * size
+    pending = []
+    for start in range(0, len(entries), width):
+        block = []
+        for name, key in entries[start:start+width]:
+            game = Game(d.unpack(archives[name].read(str(key))))
+            n = len(game.index)
+            block.extend((len(games), i, key) for i in range(n))
+            games.append(game)
+        order.shuffle(block)
+        take = np.asarray(block[:left], dtype='<i8')
+        left -= len(take)
+        population.update(take[:, 1:].tobytes())
+        ids.append(take)
+        # Keep the last partial block in the preceding window for the pinned prefix.
+        if left and arm == 'shuffle' and (len(games) < window or left < len(block)):
+            continue
+        rows = np.concatenate(ids)
+        if arm == 'shuffle':
+            mix.shuffle(rows, axis=0)
+        sequence.update(rows[:, 1:].tobytes())
+        for g, i in zip(rows[:, 0], rows[:, 1], strict=True):
+            pending.append(games[g].row(i))
+            if len(pending) == size:
+                yield pending
+                pending = []
+        pending = [tuple(a.copy() for a in row) for row in pending]
+        games.clear()
+        ids.clear()
+        if not left:
+            if pending:
+                raise ValueError('incomplete batch')
+            audit.update(rows=steps*size, prefix_sha256=population.hexdigest(), order_sha256=sequence.hexdigest())
+            return
+    raise ValueError('not enough TRAIN rows')
+
+
+def weights(arm):
+    if arm not in ARMS:
+        raise ValueError(arm)
+    w = d.CONFIG['weights'].copy()
+    if arm == 'light':
+        for name in ('value', 'placement_value'):
+            w[name] *= .1
+    return w
+
+
+def run(root, out, arm):
+    start = time.monotonic()
+    rev = d.source_revision()
+    w = weights(arm)
+    if rev['dirty'] or d.BACKEND != 'cython' or not torch.backends.mps.is_available():
+        raise ValueError('requires clean Cython and MPS')
+    torch.set_num_threads(1)
+    torch.manual_seed(d.CONFIG['seed'])
+    receipt = root/'fit/DONE.json'
+    if d.sha256(receipt) != d.PARENT:
+        raise ValueError('unexpected parent')
+    parent = json.loads(receipt.read_bytes())
+    checkpoint = root/'fit/epoch-1.pt'
+    if d.sha256(checkpoint) != parent['epochs'][0]['sha256']:
+        raise ValueError('changed checkpoint')
+    out.mkdir(exist_ok=False)
+    audit = dict(arm=arm, weights=w, steps=STEPS, config=d.CONFIG, window=WINDOW if arm == 'shuffle' else d.CONFIG['games_per_block'],
+                 revision=rev,
+                 parent=d.PARENT, backend=d.BACKEND, device='mps', threads=torch.get_num_threads())
+    with ExitStack() as stack:
+        archives, hashes, roles = d.inventory(root/'input', parent['config'], stack)
+        if hashes != parent['inputs'] or roles['train'] != list(map(tuple, parent['roles']['train'])):
+            raise ValueError('changed training inputs')
+        model = d.JointModel(d.board_layout(), width=parent['config']['width']).to('mps')
+        model.load_state_dict(torch.load(io.BytesIO(checkpoint.read_bytes()), map_location='cpu',
+                                         weights_only=True)['state_dict'])
+        model.train()
+        optimizer = torch.optim.AdamW(model.parameters(), lr=d.CONFIG['lr'], weight_decay=d.CONFIG['weight_decay'])
+        begin = time.monotonic()
+        for step, rows in enumerate(batches(roles['train'], archives, arm, audit), 1):
+            x, y, idx = d.selected_batch(rows, 'mps')
+            if step <= 3:
+                d.parity(model, x, y, idx)
+            optimizer.zero_grad(set_to_none=True)
+            losses = d.joint_losses(d.forward(model, *x, idx), y)
+            loss = sum(w[k]*v for k, v in losses.items())
+            loss.backward()
+            norm = torch.nn.utils.clip_grad_norm_(model.parameters(), d.CONFIG['clip'], error_if_nonfinite=True)
+            optimizer.step()
+            if step == 1 or step % 1000 == 0:
+                print('train', arm, step, step*d.CONFIG['batch']/(time.monotonic()-begin),
+                      loss.item(), norm.item(), flush=True)
+        if audit['prefix_sha256'] != PREFIX or (audit['order_sha256'] == PREFIX) != (arm != 'shuffle'):
+            raise ValueError('changed #307 prefix or incorrect shuffle')
+        if step != STEPS or d.source_revision() != rev or d.sha256(receipt) != d.PARENT:
+            raise ValueError('incomplete or changed training run')
+        path = out/'snapshot.pt'
+        d.publish(path, lambda p: torch.save(dict(audit=audit, state_dict=model.state_dict()), p))
+        audit.update(checkpoint=d.sha256(path), elapsed=time.monotonic()-start)
+        d.publish(out/'DONE.json', lambda p: p.write_text(json.dumps(audit, allow_nan=False)))
+
+
+if __name__ == '__main__':
+    run(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3])
