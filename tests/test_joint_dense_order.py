@@ -42,6 +42,11 @@ def test_same_prefix_and_reproducible_shuffle(steps, monkeypatch):
         assert collect(arm) == (control, a)
     mixed, b = collect('shuffle')
     assert collect('shuffle') == (mixed, b)
+    for arm in order.CPU_SHUFFLE:
+        assert collect(arm) == (mixed, b)
+        assert order.weights(arm) == order.weights('aux_control')
+        with pytest.raises(ValueError, match='CPU control'):
+            order.run(None, None, arm, device='mps')
     assert Counter(mixed) == Counter(control)
     assert a['order_sha256'] == a['prefix_sha256'] == b['prefix_sha256']
     if steps > 1:

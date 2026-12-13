@@ -14,6 +14,11 @@ import torch
 from scripts import joint_dense as d
 
 STEPS = 100_000
+CPU_SHUFFLE = ('cpu_shuffle', 'slow_shuffle')
+SHUFFLED = ('shuffle', *CPU_SHUFFLE)
+SLOW = ('slow_encoder', 'slow_shuffle')
+ORDER_RATE = 7676549864
+MIXED = 'bd0ab69c549f3623bdc246530aa39c1d2177ef86d579a691a64d95a1c606b9fe'
 ARMS = ('control', 'shuffle', 'light')
 AUX = ('aux_control', 'no_placement', 'no_belief', 'no_aux')
 WINDOW = 4096
@@ -50,7 +55,7 @@ def batches(entries, archives, arm, audit, *, steps=STEPS, window=WINDOW):
     """Apply #307's exact truncation BEFORE the independent second shuffle."""
     width = d.CONFIG['games_per_block']
     size = d.CONFIG['batch']
-    if arm not in (*ARMS, 'placement', 'handoff', 'slow_encoder', *AUX) or window < width or window % width or steps <= 0:
+    if arm not in (*ARMS, 'placement', 'handoff', 'slow_encoder', *CPU_SHUFFLE, *AUX) or window < width or window % width or steps <= 0:
         raise ValueError('invalid arm, window or steps')
     seed = d.CONFIG['seed']
     order = random.Random(seed)
@@ -83,10 +88,10 @@ def batches(entries, archives, arm, audit, *, steps=STEPS, window=WINDOW):
         population.update(take[:, 1:].tobytes())
         ids.append(take)
         # Keep the last partial block in the preceding window for the pinned prefix.
-        if left and arm == 'shuffle' and (len(games) < window or left < len(block)):
+        if left and arm in SHUFFLED and (len(games) < window or left < len(block)):
             continue
         rows = np.concatenate(ids)
-        if arm == 'shuffle':
+        if arm in SHUFFLED:
             mix.shuffle(rows, axis=0)
         sequence.update(rows[:, 1:].tobytes())
         for g, i in zip(rows[:, 0], rows[:, 1], strict=True):
@@ -112,7 +117,7 @@ def batches(entries, archives, arm, audit, *, steps=STEPS, window=WINDOW):
 
 
 def weights(arm):
-    if arm not in (*ARMS, 'placement', 'handoff', 'slow_encoder', *AUX):
+    if arm not in (*ARMS, 'placement', 'handoff', 'slow_encoder', *CPU_SHUFFLE, *AUX):
         raise ValueError(arm)
     w = d.CONFIG['weights'].copy()
     if arm == 'light':
@@ -173,11 +178,11 @@ def run(root, out, arm, device='mps'):
     start = time.monotonic()
     rev = d.source_revision()
     w = weights(arm)
-    if arm == 'slow_encoder' and device != 'cpu':
+    if arm in ('slow_encoder', *CPU_SHUFFLE) and device != 'cpu':
         raise ValueError('slow encoder requires CPU control')
     if arm == 'handoff' and device != 'cpu':
         raise ValueError('handoff requires CPU control')
-    if device != 'mps' and not (device == 'cpu' and arm in (*AUX, 'handoff', 'slow_encoder')):
+    if device != 'mps' and not (device == 'cpu' and arm in (*AUX, 'handoff', 'slow_encoder', *CPU_SHUFFLE)):
         raise ValueError('invalid device or arm')
     if rev['dirty'] or d.BACKEND != 'cython' or (device == 'mps' and not torch.backends.mps.is_available()):
         raise ValueError('requires clean Cython and available device')
@@ -191,11 +196,13 @@ def run(root, out, arm, device='mps'):
     if d.sha256(checkpoint) != parent['epochs'][0]['sha256']:
         raise ValueError('changed checkpoint')
     out.mkdir(exist_ok=False)
-    audit = dict(arm=arm, weights=w, steps=STEPS, config=d.CONFIG, window=WINDOW if arm == 'shuffle' else d.CONFIG['games_per_block'],
+    audit = dict(arm=arm, weights=w, steps=STEPS, config=d.CONFIG, window=WINDOW if arm in SHUFFLED else d.CONFIG['games_per_block'],
                  revision=rev,
                  parent=d.PARENT, backend=d.BACKEND, device=device, threads=torch.get_num_threads())
-    if arm == 'slow_encoder':
+    if arm in SLOW:
         audit.update(RATE)
+    if arm in CPU_SHUFFLE:
+        audit.update(declaration=ORDER_RATE)
     if arm in AUX:
         audit.update(declaration=7673108786, frozen=[k for k, v in w.items() if not v])
     if arm == 'handoff':
@@ -209,7 +216,7 @@ def run(root, out, arm, device='mps'):
                                          weights_only=True)['state_dict'])
         model.train()
         freeze_disabled(model, w)
-        if arm == 'slow_encoder':
+        if arm in SLOW:
             optimizer = slow_optimizer(model)
         else:
             optimizer = torch.optim.AdamW(model.parameters(), lr=d.CONFIG['lr'], weight_decay=d.CONFIG['weight_decay'])
@@ -226,7 +233,7 @@ def run(root, out, arm, device='mps'):
             if step == 1 or step % 1000 == 0:
                 print('train', arm, step, step*d.CONFIG['batch']/(time.monotonic()-begin),
                       loss.item(), norm.item(), flush=True)
-        if audit['prefix_sha256'] != PREFIX or (audit['order_sha256'] == PREFIX) != (arm != 'shuffle'):
+        if audit['prefix_sha256'] != PREFIX or audit['order_sha256'] != (MIXED if arm in SHUFFLED else PREFIX):
             raise ValueError('changed #307 prefix or incorrect shuffle')
         if step != STEPS or d.source_revision() != rev or d.sha256(receipt) != d.PARENT:
             raise ValueError('incomplete or changed training run')
