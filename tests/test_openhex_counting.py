@@ -491,3 +491,99 @@ def test_release13_stem_runs_release13():
     stem = 'checkpoints/u158'
     assert STEM_POLICIES[stem] == hs.PRIMARY
     assert f'checkpoints/{hs.RELEASES[hs.PRIMARY][0]}' == stem
+
+
+class _SnapshotView:
+    """The minimal reconstructed-OpenHex view ``is_snapshot`` recognizes."""
+    events = ({'action': {'type': 'openhex_hands'}},)
+
+
+@pytest.mark.parametrize('exc', [RuntimeError('GET events: HTTP 404 {"secret": "payload"}'),
+                                 OSError('connection reset: raw server text'),
+                                 ValueError('bad json: raw server text'),
+                                 KeyError('events')])
+def test_non_strict_read_failure_falls_back_once_with_a_sanitized_reason(exc):
+    """A failed stream read (as ``LadderClient._ok`` raises) falls back to the pinned snapshot: the inner policy
+    sees the original snapshot exactly once and the reply records only the exception class."""
+    from tools.openhex.decide_counted import CountedPolicy
+
+    def read():
+        raise exc
+    inner, view = _Inner(), _SnapshotView()
+    policy = CountedPolicy(inner, read, strict=False)
+    policy.choose(view, 0)
+    assert inner.seen == [view.events]
+    assert policy.last == {'identity': 'openhex-card-counting-v2', 'fallback': type(exc).__name__}
+
+
+@pytest.mark.parametrize('exc', [RuntimeError('GET events: HTTP 404'), OSError('reset'), ValueError('bad')])
+def test_strict_read_failure_still_raises(exc):
+    from tools.openhex.decide_counted import CountedPolicy
+
+    def read():
+        raise exc
+    inner = _Inner()
+    with pytest.raises(type(exc)):
+        CountedPolicy(inner, read).choose(_SnapshotView(), 0)
+    assert inner.seen == []
+
+
+@needs_openhex
+def test_discard_fallback_then_success_keeps_the_fallback_for_the_reply():
+    """A discard asks once per card. A read failure on the first card and success on later cards leaves the
+    reply marked as a fallback (counted once); the next decide resets it."""
+    from tools.openhex.decide_counted import CountedBridge
+    for seed in SEEDS:
+        m = Matched(seed)
+        for _ in range(400):
+            if m.game.winner is not None:
+                break
+            seat = m.game.current
+            if m.game.phase == 'discard' and m.game.discard_remaining.get(seat, 0) >= 2:
+                color = m.colors[seat]
+                owed = m.game.discard_remaining[seat]
+                recorder = _Recorder()
+                source = (m.table.client(color).get_events, m.colors, m.board, color)
+                bridge = CountedBridge(factory=lambda _seed, r=recorder: r, events_for=lambda _g, s=source: s,
+                                       strict=False)
+                policy = bridge.policy_for('g')
+                good, calls = policy.read, []
+
+                def flaky(good=good, calls=calls):
+                    calls.append(1)
+                    if len(calls) == 1:
+                        raise RuntimeError('GET events: HTTP 503 raw body')
+                    return good()
+                policy.read = flaky
+                state = m.table.view(color)['state']
+                reply = bridge.decide(state, color, m.board, game_id='g')
+                assert len(calls) == owed and len(recorder.debts) == owed
+                assert recorder.debts[0] == {seat: owed}   # the pinned snapshot: our debt only
+                assert reply['card_counting'] == {'identity': 'openhex-card-counting-v2', 'fallback': 'RuntimeError'}
+                assert bridge.counting_fallbacks == 1
+                again = bridge.decide(state, color, m.board, game_id='g')
+                assert again['card_counting'].get('events') and 'fallback' not in again['card_counting']
+                assert bridge.counting_fallbacks == 1
+                return
+            m.step()
+    pytest.fail('no discard of two or more cards in the seed block')
+
+
+def test_plain_replay_refuses_a_counted_recording(tmp_path, monkeypatch):
+    """Plain ``--replay`` of a recording whose meta says card_counting fails closed before any bridge is built."""
+    import json
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+    import openhex_daemon
+    from tools.openhex.decide_counted import IDENTITY
+    built = []
+    monkeypatch.setattr(openhex_daemon, 'Bridge', lambda *a, **k: built.append(1))
+    monkeypatch.setattr(openhex_daemon, 'replay', lambda *a, **k: pytest.fail('must not replay'))
+    (tmp_path / 'meta.json').write_text(json.dumps({'policy': 'planner_hybrid_158k', 'seed': 0,
+                                                    'card_counting': IDENTITY}))
+    with pytest.raises(SystemExit) as exit_info:
+        openhex_daemon.main(['--replay', str(tmp_path)])
+    assert exit_info.value.code == 2 and built == []
+    # control: the same recording without the counted identity still replays on the baseline bridge
+    (tmp_path / 'meta.json').write_text(json.dumps({'policy': 'planner_hybrid_158k', 'seed': 0}))
+    monkeypatch.setattr(openhex_daemon, 'replay', lambda *a, **k: {'ok': True})
+    assert openhex_daemon.main(['--replay', str(tmp_path)]) == 0 and built == [1]

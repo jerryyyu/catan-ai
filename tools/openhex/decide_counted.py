@@ -8,9 +8,10 @@ passes through unchanged. At a discard decision the view also gets every seat's 
 (``counting.public_debts`` of the decided state; v2). Each reply carries ``card_counting`` (events used, or
 the fallback reason).
 
-``strict`` (default): a history that disagrees with the view raises, so the driver counts a bridge error.
-With ``strict=False`` (the ladder) the policy falls back to the pinned snapshot for that decision and the
-reply records why.
+``strict`` (default): a history that disagrees with the view, or a failed stream read, raises, so the driver
+counts a bridge error. With ``strict=False`` (the ladder) the policy falls back to the pinned snapshot for that
+step and the reply records the exception class. A fallback on any step of a multi-step reply (a discard asks
+once per card) stands for the whole reply.
 
 Arena seat (no arena change; ``plugin`` seats are admitted by a declared artifact stem)::
 
@@ -27,6 +28,9 @@ from .counting import CountingError, counted_view, public_debts, reader
 from .decide import POLICY, Bridge
 
 IDENTITY = 'openhex-card-counting-v2'   # v2: public discard debts of every seat
+# Expected failures of a stream read or count: ``LadderClient._ok`` raises RuntimeError on HTTP errors and the
+# transport raises OSError. Non-strict seats fall back to the pinned snapshot on these; strict seats raise.
+READ_FAILURES = (CountingError, KeyError, ValueError, RuntimeError, OSError)
 STEM_POLICIES = {'checkpoints/value_tiles_va_t9': POLICY, 'checkpoints/u158': 'planner_hybrid_158k'}
 
 
@@ -48,11 +52,15 @@ class CountedPolicy:
             return self.inner.choose(view, seat)
         try:
             view = counted_view(view, self.read(), self.debts)
-            self.last = {'identity': IDENTITY, 'events': len(view.events)}
-        except (CountingError, KeyError, ValueError) as exc:
+        except READ_FAILURES as exc:
             if self.strict:
                 raise
-            self.last = {'identity': IDENTITY, 'fallback': f'{type(exc).__name__}: {exc}'}
+            # Sanitized: the exception class only, never its text (it can carry server payloads).
+            self.last = {'identity': IDENTITY, 'fallback': type(exc).__name__}
+        else:
+            # A discard asks once per card: a fallback earlier in the same reply stands (reset per decide).
+            if self.last is None or 'fallback' not in self.last:
+                self.last = {'identity': IDENTITY, 'events': len(view.events)}
         return self.inner.choose(view, seat)
 
     def __getattr__(self, name):

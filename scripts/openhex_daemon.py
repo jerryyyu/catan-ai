@@ -146,6 +146,8 @@ def main(argv=None) -> int:
     if args.replay:
         meta_path = args.replay / 'meta.json'
         meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
+        if meta.get('card_counting'):  # fail closed: the baseline bridge would not reproduce a counted game
+            parser.error('a card-counting recording cannot replay: recorded games do not keep the event stream')
         bridge = Bridge(meta.get('policy', args.policy), seed=int(meta.get('seed', args.seed)))
         print(json.dumps(replay(args.replay, bridge), indent=2))
         return 0
