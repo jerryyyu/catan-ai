@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 
 
-def extract(native, openhex, request, menus=None):
+def extract(native, openhex, request, menus=None, wires=None):
     import numpy as np
 
     seats = {}
@@ -45,11 +45,17 @@ def extract(native, openhex, request, menus=None):
                 mask[index] = 1.0
             if menus is not None:
                 menu = []
+                translations = {}
                 for i in np.flatnonzero(mask):
                     action = space.decode(game, int(i))
                     if space.index(game, action) != i or action not in legal:
                         raise ValueError("policy index drift")
                     menu.append((int(i), action.action_type.name))
+                    if wires is not None and action.action_type.name in ("BUILD_ROAD", "MARITIME_TRADE"):
+                        (wire,) = seat._translate(game, action).actions
+                        translations[int(i)] = wire
+                if wires is not None:
+                    wires.append(translations)
                 menus.append(menu)
             row = native.encode(game, seat.seat).copy()
             row[-len(mask) :] = mask
@@ -81,9 +87,10 @@ def main(spec, core, variant, overlay):
         cmd = json.loads(line)
         if cmd["op"] == "probe":
             result = label
-        elif cmd["op"] in ("replay", "handoff_policy"):
-            menus = [] if cmd["op"] == "handoff_policy" else None
-            rows = extract(native, openhex, cmd, menus)
+        elif cmd["op"] in ("replay", "handoff_policy", "branches"):
+            menus = [] if cmd["op"] != "replay" else None
+            wires = [] if cmd["op"] == "branches" else None
+            rows = extract(native, openhex, cmd, menus, wires)
             logits, values = evaluator(rows)
             result = [
                 dict(digest=sha256(row.tobytes()).hexdigest(), values=v.tolist())
@@ -92,6 +99,10 @@ def main(spec, core, variant, overlay):
             if menus is not None:
                 for response, menu, scores in zip(result, menus, logits, strict=True):
                     response["menu"] = [[i, k, float(scores[i])] for i, k in menu]
+            if wires is not None:
+                for response, translations in zip(result, wires, strict=True):
+                    top = max(response["menu"], key=lambda item: item[2])
+                    response["wire"] = translations.get(top[0])
         else:
             raise ValueError("unknown operation")
         print(json.dumps(dict(result=result), allow_nan=False), file=wire, flush=True)
