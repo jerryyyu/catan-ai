@@ -45,7 +45,13 @@ ORDER_RATE_PLAN = dict(seed=172307, draws=4000, one_sided_alpha=.025, max_excess
                        references=['parent', 'aux_control'], metrics=['policy', 'route_placement', 'setup_road'])
 
 
-def design(auxiliary, handoff, rate):
+UNIFORM_HEAD = 'b03f8cee4cd1577730abb8138f3acaf31958bd0b'
+UNIFORM_PLAN = dict(RATE_PLAN, **order.MASS)
+
+
+def design(auxiliary, handoff, rate, uniform=False):
+    if uniform:
+        return UNIFORM_PLAN
     if rate:
         return RATE_PLAN
     return HANDOFF_PLAN if handoff else AUX_PLAN if auxiliary else PLAN
@@ -68,6 +74,8 @@ def validate(arm, receipt, embedded):
         expected.update(device=AUX_PLAN['device'], revision=dict(head=AUX_HEAD, dirty=False),
                         declaration=AUX_PLAN['declaration'],
                         frozen=[k for k, v in expected['weights'].items() if not v])
+    if arm == order.UNIFORM:
+        expected.update(device='cpu', revision=dict(head=UNIFORM_HEAD, dirty=False), **order.MASS)
     if arm == 'slow_encoder':
         expected.update(device='cpu', revision=dict(head=RATE_HEAD, dirty=False), **order.RATE)
     if arm in order.CPU_SHUFFLE:
@@ -159,10 +167,10 @@ def road_loss(pred, y, graph):
     return loss, mask.sum()
 
 
-def compare(games, *, placement=False, auxiliary=False, handoff=False, rate=False):
+def compare(games, *, placement=False, auxiliary=False, handoff=False, rate=False, uniform=False):
     """Resample the same games for all challengers. Weight each end turn equally."""
-    names = ('parent', *panel_arms(placement, auxiliary, handoff, rate))
-    plan = design(auxiliary, handoff, rate)
+    names = ('parent', *panel_arms(placement, auxiliary, handoff, rate, uniform))
+    plan = design(auxiliary, handoff, rate, uniform)
     a = np.asarray([[row[n] for n in names] for row in games.values()])
     if (not np.isfinite(a).all() or (a < 0).any() or (a[:, :, 0] == 0).any()
             or not (a[:, :, 0] == a[:, :1, 0]).all()):
@@ -183,7 +191,11 @@ def compare(games, *, placement=False, auxiliary=False, handoff=False, rate=Fals
     return dict(reproduced=reproduced, nll=dict(zip(names, means, strict=True)), arms=result)
 
 
-def panel_arms(placement, auxiliary, handoff=False, rate=False):
+def panel_arms(placement, auxiliary, handoff=False, rate=False, uniform=False):
+    if uniform:
+        if placement or auxiliary or handoff or rate:
+            raise ValueError('choose one panel')
+        return ('aux_control', order.UNIFORM)
     if rate:
         if placement or auxiliary or handoff:
             raise ValueError('choose one panel')
@@ -203,7 +215,7 @@ def policy_check(result, metrics):
     for arm, verdict in result['arms'].items():
         verdict['policy_ok'] = all(metrics[arm][k] <= AUX_PLAN['policy_limit'] * metrics['aux_control'][k]
                                    for k in ('policy', 'route_placement'))
-        if arm == 'slow_encoder':
+        if arm in ('slow_encoder', order.UNIFORM):
             verdict['parent_ok'] = all(metrics[arm][k] <= RATE_PLAN['policy_limit'] * metrics['parent'][k]
                                        for k in ('policy', 'route_placement'))
             verdict['passed'] = verdict['passed'] and verdict['parent_ok']
@@ -252,14 +264,14 @@ def order_rate_comparison(games, metrics):
 
 
 def run(ref, parent, runs, pins, out, workers, *, placement=False, auxiliary=False, handoff=False,
-        rate=False, order_rate=False):
+        rate=False, order_rate=False, uniform=False):
     start = time.monotonic()
     revision = d.source_revision()
     if revision['dirty'] or d.BACKEND != 'cython' or workers not in range(1, 9):
         raise ValueError('requires clean Cython and 1–8 workers')
-    if order_rate and (placement or auxiliary or handoff or rate):
+    if order_rate and (placement or auxiliary or handoff or rate or uniform):
         raise ValueError('choose one panel')
-    arms = ORDER_RATE_ARMS if order_rate else panel_arms(placement, auxiliary, handoff, rate)
+    arms = ORDER_RATE_ARMS if order_rate else panel_arms(placement, auxiliary, handoff, rate, uniform)
     if len(pins) != len(arms):
         raise ValueError('wrong number of pins')
     out.mkdir(exist_ok=False)
@@ -294,17 +306,17 @@ def run(ref, parent, runs, pins, out, workers, *, placement=False, auxiliary=Fal
     if order_rate:
         result = order_rate_comparison(games, metrics)
     else:
-        result = compare(games, placement=placement, auxiliary=auxiliary, handoff=handoff, rate=rate)
-    if (rate or order_rate) and (counts['setup_road'], counts['route_placement'], counts['policy']) != (3208, 3208, 116322):
+        result = compare(games, placement=placement, auxiliary=auxiliary, handoff=handoff, rate=rate, uniform=uniform)
+    if (rate or order_rate or uniform) and (counts['setup_road'], counts['route_placement'], counts['policy']) != (3208, 3208, 116322):
         raise ValueError('unexpected action coverage')
-    if auxiliary or handoff or rate:
+    if auxiliary or handoff or rate or uniform:
         policy_check(result, metrics)
     for n in snapshots:
         np.testing.assert_allclose(metrics[n]['end_nll'], result['nll'][n], atol=2e-6)
     np.testing.assert_allclose(result['nll']['parent'], 1.18042, atol=1e-5)
     data = dict(revision=revision, parent=d.PARENT, receipts=dict(zip(arms, pins, strict=True)),
                 reference=CFG['end'], backend=d.BACKEND, workers=workers, threads=1,
-                plan=ORDER_RATE_PLAN if order_rate else design(auxiliary, handoff, rate),
+                plan=ORDER_RATE_PLAN if order_rate else design(auxiliary, handoff, rate, uniform),
                 result=result, metrics=metrics, counts=counts, games=games, elapsed=time.monotonic()-start)
     d.publish(out/'DONE.json', lambda p: p.write_text(json.dumps(data, allow_nan=False)))
 
@@ -315,7 +327,8 @@ if __name__ == '__main__':
     auxiliary = args[:1] == ['--aux']
     handoff = args[:1] == ['--handoff']
     rate = args[:1] == ['--rate']
+    uniform = args[:1] == ['--uniform']
     order_rate = args[:1] == ['--order-rate']
-    ref, parent, runs, *pins, out, workers = args[1:] if placement or auxiliary or handoff or rate or order_rate else args
+    ref, parent, runs, *pins, out, workers = args[1:] if placement or auxiliary or handoff or rate or order_rate or uniform else args
     run(Path(ref), Path(parent), Path(runs), pins, Path(out), int(workers), placement=placement, auxiliary=auxiliary,
-        handoff=handoff, rate=rate, order_rate=order_rate)
+        handoff=handoff, rate=rate, order_rate=order_rate, uniform=uniform)
