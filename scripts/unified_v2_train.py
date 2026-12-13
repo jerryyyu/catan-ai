@@ -158,10 +158,32 @@ def collate_v2_batch(rows: list[dict], *, bucket_actions: bool = True) -> tuple[
             dtype=torch.float32,
         ),
     }
-    if rows[0].get('value_soft') is not None:
-        targets['value_soft'] = torch.as_tensor(np.stack([r['value_soft'] for r in rows]), dtype=torch.float32)
-    if rows[0].get('vp_margin') is not None:
-        targets['vp_margin'] = torch.as_tensor(np.stack([r['vp_margin'] for r in rows]), dtype=torch.float32)
+
+    has_soft = [r.get('value_soft') is not None for r in rows]
+    if any(has_soft):
+        soft_arr = np.zeros((b, 4), dtype=np.float32)
+        for i, r in enumerate(rows):
+            s = r.get('value_soft')
+            if s is not None:
+                arr = np.asarray(s, dtype=np.float32)
+                if arr.shape != (4,) or not np.isfinite(arr).all() or np.any(arr < 0.0) or abs(float(arr.sum()) - 1.0) > 1e-3:
+                    raise ValueError(f'invalid value_soft target at row {i}: expected 4-seat probability distribution')
+                soft_arr[i] = arr
+        targets['value_soft'] = torch.as_tensor(soft_arr, dtype=torch.float32)
+        targets['has_value_soft'] = torch.tensor(has_soft, dtype=torch.bool)
+
+    has_margin = [r.get('vp_margin') is not None for r in rows]
+    if any(has_margin):
+        margin_arr = np.zeros((b, 4), dtype=np.float32)
+        for i, r in enumerate(rows):
+            m = r.get('vp_margin')
+            if m is not None:
+                arr = np.asarray(m, dtype=np.float32)
+                if arr.shape != (4,) or not np.isfinite(arr).all():
+                    raise ValueError(f'invalid vp_margin target at row {i}: expected finite shape (4,)')
+                margin_arr[i] = arr
+        targets['vp_margin'] = torch.as_tensor(margin_arr, dtype=torch.float32)
+        targets['has_vp_margin'] = torch.tensor(has_margin, dtype=torch.bool)
 
     return {'feats': feats, 'history': history, 'actions': actions, 'legal_mask': legal_mask}, targets
 
@@ -210,24 +232,45 @@ def unified_v2_losses(
         p_valid = py.ne(-100)
         losses['policy'] = F.cross_entropy(outputs['policy'].float(), py, reduction='sum') / p_valid.sum().clamp_min(1)
 
-    # 2. End-turn-masked Value loss (hard 4-seat CE or soft TD(lambda) / teacher KL)
+    # 2. End-turn-masked Value loss (per-row soft target with hard CE fallback on rows without soft targets)
     v_logits = outputs['value'].float()
-    vy = targets['value']
-    v_mask = vy.ne(-100)
-    if strict_end_turn_value and 'is_end_turn' in targets:
-        v_mask = v_mask & targets['is_end_turn']
-    if 'value_soft' in targets:
-        soft = targets['value_soft'].float()
-        per_row = -(soft * v_logits.log_softmax(-1)).sum(-1)
-        losses['value'] = (per_row * v_mask.float()).sum() / v_mask.sum().clamp_min(1)
-    else:
-        masked_vy = vy.masked_fill(~v_mask, -100)
-        losses['value'] = F.cross_entropy(v_logits, masked_vy, reduction='sum') / v_mask.sum().clamp_min(1)
+    if strict_end_turn_value and 'is_end_turn' not in targets:
+        raise ValueError('strict_end_turn_value=True requires targets["is_end_turn"]')
+    end_mask = (
+        targets['is_end_turn'].bool()
+        if strict_end_turn_value
+        else torch.ones(v_logits.size(0), dtype=torch.bool, device=v_logits.device)
+    )
+    vy = targets['value'] if 'value' in targets else torch.full((v_logits.size(0),), -100, dtype=torch.long, device=v_logits.device)
+    has_soft = (
+        targets['has_value_soft'].bool()
+        if 'has_value_soft' in targets
+        else torch.full((v_logits.size(0),), 'value_soft' in targets, dtype=torch.bool, device=v_logits.device)
+    )
+    soft_mask = has_soft & end_mask
+    hard_mask = vy.ne(-100) & end_mask & (~soft_mask)
 
-    # 3. 4-seat final-VP-margin auxiliary Huber loss (same end-turn mask)
+    val_sum = v_logits.new_zeros(())
+    if soft_mask.any():
+        soft = targets['value_soft'].float()
+        per_row_soft = -(soft * v_logits.log_softmax(-1)).sum(-1)
+        val_sum = val_sum + (per_row_soft * soft_mask.float()).sum()
+    if hard_mask.any():
+        masked_vy = vy.masked_fill(~hard_mask, -100)
+        val_sum = val_sum + F.cross_entropy(v_logits, masked_vy, reduction='sum')
+    val_denom = (soft_mask | hard_mask).sum().clamp_min(1)
+    losses['value'] = val_sum / val_denom
+
+    # 3. 4-seat final-VP-margin auxiliary Huber loss (per-row availability & end-turn mask)
     if 'vp_margin' in outputs and 'vp_margin' in targets:
+        has_margin = (
+            targets['has_vp_margin'].bool()
+            if 'has_vp_margin' in targets
+            else torch.ones_like(end_mask)
+        )
+        m_mask = has_margin & end_mask
         per_row_m = F.huber_loss(outputs['vp_margin'].float(), targets['vp_margin'].float(), reduction='none', delta=1.0).mean(-1)
-        losses['vp_margin'] = (per_row_m * v_mask.float()).sum() / v_mask.sum().clamp_min(1)
+        losses['vp_margin'] = (per_row_m * m_mask.float()).sum() / m_mask.sum().clamp_min(1)
 
     # 4. Placement value loss with optional fixed-denominator scaling
     if 'placement_value' in outputs and 'placement_value' in targets:

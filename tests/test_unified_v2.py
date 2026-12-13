@@ -273,3 +273,51 @@ def test_unified_v2_model_decoupled_gradients_and_fast_step():
     assert torch.isfinite(total)
     for k in ('policy', 'value', 'vp_margin', 'placement_value', 'belief'):
         assert torch.isfinite(parts[k])
+
+
+def test_soft_only_handoffs_mixed_batches_and_strict_end_turn_guard():
+    """Verify Codex #413 HOLD: soft-only rows keep full gradient, mixed batches are order-invariant,
+    and strict_end_turn_value fails closed if is_end_turn is absent."""
+    torch = pytest.importorskip('torch')
+    from scripts.unified_v2_train import collate_v2_batch, unified_v2_losses
+
+    g = _sample_midgame(19)
+    view = Observation.from_game(g, g.current)
+    feats = graph_features_v2(view)
+
+    # 1. Exact soft-only handoff reproduction: value defaults to -100, is_end_turn=True, soft=[.7,.1,.1,.1].
+    soft_row = {
+        'feats': feats,
+        'is_end_turn': True,
+        'value_soft': np.array([0.7, 0.1, 0.1, 0.1], dtype=np.float32),
+    }
+    _, t_soft = collate_v2_batch([soft_row], bucket_actions=False)
+    v_logits = torch.zeros((1, 4), dtype=torch.float32, requires_grad=True)
+    _, parts = unified_v2_losses({'value': v_logits}, t_soft, strict_end_turn_value=True)
+    assert float(parts['value'].detach()) == pytest.approx(np.log(4.0), abs=1e-5)
+    parts['value'].backward()
+    torch.testing.assert_close(v_logits.grad[0], torch.tensor([-0.45, 0.15, 0.15, 0.15]), atol=1e-5, rtol=1e-5)
+
+    # 2. Mixed batches (soft-only + hard-only + partial vp_margin) are identical in both permutations!
+    hard_row = {
+        'feats': feats,
+        'is_end_turn': True,
+        'value': 2,
+        'vp_margin': np.array([-0.2, -0.4, 0.2, -0.5], dtype=np.float32),
+    }
+    _, t_ab = collate_v2_batch([soft_row, hard_row], bucket_actions=False)
+    _, t_ba = collate_v2_batch([hard_row, soft_row], bucket_actions=False)
+    out_ab = {
+        'value': torch.tensor([[0.2, -0.1, 0.0, 0.3], [-0.2, 0.1, 0.5, -0.4]]),
+        'vp_margin': torch.tensor([[0.0, 0.0, 0.0, 0.0], [0.1, -0.2, 0.3, -0.1]]),
+    }
+    out_ba = {k: v.flip(0) for k, v in out_ab.items()}
+    tot_ab, parts_ab = unified_v2_losses(out_ab, t_ab, strict_end_turn_value=True)
+    tot_ba, parts_ba = unified_v2_losses(out_ba, t_ba, strict_end_turn_value=True)
+    assert float(tot_ab) == pytest.approx(float(tot_ba), abs=1e-6)
+    assert float(parts_ab['value']) == pytest.approx(float(parts_ba['value']), abs=1e-6)
+    assert float(parts_ab['vp_margin']) == pytest.approx(float(parts_ba['vp_margin']), abs=1e-6)
+
+    # 3. Missing is_end_turn fails closed when strict_end_turn_value=True.
+    with pytest.raises(ValueError, match='is_end_turn'):
+        unified_v2_losses({'value': torch.zeros((1, 4))}, {'value': torch.tensor([0])}, strict_end_turn_value=True)
