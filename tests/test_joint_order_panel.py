@@ -111,22 +111,45 @@ def test_handoff_panel_uses_cpu_control_only():
             panel.validate('handoff', bad, bad)
 
 
-def test_rate_panel_parent_and_control_guards():
-    games = {i: {'parent': [10, 1, 12], 'aux_control': [10, 1, 13], 'slow_encoder': [10, 1, 12]}
+@pytest.mark.parametrize('arm', ['slow_encoder', 'slow_input'])
+def test_rate_panel_parent_and_control_guards(arm):
+    mode = dict(rate=arm == 'slow_encoder', input_rate=arm == 'slow_input')
+    games = {i: {'parent': [10, 1, 12], 'aux_control': [10, 1, 13], arm: [10, 1, 12]}
              for i in range(8)}
     for ref in ('parent', 'aux_control'):
         for key in ('route_placement', 'policy'):
-            result = panel.compare(games, rate=True)
-            assert result['arms']['slow_encoder']['passed']
+            result = panel.compare(games, **mode)
+            assert result['arms'][arm]['passed']
             metrics = {k: dict(policy=1., route_placement=1.) for k in games[0]}
             metrics[ref][key] = .98
             panel.policy_check(result, metrics)
-            v = result['arms']['slow_encoder']
+            v = result['arms'][arm]
             assert not v['passed']
             assert v['parent_ok'] == (ref != 'parent')
             assert v['policy_ok'] == (ref != 'aux_control')
     with pytest.raises(ValueError):
-        panel.compare(games, handoff=True, rate=True)
+        panel.compare(games, handoff=True, **mode)
+
+
+def test_input_rate_receipt():
+    assert panel.design(False, False, False, True)['declaration'] == 7677630992
+    with pytest.raises(ValueError):
+        panel.panel_arms(False, False, rate=True, input_rate=True)
+    audit = dict(arm='slow_input', weights=panel.order.weights('aux_control'), steps=100000,
+                 config=panel.d.CONFIG, window=64, revision=dict(head=panel.INPUT_HEAD, dirty=False),
+                 parent=panel.d.PARENT, backend='cython', device='cpu', threads=1, rows=12800000,
+                 prefix_sha256=panel.order.PREFIX, order_sha256=panel.order.PREFIX,
+                 input_lr=2e-6, other_lr=2e-5, input_modules=['project', 'kind'], declaration=7677630992)
+    panel.validate('slow_input', audit, audit)
+    for change in [dict(input_lr=2e-5), dict(other_lr=2e-6), dict(input_modules=['project']),
+                   dict(input_modules=list(panel.order.ENCODER)), dict(device='mps'),
+                   dict(revision=dict(head=panel.RATE_HEAD, dirty=False)), dict(order_sha256=panel.MIXED)]:
+        for receipt, embedded in [(audit, audit | change), (audit | change, audit)]:
+            with pytest.raises(ValueError):
+                panel.validate('slow_input', receipt, embedded)
+
+
+def test_encoder_rate_receipt():
     audit = dict(arm='slow_encoder', weights=panel.order.weights('aux_control'), steps=100000,
                  config=panel.d.CONFIG, window=64, revision=dict(head=panel.RATE_HEAD, dirty=False),
                  parent=panel.d.PARENT, backend='cython', device='cpu', threads=1, rows=12800000,
