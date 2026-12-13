@@ -127,7 +127,71 @@ def test_s0_canonical_post_setup_graph_and_opt_in_setup_expansion_capture():
     assert rec_def['plans'] == []
 
     kind_ext, src_ext, rec_ext = search_record(cap, v2, legal[best], {}, capture_extra=True)
-    assert (kind_ext, src_ext) == ('searched', 'setup_net')
+    assert kind_ext == 'searched' and src_ext == 'setup_net'
     assert len(rec_ext['plans']) == len(legal)
     assert rec_ext['chosen'] == best
     assert rec_ext['scores'][best] == pytest.approx(logits[best])
+
+
+def test_coupled_pair_exact_swap_symmetry_with_stateful_random_opponents():
+    """Verify Codex #416 HOLD: swapping candidate and control preserves exact tail steps,
+    outcomes, and opponent call counts with stateful random opponents (seed=1, seat=1, 15 turns)."""
+    class _LastLegalBot:
+        def choose(self, view, seat):
+            acts = view.legal_actions(seat)
+            return acts[-1]
+
+    class _RandomLegalBot:
+        def __init__(self, seed_val):
+            self.rng = random.Random(seed_val)
+            self.calls = 0
+
+        def choose(self, view, seat):
+            self.calls += 1
+            acts = view.legal_actions(seat)
+            return self.rng.choice(acts)
+
+    def make_last(s, seat):
+        return _LastLegalBot()
+
+    for split_rng in (True, False):
+        opp_calls_ab = [0]
+        opp_calls_ba = [0]
+
+        def make_opp_counted(counter):
+            def _factory(s, seat):
+                bot = _RandomLegalBot(s * 17 + seat + 1)
+                orig = bot.choose
+
+                def _wrapped(view, st):
+                    counter[0] += 1
+                    return orig(view, st)
+
+                bot.choose = _wrapped
+                return bot
+
+            return _factory
+
+        def make_rand(s, seat):
+            return _RandomLegalBot(s * 17 + seat + 1)
+
+        r_ab = run_coupled_pair(
+            seed=1, seat=1, make_cand=make_last, make_ctrl=make_rand,
+            make_opp=make_opp_counted(opp_calls_ab), max_turns=15, split_rng=split_rng,
+        )
+        r_ba = run_coupled_pair(
+            seed=1, seat=1, make_cand=make_rand, make_ctrl=make_last,
+            make_opp=make_opp_counted(opp_calls_ba), max_turns=15, split_rng=split_rng,
+        )
+        assert r_ab['diverged'] is True and r_ba['diverged'] is True
+        assert r_ab['prefix_steps'] == r_ba['prefix_steps']
+        assert r_ab['cand_tail_steps'] == r_ba['ctrl_tail_steps']
+        assert r_ab['ctrl_tail_steps'] == r_ba['cand_tail_steps']
+        assert r_ab['cand_turns'] == r_ba['ctrl_turns']
+        assert r_ab['ctrl_turns'] == r_ba['cand_turns']
+        assert r_ab['cand_win'] == r_ba['ctrl_win']
+        assert r_ab['ctrl_win'] == r_ba['cand_win']
+        assert r_ab['diff'] == -r_ba['diff']
+        assert r_ab['cand_trace_sha256'] == r_ba['ctrl_trace_sha256']
+        assert r_ab['ctrl_trace_sha256'] == r_ba['cand_trace_sha256']
+        assert opp_calls_ab[0] == opp_calls_ba[0] > 0

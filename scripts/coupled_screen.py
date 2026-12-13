@@ -3,6 +3,9 @@ and group-sequential conditional-power futility stopping.
 """
 from __future__ import annotations
 
+import copy
+import hashlib
+import json
 import math
 import random
 
@@ -71,15 +74,18 @@ def _clone_game_with_split_rng(game: Game, split_rng: SplitStreamRNG) -> tuple[G
     return child, child_rng
 
 
-def _play_to_end(game: Game, bots: list, *, max_turns: int) -> tuple[int | None, int, int]:
+def _play_to_end(game: Game, bots: list, *, max_turns: int, trace_hash=None) -> tuple[int | None, int, int, str]:
     steps = 0
+    h = hashlib.sha256() if trace_hash is None else trace_hash.copy()
     while game.winner is None and game.turn < max_turns:
         s = game.current
         view = Observation.for_policy(game, s, bots[s])
         act = bots[s].choose(view, s)
+        h.update(json.dumps([s, act], sort_keys=True).encode())
         game.apply(s, act)
         steps += 1
-    return game.winner, game.turn, steps
+    h.update(json.dumps([game.winner, game.turn]).encode())
+    return game.winner, game.turn, steps, h.hexdigest()
 
 
 def run_coupled_pair(
@@ -110,11 +116,15 @@ def run_coupled_pair(
     opps_a = [make_opp(seed, i) if i != seat else None for i in range(4)]
 
     prefix_steps = 0
+    prefix_hash = hashlib.sha256()
+    opp_prefix_log: list[tuple[int, Observation, dict]] = []
     while game.winner is None and game.turn < max_turns:
         s = game.current
         if s != seat:
             view = Observation.for_policy(game, s, opps_a[s])
             act = opps_a[s].choose(view, s)
+            opp_prefix_log.append((s, view, act))
+            prefix_hash.update(json.dumps([s, act], sort_keys=True).encode())
             game.apply(s, act)
             prefix_steps += 1
             continue
@@ -124,24 +134,34 @@ def run_coupled_pair(
         act_cand = cand_bot.choose(view_cand, seat)
         act_ctrl = ctrl_bot.choose(view_ctrl, seat)
         if act_cand == act_ctrl:
+            prefix_hash.update(json.dumps([seat, act_cand], sort_keys=True).encode())
             game.apply(seat, act_cand)
             prefix_steps += 1
             continue
 
         # First divergence: branch cleanly into two independent continuations sharing dice tape.
+        # Replay fresh opponent instances through the exact prefix observations and assert identical
+        # choices so both arms start with identical opponent RNG/memory without fragile deepcopy.
         if rng_proxy is not None:
             game_ctrl, _ = _clone_game_with_split_rng(game, rng_proxy)
         else:
             game_ctrl = game.clone()
-        # Re-instantiate fresh opponent clones for ctrl branch so stateful opponents cannot leak.
+            game_ctrl.rng = copy.deepcopy(game.rng)
         opps_b = [make_opp(seed, i) if i != seat else None for i in range(4)]
+        for ps, pview, pact in opp_prefix_log:
+            if opps_b[ps].choose(pview, ps) != pact:
+                raise RuntimeError(f'non-deterministic opponent at seat {ps} diverged during prefix replay')
         bots_a = [cand_bot if i == seat else opps_a[i] for i in range(4)]
         bots_b = [ctrl_bot if i == seat else opps_b[i] for i in range(4)]
 
+        h_cand = prefix_hash.copy()
+        h_ctrl = prefix_hash.copy()
+        h_cand.update(json.dumps([seat, act_cand], sort_keys=True).encode())
+        h_ctrl.update(json.dumps([seat, act_ctrl], sort_keys=True).encode())
         game.apply(seat, act_cand)
         game_ctrl.apply(seat, act_ctrl)
-        w_cand, t_cand, s_cand = _play_to_end(game, bots_a, max_turns=max_turns)
-        w_ctrl, t_ctrl, s_ctrl = _play_to_end(game_ctrl, bots_b, max_turns=max_turns)
+        w_cand, t_cand, s_cand, sha_cand = _play_to_end(game, bots_a, max_turns=max_turns, trace_hash=h_cand)
+        w_ctrl, t_ctrl, s_ctrl, sha_ctrl = _play_to_end(game_ctrl, bots_b, max_turns=max_turns, trace_hash=h_ctrl)
         cand_win = int(w_cand == seat)
         ctrl_win = int(w_ctrl == seat)
         return {
@@ -156,9 +176,13 @@ def run_coupled_pair(
             'diff': float(cand_win - ctrl_win),
             'cand_turns': t_cand,
             'ctrl_turns': t_ctrl,
+            'cand_trace_sha256': sha_cand,
+            'ctrl_trace_sha256': sha_ctrl,
         }
 
     # Identical trajectory through completion: exact zero paired difference with zero duplicate work.
+    prefix_hash.update(json.dumps([game.winner, game.turn]).encode())
+    same_sha = prefix_hash.hexdigest()
     win = int(game.winner == seat)
     return {
         'seed': seed,
@@ -172,6 +196,8 @@ def run_coupled_pair(
         'diff': 0.0,
         'cand_turns': game.turn,
         'ctrl_turns': game.turn,
+        'cand_trace_sha256': same_sha,
+        'ctrl_trace_sha256': same_sha,
     }
 
 
