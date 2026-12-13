@@ -13,7 +13,9 @@ import torch
 from catan_ai.bots import HeuristicBot
 from catan_ai.engine import Game
 from catan_ai.observation import Observation
-from scripts.joint_inputs import joint_inputs
+from catan_ai.unified_graph_features import CARDS
+from scripts.joint_cache import pack, unpack
+from scripts.joint_inputs import BoardEncoder, joint_inputs
 from scripts.t13_policy_data import board_layout
 from scripts.unified_v2_features import graph_features_v2, history_tokens_v2, upgrade_cached_graph_v2
 from scripts.unified_v2_model import UnifiedV2Model
@@ -32,6 +34,31 @@ def fixture(seed):
         yield view
         game.apply(seat, action)
     raise ValueError('fixture did not finish')
+
+
+def cache_pairs(views):
+    """Exercise the per-game encoder and the on-disk XOR format before v2 conversion."""
+    views = list(views)
+    if not views:
+        return
+    encoder = BoardEncoder()
+    data = unpack(pack([(joint_inputs(v, encoder=encoder), {}) for v in views]))
+    if len(data['graph']) != len(views) or len(data['offsets']) != len(views) + 1:
+        raise ValueError('cache row count')
+    if data['offsets'][0] != 0 or data['offsets'][-1] != len(data['actions']):
+        raise ValueError('cache action boundaries')
+    for i, view in enumerate(views):
+        inputs = joint_inputs(view)
+        start, end = data['offsets'][i:i+2]
+        actions = data['actions'][start:end]
+        graph = data['graph'][i]
+        if not np.array_equal(graph, np.asarray(inputs['graph'], dtype=np.float32)):
+            raise ValueError(f'cache graph row {i}')
+        if not np.array_equal(data['history'][i], inputs['history']):
+            raise ValueError(f'cache history row {i}')
+        if not np.array_equal(actions, np.asarray(inputs['actions']).reshape(-1, 16)):
+            raise ValueError(f'cache menu row {i}')
+        yield view, graph, inputs['actions'], actions
 
 
 @torch.inference_mode()
@@ -58,10 +85,9 @@ def compare(views, model, convert=upgrade_cached_graph_v2):
         flips += int((picks[::2] != picks[1::2]).sum())
         rows.clear()
 
-    for view in views:
-        inputs = joint_inputs(view)
+    for view, graph, menu, saved_menu in cache_pairs(views):
         live = graph_features_v2(view)
-        cached = convert(np.asarray(inputs['graph'], dtype=np.float32), view.board)
+        cached = convert(graph, view.board)
         if live.keys() != cached.keys():
             raise ValueError('feature keys')
         mismatch = False
@@ -75,8 +101,8 @@ def compare(views, model, convert=upgrade_cached_graph_v2):
         changed += mismatch
         phases[view.phase] += 1
         history = history_tokens_v2(view.events, view.seat, view.board)
-        for feats in (live, cached):
-            rows.append(dict(feats=feats, actions=inputs['actions'], history=history))
+        for feats, actions in ((live, menu), (cached, saved_menu)):
+            rows.append(dict(feats=feats, actions=actions, history=history))
         if len(rows) == 64:
             flush()
     if rows:
@@ -95,8 +121,43 @@ def probe_model():
                               branch_layers=1, n_heads=4, dropout=0.).eval()
 
 
+def diagnostic_converter(views, *, recover_counts):
+    """Counterfactual only. The v1 graph does not contain all this metadata."""
+    iterator = iter(views)
+
+    def convert(graph, board):
+        view = next(iterator)
+        feats = upgrade_cached_graph_v2(graph, board)
+        feats['global'][38:42] = 0
+        feats['global'][38 + view.seat] = 1
+        players = feats['player']
+        players[:, 9:11] = 0
+        for col, holder in enumerate((view.longest_road_holder, view.largest_army_holder), 9):
+            if holder is not None:
+                players[(holder - view.seat) % 4, col] = 1
+        actor = view.players[view.seat]
+        players[0, 41:45] = 0
+        for card, bought in zip(actor.development, actor.development_turns, strict=True):
+            if bought < view.turn and card != 'victory_point':
+                players[0, 41 + CARDS.index(card)] += 0.2
+        if recover_counts:
+            for col, denom in ((11, 14), (13, 19)):
+                players[:, col] = np.rint(players[:, col] * denom) / denom
+        return feats
+    return convert
+
+
 if __name__ == '__main__':
     torch.set_num_threads(1)
-    result = compare(fixture(172), probe_model())
-    print(json.dumps(dict(seed=172, weights='initialized', **result), allow_nan=False))
-    raise SystemExit(0 if result['passed'] else 1)
+    model = probe_model()
+    passed = True
+    for seed in (172, 173, 174):
+        views = list(fixture(seed))
+        result = compare(views, model)
+        passed &= result['passed']
+        report = dict(seed=seed, weights='initialized', actual=result)
+        if not result['passed']:
+            for name, recover in (('live_metadata', False), ('live_metadata_and_counts', True)):
+                report[name] = compare(views, model, diagnostic_converter(views, recover_counts=recover))
+        print(json.dumps(report, allow_nan=False), flush=True)
+    raise SystemExit(0 if passed else 1)
