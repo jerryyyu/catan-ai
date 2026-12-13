@@ -56,6 +56,15 @@ _CARD_ID = {c: i + 1 for i, c in enumerate(CARDS)}
 _PHASE_IDX = {p: i for i, p in enumerate(PHASES)}
 _BIT = tuple(1 << i for i in range(128))
 _BOARD_META_CACHE: dict[int, tuple] = {}
+_UNSET = object()
+
+
+def _validate_seat_opt(value, name: str, *, allow_none: bool) -> int | None:
+    if value is None and allow_none:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or not (0 <= value < PLAYERS):
+        raise ValueError(f'{name} must be an integer seat in 0..{PLAYERS - 1}' + (' or None' if allow_none else ''))
+    return value
 
 
 def _pips(number: int | None) -> int:
@@ -118,13 +127,20 @@ def _board_meta(board):
     return entry
 
 
-def graph_features_v2(view, *, opp_hands=None) -> dict[str, np.ndarray]:
+def graph_features_v2(view, *, opp_hands=None, cache_compatible: bool = False) -> dict[str, np.ndarray]:
     """Build typed, leak-free v2 graph features from a player's ``Observation``.
 
     Private opponent hands are never read from ``view``. Optional ``opp_hands`` must come
     strictly from public card-counting estimates (``dict[Resource, float]`` per seat).
     Post-setup ``setup_index`` is canonicalized to ``0.0`` across native and OpenHex views.
+
+    When ``cache_compatible=True``, the fields absent from ``joint-cache-v1`` tensors
+    (absolute seat ``global[38:42]``, opponent LR/LA holders ``player[1:, 9:11]``, and
+    playable-this-turn dev cards ``player[0, 41:45]``) are zeroed so live inference matches
+    ``upgrade_cached_graph_v2(..., cache_compatible=True)`` bit-for-bit.
     """
+    if cache_compatible and opp_hands is not None:
+        raise ValueError('opp_hands cannot be combined with cache_compatible=True')
     _, hex_static, vertex_static, vertex_tiles, edge_idx, port_masks, adj_mask = _board_meta(view.board)
     hex_f = hex_static.copy()
     hex_f[view.robber_tile, 17] = 1.0
@@ -207,8 +223,9 @@ def graph_features_v2(view, *, opp_hands=None) -> dict[str, np.ndarray]:
         row[6] = len(p.cities) / 4.0
         row[7] = n_roads / 15.0
         row[8] = lr_len / 15.0
-        row[9] = 1.0 if view.longest_road_holder == s else 0.0
-        row[10] = 1.0 if view.largest_army_holder == s else 0.0
+        if not cache_compatible or offset == 0:
+            row[9] = 1.0 if view.longest_road_holder == s else 0.0
+            row[10] = 1.0 if view.largest_army_holder == s else 0.0
         row[11] = p.knights / 14.0
         row[12] = p.development_count / 25.0
         row[13] = p.resource_count / 19.0
@@ -233,14 +250,17 @@ def graph_features_v2(view, *, opp_hands=None) -> dict[str, np.ndarray]:
                 row[36 + ci] = cnt / 5.0
                 if card == 'victory_point':
                     actor_hidden_vp = cnt
-            if dev_turns is not None and len(dev_turns) == len(dev_cards):
-                for card, bought_turn in zip(dev_cards, dev_turns, strict=True):
-                    if card != 'victory_point' and bought_turn < view.turn:
-                        row[41 + CARDS.index(card)] += 0.2
-            else:
-                for ci, card in enumerate(CARDS):
-                    if card != 'victory_point':
-                        row[41 + ci] = row[36 + ci]
+            if not cache_compatible:
+                playable_counts = [0, 0, 0, 0]
+                if dev_turns is not None and len(dev_turns) == len(dev_cards):
+                    for card, bought_turn in zip(dev_cards, dev_turns, strict=True):
+                        if card != 'victory_point' and bought_turn < view.turn:
+                            playable_counts[CARDS.index(card)] += 1
+                else:
+                    for ci, card in enumerate(CARDS[:4]):
+                        playable_counts[ci] = dev_cards.count(card)
+                for ci in range(4):
+                    row[41 + ci] = playable_counts[ci] / 5.0
         elif opp_hands is not None:
             est = opp_hands[s]
             for ri, res in enumerate(_RES_LIST):
@@ -275,7 +295,8 @@ def graph_features_v2(view, *, opp_hands=None) -> dict[str, np.ndarray]:
         global_f[32] = ((offer['owner'] - seat) % PLAYERS) / (PLAYERS - 1)
     for ri in range(5):
         global_f[33 + ri] = max(0.0, 19.0 - est_totals[ri]) / 19.0
-    global_f[38 + seat] = 1.0
+    if not cache_compatible:
+        global_f[38 + seat] = 1.0
     global_f[42] = (view.players[seat].public_points + actor_hidden_vp) / 10.0
 
     return {
@@ -287,15 +308,64 @@ def graph_features_v2(view, *, opp_hands=None) -> dict[str, np.ndarray]:
     }
 
 
-def upgrade_cached_graph_v2(graph: np.ndarray, board) -> dict[str, np.ndarray]:
+def upgrade_cached_graph_v2(
+    graph: np.ndarray,
+    board,
+    *,
+    cache_compatible: bool = False,
+    seat: int | None = _UNSET,
+    longest_road_holder: int | None = _UNSET,
+    largest_army_holder: int | None = _UNSET,
+    playable_dev=_UNSET,
+) -> dict[str, np.ndarray]:
     """Upgrade a cached ``joint-cache-v1`` ``(150, 35)`` array into typed v2 features.
 
-    Allows immediate training on existing cached shards without re-extracting replays,
-    recomputing exact pip weights, longest-road length, robber-adjusted production,
-    open settlement sites, piece counts, opponent ports, and canonical setup counter.
+    ``joint-cache-v1`` tensors do not store absolute seat (``global[38:42]``), opponent
+    Longest Road / Largest Army holders (``player[1:, 9:11]``), or same-turn development
+    card playability (``player[0, 41:45]``), and v1 history tokens are irreversible hashes.
+    Therefore v1 shards cannot serve full v2 without re-extraction unless callers either:
+
+    1. Supply explicit side metadata (``seat``, ``longest_road_holder``,
+       ``largest_army_holder``, and 4-element ``playable_dev`` counts), matching full
+       ``graph_features_v2(view)`` bit-for-bit, or
+    2. Set ``cache_compatible=True`` on both ``upgrade_cached_graph_v2`` and live
+       ``graph_features_v2`` so the omitted fields are zeroed identically on both paths.
+
+    Calling this function without ``cache_compatible=True`` or complete side metadata
+    fails closed with ``ValueError``.
     """
     if graph.shape != (GLOBAL + 1, 35):
         raise ValueError(f'expected shape ({GLOBAL + 1}, 35), got {graph.shape}')
+    side_args = (seat, longest_road_holder, largest_army_holder, playable_dev)
+    if cache_compatible:
+        if any(a is not _UNSET for a in side_args):
+            raise ValueError('side metadata must not be supplied when cache_compatible=True')
+        seat_val = None
+        lr_holder = None
+        la_holder = None
+        playable_counts = None
+    else:
+        if any(a is _UNSET for a in side_args):
+            raise ValueError(
+                'joint-cache-v1 graphs omit seat, opponent awards, and playable_dev; '
+                'supply seat, longest_road_holder, largest_army_holder, and playable_dev, '
+                'or opt both training and live inference into cache_compatible=True'
+            )
+        seat_val = _validate_seat_opt(seat, 'seat', allow_none=False)
+        lr_holder = _validate_seat_opt(longest_road_holder, 'longest_road_holder', allow_none=True)
+        la_holder = _validate_seat_opt(largest_army_holder, 'largest_army_holder', allow_none=True)
+        try:
+            playable_seq = tuple(playable_dev)
+        except TypeError as exc:
+            raise ValueError('playable_dev must be a 4-element sequence of non-negative ints') from exc
+        if len(playable_seq) != 4:
+            raise ValueError(f'playable_dev must have length 4, got {len(playable_seq)}')
+        playable_counts = []
+        for cnt in playable_seq:
+            if isinstance(cnt, bool) or not isinstance(cnt, (int, np.integer)) or int(cnt) < 0:
+                raise ValueError(f'playable_dev entries must be non-negative integers, got {cnt!r}')
+            playable_counts.append(int(cnt))
+
     _, _, _, _, edge_idx, port_masks, adj_mask = _board_meta(board)
     edges_list = board.edges
 
@@ -304,6 +374,12 @@ def upgrade_cached_graph_v2(graph: np.ndarray, board) -> dict[str, np.ndarray]:
     edge_raw = graph[EDGE_START:PLAYER_START]
     player_raw = graph[PLAYER_START:GLOBAL]
     glob_raw = graph[GLOBAL]
+
+    if not cache_compatible:
+        if (lr_holder == seat_val) != bool(glob_raw[16] > 0.5):
+            raise ValueError('longest_road_holder disagrees with cached actor longest-road flag')
+        if (la_holder == seat_val) != bool(glob_raw[17] > 0.5):
+            raise ValueError('largest_army_holder disagrees with cached actor largest-army flag')
 
     hex_f = np.zeros((HEXES, HEX_DIM), dtype=np.float32)
     hex_f[:, :6] = hex_raw[:, :6]
@@ -355,6 +431,8 @@ def upgrade_cached_graph_v2(graph: np.ndarray, board) -> dict[str, np.ndarray]:
 
     all_occ = occ_by_off[0] | occ_by_off[1] | occ_by_off[2] | occ_by_off[3]
     est_totals = [0.0] * 5
+    actor_pub = 0
+    actor_vp = 0
     for off in range(PLAYERS):
         inc = [0.0] * 5
         blk = [0.0] * 5
@@ -389,19 +467,30 @@ def upgrade_cached_graph_v2(graph: np.ndarray, board) -> dict[str, np.ndarray]:
                 vert_f[lsb.bit_length() - 1, 12 + off] = 1.0
                 tmp ^= lsb
 
+        # Recover exact integer counts from v1 float32 divisions before re-normalizing to v2 scales.
+        pub_pts = int(np.rint(float(player_raw[off, 6]) * 10.0))
+        knights = int(np.rint(float(player_raw[off, 7]) * 5.0))
+        dev_count = int(np.rint(float(player_raw[off, 5]) * 8.0))
+        res_count = int(np.rint(float(player_raw[off, 4]) * 20.0))
+
         row = player_f[off]
         row[off] = 1.0
-        row[4] = player_raw[off, 6]
+        row[4] = pub_pts / 10.0
         row[5] = len(setts_by_off[off]) / 5.0
         row[6] = len(cits_by_off[off]) / 4.0
         row[7] = n_roads / 15.0
         row[8] = lr_len / 15.0
-        if off == 0:
-            row[9] = glob_raw[16]
-            row[10] = glob_raw[17]
-        row[11] = player_raw[off, 7] * (5.0 / 14.0)
-        row[12] = player_raw[off, 5] * (8.0 / 25.0)
-        row[13] = player_raw[off, 4] * (20.0 / 19.0)
+        if cache_compatible:
+            if off == 0:
+                row[9] = 1.0 if glob_raw[16] > 0.5 else 0.0
+                row[10] = 1.0 if glob_raw[17] > 0.5 else 0.0
+        else:
+            s = (seat_val + off) % PLAYERS
+            row[9] = 1.0 if lr_holder == s else 0.0
+            row[10] = 1.0 if la_holder == s else 0.0
+        row[11] = knights / 14.0
+        row[12] = dev_count / 25.0
+        row[13] = res_count / 19.0
         for ri in range(5):
             row[14 + ri] = inc[ri] / 30.0
             row[19 + ri] = blk[ri] / 30.0
@@ -409,30 +498,44 @@ def upgrade_cached_graph_v2(graph: np.ndarray, board) -> dict[str, np.ndarray]:
             row[24 + pi] = 1.0 if (bmask & port_masks[pkind]) else 0.0
         row[30] = open_mask.bit_count() / 10.0
         if off == 0:
+            actor_pub = pub_pts
             for ri in range(5):
-                cnt = float(player_raw[0, 8 + ri] * 10.0)
+                cnt = int(np.rint(float(player_raw[0, 8 + ri]) * 10.0))
                 row[31 + ri] = cnt / 19.0
-                est_totals[ri] += cnt
-            row[36:41] = player_raw[0, 13:18]
-            row[41:45] = player_raw[0, 13:17]
+                est_totals[ri] += float(cnt)
+            held_dev = [int(np.rint(float(player_raw[0, 13 + ci]) * 5.0)) for ci in range(5)]
+            actor_vp = held_dev[4]
+            for ci in range(5):
+                row[36 + ci] = held_dev[ci] / 5.0
+            if not cache_compatible:
+                for ci in range(4):
+                    if playable_counts[ci] > held_dev[ci]:
+                        raise ValueError(
+                            f'playable_dev[{ci}]={playable_counts[ci]} exceeds held count {held_dev[ci]}'
+                        )
+                    row[41 + ci] = playable_counts[ci] / 5.0
         else:
-            per_res = float(player_raw[off, 4] * 20.0) / 5.0
+            per_res = res_count / 5.0
             for ri in range(5):
                 est_totals[ri] += per_res
 
     global_f[:9] = glob_raw[:9]
     global_f[9] = glob_raw[34]
-    global_f[10] = min(float(glob_raw[9] * 100.0), 400.0) / 400.0
-    global_f[11] = glob_raw[10]
+    turn = int(np.rint(float(glob_raw[9]) * 100.0))
+    global_f[10] = min(turn, 400) / 400.0
+    rolled = int(np.rint(float(glob_raw[10]) * 12.0))
+    global_f[11] = rolled / 12.0
     in_setup = bool(glob_raw[_PHASE_IDX['setup_settlement']] > 0.5 or glob_raw[_PHASE_IDX['setup_road']] > 0.5)
     global_f[12] = glob_raw[11] if in_setup else 0.0
-    global_f[13:17] = glob_raw[12:16]
+    global_f[13:16] = glob_raw[12:15]
+    disc = int(np.rint(float(glob_raw[15]) * 20.0))
+    global_f[16] = disc / 20.0
     global_f[17:22] = glob_raw[18:23]
     global_f[22:33] = glob_raw[23:34]
     for ri in range(5):
         global_f[33 + ri] = max(0.0, 19.0 - est_totals[ri]) / 19.0
-    actor_pub = float(player_raw[0, 6] * 10.0)
-    actor_vp = float(player_raw[0, 17] * 5.0)
+    if not cache_compatible:
+        global_f[38 + seat_val] = 1.0
     global_f[42] = (actor_pub + actor_vp) / 10.0
 
     return {

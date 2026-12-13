@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import random
 import sys
 
 import numpy as np
@@ -13,10 +14,13 @@ if str(ROOT) not in sys.path:
 if str(ROOT / 'src') not in sys.path:
     sys.path.insert(0, str(ROOT / 'src'))
 
+from catan_ai.bots import HeuristicBot  # noqa: E402
 from catan_ai.encoding import encode  # noqa: E402
 from catan_ai.engine import Game, RESOURCES, Resource  # noqa: E402
 from catan_ai.observation import Observation  # noqa: E402
-from catan_ai.unified_graph_features import GLOBAL, graph_features  # noqa: E402
+from catan_ai.unified_graph_features import CARDS, GLOBAL, graph_features  # noqa: E402
+from scripts.joint_cache import pack, unpack  # noqa: E402
+from scripts.joint_inputs import BoardEncoder, joint_inputs  # noqa: E402
 from scripts.t13_policy_data import board_layout  # noqa: E402
 from scripts.unified_v2_features import (  # noqa: E402
     EDGE_DIM,
@@ -105,21 +109,97 @@ def test_v2_features_match_encoding_v2_production_and_longest_road():
         assert np.isclose(fv2['player'][k, 30], enc[pb + 26], atol=1e-6)  # open_sites / 10
 
 
-def test_upgrade_cached_graph_v2_matches_live_features_on_board_and_production():
-    g = _sample_midgame(123)
-    seat = g.current
-    view = Observation.from_game(g, seat)
-    raw = np.asarray(graph_features(view), dtype=np.float32)
-    up = upgrade_cached_graph_v2(raw, view.board)
-    live = graph_features_v2(view)
+def _playable_dev_counts(view) -> tuple[int, int, int, int]:
+    actor = view.players[view.seat]
+    counts = [0, 0, 0, 0]
+    for card, bought_turn in zip(actor.development, actor.development_turns, strict=True):
+        if card != 'victory_point' and bought_turn < view.turn:
+            counts[CARDS.index(card)] += 1
+    return tuple(counts)
 
-    np.testing.assert_allclose(up['hex'], live['hex'], atol=1e-5)
-    np.testing.assert_allclose(up['vertex'], live['vertex'], atol=1e-5)
-    np.testing.assert_allclose(up['edge'], live['edge'], atol=1e-5)
-    # Longest road, production, blocked production, ports, open sites, and piece counts match.
-    np.testing.assert_allclose(up['player'][:, 5:9], live['player'][:, 5:9], atol=1e-5)
-    np.testing.assert_allclose(up['player'][:, 14:31], live['player'][:, 14:31], atol=1e-5)
-    assert up['global'][12] == 0.0  # post-setup counter canonicalized
+
+def _replay_views(seed: int) -> list[Observation]:
+    game = Game.new(list('abcd'), seed)
+    bot = HeuristicBot(random.Random(seed))
+    views = []
+    for _ in range(3000):
+        if game.winner is not None:
+            return views
+        seat = game.current
+        view = Observation.from_game(game, seat)
+        views.append(view)
+        game.apply(seat, bot.choose(view, seat))
+    raise AssertionError(f'seed {seed} did not finish within 3000 steps')
+
+
+def test_upgrade_cached_graph_v2_fail_closed_and_full_game_feature_parity():
+    views = _replay_views(172)
+    assert len(views) > 100
+
+    # 1. Fail-closed validation when side metadata or cache_compatible is omitted or inconsistent.
+    v0 = views[0]
+    raw0 = np.asarray(graph_features(v0), dtype=np.float32)
+    with pytest.raises(ValueError, match='cache_compatible=True'):
+        upgrade_cached_graph_v2(raw0, v0.board)
+    with pytest.raises(ValueError, match='side metadata'):
+        upgrade_cached_graph_v2(raw0, v0.board, cache_compatible=True, seat=v0.seat)
+    with pytest.raises(ValueError, match='opp_hands'):
+        graph_features_v2(v0, opp_hands=[{} for _ in range(4)], cache_compatible=True)
+    with pytest.raises(ValueError, match='longest_road_holder'):
+        upgrade_cached_graph_v2(
+            raw0,
+            v0.board,
+            seat=v0.seat,
+            longest_road_holder=v0.seat,
+            largest_army_holder=None,
+            playable_dev=(0, 0, 0, 0),
+        )
+    with pytest.raises(ValueError, match='exceeds held count'):
+        upgrade_cached_graph_v2(
+            raw0,
+            v0.board,
+            seat=v0.seat,
+            longest_road_holder=v0.longest_road_holder,
+            largest_army_holder=v0.largest_army_holder,
+            playable_dev=(1, 0, 0, 0),
+        )
+
+    # 2. Full-replay bit-identical parity across ALL columns in both modes.
+    saw_opp_lr = saw_opp_la = saw_same_turn_dev = False
+    seats_seen = set()
+    for view in views:
+        seats_seen.add(view.seat)
+        if view.longest_road_holder is not None and view.longest_road_holder != view.seat:
+            saw_opp_lr = True
+        if view.largest_army_holder is not None and view.largest_army_holder != view.seat:
+            saw_opp_la = True
+        actor = view.players[view.seat]
+        if any(c != 'victory_point' and t == view.turn for c, t in zip(actor.development, actor.development_turns, strict=True)):
+            saw_same_turn_dev = True
+
+        raw = np.asarray(graph_features(view), dtype=np.float32)
+
+        # Path A: shared cache_compatible=True mode matches live bit-identically on every column.
+        up_compat = upgrade_cached_graph_v2(raw, view.board, cache_compatible=True)
+        live_compat = graph_features_v2(view, cache_compatible=True)
+        for key in live_compat:
+            np.testing.assert_array_equal(up_compat[key], live_compat[key])
+
+        # Path B: full v2 mode with explicit side metadata matches live bit-identically on every column.
+        up_full = upgrade_cached_graph_v2(
+            raw,
+            view.board,
+            seat=view.seat,
+            longest_road_holder=view.longest_road_holder,
+            largest_army_holder=view.largest_army_holder,
+            playable_dev=_playable_dev_counts(view),
+        )
+        live_full = graph_features_v2(view)
+        for key in live_full:
+            np.testing.assert_array_equal(up_full[key], live_full[key])
+
+    assert seats_seen == {0, 1, 2, 3}
+    assert saw_opp_lr and saw_opp_la and saw_same_turn_dev
 
 
 def test_history_v2_relativizes_seats_and_collapses_discards():
@@ -321,3 +401,68 @@ def test_soft_only_handoffs_mixed_batches_and_strict_end_turn_guard():
     # 3. Missing is_end_turn fails closed when strict_end_turn_value=True.
     with pytest.raises(ValueError, match='is_end_turn'):
         unified_v2_losses({'value': torch.zeros((1, 4))}, {'value': torch.tensor([0])}, strict_end_turn_value=True)
+
+
+def test_full_game_cache_live_model_logits_and_exact_picks_across_seeds():
+    """Verify bit-exact features, matching logits on all five heads, and zero choice flips
+    through BoardEncoder + joint_cache pack/unpack across seeds 172, 173, and 174."""
+    torch = pytest.importorskip('torch')
+    from scripts.unified_v2_model import UnifiedV2Model
+    from scripts.unified_v2_train import collate_v2_batch
+
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(172)
+        model = UnifiedV2Model(
+            board_layout(), d_model=64, shared_layers=1, branch_layers=1, n_heads=4, dropout=0.0,
+        ).eval()
+
+    def _flush(batch_rows: list[dict], mode_name: str, seed_val: int) -> int:
+        batch, _ = collate_v2_batch(batch_rows, bucket_actions=False)
+        with torch.inference_mode():
+            out = model(**batch)
+        for head_name, tensor in out.items():
+            assert torch.isfinite(tensor).all(), f'nonfinite {head_name}'
+            torch.testing.assert_close(tensor[0::2], tensor[1::2], atol=2e-5, rtol=2e-5)
+        picks = out['policy'].argmax(dim=-1)
+        assert batch['legal_mask'].gather(1, picks[:, None]).all()
+        assert torch.equal(picks[0::2], picks[1::2]), f'policy pick flip in mode={mode_name} seed={seed_val}'
+        nonforced = int((batch['legal_mask'][0::2].sum(1) > 1).sum())
+        batch_rows.clear()
+        return nonforced
+
+    for mode in ('cache_compatible', 'explicit_metadata'):
+        total_nonforced = 0
+        for seed in (172, 173, 174):
+            views = _replay_views(seed)
+            encoder = BoardEncoder()
+            packed = unpack(pack([(joint_inputs(v, encoder=encoder), {}) for v in views]))
+            rows = []
+
+            for i, view in enumerate(views):
+                raw_graph = packed['graph'][i]
+                start, end = packed['offsets'][i:i + 2]
+                saved_actions = packed['actions'][start:end]
+                live_actions = joint_inputs(view)['actions']
+                if mode == 'cache_compatible':
+                    live_feats = graph_features_v2(view, cache_compatible=True)
+                    cached_feats = upgrade_cached_graph_v2(raw_graph, view.board, cache_compatible=True)
+                else:
+                    live_feats = graph_features_v2(view)
+                    cached_feats = upgrade_cached_graph_v2(
+                        raw_graph,
+                        view.board,
+                        seat=view.seat,
+                        longest_road_holder=view.longest_road_holder,
+                        largest_army_holder=view.largest_army_holder,
+                        playable_dev=_playable_dev_counts(view),
+                    )
+                for key in live_feats:
+                    np.testing.assert_array_equal(live_feats[key], cached_feats[key])
+                history = history_tokens_v2(view.events, view.seat, view.board)
+                rows.append({'feats': live_feats, 'actions': live_actions, 'history': history})
+                rows.append({'feats': cached_feats, 'actions': saved_actions, 'history': history})
+                if len(rows) == 64:
+                    total_nonforced += _flush(rows, mode, seed)
+            if rows:
+                total_nonforced += _flush(rows, mode, seed)
+        assert total_nonforced >= 900
