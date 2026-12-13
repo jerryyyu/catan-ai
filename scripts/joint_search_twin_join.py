@@ -79,7 +79,7 @@ def joined_targets(row, menu, action, *, temperature):
     return targets(len(menu), submitted, row['first_moves'], scores, chosen, temperature=temperature)
 
 
-def checked_game(record, rows, *, temperature):
+def checked_game(record, rows, *, temperature, obs_digest=None):
     """Generate aligned policy inputs from replay only. Do not zip native_rows with decisions:
     it appends a second placement-value example for each starting settlement.
     """
@@ -97,7 +97,13 @@ def checked_game(record, rows, *, temperature):
                 or (row['decision_index'], row['seat'], row['phase'], row['turn'])
                 != (index, seat, game.phase, game.turn)):
             raise ValueError('decision mismatch')
+        if obs_digest is not None:
+            from catan_ai.observation import Observation
+            if obs_digest(Observation.from_game(game, seat)) != row['obs_sha256']:
+                raise ValueError('actor observation drift')
         view = actor_view(game, seat)
+        if row['kind'] == 'forced' and len(view.actions) != 1:
+            raise ValueError('false forced label')
         target = joined_targets(row, view.actions, action, temperature=temperature)
         if target is not None:
             data = joint_inputs(screened_context(view))
@@ -115,19 +121,24 @@ def checked_manifest(folder, *, digest, producer, split):
     import json
     import re
     from catan_ai.hybrid_serving import PRIMARY, RELEASES
-    from scripts.artifact_guard import sha256
+    import hashlib
 
     path = folder/'manifest.json'
-    if not re.fullmatch('[a-f0-9]{40}', producer) or sha256(path) != digest:
+    raw = path.read_bytes()
+    if not re.fullmatch('[a-f0-9]{40}', producer) or hashlib.sha256(raw).hexdigest() != digest:
         raise ValueError('wrong producer or manifest hash')
-    meta = json.loads(path.read_bytes())
+    meta = json.loads(raw)
     if (meta['revision'] != dict(head=producer, dirty=False) or meta['schema'] != 'catan-s0-search-sidecar-v1'
             or meta['backend'] != 'cython' or meta['policy'] != PRIMARY or meta['picker'] != PICKER
             or meta['rotation'] != 0 or meta['truncated'] or meta['seed_split'] != split
             or meta['bot_identity']['joint_sha256'] != RELEASES[PRIMARY][1]):
         raise ValueError('wrong recording identity or split')
     for field, name in [('sidecar', 'sidecar.jsonl'), ('replay', 'replay.actions.jsonl.gz')]:
-        if meta[field]['path'] != name or sha256(folder/name) != meta[field]['sha256']:
+        h = hashlib.sha256()
+        with (folder/name).open('rb') as stream:
+            for chunk in iter(lambda: stream.read(1024*1024), b''):
+                h.update(chunk)
+        if meta[field]['path'] != name or h.hexdigest() != meta[field]['sha256']:
             raise ValueError('wrong recording artifact')
     return meta
 

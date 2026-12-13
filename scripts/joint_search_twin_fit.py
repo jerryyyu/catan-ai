@@ -30,7 +30,7 @@ def examples(load, seed):
     record, rows = load(seed)
     if record['seed'] != seed:
         raise ValueError('wrong game')
-    return checked_game(record, rows, temperature=.10)
+    return checked_game(record, rows, temperature=.10, obs_digest=load.obs_digest)
 
 
 def minibatches(seeds, load):
