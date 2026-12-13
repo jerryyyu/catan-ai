@@ -19,7 +19,7 @@ def runtime():
         return catanrl.Runtime(catanrl.ROOT / "runs/external/catanrl", "openhex-v2")
 
 
-def events(seed, seat_base, log, digest):
+def events(seed, seat_base, log, digest, *, expected=None):
     table = LocalTable(seed)
     table.engine = fast_engine_type()(rng=table.engine.rng)
     clients = {c: table.client(c) for c in table.colors}
@@ -47,6 +47,8 @@ def events(seed, seat_base, log, digest):
         != digest
     ):
         raise ValueError("wrong trace")
+    if expected is not None and (table.colors, table.state.winner.value, table.state.turn_number) != expected:
+        raise ValueError("wrong outcome")
     return dict(op="replay", ends=ends)
 
 
