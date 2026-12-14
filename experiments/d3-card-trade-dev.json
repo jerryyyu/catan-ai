@@ -57,7 +57,8 @@
   "tiles_qualification": {
     "seed": 16618448,
     "games": 8,
-    "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles, run by admission and --admit-only): for planner_hybrid_158k_d12 and planner_hybrid_158k_d123 (resolved from the counted seats by _ours_policies), 8 seeded native self-play games' action traces under float64 NumPy and float32 Accelerate must be identical, else admission refuses. Each is then built float32 and attested and its identity sealed into admission.tiles. Seeds 16618448-16618455: adjacent to and disjoint from the arena block; free on all remote refs (seed_check)."
+    "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles, run by admission and --admit-only): for planner_hybrid_158k_d12 and planner_hybrid_158k_d123 (resolved from the counted seats by _ours_policies), 8 seeded native self-play games' action traces under float64 NumPy and float32 Accelerate must be identical, else admission refuses. Each is then built float32 and attested and its identity sealed into admission.tiles. Seeds 16618448-16618455: adjacent to and disjoint from the arena block; free on all remote refs (seed_check).",
+    "preflight": "--admit-only on the Mini 2026-12-14 (cython_run, CATAN_TILES_ACCEL=1, source 5ea9567, rc 0): planner_hybrid_158k_d12 float64/float32 traces b326765b... identical; planner_hybrid_158k_d123 15d5db9a... identical (differs from Release 14 as expected); both attest float32 Accelerate tiles and setup nets (binary f241e90b...); power 0.8026 at 2,112 seeds."
   },
   "max_actions": 5000,
   "ladder_config": {
