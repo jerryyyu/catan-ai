@@ -6,18 +6,20 @@
   "status_note": "Jerry approved building and screening D3 (2026-12-14: R14 held monopoly / Year of Plenty when card -> bank/port trade -> build made a city; Codex: 'D2 omits card->port->build'). The arena refuses any status but 'ready'. Launch still follows Codex review of this declaration.",
   "stage": "DEV screen (paired OpenHex arena STRENGTH; control = the served Release 14 seat): Release 14 + D3 card -> trade -> build plans vs Release 14",
   "declared": "2026-12-14, before any game of this declaration. Played so far: unit/equivalence tests (tests/test_devcard_trades.py, tests/test_d3_seat.py; seeded games vs native:random, not measurements) and the offline change-rate diagnostic below (native self-play, no win-rate read).",
-  "amendments": [],
+  "amendments": [
+    "2026-12-14, before any screen game (coordinator revision): TRADE_STEPS 2 -> 3 so the 4ac48aee position is covered, and chosen D3 plans are followed through (remaining steps stored and played while legal and replayable, else dropped). Offline change rate re-measured on the same seeds (runs/d3-change-rate-v2); bar, seeds and power unchanged. The previous admit-only preflight (source 5ea9567) is superseded."
+  ],
   "decision": "Jerry 2026-12-14: approved a predeclared D3 DEV screen (card -> trade -> build plans added to Release 14's D2 planner). Promotion is Jerry's call.",
   "motivation": {
-    "ladder 4ac48aee": "R14 took a monopoly on wool (16 cards) and could have made a city with 3 bank trades; it built a settlement and bought a card instead. NOTE: that exact position needs 3 trades, above TRADE_STEPS=2, so D3 as declared does not reach it.",
+    "ladder 4ac48aee": "R14 took a monopoly on wool (16 cards; hand before it 2 ore, 3 lumber) and could have made a city with 3 bank trades (two wool->grain, one wool->ore); it built a settlement and bought a card instead. Covered at TRADE_STEPS=3 (tests/test_devcard_trades.py::test_4ac48aee_wool_monopoly_three_trades_then_city).",
     "arena 16160004 rotation 2 turn 59": "R14 held monopoly when monopoly grain (3 available) + one 3:1 brick -> ore trade made a city (Codex). Within TRADE_STEPS.",
     "diagnosis": "devcard_planner._play_plans offers monopoly / Year of Plenty only as [play], [play, city|settlement], [play, buy]; no trades after the play."
   },
   "hypothesis": "Release 14 + D3 beats Release 14 by at least +1.0 pp win rate against three catanrl-greedy seats.",
-  "candidate": "plugin:tools.openhex.decide_counted:make_d3_seat:checkpoints/u158 = the Release 14 seat (tools/openhex/decide_counted.policy_seat: strict openhex-card-counting-v2 CountedBridge, Release 13 u158 prior and picker {width 4, depth 5, prior_weight .05, max_penalty .15}, hybrid_serving.resolve pins) on D3_POLICY planner_hybrid_158k_d123 = catan_ai.devcard_trades.make('D1+D2+D3'): CardTradeMixin over the pinned devcard_planner.DevCardMixin (D1+D2 with KNIGHT_TILES 3, ROAD_PAIRS 24, PREFIX_STEPS 3, unchanged) plus D3: for each monopoly / Year of Plenty choice, on the card-counted world after the play, for each target in (city, settlement, development) the post-play hand does not afford, every shortest list of at most TRADE_STEPS=2 bank/port trades at view.rates that never gives a card the target needs, each step legal, then every legal build_city / build_settlement vertex or the purchase (public deck count). Scored by the same value net as D2; only the first action is played. Every other decision and input is Release 14's.",
+  "candidate": "plugin:tools.openhex.decide_counted:make_d3_seat:checkpoints/u158 = the Release 14 seat (tools/openhex/decide_counted.policy_seat: strict openhex-card-counting-v2 CountedBridge, Release 13 u158 prior and picker {width 4, depth 5, prior_weight .05, max_penalty .15}, hybrid_serving.resolve pins) on D3_POLICY planner_hybrid_158k_d123 = catan_ai.devcard_trades.make('D1+D2+D3'): CardTradeMixin over the pinned devcard_planner.DevCardMixin (D1+D2 with KNIGHT_TILES 3, ROAD_PAIRS 24, PREFIX_STEPS 3, unchanged) plus D3: for each monopoly / Year of Plenty choice, on the card-counted world after the play, for each target in (city, settlement, development) the post-play hand does not afford, every shortest list of at most TRADE_STEPS=3 bank/port trades at view.rates that never gives a card the target needs, each step legal, then every legal build_city / build_settlement vertex or the purchase (public deck count). Scored by the same value net as D2. A chosen D3 plan (play, then a trade) is followed through: its remaining steps are played on the following actions-phase decisions of the same turn while each is legal and the remainder still replays on the card-counted world from the current view; otherwise it is dropped and Release 14 decides. Every other decision and input is Release 14's.",
   "control": "plugin:tools.openhex.decide_counted:make_r14_seat:checkpoints/u158 (Release 14 exactly as served as catanai-r14 and screened in #444)",
   "constants": {
-    "TRADE_STEPS": 2,
+    "TRADE_STEPS": 3,
     "TARGETS": [
       "city",
       "settlement",
@@ -27,17 +29,18 @@
       "monopoly",
       "year_of_plenty"
     ],
-    "declared": "2026-12-14 before any game (src/catan_ai/devcard_trades.py)"
+    "follow_through": "chosen D3 plans followed while legal and replayable, else dropped",
+    "declared": "2026-12-14 before any screen game (src/catan_ai/devcard_trades.py; TRADE_STEPS revised 2 -> 3 the same day, see amendments)"
   },
-  "policy_identity_note": "Arena admission seals plugin seats by artifact pin; the factory name fixes the policy: make_d3_seat refuses any argument but checkpoints/u158 and runs decide_counted.D3_POLICY = planner_hybrid_158k_d123 (bots.DEVCARD_TRADES), resolved by scripts/openhex_arena._ours_policies via decide_counted.seat_policy so it is float32-qualified and attested like an ours seat. tests/test_d3_seat.py asserts in full arena games: (1) with D3 switched off the D3 seat plays action-for-action as the Release 14 seat; (2) counting off it plays action-for-action as ours:planner_hybrid_158k_d123; (3) it counts strictly with 0 fallbacks. tests/test_devcard_trades.py: D3 off == D1+D2 in native games; every D3 plan legal step by step and never trades away a card its target needs; the 4ac48aee-shaped wool monopoly yields [monopoly, trade x2, build_city]; plans unchanged under redealt hidden hands. No pinned file is edited (devcard_planner.py is pinned by the economic checkpoint; it is composed over, and the checkpoint is rebound with identical traces).",
+  "policy_identity_note": "Arena admission seals plugin seats by artifact pin; the factory name fixes the policy: make_d3_seat refuses any argument but checkpoints/u158 and runs decide_counted.D3_POLICY = planner_hybrid_158k_d123 (bots.DEVCARD_TRADES), resolved by scripts/openhex_arena._ours_policies via decide_counted.seat_policy so it is float32-qualified and attested like an ours seat. tests/test_d3_seat.py asserts in full arena games: (1) with D3 switched off the D3 seat plays action-for-action as the Release 14 seat; (2) counting off it plays action-for-action as ours:planner_hybrid_158k_d123; (3) it counts strictly with 0 fallbacks. tests/test_devcard_trades.py: D3 off == D1+D2 in native games; every D3 plan legal step by step and never trades away a card its target needs; the 4ac48aee hand yields [monopoly, trade x3, build_city]; a chosen [monopoly, trade, trade, trade, build_city] plan is executed step by step across decisions and dropped once a step turns illegal; plans unchanged under redealt hidden hands. No pinned file is edited (devcard_planner.py is pinned by the economic checkpoint; it is composed over, and the checkpoint is rebound with identical traces).",
   "offline_change_rate": {
-    "receipt": "runs/d3-change-rate-v1/receipt.json (local; scripts/d3_change_rate.py, cython, source 1da2edb clean, 119 s)",
+    "receipt": "runs/d3-change-rate-v2/receipt.json (local; scripts/d3_change_rate.py, cython, source 5e39837 clean, 189 s). Supersedes runs/d3-change-rate-v1 (TRADE_STEPS 2, no follow-through, source 1da2edb: same 98/512 seat-games, 251 decisions).",
     "seeds": [
       16600000,
       128
     ],
-    "design": "Release 14 native self-play (4x planner_hybrid_158k_d12). At every actions-phase decision with a legal monopoly / Year of Plenty, shadow Release 14 and D3 planners (same derived seed, asked at the same decisions, offer state copied) choose on the same observation.",
-    "result": "98 of 512 seat-games (19.1%, Wilson 95% 16.0-22.8%) have at least one changed decision; 251 of 1,982 probed decisions changed (235 to a monopoly play, 16 to Year of Plenty); 0 truncated. The R14 shadow matched production at all 1,982 probes.",
+    "design": "Release 14 native self-play (4x planner_hybrid_158k_d12). At every actions-phase decision with a legal monopoly / Year of Plenty, shadow Release 14 and D3 planners (same derived seed, asked at the same decisions, offer state copied) choose on the same observation. Follow-through part: the same 128 seeds with D3 at seat i % 4 against three Release 14 seats, counting CardTradeMixin.dev_stats.",
+    "result": "98 of 512 seat-games (19.1%, Wilson 95% 16.0-22.8%) have at least one changed decision; 277 of 1,982 probed decisions changed (261 to a monopoly play, 16 to Year of Plenty); 0 truncated; the R14 shadow matched production at all 1,982 probes. Follow-through (128 candidate games): 36 D3 plans chosen in 34 games, 34 followed through to their build (80 steps played), 2 dropped; 0 truncated; every candidate action legal.",
     "note": "Native self-play vs Release 14, not the catanrl field; the rate in F-crl is unmeasured."
   },
   "family": {
@@ -57,8 +60,7 @@
   "tiles_qualification": {
     "seed": 16618448,
     "games": 8,
-    "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles, run by admission and --admit-only): for planner_hybrid_158k_d12 and planner_hybrid_158k_d123 (resolved from the counted seats by _ours_policies), 8 seeded native self-play games' action traces under float64 NumPy and float32 Accelerate must be identical, else admission refuses. Each is then built float32 and attested and its identity sealed into admission.tiles. Seeds 16618448-16618455: adjacent to and disjoint from the arena block; free on all remote refs (seed_check).",
-    "preflight": "--admit-only on the Mini 2026-12-14 (cython_run, CATAN_TILES_ACCEL=1, source 5ea9567, rc 0): planner_hybrid_158k_d12 float64/float32 traces b326765b... identical; planner_hybrid_158k_d123 15d5db9a... identical (differs from Release 14 as expected); both attest float32 Accelerate tiles and setup nets (binary f241e90b...); power 0.8026 at 2,112 seeds."
+    "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles, run by admission and --admit-only): for planner_hybrid_158k_d12 and planner_hybrid_158k_d123 (resolved from the counted seats by _ours_policies), 8 seeded native self-play games' action traces under float64 NumPy and float32 Accelerate must be identical, else admission refuses. Each is then built float32 and attested and its identity sealed into admission.tiles. Seeds 16618448-16618455: adjacent to and disjoint from the arena block; free on all remote refs (seed_check)."
   },
   "max_actions": 5000,
   "ladder_config": {
@@ -156,10 +158,11 @@
     "point_threshold_at_2112": 0.01,
     "pass_probability_at_2048": 0.799,
     "pass_probability_at_1152_and_+0.02": 0.8077,
-    "alternative_source": "D3 changes a decision in 19.1% of R14 seat-games offline (offline_change_rate; Wilson lower bound 16.0%). +1.5 pp overall means about +8 pp win rate in the changed games (+9.4 pp at the lower bound). For scale: D1+D2 (Release 14) gained +4.81 pp over Release 13 in F-crl (r14-heldout). Planned at +1.5 pp rather than +2 pp (1,152 seeds) to stay powered if the F-crl change rate or the per-change gain is lower than native suggests.",
+    "alternative_source": "D3 changes a decision in 19.1% of R14 seat-games offline (offline_change_rate v2, after the TRADE_STEPS 3 + follow-through revision; Wilson lower bound 16.0%); a D3 plan is chosen and followed through in about 27% of candidate games (34/128). +1.5 pp overall means about +8 pp win rate in the changed games (+9.4 pp at the lower bound). For scale: D1+D2 (Release 14) gained +4.81 pp over Release 13 in F-crl (r14-heldout). Planned at +1.5 pp rather than +2 pp (1,152 seeds) to stay powered if the F-crl change rate or the per-change gain is lower than native suggests.",
     "planning_sigma_source": "As r15-heldout: paired per-seed SD of the catanrl tight-batch field in the latest completed two-field arena receipts (critic-trades-v1, 1024 seeds): 0.2106-0.2198. Planned at 0.27, above every measured SD and the 0.25 floor. scripts/screen_power.py was not rerun: no arena receipt is on this host (they live on ultra, not accessed); the SDs are the ones recorded in experiments/value-swap-t15c-dev.json and r15-heldout.",
     "method": "catan_ai.power.family_pass_probability, paired_normal, one gate, multiplicity 1 (alpha .05), gates {minimum_paired_win_lift 0.01, minimum_paired_lcb 0} at true lift 0.015, variance floor .25; enforced at admission by tools/openhex/arena.check_power",
-    "note": "2,112 seeds (the smallest multiple of 64 with power >= 0.8 at +1.5 pp; 2,048 gives 0.799). The +1.0 pp point bar binds at this size (LCB > 0 needs about +0.97 pp). Well under the ~4,096-seed ceiling, so no fork-based design is needed."
+    "note": "2,112 seeds (the smallest multiple of 64 with power >= 0.8 at +1.5 pp; 2,048 gives 0.799). The +1.0 pp point bar binds at this size (LCB > 0 needs about +0.97 pp). Well under the ~4,096-seed ceiling, so no fork-based design is needed.",
+    "recheck": "Re-checked after the revision (2026-12-14): change rate unchanged (98/512), no new arena SD measurement exists (planning_sigma 0.27 stays above every recorded catanrl-field SD and the .25 floor), so bar +1.0 pp / LB > 0, 2,112 seeds and power 0.8026 at +1.5 pp stand."
   },
   "precision": "float32 on Apple Accelerate for the T12s value net and the P1 placement net in every seat (#323 default for new runs; production stays float64). Bound only by this declaration (tiles_dtype/tiles_accel), qualified by the matched trace control and attested per seat in admission and in each worker. The Release 13 joint policy prior (torch) is unchanged. Candidate and control share precision.",
   "transfer_check": "Arena results are OpenHex-bridge results; no native transfer check is run by this declaration (Release 14 was promoted on the OpenHex ladder alone). Whether D3 needs one is Jerry's call.",
@@ -178,7 +181,7 @@
   },
   "cost": "4 matchups x 2112 seeds x 4 rotations = 33,792 games.",
   "runtime": "Unmeasured for this lineup; same game count and seat types as r15-heldout (four counted seats in F-prod). Plan for most of a day on ultra x 30; read the first matchup's games_per_minute before scheduling anything after it.",
-  "limitations": "TRADE_STEPS=2: positions needing 3+ trades (the 4ac48aee monopoly itself) are not covered. D3 does not commit to its trades: after the play the next decision is the release's own planner, as for D2's [play, build] plans. Monopoly yield is the card-counted estimate (fractional opponents' hands); a shortfall is rounded up. Counted history covers resources only.",
+  "limitations": "TRADE_STEPS=3: positions needing 4+ trades are not covered. Follow-through commits to the chosen trades and build within the turn (no proactive offers between its steps); a plan whose remainder stops replaying on the current hand is dropped and Release 14 decides. Monopoly yield is the card-counted estimate (fractional opponents' hands); a shortfall is rounded up. Counted history covers resources only.",
   "consequence": "PASS: supports a Release 14 + D3 candidate (held-out confirmation and promotion are Jerry's call). FAIL: Release 14 unchanged; recorded as a result; no re-test without a new owner decision.",
   "note": "Predeclared 2026-12-14 before any screen game."
 }
