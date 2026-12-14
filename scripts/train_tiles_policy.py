@@ -28,6 +28,7 @@ from collections import Counter
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import time
@@ -46,6 +47,7 @@ S0_DECL = ROOT / 'experiments' / 's0-bulk.json'
 S0_PRODUCER = '15967f440e01811d4d13dd897f0e6135816b0d79'  # Codex PASS on #445 for the S0 recorder/bulk producer
 S0_SCHEMA = 'catan-s0-search-sidecar-v1'
 S0_WIDTH = 1324
+MPS_CAP_GIB = 24  # safety net only: ~3x the measured ~8-9 GB MPS working set of a 4,096 + ~4,100 row step
 
 
 # ------------------------------------------------------------------------------------------------ model
@@ -304,23 +306,33 @@ def load_rank(dirs, seeds=None):
 
 def rank_batch(rank, decisions):
     """Local index arrays for a set of decisions (row order preserved): (rows, weight, row_plan, plan_group,
-    group_decision, target_group, n_groups)."""
+    group_decision, target_group, n_groups).
+
+    A local index is the position of a global plan/group/decision id in the batch's sorted id array
+    (``np.searchsorted``); the ids looked up all belong to the batch, so this equals the corpus-sized -1-filled maps
+    it replaces (tests/test_tiles_policy_head.py) without allocating them every step."""
     decisions = np.sort(np.asarray(decisions, np.int64))
     rows = np.concatenate([np.arange(a, b) for a, b in zip(rank['row_start'][decisions], rank['row_stop'][decisions])])
     plans = np.concatenate([np.arange(a, b) for a, b in zip(rank['plan_start'][decisions], rank['plan_stop'][decisions])])
     groups = np.concatenate([np.arange(a, b) for a, b in zip(rank['group_start'][decisions], rank['group_stop'][decisions])])
-    plan_local = np.full(int(plans.max()) + 1, -1, np.int64)
-    plan_local[plans] = np.arange(len(plans))
-    group_local = np.full(int(groups.max()) + 1, -1, np.int64)
-    group_local[groups] = np.arange(len(groups))
-    dec_local = np.full(int(decisions.max()) + 1, -1, np.int64)
-    dec_local[decisions] = np.arange(len(decisions))
-    return (rows, rank['weight'][rows], plan_local[rank['row_plan'][rows]], group_local[rank['plan_group'][plans]],
-            dec_local[rank['group_decision'][groups]], group_local[rank['target_group'][decisions]], len(groups))
+    return (rows, rank['weight'][rows], np.searchsorted(plans, rank['row_plan'][rows]),
+            np.searchsorted(groups, rank['plan_group'][plans]), np.searchsorted(decisions, rank['group_decision'][groups]),
+            np.searchsorted(groups, rank['target_group'][decisions]), len(groups))
+
+
+def release_mps_cache(torch, device):
+    """Return the MPS allocator's cached free buffers to the system (no effect on any value computed).
+
+    Rank batches have a different row count every step, so the MPS caching allocator kept a new set of buffers per
+    shape and its cache grew ~0.25 GB per step until the 2026-12-14 Ultra run hit MPS OOM (other allocations
+    120 GiB). Emptying it before each rank forward bounds the cache to one step's working set."""
+    if getattr(device, 'type', None) == 'mps':
+        torch.mps.empty_cache()
 
 
 def rank_forward(torch, net, rank, decisions, mean, sd, device, perms=None, gen=None):
     """(first-move logits, local group_decision, local target_group, n_decisions) for ``decisions``."""
+    release_mps_cache(torch, device)
     rows, w, rp, pg, gd, tg, ng = rank_batch(rank, decisions)
     xb = ab.to_batch(torch, rank['x'], rows, mean, sd, device)
     if perms is not None:
@@ -366,6 +378,9 @@ def train(args, cfg):
     epochs = args.epochs or common['epochs']
     torch.manual_seed(common['seed'])
     device = ab.device_of(torch, args.device)
+    if device.type == 'mps' and 'PYTORCH_MPS_HIGH_WATERMARK_RATIO' not in os.environ:
+        # cap the MPS pool (the allocator frees its cache before refusing); the fix is release_mps_cache
+        torch.mps.set_per_process_memory_fraction(min(1.7, MPS_CAP_GIB * 2 ** 30 / torch.mps.recommended_max_memory()))
     roots = va.check_roots(cfg, args.runs, spec['data'])
     (x, y, _phase, weight, val, select), ident = va.load(cfg, spec, roots, args.max_rows, common['seed'])
     fit_rows, val_rows = np.flatnonzero(~val), np.flatnonzero(val & select)

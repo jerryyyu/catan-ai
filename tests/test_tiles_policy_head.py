@@ -184,6 +184,57 @@ def test_load_rank_builds_first_move_groups(tmp_path):
     assert gd.tolist() == [0, 0] and tg.tolist() == [0] and ng == 2
 
 
+def _rank_batch_with_maps(rank, decisions):
+    """rank_batch as reviewed at 4c918db: corpus-sized -1-filled id -> local maps built every step."""
+    import numpy as np
+    decisions = np.sort(np.asarray(decisions, np.int64))
+    rows = np.concatenate([np.arange(a, b) for a, b in zip(rank['row_start'][decisions], rank['row_stop'][decisions])])
+    plans = np.concatenate([np.arange(a, b) for a, b in zip(rank['plan_start'][decisions], rank['plan_stop'][decisions])])
+    groups = np.concatenate([np.arange(a, b) for a, b in zip(rank['group_start'][decisions], rank['group_stop'][decisions])])
+    plan_local = np.full(int(plans.max()) + 1, -1, np.int64)
+    plan_local[plans] = np.arange(len(plans))
+    group_local = np.full(int(groups.max()) + 1, -1, np.int64)
+    group_local[groups] = np.arange(len(groups))
+    dec_local = np.full(int(decisions.max()) + 1, -1, np.int64)
+    dec_local[decisions] = np.arange(len(decisions))
+    return (rows, rank['weight'][rows], plan_local[rank['row_plan'][rows]], group_local[rank['plan_group'][plans]],
+            dec_local[rank['group_decision'][groups]], group_local[rank['target_group'][decisions]], len(groups))
+
+
+def _index_corpus(n_decisions, seed):
+    """load_rank's index arrays (no x) with S0-like structure: 2-7 first moves, 1-2 plans each, 15% multi-row plans."""
+    np = pytest.importorskip('numpy')
+    rng = np.random.default_rng(seed)
+    k = rng.integers(2, 8, n_decisions)
+    group_decision = np.repeat(np.arange(n_decisions), k)
+    per_group = rng.integers(1, 3, len(group_decision))
+    plan_group = np.repeat(np.arange(len(group_decision)), per_group)
+    per_plan = np.where(rng.random(len(plan_group)) < .85, 1, rng.integers(2, 5, len(plan_group)))
+    row_plan = np.repeat(np.arange(len(plan_group)), per_plan)
+    gstop, pstop = np.cumsum(k), np.cumsum(np.add.reduceat(per_group, np.r_[0, np.cumsum(k)[:-1]]))
+    rstop = np.cumsum(per_plan)[pstop - 1]
+    starts = lambda stop: np.r_[0, stop[:-1]]  # noqa: E731
+    return {'weight': (1.0 / per_plan[row_plan]).astype(np.float32), 'row_plan': row_plan, 'plan_group': plan_group,
+            'group_decision': group_decision, 'target_group': starts(gstop) + rng.integers(0, k),
+            'row_start': starts(rstop), 'row_stop': rstop, 'plan_start': starts(pstop), 'plan_stop': pstop,
+            'group_start': starts(gstop), 'group_stop': gstop}
+
+
+def test_rank_batch_searchsorted_equals_the_corpus_maps():
+    np = pytest.importorskip('numpy')
+    import train_tiles_policy as tp
+    rank = _index_corpus(20000, seed=3)
+    assert (rank['group_decision'][rank['target_group']] == np.arange(20000)).all()
+    rng = np.random.default_rng(4)
+    batches = [rng.permutation(20000)[:n] for n in (1, 2, 403, 468, 2048, 5000)] + [np.arange(19000, 20000), [19999], [0]]
+    for decisions in batches:
+        new, old = tp.rank_batch(rank, decisions), _rank_batch_with_maps(rank, decisions)
+        assert new[-1] == old[-1]
+        for a, b in zip(new[:-1], old[:-1]):
+            assert a.dtype == b.dtype and np.array_equal(a, b)
+        assert min(a.min() for a in new[2:-1]) >= 0
+
+
 def _contested(tmp_path):
     return _shard(tmp_path, [([(0, -1.0), (2, -.5), (1, -.9)], 1, [1, 2, 1]), ([(1, -1.0), (2, -.2)], 0, [1, 1])])
 
