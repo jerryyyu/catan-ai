@@ -1,0 +1,157 @@
+{
+ "kind": "openhex-arena",
+ "name": "value-swap-t16-r15-dev",
+ "role": "dev",
+ "status": "predeclared",
+ "status_note": "Finalized only after t16 passes its offline gate (experiments/value-t16.json): then the t16 export's hashes fill artifacts.value_t16 and scripts/value_swap_seat.PINS gains checkpoints/value-t16, the --admit-only preflight is recorded, and status becomes 'ready'. No other field changes. The arena refuses any status but 'ready'; if t16 fails its offline gate this screen never runs.",
+ "stage": "dev (paired OpenHex arena STRENGTH screen; control = Release 15): Release 15 with the T16 value net t16 in place of t15c, a straight value-net swap",
+ "declared": "2026-12-14, before t16 was trained and before any game of this declaration.",
+ "decision": "Jerry 2026-12-14 approved the compaction that makes T16 (all catanrl train games) fit in RAM. The success metric stays win rate vs catanrl lineups (board #1 reset plan).",
+ "hypothesis": "Release 15 with the t16 value net beats Release 15 by at least +1.5 pp win rate against three catanrl-greedy seats.",
+ "candidate": "plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t16 = the Release 15 seat (value_swap_seat.make_r15_seat: decide_counted.policy_seat on R14_POLICY planner_hybrid_158k_d12, strict counted bridge, D1+D2 dev-card play) whose per-game policy is make_planner(checkpoints/value-t16, base=planner_hybrid_158k_d12): only the actions-phase tiles value net (self.net) differs from Release 15 (t16 instead of t15c). value_swap_seat.FACTORY_BASES maps make_r15_seat to planner_hybrid_158k_d12 and PINS maps the stem to its npz, meta, source .pt and value arm.",
+ "control": "plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c (Release 15 exactly as confirmed in r15-heldout, #449)",
+ "family": {
+  "multiplicity_note": "Family of one: F-crl is the only gate; F-prod is reported only.",
+  "siblings": [
+   "value-swap-t16-r15-dev"
+  ]
+ },
+ "multiplicity": 1,
+ "seeds": [
+  16740000,
+  1024
+ ],
+ "seed_check": "Batched scan after git fetch origin 2026-12-14 (git cat-file --batch over every refs/remotes/origin/*:experiments/*.json, one read per unique blob, parsed with check_seed_blocks.declared; each arena 'seeds' block widened to 4 rotations): 397 remote refs, 417 unique blobs, 650 intervals, 0 overlaps with 16740000-16744103 (arena block 16740000+1024 x 4 rotations to 16744095, plus the tiles qualification block 16744096+8). Nearest declared: 16719993 below, 16800000 above. Rerun immediately before launch (scripts/check_seed_blocks.py).",
+ "tiles_dtype": "float32",
+ "tiles_accel": true,
+ "tiles_qualification": {
+  "seed": 16744096,
+  "games": 8,
+  "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles, run by admission and --admit-only): for each value-swap seat in this config, the candidate plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t16 and the control plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c (openhex_arena._swap_seat -> value_swap_seat.traces on base planner_hybrid_158k_d12), 8 seeded native self-play games' action traces under float64 NumPy and float32 Accelerate must be identical, else admission refuses. Each is then built float32 and attested (arena_tiles.attest checks self.net, t16 or t15c, and setup_net) and sealed into admission.tiles; every worker builds both under use_tiles_dtype + attest. Seeds 16744096-16744103: adjacent to and disjoint from the arena block; free on all remote refs (seed_check).",
+  "preflight": "pending: --admit-only after the t16 export exists (finalization)."
+ },
+ "max_actions": 5000,
+ "ladder_config": {
+  "victory_points": 10,
+  "discard_limit": 7,
+  "num_players": 4,
+  "robber_mode": "normal",
+  "dice_mode": "random"
+ },
+ "fields": {
+  "F-crl": "3x catanrl-greedy: the qualified pinned public catanrl 4p release in its OpenHex v2 tight-batch seat (tools/openhex/catanrl.py). PRIMARY, gated.",
+  "F-prod": "3x Release 15 (the R15 seat, plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c). Secondary, reported only."
+ },
+ "artifacts": {
+  "value_t16": {
+   "stem": "checkpoints/value-t16",
+   "npz_sha256": "PENDING-after-offline-gate",
+   "meta_sha256": "PENDING-after-offline-gate"
+  },
+  "value_t15c": {
+   "stem": "checkpoints/value-t15c",
+   "npz_sha256": "e4781540472d6ea5e830e7102cd00ebe7688455c78af0157fd9269680ebee5a9",
+   "meta_sha256": "745958bcd440dd44420fc6a1c473c6c46c57ec639027918ef41413d1e0a77a96"
+  }
+ },
+ "artifacts_note": "value_t16 is filled from the t16 export (scripts/export_tiles_npz.py on Ultra runs/value-t16-v1/t16.pt, the method that reproduces the served T12s and t15c exports) at finalization; value_t15c is the Release 15 net as pinned in r15-heldout.json.",
+ "matchups": [
+  {
+   "name": "crl-arm",
+   "candidate": "plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t16",
+   "opponents": [
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+   ]
+  },
+  {
+   "name": "crl-ctl",
+   "candidate": "plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c",
+   "opponents": [
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+   ]
+  },
+  {
+   "name": "prod-arm",
+   "candidate": "plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t16",
+   "opponents": [
+    "plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c",
+    "plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c",
+    "plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c"
+   ]
+  },
+  {
+   "name": "prod-ctl",
+   "candidate": "plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c",
+   "opponents": [
+    "plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c",
+    "plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c",
+    "plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c"
+   ]
+  }
+ ],
+ "analysis": {
+  "alpha": 0.05,
+  "variance_floor": 0.25
+ },
+ "pairing": "scripts/openhex_arena.py --verdict: seed-clustered paired normal per field (<field>-arm vs <field>-ctl), one-sided alpha .05, SD floor .25, identical seeds, lineups, source and backend; clean tree required (gate_eligible)",
+ "gates": [
+  {
+   "field": "F-crl",
+   "candidate": "crl-arm",
+   "control": "crl-ctl",
+   "min_lcb": 0.0,
+   "min_point": 0.015,
+   "max_p95_ms": 2000,
+   "max_rejected": 0,
+   "alternative": 0.025,
+   "planning_sigma": 0.27,
+   "meaning": "VALUE-SWAP GATE in F-crl: paired point lift >= +1.5 pp and paired LCB > 0 at one-sided alpha .05 (family of one), 0 rejected actions, per-decision p95 <= 2 s."
+  }
+ ],
+ "reported": [
+  {
+   "field": "F-prod",
+   "candidate": "prod-arm",
+   "control": "prod-ctl",
+   "bar": "read with the same bar (point >= +1.5 pp, LCB > 0 at one-sided .05); descriptive only"
+  }
+ ],
+ "gate_rule": "PASS only if the F-crl gate passes. F-prod is descriptive and never gates. Fixed now, never changed after any result.",
+ "power": {
+  "power": 0.8,
+  "alternative_effect": 0.025,
+  "planning_sigma": 0.27,
+  "pass_probability_at_alternative": 0.882,
+  "pass_probability_at_+0.02": 0.7233,
+  "pass_probability_at_+0.03": 0.9623,
+  "pass_probability_at_bar_+0.015": 0.5,
+  "point_threshold_at_1024": 0.015,
+  "required_seeds_for_0.8_at_alternative": 722,
+  "alternative_source": "t15c's swap lifts: +1.88 pp on Release 13 (value-swap-t15c-dev DEV) and +3.82 pp as Release 15 vs Release 14 (r15-heldout, #449). t16 adds 1.9x the catanrl games on top of t15c; planned at +2.5 pp. The +1.5 pp point bar binds at 1,024 seeds (LCB > 0 needs about +1.39 pp), so power is P(point >= +1.5 pp) at the alternative.",
+  "planning_sigma_source": "paired per-seed SD of the catanrl tight-batch field in the latest completed two-field arena receipts (critic-trades-v1, 1024 seeds): crl-a1 0.2106, crl-a2 0.2112, crl-p 0.2175, crl-pa2 0.2198, as recorded in experiments/devcard-d2-dev.json and prior-swap-dev.json. Planned at 0.27: above every measured SD and the 0.25 floor.",
+  "method": "catan_ai.power.family_pass_probability, paired_normal, one gate, multiplicity 1 (alpha .05), gates {minimum_paired_win_lift 0.015, minimum_paired_lcb 0} at true lift 0.025, variance floor .25; enforced at admission by tools/openhex/arena.check_power",
+  "note": "1,024 seeds as the sibling DEV screen value-swap-t15c-dev. A smaller true lift is underpowered here (0.72 at +2 pp); a +2 pp design would need 2,112 seeds, as r15-heldout."
+ },
+ "transfer_check": "Arena results are OpenHex-bridge results; a DEV PASS is followed by a separately declared held-out confirmation before any promotion decision (Jerry's call).",
+ "admission": {
+  "enforced_by": "scripts/openhex_arena.py -> bind_tiles then tools/openhex/arena.admit before any game (rc 2 on refusal)",
+  "checks": "artifacts.value_t16 and artifacts.value_t15c match checkpoints/value-t16 and checkpoints/value-t15c npz/meta; each R15 plugin seat re-checks scripts/value_swap_seat.PINS (npz, meta, source .pt, value_arm) and builds planner_hybrid_158k_d12 through devcard_planner.make (hybrid_serving.resolve re-verifies u158, its meta, the pinned dependencies and torch version); catanrl seats are verified by catanrl.identity; the seed count reaches power.power; bind_tiles qualifies both swap seats float64 vs float32 and seals their attested identities.",
+  "admit_only": "CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_arena.py --admit-only experiments/value-swap-t16-r15-dev.json",
+  "launch": "CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_arena.py --config experiments/value-swap-t16-r15-dev.json --out runs/value-swap-t16-r15-dev-v1 --workers 30",
+  "verdict": "python scripts/openhex_arena.py --verdict experiments/value-swap-t16-r15-dev.json runs/value-swap-t16-r15-dev-v1 --out runs/value-swap-t16-r15-dev-v1/verdict.json",
+  "local_install": "the launching tree needs checkpoints/u158.npz, value_tiles_va_t12s.npz, value_tiles_va_p1.npz, value-t15c.npz and value-t16.npz with their metas, the local OpenHex reference and the untracked catanrl install, or admission refuses."
+ },
+ "precision": "float32 on Apple Accelerate for the value nets (t16 in the candidate, t15c in every Release 15 seat) and the P1 placement net in every seat; qualified by the matched trace control and attested per seat. Candidate and control share precision.",
+ "latency": {
+  "gate": "per-decision p95 <= 2000 ms for the gated candidate (arena.verdict)",
+  "reference": "weights-only swap (same architecture and kernel as t15c); Release 15 in r15-heldout."
+ },
+ "goodsettler_slot": "No GoodSettler field or arm here. A GoodSettler-data value net, if its separate data plan clears the GS out-of-sample fidelity check, gets its own declaration.",
+ "cost": "4 matchups x 1024 seeds x 4 rotations = 16,384 games; F-prod tables seat four counted Release 15 seats, slower per game than the catanrl field. Plan for roughly half of r15-heldout's 33,792-game runtime on ultra x 30.",
+ "consequence": "PASS: t16 becomes the Release 16 candidate value net, confirmed by a separately declared held-out screen. FAIL: Release 15 keeps t15c; recorded as a result.",
+ "note": "Predeclared 2026-12-14 before t16 existed. Only status, artifacts.value_t16 and the preflight record change at finalization."
+}

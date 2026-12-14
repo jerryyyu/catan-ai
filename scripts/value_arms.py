@@ -116,16 +116,18 @@ class CompactRows:
     def nbytes(self):
         return self.u8.nbytes + self.f16.nbytes
 
-    def put(self, at, block):
+    def put(self, at, block, chunk=65_536):
         if block.dtype != np.float16 or block.ndim != 2 or block.shape[1] != self.shape[1]:
             raise ValueError('compact storage takes float16 rows of the declared width')
-        ints = np.ascontiguousarray(block[:, self.int_cols])
-        with np.errstate(invalid='ignore'):
-            u8 = ints.astype(np.uint8)
-        if not np.array_equal(u8.astype(np.float16).view(np.uint16), ints.view(np.uint16)):
-            raise ValueError('compact storage: an integer column holds a value uint8 cannot return bit for bit')
-        self.u8[at:at + len(block)] = u8
-        self.f16[at:at + len(block)] = block[:, self.frac_cols]
+        for lo in range(0, len(block), chunk):  # chunked: the round-trip check's temporaries stay small
+            part = block[lo:lo + chunk]
+            ints = np.ascontiguousarray(part[:, self.int_cols])
+            with np.errstate(invalid='ignore'):
+                u8 = ints.astype(np.uint8)
+            if not np.array_equal(u8.astype(np.float16).view(np.uint16), ints.view(np.uint16)):
+                raise ValueError('compact storage: an integer column holds a value uint8 cannot return bit for bit')
+            self.u8[at + lo:at + lo + len(part)] = u8
+            self.f16[at + lo:at + lo + len(part)] = part[:, self.frac_cols]
 
     def __getitem__(self, rows):
         u8, f16 = self.u8[rows], self.f16[rows]

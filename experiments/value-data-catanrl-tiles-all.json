@@ -1,0 +1,50 @@
+{
+ "name": "value-data-catanrl-tiles-all",
+ "status": "predeclared",
+ "producer": "scripts/catanrl_value_rows.py",
+ "point": "end_turn",
+ "stride": 3,
+ "shard_games": 2000,
+ "world_policy": "planner_pv2_tiles_p1et_t12dev_explore",
+ "roots": [
+  {
+   "corpus": "catanrl continuation-400k (openhex-catanrl-selfplay, seeds 11600000+408000, variant openhex-v1-fused-residual)",
+   "corpus_done_sha256": "db0bb3957999e01bdc02fdd56b1a725b513afa9d094be2af938b908cfacf4b18",
+   "index_sha256": "129f5addd9d3ab7562a9598c8eafafbee8d508d3d5bb53c111cd013e93857a92",
+   "corpus_split": {
+    "train": [
+     0,
+     380000
+    ],
+    "test": [
+     380000,
+     20000
+    ]
+   },
+   "openhex_commit": "77febb9ff7c16335ec4e2d79009129a834ca400d",
+   "corpus_train": [
+    200000,
+    180000
+   ]
+  }
+ ],
+ "max_turns": null,
+ "split": {
+  "train": [
+   90220000,
+   180000
+  ]
+ },
+ "status_note": "scripts/catanrl_value_rows.py refuses any status but 'ready'. Jerry flips status to 'ready' (no other field changes) to produce; until then no row under this declaration exists or may be produced.",
+ "stage": "data generation (native replay of an existing sealed corpus; no game is played)",
+ "purpose": "The rest of the catanrl continuation corpus's train games as native tiles value rows: with value-data-catanrl-tiles (the first 200,000) it gives experiments/value-t16.json all 380,000 corpus train games. Jerry 2026-12-14 approved the compaction that makes this fit in RAM ('Yea let's try the compaction').",
+ "source_note": "The same sealed corpus, manifest, index and OpenHex commit as value-data-catanrl-tiles.json (its roots[0], byte for byte, plus corpus_train). On ultra: ~/Projects/catanrl-clean-native-134/runs/v1-clean-ultra-handoff/continuation-400k/{corpus,shards}. openhex_catanrl_value_rows.jobs re-verifies every shard receipt and replay before use.",
+ "split_note": "train: corpus train indices 200,000-379,999 (corpus_train [200000, 180000]: the reserve value-data-catanrl-tiles.json left verified and unused) as game ids 90220000+(i-200000) = 90220000-90399999. Disjoint from the 200k root's train ids 90000000-90199999 and its test ids 90200000-90219999, so the existing 200k shards are reused as they are, never regenerated. No test split: the corpus final test (indices 380,000-399,999) is already the 200k root's test (90200000+20000), read by the T16 gate as by T15c; producing it again under new ids would duplicate those games. The milestone corpus (the unified lane's DEV and its earlier-variant train games) is not read. No catanrl DEV or TEST game enters training. Seed check (git cat-file --batch over every refs/remotes/origin/*:experiments/*.json after git fetch origin 2026-12-14, check_seed_blocks.declared): 397 refs, 417 unique blobs, 650 intervals, 0 overlaps with 90220000-90399999; nearest declared below is 90219999 (the 200k root's test), none above.",
+ "rows_note": "Rows are chosen by the catanrl seed (k % stride == seed % stride), never by game id, so the rows of a game do not depend on its id block.",
+ "replay": "As value-data-catanrl-tiles.json: native lockstep replay, the producer refuses the whole run on any disagreement (native_replay_failures must be 0).",
+ "view": "As value-data-catanrl-tiles.json (end_turn rows, Observation.for_policy actor view, the declared policy's _world).",
+ "fidelity_audit": "value-data-catanrl-tiles.json's audit (1,000/1,000 faithful) and its full 200,000+20,000-game production (0 native replay failures, DONE.json rows train 4,239,683 / test 423,975) cover this producer and corpus. This root re-checks every game in lockstep as it produces and fails closed.",
+ "cost": "Cython, one core: ~0.19 s/game (the 200k root's audit) -> 180,000 games = ~34,000 cpu-s, ~19 min on 30 ultra cores, plus the serial corpus verify pass (all 400,000 replays are hashed, as in the 200k run). 4,239,683 rows / 200,000 games = 21.20 rows/game -> ~3.82M train rows; ~0.6 GB compressed npz on disk.",
+ "workers": 30,
+ "note": "Predeclared 2026-12-14 before any row of it was produced. Declaration and producer change only (scripts/catanrl_value_rows.py: an optional corpus_train range and an optional test split; the 200k declaration's selection is unchanged, tests/test_catanrl_value_rows.py). A changed corpus, range, stride or world policy is a new declaration."
+}

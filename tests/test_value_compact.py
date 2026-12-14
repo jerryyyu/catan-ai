@@ -165,9 +165,9 @@ def test_a_non_integer_value_never_goes_to_uint8():
     assert np.array_equal(_bits(cx[np.arange(6)]), _bits(x))      # NaN, inf, -0.0 survive in float16 exactly
     for bad in (0.5, -0.0, 256, -1, np.nan):
         block = x.copy()
-        block[2, 0] = bad
+        block[5, 0] = bad          # in the second chunk
         with pytest.raises(ValueError, match='bit for bit'):
-            cx.put(0, block)
+            cx.put(0, block, chunk=4)
     with pytest.raises(ValueError, match='float16'):
         va.integer_columns(x.astype(np.float32))
     with pytest.raises(ValueError, match='storage'):
