@@ -1,0 +1,157 @@
+{
+  "kind": "openhex-arena",
+  "name": "openhex-cardcount-r13-dev",
+  "role": "dev",
+  "status": "ready",
+  "status_note": "Queued, not launched. Jerry approved queuing the card-counting screens 2026-12-12. No game under this declaration exists yet; the smoke under runs/ (gitignored) is admission evidence, never a measured result.",
+  "revision_note": "2026-12-13, before any game: the candidate identity is openhex-card-counting-v2. At a discard decision the counted view also carries every seat's public discard debt (OpenHex pendingAction.players), as native discard_remaining does; v1 carried only ours. Planner_hybrid_158k never reads graph features at a discard (0 of 203 discard decisions changed), so this aligns the input with native without changing the hypothesis or the bar.",
+  "stage": "dev (paired OpenHex arena BRIDGE screen in two fields; control = Release 13 planner_hybrid_158k on the snapshot bridge): Release 13 with OpenHex card counting vs Release 13 with the hand snapshot",
+  "declared": "2026-12-12, before any game of this declaration. Only the #336 unit tests (tests/test_openhex_counting.py) and a 2-game admission smoke were played; no measured arena game.",
+  "amendments": [],
+  "decision": "Jerry 2026-12-12: approved queuing the card-counting screens (PR #336).",
+  "hypothesis": "Release 13 seeing the counted per-viewer history (tools/openhex/counting.py, built from its own seat-filtered OpenHex event stream) beats Release 13 seeing the single openhex_hands snapshot by at least +1.5 pp win rate in both fields.",
+  "candidate": "plugin:tools.openhex.decide_counted:make_seat:checkpoints/u158 = Release 13 (decide_counted.STEM_POLICIES maps the stem to planner_hybrid_158k; hybrid_serving.resolve re-verifies u158 npz 0f60c29f... and meta 00453f28... and the hash-pinned joint_* / tools.openhex dependencies) inside a strict CountedBridge: the pinned decide.Bridge path with the snapshot history replaced by the counted history. Every other input is the release's.",
+  "control": "ours:planner_hybrid_158k (Release 13 on the standard snapshot bridge, as served in recent R13 arena screens)",
+  "policy_identity_note": "Arena admission seals plugin seats only by artifact pins, not by policy identity. The u158 artifact pin below plus hybrid_serving.resolve (which raises on any other weights) make the candidate run Release 13, not T9; tests/test_openhex_counting.py::test_release13_stem_runs_release13 asserts the stem-to-policy mapping.",
+  "multiplicity": 2,
+  "family": {
+    "multiplicity_note": "Bonferroni over the two gated fields: each gate's LCB is one-sided at alpha .05/2. Applied by arena.pair (analysis.alpha) and planned by arena.check_power (multiplicity)."
+  },
+  "seeds": [
+    16140000,
+    896
+  ],
+  "seed_check": "All remote branches (git fetch origin 2026-12-12), #334 fast checker at 2d57e8a: 442 declared intervals, 0 overlap on [16140000, 16140895]. Rerun after git fetch origin immediately before launch.",
+  "max_actions": 5000,
+  "ladder_config": {
+    "victory_points": 10,
+    "discard_limit": 7,
+    "num_players": 4,
+    "robber_mode": "normal",
+    "dice_mode": "random"
+  },
+  "fields": {
+    "F-prod": "3x Release 13 (ours:planner_hybrid_158k) on the snapshot bridge: the opponents are the arena status quo",
+    "F-crl": "3x catanrl-greedy: the qualified pinned public catanrl 4p release in its OpenHex v2 tight-batch seat (tools/openhex/catanrl.py; docs/CONTRACT.md 'Greedy seat for new screens')"
+  },
+  "artifacts": {
+    "r13": {
+      "stem": "checkpoints/u158",
+      "npz_sha256": "0f60c29f02fcf25a9c4444062bb6394ca7e14bf879ae4e3652a20c18e653c7b4",
+      "meta_sha256": "00453f286a71ed2fb2d01a4b2bac16487a4b6b763ea1414fc328ed5c0092181a"
+    }
+  },
+  "matchups": [
+    {
+      "name": "prod-arm",
+      "candidate": "plugin:tools.openhex.decide_counted:make_seat:checkpoints/u158",
+      "opponents": [
+        "ours:planner_hybrid_158k",
+        "ours:planner_hybrid_158k",
+        "ours:planner_hybrid_158k"
+      ]
+    },
+    {
+      "name": "prod-ctl",
+      "candidate": "ours:planner_hybrid_158k",
+      "opponents": [
+        "ours:planner_hybrid_158k",
+        "ours:planner_hybrid_158k",
+        "ours:planner_hybrid_158k"
+      ]
+    },
+    {
+      "name": "crl-arm",
+      "candidate": "plugin:tools.openhex.decide_counted:make_seat:checkpoints/u158",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+      ]
+    },
+    {
+      "name": "crl-ctl",
+      "candidate": "ours:planner_hybrid_158k",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+      ]
+    }
+  ],
+  "analysis": {
+    "alpha": 0.025,
+    "variance_floor": 0.25
+  },
+  "pairing": "scripts/openhex_arena.py --verdict: seed-clustered paired normal per field (<field>-arm vs <field>-ctl), one-sided alpha .05/2, SD floor .25, identical seeds, lineups, source and backend; clean tree required (gate_eligible)",
+  "gates": [
+    {
+      "field": "F-prod",
+      "candidate": "prod-arm",
+      "control": "prod-ctl",
+      "min_lcb": 0.0,
+      "min_point": 0.015,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.03,
+      "planning_sigma": 0.27,
+      "meaning": "COUNTING GATE (R13 counted vs R13 snapshot) in F-prod: paired point lift >= +1.5 pp and paired LCB > 0 at one-sided alpha .05/2, 0 rejected actions, per-decision p95 <= 2 s."
+    },
+    {
+      "field": "F-crl",
+      "candidate": "crl-arm",
+      "control": "crl-ctl",
+      "min_lcb": 0.0,
+      "min_point": 0.015,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.03,
+      "planning_sigma": 0.27,
+      "meaning": "COUNTING GATE (R13 counted vs R13 snapshot) in F-crl: paired point lift >= +1.5 pp and paired LCB > 0 at one-sided alpha .05/2, 0 rejected actions, per-decision p95 <= 2 s."
+    }
+  ],
+  "gate_rule": "PASS only if every entry of gates passes, i.e. the counted arm passes in both fields (tools/openhex/arena.verdict: gate_eligible, lcb, point, p95_ms, rejected_actions). Fixed now, never changed after any result.",
+  "power": {
+    "power": 0.8,
+    "alternative_effect": 0.03,
+    "planning_sigma": 0.27,
+    "gates": {
+      "F-prod": {
+        "alternative": 0.03,
+        "planning_sigma": 0.27,
+        "pass_probability_at_896": 0.914,
+        "pass_probability_at_bar_+0.015": 0.3832,
+        "point_threshold_at_896": 0.01768
+      },
+      "F-crl": {
+        "alternative": 0.03,
+        "planning_sigma": 0.27,
+        "pass_probability_at_896": 0.914,
+        "pass_probability_at_bar_+0.015": 0.3832,
+        "point_threshold_at_896": 0.01768
+      }
+    },
+    "joint_pass_probability_at_alternative": 0.8354,
+    "joint_pass_probability_at_bar": 0.1469,
+    "required_seeds_for_0.8": 835,
+    "planning_sigma_source": "Same source as the devcard screens (experiments/devcard-d1-dev.json on claude/devcard-planner): paired per-seed SDs of every candidate-vs-control pair in the latest completed two-field arena receipts (critic-trades-v1, production and catanrl tight-batch fields, 1024 seeds each) span 0.183-0.220. Planned at 0.27: above every measured SD and the 0.25 floor.",
+    "method": "catan_ai.power.family_pass_probability, paired_normal, one panel per field, multiplicity 2 (alpha .05/2), gates {minimum_paired_win_lift 0.015, minimum_paired_lcb 0} at true lift 0.03 in both fields, variance floor .25; enforced at admission by tools/openhex/arena.check_power (refuses below power)",
+    "note": "896 seeds. At 896 seeds LCB > 0 needs about +1.77 pp, which binds above the +1.5 pp point bar. The alternative +3 pp passes both fields with 0.835; a true lift equal to the bar passes both with 0.147."
+  },
+  "smoke": "2026-12-12, not measured: Cython, scratch config (prod-arm lineup only, seed 16149000 outside the declared block, 4 rotations), runs/scratch-cardcount-r13-smoke2: 4/4 healthy, 0 truncated, 0 crashes, 0 rejected, 0 bridge errors, 0 counting fallbacks (837 counted decisions), ours p95 80.8 ms. The first smoke (runs/scratch-cardcount-r13-smoke) stalled one game: the reference table omits monopolyPlayed.collected when nobody held the resource, which counting.py now tolerates (regression test added). The F-prod half (counted R13 seat, ours:planner_hybrid_158k, r13 artifact, power) was admitted with --admit-only; the F-crl seats need the catanrl install of the launching tree.",
+  "interpretation": "The result estimates how much OpenHex arena screens under-rate the bot by feeding it the hand snapshot instead of a counted history. Arena and bridge only: it does not bear on promotion and the counted identity is not used on the OpenHex ladder by this screen.",
+  "admission": {
+    "enforced_by": "scripts/openhex_arena.py -> tools/openhex/arena.admit before any game (rc 2 on refusal)",
+    "checks": "the r13 artifact (checkpoints/u158) matches its pins; the counted plugin seat names that declared stem; every ours seat loads under CATAN_ARENA_STRICT=1 (Release 13 seats verify the u158 export, its metadata and the hash-pinned dependencies via hybrid_serving.resolve); every catanrl seat is verified by tools/openhex/catanrl.identity and sealed; the seed count reaches power.power",
+    "launch": "uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_arena.py --config experiments/openhex-cardcount-r13-dev.json --out runs/openhex-cardcount-r13-dev-v1 --workers 30",
+    "verdict": "python scripts/openhex_arena.py --verdict experiments/openhex-cardcount-r13-dev.json runs/openhex-cardcount-r13-dev-v1 --out runs/openhex-cardcount-r13-dev-v1/verdict.json",
+    "local_install": "the launching tree needs checkpoints/u158.npz and .meta.json (Release 13, never committed) and the untracked catanrl install (runs/external/catanrl, runs/external/catanrl-openhex-v2, runs/catanrl-local-critics/critic-v1.py) or admission refuses."
+  },
+  "latency": {
+    "gate": "per-decision p95 <= 2000 ms for the gated candidate (arena.verdict)"
+  },
+  "cost": "4 matchups x 896 seeds x 4 rotations = 14,336 games.",
+  "precision": "float64 NumPy in both arms. Both arms are Release 13 (float64 as served), and the counted wrapper calls the pinned float64 decide.Bridge path unchanged, so candidate and control share precision and the comparison measures only the history change. #323 default exception: a float32 counted arm would need the #322 AcceleratedPicker under CountedBridge, which is not in this PR.",
+  "limitations": "The counted history covers resources only (opponents' development cards stay placeholders, as in the native view). strict=True: a counted history that disagrees with the view raises and counts as a bridge error, never a silent fallback.",
+  "next": "PASS or FAIL is recorded as an arena/bridge measurement. Any change to the arena's standard seat or the ladder identity is Jerry's decision under a separate declaration."
+}

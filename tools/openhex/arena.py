@@ -50,6 +50,8 @@ from pathlib import Path
 from statistics import NormalDist, mean, stdev
 from typing import TYPE_CHECKING
 
+from .fast_state_copy import TYPED_COPY
+
 if TYPE_CHECKING:
     from .client import LocalTable
 
@@ -563,6 +565,7 @@ def run_matchup(config: dict, config_sha256: str, matchup: dict, *, workers: int
             'rotation r: candidate at turn-order position r, opponents in listed order at r+1, r+2, r+3 (mod 4)',
         'ladder_config': {**LADDER_4P, **PIECE_LIMITS}, 'max_actions': max_actions,
         'source': source_revision(), 'openhex': pinned, 'engine_backend': backend,
+        'state_copy': TYPED_COPY,   # LocalTable's typed OpenHex state copy (exact; fast_state_copy)
         'python_hash_seed': '0', 'workers': workers,
         'elapsed_s': round(elapsed, 2), 'games_per_minute': round(60 * len(rows) / elapsed, 2) if elapsed else None,
         'think_ms_ours': {'n': len(think), 'p50': percentile(think, .5), 'p95': percentile(think, .95),

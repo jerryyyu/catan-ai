@@ -22,6 +22,8 @@ rollback or fallback event gets its own row. Detail per release: the ladder in [
 | # | served from | policy | what changed | evidence the release rests on | PR | trace |
 |---|---|---|---|---|---|---|
 | 12 | 2026-12-11 | `planner_pv2_tiles_va_p1_oh_et_t12s` | row 11 with only its actions-phase value net replaced by the T12 arm t12s (4-layer tiles net, experiments/value-t12.json), released as `value_tiles_va_t12s` (pt 570f2b3d…, npz ce4d40a8…, byte-identical to the DEV export; `RELEASE_NPZ['t12s']`). Setup net, E/T constants and trade table unchanged | **Owner promotion (Jerry 2026-12-11: "Yes let's mark as default based on the 2.7 lift") on a lift whose predeclared gate was missed, with no held-out confirmation.** OpenHex arena DEV vs three row-11 copies (experiments/openhex-p1et-t12-dev.json): 266/960 vs row 11's 240/960, **+2.71 pp** (one-sided LB +0.05 pp); the gate needed point ≥ +3 pp and LB > 0, so it **FAILED** on the point bar. 240 seeds × 4 rotations, 0 truncated, crashed, unhealthy or rejected games, p95 11.5 ms (Cython). T12 self screen before it: t12s on T9 vs 3×T9 +1.56 pp, LB +0.06 pp at alpha .05/3 (#122). Receipts (local `catan-receipts/openhex-p1et-t12-dev-v1/`): f1-p1et-t12 3044673a…, f1-p1et 0ad64e3c…, summary 380bdd25… | #120 (DEV), #122 (T12 arms), #125 (DEV launch + result), this PR (serving) | `8cbf601d…` |
+| 15 | promoted 2026-12-14; not yet on the ladder (its OpenHex bot is pending Jerry's go-ahead; the default ladder seat stays row 14, solo default stays row 13) | `planner_hybrid_158k_d12` with the t15c value net behind the non-strict `openhex-card-counting-v2` bridge (`scripts/openhex_daemon.py --release r15`, opt-in) | row 14 with only its actions-phase tiles value net (T12s) replaced by the pinned local t15c export (`scripts/value_swap_seat.PINS`, npz e4781540…) | **Held-out PASS** (experiments/r15-heldout.json, #449; 2,112 fresh seeds 16500000+ × 4 rotations per matchup): vs 3× catanrl-greedy (the gate) **+3.82 pp** (22.46% vs 18.63%, LB +2.92); vs 3× Release 14 (reported) +2.76 pp (27.76% vs 25.00%, LB +1.86). t15c passed DEV alone on Release 13 first (#446, +1.88 pp, LB +0.60). Owner promotion (Jerry 2026-12-14: "Yes let's promote release 15"). See [Release 15](#release-15) | #446, #449, this PR | R15 `4916e6fd…` (8 native games, see below) |
+| 14 | 2026-12-14 (OpenHex ladder bot `catanai-r14`; solo default stays row 13) | `planner_hybrid_158k_d12` behind the non-strict `openhex-card-counting-v2` bridge (`scripts/openhex_daemon.py --release r14`) | row 13 (same u158 export, meta, picker and pins) plus D1+D2 development-card play (#335) and OpenHex card counting (#336) | **Held-out PASS** (experiments/r14-heldout.json, #444; 1,280 fresh seeds 16160000+ × 4 rotations per matchup): vs 3× Release 13 **+8.40 pp** (33.40% vs 25.00%, LB +7.03), vs 3× catanrl-greedy **+4.81 pp** (20.61% vs 15.80%, LB +3.42); each change passed DEV alone first. Owner promotion (Jerry 2026-12-14: "Yes promote it to prod"); no native transfer check (Jerry: the OpenHex ladder is enough). See [Release 14](#release-14) | #335, #336, #444, this PR | R14 `cd8fbe53…` (8 native games, see below) |
 | 13 | 2026-12-12 | `planner_hybrid_158k` | #229 policy guides and reranks row 12 plans | Diagnostic #283 vs three Greedy opponents, +2.21 pp over T12s, missed +3 pp. Owner promotion. Later #294 DEV screen passed against three T12s opponents (+3.54 pp). No held-out confirmation. | #283, #294 | `aceb0d2d…` (one game, see below) |
 | 11 | 2026-12-10 | `planner_pv2_tiles_va_p1_oh_et` | row 10 plus the OpenHex switches E (expansion: settlement sequences played unless an alternative is better by > 0.25 logits; road race bias) and T (trade offers weighted by the OpenHex acceptance table, `experiments/openhex-trade-acceptance.json`, pinned 55cee68d…); no clone accept head. Same weights as row 10 | **DEV only, no separate held-out confirmation; Jerry approved the promotion on it.** OpenHex arena DEV vs three row-10 copies (experiments/openhex-p1-et-dev.json): 300/960 vs row 10's 240/960, paired **+6.25 pp** (one-sided LCB +3.60 pp; bar point ≥ +3 pp, LCB > 0), 240 seeds 9720000+ × 4 rotations, 0 truncated, unhealthy or rejected games, p95 10.3 ms (Cython). Single switches reported: E +1.35 pp, T +1.88 pp. Earlier E+T+A on T9 vs 3×T9 +3.13 pp, LCB +0.22 pp (experiments/openhex-tuned-dev.json). Receipts (local `catan-receipts/openhex-p1-et-dev-v1/`): f1-p1-et 501684a3…, f1-p1 41ae3a76…, f1-p1-e d4d85e1c…, f1-p1-t e8de3b18…, summary 7aeda3ec… | #108 (switches), #115 (P1 composition, DEV), #118 (DEV launch), #119 (serving) | `b0c67c49…` |
 | 10 | 2026-12-10 | `planner_pv2_tiles_va_p1` | row 9 with only its two setup settlements chosen by the P1 placement value net over afterstates (T9 plus setup rows) | held-out self table vs three T9 copies: **+4.79 pp** (one-sided seed LCB +3.12 pp; 512 fresh seeds = 2,048 paired games; 0 truncations; decision p95 12 ms); DEV self +4.94 pp (1,600 pairs), paired JSettlers +5.66 pp (539 vs 481 of 1,024, CI +1.8…+9.6). The held-out JSettlers table was withdrawn before any game (Jerry) | #70 (bot), #75, #90 (evaluation), this PR (serving) | `47d11f55…` |
@@ -237,3 +239,116 @@ check does not establish a latency guarantee. A local four-hybrid game on the
 same seed (policy seeds 42–45) matched across engines for all 338 actions,
 SHA-256 `aceb0d2d9336bd8711cfe695d87de44f22de4435a8cf4177c2cda1b922fb8e1a`
 over sorted-key JSON of the seat/action pairs.
+
+## Release 14
+
+Jerry promoted Release 14 on December 14 ("Yes promote it to prod") after its held-out confirmation passed.
+Release 14 is a seat, not new weights: `planner_hybrid_158k_d12` (Release 13's u158 export, metadata, picker and
+hash-pinned dependencies, re-verified by `hybrid_serving.resolve`, plus the D1+D2 development-card switches of
+`catan_ai.devcard_planner`) behind the `openhex-card-counting-v2` bridge (`tools/openhex/decide_counted.py`). It
+is the production OpenHex ladder seat: `scripts/openhex_daemon.py` defaults to `--release r14`, a
+`CountedBridge` with `strict=False`, played by a new 4p ladder bot `catanai-r14` (Jerry, 2026-12-14: one new bot
+for Release 14; `catanai-t9` is paused, not renamed, and keeps its record). `hybrid_serving.PRIMARY` and the solo default stay Release 13; card
+counting has no native counterpart (native play already sees the per-viewer history).
+
+| screen | seeds | field | candidate vs control | lift | one-sided LB | verdict sha256 |
+|---|---|---|---|---:|---:|---|
+| #336 card counting DEV (`openhex-cardcount-r13-dev`) | 16140000 + 896 | F-prod (3× R13) | counted R13 vs R13 | +2.15 pp | +0.51 pp | `71ef6387…` (summary `45393056…`) |
+| | | F-crl (3× catanrl) | | +1.93 pp | +0.29 pp | |
+| #335 D1+D2 DEV (`devcard-d12-dev`, v3) | 16132048 + 1024 | F-prod | `planner_hybrid_158k_d12` vs R13 | +4.98 pp | +3.32 pp | `6cd8fe3d…` (summary `95753a7f…`) |
+| | | F-crl | | +1.71 pp | +0.05 pp | |
+| #444 R14 held-out (`r14-heldout`) | 16160000 + 1280 | F-prod | R14 seat vs R13: 1,710 vs 1,280 of 5,120 | **+8.40 pp** | **+7.03 pp** | `01fd70ee…` (summary `0fb612e1…`) |
+| | | F-crl | R14 seat vs R13: 1,055 vs 809 of 5,120 (20.61% vs 15.80%) | **+4.81 pp** | **+3.42 pp** | |
+
+LBs are at one-sided alpha .05/2 (Bonferroni over the two fields). The held-out gate (point ≥ +1.5 pp and LB > 0
+in both fields, 0 rejected actions, p95 ≤ 2 s) passed with p95 20.9 ms (F-prod) and 42.6 ms (F-crl); all four
+matchups had 0 truncated, crashed, unhealthy, rejected, bridge-error and fallback games (Cython, 28 workers, source
+7361aa5, clean tree, OpenHex 77febb9). Receipts on ultra, `/Users/jeryyu/Projects/screen-r14/runs/r14-heldout-v1/`:
+`verdict.json` 01fd70eeec6e379c7f8445a965ea5ab8915f8a5060686c86c908f8bafa87c737, `summary.json`
+0fb612e1615358e7ff533a137a1f6d2947437a5ea3b4cf4f3b716d8d20b757ad, `prod-arm.json` f819d62d…, `prod-ctl.json`
+d386dad5…, `crl-arm.json` e1b992f2…, `crl-ctl.json` 023b4109…. DEV receipts: `screen-cardcount/runs/openhex-cardcount-r13-dev-v1/`
+and `screen-d12/runs/devcard-d12-dev-v3/` on ultra.
+
+**Precision.** The held-out ran the T12s value net and P1 placement net in float32 on Apple Accelerate in every
+seat (the declaration's `tiles_dtype`); production serves float64 (no `CATAN_ARENA_TILES_DTYPE`), as Release 13
+does. Admission's matched qualification found the float64 and float32 action traces identical on 8 native
+self-play games per policy (seeds 16161280–16161287): `planner_hybrid_158k_d12` cd8fbe5366e32954b70506cce52b49634b6720bb6cfbf1e497b7ea9db1433076,
+`planner_hybrid_158k` a0668d3bcc8d47a9bb3ced65a251bb9f3aee8244f2f6c28b277e53f29dae1eb3. The float64 hashes
+were recomputed on the Mini (pure-Python engine, 2026-12-14) and match. This is trace equality on 8 games, not a
+proof of identical play on every position.
+
+**Differences from the screened seat.** The arena seat was strict (a counting failure is a bridge error; none
+occurred); the ladder seat is non-strict, so a failed event-stream read plays the pinned snapshot for that reply and
+records `card_counting.fallback` (exception class only). Arena seats were seeded from the game seed; the daemon
+seeds each game's policy from its game id and `--seed` (default 0). No native transfer check was run (Jerry, 2026-12-14: the OpenHex ladder is enough).
+
+**Launch.** One daemon for `catanai-r14`, its key in a 0600 file that the daemon reads itself (the key never
+reaches argv, `cython_run`'s command echo, logs or records):
+
+```
+uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- \
+  uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_daemon.py \
+  --api-key-file runs/openhex-r14/API_KEY --records runs/openhex-r14 --mode 4p --games 40
+```
+
+Each game's log line and `summary.json` carry that game's `counting_fallbacks` (the delta over the game) and the
+daemon's running `counting_fallbacks_total`.
+
+**Rollback.** Stop the `catanai-r14` daemon (it leaves the queue on exit) and restart `catanai-t9`'s daemon with
+`--release t9`; `--release r13` plays Release 13 on the snapshot bridge. No code change is needed.
+
+## Release 15
+
+Jerry promoted Release 15 on December 14 ("Yes let's promote release 15") after its held-out confirmation passed.
+Release 15 is Release 14 with one change: the actions-phase tiles value net. The Release 14 policy
+`planner_hybrid_158k_d12` (Release 13's u158 export, metadata, picker and hash-pinned dependencies, plus D1+D2
+development-card play) is built per game by `scripts/value_swap_seat.make_planner(checkpoints/value-t15c,
+base=planner_hybrid_158k_d12)`, the constructor the screened arena seat (`make_r15_seat`) used. Its `self.net`
+(T12s) is replaced by the T15 arm t15c (experiments/value-t15c.json), a local export pinned in
+`value_swap_seat.PINS`: npz e4781540472d6ea5e830e7102cd00ebe7688455c78af0157fd9269680ebee5a9, meta
+745958bcd440dd44420fc6a1c473c6c46c57ec639027918ef41413d1e0a77a96, source .pt
+dce6ef54d6db923b0b4d42462347261780f0d99cad91f26e2eb754e3e84983aa. The seat sits behind the same non-strict
+`openhex-card-counting-v2` bridge as Release 14. No release pin, pinned dependency, `hybrid_serving.PRIMARY` or
+solo default changes.
+
+**Ladder status.** `scripts/openhex_daemon.py --release r15` plays it, but it is opt-in. The default ladder seat
+stays `--release r14` and `catanai-r14` keeps playing. Release 15's own OpenHex ladder bot is not registered yet;
+that waits for Jerry's go-ahead (2026-12-14: "Let's not upload on openhex yet"). Each `--release r15` game's
+`meta.json` records `release: r15` and `value_net` (stem, arm `t15c`, npz sha256).
+
+**Weights.** The ladder checkout needs `checkpoints/value-t15c.npz` (sha256 e4781540…) next to the committed
+`checkpoints/value-t15c.meta.json`, plus Release 14's local exports (`u158.npz`, `value_tiles_va_t12s.npz`,
+`value_tiles_va_p1.npz`). The npz is local and never committed: copy it from a checkout that has it or re-export
+it with `scripts/export_tiles_npz.py` (command in `value_swap_seat.PINS`). `value_swap_seat.verify` checks the npz,
+meta and source .pt hashes before anything loads, and the daemon's start-up warm decision fails if they are
+missing or wrong.
+
+| screen | seeds | field | candidate vs control | lift | one-sided LB | verdict sha256 |
+|---|---|---|---|---:|---:|---|
+| #446 t15c value-swap DEV (`value-swap-t15c-dev`) | 16400000 + 1024 | F-crl (3× catanrl) | t15c in Release 13 vs Release 13: 16.53% vs 14.65% | +1.88 pp | +0.60 pp | `a56f596e…` |
+| | | F-prod (3× R13), reported | 25.81% vs 25.00% | +0.81 pp | −0.48 pp | |
+| #449 R15 held-out (`r15-heldout`) | 16500000 + 2112 | F-crl (3× catanrl), the gate | R15 seat vs R14 seat: 22.46% vs 18.63% | **+3.82 pp** | **+2.92 pp** | `12eaf1ad…` (summary `d1388fd7…`) |
+| | | F-prod (3× R14), reported | 27.76% vs 25.00% | +2.76 pp | +1.86 pp | |
+
+The held-out gate was F-crl only (family of one, one-sided alpha .05): point ≥ +1.5 pp, LB > 0, 0 rejected
+actions, p95 ≤ 2 s. It passed with p95 43 ms. All four matchups had 0 truncated games, 0 rejected actions, 0
+bridge errors and 0 fallbacks. There was one crash, in the control arm (crl-ctl, the Release 14 seat, seed 16501504
+rotation 2): the catanrl worker's `ReplayError` ("no deal of the unseen development cards fits the public moves",
+the class from #410). The verdict's eligibility rule counted it and the verdict stayed eligible; the run was not
+replayed. Run: Ultra, source `783258a`, 28 workers, Cython, float32, 33,792 games. Receipts on ultra,
+`screen-r15/runs/r15-heldout-v1/`: `verdict.json` 12eaf1ad4b07b42344117d368db1fb8679dd98c62adc9ca7afc05009ef54eea6,
+`summary.json` d1388fd765f95289e09aa1cf85137d29b9a232dc11784e295744bd5790673917, `crl-arm.json`
+b15ebe3ae29d50604c03c4c44bc739cba723654de0450757f642241392a83721, `crl-ctl.json`
+6944a6c735523d74d6337b419c059a55792d0abdb40b4b2074be91a3ea1e33fd, `prod-arm.json`
+851a86e68553787f1e3d13dcd30e0b47781bf8d0913ef5c8ccbe99e0e36c44af, `prod-ctl.json`
+f44e456d213ca307b26edb633e27736e241433c82098cbf0382262ddf739fed5.
+
+**Precision.** The held-out ran the tiles value nets (t15c in the R15 seat, T12s in every R14 seat) and the P1 placement net in float32 on Apple Accelerate (the declaration's `tiles_dtype`). Production serves float64, as Release 14 does: the daemon binds no arena dtype, so `make_planner` builds float64. The matched qualification at admission found the float64 and float32 action traces identical on 8 native self-play games per seat (seeds 16508448–16508455). R15 seat (`value_swap_seat.traces`, base `planner_hybrid_158k_d12`, t15c): 4916e6fdcdc8eb7983f9b2a1856f53fc00fc1013ebb2db88d76fe4798883c9fe. `planner_hybrid_158k_d12`: eac2f134…. Both R15 hashes, float64 and float32 (`CATAN_TILES_ACCEL=1`), were recomputed on the Mini (Cython via `scripts/cython_run.py`, 2026-12-14). They are identical to each other per game and match the admission record. This is trace equality on 8 games, not a proof of identical play on every position.
+
+**Differences from the screened seat.** As for Release 14: the arena seat was strict (no counting failure
+occurred); the ladder seat is non-strict and records `card_counting.fallback` (exception class only) when it plays
+the snapshot. The daemon seeds each game's policy from its game id and `--seed`; the arena seeded from the game seed.
+No native transfer check was run; R14 was promoted on the OpenHex evidence alone (Jerry 2026-12-14).
+
+**Rollback.** Stop the Release 15 daemon (it leaves the queue on exit) and run `--release r14`, the current
+default. `--release r13` and `--release t9` stay available. No code change is needed.

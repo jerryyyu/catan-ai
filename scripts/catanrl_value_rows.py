@@ -28,7 +28,10 @@ stateless: bound without loading weights, identity asserted); label: the seat wo
 
 Game ids: train corpus index ``i < train_games`` is game ``index_offset + i``; the corpus's own test games (its
 declared final test, never trained on) follow as ``index_offset + train_games + j``. Other corpus games (later
-train games beyond the budget) are verified and skipped.
+train games beyond the budget) are verified and skipped. A root pin may instead name ``corpus_train: [first,
+count]`` (``count`` = the declared train budget): corpus train index ``first + i`` becomes game ``index_offset + i``,
+so a later declaration reads a disjoint range of the same corpus (value-data-catanrl-tiles-all.json: the 180,000
+train games the 200,000-game root left unused). A declaration whose ``split`` has no ``test`` produces train rows only.
 
     scripts/cython_run.py -- .venv/bin/python scripts/catanrl_value_rows.py \\
         --config experiments/value-data-catanrl-tiles.json --corpus <corpus> --shards <shards> --out runs/<root>
@@ -53,6 +56,7 @@ for _p in (ROOT, ROOT / 'src', ROOT / 'scripts'):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
+from tools.openhex.fast_state_copy import TYPED_COPY, fast_engine_type  # noqa: E402
 from scripts.openhex_replay_rows import DERIVED, FoldError, ScriptedRng, action_for, check_invariants, static_board, write_shard  # noqa: E402
 
 SEAT_BOTS = {f'greedy-seat-{seat}': seat for seat in range(4)}
@@ -314,7 +318,7 @@ def native_replay(replay, on_end_turn=None, on_compared=None):
     config, _, turn_order, _ = game_log_from_json(replay)
     state = oh.GameState.new_game(config, game_log_from_json(replay)[1], turn_order)
     rng = ScriptedRng()
-    engine = oh.OpenHexEngine(rng=rng)
+    engine = fast_engine_type()(rng=rng)   # typed state copy (TYPED_COPY): exact, refuses unpinned OpenHex
     table = NativeTable(replay)
     hook = (lambda seat: on_end_turn(table.game, seat)) if on_end_turn else (lambda seat: None)
     events = replay['events']
@@ -403,14 +407,19 @@ def selected(cfg, corpus, shards):
             or manifest['split'] != pin['corpus_split'] or manifest['identity']['openhex']['commit'] != pin['openhex_commit']):
         raise ValueError('corpus manifest differs from the declared source')
     lo, n_train = cfg['split']['train']
-    t_lo, n_test = cfg['split']['test']
-    c_test_lo, c_test_n = manifest['split']['test']
-    if t_lo != lo + n_train or n_test != c_test_n or n_train > manifest['split']['train'][1]:
-        raise ValueError('declared split is not the train budget followed by the corpus test games')
+    first, count = pin.get('corpus_train', (0, n_train))
+    if count != n_train or first < 0 or first + count > manifest['split']['train'][1]:
+        raise ValueError('declared corpus train range is not the train budget inside the corpus train games')
+    test = 'test' in cfg['split']
+    if test:
+        t_lo, n_test = cfg['split']['test']
+        c_test_lo, c_test_n = manifest['split']['test']
+        if t_lo != lo + n_train or n_test != c_test_n:
+            raise ValueError('declared split is not the train budget followed by the corpus test games')
     for record, raw in jobs(corpus, shards, manifest):
-        if record['split'] == 'train' and record['index'] < n_train:
-            yield lo + record['index'], record, raw
-        elif record['split'] == 'test':
+        if record['split'] == 'train' and first <= record['index'] < first + count:
+            yield lo + record['index'] - first, record, raw
+        elif record['split'] == 'test' and test:
             yield t_lo + record['index'] - c_test_lo, record, raw
 
 
@@ -449,7 +458,8 @@ def run(cfg, corpus, shards, out, workers):
     out.mkdir(parents=True, exist_ok=False)
     size = cfg['shard_games']
     pending = selected(cfg, corpus, shards)
-    written, rows, replay_s = {}, {'train': 0, 'test': 0}, 0.0
+    splits = [split for split in ('train', 'test') if split in cfg['split']]
+    written, rows, replay_s = {}, {split: 0 for split in splits}, 0.0
     running = set()
 
     def collect(mode):
@@ -462,7 +472,7 @@ def run(cfg, corpus, shards, out, workers):
         return waiting
 
     with concurrent.futures.ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context('spawn')) as pool:
-        for split in ('train', 'test'):
+        for split in splits:
             lo, n = cfg['split'][split]
             for start in range(0, n, size):
                 block = (lo + start, lo + min(start + size, n) - 1)
@@ -480,7 +490,8 @@ def run(cfg, corpus, shards, out, workers):
     done = {'kind': DONE_KIND, 'config': {k: cfg.get(k) for k in keys}, 'declaration': cfg, 'corpus': cfg['roots'][0],
             'openhex': engine, 'shards': written, 'rows': rows, 'native_replay_failures': 0,
             'arrays_sha256': hashlib.sha256(''.join(written[k] for k in sorted(written)).encode()).hexdigest(),
-            'replay_cpu_s': replay_s, 'elapsed_s': time.monotonic() - started, 'provenance': producer_provenance()}
+            'replay_cpu_s': replay_s, 'elapsed_s': time.monotonic() - started, 'state_copy': TYPED_COPY,
+            'provenance': producer_provenance()}
     with (out / 'DONE.json').open('x') as stream:
         json.dump(done, stream, indent=1)
     return done

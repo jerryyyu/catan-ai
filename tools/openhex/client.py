@@ -553,7 +553,10 @@ class LocalTable:
         rng.shuffle(colors)
         self.board = oh.generate_standard_board(seed)
         self.state = oh.GameState.new_game(self.config, self.board, colors[:cfg['num_players']])
-        self.engine = oh.OpenHexEngine(rng=random.Random(seed * 7919 + 1))
+        # Typed state copy (fast_state_copy.TYPED_COPY): the pinned rules with deepcopy replaced by an exact typed
+        # copier; it refuses unless the OpenHex sources match its pins. Decision- and trace-identical.
+        from tools.openhex.fast_state_copy import fast_engine_type
+        self.engine = fast_engine_type()(rng=random.Random(seed * 7919 + 1))
         self.seats: dict[str, object] = {}
         self.actions = 0
         self.max_actions = max_actions
