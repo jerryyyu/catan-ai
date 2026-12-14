@@ -16,6 +16,11 @@ as its declaration says:
 * ``sample``: per-root row count drawn (seeded, without replacement) from that root's train rows (OH1: an
   equal-size on-policy sample beside the OpenHex rows).
 
+A declaration may set top-level ``storage: compact-u8f16`` (T16): the loaded ``x`` is held as ``CompactRows``, every
+column that is a whole number in [0, 255] in every loaded row of every root as uint8 and the rest as float16. Row
+indexing decodes the stored float16 rows bit for bit, so standardization, the symmetry gather and every batch tensor
+are identical to the float16 path; only resident memory changes. Without ``storage`` the path is unchanged.
+
 A root may declare its own ``validation_games`` (default ``common``'s), for roots with few games (OpenHex).
 
 Validation rows are each root's last ``validation_games`` train games; the epoch is chosen on the validation
@@ -39,6 +44,7 @@ from train_value_v2 import DATA_KEYS, iter_shards, make_optimizer, shard_rows, s
 
 ROOT = Path(__file__).resolve().parents[1]
 DECL = ROOT / 'experiments' / 'value-arms.json'
+STORAGES = ('float16', 'compact-u8f16')
 
 
 def peak_rss():
@@ -56,6 +62,89 @@ def root_identity(path, split='train'):
     """What a checkpoint records for one training root: shard identity, array digest, the sealing DONE.json."""
     d = shards(path, split)
     return {'identity': d['identity'], 'arrays_sha256': d['arrays_sha256'], 'done_sha256': sha256(Path(path) / 'DONE.json')}
+
+
+def storage_of(cfg):
+    """The declared in-RAM row storage; ``float16`` (the unchanged default) when the declaration names none."""
+    storage = cfg.get('storage', 'float16')
+    if storage not in STORAGES:
+        raise ValueError(f'unknown storage {storage!r} (one of {STORAGES})')
+    return storage
+
+
+def integer_columns(x, chunk=65_536):
+    """Boolean mask of the float16 columns whose every value is a whole number in [0, 255] that is not -0.0: exactly
+    the values a uint8 holds and casts back to the same float16 bits. NaN, negatives, fractions and -0.0 stay float16."""
+    if x.dtype != np.float16:
+        raise ValueError(f'compact storage needs float16 rows, not {x.dtype}')
+    mask = np.ones(x.shape[1], bool)
+    for lo in range(0, len(x), chunk):
+        c = x[lo:lo + chunk]
+        mask &= ((c >= 0) & (c <= 255) & (c == np.floor(c)) & ~np.signbit(c)).all(0)
+    return mask
+
+
+def columns_sha256(columns):
+    """Digest of a column list as recorded in receipts: sha256 of the comma-joined decimal indices."""
+    return hashlib.sha256(','.join(str(int(c)) for c in columns).encode()).hexdigest()
+
+
+class CompactRows:
+    """Lossless in-RAM rows (``storage: compact-u8f16``): the ``integer`` columns as uint8, the rest float16.
+
+    ``rows[idx]`` (an index array or slice) returns float16 rows bit-identical to the stored ones, so callers that
+    index a float16 ``x`` (``arch_bakeoff.standardization``, ``to_batch``, ``score``) see the same arrays. ``put``
+    refuses any integer-column value that would not cast back to the same float16 bits."""
+
+    def __init__(self, n, integer):
+        integer = np.asarray(integer, bool)
+        self.int_cols, self.frac_cols = np.flatnonzero(integer), np.flatnonzero(~integer)
+        self.u8 = np.empty((n, len(self.int_cols)), np.uint8)
+        self.f16 = np.empty((n, len(self.frac_cols)), np.float16)
+        self.shape, self.dtype, self.split = (n, len(integer)), np.dtype(np.float16), {}
+
+    @classmethod
+    def from_array(cls, x, integer):
+        out = cls(len(x), integer)
+        out.put(0, x)
+        return out
+
+    def __len__(self):
+        return self.shape[0]
+
+    @property
+    def nbytes(self):
+        return self.u8.nbytes + self.f16.nbytes
+
+    def put(self, at, block):
+        if block.dtype != np.float16 or block.ndim != 2 or block.shape[1] != self.shape[1]:
+            raise ValueError('compact storage takes float16 rows of the declared width')
+        ints = np.ascontiguousarray(block[:, self.int_cols])
+        with np.errstate(invalid='ignore'):
+            u8 = ints.astype(np.uint8)
+        if not np.array_equal(u8.astype(np.float16).view(np.uint16), ints.view(np.uint16)):
+            raise ValueError('compact storage: an integer column holds a value uint8 cannot return bit for bit')
+        self.u8[at:at + len(block)] = u8
+        self.f16[at:at + len(block)] = block[:, self.frac_cols]
+
+    def __getitem__(self, rows):
+        u8, f16 = self.u8[rows], self.f16[rows]
+        out = np.empty((len(u8), self.shape[1]), np.float16)
+        out[:, self.int_cols] = u8
+        out[:, self.frac_cols] = f16
+        return out
+
+
+def storage_record(x, per_root):
+    """The receipt's storage block: the integer column list and digest (global and per root) and the bytes held."""
+    cols = [int(c) for c in x.int_cols]
+    return {'storage': 'compact-u8f16', 'integer_columns': cols, 'integer_columns_sha256': columns_sha256(cols),
+            'fractional_columns': len(x.frac_cols), 'rule': 'integer: every loaded value whole, in [0, 255], not -0.0',
+            'per_root': {name: {'integer_columns': int(m.sum()),
+                                'integer_columns_sha256': columns_sha256(np.flatnonzero(m))}
+                         for name, m in per_root.items()},
+            'rows': len(x), 'x_bytes': x.nbytes, 'bytes_per_row': x.nbytes / max(1, len(x)),
+            'float16_bytes': x.shape[0] * x.shape[1] * 2}
 
 
 def check_training(cfg, arm, saved, runs):
@@ -158,6 +247,10 @@ def load(cfg, spec, roots, max_rows, seed):
         ident[name] = {'identity': d['identity'], 'arrays_sha256': d['arrays_sha256'],
                        'done_sha256': sha256(Path(path) / 'DONE.json')}
     cat = [np.concatenate([p[i] for p in parts]) for i in range(6)]
+    if storage_of(cfg) == 'compact-u8f16':
+        per_root = {name: integer_columns(p[0]) for name, p in zip(spec['data'], parts)}
+        cat[0] = CompactRows.from_array(cat[0], np.logical_and.reduce(list(per_root.values())))
+        cat[0].split = storage_record(cat[0], per_root)
     return cat, ident
 
 
@@ -167,6 +260,13 @@ def load_bounded(cfg, spec, roots, seed):
     keeps = {name: np.sort(np.random.default_rng(seed).choice(sizes[name], int(k), replace=False))
              for name, k in spec.get('sample', {}).items() if int(k) < sizes[name]}
     total = sum(len(keeps[name]) if name in keeps else sizes[name] for name in spec['data'])
+    compact = storage_of(cfg) == 'compact-u8f16'
+    per_root = {}
+    if compact:  # first pass: the integer columns of every loaded shard of every root (one shard held at a time)
+        for name in spec['data']:
+            for arrays in iter_shards(roots[name][0], 'train', {}):
+                mask = integer_columns(arrays['x'])
+                per_root[name] = per_root[name] & mask if name in per_root else mask
     x = y = game = None
     phase, weight = np.empty(total, np.float32), np.empty(total, np.float32)
     val, select = np.empty(total, bool), np.empty(total, bool)
@@ -184,11 +284,16 @@ def load_bounded(cfg, spec, roots, seed):
             seen += n_rows
             k = len(arrays['y'])
             if x is None:
-                x = np.empty((total, arrays['x'].shape[1]), arrays['x'].dtype)
+                x = (CompactRows(total, np.logical_and.reduce(list(per_root.values()))) if compact
+                     else np.empty((total, arrays['x'].shape[1]), arrays['x'].dtype))
                 y, game = np.empty(total, arrays['y'].dtype), np.empty(total, arrays['game'].dtype)
             if seen > sizes[name]:
                 raise ValueError(f'{name}: shards hold more rows than their sidecars declare')
-            x[at:at + k], y[at:at + k], game[at:at + k] = arrays['x'], arrays['y'], arrays['game']
+            if compact:
+                x.put(at, arrays['x'])
+            else:
+                x[at:at + k] = arrays['x']
+            y[at:at + k], game[at:at + k] = arrays['y'], arrays['game']
             at += k
         if seen != sizes[name]:
             raise ValueError(f'{name}: shards hold {seen} rows, sidecars declare {sizes[name]}')
@@ -201,6 +306,8 @@ def load_bounded(cfg, spec, roots, seed):
         select[start:at] = name in cfg['selection']
         ident[name] = {'identity': info['identity'], 'arrays_sha256': info['arrays_sha256'],
                        'done_sha256': sha256(Path(path) / 'DONE.json')}
+    if compact:
+        x.split = storage_record(x, per_root)
     return [x, y, phase, weight, val, select], ident
 
 
@@ -272,6 +379,7 @@ def train(args, cfg):
     board = ab.layout()
     roots = check_roots(cfg, args.runs, spec['data'])
     (x, y, phase, weight, val, select), ident = load(cfg, spec, roots, args.max_rows, common['seed'])
+    storage = {'storage': x.split} if isinstance(x, CompactRows) else {}  # absent on the default float16 path
     fit_rows, val_rows = np.flatnonzero(~val), np.flatnonzero(val & select)
     if not len(fit_rows) or not len(val_rows):
         raise ValueError('empty fit or selection-validation rows')
@@ -330,12 +438,12 @@ def train(args, cfg):
         'epoch': best[1], 'val_bce': best[0], 'config': cfg, 'train': ident, 'params': params, 'smoke': smoke,
         'init_from_sha256': cfg['reference']['pt_sha256'] if reference is not None else None,
         'step0_parity': parity, 'peak_rss_bytes': peak_rss(),
-        'provenance': provenance()}, tmp))
+        'provenance': provenance(), **storage}, tmp))
     return {'arm': args.arm, 'fit_rows': len(fit_rows), 'selection_val_rows': len(val_rows), 'chosen_epoch': best[1],
             'chosen_val_bce': best[0], 'history': history, 'params': params, 'device': str(device), 'smoke': smoke,
             'train': ident, 'model_sha256': sha256(path), 'seconds': time.monotonic() - started,
             'step0_parity': parity, 'peak_rss_bytes': peak_rss(),
-            'provenance': provenance()}
+            'provenance': provenance(), **storage}
 
 
 def main(argv=None):
