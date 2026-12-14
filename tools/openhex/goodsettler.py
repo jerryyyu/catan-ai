@@ -96,7 +96,7 @@ class Seat:
         start = time.perf_counter()
         try:
             req = request(self.gid, self.color, state, self.board, mode,
-                                              offer['tradeId'] if offer else None)
+                          offer['tradeId'] if offer else None)
             result = self.worker.call(dict(req, online=self.online))
             self.poll_ms.append((time.perf_counter() - start) * 1000)
             self.upstream_ms.append(result['upstream_ms'])
@@ -125,6 +125,6 @@ class Seat:
 
 
 def make(*, client, color, seed, arg=None):
-    if arg not in (None, 'online'):
+    if arg not in (None, 'online', 'rules'):
         raise ValueError('unknown GoodSettler option')
-    return Seat(client, color, runtime(os.getpid()), arg == 'online')
+    return Seat(client, color, runtime(os.getpid()), arg)

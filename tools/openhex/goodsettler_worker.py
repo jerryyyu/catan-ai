@@ -462,7 +462,7 @@ def rollout(policy, g, hidden, view, bmap, me, seat, mode, trade, pick, rules=No
                 legal[a] = False
                 a = choose(logits, legal)
             rules.observe(g, i_me, a)
-            if a == DECLINE and pick is argmax_pick:
+            if a == DECLINE and pick is argmax_pick and rules.counters:
                 proposal = counter(policy, g, initial, trade, view, me, seat)
                 if proposal:
                     return proposal, [(a, a, int(legal.sum()))], hidden, fallbacks
@@ -618,6 +618,7 @@ class Service:
         st = self.game(req['id'], req['board'])
         if req.get('online') and 'rules' not in st:
             st['rules'] = OnlineRules()
+            st['rules'].counters = req['online'] == 'online'
         view, me, mode = req['view'], req['color'], req.get('mode', 'turn')
         turn = (view.get('turnNumber'), view.get('currentPlayer'))
         if turn != st['turn']:
@@ -638,8 +639,22 @@ class Service:
         return {'action': action, 'gs': [a for a, _, _ in steps], 'fallbacks': fallbacks, 'forced': forced,
                 'upstream_ms': (perf_counter() - started) * 1000}
 
+    def trade_probe(self, st, g, i_me):
+        """Accept-minus-decline logits, first as seen then adding each resource in turn."""
+        variants = [g.observation(i_me)]
+        for r in range(5):
+            trial = g.copy()
+            trial._state[trial.O['trade_give'] + r] += 1
+            variants.append(trial.observation(i_me))
+        return [float(scores[ACCEPT] - scores[DECLINE])
+                for scores, _ in (self.policy.logits(obs, st['hidden']) for obs in variants)]
+
     def replay(self, req):
         st, view, me, mode, trade, g, seat = self._setup(req)
+        extra = {}
+        if req.get('probe') and mode == 'respond' and trade.get('counterTo') is None and g.compute_mask()[ACCEPT]:
+            extra.update(margins=self.trade_probe(st, g, seat[me]), trade=trade,
+                         proposer_vp=public_vp(view, trade['proposer']), turn=g.turn_count)
         gs_legal = g.compute_mask()
         forced = int(gs_legal.sum()) == 1 or (
             req['logged']['type'] == 'stealFromPlayer' and len(view['pendingAction']['targets']) == 1)
@@ -661,7 +676,7 @@ class Service:
             # keep the GRU moving on the observation the bot saw (one step, its own argmax)
             st['hidden'] = predicted_hidden
         st['compose'] += sum(1 for a, _, _ in fsteps if GIVE <= a <= OPEN)
-        return {'predicted': pred, 'agree': same_action(pred, logged), 'forced': forced, 'fallbacks': fallbacks,
+        return {**extra, 'predicted': pred, 'agree': same_action(pred, logged), 'forced': forced, 'fallbacks': fallbacks,
                 'pred_gs': [a for a, _, _ in psteps],
                 'forced_steps': [[a, best, n] for a, best, n in fsteps], 'force_error': force_error, 'ms': ms}
 

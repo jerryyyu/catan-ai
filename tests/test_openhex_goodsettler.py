@@ -1,0 +1,68 @@
+"""Seat isolation and regressions. The integration tests use local dependencies only."""
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from tools.openhex.client import REFERENCE  # noqa: E402
+from tools.openhex.goodsettler import HOME, request  # noqa: E402
+from tools.openhex.state import SnapshotError  # noqa: E402
+
+
+def test_only_seat_visible_cards_cross_boundary():
+    me = dict(color='red', hand={'wood': 2})
+    other = dict(color='white', handSize=2, devCardCount=1, hand={'ore': 2}, devCards={'knight': 1},
+                 devCardsBoughtThisTurn={'knight': 1}, private_marker=42)
+    state = dict(players=[me, other], devCardDeck=dict(remaining=12, cards=['monopoly']))
+    def view():
+        return request('a', 'red', state, {}, 'turn')['view']
+    before = view()
+    assert before['players'][0]['hand'] == me['hand']
+    assert before['players'][1] == dict(color='white', handSize=2, devCardCount=1)
+    assert before['devCardDeck'] == dict(remaining=12)
+    other.update(hand={'brick': 2}, devCards={'roadBuilding': 1})
+    assert view() == before
+    del other['handSize']
+    with pytest.raises(SnapshotError):
+        view()
+
+
+@pytest.mark.skipif(not (HOME / '.venv/bin/python').exists(), reason='requires local GoodSettler')
+def test_counter_probe_updates_only_trial_and_checks_terms():
+    subprocess.run([HOME / '.venv/bin/python', '-I', '-c', """
+import sys
+sys.path.append('.')
+from tools.openhex.goodsettler_worker import Game, ACCEPT, DECLINE, counter, same_action
+import numpy as np
+g = Game(1)
+g.compute_mask = lambda: {ACCEPT: True}
+g._state[g.O['player_handsize'] + 1] = 3
+g._state[g.O['trade_give'] + 2] = 1
+Game.observation = lambda self, pov: self.trade_give
+class Policy:
+    def logits(self, obs, hidden):
+        assert sum(obs) == 2
+        return {ACCEPT: obs[0], DECLINE: 0.5}, None
+t = dict(tradeId=1, proposer='blue', offering={'sheep': 1}, requesting={'ore': 1})
+a = counter(Policy(), g, None, t, {}, 'red', {'red': 0, 'blue': 1})
+assert a['counterTo'] == 1 and a['requesting'] == {'sheep': 1, 'brick': 1}
+assert sum(g.trade_give) == 1
+assert not same_action(a, dict(a, counterTo=2))
+assert same_action(a, dict(a, offering={'ore': 1, 'wood': 0}))
+"""], check=True, cwd=ROOT)
+
+
+@pytest.mark.skipif(not REFERENCE.exists() or not (HOME / 'weights/model.safetensors').exists(),
+                    reason='requires local weights and reference engine')
+def test_offline_repeatable():
+    from tools.openhex.arena import play_game
+    specs = ['plugin:tools.openhex.goodsettler:make:online'] * 4
+    a, b = [play_game(42, 0, specs)[0] for _ in range(2)]
+    for row in (a, b):
+        assert row['healthy'] and not row['truncated']
+        assert not any(row['rejected'])
+    assert (a['vp'], a['actions'], a['turns']) == (b['vp'], b['actions'], b['turns'])
