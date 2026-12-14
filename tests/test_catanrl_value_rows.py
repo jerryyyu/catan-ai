@@ -201,3 +201,51 @@ def test_extra_old_copy_of_a_fresh_development_card_is_refused():
 
     cvr.native_replay(replay, on_compared=on_compared)
     assert seen == [23]
+
+
+def _fake_corpus(tmp_path, monkeypatch, n_train=10, n_test=3):
+    """A manifest-only corpus: ``jobs`` is replaced by its seed-ordered (record, raw) stream."""
+    import scripts.openhex_catanrl_value_rows as ocv
+    manifest = {'kind': 'openhex-catanrl-corpus-v1', 'index_sha256': 'i', 'split': {'train': [0, n_train],
+                'test': [n_train, n_test]}, 'identity': {'openhex': {'commit': 'c'}}}
+    (tmp_path / 'DONE.json').write_text(json.dumps(manifest))
+    records = [({'split': 'train', 'index': i}, b'') for i in range(n_train)]
+    records += [({'split': 'test', 'index': n_train + j}, b'') for j in range(n_test)]
+    monkeypatch.setattr(ocv, 'jobs', lambda corpus, shards, manifest: iter(records))
+    from scripts.artifact_guard import sha256
+    return {'corpus_done_sha256': sha256(tmp_path / 'DONE.json'), 'index_sha256': 'i',
+            'corpus_split': manifest['split'], 'openhex_commit': 'c'}
+
+
+def test_selection_reads_a_disjoint_corpus_train_range(tmp_path, monkeypatch):
+    """value-data-catanrl-tiles-all.json: corpus_train [first, count] maps train index first+i to lo+i, no test rows;
+    without corpus_train the first budget games and the corpus test are selected exactly as before."""
+    pin = _fake_corpus(tmp_path, monkeypatch)
+    base = {'roots': [pin], 'split': {'train': [500, 4], 'test': [504, 3]}}
+    assert [(g, r['index']) for g, r, _ in cvr.selected(base, tmp_path, tmp_path)] == \
+        [(500, 0), (501, 1), (502, 2), (503, 3), (504, 10), (505, 11), (506, 12)]
+    rest = {'roots': [{**pin, 'corpus_train': [4, 6]}], 'split': {'train': [900, 6]}}
+    assert [(g, r['index']) for g, r, _ in cvr.selected(rest, tmp_path, tmp_path)] == \
+        [(900 + i, 4 + i) for i in range(6)]
+    for bad in ([4, 7], [5, 6], [-1, 6]):   # past the corpus train games, or not the declared budget
+        with pytest.raises(ValueError, match='corpus train range'):
+            list(cvr.selected({**rest, 'roots': [{**pin, 'corpus_train': bad}]}, tmp_path, tmp_path))
+
+
+def test_rest_declaration_covers_the_unused_corpus_train_games():
+    """The -all root reads corpus train games 200,000-379,999 (the 200k root's unused reserve), under game ids
+    disjoint from the 200k root's train and test ids, with every other data key as the 200k root."""
+    base = cvr.load_config(ROOT / 'experiments/value-data-catanrl-tiles.json')
+    rest = cvr.load_config(ROOT / 'experiments/value-data-catanrl-tiles-all.json')
+    corpus, = base['roots']
+    r_corpus, = rest['roots']
+    assert {k: v for k, v in r_corpus.items() if k != 'corpus_train'} == corpus
+    first, count = r_corpus['corpus_train']
+    assert first == base['split']['train'][1] and first + count == corpus['corpus_split']['train'][1]
+    assert list(rest['split']) == ['train'] and rest['split']['train'][1] == count
+    lo = rest['split']['train'][0]
+    used = [range(a, a + n) for a, n in base['split'].values()]
+    assert all(lo + count <= u.start or lo >= u.stop for u in used)
+    for key in ('point', 'stride', 'max_turns', 'shard_games', 'world_policy', 'producer'):
+        assert rest[key] == base[key]
+    assert rest['status'] == 'ready'  # Jerry approved 2026-12-14
