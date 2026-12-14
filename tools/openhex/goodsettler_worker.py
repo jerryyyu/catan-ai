@@ -621,6 +621,8 @@ class Service:
             st['rules'].counters = req['online'] == 'online'
         view, me, mode = req['view'], req['color'], req.get('mode', 'turn')
         turn = (view.get('turnNumber'), view.get('currentPlayer'))
+        if req.get('memory') == 'action' or (req.get('memory') == 'turn' and turn != st['turn']):
+            st['hidden'] = self.policy.initial()
         if turn != st['turn']:
             st['turn'], st['compose'] = turn, 0
         trade = None
@@ -651,6 +653,7 @@ class Service:
 
     def replay(self, req):
         st, view, me, mode, trade, g, seat = self._setup(req)
+        previous = st['hidden']
         extra = {}
         if req.get('probe') and mode == 'respond' and trade.get('counterTo') is None and g.compute_mask()[ACCEPT]:
             extra.update(margins=self.trade_probe(st, g, seat[me]), trade=trade,
@@ -675,6 +678,9 @@ class Service:
             fsteps, force_error = [], str(exc)
             # keep the GRU moving on the observation the bot saw (one step, its own argmax)
             st['hidden'] = predicted_hidden
+        if ((req.get('memory') == 'unforced' and forced)
+                or (req.get('memory') == 'own' and me != view['currentPlayer'])):
+            st['hidden'] = previous
         st['compose'] += sum(1 for a, _, _ in fsteps if GIVE <= a <= OPEN)
         return {**extra, 'predicted': pred, 'agree': same_action(pred, logged), 'forced': forced, 'fallbacks': fallbacks,
                 'pred_gs': [a for a, _, _ in psteps],

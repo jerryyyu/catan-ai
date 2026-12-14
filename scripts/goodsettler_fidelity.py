@@ -32,7 +32,7 @@ def select(archive):
 
 
 def score(job):
-    path, colors, online, probe = job
+    path, colors, online, probe, memory = job
     data = path.read_bytes()
     replay = json.loads(data)
     result = dict(game=path.stem, sha256=hashlib.sha256(data).hexdigest())
@@ -53,7 +53,7 @@ def score(job):
             mode = 'confirm'
         req = request(path.stem + color, color, seat_view(to_json(state), color), board, mode,
                       logged.get('counterTo', logged.get('tradeId')))
-        decisions.append(dict(req, op='replay', logged=logged, online=online, probe=probe))
+        decisions.append(dict(req, op='replay', logged=logged, online=online, probe=probe, memory=memory))
 
     try:
         fold(replay, record, keep_turns=set())
@@ -105,8 +105,12 @@ def main():
     parser.add_argument('--workers', type=int, default=1)
     parser.add_argument('--online', choices=['rules', 'online'])
     parser.add_argument('--probe', action='store_true', help='record counterfactual trade logits offline')
+    parser.add_argument('--memory', choices=['game', 'action', 'turn', 'unforced', 'own'], default='game',
+                        help='diagnostic only unless game (carry GRU across every decision)')
+    parser.add_argument('--diagnostic-limit', type=int)
     args = parser.parse_args()
-    jobs = [(path, colors, args.online, args.probe) for path, colors in select(args.archive)]
+    jobs = [(path, colors, args.online, args.probe, args.memory)
+            for path, colors in select(args.archive)[:args.diagnostic_limit]]
     args.out.mkdir(parents=True)
     start = time.monotonic()
     results = []
@@ -115,7 +119,8 @@ def main():
             print(json.dumps(row), file=f, flush=True)
             results.append(row)
             print(len(results), '/', len(jobs), row['game'], flush=True)
-    summary = dict(summarize(results), workers=args.workers, online=args.online, probe=args.probe, seconds=time.monotonic() - start,
+    summary = dict(summarize(results), workers=args.workers, online=args.online, probe=args.probe,
+                   memory=args.memory, diagnostic_limit=args.diagnostic_limit, seconds=time.monotonic() - start,
                    source=subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
                    upstream=SOURCE, weights=WEIGHTS)
     (args.out / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
