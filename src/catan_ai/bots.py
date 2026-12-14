@@ -41,6 +41,11 @@ DEVCARD = {
     'planner_hybrid_158k_d2': 'D2',
     'planner_hybrid_158k_d12': 'D1+D2',
 }
+# Release 14 (D1+D2) plus D3 card -> trade -> build plans (src/catan_ai/devcard_trades.py,
+# experiments/d3-card-trade-dev.json). Arena candidate only; never served.
+DEVCARD_TRADES = {
+    'planner_hybrid_158k_d123': 'D1+D2+D3',
+}
 
 # Release 13 without proactive player-trade offers (src/catan_ai/no_offer.py, experiments/no-offer-dev.json).
 # Arena candidate only; never served.
@@ -257,6 +262,9 @@ def _make_policy(name: str, seed: int) -> Policy:
     if name in DEVCARD:
         from .devcard_planner import make as make_devcard
         return make_devcard(DEVCARD[name], rng)
+    if name in DEVCARD_TRADES:
+        from .devcard_trades import make as make_devcard_trades
+        return make_devcard_trades(DEVCARD_TRADES[name], rng)
     if name in NO_OFFER:
         from .no_offer import make as make_no_offer
         return make_no_offer(rng)

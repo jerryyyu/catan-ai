@@ -31,6 +31,14 @@ Release 13's checkpoints and pins with the D1+D2 development-card switches (``pl
 both factories use: ``make_seat`` is ``policy_seat`` on the stem's policy, ``make_r14_seat`` on ``R14_POLICY``;
 ``counting=False`` gives the arena's ``ours:<policy>`` bridge (pinned ``decide.Bridge``) for the same policy, the
 equivalence tests' control.
+
+D3 candidate seat (opt-in; experiments/d3-card-trade-dev.json)::
+
+    plugin:tools.openhex.decide_counted:make_d3_seat:checkpoints/u158
+
+The Release 14 seat with the D3 card -> trade -> build plans (``planner_hybrid_158k_d123``,
+``catan_ai.devcard_trades``): ``policy_seat`` on ``D3_POLICY``, the same constructor and stem rule as
+``make_r14_seat``.
 """
 from __future__ import annotations
 
@@ -169,14 +177,27 @@ def make_r14_seat(*, client, color, seed, arg=None):
     return policy_seat(R14_POLICY, client=client, color=color, seed=seed)
 
 
+# D3 DEV candidate: the Release 14 seat with D3 (devcard_trades) on; same stem, pins and bridge.
+D3_POLICY = 'planner_hybrid_158k_d123'
+
+
+def make_d3_seat(*, client, color, seed, arg=None):
+    """Arena plugin factory for the D3 candidate; the argument must be the declared Release 13 stem."""
+    if arg != R14_STEM:
+        raise ValueError(f'make_d3_seat takes the Release 13 stem {R14_STEM!r}, not {arg!r}')
+    return policy_seat(D3_POLICY, client=client, color=color, seed=seed)
+
+
 def seat_policy(factory: str, arg: str | None) -> str | None:
     """The policy name a ``plugin:tools.openhex.decide_counted:<factory>:<arg>`` seat runs (None if unknown)."""
     if factory == 'make_seat':
         return STEM_POLICIES.get(arg, arg or POLICY)
     if factory == 'make_r14_seat':
         return R14_POLICY if arg == R14_STEM else None
+    if factory == 'make_d3_seat':
+        return D3_POLICY if arg == R14_STEM else None
     return None
 
 
-__all__ = ['CountedBridge', 'CountedPolicy', 'IDENTITY', 'R14_POLICY', 'R14_STEM', 'STEM_POLICIES', 'is_snapshot',
-           'ladder_events', 'local_events', 'make_r14_seat', 'make_seat', 'policy_seat', 'seat_policy']
+__all__ = ['CountedBridge', 'CountedPolicy', 'D3_POLICY', 'IDENTITY', 'R14_POLICY', 'R14_STEM', 'STEM_POLICIES', 'is_snapshot',
+           'ladder_events', 'local_events', 'make_d3_seat', 'make_r14_seat', 'make_seat', 'policy_seat', 'seat_policy']
