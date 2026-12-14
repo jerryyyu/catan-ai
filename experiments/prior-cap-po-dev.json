@@ -1,0 +1,156 @@
+{
+  "kind": "openhex-arena",
+  "name": "prior-cap-po-dev",
+  "role": "dev",
+  "status": "ready",
+  "status_note": "Jerry approved this screen (2026-12-14: 'Yea I'm good with that plan'). The arena refuses any status but 'ready'.",
+  "stage": "dev (paired OpenHex arena STRENGTH screen; control = the served Release 14 seat): arm (b): Release 14 with the policy-only prior (#443's continuation) at cap .30",
+  "declared": "2026-12-14, before any game of this declaration. Only unit/equivalence tests (tests/test_prior_cap.py: seeded arena games vs native:random and a native pick-change fixture, not measurements) were played.",
+  "decision": "Jerry 2026-12-14 approved the prior-cap screen on Release 14 (two arms, family of 2; 'Yea I'm good with that plan').",
+  "hypothesis": "Release 14 with the policy-only continuation prior (checkpoints/prior-policy-only, #443) with cap .30 beats Release 14 by at least +1.5 pp win rate against three catanrl-greedy seats.",
+  "mechanism": "The unified-policy prior enters Release 14's plan pick in joint_rank.RankedPlanner._argmax via joint_rank.adjust: every candidate plan loses min(cfg['max_penalty'], cfg['prior_weight'] * (peak - prior[first move])), with hybrid_serving.PICKER {width 4, depth 5, prior_weight .05, max_penalty .15}. cfg is the picker dict passed to the planner's constructor, so the seat (scripts/prior_cap_seat.py) builds devcard_planner.compose(ServingPlanner, 'D1+D2')(rng, model, {**PICKER, 'max_penalty': .30}, None) exactly as devcard_planner.make builds Release 14's policy, behind the same strict counted bridge (decide_counted.policy_seat). No pinned file (hybrid_serving, joint_rank or any DEPENDENCIES entry) is edited; production defaults are unchanged. At cap .30 the penalty binds only when the prior gap exceeds 6 (.30/.05) instead of 3.",
+  "candidate": "plugin:scripts.prior_cap_seat:make:checkpoints/prior-policy-only = Release 14 (plugin:tools.openhex.decide_counted:make_r14_seat:checkpoints/u158) with the policy-only continuation prior (checkpoints/prior-policy-only, #443) with cap .30. Every other decision and input is Release 14's.",
+  "control": "plugin:tools.openhex.decide_counted:make_r14_seat:checkpoints/u158 (Release 14 exactly as screened in #444 and served as catanai-r14, strict arena seat)",
+  "policy_identity_note": "tests/test_prior_cap.py asserts: (1) the seat at cap .15 with the 158k prior plays action-for-action as the Release 14 seat in full arena games (strict counting, 0 fallbacks); (2) both cap .30 arms play differently from Release 14 on the same games and count strictly; (3) the built planners differ from Release 14 only in cfg['max_penalty'] (and, for arm b, the prior model); (4) hybrid_serving.PICKER and every DEPENDENCIES file are unchanged; (5) on a native fixture cap .30 changes a nonzero minority of plan picks.",
+  "family": {
+    "multiplicity_note": "Bonferroni over the two gated prior-cap arms (prior-cap-158k-dev: 158k prior, cap .30; prior-cap-po-dev: policy-only prior, cap .30): each F-crl gate's LCB is one-sided at alpha .05/2. F-prod is reported only. Each arm has its own control matchups and its own seed block (the evaluator's verdict is per config).",
+    "siblings": [
+      "prior-cap-158k-dev",
+      "prior-cap-po-dev"
+    ]
+  },
+  "multiplicity": 2,
+  "seeds": [
+    16530000,
+    1024
+  ],
+  "seed_check": "Batched scan after git fetch origin 2026-12-14 (git cat-file --batch over every refs/remotes/origin/*:experiments/*.json, one read per unique blob, parsed with check_seed_blocks.declared; each arena 'seeds' block also widened to 4 rotations): 387 remote refs, 392 unique blobs, 587 intervals, 0 overlaps with 16520000-16524103 (prior-cap-158k-dev) or 16530000-16534103 (prior-cap-po-dev), each the arena block x 4 rotations plus the tiles qualification block; also disjoint from r15-heldout (16500000-16508455, claude/r15-candidate). Nearest declared below: 16404096-16404103 (value-swap-t15c-dev). scripts/check_seed_blocks.py --tree confirms this tree (tests/test_prior_cap.py). Rerun immediately before launch.",
+  "tiles_dtype": "float32",
+  "tiles_accel": true,
+  "tiles_qualification": {
+    "seed": 16534096,
+    "games": 8,
+    "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles, run by admission and --admit-only): for planner_hybrid_158k_d12 (resolved from the counted R14 seats by _ours_policies), 8 seeded native self-play games' action traces under float64 NumPy and float32 Accelerate must be identical, else admission refuses. The prior-cap plugin seat uses the same T12s and P1 nets and builds through scripts/prior_cap_seat.make_planner under use_tiles_dtype + arena_tiles.attest (as scripts/prior_swap_seat, #443), so it fails closed in admission and every worker unless both nets run float32 on Accelerate; the prior (torch) is unaffected by the tiles dtype. Seeds 16534096-16534103: adjacent to and disjoint from the arena block; free on all remote refs (seed_check)."
+  },
+  "max_actions": 5000,
+  "ladder_config": {
+    "victory_points": 10,
+    "discard_limit": 7,
+    "num_players": 4,
+    "robber_mode": "normal",
+    "dice_mode": "random"
+  },
+  "fields": {
+    "F-crl": "3x catanrl-greedy: the qualified pinned public catanrl 4p release in its OpenHex v2 tight-batch seat (tools/openhex/catanrl.py). PRIMARY, gated.",
+    "F-prod": "3x Release 14 (the counted R14 seat, make_r14_seat). Secondary, reported only."
+  },
+  "artifacts": {
+    "r13": {
+      "stem": "checkpoints/u158",
+      "npz_sha256": "0f60c29f02fcf25a9c4444062bb6394ca7e14bf879ae4e3652a20c18e653c7b4",
+      "meta_sha256": "00453f286a71ed2fb2d01a4b2bac16487a4b6b763ea1414fc328ed5c0092181a"
+    },
+    "prior": {
+      "stem": "checkpoints/prior-policy-only",
+      "npz_sha256": "37de711b6de843d822b24404e4f3d24f91c51ac229b9b84149ba0ccf40f87a5f",
+      "meta_sha256": "3d8420675c2b7615500af4dea658215e0f3c5e1a6b11a4cbbf23b1d7315613c5"
+    }
+  },
+  "matchups": [
+    {
+      "name": "crl-arm",
+      "candidate": "plugin:scripts.prior_cap_seat:make:checkpoints/prior-policy-only",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+      ]
+    },
+    {
+      "name": "crl-ctl",
+      "candidate": "plugin:tools.openhex.decide_counted:make_r14_seat:checkpoints/u158",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+      ]
+    },
+    {
+      "name": "prod-arm",
+      "candidate": "plugin:scripts.prior_cap_seat:make:checkpoints/prior-policy-only",
+      "opponents": [
+        "plugin:tools.openhex.decide_counted:make_r14_seat:checkpoints/u158",
+        "plugin:tools.openhex.decide_counted:make_r14_seat:checkpoints/u158",
+        "plugin:tools.openhex.decide_counted:make_r14_seat:checkpoints/u158"
+      ]
+    },
+    {
+      "name": "prod-ctl",
+      "candidate": "plugin:tools.openhex.decide_counted:make_r14_seat:checkpoints/u158",
+      "opponents": [
+        "plugin:tools.openhex.decide_counted:make_r14_seat:checkpoints/u158",
+        "plugin:tools.openhex.decide_counted:make_r14_seat:checkpoints/u158",
+        "plugin:tools.openhex.decide_counted:make_r14_seat:checkpoints/u158"
+      ]
+    }
+  ],
+  "analysis": {
+    "alpha": 0.025,
+    "variance_floor": 0.25
+  },
+  "pairing": "scripts/openhex_arena.py --verdict: seed-clustered paired normal per field (<field>-arm vs <field>-ctl), one-sided alpha .05/2, SD floor .25, identical seeds, lineups, source and backend; clean tree required (gate_eligible)",
+  "gates": [
+    {
+      "field": "F-crl",
+      "candidate": "crl-arm",
+      "control": "crl-ctl",
+      "min_lcb": 0.0,
+      "min_point": 0.015,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.03,
+      "planning_sigma": 0.27,
+      "meaning": "PRIOR-CAP GATE in F-crl: paired point lift >= +1.5 pp and paired LCB > 0 at one-sided alpha .05/2 (Bonferroni over the two prior-cap arms), 0 rejected actions, per-decision p95 <= 2 s."
+    }
+  ],
+  "reported": [
+    {
+      "field": "F-prod",
+      "candidate": "prod-arm",
+      "control": "prod-ctl",
+      "bar": "read with the same bar (point >= +1.5 pp, LCB > 0 at one-sided .05/2); descriptive only"
+    }
+  ],
+  "gate_rule": "PASS only if the F-crl gate passes. F-prod is descriptive and never gates. Fixed now, never changed after any result. A PASS is a DEV result; promotion would need a held-out confirmation.",
+  "power": {
+    "power": 0.8,
+    "alternative_effect": 0.03,
+    "planning_sigma": 0.27,
+    "pass_probability_at_alternative": 0.9447,
+    "pass_probability_at_+0.02": 0.6592,
+    "pass_probability_at_bar_+0.015": 0.4277,
+    "point_threshold_at_1024": 0.01654,
+    "pass_probability_at_768": 0.8685,
+    "alternative_source": "DEV screens in this lineage are planned at +3 pp (prior-swap-dev, prior-swap-po-dev, devcard-d12-dev, value-swap-t15c-dev). There is no DEV point for a cap change; +3 pp is the smallest lift worth a held-out here.",
+    "planning_sigma_source": "paired per-seed SD of the catanrl tight-batch field in the latest completed two-field arena receipts (critic-trades-v1, 1024 seeds): crl-a1 0.2106, crl-a2 0.2112, crl-p 0.2175, crl-pa2 0.2198 (as recorded in experiments/value-swap-t15c-dev.json). Planned at 0.27: above every measured SD and the 0.25 floor.",
+    "method": "catan_ai.power.family_pass_probability, paired_normal, one gate, multiplicity 2 (alpha .05/2), gates {minimum_paired_win_lift 0.015, minimum_paired_lcb 0} at true lift 0.03, variance floor .25; enforced at admission by tools/openhex/arena.check_power",
+    "note": "At 1,024 seeds and alpha .025 LCB > 0 needs about +1.65 pp, above the +1.5 pp point bar, so the LCB binds. Power 0.9447 at +3 pp, 0.6592 at +2 pp."
+  },
+  "admission": {
+    "enforced_by": "scripts/openhex_arena.py -> bind_tiles, then tools/openhex/arena.admit, before any game (rc 2 on refusal)",
+    "checks": "artifacts match their local files; the plugin seat loads the prior through hybrid_serving.resolve (u158 release pins) or scripts/prior_cap_seat.PINS + hybrid_serving._runtime (pinned dependencies and torch version); the R14 seats name the declared u158 stem; catanrl seats are verified by catanrl.identity; the seed count reaches power.power; bind_tiles qualifies planner_hybrid_158k_d12 and every seat attests float32 Accelerate tiles and setup nets.",
+    "admit_only": "CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_arena.py --admit-only experiments/prior-cap-po-dev.json",
+    "launch": "CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_arena.py --config experiments/prior-cap-po-dev.json --out runs/prior-cap-po-dev-v1 --workers 30",
+    "verdict": "python scripts/openhex_arena.py --verdict experiments/prior-cap-po-dev.json runs/prior-cap-po-dev-v1 --out runs/prior-cap-po-dev-v1/verdict.json",
+    "local_install": "the launching tree needs checkpoints/u158.npz, value_tiles_va_t12s.npz, value_tiles_va_p1.npz, prior-policy-only.npz (sha256 37de711b..., from the #443 export) with their metas, the local OpenHex reference (runs/external/openhex) and the untracked catanrl install (runs/external/catanrl, runs/external/catanrl-openhex-v2, runs/catanrl-local-critics/critic-v1.py), or admission refuses."
+  },
+  "source": "Runs from a clean checkout of the commit carrying this declaration (gate_eligible requires a clean tree).",
+  "latency": {
+    "gate": "per-decision p95 <= 2000 ms for the gated candidate (arena.verdict)",
+    "reference": "the cap is a scalar in the re-rank; it adds no computation over Release 14 (r14-heldout p95 20.9 ms F-prod, 42.6 ms F-crl)."
+  },
+  "cost": "4 matchups x 1024 seeds x 4 rotations = 16,384 games (32,768 for the family of two).",
+  "runtime": "Unmeasured for this lineup. Each config is 0.8x the games of r14-heldout (20,480 games); F-prod tables seat four counted seats. Read the first matchup's games_per_minute before scheduling anything after it.",
+  "consequence": "PASS: a held-out confirmation of that arm vs Release 14 may be declared (Jerry's call). FAIL: recorded as a result; Release 14 keeps cap .15.",
+  "note": "Predeclared 2026-12-14 before any game."
+}
