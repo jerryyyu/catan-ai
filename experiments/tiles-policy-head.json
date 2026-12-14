@@ -1,0 +1,100 @@
+{
+ "name": "tiles-policy-head",
+ "status": "predeclared",
+ "status_note": "Nothing trained or read under this declaration. Training waits for the S0 bulk shards recorded with --afterstates (experiments/s0-bulk.json, amended here before any bulk game); the offline bar reads S0 DEV once, after training.",
+ "stage": "offline bar: a plan-ranking (policy) head on the t12s tiles value net, as Release 13's capped re-rank prior in place of the 158k unified policy",
+ "decision": "Jerry 2026-12-13: \"Can we try adding another head to our value model for policy to see if it beats the unified transformer.\" Claude learning runs authorized; Codex reviews.",
+ "prior_slot": {
+  "where": "scripts/joint_rank.py RankedPlanner: _pick sets self.prior = (view.actions, _prior_scores(context, actions)); _argmax applies joint_rank.adjust: each plan loses min(max_penalty .15, prior_weight .05 * (peak - prior[first move])) with peak over the scored plans' first moves (hybrid_serving.PICKER). The 158k model also proposes beam continuations (_beam_scores); that call is NOT swapped.",
+  "swap": "scripts/tiles_prior_seat.py TilesPriorPlanner(ServingPlanner): _prior_scores returns a placeholder; the first ranked _argmax of a decision builds the prior from the scored plan worlds (the head needs afterstates). Same menu, beam, T12s, road bias, cap, weight and pins. No production default, release pin or pinned dependency changes; the seat is opt-in (plugin:scripts.tiles_prior_seat:make:<pinned path>)."
+ },
+ "reference": {
+  "pt": "value-t12-v1/t12s.pt",
+  "pt_sha256": "570f2b3db7d51c02ab67ecb16c890b06bd8507a0e1f186b05d332f42d89bbb6e",
+  "npz_sha256": "ce4d40a8f3fced3ef6fee01082f67c4a50dfc12e1e3374818588cbcad26a7b3e",
+  "note": "the served t12s (value_arms_serving.T12_ARMS['t12s']); the arm warm-starts from it (weights, size, standardization) and the value bar compares against it on the same rows"
+ },
+ "out_dir": "tiles-policy-head-v1",
+ "roots": {
+  "original": {"shards": "value-v2-100k-shards", "declaration": "value-v2-100k.json"},
+  "onpolicy": {"shards": "value-v2-tiles-shards", "declaration": "value-v2-tiles.json"},
+  "t13": {"shards": "value-data-t13-shards", "declaration": "value-data-t13.json"}
+ },
+ "selection": ["original", "onpolicy", "t13"],
+ "common": {
+  "optimizer": "adamw",
+  "learning_rate": 0.0007,
+  "weight_decay": 0.05,
+  "schedule": "cosine",
+  "warmup_fraction": 0.03,
+  "augment": "one of the 12 hex symmetries per row per batch (value and rank rows alike)",
+  "epochs": 12,
+  "batch": 4096,
+  "validation_games": 5000,
+  "seed": 0
+ },
+ "arms": {
+  "tph": {
+   "purpose": "t12s plus a plan-ranking head, fine-tuned jointly on t12s's own value rows and S0 search choices (t12a/t15a-style warm start)",
+   "data": ["original", "onpolicy", "t13"],
+   "init_from": "reference",
+   "common": {"learning_rate": 0.0002, "epochs": 4}
+  }
+ },
+ "network": {
+  "trunk": "the t12s tile-token transformer (arch_bakeoff.make_net('tiles'), d 128, 4 heads, mlp 256, 4 layers, dropout .1), same encoder rows (1,324 features) and the t12s standardization",
+  "value_head": "unchanged (LayerNorm, Linear(d, 1)); objective unchanged: BCE of P(acting seat wins) on end-of-turn rows",
+  "rank_head": "on the same pooled global token after the shared LayerNorm: Linear(d, d), GELU, Linear(d, 1) = one score per afterstate row",
+  "plan_score": "weighted mean of the rank score over the plan's rows (one row; a development purchase: one row per non-winning card, deck-prior weights, exactly the rows T12s scored)",
+  "first_move_logit": "logsumexp of the plan scores sharing a first move; softmax over the decision's distinct plan first moves (the prior slot ranks first moves)"
+ },
+ "rank": {
+  "label": "hard: the first move of the search's final choice (sidecar 'chosen', after road bias and the 158k penalty). No KL to the score distribution in this arm (S1 tests soft targets separately); scores are recorded, so a soft arm needs no new data.",
+  "decisions": "contested searched S0 TRAIN decisions (at least two distinct plan first moves); decisions whose choice wins at once are dropped",
+  "loss": "mean over decisions of -log softmax(first-move logits)[label]",
+  "lambda": 1.0,
+  "lambda_rationale": "fixed, no grid: both terms are per-example means in nats (value BCE ~0.55, rank CE ~1.0 over ~4.4 first moves), so 1.0 weighs them evenly per step; the value-retention bar guards against a lambda that hurts the value head, and a grid would triple Ultra MPS time",
+  "batching": "every value step (4,096 rows) also takes ceil(rank fit decisions / steps per epoch) rank decisions, so one pass over the rank decisions per value epoch",
+  "validation_games": 1024,
+  "validation_note": "rank validation = the last 1,024 S0 TRAIN games (31227408-31228431), value validation = the last 5,000 train games of each root; never S0 DEV",
+  "epoch_selection": "lowest val_bce + lambda * val_rank_ce on the validation rows above"
+ },
+ "data": {
+  "value": "t12s's three roots, all train rows, bounded loader (value_arms.load): 14,176,271 rows float16 (value-t15.json memory_note)",
+  "rank": "runs/s0-bulk/train/*/afterstates.npz + sidecar.jsonl (scripts/s0_recorder.py --afterstates)",
+  "s0_split": {"train": [31210000, 18432], "dev": [31230000, 2048]},
+  "s0_shards": {"train": 288, "dev": 32},
+  "seed_check": "python3 scripts/check_seed_blocks.py 31210000 31242047 after git fetch origin: only s0-bulk.json and this file declare the block"
+ },
+ "bar": {
+  "dev_reads": "S0 DEV once, after training; the production report once",
+  "search_agreement": {
+   "metric": "on contested S0 DEV decisions: top-1 first move of the head vs the search's final choice, minus the 158k prior's top-1 (its recorded log_prior) on the same first-move sets; ties take the first first-move in plan order for both",
+   "cluster": "game (each S0 game is its own board), percentile bootstrap 4,000 draws seed 17207, 95% interval",
+   "diff_lo_gt": 0.0,
+   "pass": "point >= 0 and lower bound > 0"
+  },
+  "value_retention": {
+   "metric": "AUC(head net value output) - AUC(t12s) on each standard tiles test root, value_arms_gate.paired_auc (game-clustered, 1,000 resamples, seed 31, 1st-percentile lower bound); BCE reported",
+   "tests": {"original": -0.005, "onpolicy": -0.005, "t13": -0.005},
+   "pass": "every lower bound > -0.005 (the T15 margin)"
+  },
+  "production_menus": "reported, not gated: scripts/tiles_policy_eval.py production on the #387 Release 13 vs catanrl internal DEV decisions (156,756 R13 decisions; prior_swap_filter replay, PR #443 must be merged): pick change rate vs R13, and top-1 / CE vs the played move over the scored plans' first moves for both priors",
+  "bootstrap": {"draws": 4000, "seed": 17207},
+  "on_pass": "passing search_agreement AND value_retention permits a prior-swap gameplay screen vs catanrl (separate declaration with its own power block); not a promotion",
+  "on_fail": "recorded; no screen",
+  "caveat": "the search's choice is mostly the argmax of t12s's own value (median top-2 gap ~0.10 logit) plus the 158k penalty, so a head on t12s's trunk can agree with it by re-deriving the value; agreement is necessary, not sufficient. Only the gameplay screen answers whether it is a better prior."
+ },
+ "evaluation": {
+  "s0dev": ".venv/bin/python scripts/tiles_policy_eval.py s0dev --model runs/tiles-policy-head-v1/tph.pt --s0 runs/s0-bulk --out runs/tiles-policy-head-v1/s0dev.json",
+  "value": ".venv/bin/python scripts/tiles_policy_eval.py value --model runs/tiles-policy-head-v1/tph.pt --runs runs --device mps --out runs/tiles-policy-head-v1/value.json",
+  "production": ".venv/bin/python scripts/tiles_policy_eval.py production --model runs/tiles-policy-head-v1/tph.pt --pilot <#387 pilot dir> --out runs/tiles-policy-head-v1/production.json"
+ },
+ "training": {
+  "host": "ultra MPS (16 GB Mini cannot hold the rows)",
+  "command": ".venv/bin/python scripts/train_tiles_policy.py --config experiments/tiles-policy-head.json --arm tph --runs runs --s0 runs/s0-bulk --out runs/tiles-policy-head-v1 --device mps",
+  "outputs": "runs/tiles-policy-head-v1/tph.pt (value 'state' loads as a value_arms tiles checkpoint; 'rank_state' the head) + tph-train.json; weights stay local, only hashes are committed (tiles_prior_seat.PINS)"
+ },
+ "cost_estimate": "FILLED_BELOW",
+ "note": "Predeclared 2026-12-13 before any S0 bulk game, training or DEV read."
+}

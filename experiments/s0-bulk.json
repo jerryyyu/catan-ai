@@ -1,6 +1,6 @@
 {
  "name": "s0-bulk",
- "status": "predeclared",
+ "status": "ready",
  "stage": "distillation S0 bulk (#172): Release 13 native self-play with search-score sidecars for the S1 search twin",
  "policy": "planner_hybrid_158k",
  "max_turns": 1000,
@@ -37,11 +37,12 @@
  "consumer": {
   "spec": "jerryyyu/catan-ai #172 comment 7664868797; S1 prereg comment 7665273533",
   "splits": "scripts/joint_search_twin_fit.splits(range(31210000, 31228432), range(31230000, 31232048)) (#332)",
-  "reader": "scripts/joint_search_twin_reader.sealed_reader: shards yield (dir, manifest sha256, role, start, count); checked_manifest requires revision == {head: producer, dirty: false}, seed_split == {role: [start, count]}, truncated == 0, rotation 0, tiles_dtype float32, tiles_accel true, net_dtypes float32 (#333)"
+  "reader": "scripts/joint_search_twin_reader.sealed_reader: shards yield (dir, manifest sha256, role, start, count); checked_manifest requires revision == {head: producer, dirty: false}, seed_split == {role: [start, count]}, truncated == 0, rotation 0, tiles_dtype float32, tiles_accel true, net_dtypes float32 (#333)",
+  "tiles_policy_head": "experiments/tiles-policy-head.json: scripts/train_tiles_policy.load_rank reads <shard>/afterstates.npz + sidecar.jsonl (TRAIN); scripts/tiles_policy_eval.py s0dev (DEV)"
  },
  "producer": {
   "script": "scripts/s0_recorder.py",
-  "revision": "the reviewed head of claude/s0-bulk that adds this file (one clean producer commit); the recorder refuses a dirty or non-Cython tree and every shard manifest records revision.head, which S1 binds as checked_manifest(producer=...)",
+  "revision": "the reviewed head of claude/tiles-policy-head that amends this file (one clean producer commit); the recorder refuses a dirty or non-Cython tree and every shard manifest records revision.head, which S1 binds as checked_manifest(producer=...)",
   "pinned_by_hybrid_serving": false,
   "pins": {
    "tiles_dtype": "float32 (t12s value and setup nets; the recorder refuses unless both load as float32)",
@@ -67,15 +68,16 @@
   "files": [
    "replay.actions.jsonl.gz",
    "sidecar.jsonl",
+   "afterstates.npz",
    "manifest.json"
   ],
   "logs": "runs/s0-bulk/logs/<role>-<k>.log",
-  "manifest_fields": "games[] {seed, game_id '<seed>:r0', winner, turns, truncated, decisions, searched, trace_sha256}; per-row obs_sha256 in sidecar.jsonl; replay/sidecar sha256; revision; bot_identity; tiles_dtype; tiles_accel; tiles_kernel; shard; truncated; elapsed_s"
+  "manifest_fields": "games[] {seed, game_id '<seed>:r0', winner, turns, truncated, decisions, searched, trace_sha256}; per-row obs_sha256 in sidecar.jsonl; replay/sidecar sha256; revision; bot_identity; tiles_dtype; tiles_accel; tiles_kernel; shard; truncated; elapsed_s; afterstates {path, sha256, rows, width 1324, dtype float16}"
  },
  "launch": {
   "do_not_run_before": "Codex PASS on this producer head",
   "cwd": "a clean checkout of the producer head on ultra",
-  "command": "mkdir -p runs/s0-bulk/logs && CATAN_TILES_ACCEL=1 .venv/bin/python scripts/cython_run.py -- sh -c '{ seq 0 31 | sed s/^/dev\\ /; seq 0 287 | sed s/^/train\\ /; } | xargs -P 30 -L 1 sh -c \".venv/bin/python scripts/s0_recorder.py --config experiments/s0-bulk.json --tiles-dtype float32 --shard \\$0 \\$1 --out runs/s0-bulk/\\$0/\\$(printf %03d \\$1) > runs/s0-bulk/logs/\\$0-\\$1.log 2>&1\"'"
+  "command": "mkdir -p runs/s0-bulk/logs && CATAN_TILES_ACCEL=1 .venv/bin/python scripts/cython_run.py -- sh -c '{ seq 0 31 | sed s/^/dev\\ /; seq 0 287 | sed s/^/train\\ /; } | xargs -P 30 -L 1 sh -c \".venv/bin/python scripts/s0_recorder.py --config experiments/s0-bulk.json --tiles-dtype float32 --afterstates --shard \\$0 \\$1 --out runs/s0-bulk/\\$0/\\$(printf %03d \\$1) > runs/s0-bulk/logs/\\$0-\\$1.log 2>&1\"'"
  },
  "verification": [
   "per shard: .venv/bin/python scripts/s0_recorder.py --verify runs/s0-bulk/<role>/<NNN> exits 0 and prints rows == manifest.sidecar.rows",
@@ -84,7 +86,7 @@
   "seal: write runs/s0-bulk/index.json listing (dir, manifest sha256, role, start, count) per shard, the receipt S1 passes to sealed_reader",
   "consumer smoke: #333 sealed_reader over the index completes one pass (S1 side, after merge of #332/#333)"
  ],
- "memory_bound": "a shard buffers at most 64 games: about 26k sidecar rows (~27 MB JSON at ~0.42 MB/game from the fixture), well under 1 GB per worker; verify_join holds one shard's rows",
+ "memory_bound": "a shard buffers at most 64 games: about 26k sidecar rows (~27 MB JSON at ~0.42 MB/game from the fixture), well under 1 GB per worker; verify_join holds one shard's rows; afterstates add ~SMOKE_MB per game held per shard until the shard ends (float16 rows)",
  "cost_estimate": {
   "basis": "fixture float32: 121.9 s / 6 games on one Mini worker (20.3 s/game; 80.9 s at c759616 = 13.5 s/game)",
   "worker_hours": "20,480 games x 13.5-20.3 s = 77-116 worker-hours",
@@ -92,5 +94,7 @@
   "disk": "~9 GB sidecars, ~20 MB replays"
  },
  "seed_check": "python3 scripts/check_seed_blocks.py 31210000 31242047 after git fetch origin: no overlap beyond this config",
- "note": "Declared 2026-12-12 before any bulk game. Declaration and producer sharding/pin changes only; not launched."
+ "note": "Declared 2026-12-12 before any bulk game. Declaration and producer sharding/pin changes only; not launched.",
+ "status_note": "Amended 2026-12-13 before any bulk game (experiments/tiles-policy-head.json): the producer also writes afterstates.npz (scripts/s0_recorder.py --afterstates), the encoder rows T12s scored for every plan of every contested searched decision, so the plan-ranking head trains without replaying the corpus (Jerry 2026-12-10 no-replay rule). Traces, sidecars and replays are unchanged by the flag (tests/test_s0_recorder.py). Ready to launch after Codex PASS on the amended producer head.",
+ "afterstates": true
 }
