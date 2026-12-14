@@ -1,0 +1,151 @@
+{
+  "kind": "openhex-arena",
+  "name": "no-offer-dev",
+  "role": "dev",
+  "status": "ready",
+  "status_note": "The arena refuses any status but 'ready'. Jerry flips status to 'ready' (no other field changes) to launch; until then no game under this declaration exists or may be produced.",
+  "stage": "dev (paired OpenHex arena STRENGTH screen in two fields; control = Release 13 planner_hybrid_158k): NO-OFFER (Release 13 that never makes a proactive player-trade offer) vs Release 13; primary field 3x catanrl",
+  "declared": "2026-12-13, before any game of this declaration. Only small engine-native test fixtures (tests/test_no_offer.py) and the production trace-hash check (scripts/trace_hash.py, seed 2690000, 16 self-play games) were played; no arena game.",
+  "amendments": [
+    "2026-12-13, before any game (Codex HOLD on #442): float32 Accelerate per #323. Added tiles_dtype float32, tiles_accel true and tiles_qualification; launch and admit_only run with CATAN_TILES_ACCEL=1 under scripts/cython_run.py; precision rewritten. Seeds, matchups, gate and power unchanged."
+  ],
+  "decision": "Reset step 2 pilot (PR #438, scripts/loss_attribution_crl.py, 40 games): catanrl disagrees with production on 65% of trade decisions (about 24 per game), dominated by production making a trade offer where catanrl would end its turn (545 of the disagreements). Release 13 wins about 15-16% vs 3x catanrl (fair share 25%). This screen tests directly whether removing proactive offers helps.",
+  "hypothesis": "Release 13 without proactive player-trade offers beats Release 13 by at least +1.5 pp win rate against 3x catanrl (F-crl). F-prod (3x Release 13) is reported with the same bar, not gated.",
+  "candidate": "ours:planner_hybrid_158k_no_offer = Release 13 (scripts.joint_rank.ServingPlanner, u158 0f60c29f..., picker {width 4, depth 5, prior_weight .05, max_penalty .15}) with no_offer.NoOfferMixin in front: the end-of-turn offer step (_end_of_turn_offer, the only source of proactive offer_trade in Release 13) is the identity, so a served offer no longer short-circuits the value-net plan pick, which then plays its best plan over the unchanged candidate menu (T12s scoring + policy-prior rerank); an empty plan ends the turn. Responses to opponents' offers, bank/port trades and every other decision are the release's code path.",
+  "control": "ours:planner_hybrid_158k (Release 13, served; hybrid_serving.RELEASES pins u158 npz 0f60c29f... and meta 00453f28...)",
+  "family": {
+    "multiplicity_note": "Own family of one gated test: only F-crl is gated, so the gate's LCB is one-sided at alpha .05 (multiplicity 1). F-prod is reported descriptively (point and LCB at the same alpha) and never gates. Separate from the devcard family (devcard-d1/d2/d12-dev, multiplicity 3) and from every other screen.",
+    "siblings": [
+      "no-offer-dev"
+    ]
+  },
+  "multiplicity": 1,
+  "seeds": [
+    16150000,
+    1024
+  ],
+  "seed_check": "All 665 remote refs (git fetch origin 2026-12-13), faster equivalent of scripts/check_seed_blocks.py: every experiments/*.json blob at every remote tip, read once per unique blob (394) through git cat-file and parsed with check_seed_blocks.declared. 16150000-16151023 overlaps nothing. 16140000+1024 was rejected first: it overlaps openhex-cardcount-r13-dev (16140000+896, claude/openhex-card-counting). Nearest declared blocks: 16140000-16140895 and 16200000-16200009 (loss-attribution-crl). The in-tree check (tests/test_no_offer.py, check_seed_blocks --tree) also passes. Rerun scripts/check_seed_blocks.py after git fetch origin immediately before the status flips to ready.",
+  "tiles_dtype": "float32",
+  "tiles_accel": true,
+  "tiles_qualification": {
+    "seed": 16151024,
+    "games": 8,
+    "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles, run by admission and --admit-only): for each ours policy (planner_hybrid_158k, planner_hybrid_158k_no_offer), 8 seeded native self-play games' action traces (scripts/t14_preflight.traces) under float64 NumPy and float32 Accelerate must be identical, else admission refuses. Seeds 16151024-16151031: free on all 666 remote refs (same fast blob scan as seed_check), adjacent to and disjoint from the arena block."
+  },
+  "max_actions": 5000,
+  "ladder_config": {
+    "victory_points": 10,
+    "discard_limit": 7,
+    "num_players": 4,
+    "robber_mode": "normal",
+    "dice_mode": "random"
+  },
+  "fields": {
+    "F-crl": "3x catanrl-greedy: the qualified pinned public catanrl 4p release in its OpenHex v2 tight-batch seat (tools/openhex/catanrl.py; docs/CONTRACT.md 'Greedy seat for new screens'). PRIMARY.",
+    "F-prod": "3x Release 13 (ours:planner_hybrid_158k). Reported, not gated."
+  },
+  "artifacts": {},
+  "matchups": [
+    {
+      "name": "crl-arm",
+      "candidate": "ours:planner_hybrid_158k_no_offer",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+      ]
+    },
+    {
+      "name": "crl-ctl",
+      "candidate": "ours:planner_hybrid_158k",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+      ]
+    },
+    {
+      "name": "prod-arm",
+      "candidate": "ours:planner_hybrid_158k_no_offer",
+      "opponents": [
+        "ours:planner_hybrid_158k",
+        "ours:planner_hybrid_158k",
+        "ours:planner_hybrid_158k"
+      ]
+    },
+    {
+      "name": "prod-ctl",
+      "candidate": "ours:planner_hybrid_158k",
+      "opponents": [
+        "ours:planner_hybrid_158k",
+        "ours:planner_hybrid_158k",
+        "ours:planner_hybrid_158k"
+      ]
+    }
+  ],
+  "analysis": {
+    "alpha": 0.05,
+    "variance_floor": 0.25
+  },
+  "pairing": "scripts/openhex_arena.py --verdict: seed-clustered paired normal per field (<field>-arm vs <field>-ctl), one-sided alpha .05, SD floor .25, identical seeds, lineups, source and backend; clean tree required (gate_eligible)",
+  "gates": [
+    {
+      "field": "F-crl",
+      "candidate": "crl-arm",
+      "control": "crl-ctl",
+      "min_lcb": 0.0,
+      "min_point": 0.015,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.03,
+      "planning_sigma": 0.27,
+      "meaning": "NO-OFFER GATE (no-offer vs Release 13) in F-crl: paired point lift >= +1.5 pp and paired LCB > 0 at one-sided alpha .05 (family of one), 0 rejected actions, per-decision p95 <= 2 s."
+    }
+  ],
+  "reported": [
+    {
+      "field": "F-prod",
+      "candidate": "prod-arm",
+      "control": "prod-ctl"
+    }
+  ],
+  "reported_reading": "F-prod uses the same bar style for reading only: point >= +1.5 pp with LCB > 0 at alpha .05 reads as 'also helps vs Release 13'; LCB below -1.5 pp reads as 'offers matter against our own field' (a field-dependent effect, recorded as a limitation of any later serving case). Neither reading changes the gate.",
+  "gate_rule": "PASS only if the F-crl gate passes (tools/openhex/arena.verdict: gate_eligible, lcb, point, p95_ms, rejected_actions). Fixed now, never changed after any result.",
+  "power": {
+    "power": 0.8,
+    "alternative_effect": 0.03,
+    "planning_sigma": 0.27,
+    "gates": {
+      "F-crl": {
+        "alternative": 0.03,
+        "planning_sigma": 0.27,
+        "pass_probability_at_1024": 0.9623,
+        "pass_probability_at_bar_+0.015": 0.5,
+        "point_threshold_at_1024": 0.015
+      }
+    },
+    "joint_pass_probability_at_alternative": 0.9623,
+    "joint_pass_probability_at_bar": 0.5,
+    "required_seeds_for_0.8": 512,
+    "planning_sigma_source": "As devcard-d2-dev: paired per-seed SD (tools/openhex/arena.pair) of every candidate-vs-control pair in the latest completed two-field arena receipts, /Users/jerryyu/catan-receipts/critic-trades-v1 (1024 seeds each): prod 0.183-0.196, crl 0.211-0.220. scripts/screen_power.py reads evaluator receipts only, so the arena pairs were read directly. Planned at 0.27: above every measured SD and the 0.25 floor.",
+    "method": "catan_ai.power.family_pass_probability, paired_normal, one panel (F-crl), multiplicity 1 (alpha .05), gate {minimum_paired_win_lift 0.015, minimum_paired_lcb 0} at true lift 0.03, variance floor .25; enforced at admission by tools/openhex/arena.check_power (refuses below power)",
+    "note": "1,024 seeds (512 would give 0.808, too close to the 0.8 floor; 1,024 matches the devcard screens and tightens the reported F-prod interval). At 1,024 seeds the +1.5 pp point bar binds (LCB > 0 needs about +1.39 pp). The alternative +3 pp passes with 0.962; a true lift equal to the bar passes with 0.5."
+  },
+  "transfer_check": "Arena results here are OpenHex-bridge results. Before any promotion, a PASS needs a native (solo, engine-native) transfer check of the same arm vs Release 13 (#315/#316), declared separately.",
+  "admission": {
+    "enforced_by": "scripts/openhex_arena.py -> tools/openhex/arena.admit before any game (rc 2 on refusal)",
+    "checks": "no artifacts are declared; every ours seat loads under CATAN_ARENA_STRICT=1: Release 13 seats (control and candidate) verify the u158 export, its metadata and the hash-pinned joint_* / tools.openhex dependencies (hybrid_serving.resolve), the t12s and P1 nets against value_arms_serving.RELEASE_NPZ, and seal admission_identity (the candidate adds proactive_offers 'no-offer-v1'); every catanrl seat is verified by tools/openhex/catanrl.identity and sealed; the seed count reaches power.power; tiles (scripts/openhex_arena.bind_tiles, before admit): refuses unless CATAN_TILES_ACCEL=1, the verified Accelerate binary is active and recorded in provenance, and the matched float64/float32 trace qualification passes for both policies; then CATAN_ARENA_TILES_DTYPE=float32 is set, inherited by every spawned worker, and catan_ai.bots.make_policy builds every ours seat (admission and each worker) under use_tiles_dtype('float32') and refuses unless its T12s and P1 nets attest float32 + accelerate (catan_ai.arena_tiles.attest). The record (dtype, binary sha256, per-policy identities, qualification hashes) is sealed into every receipt as admission.tiles.",
+    "admit_only": "CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_arena.py --admit-only experiments/no-offer-dev.json",
+    "launch": "CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_arena.py --config experiments/no-offer-dev.json --out runs/no-offer-dev-v1 --workers 16",
+    "verdict": "python scripts/openhex_arena.py --verdict experiments/no-offer-dev.json runs/no-offer-dev-v1 --out runs/no-offer-dev-v1/verdict.json",
+    "local_install": "the launching tree needs checkpoints/u158.npz (Release 13, never committed), the t12s and P1 exports, and the untracked catanrl install (runs/external/catanrl, runs/external/catanrl-openhex-v2, runs/catanrl-local-critics/critic-v1.py) or admission refuses."
+  },
+  "latency": {
+    "gate": "per-decision p95 <= 2000 ms for the gated candidate (arena.verdict)",
+    "reference": "engine-native smoke, pure-Python engine, candidate at seat 0 vs 3x Release 13, seeds 7 and 11: full games of 271 and 495 decisions in 2.0 s and 4.2 s (all four seats). The candidate skips the offer ranking, so its per-decision cost is at most the control's plus one plan pick on turns where the served path would have offered."
+  },
+  "cost": "4 matchups x 1024 seeds x 4 rotations = 16,384 games. Estimate on 16 workers from the critic-trades-v1 arena receipts (30 workers, Cython: about 14 games/min/worker in the catanrl field and 28 in the production field) scaled to 16 workers and allowing up to 2x for the Release 13 policy prior: about 2 x 4096 / 225 = 36 min (F-crl) + 2 x 4096 / 450 = 18 min (F-prod) = about 1 h, up to about 2 h.",
+  "limitations": "Removing offers also removes the planner's only way to acquire cards from opponents on its own turn; the bank/port trades stay. Opponents' offers are still answered by the release's response path. The candidate's plan pick runs on turns where production would have short-circuited to an offer, so the candidate also differs from production in which plan it plays on those turns, by design (best non-offer plan).",
+  "next": "PASS: the arm needs the native transfer check (transfer_check); any serving change is Jerry's decision. FAIL: recorded; the reported F-prod reading and the pilot attribution guide any narrower offer rule under a new declaration.",
+  "precision": "float32 on Apple Accelerate for the T12s value net and the P1 placement net in both arms and every Release 13 seat (#323 default for new runs; production stays float64). Bound only by this declaration (tiles_dtype/tiles_accel); every other config and historical identity keeps float64. Qualified by the matched trace control (tiles_qualification) and attested per seat in admission and in each worker. The Release 13 joint policy prior (torch) is unchanged. Candidate and control share precision, so the comparison measures only the offer change."
+}
