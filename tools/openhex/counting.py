@@ -30,6 +30,12 @@ are public: OpenHex's filtered state keeps ``pendingAction.players`` (color -> c
 seat, as anyone can count hands over seven. ``public_debts`` reads exactly that field, and ``counted_view``
 restores the other seats' debts at a discard decision (``unified_graph_features`` sums all debts; the
 belief world copies the dict).
+
+Concurrent discards. OpenHex takes every debtor's discard in any order, so the stream we read at our discard
+decision can already hold another debtor's discard that the state we decide on predates (R14 ladder game
+``7488e74d560b461b``: two ``CountingError`` fallbacks, both at several-debtor 7s). Until we discard the game
+cannot move on, so only other seats' discards can follow that state: ``counted_events`` drops those trailing
+per-card discard events until the counts meet the view's hand sizes, which is the history at that state.
 """
 from __future__ import annotations
 
@@ -192,8 +198,9 @@ def reader(fetch, order, board, me: str):
     return read
 
 
-def _pending_own_discards(history: CountedHistory, view) -> list[dict]:
-    """Per-card discard events for cards our seat already chose in this discard decision.
+def _pending_own_discards(history: CountedHistory, view, counts: list[int]) -> list[dict]:
+    """Per-card discard events for cards our seat already chose in this discard decision (``counts``: the
+    hand sizes before them).
 
     ``Bridge._discard`` asks the policy once per card on a game where its earlier choices are applied;
     native observations at those steps carry our earlier per-card discard events.
@@ -206,7 +213,7 @@ def _pending_own_discards(history: CountedHistory, view) -> list[dict]:
     gone = {r: held[r] - now[r] for r in held}
     if any(n < 0 for n in gone.values()):
         raise CountingError(f'own hand {now} exceeds the counted hand {held}')
-    out, counts = [], list(history.counts)
+    out, counts = [], list(counts)
     for resource, n in sorted(gone.items()):
         for _ in range(n):
             counts[me] -= 1
@@ -220,9 +227,16 @@ def _pending_own_discards(history: CountedHistory, view) -> list[dict]:
 
 def counted_events(history: CountedHistory, view) -> tuple[dict, ...]:
     """The counted history for ``view`` (the reconstructed observation), verified against it."""
-    events = [*history.events, *_pending_own_discards(history, view)]
-    counts = events[-1]['counts'] if events else [0] * 4
     sizes = [p.resource_count for p in view.players]
+    events = list(history.events)
+    if view.phase == 'discard':
+        # Another debtor's discard the state predates (module docstring): the history at the state ends before it
+        while (events and events[-1]['seat'] != history.me and events[-1]['action']['type'] == 'discard'
+               and events[-1]['counts'][events[-1]['seat']] < sizes[events[-1]['seat']]):
+            events.pop()
+    base = events[-1]['counts'] if events else [0] * 4
+    events += _pending_own_discards(history, view, base)
+    counts = events[-1]['counts'] if events else [0] * 4
     if list(counts) != sizes:
         raise CountingError(f'counted hand sizes {counts} differ from the view {sizes}')
     hand = {r.value: 0 for r in RESOURCES}
