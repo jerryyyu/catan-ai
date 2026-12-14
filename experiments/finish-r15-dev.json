@@ -1,0 +1,189 @@
+{
+  "kind": "openhex-arena",
+  "name": "finish-r15-dev",
+  "role": "dev",
+  "status": "ready",
+  "status_note": "Jerry 2026-12-14 asked for this screen to be built and predeclared ('Yea 5 point bar seems too high, let's try it again'). The arena refuses any status but 'ready'. Launch follows Codex review of this declaration; it has not been run.",
+  "stage": "DEV screen (paired OpenHex arena STRENGTH; control = the Release 15 seat): Release 15 + endgame finishing (exact this-turn win + next-turn finish search) vs Release 15",
+  "declared": "2026-12-14, before any game of this declaration. Played so far: unit/seat tests (tests/test_finish_r15.py, tests/test_r15_fin_seat.py; constructed positions and seeded games vs native:random, not measurements), the descriptive audit experiments/finish-audit-r15-v1.json (Release 15 alone, no candidate game; it sizes this screen) and a latency smoke of the candidate seat on test boards 306-313 (32 games vs catanrl, not a receipt, outcome not read for any decision).",
+  "amendments": [],
+  "decision": "Jerry 2026-12-14: revive endgame finishing on top of Release 15 against today's bar (+1.0 pp, LB > 0) instead of the old +5 pp bar. Promotion is Jerry's call.",
+  "history": {
+    "planner_finish (2026-10-31, finish-powered-dev-v2)": "endgame finishing search vs planner_robber: +.025 / +.020, FAIL against the then bar",
+    "planner_finish_next (2026-11-03, board row 5)": "next-turn finish search vs planner_offer_accept: +.016 / +.020 / +.020, FAIL against the old +5 pp bar",
+    "note": "Both were consistently positive; the bar was far above today's DEV bars (+1.0 to +1.5 pp)."
+  },
+  "audit_evidence": {
+    "receipt": "runs/finish-audit-r15-v1/receipt.json (local; scripts/finish_audit.py, cython, source d1d8e0f clean, 256 games Release 15 vs 3x catanrl, seeds 16900000+64 x 4 rotations, 0 truncated, 0 crashes, 256 s on the Mini x 6)",
+    "frequency": "Release 15 won 54/256 (21.1%). 164/256 games reach >= 7 own points; 726 of 4,448 of our turns (16.3%) are at >= 7; 2,598 probed decisions (1,215 at >= 8).",
+    "exact_wins": "A certain this-turn win existed on 54 turns; Release 15 missed 3 (all longest-road claims via bank trades + roads; 2 of those games were won later, 1 lost: 16900059 r1). The variant's 4,000-node cap found every win the 200,000-node audit search found (0 misses; 46 capped searches, 3 audit-capped).",
+    "next_turn_gap": "Best next-turn finish chance minus Release 15's (decisions without an exact win): at >= 8, median 0, p90 .031, p95 .094, p99 .344; 7.85% of decisions > .05, 4.9% > .10. At >= 7: 5.2% > .05.",
+    "plausible_cost": "7 of 202 lost games had a missed exact win or a >= .05 gap at >= 8 within one round of the end.",
+    "defence": "875 opponent turns start with that opponent at >= 8 true points; the leader won on 175. On our previous turn we moved the robber in 252 (on the leader's best tile in 78), a knight was available in 205; we accepted 165 trades from that leader since its previous turn (35 before it won). Descriptive; the variant does not change defence.",
+    "change_rate": "The variant would act differently in 42/256 seat-games (16.4%); excluding exact-line reorderings of turns Release 15 won anyway, 35/256 (13.7%, Wilson 95% 10.0-18.4%): 3 exact, 43 next-turn override decisions.",
+    "predeclared_rules_applied": "Margin: 7.85% of >= 8 decisions have gap > .05 (< 25%), so FINISH_MARGIN stays .05. Exact cap: the variant cap missed no audit win, so EXACT_NODES stays 4,000. Both decided from the audit before this declaration.",
+    "missed_win_16900059_r1_t58": "The one missed certain win in a lost game (tests/fixtures/finish_16900059_r1_t58.json, replayed from the audit with an identical action trace 0a8b7286...). Release 15 played a knight at 6 points (largest army -> 8; the exact check starts at 7, so nothing ran before it), then at 8 points with brick 3, wool 1, ore 6: the certain line was ore->lumber, ore->lumber, road 47-48, road 47-49 (longest road, 10). Release 15 played the first ore->lumber, then ore->grain and a settlement at 51 (9 points), offered brick for lumber, and ended the turn; white won on turn 73. Cause: Release 15 has no explicit win check; its value net ranks the settlement plan (9 VP and production) above the two-road longest-road claim, and each decision re-plans from scratch, so the first trade it shared with the winning line did not commit it to the roads. The variant plays the whole line (tests/test_finish_r15.py::test_16900059_r1_t58_*: followed through with an intermediate non-actions decision in between, and re-found from Release 15's own post-trade state)."
+  },
+  "hypothesis": "Release 15 + finishing beats Release 15 by at least +1.0 pp win rate against three catanrl-greedy seats.",
+  "candidate": "plugin:scripts.value_swap_seat:make_r15_fin_seat:checkpoints/value-t15c = scripts/value_swap_seat.make_r15_seat (decide_counted.policy_seat on R14_POLICY planner_hybrid_158k_d12, strict openhex-card-counting-v2 CountedBridge, t15c value net) with every per-game policy built on FIN_BASE planner_hybrid_158k_d12_fin: the Release 15 planner (same constructor, RNG draws and weights) with scripts/finish_r15.FinishMixin composed in front. (1) At >= 7 own points (VP cards included) in roll / actions / free_roads: an exact search over this turn's builds, bank/port trades against the certain bank floor, knight / Road Building / Year of Plenty plays (no purchases, monopoly or steals; awards and VP cards through the engine's win check) on the public projection; a found win is played and followed through while legal (robber / steal / discard left to Release 15). (2) Else at >= 8 in the actions phase: the 2026-11-03 next-turn finish estimate on the card-counted world, overriding Release 15's build / trade / purchase / end-turn only when the best candidate's next-turn win chance is >= .05 higher. Every other decision is Release 15's.",
+  "control": "plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c (Release 15 exactly as in experiments/r15-heldout.json)",
+  "constants": {
+    "EXACT_POINTS": 7,
+    "EXACT_DEPTH": 12,
+    "EXACT_NODES": 4000,
+    "FINISH_POINTS": 8,
+    "FINISH_DEPTH": 3,
+    "FINISH_NODES": 32,
+    "FINISH_SAMPLES": 128,
+    "FINISH_MARGIN": 0.05,
+    "VP_SHARE": 0.2,
+    "declared": "2026-12-14 (scripts/finish_r15.py at d1d8e0f, before the audit ran); revised before any screen game: a stored exact line is kept through any intermediate non-actions decision of the same turn (Release 15 decides it), not only robber/steal/discard. Numeric constants unchanged by the audit's predeclared rules."
+  },
+  "policy_identity_note": "Arena admission seals plugin seats by artifact pin; the factory name fixes the base (value_swap_seat.FACTORY_BASES: make_r15_fin_seat -> planner_hybrid_158k_d12_fin, make_r15_seat -> planner_hybrid_158k_d12) and value_swap_seat.PINS fixes the net. tests/test_r15_fin_seat.py: the fin seat routes to (t15c, FIN_BASE) for qualification and attestation; the built planner is the R15 planner with FinishMixin in front (same cfg, model, net, RNG state; admission_identity adds 'finish'); finishing off it plays action for action as Release 15 in native self-play and in full arena games; finishing on, arena games are healthy and it counts strictly with 0 fallbacks. tests/test_finish_r15.py: constructed wins (trade -> trade -> city, VP card in hand, Year of Plenty -> city, knight + city, pre-roll knight) found and followed legally step by step; uncertain lines (bank shortage, monopoly, purchase) refused; a stale step is dropped; plans and next-turn values unchanged under redealt hidden hands. No pinned file is edited (the module lives in scripts/, outside the source-bound parameter checkpoint and hybrid_serving.DEPENDENCIES).",
+  "family": {
+    "multiplicity_note": "Family of one: F-crl is the only gate; F-prod is reported only.",
+    "siblings": [
+      "finish-r15-dev"
+    ]
+  },
+  "multiplicity": 1,
+  "seeds": [
+    16910000,
+    2112
+  ],
+  "seed_check": "Batched scan after git fetch origin 2026-12-14 (git cat-file --batch over every refs/remotes/origin/*:experiments/*.json, parsed with check_seed_blocks.declared; arena 'seeds' blocks widened to 4 rotations): 401 remote refs, 425 unique blobs, 665 intervals, 0 overlaps with 16900000-16960000 (finish-audit-r15-v1 16900000-16900255, this arena block 16910000+2112 x 4 rotations to 16918447, tiles qualification 16918448+8). Nearest declared below: 16800319 (habit-forks-crl-v1); above: 17100000 (value-data-gs). scripts/check_seed_blocks.py --tree confirms this tree. Rerun immediately before launch.",
+  "tiles_dtype": "float32",
+  "tiles_accel": true,
+  "tiles_qualification": {
+    "seed": 16918448,
+    "games": 8,
+    "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles, run by admission and --admit-only): both value-swap plugin seats (make_r15_seat and make_r15_fin_seat on checkpoints/value-t15c, routed by openhex_arena._swap_seats -> value_swap_seat.traces / make_planner with their FACTORY_BASES base, as #450 routes plugin seats) play 8 seeded native self-play games under float64 NumPy and float32 Accelerate; identical traces or admission refuses. Each is then built float32 and attested (t15c net and setup net) and sealed into admission.tiles. Seeds 16918448-16918455: adjacent to and disjoint from the arena block.",
+    "preflight": "PENDING"
+  },
+  "max_actions": 5000,
+  "ladder_config": {
+    "victory_points": 10,
+    "discard_limit": 7,
+    "num_players": 4,
+    "robber_mode": "normal",
+    "dice_mode": "random"
+  },
+  "fields": {
+    "F-crl": "3x catanrl-greedy: the qualified pinned public catanrl 4p release in its OpenHex v2 tight-batch seat (tools/openhex/catanrl.py). PRIMARY, gated.",
+    "F-prod": "3x Release 15 (make_r15_seat on t15c). Secondary, reported only."
+  },
+  "artifacts": {
+    "value": {
+      "stem": "checkpoints/value-t15c",
+      "npz_sha256": "e4781540472d6ea5e830e7102cd00ebe7688455c78af0157fd9269680ebee5a9",
+      "meta_sha256": "745958bcd440dd44420fc6a1c473c6c46c57ec639027918ef41413d1e0a77a96"
+    },
+    "r13": {
+      "stem": "checkpoints/u158",
+      "npz_sha256": "0f60c29f02fcf25a9c4444062bb6394ca7e14bf879ae4e3652a20c18e653c7b4",
+      "meta_sha256": "00453f286a71ed2fb2d01a4b2bac16487a4b6b763ea1414fc328ed5c0092181a"
+    }
+  },
+  "matchups": [
+    {
+      "name": "crl-arm",
+      "candidate": "plugin:scripts.value_swap_seat:make_r15_fin_seat:checkpoints/value-t15c",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+      ]
+    },
+    {
+      "name": "crl-ctl",
+      "candidate": "plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+      ]
+    },
+    {
+      "name": "prod-arm",
+      "candidate": "plugin:scripts.value_swap_seat:make_r15_fin_seat:checkpoints/value-t15c",
+      "opponents": [
+        "plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c",
+        "plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c",
+        "plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c"
+      ]
+    },
+    {
+      "name": "prod-ctl",
+      "candidate": "plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c",
+      "opponents": [
+        "plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c",
+        "plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c",
+        "plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c"
+      ]
+    }
+  ],
+  "analysis": {
+    "alpha": 0.05,
+    "variance_floor": 0.25
+  },
+  "pairing": "scripts/openhex_arena.py --verdict: seed-clustered paired normal per field (<field>-arm vs <field>-ctl), one-sided alpha .05, SD floor .25, identical seeds, lineups, source and backend; clean tree required (gate_eligible)",
+  "gates": [
+    {
+      "field": "F-crl",
+      "candidate": "crl-arm",
+      "control": "crl-ctl",
+      "min_lcb": 0.0,
+      "min_point": 0.01,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.015,
+      "planning_sigma": 0.27,
+      "meaning": "FINISH DEV GATE in F-crl: paired point lift >= +1.0 pp and paired LCB > 0 at one-sided alpha .05 (family of one), 0 rejected actions, per-decision p95 <= 2 s."
+    }
+  ],
+  "reported": [
+    {
+      "field": "F-prod",
+      "candidate": "prod-arm",
+      "control": "prod-ctl",
+      "bar": "read with the same bar (point >= +1.0 pp, LCB > 0 at one-sided .05); descriptive only"
+    }
+  ],
+  "gate_rule": "PASS only if the F-crl gate passes. F-prod is descriptive and never gates. Fixed now, never changed after any result. One run; no re-test without a new owner decision.",
+  "power": {
+    "power": 0.8,
+    "alternative_effect": 0.015,
+    "planning_sigma": 0.27,
+    "pass_probability_at_alternative": 0.8026,
+    "pass_probability_at_+0.0125": 0.6648,
+    "pass_probability_at_+0.0175": 0.8991,
+    "pass_probability_at_+0.02": 0.9556,
+    "pass_probability_at_bar_+0.01": 0.5,
+    "point_threshold_at_2112": 0.01,
+    "pass_probability_at_2048": 0.799,
+    "alternative_source": "The audit's material change rate is 13.7% of seat-games (Wilson lower bound 10.0%). +1.5 pp overall means about +11 pp win rate in the changed games (+15 pp at the lower bound). For scale: planner_finish_next measured +1.6 to +2.0 pp on a weaker base, and the audit puts 3 missed certain wins (1 lost game, ~+0.4 pp alone) plus 43 next-turn overrides in 256 games. An honest prior is +1.0 to +1.5 pp, so this design is powered only for the upper part of that range.",
+    "seeds_beyond_4096": "Yes for smaller effects: 0.8 power at +1.25 pp needs about 8,263 seeds (8,192 gives 0.799); at +1.0 pp (= the point bar) no seed count reaches 0.8. 4,096 seeds give 0.882 at +1.5 pp and 0.723 at +1.25 pp. Declared at 2,112 (the d3-card-trade-dev precedent); a larger block is Jerry's call before launch.",
+    "planning_sigma_source": "As r15-heldout / d3-card-trade-dev: paired per-seed SD of the catanrl tight-batch field in the latest completed two-field arena receipts 0.2106-0.2198; planned at 0.27. Arm and control share seeds and are deterministic up to the first changed decision, so the true paired SD should be lower (86% of seat-games never change), but the .25 SD floor binds; no credit is taken.",
+    "method": "catan_ai.power.family_pass_probability, paired_normal, one gate, multiplicity 1 (alpha .05), gates {minimum_paired_win_lift 0.01, minimum_paired_lcb 0} at true lift 0.015, variance floor .25; enforced at admission by tools/openhex/arena.check_power"
+  },
+  "precision": "float32 on Apple Accelerate for the t15c value net and the P1 placement net in every Release 15 seat (#323 default for new runs). Bound only by this declaration, qualified by the matched trace control for both plugin seats and attested in admission and each worker. The finishing search uses no net. Candidate and control share precision.",
+  "transfer_check": "Arena results are OpenHex-bridge results; no native transfer check is run by this declaration. Whether one is needed is Jerry's call.",
+  "admission": {
+    "enforced_by": "scripts/openhex_arena.py -> bind_tiles then tools/openhex/arena.admit before any game (rc 2 on refusal)",
+    "checks": "artifacts.value matches checkpoints/value-t15c and artifacts.r13 matches checkpoints/u158; both plugin seats re-check value_swap_seat.PINS and build planner_hybrid_158k_d12 through devcard_planner.make (hybrid_serving.resolve re-verifies u158, the pinned dependencies and torch); the candidate adds finish_r15.FinishMixin; catanrl seats are verified by catanrl.identity; the seed count reaches power.power; bind_tiles qualifies and attests both value-swap seats.",
+    "admit_only": "CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_arena.py --admit-only experiments/finish-r15-dev.json",
+    "launch": "CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_arena.py --config experiments/finish-r15-dev.json --out runs/finish-r15-dev-v1 --workers 30",
+    "verdict": "python scripts/openhex_arena.py --verdict experiments/finish-r15-dev.json runs/finish-r15-dev-v1 --out runs/finish-r15-dev-v1/verdict.json",
+    "local_install": "the launching tree needs checkpoints/u158, value-t15c, value_tiles_va_t12s and value_tiles_va_p1 (npz + meta), the local OpenHex reference (runs/external/openhex) and the untracked catanrl install (runs/external/catanrl, runs/external/catanrl-openhex-v2, runs/catanrl-local-critics), or admission refuses."
+  },
+  "source": "Runs from a clean checkout of the commit carrying this declaration (gate_eligible requires a clean tree).",
+  "latency": {
+    "gate": "per-decision p95 <= 2000 ms for the gated candidate (arena.verdict)",
+    "measured": "Audit (2,598 probed decisions at >= 7, Mini cython): variant's added time p50 1.1 ms, p95 120 ms, p99 332 ms, max 742 ms; Release 15 + variant p95 181 ms, p99 415 ms, max 908 ms. Candidate seat smoke (32 games vs catanrl, boards 306-313, all 3,063 of our decisions, float64): p50 5.1 ms, p95 64 ms, p99 137 ms, p99.9 372 ms, max 618 ms; 0 rejected actions."
+  },
+  "cost": "4 matchups x 2112 seeds x 4 rotations = 33,792 games.",
+  "runtime": "Unmeasured for this lineup; same game count and seat types as r15-heldout plus the finishing search (adds ~20 ms mean only at >= 7 points). Plan for most of a day on ultra x 30.",
+  "limitations": "Exact wins exclude monopoly (estimated hands), purchases and steals, and are exhaustive only to 12 actions / 4,000 nodes (46 of 2,598 audit probes capped without a miss). The next-turn estimate ignores opponents, robber moves, awards and later development draws (unchanged from 2026-11-03). Defence (robber on the leader, declining its trades) is measured by the audit but not changed by the variant.",
+  "consequence": "PASS: supports a Release 15 + finishing candidate (held-out confirmation and promotion are Jerry's call). FAIL: Release 15 unchanged; recorded as a result; no re-test without a new owner decision.",
+  "note": "Predeclared 2026-12-14 before any screen game."
+}

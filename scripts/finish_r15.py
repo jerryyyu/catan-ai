@@ -49,7 +49,6 @@ VP_SHARE = 5 / 25
 EXACT_PHASES = ('roll', 'actions', 'free_roads')
 EXACT_CARDS = ('knight', 'road_building', 'year_of_plenty')
 NEXT_KINDS = ('build_city', 'build_settlement', 'build_road', 'bank_trade', 'buy_development')
-SERVED_PHASES = ('robber', 'steal', 'discard')
 _PRIORITY = {'build_city': 0, 'build_settlement': 1, 'play_development': 2, 'bank_trade': 3, 'build_road': 4}
 
 
@@ -283,8 +282,10 @@ class FinishMixin:
                     self._fin_plan = (turn, owner, steps[1:]) if len(steps) > 1 else None
                     stats['followed'] += 1
                     return dict(steps[0])
-                if view.phase in SERVED_PHASES:
-                    return super().choose(view, seat)   # a knight's robber / steal, a discard: Release 15 decides
+                if view.phase not in EXACT_PHASES:
+                    # an intermediate decision inside the turn (a knight's robber / steal, a discard, a trade
+                    # response): Release 15 decides and the line stays stored for the next actions decision
+                    return super().choose(view, seat)
             stats['dropped'] += turn == view.turn and owner == seat and bool(steps)
             self._fin_plan = None
         if view.phase not in EXACT_PHASES or own_points(view, seat) < EXACT_POINTS:

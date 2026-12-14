@@ -193,3 +193,91 @@ def test_next_turn_values_are_probabilities_and_ignore_hidden_hands():
     assert 0 <= got['served'] <= got['best'] <= 1 and got['action'] in view.actions
     d = fr.finish_decision(Stub(), view, 0, {'type': 'end_turn'})
     assert d['kind'] == 'next' and d['served_p'] == got['served'] and d['best_p'] == got['best']
+
+
+# ------------------------------------------------------------------------------- regression: 16900059 r1 T58
+def game_from_fixture(name='finish_16900059_r1_t58.json'):
+    """The audited Release 15 position as an engine game: public board and pieces, our exact hand and cards;
+    opponents' hands are filler cards of their public counts (the bank floor the seat saw)."""
+    import json
+    import random
+    from catan_ai.engine import Board, Player, Tile
+    fx = json.loads((ROOT / 'tests/fixtures' / name).read_text())
+    b = fx['board']
+    tiles = tuple(Tile(q, r, Resource(res) if res in {x.value for x in Resource} else res, n, tuple(vs))
+                  for q, r, res, n, vs in b['tiles'])
+    board = Board(tiles, tuple(tuple(v) for v in b['vertices']), tuple(tuple(e) for e in b['edges']),
+                  tuple(tuple(n) for n in b['neighbors']),
+                  tuple((tuple(e), Resource(r) if r else None) for e, r in b['ports']))
+    players = []
+    order = list(Resource)
+    for s, p in enumerate(fx['players']):
+        player = Player(str(s))
+        player.settlements, player.cities = set(p['settlements']), set(p['cities'])
+        player.roads, player.knights = {tuple(e) for e in p['roads']}, p['knights']
+        player.longest_road_award = s == fx['longest_road_holder']
+        player.largest_army = s == fx['largest_army_holder']
+        if s == fx['seat']:
+            player.resources = {Resource(k): n for k, n in p['resources'].items()}
+            player.development = [tuple(d) for d in p['development']]
+        else:
+            player.resources = {r: 0 for r in Resource}
+            for i in range(p['resource_count']):
+                player.resources[order[(s + i) % 5]] += 1
+        players.append(player)
+    game = Game(board, players, random.Random(0), current=fx['seat'], phase=fx['phase'], turn=fx['turn'],
+                longest_road_holder=fx['longest_road_holder'], largest_army_holder=fx['largest_army_holder'],
+                played_development=fx['played_development'], record_events=False)
+    game.robber_tile = fx['robber_tile']
+    return game, fx
+
+
+def test_16900059_r1_t58_trade_trade_road_road_is_followed_to_the_win():
+    """Release 15 traded ore -> lumber (the line's first step), then ore -> grain and a settlement (9 points);
+    the line ore -> lumber x2, two roads takes longest road for 10. The variant plays the whole line."""
+    game, fx = game_from_fixture()
+    seat = fx['seat']
+    view = Observation.from_game(game, seat, include_events=False)
+    assert fr.own_points(view, seat) == 8 and game.winner is None
+    plan, info = fr.exact_win(view, seat)
+    assert [a['type'] for a in plan] == ['bank_trade', 'bank_trade', 'build_road', 'build_road']
+    assert plan[0] == fx['r15_turn'][0] == {'type': 'bank_trade', 'give': 'ore', 'receive': 'lumber'}
+    assert fx['r15_turn'][1] == {'type': 'bank_trade', 'give': 'ore', 'receive': 'grain'}   # where Release 15 left
+    bot = fin()
+    played = []
+    while game.winner is None and len(played) < 8:
+        view = Observation.from_game(game, seat, include_events=False)
+        action = bot.choose(view, seat)
+        assert action in view.actions and action in game.legal_actions(seat), action
+        played.append(action)
+        game.apply(seat, action)
+        if game.winner is None and len(played) == 1:
+            # an intermediate decision inside the turn (not an actions decision) keeps the stored line
+            inter = Observation.from_game(game, seat, include_events=False)
+            object.__setattr__(inter, 'phase', 'robber')
+            object.__setattr__(inter, 'actions', ({'type': 'move_robber', 'tile': 0},))
+            bot.choose(inter, seat)
+            assert bot._fin_plan is not None and bot.calls == 1
+    assert played == plan and game.winner == seat and game.longest_road_holder == seat
+    assert bot.fin_stats['exact_plans'] == 1 and bot.fin_stats['followed'] == 3 and bot.fin_stats['dropped'] == 0
+
+
+def test_16900059_r1_t58_after_the_first_trade_a_fresh_search_continues_the_roads():
+    """From Release 15's own state after its ore -> lumber (no stored line), the exact check still finds and
+    plays ore -> lumber, road, road rather than Release 15's ore -> grain."""
+    game, fx = game_from_fixture()
+    seat = fx['seat']
+    game.apply(seat, fx['r15_turn'][0])
+    bot = fin()
+    view = Observation.from_game(game, seat, include_events=False)
+    plan, _ = fr.exact_win(view, seat)
+    assert [a['type'] for a in plan] == ['bank_trade', 'build_road', 'build_road']
+    first = bot.choose(view, seat)
+    assert first == {'type': 'bank_trade', 'give': 'ore', 'receive': 'lumber'} != fx['r15_turn'][1]
+    game.apply(seat, first)
+    while game.winner is None:
+        view = Observation.from_game(game, seat, include_events=False)
+        action = bot.choose(view, seat)
+        assert action['type'] == 'build_road' and action in game.legal_actions(seat)
+        game.apply(seat, action)
+    assert game.winner == seat and bot.calls == 0
