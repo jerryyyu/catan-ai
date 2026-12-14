@@ -1,9 +1,8 @@
 # GoodSettler offline on OpenHex
 
-Use `plugin:tools.openhex.goodsettler:make:rules` for the rules-only four-player
-opponent. It runs the published network with its published online rules.
-The seat passed legality. **Archive fidelity remains below 90%.** Label it as
-an offline approximation in comparisons with the live bot.
+Use `plugin:tools.openhex.goodsettler:make:uniform` for the validated
+four-player opponent. It cleared the legality and archive fidelity gates.
+Label it as an offline approximation in comparisons with the live bot.
 
 ## Setup
 
@@ -43,15 +42,15 @@ complete lineups. Use fresh output directories. The commands reproduce
 the declared blocks for verification only.
 
 ```sh
-cfg=experiments/goodsettler-legality-rules-v1.json
+cfg=experiments/goodsettler-legality-uniform-v1.json
 $p scripts/cython_run.py -- $p scripts/openhex_arena.py --config "$cfg" --out runs/gs-check --workers 8
 $p scripts/goodsettler_report.py "$cfg" runs/gs-check
-$p scripts/cython_run.py -- $p scripts/goodsettler_fidelity.py runs/gs-archive runs/gs-score --online rules --workers 12
+$p scripts/cython_run.py -- $p scripts/goodsettler_fidelity.py runs/gs-archive runs/gs-score --online uniform --workers 12
 ```
 
 The archive directory contains the OpenHex index.jsonl and
 `replays/<id>.json`. Use the same game inventory as the local receipt
-`runs/gs-fidelity6/games.jsonl` for exact reproduction. Each row stores its
+`runs/gs-fidelity8/games.jsonl` for exact reproduction. Each row stores its
 input hash. A newer index can change the population. The archive scorer
 folds completed default four-player games through OpenHex, obtains the
 seat view before each logged action and predicts from a copy of the GRU.
@@ -60,7 +59,62 @@ choice before optional rules, or a single steal target. The optional
 `--probe` records alternate trade scores. Memory options other than
 `game` and partial runs are exploratory diagnostics.
 
-## Verified results on Ultra, 2026-12-14
+## Validated uniform-deck seat, 2026-12-14
+
+`uniform` uses the build-aware trade behavior described below and one
+additional change. Immediately before inference it divides the public number
+of remaining development cards evenly across the five card types. This is
+a representation of uncertainty, not a forecast of the true deck mix.
+Only observation slots 1037–1041 change. The copied observation preserves
+the public total, and legality still uses the original engine state.
+
+Clean producer `b033a037ef2b739b6ca2e320a40dcfd769816901` used main
+`2fc831b`, the pinned OpenHex and GoodSettler builds, 8 arena workers and
+12 archive workers on Ultra. The Cython launcher passed its binding check.
+External CPU plugins only, one math thread per worker, no Tiles or hybrid
+policy. Mini and Ultra agreed on the self-play fixture at seed 42
+(360 actions, 63 turns, winner position 2). Mini independently reproduced
+all 2,793 predictions, masks' forced classifications and teacher-forced
+substeps in the first 24 games using three workers.
+
+| Field | Games | GS decisions | Filtered substeps | Median ms | p95 ms |
+|---|---:|---:|---:|---:|---:|
+| Against three openhex-v2-tight-batch seats | 64 | 5,948 | 1 | 4.33 | 13.37 |
+| Four GS seats | 64 | 24,060 | 4 | 3.46 | 9.24 |
+
+Both lineups covered seeds 19,810,080–19,810,095 in all four rotations.
+Across 48,410 submitted actions there were no illegal submissions, bridge
+errors, crashes or truncations. Five upstream choices were filtered before
+submission. The mixed seat won 21/64. These are descriptive games, with
+no claim about relative strength.
+
+All 241 completed games folded, with 7,886 forced decisions excluded.
+**19,724/20,508 non-forced decisions matched exactly (96.18%)**, above
+the original 90% bar. The 95% game-bootstrap interval was 95.87–96.48%.
+A diagnostic on the first 80 games suggested testing this deck encoding.
+The other 161 games scored 13,112/13,653 (96.04%). Earlier trade analysis
+used the whole archive, so this is an archive reproduction result.
+Independent generalization to future games remains unmeasured.
+
+The live bot's actual deck representation and trade rules remain unknown.
+Of 784 misses, 157 were counters to offers the live bot rejected and 75
+were proposals when it ended the turn. Four departures had no upstream
+action. The evaluator supplies the logged decision context, including the
+offer being answered, and scores the predicted action and its arguments
+before advancing on the recorded action. It does not evaluate client
+polling, network timing or the choice of which simultaneous offer to
+answer first.
+
+Local receipts in `runs/gs-legal8` and `runs/gs-fidelity8` on both hosts.
+
+```text
+0575effeb53ca3f133dfff2e94b631267abddf2aefd1a4a1830111fffd4836ce  goodsettler-vs-three-catanrl.json
+a0c9fc6b6792bba64d51006250e8295c0d9c571fda9ebbb16358fd236b31bf43  goodsettler-x4.json
+83f875db1eece5f97a1d306f22a229ff92b20452ae0a41284d14b551d266182d  summary.json (fidelity)
+2008a05379c3e64c7b5c98780dd1f32d65a137b6146456aa52865e4850bb58fc  games.jsonl
+```
+
+## Earlier rules-only baseline on Ultra, 2026-12-14
 
 Clean producer `d16c4f6204656719c9bfc58ca1d7d602cacdad0f`, main `2fc831b`,
 OpenHex `77febb9ff7c16335ec4e2d79009129a834ca400d`. The Cython launcher
@@ -128,8 +182,8 @@ fd08c609a6c86e575c8645614a84b191e394afb03aa1ce904bb0fb249590bb57  goodsettler-vs
 
 ## Build-aware counters, 2026-12-14
 
-Use `plugin:tools.openhex.goodsettler:make:build` for the closest measured
-offline approximation. In the commands above use
+Use `plugin:tools.openhex.goodsettler:make:build` to isolate the effect of the
+build-aware counter rule without the uniform deck change. In the commands above use
 `experiments/goodsettler-legality-build-v1.json`, `--online build` and
 fresh directories. Raw, rules-only and extra-card variants remain distinct.
 
