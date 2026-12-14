@@ -36,7 +36,7 @@ def test_counter_probe_updates_only_trial_and_checks_terms():
     subprocess.run([HOME / '.venv/bin/python', '-I', '-c', """
 import sys
 sys.path.append('.')
-from tools.openhex.goodsettler_worker import Game, ACCEPT, DECLINE, counter, same_action
+from tools.openhex.goodsettler_worker import Game, ACCEPT, DECLINE, counter, same_action, build_counter
 import numpy as np
 g = Game(1)
 g.compute_mask = lambda: {ACCEPT: True}
@@ -52,6 +52,15 @@ a = counter(Policy(), g, None, t, {}, 'red', {'red': 0, 'blue': 1})
 assert a['counterTo'] == 1 and a['requesting'] == {'sheep': 1, 'brick': 1}
 assert sum(g.trade_give) == 1
 assert not same_action(a, dict(a, counterTo=2))
+view = dict(players=[dict(color='red', hand=dict(brick=1, sheep=1, ore=4, wheat=1))], board={})
+# Both a wood for settlement and a wheat for city work. Prefer the city.
+assert build_counter(t, view, 'red')['requesting'] == {'sheep': 1, 'wheat': 1}
+assert build_counter(dict(t, counterTo=3), view, 'red') is None
+view['board']['cities'] = [dict(player='blue')] * 4
+assert build_counter(t, view, 'red') is None
+view['board'] = {}
+view['players'][0]['hand'] = {'wood': 1}
+assert build_counter(t, view, 'red') is None
 assert same_action(a, dict(a, offering={'ore': 1, 'wood': 0}))
 """], check=True, cwd=ROOT)
 

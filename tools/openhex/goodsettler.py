@@ -131,6 +131,6 @@ class Seat:
 
 
 def make(*, client, color, seed, arg=None):
-    if arg not in (None, 'online', 'rules'):
+    if arg not in (None, 'online', 'rules', 'build'):
         raise ValueError('unknown GoodSettler option')
     return Seat(client, color, runtime(os.getpid()), arg)

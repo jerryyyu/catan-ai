@@ -123,7 +123,7 @@ def main():
     parser.add_argument('archive', type=Path)
     parser.add_argument('out', type=Path)
     parser.add_argument('--workers', type=int, default=1)
-    parser.add_argument('--online', choices=['rules', 'online'])
+    parser.add_argument('--online', choices=['rules', 'online', 'build'])
     parser.add_argument('--probe', action='store_true', help='record counterfactual trade logits offline')
     parser.add_argument('--memory', choices=['game', 'action', 'turn', 'unforced', 'own'], default='game',
                         help='diagnostic only unless game (carry GRU across every decision)')

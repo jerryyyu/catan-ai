@@ -412,6 +412,37 @@ def translate(g, a, view, bmap, me, seat, mode, trade):
     return None
 
 
+def build_counter(trade, view, me):
+    """Counter a declined offer if one more card would newly fund a city or settlement.
+
+    OpenHex allows requests even if the other seat cannot currently pay.
+    Never query the proposer's cards. A counter is addressed only to the original proposer.
+    """
+    if trade.get('counterTo') is not None or public_vp(view, trade['proposer']) >= 8:
+        return None
+    mine = [t for t in view.get('trades') or [] if t['proposer'] == me]
+    if len(mine) >= 2:
+        return None
+    hand = next(p['hand'] for p in view['players'] if p['color'] == me)
+    give = trade['requesting']
+    if any(hand.get(r, 0) < n for r, n in give.items()):
+        return None
+    for cost in ({'wheat': 2, 'ore': 3}, {'wood': 1, 'brick': 1, 'sheep': 1, 'wheat': 1}):
+        if all(hand.get(r, 0) >= n for r, n in cost.items()):
+            continue
+        for extra in RES:
+            if give.get(extra):
+                continue
+            want = dict(trade['offering'])
+            want[extra] = want.get(extra, 0) + 1
+            if any(hand.get(r, 0) - give.get(r, 0) + want.get(r, 0) < n for r, n in cost.items()):
+                continue
+            if any(t['offering'] == give and t['requesting'] == want for t in mine):
+                continue
+            return dict(type='proposeTrade', counterTo=trade['tradeId'], offering=give, requesting=want)
+    return None
+
+
 def counter(policy, g, hidden, trade, view, me, seat):
     """Ask for one extra card if that would make declined terms acceptable.
 
@@ -458,14 +489,17 @@ def rollout(policy, g, hidden, view, bmap, me, seat, mode, trade, pick, rules=No
             fallbacks += 1
         if rules is not None and pick is argmax_pick:
             legal = rules.filter(g, i_me, legal)
+            if rules.variant == 'build' and mode == 'respond' and public_vp(view, trade['proposer']) >= 8:
+                legal[ACCEPT] = False
         a = pick(len(steps), logits, legal, gs_legal)
         if rules is not None:
             if pick is argmax_pick and not rules.admit(g, i_me, a)[0]:
                 legal[a] = False
                 a = choose(logits, legal)
             rules.observe(g, i_me, a)
-            if a == DECLINE and pick is argmax_pick and rules.counters:
-                proposal = counter(policy, g, initial, trade, view, me, seat)
+            if a == DECLINE and pick is argmax_pick and rules.variant in ('online', 'build'):
+                proposal = (build_counter(trade, view, me) if rules.variant == 'build'
+                            else counter(policy, g, initial, trade, view, me, seat))
                 if proposal:
                     return proposal, [(a, a, int(legal.sum()))], hidden, fallbacks
         steps.append((a, choose(logits, legal), int(legal.sum())))
@@ -622,7 +656,7 @@ class Service:
         st = self.game(req['id'], req['board'])
         if req.get('online') and 'rules' not in st:
             st['rules'] = OnlineRules()
-            st['rules'].counters = req['online'] == 'online'
+            st['rules'].variant = req['online']
         view, me, mode = req['view'], req['color'], req.get('mode', 'turn')
         turn = (view.get('turnNumber'), view.get('currentPlayer'))
         if req.get('memory') == 'action' or (req.get('memory') == 'turn' and turn != st['turn']):
