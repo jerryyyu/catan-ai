@@ -1,0 +1,92 @@
+{
+  "kind": "openhex-loss-attribution",
+  "name": "loss-attribution-crl",
+  "status": "ready",
+  "status_note": "Declaration only for the full block: scripts/loss_attribution_crl.py refuses --block full unless status is 'ready' (Jerry's call after Codex review). The pilot block may run under this status.",
+  "stage": "descriptive diagnostic, reset plan step 2 (board #1 comment 7679027262): at which kinds of decisions does production lose to 3x catanrl-greedy in the OpenHex arena?",
+  "declared": "2026-12-13, before any game of this declaration.",
+  "amendments": [
+    "2026-12-13 after the pilot (before any full-block game): full block 2048 -> 1536 boards (sized below), fidelity replays thinned for the full run (replay_a every 8th trunk, replay_plain every 16th; the pilot ran 1 and 4 and passed 40/40 and 10/10), power block filled from the pilot. The pilot ran under config sha256 fa3dd80fc423... (receipt carries its own copy).",
+    "2026-12-13 Codex HOLD on #438 (before any full-block game): fidelity fails on shadow errors and missing answers, tally and fork pool share one eligibility rule; thinned replays rotate through all four seats and every scheduled replay must have run; the power calculation now plans the reported ratio-of-sums estimand with board totals. Re-analysis of pilot v3 (no game re-run; fork draw and tallies recomputed identically on 40/40 trunks): fidelity passed, 3,582 eligible answers, 0 errors, 0 missing, 116 unpaired steals, 0 placeholder stand-asides.",
+    "2026-12-13 after Codex PASS on #438 at bf48fb1 and the merge of #440 (catanrl worker plays mandatory_move when a stood-aside seat is awaited and records placeholder_fallbacks): a shadow answer from a stood-aside seat (placeholder_winner, with or without a mandatory_move action) is classified placeholder and never compared or forked; requalified with an 8-trunk fidelity smoke at the merged head (see requalification); status flipped to ready (Jerry's call to launch). No other field changed."
+  ],
+  "candidate": "ours:planner_hybrid_158k",
+  "candidate_note": "Release 13 (T12s value + 158k unified policy prior, hybrid_serving.PRIMARY), through the arena's SeatDriver + Bridge path unchanged.",
+  "opponents": [
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+  ],
+  "shadow_variant": "openhex-v2-tight-batch",
+  "max_actions": 5000,
+  "ladder_config": {
+    "victory_points": 10,
+    "discard_limit": 7,
+    "num_players": 4,
+    "robber_mode": "normal",
+    "dice_mode": "random"
+  },
+  "split": {
+    "pilot": [
+      16200000,
+      10
+    ],
+    "full": [
+      16200064,
+      1536
+    ]
+  },
+  "seed_split": "TRAIN (fresh, not DEV): every seed is played in all four seat rotations of the candidate.",
+  "seed_check": "2026-12-13 after git fetch origin: [16200000, 16299999] against experiments/*.json on all 661 remote branches (scripts/check_seed_blocks.py's declared() over every branch's blobs, deduplicated by blob) overlaps only this config's own split (pilot 16200000+10, full 16200064+2048). Rerun scripts/check_seed_blocks.py 16200000 16299999 --self loss-attribution-crl.json immediately before the status flips to ready.",
+  "sampling": {
+    "per_bucket": 2,
+    "max_forks": 8,
+    "note": "The shadow catanrl is asked at every decision of ours (disagreement rates are exact); up to per_bucket disagreements per bucket and max_forks per trunk are forked, drawn by a seeded stratified draw (tools/openhex/loss_attribution.select_forks). Bucket deltas weight each trunk's forks by its disagreements / forks in that bucket."
+  },
+  "buckets": [
+    "setup",
+    "robber",
+    "discard",
+    "trade",
+    "dev",
+    "build_stop",
+    "roll",
+    "other"
+  ],
+  "fidelity": {
+    "replay_a_every": 8,
+    "replay_plain_every": 16,
+    "checks": "fail closed: every branch's action log up to the fork equals the trunk's; branch A (our action through the override path) replays to the trunk's action_trace_sha256 on the scheduled trunks; the trunk replayed without the shadow probe has the same trace on the scheduled trunks; every scheduled replay ran (replays_missing 0); zero rejected actions, bridge errors, crashes or audit failures in any trunk or branch; zero shadow errors (failed query or replay mismatch) and zero missing answers. Declared gaps, counted apart and excluded from the rates and the fork pool alike (tools/openhex/loss_attribution.answer_status): unpaired steals (after a different robber hex or our knight) and the catanrl worker's #410 placeholder stand-asides.",
+    "schedule": "scripts/loss_attribution_crl.replay_scheduled: rate 1-in-N with the sampled seat rotating. Full block: replay_a on every 2nd board (768 trunks, 192 per seat rotation), replay_plain on every 4th board (384 trunks, 96 per rotation). The pilot ran replay_a on all 40 trunks and replay_plain on rotation 0 of each board (the earlier k-stride rule, 10/10 passed)."
+  },
+  "analysis": {
+    "estimands": "per bucket: decisions and disagreements per game, disagreement rate, mean paired win delta (B catanrl action minus A ours, both continued by the candidate), mean VP delta, contribution per game = disagreements per game x mean win delta; 95% bootstrap intervals clustered by board (2000 resamples of seeds).",
+    "gate": "none (descriptive); buckets ranked by contribution_per_game"
+  },
+  "power": {
+    "estimand": "per bucket, mean_win_delta as estimate() reports it: R = sum over trunks of disagreements x mean fork delta / sum of disagreements (trunks with a fork in the bucket)",
+    "alternative_effect": 0.02,
+    "alpha_two_sided": 0.05,
+    "planning_sigma": 0.25267,
+    "planning_sigma_note": "ratio-of-sums linearisation with board totals: sigma = sd_s(Y_s - R X_s) / mean_s(X_s) per board (scripts/loss_attribution_crl.py delta_sizing); largest in the pilot is setup (.25267); robber .1481, trade .15386, dev .15752, discard .18559, build_stop .23252",
+    "power": 0.8,
+    "required": "S = (2.8016 sigma / .02)^2: setup binds at 1,253 boards (build_stop 1,061, discard 676, dev 487, trade 465, robber 431). Declared 1,536 boards (6,144 trunks) is kept: at 1,536 the binding bucket resolves to +-1.81 pp, margin for a sigma estimated from 10 boards.",
+    "resolution_per_bucket_pp_of_total": "+-2 pp x disagreements per game: discard 1.8, robber 3.9, build_stop 4.9, setup 5.0, dev 6.8, trade 47.8",
+    "cost": "1,253 boards: 78.8 CPU-hours at pilot rates (9.7 s per trunk, 7.75 forks per trunk at 6.0 s); declared 1,536 boards: about 97 CPU-hours plus about 3 for the thinned replays, ~17 h on 6 workers or ~6 h on 16",
+    "plus_minus_1pp_of_delta": "5,012 boards (setup binds), 315 CPU-hours",
+    "plus_minus_1pp_of_total_note": "The brief's target (each bucket's contribution resolved to +-1 pp of total win rate) is infeasible: from the pilot's board-clustered sd of per-board contribution it needs 2,235 boards (discard) to 1,077,164 boards (trade, 24 disagreements per game)."
+  },
+  "workers": 6,
+  "pilot": {
+    "receipt": "runs/loss-attribution-crl-pilot-v3/receipt.json (local, Mini; sha256 1d59ec4accfa0edc17a819fb9c397a0ea693dd5ea2f035e6ecc93408c2eb4a7b)",
+    "source": "c7132c053693b6d6550cc359dddee08a20bed413 (clean), Cython, 6 workers, 446.9 s",
+    "result": "40 trunks / 10 boards, production won 5 (12.5%); 310 forks; fidelity passed (0 unhealthy trunks or branches, 0 prefix mismatches, replay_a 40/40, replay_plain 10/10, 0 shadow errors, 116 unpaired steals excluded).",
+    "earlier": "v1 (b401b03b... receipt, head 30556642): 26/313 branches rejected (a fresh shadow's steal victim; fixed in 6820557 by pairing the steal with the shadow's own robber move). v2: games played, analysis crashed before the receipt was written (no outcome kept; fixed by writing results first).",
+    "cost": "trunk 9.7 s, fork 6.0 s, shadow 28 ms mean per decision (6 workers on a shared 10-core Mini; single-worker smoke: trunk 6.5 s, fork 3.3 s)"
+  },
+  "requalification": {
+    "receipt": "runs/loss-attribution-crl-requal-v1/receipt.json (local, Mini; sha256 fa71bd1536730746672e1d7d1161df020662db274ca219409fa40dbac448c178)",
+    "source": "28c10fc9343adfe85f27e6667d151c9961e6739c (clean; main with #440 merged), Cython, 6 workers, 64.5 s; --block pilot --limit 8 (seeds 16200000-16200001, all rotations)",
+    "result": "fidelity passed: 8 trunks, 64 forks, 0 unhealthy trunks or branches, 0 prefix mismatches, replay_a 1/1, replay_plain 1/1, 0 replays missing, 722 eligible answers, 0 shadow errors, 0 missing, 16 unpaired steals, 0 placeholder stand-asides or fallbacks. All 8 trunk traces and all 64 fork outcomes equal pilot v3's (the #440 change does not alter these games)."
+  }
+}
