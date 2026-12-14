@@ -16,7 +16,7 @@ plans' first moves). A plan that wins at once has no rows; its move gets the max
 
 ``prior='u158'`` builds the unchanged ServingPlanner path (the equivalence control in the tests).
 
-    plugin:scripts.tiles_prior_seat:make:runs/tiles-policy-head-v1/tph.pt
+    plugin:scripts.tiles_prior_seat:make:runs/tiles-policy-head-v1/<arm>.pt
 
 The argument must be a ``PINS`` key whose bytes match; weights stay local (no committed weights).
 """

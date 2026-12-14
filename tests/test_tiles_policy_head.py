@@ -17,7 +17,7 @@ DECL = json.loads((ROOT / 'experiments' / 'tiles-policy-head.json').read_text())
 
 # ------------------------------------------------------------------------------------------ declaration (no numpy)
 def test_declaration_pins_lambda_bar_and_disjoint_dev():
-    assert DECL['rank']['lambda'] == 1.0 and DECL['arms']['tph']['init_from'] == 'reference'
+    assert DECL['rank']['lambda'] == 1.0 and DECL['arms']['t12s']['init_from'] == 'reference'
     assert DECL['bar']['search_agreement']['diff_lo_gt'] == 0.0
     assert DECL['bar']['value_retention']['tests'] == {'original': -0.005, 'onpolicy': -0.005, 't13': -0.005}
     bulk = json.loads((ROOT / 'experiments' / 's0-bulk.json').read_text())
@@ -63,7 +63,7 @@ def test_head_prior_fills_unplanned_moves_with_the_minimum(monkeypatch):
 def test_unpinned_checkpoint_is_refused():
     import tiles_prior_seat as seat
     with pytest.raises(ValueError):
-        seat.load_head('runs/tiles-policy-head-v1/tph.pt')
+        seat.load_head('runs/tiles-policy-head-v1/t12s.pt')
 
 
 # ------------------------------------------------------------------------------------------ ranking loss (torch)
@@ -97,7 +97,7 @@ def test_lambda_zero_reproduces_the_t12s_value_step():
     import arch_bakeoff as ab
     import train_tiles_policy as tp
     from train_value_v2 import make_optimizer
-    common = {**DECL['common'], **DECL['arms']['tph']['common']}
+    common = {**DECL['common'], **DECL['arms']['t12s']['common']}
     torch.manual_seed(5)
     joint = tp.make_policy_net(torch)
     plain = ab.make_net(torch, 'tiles', ab.layout())
@@ -154,8 +154,14 @@ def _shard(tmp_path, decisions):
     d.mkdir(parents=True)
     (d / 'sidecar.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in rows))
     meta = s0.write_afterstates(d / 'afterstates.npz', items)
-    (d / 'manifest.json').write_text(json.dumps({'afterstates': meta}))
+    (d / 'manifest.json').write_text(json.dumps({'afterstates': meta, 'games': [{'seed': 31210000}],
+                                                 'sidecar': {'path': 'sidecar.jsonl', 'sha256': _sha(d / 'sidecar.jsonl')}}))
     return d
+
+
+def _sha(path):
+    import hashlib
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 def test_load_rank_builds_first_move_groups(tmp_path):
@@ -176,6 +182,292 @@ def test_load_rank_builds_first_move_groups(tmp_path):
     rows, w, rp, pg, gd, tg, ng = tp.rank_batch(rank, [1])
     assert rows.tolist() == [5, 6, 7, 8] and rp.tolist() == [0, 1, 1, 1] and pg.tolist() == [0, 1]
     assert gd.tolist() == [0, 0] and tg.tolist() == [0] and ng == 2
+
+
+def _contested(tmp_path):
+    return _shard(tmp_path, [([(0, -1.0), (2, -.5), (1, -.9)], 1, [1, 2, 1]), ([(1, -1.0), (2, -.2)], 0, [1, 1])])
+
+
+def test_load_rank_refuses_tampered_afterstates(tmp_path):
+    """Codex's #445 repro: x changed without updating the NPZ hash."""
+    np = pytest.importorskip('numpy')
+    import train_tiles_policy as tp
+    d = _contested(tmp_path)
+    with np.load(d / 'afterstates.npz') as a:
+        arrays = {k: a[k] for k in a.files}
+    arrays['x'] = arrays['x'] + np.float16(1)
+    np.savez(d / 'afterstates.npz', **arrays)
+    with pytest.raises(ValueError, match='sha256'):
+        tp.load_rank([d])
+
+
+def test_load_rank_refuses_the_same_shard_twice(tmp_path):
+    """Codex's #445 repro: one shard supplied twice (directly, and as a copy under another name)."""
+    pytest.importorskip('numpy')
+    import shutil
+    import train_tiles_policy as tp
+    d = _contested(tmp_path)
+    assert len(tp.load_rank([d])['game']) == 2
+    with pytest.raises(ValueError, match='twice'):
+        tp.load_rank([d, d])
+    shutil.copytree(d, d.parent / '001')
+    with pytest.raises(ValueError, match='duplicate'):
+        tp.load_rank([d, d.parent / '001'])
+
+
+def test_load_rank_refuses_a_tampered_sidecar_and_foreign_rows(tmp_path):
+    pytest.importorskip('numpy')
+    import train_tiles_policy as tp
+    d = _contested(tmp_path)
+    m = json.loads((d / 'manifest.json').read_text())
+    (d / 'manifest.json').write_text(json.dumps({**m, 'games': [{'seed': 31210001}]}))
+    with pytest.raises(ValueError, match='outside the shard'):
+        tp.load_rank([d])
+    (d / 'manifest.json').write_text(json.dumps(m))
+    with (d / 'sidecar.jsonl').open('a') as f:
+        f.write('\n')
+    with pytest.raises(ValueError, match='sha256'):
+        tp.load_rank([d])
+
+
+# ------------------------------------------------------------------------------------------ sealed S0 bulk layout
+PRODUCER = 'a' * 40
+
+
+def _s0cfg():
+    cfg = json.loads((ROOT / 'experiments' / 's0-bulk.json').read_text())
+    return {**cfg, 'split': {'train': [100, 4], 'dev': [200, 2], 'reserve': [300, 2]}, 'shard_games': 2,
+            'shards': {'train': 2, 'dev': 1}}
+
+
+def _bulk(tmp_path, cfg, producer=PRODUCER):
+    """A synthetic sealed S0 bulk root: every declared shard with a full manifest, one contested decision per game."""
+    np = pytest.importorskip('numpy')
+    from scripts import s0_recorder as s0
+    for role in cfg['shard_roles']:
+        for k in range(cfg['shards'][role]):
+            start, count = cfg['split'][role][0] + 2 * k, 2
+            d = tmp_path / role / f'{k:03d}'
+            d.mkdir(parents=True)
+            rows, items = [], []
+            for seed in range(start, start + count):
+                rows.append({'seed': seed, 'decision_index': 0, 'kind': 'searched', 'chosen': 1, 'first_moves': [0, 1],
+                             'plans': [{'first_move': m, 'raw': -1.0, 'log_prior': -1.0} for m in (0, 1)]})
+                items += [(seed, 0, p, 1.0, np.full(1324, seed % 7 + p)) for p in (0, 1)]
+            (d / 'sidecar.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in rows))
+            (d / 'replay.actions.jsonl.gz').write_bytes(b'replay %d' % start)
+            after = s0.write_afterstates(d / 'afterstates.npz', items)
+            manifest = {
+                'schema': 'catan-s0-search-sidecar-v1', 'revision': {'head': producer, 'dirty': False}, 'config': cfg,
+                'backend': 'cython', 'policy': cfg['policy'], 'rotation': 0, 'truncated': 0,
+                'shard': {'role': role, 'index': k, 'shard_games': 2}, 'seed_split': {role: [start, count]},
+                'games': [{'seed': g, 'winner': 0, 'truncated': False, 'searched': 1} for g in range(start, start + count)],
+                'tiles_dtype': 'float32', 'tiles_accel': True, 'tiles_kernel': {'binary': 'k.so', 'sha256': 'k'},
+                'bot_identity': {'net_dtypes': {'setup_net': 'float32', 'value_net': 'float32'}},
+                'replay': {'path': 'replay.actions.jsonl.gz', 'sha256': _sha(d / 'replay.actions.jsonl.gz')},
+                'sidecar': {'path': 'sidecar.jsonl', 'sha256': _sha(d / 'sidecar.jsonl'), 'rows': len(rows)},
+                'afterstates': after}
+            (d / 'manifest.json').write_text(json.dumps(manifest))
+    return tmp_path
+
+
+def _rewrite(d, **changes):
+    m = json.loads((d / 'manifest.json').read_text())
+    (d / 'manifest.json').write_text(json.dumps({**m, **changes}))
+
+
+def test_validate_s0_accepts_the_declared_layout_and_its_index(tmp_path):
+    import train_tiles_policy as tp
+    cfg = _s0cfg()
+    root = _bulk(tmp_path, cfg)
+    train = tp.validate_s0(root, 'train', s0cfg=cfg, producer=PRODUCER)
+    dev = tp.validate_s0(root, 'dev', s0cfg=cfg, producer=PRODUCER)
+    assert [(e['dir'], e['start'], e['count']) for e in train + dev] == [('train/000', 100, 2), ('train/001', 102, 2),
+                                                                        ('dev/000', 200, 2)]
+    index = {'producer': PRODUCER, 'shards': train + dev}
+    assert tp.validate_s0(root, 'train', index, s0cfg=cfg, producer=PRODUCER) == train
+    rank = tp.load_rank([root / e['dir'] for e in train])
+    assert sorted(rank['game'].tolist()) == [100, 101, 102, 103]
+    stale = {'producer': PRODUCER, 'shards': [dict(train[0], manifest_sha256='0' * 64), train[1]]}
+    with pytest.raises(ValueError, match='sealed index'):
+        tp.validate_s0(root, 'train', stale, s0cfg=cfg, producer=PRODUCER)
+    with pytest.raises(ValueError, match='another producer'):
+        tp.validate_s0(root, 'train', {**index, 'producer': 'b' * 40}, s0cfg=cfg, producer=PRODUCER)
+
+
+def test_validate_s0_refuses_a_missing_shard(tmp_path):
+    import shutil
+    import train_tiles_policy as tp
+    cfg = _s0cfg()
+    root = _bulk(tmp_path, cfg)
+    shutil.rmtree(root / 'train' / '001')
+    with pytest.raises(ValueError, match='missing'):
+        tp.validate_s0(root, 'train', s0cfg=cfg, producer=PRODUCER)
+    (root / 'train' / '001').mkdir()  # an empty stand-in has no manifest
+    with pytest.raises(FileNotFoundError):
+        tp.validate_s0(root, 'train', s0cfg=cfg, producer=PRODUCER)
+
+
+def test_validate_s0_refuses_a_duplicate_standing_in_for_a_missing_shard(tmp_path):
+    """Codex's #445 note: replacing a missing shard with a copy of another must not pass the count check."""
+    import shutil
+    import train_tiles_policy as tp
+    cfg = _s0cfg()
+    root = _bulk(tmp_path, cfg)
+    shutil.rmtree(root / 'train' / '001')
+    shutil.copytree(root / 'train' / '000', root / 'train' / '001')
+    with pytest.raises(ValueError, match='role, seed_split, seeds'):
+        tp.validate_s0(root, 'train', s0cfg=cfg, producer=PRODUCER)
+    _rewrite(root / 'train' / '001', shard={'role': 'train', 'index': 1, 'shard_games': 2})
+    with pytest.raises(ValueError, match='seed_split, seeds'):
+        tp.validate_s0(root, 'train', s0cfg=cfg, producer=PRODUCER)
+    (root / 'extra').mkdir()
+    shutil.copytree(root / 'train' / '000', root / 'train' / '002')
+    with pytest.raises(ValueError, match='unexpected'):
+        tp.validate_s0(root, 'train', s0cfg=cfg, producer=PRODUCER)
+
+
+def test_validate_s0_refuses_hash_mismatches(tmp_path):
+    np = pytest.importorskip('numpy')
+    import train_tiles_policy as tp
+    cfg = _s0cfg()
+    root = _bulk(tmp_path, cfg)
+    d = root / 'train' / '001'
+    with np.load(d / 'afterstates.npz') as a:
+        arrays = {k: a[k] for k in a.files}
+    arrays['x'][0, 0] += 1
+    np.savez(d / 'afterstates.npz', **arrays)
+    with pytest.raises(ValueError, match='afterstates.npz sha256'):
+        tp.validate_s0(root, 'train', s0cfg=cfg, producer=PRODUCER)
+    d = root / 'dev' / '000'
+    (d / 'replay.actions.jsonl.gz').write_bytes(b'other')
+    with pytest.raises(ValueError, match='replay.actions.jsonl.gz sha256'):
+        tp.validate_s0(root, 'dev', s0cfg=cfg, producer=PRODUCER)
+
+
+def test_validate_s0_refuses_wrong_producer_role_or_truncation(tmp_path):
+    import shutil
+    import train_tiles_policy as tp
+    cfg = _s0cfg()
+    root = _bulk(tmp_path, cfg)
+    with pytest.raises(ValueError, match='producer'):
+        tp.validate_s0(root, 'train', s0cfg=cfg, producer='b' * 40)
+    _rewrite(root / 'train' / '000', revision={'head': PRODUCER, 'dirty': True})
+    with pytest.raises(ValueError, match='producer'):
+        tp.validate_s0(root, 'train', s0cfg=cfg, producer=PRODUCER)
+    shutil.rmtree(root / 'train')
+    _bulk(tmp_path / 'b', cfg)
+    shutil.copytree(tmp_path / 'b' / 'train', root / 'train')
+    _rewrite(root / 'train' / '001', truncated=1)
+    with pytest.raises(ValueError, match='truncated'):
+        tp.validate_s0(root, 'train', s0cfg=cfg, producer=PRODUCER)
+    shutil.rmtree(root / 'dev' / '000')
+    shutil.copytree(tmp_path / 'b' / 'train' / '000', root / 'dev' / '000')  # a TRAIN shard filed as DEV
+    with pytest.raises(ValueError, match='role'):
+        tp.validate_s0(root, 'dev', s0cfg=cfg, producer=PRODUCER)
+    with pytest.raises(ValueError, match='not a produced'):
+        tp.validate_s0(root, 'reserve', s0cfg=cfg, producer=PRODUCER)
+
+
+def test_training_and_s0dev_refuse_an_unsealed_root(tmp_path):
+    pytest.importorskip('numpy')
+    import train_tiles_policy as tp
+    with pytest.raises(ValueError, match='no sealed S0 index'):
+        tp.load_index(tmp_path)
+
+
+# ------------------------------------------------------------------------------------------ two arms (2026-12-14)
+def test_two_arms_share_one_recipe_and_differ_only_in_the_trunk():
+    t12s, t15c = DECL['arms']['t12s'], DECL['arms']['t15c']
+    assert set(DECL['arms']) == {'t12s', 't15c'}
+    assert {k: v for k, v in t12s.items() if k not in ('purpose', 'init_from')} == \
+        {k: v for k, v in t15c.items() if k not in ('purpose', 'init_from')}
+    assert (t12s['init_from'], t15c['init_from']) == ('reference', 'reference_t15c')
+    assert DECL['reference']['pt_sha256'].startswith('570f2b3d')  # served T12s (Release 14)
+    meta = json.loads((ROOT / 'checkpoints' / 'value-t15c.meta.json').read_text())
+    ref = DECL['reference_t15c']
+    assert (meta['pt_sha256'], meta['npz_sha256']) == (ref['pt_sha256'], ref['npz_sha256'])
+    # the S0 rows feed this trunk: same 1,324 raw encoder features (standardized by its own mean/sd), 24 tokens
+    assert meta['arrays']['mean'] == meta['arrays']['sd'] == [1324] and meta['arrays']['types'] == [24]
+
+
+def test_arm_reference_and_bonferroni_over_two_arms():
+    import train_tiles_policy as tp
+    assert tp.arm_reference(DECL, 't12s') is DECL['reference']
+    assert tp.arm_reference(DECL, 't15c') is DECL['reference_t15c']
+    with pytest.raises(ValueError, match='not a declared reference'):
+        tp.arm_reference({**DECL, 'arms': {'x': {'init_from': 'served'}}}, 'x')
+    assert tp.S0_WIDTH == 1324
+    mult = DECL['bar']['multiplicity']
+    assert mult['arms'] == sorted(DECL['arms'])
+    assert mult['search_agreement_alpha'] == .05 / 2 and mult['value_retention_pct'] == .01 / 2
+
+
+def test_cluster_boot_uses_the_corrected_interval():
+    np = pytest.importorskip('numpy')
+    import tiles_policy_eval as ev
+    rng = np.random.default_rng(0)
+    per_game = (rng.normal(.02, .3, 500), np.ones(500))
+    wide = ev.cluster_boot(per_game, 4000, 17207, DECL['bar']['multiplicity']['search_agreement_alpha'])
+    plain = ev.cluster_boot(per_game, 4000, 17207)
+    assert wide['lo'] < plain['lo'] and wide['hi'] > plain['hi'] and wide['point'] == plain['point']
+    assert wide['alpha'] == .025
+
+
+def test_screens_rule_is_declared_before_training():
+    rule = DECL['screens']
+    assert set(rule['configs']) == set(DECL['arms'])
+    for arm, path in rule['configs'].items():
+        screen = json.loads((ROOT / path).read_text())
+        assert screen['status'] == 'predeclared' and screen['family']['siblings'] == sorted(
+            Path(p).stem for p in rule['configs'].values())
+        assert screen['multiplicity'] == 2 and screen['analysis']['alpha'] == .025
+        gate, = screen['gates']
+        assert (gate['field'], gate['min_point'], gate['min_lcb']) == ('F-crl', .015, 0.)
+        assert [r['field'] for r in screen['reported']] == ['F-prod']
+        assert screen['offline_gate'] == {'declaration': 'experiments/tiles-policy-head.json', 'arm': arm}
+        assert screen['power']['pass_probability_at_alternative'] >= screen['power']['power']
+        assert screen['tiles_dtype'] == 'float32' and screen['tiles_qualification']['games'] == 8
+
+
+# ------------------------------------------------------------------------------------------ official gates (numpy, no torch)
+def test_official_gates_refuse_smoke_checkpoints():
+    pytest.importorskip('numpy')
+    import tiles_policy_eval as ev
+    good = {'config': DECL, 'rank_state': {}, 'smoke': False, 'value_arm': 't12s',
+            'init_from_sha256': DECL['reference']['pt_sha256']}
+    assert ev.check_checkpoint(good, DECL, official=True) is good
+    t15c = {**good, 'value_arm': 't15c', 'init_from_sha256': DECL['reference_t15c']['pt_sha256']}
+    assert ev.check_checkpoint(t15c, DECL, official=True) is t15c
+    for bad in ({**good, 'value_arm': 'tph'}, {**good, 'value_arm': 't15c'}, {**t15c, 'value_arm': 't12s'}):
+        with pytest.raises(ValueError, match='init_from_sha256'):  # an arm label must match the trunk it started from
+            ev.check_checkpoint(bad, DECL, official=True)
+    for bad in ({**good, 'smoke': True}, {k: v for k, v in good.items() if k != 'smoke'}):
+        with pytest.raises(ValueError, match='smoke'):
+            ev.check_checkpoint(bad, DECL, official=True)
+        assert ev.check_checkpoint(bad, DECL, official=False) is bad  # a smoke evaluation reports pass None
+    with pytest.raises(ValueError, match='declaration'):
+        ev.check_checkpoint({**good, 'config': {}}, DECL, official=True)
+
+
+def test_official_modes_pass_official_to_load_model():
+    """s0dev, value and production load the checkpoint as official unless the evaluation itself is a smoke."""
+    import inspect
+    pytest.importorskip('numpy')
+    import tiles_policy_eval as ev
+    src = inspect.getsource(ev)
+    assert 'load_model(args.model, cfg, official=not smoke)' in inspect.getsource(ev.s0dev)
+    assert 'official=not args.max_rows' in inspect.getsource(ev.value)
+    assert 'official=not args.games' in inspect.getsource(ev.production)
+    assert src.count('load_model(args.model') == 3
+
+
+def test_production_report_dependency_is_present():
+    """tiles_policy_eval.production needs scripts/prior_swap_filter.py (PR #443) and every name it uses."""
+    import re
+    import prior_swap_filter as psf
+    used = set(re.findall(r'psf\.(\w+)', (ROOT / 'scripts' / 'tiles_policy_eval.py').read_text()))
+    assert used and all(hasattr(psf, name) for name in used)
 
 
 # ------------------------------------------------------------------------------------------ Release 13 (exports needed)

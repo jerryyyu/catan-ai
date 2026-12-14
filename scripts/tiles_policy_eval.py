@@ -6,16 +6,21 @@ the head's top-1 first move vs the search's final choice, against the 158k prior
 percentile bootstrap (each S0 game is its own board). Also the cross-entropy of each, the 158k prior renormalized
 over the same first moves. Ties take the first first-move in plan order for both.
 
-``value``: the head net's value output vs the pinned t12s on the standard tiles test roots (original, on-policy,
-T13), ``value_arms_gate.paired_auc`` (game-clustered, 1,000 resamples, seed 31, 1st-percentile lower bound).
+``value``: the head net's value output vs the arm's own pinned trunk (t12s or t15c) on the standard tiles test roots
+(original, on-policy, T13), ``value_arms_gate.paired_auc`` (game-clustered, 1,000 resamples, seed 31, lower bound at
+the Bonferroni percentile ``bar.multiplicity.value_retention_pct``).
 
-``production``: the #387 Release 13 vs catanrl DEV decisions (needs ``scripts/prior_swap_filter.py``, PR #443),
+Each arm is gated on its own with alpha split over the two arms (``bar.multiplicity``). Official (non-smoke) gates
+refuse a checkpoint not marked ``smoke: False`` or whose arm and init_from_sha256 disagree with the declaration.
+
+``production``: the #387 Release 13 vs catanrl DEV decisions (needs ``scripts/prior_swap_filter.py``, carried from
+#443 at 22b0ea8),
 replayed exactly as that filter replays them; at every Hybrid158 actions decision the R13 control and the
 head-prior seat (``tiles_prior_seat``; same 158k menu) pick, and both priors are scored over the scored plans'
 first moves against the move production played. Reported, not gated.
 
-    tiles_policy_eval.py s0dev --model runs/tiles-policy-head-v1/tph.pt --s0 runs/s0-bulk --out OUT.json
-    tiles_policy_eval.py value --model runs/tiles-policy-head-v1/tph.pt --runs runs --out OUT.json
+    tiles_policy_eval.py s0dev --model runs/tiles-policy-head-v1/<arm>.pt --s0 runs/s0-bulk --out OUT.json
+    tiles_policy_eval.py value --model runs/tiles-policy-head-v1/<arm>.pt --runs runs --out OUT.json
     tiles_policy_eval.py production --model ... --pilot PILOT_DIR --out OUT.json [--games N]
 """
 import argparse
@@ -44,23 +49,25 @@ def log_softmax_groups(values, groups):
     return out
 
 
-def cluster_boot(per_game, draws, seed):
-    """{point, lo, hi} of sum(num)/sum(den) with a game-clustered percentile bootstrap (95%)."""
+def cluster_boot(per_game, draws, seed, alpha=.05):
+    """{point, lo, hi} of sum(num)/sum(den) with a game-clustered two-sided percentile bootstrap at 1 - alpha."""
     num, den = (np.asarray(v, np.float64) for v in per_game)
     idx = np.random.default_rng(seed).integers(len(num), size=(draws, len(num)))
     boot = num[idx].sum(1) / den[idx].sum(1)
-    return {'point': float(num.sum() / den.sum()), 'lo': float(np.quantile(boot, .025)),
-            'hi': float(np.quantile(boot, .975)), 'clusters': int(len(num)), 'n': int(den.sum())}
+    return {'point': float(num.sum() / den.sum()), 'lo': float(np.quantile(boot, alpha / 2)),
+            'hi': float(np.quantile(boot, 1 - alpha / 2)), 'alpha': alpha, 'clusters': int(len(num)), 'n': int(den.sum())}
 
 
 def s0dev(args, cfg):
     import torch
     import train_tiles_policy as tp
-    blob = load_model(args.model, cfg)
+    smoke = bool(args.max_shards)
+    blob = load_model(args.model, cfg, official=not smoke)
     bar = cfg['bar']['search_agreement']
     start, count = cfg['data']['s0_split']['dev']
-    dirs = tp.shard_dirs(args.s0, 'dev')
-    if not args.max_shards and len(dirs) != cfg['data']['s0_shards']['dev']:
+    index, index_sha = tp.load_index(args.s0, args.index)
+    dirs = tp.sealed_dirs(args.s0, 'dev', index)  # all 32 sealed DEV shards: no duplicate stands in for a missing one
+    if len(dirs) != cfg['data']['s0_shards']['dev']:
         raise ValueError(f'expected {cfg["data"]["s0_shards"]["dev"]} DEV shards, found {len(dirs)}')
     rank = tp.load_rank(dirs[:args.max_shards] if args.max_shards else dirs, seeds=set(range(start, start + count)))
     net = tp.make_policy_net(torch, blob.get('size'))
@@ -91,13 +98,13 @@ def s0dev(args, cfg):
     report = {n: {'top1': cluster_boot(per_game(out[n]['hit'].astype(float)), boot['draws'], boot['seed']),
                   'ce': cluster_boot(per_game(out[n]['nll']), boot['draws'], boot['seed'])} for n in out}
     diff = cluster_boot(per_game(out['head']['hit'].astype(float) - out['u158']['hit'].astype(float)),
-                        boot['draws'], boot['seed'])
+                        boot['draws'], boot['seed'], cfg['bar']['multiplicity']['search_agreement_alpha'])
     report['top1_head_minus_u158'] = diff
     report['ce_head_minus_u158'] = cluster_boot(per_game(out['head']['nll'] - out['u158']['nll']), boot['draws'], boot['seed'])
-    smoke = bool(args.max_shards)
     report['pass'] = None if smoke else bool(diff['point'] >= 0 and diff['lo'] > bar['diff_lo_gt'])
-    report.update(decisions=int(len(target)), games=int(len(games)), smoke=smoke,
-                  manifests=[va_sha(d / 'manifest.json') for d in dirs])
+    report.update(arm=blob['value_arm'], decisions=int(len(target)), games=int(len(games)), smoke=smoke,
+                  index_sha256=index_sha,
+                  checkpoint_smoke=bool(blob.get('smoke')), manifests=[va_sha(d / 'manifest.json') for d in dirs])
     return report
 
 
@@ -107,10 +114,13 @@ def value(args, cfg):
     import value_arms as va
     from train_value_v2 import shards
     from value_arms_gate import paired_auc
-    blob = load_model(args.model, cfg)
-    ref = torch.load(Path(args.runs) / cfg['reference']['pt'], weights_only=False, map_location='cpu')
-    if va.sha256(Path(args.runs) / cfg['reference']['pt']) != cfg['reference']['pt_sha256']:
-        raise ValueError('reference is not the pinned t12s')
+    import train_tiles_policy as tp
+    blob = load_model(args.model, cfg, official=not args.max_rows)
+    ref_decl = tp.arm_reference(cfg, blob['value_arm'])  # the arm's own trunk: t12s or t15c
+    ref = torch.load(Path(args.runs) / ref_decl['pt'], weights_only=False, map_location='cpu')
+    if va.sha256(Path(args.runs) / ref_decl['pt']) != ref_decl['pt_sha256']:
+        raise ValueError(f'reference is not the pinned {ref_decl["pt"]}')
+    pct = cfg['bar']['multiplicity']['value_retention_pct']
     device = ab.device_of(torch, args.device)
     nets = {}
     for name, saved in (('new', blob), ('ref', ref)):
@@ -128,12 +138,14 @@ def value(args, cfg):
         preds = {k: ab.score(torch, net, 'tiles', test['x'], rows, s['mean'].to(device), s['sd'].to(device), device)[0]
                  for k, (net, s) in nets.items()}
         y = test['y'].astype(np.float64)
-        parts[label] = {**paired_auc(preds['new'], preds['ref'], y, test['game']),
+        parts[label] = {**paired_auc(preds['new'], preds['ref'], y, test['game'], pct=pct),
                         'bce_new': ab.log_loss(preds['new'], y), 'bce_ref': ab.log_loss(preds['ref'], y),
                         'test_identity': test['identity']}
-    checks = {f'{k}_auc': bool(parts[k]['lcb_1pct'] > bar) for k, bar in bars.items()}
+    checks = {f'{k}_auc': bool(parts[k]['lcb'] > bar) for k, bar in bars.items()}  # Bonferroni lcb (bar.multiplicity)
     smoke = bool(args.max_rows)
-    return {'parts': parts, 'checks': checks, 'pass': None if smoke else all(checks.values()), 'smoke': smoke}
+    return {'arm': blob['value_arm'], 'reference_pt_sha256': ref_decl['pt_sha256'], 'lcb_pct': pct,
+            'parts': parts, 'checks': checks, 'pass': None if smoke else all(checks.values()), 'smoke': smoke,
+            'checkpoint_smoke': bool(blob.get('smoke'))}
 
 
 def production(args, cfg):
@@ -150,7 +162,7 @@ def production(args, cfg):
     from tools.openhex.state import pending_decision, reconstruct
 
     select_parameter_checkpoint()
-    head = seat.RankHead(load_model(args.model, cfg))
+    head = seat.RankHead(load_model(args.model, cfg, official=not args.games))
     control_model, _ = psf.load_model(psf.CONTROL)
 
     def probe(base):
@@ -225,12 +237,22 @@ def va_sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def load_model(path, cfg):
-    import torch
-    blob = torch.load(path, weights_only=False, map_location='cpu')
+def check_checkpoint(blob, cfg, official, path='checkpoint'):
+    """Refuse a checkpoint not trained under this declaration, and for an official (non-smoke) evaluation any
+    checkpoint that is not an explicit full run (``smoke`` must be present and False)."""
     if blob.get('config') != cfg or 'rank_state' not in blob:
         raise ValueError(f'{path} is not a tiles-policy-head checkpoint trained under this declaration')
+    if official and blob.get('smoke') is not False:
+        raise ValueError(f'{path} is a smoke (or unmarked) training run; official gates need a full run')
+    arm = blob.get('value_arm')
+    if arm not in cfg['arms'] or blob.get('init_from_sha256') != cfg[cfg['arms'][arm]['init_from']]['pt_sha256']:
+        raise ValueError(f'{path}: arm {arm!r} or its init_from_sha256 does not match the declaration')
     return blob
+
+
+def load_model(path, cfg, official=True):
+    import torch
+    return check_checkpoint(torch.load(path, weights_only=False, map_location='cpu'), cfg, official, path)
 
 
 def main(argv=None):
@@ -240,6 +262,7 @@ def main(argv=None):
     parser.add_argument('--config', type=Path, default=DECL)
     parser.add_argument('--model', type=Path, required=True)
     parser.add_argument('--s0', type=Path)
+    parser.add_argument('--index', type=Path, default=None, help='sealed S0 index (default <s0>/index.json)')
     parser.add_argument('--runs', type=Path)
     parser.add_argument('--pilot', type=Path)
     parser.add_argument('--out', type=Path, required=True)
