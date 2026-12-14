@@ -206,7 +206,7 @@ def test_probe_overrides_only_its_decision_after_checking_the_prefix(monkeypatch
 def test_config_is_predeclared_and_its_blocks_are_fresh():
     config = json.loads(CONFIG.read_text())
     cli.validate(config)
-    assert config['status'] == 'predeclared' and config['candidate'] == 'ours:planner_hybrid_158k'
+    assert config['status'] == 'ready' and config['candidate'] == 'ours:planner_hybrid_158k'
     assert config['opponents'] == [la.CATANRL_SPEC] * 3
     assert set(config['buckets']) == set(la.BUCKETS)
     assert {'alternative_effect', 'planning_sigma', 'power'} <= set(config['power'])
@@ -221,7 +221,11 @@ def test_config_is_predeclared_and_its_blocks_are_fresh():
 
 
 def test_full_block_is_refused_while_predeclared(tmp_path):
-    assert cli.main(['--config', str(CONFIG), '--block', 'full', '--out', str(tmp_path / 'x')]) == 2
+    config = json.loads(CONFIG.read_text())
+    copy = tmp_path / CONFIG.name
+    copy.write_text(json.dumps({**config, 'status': 'predeclared'}))
+    assert cli.main(['--config', str(copy), '--block', 'full', '--out', str(tmp_path / 'x')]) == 2
+    assert not (tmp_path / 'x').exists()
 
 
 @pytest.mark.skipif(not REFERENCE.exists(), reason='requires the pinned OpenHex engine')
@@ -278,3 +282,45 @@ def test_steal_is_answered_by_the_shadow_that_chose_the_same_robber_hex(monkeypa
     knight = la.Probe(_Bridge(), _Table(), 'blue', shadow=_Shadow([]))
     assert knight._ask('steal', None, steal)['unpaired'] == 'after a knight'
     assert la.select_forks([{'index': 0, 'bucket': 'robber', 'agree': None, 'crl': None}], 1, 0, 2, 8) == []
+
+
+def test_placeholder_fallback_moves_are_never_eligible_disagreements():
+    fallback = {'index': 3, 'bucket': 'roll', 'decision': 'roll', 'agree': False, 'crl': {'type': 'endTurn'},
+                'placeholder_winner': 'WHITE', 'placeholder_fallbacks': 1}
+    agreeing = {**fallback, 'index': 4, 'agree': True}
+    stand_aside = {'index': 5, 'bucket': 'trade', 'agree': None, 'crl': None, 'placeholder_winner': 'WHITE'}
+    for rec in (fallback, agreeing, stand_aside):
+        assert la.answer_status(rec) == 'placeholder'
+    assert la.tally([fallback, agreeing, stand_aside]) == {}
+    assert la.select_forks([fallback, agreeing], 1, 0, 2, 8) == []
+    res = _result(1, 0, False, {'trade': [5, 1, 1]}, [('trade', 0, 1)])
+    res['trunk']['records'] += [fallback, agreeing]
+    fid = cli.analyze({'results': [res]}, reps=5)['fidelity']
+    assert fid['passed'] and fid['shadow_placeholder_stand_asides'] == 2 and fid['answers_eligible'] == 5
+
+
+def test_shadow_records_a_mandatory_move_as_a_placeholder_answer():
+    class Worker:
+        def call(self, request):
+            if request['op'] == 'close':
+                return None
+            return {'actions': [{'type': 'rollDice'}], 'replay_mismatches': 0, 'placeholder_winner': 'WHITE',
+                    'placeholder_fallbacks': 1}
+
+    class Client:
+        def get_state(self, key):
+            return {'state': {'board': {}}, 'your_color': 'red'}
+
+        def get_board(self, key):
+            return {'board': {'tiles': [], 'ports': []}}
+
+        def get_events(self, after):
+            return []
+
+    shadow = object.__new__(la.Shadow)
+    shadow.client, shadow.color, shadow.key, shadow.worker, shadow.board = Client(), 'red', 'local-1-red', Worker(), None
+    out = shadow.ask('roll', None)
+    assert out['action'] == {'type': 'rollDice'} and out['placeholder_fallbacks'] == 1
+    rec = {'agree': True, 'crl': out['action'], 'placeholder_winner': out['placeholder_winner'],
+           'placeholder_fallbacks': out['placeholder_fallbacks']}
+    assert la.answer_status(rec) == 'placeholder'

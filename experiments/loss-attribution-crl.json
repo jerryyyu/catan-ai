@@ -1,13 +1,14 @@
 {
   "kind": "openhex-loss-attribution",
   "name": "loss-attribution-crl",
-  "status": "predeclared",
+  "status": "ready",
   "status_note": "Declaration only for the full block: scripts/loss_attribution_crl.py refuses --block full unless status is 'ready' (Jerry's call after Codex review). The pilot block may run under this status.",
   "stage": "descriptive diagnostic, reset plan step 2 (board #1 comment 7679027262): at which kinds of decisions does production lose to 3x catanrl-greedy in the OpenHex arena?",
   "declared": "2026-12-13, before any game of this declaration.",
   "amendments": [
     "2026-12-13 after the pilot (before any full-block game): full block 2048 -> 1536 boards (sized below), fidelity replays thinned for the full run (replay_a every 8th trunk, replay_plain every 16th; the pilot ran 1 and 4 and passed 40/40 and 10/10), power block filled from the pilot. The pilot ran under config sha256 fa3dd80fc423... (receipt carries its own copy).",
-    "2026-12-13 Codex HOLD on #438 (before any full-block game): fidelity fails on shadow errors and missing answers, tally and fork pool share one eligibility rule; thinned replays rotate through all four seats and every scheduled replay must have run; the power calculation now plans the reported ratio-of-sums estimand with board totals. Re-analysis of pilot v3 (no game re-run; fork draw and tallies recomputed identically on 40/40 trunks): fidelity passed, 3,582 eligible answers, 0 errors, 0 missing, 116 unpaired steals, 0 placeholder stand-asides."
+    "2026-12-13 Codex HOLD on #438 (before any full-block game): fidelity fails on shadow errors and missing answers, tally and fork pool share one eligibility rule; thinned replays rotate through all four seats and every scheduled replay must have run; the power calculation now plans the reported ratio-of-sums estimand with board totals. Re-analysis of pilot v3 (no game re-run; fork draw and tallies recomputed identically on 40/40 trunks): fidelity passed, 3,582 eligible answers, 0 errors, 0 missing, 116 unpaired steals, 0 placeholder stand-asides.",
+    "2026-12-13 after Codex PASS on #438 at bf48fb1 and the merge of #440 (catanrl worker plays mandatory_move when a stood-aside seat is awaited and records placeholder_fallbacks): a shadow answer from a stood-aside seat (placeholder_winner, with or without a mandatory_move action) is classified placeholder and never compared or forked; requalified with an 8-trunk fidelity smoke at the merged head (see requalification); status flipped to ready (Jerry's call to launch). No other field changed."
   ],
   "candidate": "ours:planner_hybrid_158k",
   "candidate_note": "Release 13 (T12s value + 158k unified policy prior, hybrid_serving.PRIMARY), through the arena's SeatDriver + Bridge path unchanged.",

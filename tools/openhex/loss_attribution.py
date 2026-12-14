@@ -122,8 +122,9 @@ class Shadow:
             if decision == 'trade_response' and offer is not None:
                 actions = [a for a in actions if a.get('tradeId') == offer.get('tradeId')] or actions
             out = {'action': actions[0] if actions else None, 'n_actions': len(actions)}
-            if 'placeholder_winner' in result:
+            if 'placeholder_winner' in result:  # stood aside (#410); an action is mandatory_move (#440), not Greedy
                 out['placeholder_winner'] = result['placeholder_winner']
+                out['placeholder_fallbacks'] = result.get('placeholder_fallbacks', 0)
             if result.get('replay_mismatches'):
                 out['error'] = 'replay mismatch'
         finally:
@@ -185,7 +186,7 @@ class Probe:
         if self.shadow is not None and ours is not None:
             ask = self._ask(decision, kw.get('offer'), ours)
             rec.update(crl=ask['action'], shadow_ms=ask.get('ms'))
-            for key in ('error', 'placeholder_winner', 'n_actions', 'unpaired'):
+            for key in ('error', 'placeholder_winner', 'placeholder_fallbacks', 'n_actions', 'unpaired'):
                 if key in ask:
                     rec[key] = ask[key]
             rec['agree'] = None if ask['action'] is None else canonical(ask['action']) == canonical(ours)
@@ -275,18 +276,19 @@ def play(seed: int, rotation: int, opponents: list[str], candidate: str, max_act
 
 def answer_status(rec: dict) -> str | None:
     """How a decision record's catanrl answer counts: ``eligible`` (compared; in the rates and fork pool),
-    ``unpaired`` (a declared unpaired steal), ``placeholder`` (the #410 stand-aside), ``error`` (a failed or
+    ``unpaired`` (a declared unpaired steal), ``placeholder`` (the #410 stand-aside, with or
+    without a #440 ``mandatory_move`` fallback action, which is no Greedy choice), ``error`` (a failed or
     mismatched shadow query) or ``missing`` (no answer for any other reason). None for a record never asked."""
     if 'agree' not in rec and 'crl' not in rec:
         return None
     if rec.get('error'):
         return 'error'
+    if 'placeholder_winner' in rec or 'placeholder_fallbacks' in rec:
+        # the worker's replay ended on a placeholder win: no answer, or a mandatory_move fallback (#440) that is
+        # no Greedy choice; never compared, never forked
+        return 'placeholder'
     if rec.get('crl') is None:
-        if 'unpaired' in rec:
-            return 'unpaired'
-        if 'placeholder_winner' in rec:
-            return 'placeholder'
-        return 'missing'
+        return 'unpaired' if 'unpaired' in rec else 'missing'
     return 'eligible' if rec.get('agree') in (True, False) else 'missing'
 
 
