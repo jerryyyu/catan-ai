@@ -58,7 +58,7 @@
     "seed": 16918448,
     "games": 8,
     "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles, run by admission and --admit-only): both value-swap plugin seats (make_r15_seat and make_r15_fin_seat on checkpoints/value-t15c, routed by openhex_arena._swap_seats -> value_swap_seat.traces / make_planner with their FACTORY_BASES base, as #450 routes plugin seats) play 8 seeded native self-play games under float64 NumPy and float32 Accelerate; identical traces or admission refuses. Each is then built float32 and attested (t15c net and setup net) and sealed into admission.tiles. Seeds 16918448-16918455: adjacent to and disjoint from the arena block.",
-    "preflight": "PENDING"
+    "preflight": "--admit-only on the Mini 2026-12-14 (cython_run, CATAN_TILES_ACCEL=1, source 3faa6dc, rc 0): make_r15_seat float64/float32 traces fb2270e1... identical; make_r15_fin_seat 842922b3... identical (differs from Release 15 as expected); both attest float32 Accelerate tiles and setup nets (binary 7f69c0eb...); power 0.8026 at 2,112 seeds. No game played."
   },
   "max_actions": 5000,
   "ladder_config": {
