@@ -211,7 +211,7 @@ def test_catanrl_setup_point_guards():
     assert (cfg['point'], cfg['stride']) == ('setup', 1)
     assert {k: cfg[k] for k in ('roots', 'split', 'shard_games', 'max_turns', 'world_policy', 'producer')} == \
         {k: tiles[k] for k in ('roots', 'split', 'shard_games', 'max_turns', 'world_policy', 'producer')}
-    assert cfg['status'] != 'ready'  # Jerry flips it
+    assert cfg['status'] == 'ready'  # Jerry flipped it 2026-12-14
 
 
 def test_catanrl_setup_shard_is_a_train_value_v2_root(tmp_path):

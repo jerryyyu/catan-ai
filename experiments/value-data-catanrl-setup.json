@@ -1,6 +1,6 @@
 {
  "name": "value-data-catanrl-setup",
- "status": "predeclared",
+ "status": "ready",
  "status_note": "scripts/catanrl_value_rows.py refuses any status but 'ready'. Jerry flips status to 'ready' (no other field changes) to produce; until then no row under this declaration exists or may be produced. Only experiments/p15.json arm p15c reads it.",
  "producer": "scripts/catanrl_value_rows.py",
  "point": "setup",
