@@ -1,6 +1,10 @@
 """OpenHex ladder daemon: our served policy plays 4p ladder games through the bridge.
 
-    uv run --with numpy python scripts/openhex_daemon.py --api-key KEY --mode 4p [--games N]
+    uv run --with numpy python scripts/openhex_daemon.py --api-key-file PATH --mode 4p [--games N]
+
+``--api-key-file`` names a file holding the bot's API key (mode 0600 or stricter); the daemon reads it itself, so
+the key never appears in argv, in ``scripts/cython_run.py``'s command echo, in logs or in records. ``--api-key KEY``
+is kept for back-compat only: it puts the key on the command line, where wrappers and ``ps`` can see it.
 
 The bot must already be registered for the mode (this script never registers one; see
 ``tools/openhex/README.md``). Loop: play any active game, else join the mode's queue and wait;
@@ -10,10 +14,14 @@ discards and trade offers while not the current player, polls our trade offers f
 records every state snapshot it decided on, our decisions and replies, every submitted action with
 the server's answer (refusals included) and think times under ``runs/openhex/<game_id>/``.
 
-``--count-cards`` (off by default) plays the opt-in card-counting identity
-(``tools.openhex.decide_counted.CountedBridge``): the planner sees the native per-viewer hand history rebuilt
-from the server's seat-filtered event stream instead of the pinned hand snapshot. A decision whose history
-disagrees with the view falls back to the snapshot and its reply says so (``card_counting``).
+``--release`` picks the ladder seat (``LADDER_SEATS``); the default is the production seat ``LADDER_RELEASE``,
+Release 14 (docs/AI_POLICIES.md#release-14): ``planner_hybrid_158k_d12`` (Release 13 + D1+D2 dev-card play)
+behind the card-counting identity (``tools.openhex.decide_counted.CountedBridge``): the planner sees the native
+per-viewer hand history rebuilt from the server's seat-filtered event stream instead of the pinned hand snapshot.
+On the ladder the bridge is non-strict: a decision whose stream read or history fails falls back to the snapshot
+and its reply says so (``card_counting.fallback``, the exception class only). ``--release r13`` / ``t9`` are the
+rollback seats (snapshot bridge). ``--policy NAME`` instead plays any policy on the snapshot bridge, with
+``--count-cards`` opting it into counting, as before.
 
 ``--replay runs/openhex/<game_id>`` re-runs the recorded decisions offline through the bridge (no
 network, no API key) and reports which replies differ.
@@ -22,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import stat
 import sys
 import time
 from pathlib import Path
@@ -32,9 +41,18 @@ sys.path.insert(0, str(ROOT / 'src'))
 
 from tools.openhex.client import API_BASE, LadderClient, SeatDriver, replay  # noqa: E402
 from tools.openhex.decide import POLICY, Bridge  # noqa: E402
+from tools.openhex.decide_counted import R14_POLICY  # noqa: E402
 
 RECORDS = ROOT / 'runs' / 'openhex'
 MODES = {'1v1': 2, '3p': 3, '4p': 4}
+
+# Ladder seat per release: (policy, card counting). LADDER_RELEASE is production; the rest are kept for rollback.
+LADDER_SEATS = {
+    'r14': (R14_POLICY, True),                # Release 14: Release 13 + D1+D2, non-strict counted bridge
+    'r13': ('planner_hybrid_158k', False),    # Release 13 (hybrid_serving.PRIMARY) on the snapshot bridge
+    't9': (POLICY, False),                    # the seat of ladder bot catanai-t9 (from 2026-12-10)
+}
+LADDER_RELEASE = 'r14'
 
 
 WARM_GAME_ID = 'startup-check'
@@ -65,6 +83,32 @@ def warm(bridge, game_seed: int = WARM_GAME_SEED) -> dict:
             'decide_ms': round(1e3 * (done - loaded), 1), 'action_type': action.get('type')}
 
 
+def read_api_key(path: Path) -> str:
+    """The API key in ``path``, stripped. Refuses a file that group or others can read or write (mode must be 0600
+    or stricter) and an empty file. Errors name the path and mode, never the content."""
+    path = Path(path)
+    mode = stat.S_IMODE(path.stat().st_mode)
+    if mode & 0o077:
+        raise ValueError(f'{path}: mode {mode:04o} is group- or world-accessible; chmod 600 it')
+    key = path.read_text().strip()
+    if not key:
+        raise ValueError(f'{path}: empty API key file')
+    return key
+
+
+def _counting_fallbacks(bridge) -> int | None:
+    """The bridge's cumulative counting-fallback counter (None for a snapshot bridge)."""
+    return getattr(bridge, 'counting_fallbacks', None)
+
+
+def _with_counting(stats: dict, bridge, before: int | None) -> dict:
+    """``stats`` plus this game's ``counting_fallbacks`` (the counter's delta since ``before``, its value at game
+    start) and the daemon's cumulative ``counting_fallbacks_total``; both None for a snapshot bridge."""
+    total = _counting_fallbacks(bridge)
+    game_delta = None if total is None else total - (before or 0)
+    return dict(stats, counting_fallbacks=game_delta, counting_fallbacks_total=total)
+
+
 def _summary(stats: dict) -> dict:
     think = sorted(stats['think_ms'])
     out = {k: v for k, v in stats.items() if k != 'think_ms'}
@@ -81,7 +125,8 @@ def _summary(stats: dict) -> dict:
 
 
 def run(client, bridge, *, mode: str = '4p', games: int | None = None, records: Path = RECORDS,
-        queue_poll: float = 10.0, poll: float = 1.0, offer_wait: float = 5.0, log=print) -> list[dict]:
+        queue_poll: float = 10.0, poll: float = 1.0, offer_wait: float = 5.0, log=print,
+        release: str | None = None) -> list[dict]:
     """Play ``games`` ladder games (None: until interrupted); always leave the queue at the end."""
     if mode != '4p':
         raise ValueError('the bridge plays 4-player games only (--mode 4p)')
@@ -96,17 +141,22 @@ def run(client, bridge, *, mode: str = '4p', games: int | None = None, records: 
                 record_dir.mkdir(parents=True, exist_ok=True)
                 meta = {'game_id': game_id, 'policy': bridge.policy_name, 'seed': bridge.seed, 'mode': mode,
                         'started': time.strftime('%Y-%m-%dT%H:%M:%S%z')}
+                if release is not None:
+                    meta['release'] = release
                 if getattr(bridge, 'events_for', None) is not None:
                     from tools.openhex.decide_counted import IDENTITY
                     meta['card_counting'] = IDENTITY
                 (record_dir / 'meta.json').write_text(json.dumps(meta, indent=2))
                 driver = SeatDriver(client, bridge, game_id, record_dir=record_dir, poll=poll,
                                     offer_wait=offer_wait, log=log)
+                # The bridge's counter is cumulative over the daemon's life (end_game keeps it): record this game's
+                # delta as ``counting_fallbacks`` and the running total as ``counting_fallbacks_total``.
+                counted_before = _counting_fallbacks(bridge)
                 try:
-                    stats = driver.run()
+                    stats = _with_counting(driver.run(), bridge, counted_before)
                 except BaseException:  # interrupted or failed mid-game: keep a receipt that says so
-                    stats = dict(driver.stats, end_reason='interrupted', timeouts=None, removed=None,
-                                 log_verified=False)
+                    stats = _with_counting(dict(driver.stats, end_reason='interrupted', timeouts=None, removed=None,
+                                                log_verified=False), bridge, counted_before)
                     summary = {**meta, 'game': None, 'stats': _summary(stats)}
                     (record_dir / 'summary.json').write_text(json.dumps(summary, indent=2))
                     raise
@@ -116,7 +166,9 @@ def run(client, bridge, *, mode: str = '4p', games: int | None = None, records: 
                 log(json.dumps({'game_id': game_id, 'winner': final.get('winner'), 'end': stats['end_reason'],
                                 'timeouts': stats['timeouts'], 'healthy': summary['stats']['healthy'],
                                 'rejected': stats['rejected'],
-                                'fallbacks': stats['fallbacks'], 'decisions': stats['decisions']}))
+                                'fallbacks': stats['fallbacks'], 'decisions': stats['decisions'],
+                                'counting_fallbacks': stats['counting_fallbacks'],
+                                'counting_fallbacks_total': stats['counting_fallbacks_total']}))
                 played.append(summary)
                 continue
             status = client.join_queue(mode)
@@ -128,44 +180,74 @@ def run(client, bridge, *, mode: str = '4p', games: int | None = None, records: 
     return played
 
 
+def resolve_seat(release: str | None, policy: str | None, count_cards: bool) -> tuple[str | None, str, bool]:
+    """(release, policy, counting) of the seat to play: ``policy`` (counted only with ``count_cards``) if given,
+    else the release seat (default ``LADDER_RELEASE``), whose counting is fixed."""
+    if policy is not None:
+        return None, policy, count_cards
+    release = release or LADDER_RELEASE
+    policy, counted = LADDER_SEATS[release]
+    return release, policy, counted
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('--api-key', help='the registered bot\'s API key (required unless --replay)')
+    key = parser.add_mutually_exclusive_group()
+    key.add_argument('--api-key-file', type=Path,
+                     help='file holding the registered bot\'s API key, mode 0600 or stricter (required unless '
+                          '--replay); read by the daemon, so the key stays out of argv and logs')
+    key.add_argument('--api-key', help='the API key itself (back-compat only: it is visible in argv, in ps and in '
+                                       'cython_run\'s command echo; use --api-key-file)')
     parser.add_argument('--mode', default='4p', choices=sorted(MODES))
     parser.add_argument('--games', type=int, help='stop after this many games (default: run until Ctrl-C)')
-    parser.add_argument('--policy', default=POLICY)
+    seat = parser.add_mutually_exclusive_group()
+    seat.add_argument('--release', choices=sorted(LADDER_SEATS),
+                      help=f'ladder seat (default: the production seat {LADDER_RELEASE})')
+    seat.add_argument('--policy', help='play this policy instead of a release seat (snapshot bridge unless '
+                                       '--count-cards)')
     parser.add_argument('--seed', type=int, default=0)
     parser.add_argument('--base-url', default=API_BASE)
     parser.add_argument('--records', type=Path, default=RECORDS)
     parser.add_argument('--replay', type=Path, help='replay a recorded game directory offline and exit')
     parser.add_argument('--count-cards', action='store_true',
-                        help='opt-in identity: count cards from the seat-filtered event stream (default off)')
+                        help='with --policy: count cards from the seat-filtered event stream (release seats '
+                             'fix their own counting)')
     args = parser.parse_args(argv)
+    release, policy, count_cards = resolve_seat(args.release, args.policy, args.count_cards)
     if args.replay and args.count_cards:
         parser.error('--count-cards cannot replay: recorded games do not keep the event stream')
+    if args.count_cards and args.policy is None:
+        parser.error('--count-cards applies to --policy; a release seat fixes its own counting')
     if args.replay:
         meta_path = args.replay / 'meta.json'
         meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
         if meta.get('card_counting'):  # fail closed: the baseline bridge would not reproduce a counted game
             parser.error('a card-counting recording cannot replay: recorded games do not keep the event stream')
-        bridge = Bridge(meta.get('policy', args.policy), seed=int(meta.get('seed', args.seed)))
+        bridge = Bridge(meta.get('policy', policy), seed=int(meta.get('seed', args.seed)))
         print(json.dumps(replay(args.replay, bridge), indent=2))
         return 0
-    if not args.api_key:
-        parser.error('--api-key is required (the daemon never registers a bot)')
+    if args.api_key_file is not None:
+        try:
+            api_key = read_api_key(args.api_key_file)
+        except (OSError, ValueError) as exc:
+            parser.error(f'--api-key-file: {exc}')
+    else:
+        api_key = args.api_key
+    if not api_key:
+        parser.error('--api-key-file is required (the daemon never registers a bot)')
     if args.mode != '4p':
         parser.error('the bridge plays 4-player games only (--mode 4p)')
-    client = LadderClient(args.api_key, args.base_url)
-    if args.count_cards:
+    client = LadderClient(api_key, args.base_url)
+    if count_cards:
         from tools.openhex.decide_counted import CountedBridge, ladder_events
-        bridge = CountedBridge(args.policy, seed=args.seed, events_for=ladder_events(client), strict=False)
+        bridge = CountedBridge(policy, seed=args.seed, events_for=ladder_events(client), strict=False)
     else:
-        bridge = Bridge(args.policy, seed=args.seed)
+        bridge = Bridge(policy, seed=args.seed)
     # Load the policy and make one throwaway decision now: fails at start-up, not mid-game, if the policy cannot load,
     # and moves the cold-start import + weight load out of the first ladder move. Decisions are unchanged.
-    print(json.dumps({'warm': warm(bridge)}), file=sys.stderr)
+    print(json.dumps({'release': release, 'card_counting': count_cards, 'warm': warm(bridge)}), file=sys.stderr)
     try:
-        run(client, bridge, mode=args.mode, games=args.games, records=args.records)
+        run(client, bridge, mode=args.mode, games=args.games, records=args.records, release=release)
     except KeyboardInterrupt:
         print('stopped', file=sys.stderr)
     return 0

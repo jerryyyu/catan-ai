@@ -22,6 +22,7 @@ rollback or fallback event gets its own row. Detail per release: the ladder in [
 | # | served from | policy | what changed | evidence the release rests on | PR | trace |
 |---|---|---|---|---|---|---|
 | 12 | 2026-12-11 | `planner_pv2_tiles_va_p1_oh_et_t12s` | row 11 with only its actions-phase value net replaced by the T12 arm t12s (4-layer tiles net, experiments/value-t12.json), released as `value_tiles_va_t12s` (pt 570f2b3d…, npz ce4d40a8…, byte-identical to the DEV export; `RELEASE_NPZ['t12s']`). Setup net, E/T constants and trade table unchanged | **Owner promotion (Jerry 2026-12-11: "Yes let's mark as default based on the 2.7 lift") on a lift whose predeclared gate was missed, with no held-out confirmation.** OpenHex arena DEV vs three row-11 copies (experiments/openhex-p1et-t12-dev.json): 266/960 vs row 11's 240/960, **+2.71 pp** (one-sided LB +0.05 pp); the gate needed point ≥ +3 pp and LB > 0, so it **FAILED** on the point bar. 240 seeds × 4 rotations, 0 truncated, crashed, unhealthy or rejected games, p95 11.5 ms (Cython). T12 self screen before it: t12s on T9 vs 3×T9 +1.56 pp, LB +0.06 pp at alpha .05/3 (#122). Receipts (local `catan-receipts/openhex-p1et-t12-dev-v1/`): f1-p1et-t12 3044673a…, f1-p1et 0ad64e3c…, summary 380bdd25… | #120 (DEV), #122 (T12 arms), #125 (DEV launch + result), this PR (serving) | `8cbf601d…` |
+| 14 | 2026-12-14 (OpenHex ladder bot `catanai-r14`; solo default stays row 13) | `planner_hybrid_158k_d12` behind the non-strict `openhex-card-counting-v2` bridge (`scripts/openhex_daemon.py --release r14`) | row 13 (same u158 export, meta, picker and pins) plus D1+D2 development-card play (#335) and OpenHex card counting (#336) | **Held-out PASS** (experiments/r14-heldout.json, #444; 1,280 fresh seeds 16160000+ × 4 rotations per matchup): vs 3× Release 13 **+8.40 pp** (33.40% vs 25.00%, LB +7.03), vs 3× catanrl-greedy **+4.81 pp** (20.61% vs 15.80%, LB +3.42); each change passed DEV alone first. Owner promotion (Jerry 2026-12-14: "Yes promote it to prod"); no native transfer check (Jerry: the OpenHex ladder is enough). See [Release 14](#release-14) | #335, #336, #444, this PR | R14 `cd8fbe53…` (8 native games, see below) |
 | 13 | 2026-12-12 | `planner_hybrid_158k` | #229 policy guides and reranks row 12 plans | Diagnostic #283 vs three Greedy opponents, +2.21 pp over T12s, missed +3 pp. Owner promotion. Later #294 DEV screen passed against three T12s opponents (+3.54 pp). No held-out confirmation. | #283, #294 | `aceb0d2d…` (one game, see below) |
 | 11 | 2026-12-10 | `planner_pv2_tiles_va_p1_oh_et` | row 10 plus the OpenHex switches E (expansion: settlement sequences played unless an alternative is better by > 0.25 logits; road race bias) and T (trade offers weighted by the OpenHex acceptance table, `experiments/openhex-trade-acceptance.json`, pinned 55cee68d…); no clone accept head. Same weights as row 10 | **DEV only, no separate held-out confirmation; Jerry approved the promotion on it.** OpenHex arena DEV vs three row-10 copies (experiments/openhex-p1-et-dev.json): 300/960 vs row 10's 240/960, paired **+6.25 pp** (one-sided LCB +3.60 pp; bar point ≥ +3 pp, LCB > 0), 240 seeds 9720000+ × 4 rotations, 0 truncated, unhealthy or rejected games, p95 10.3 ms (Cython). Single switches reported: E +1.35 pp, T +1.88 pp. Earlier E+T+A on T9 vs 3×T9 +3.13 pp, LCB +0.22 pp (experiments/openhex-tuned-dev.json). Receipts (local `catan-receipts/openhex-p1-et-dev-v1/`): f1-p1-et 501684a3…, f1-p1 41ae3a76…, f1-p1-e d4d85e1c…, f1-p1-t e8de3b18…, summary 7aeda3ec… | #108 (switches), #115 (P1 composition, DEV), #118 (DEV launch), #119 (serving) | `b0c67c49…` |
 | 10 | 2026-12-10 | `planner_pv2_tiles_va_p1` | row 9 with only its two setup settlements chosen by the P1 placement value net over afterstates (T9 plus setup rows) | held-out self table vs three T9 copies: **+4.79 pp** (one-sided seed LCB +3.12 pp; 512 fresh seeds = 2,048 paired games; 0 truncations; decision p95 12 ms); DEV self +4.94 pp (1,600 pairs), paired JSettlers +5.66 pp (539 vs 481 of 1,024, CI +1.8…+9.6). The held-out JSettlers table was withdrawn before any game (Jerry) | #70 (bot), #75, #90 (evaluation), this PR (serving) | `47d11f55…` |
@@ -237,3 +238,60 @@ check does not establish a latency guarantee. A local four-hybrid game on the
 same seed (policy seeds 42–45) matched across engines for all 338 actions,
 SHA-256 `aceb0d2d9336bd8711cfe695d87de44f22de4435a8cf4177c2cda1b922fb8e1a`
 over sorted-key JSON of the seat/action pairs.
+
+## Release 14
+
+Jerry promoted Release 14 on December 14 ("Yes promote it to prod") after its held-out confirmation passed.
+Release 14 is a seat, not new weights: `planner_hybrid_158k_d12` (Release 13's u158 export, metadata, picker and
+hash-pinned dependencies, re-verified by `hybrid_serving.resolve`, plus the D1+D2 development-card switches of
+`catan_ai.devcard_planner`) behind the `openhex-card-counting-v2` bridge (`tools/openhex/decide_counted.py`). It
+is the production OpenHex ladder seat: `scripts/openhex_daemon.py` defaults to `--release r14`, a
+`CountedBridge` with `strict=False`, played by a new 4p ladder bot `catanai-r14` (Jerry, 2026-12-14: one new bot
+for Release 14; `catanai-t9` is paused, not renamed, and keeps its record). `hybrid_serving.PRIMARY` and the solo default stay Release 13; card
+counting has no native counterpart (native play already sees the per-viewer history).
+
+| screen | seeds | field | candidate vs control | lift | one-sided LB | verdict sha256 |
+|---|---|---|---|---:|---:|---|
+| #336 card counting DEV (`openhex-cardcount-r13-dev`) | 16140000 + 896 | F-prod (3× R13) | counted R13 vs R13 | +2.15 pp | +0.51 pp | `71ef6387…` (summary `45393056…`) |
+| | | F-crl (3× catanrl) | | +1.93 pp | +0.29 pp | |
+| #335 D1+D2 DEV (`devcard-d12-dev`, v3) | 16132048 + 1024 | F-prod | `planner_hybrid_158k_d12` vs R13 | +4.98 pp | +3.32 pp | `6cd8fe3d…` (summary `95753a7f…`) |
+| | | F-crl | | +1.71 pp | +0.05 pp | |
+| #444 R14 held-out (`r14-heldout`) | 16160000 + 1280 | F-prod | R14 seat vs R13: 1,710 vs 1,280 of 5,120 | **+8.40 pp** | **+7.03 pp** | `01fd70ee…` (summary `0fb612e1…`) |
+| | | F-crl | R14 seat vs R13: 1,055 vs 809 of 5,120 (20.61% vs 15.80%) | **+4.81 pp** | **+3.42 pp** | |
+
+LBs are at one-sided alpha .05/2 (Bonferroni over the two fields). The held-out gate (point ≥ +1.5 pp and LB > 0
+in both fields, 0 rejected actions, p95 ≤ 2 s) passed with p95 20.9 ms (F-prod) and 42.6 ms (F-crl); all four
+matchups had 0 truncated, crashed, unhealthy, rejected, bridge-error and fallback games (Cython, 28 workers, source
+7361aa5, clean tree, OpenHex 77febb9). Receipts on ultra, `/Users/jeryyu/Projects/screen-r14/runs/r14-heldout-v1/`:
+`verdict.json` 01fd70eeec6e379c7f8445a965ea5ab8915f8a5060686c86c908f8bafa87c737, `summary.json`
+0fb612e1615358e7ff533a137a1f6d2947437a5ea3b4cf4f3b716d8d20b757ad, `prod-arm.json` f819d62d…, `prod-ctl.json`
+d386dad5…, `crl-arm.json` e1b992f2…, `crl-ctl.json` 023b4109…. DEV receipts: `screen-cardcount/runs/openhex-cardcount-r13-dev-v1/`
+and `screen-d12/runs/devcard-d12-dev-v3/` on ultra.
+
+**Precision.** The held-out ran the T12s value net and P1 placement net in float32 on Apple Accelerate in every
+seat (the declaration's `tiles_dtype`); production serves float64 (no `CATAN_ARENA_TILES_DTYPE`), as Release 13
+does. Admission's matched qualification found the float64 and float32 action traces identical on 8 native
+self-play games per policy (seeds 16161280–16161287): `planner_hybrid_158k_d12` cd8fbe5366e32954b70506cce52b49634b6720bb6cfbf1e497b7ea9db1433076,
+`planner_hybrid_158k` a0668d3bcc8d47a9bb3ced65a251bb9f3aee8244f2f6c28b277e53f29dae1eb3. The float64 hashes
+were recomputed on the Mini (pure-Python engine, 2026-12-14) and match. This is trace equality on 8 games, not a
+proof of identical play on every position.
+
+**Differences from the screened seat.** The arena seat was strict (a counting failure is a bridge error; none
+occurred); the ladder seat is non-strict, so a failed event-stream read plays the pinned snapshot for that reply and
+records `card_counting.fallback` (exception class only). Arena seats were seeded from the game seed; the daemon
+seeds each game's policy from its game id and `--seed` (default 0). No native transfer check was run (Jerry, 2026-12-14: the OpenHex ladder is enough).
+
+**Launch.** One daemon for `catanai-r14`, its key in a 0600 file that the daemon reads itself (the key never
+reaches argv, `cython_run`'s command echo, logs or records):
+
+```
+uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- \
+  uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_daemon.py \
+  --api-key-file runs/openhex-r14/API_KEY --records runs/openhex-r14 --mode 4p --games 40
+```
+
+Each game's log line and `summary.json` carry that game's `counting_fallbacks` (the delta over the game) and the
+daemon's running `counting_fallbacks_total`.
+
+**Rollback.** Stop the `catanai-r14` daemon (it leaves the queue on exit) and restart `catanai-t9`'s daemon with
+`--release t9`; `--release r13` plays Release 13 on the snapshot bridge. No code change is needed.

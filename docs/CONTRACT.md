@@ -12,6 +12,16 @@ The 158k joint policy expands and reranks T12s plans. No change to multiplayer
 rooms or the ladder. See [release 13](AI_POLICIES.md#release-13) for evidence.
 The first fallback is `planner_hybrid_205` and the second is the former default below.
 
+## OpenHex ladder seat
+
+Release 14 (owner promotion 2026-12-14 after a held-out PASS, #444) is the production OpenHex ladder seat:
+`scripts/openhex_daemon.py` defaults to `--release r14`, `planner_hybrid_158k_d12` (Release 13 + D1+D2
+development-card play) behind the non-strict `openhex-card-counting-v2` bridge, served in float64 (the held-out
+ran float32 Tiles with matched 8-game trace qualification). It plays as a new 4p ladder bot, `catanai-r14`
+(owner decision 2026-12-14 to register one new bot for Release 14 rather than switch `catanai-t9`); `catanai-t9`
+keeps its rating and record and is paused (no daemon, out of the queue). Solo games are unchanged (Release 13).
+Rollback seats: `--release r13`, `--release t9`. See [release 14](AI_POLICIES.md#release-14).
+
 ## Previous solo default
 
 - **Policy:** `planner_pv2_tiles_va_p1_oh_et_t12s` (P1+E+T+t12s) for new solo web and API games, promoted by the owner
