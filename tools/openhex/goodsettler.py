@@ -1,0 +1,125 @@
+"""Offline four-seat OpenHex adapter. One isolated CPU worker per arena process."""
+import atexit
+import functools
+import json
+import os
+from pathlib import Path
+import select
+import subprocess
+import time
+import uuid
+
+from .state import pending_decision, public_view
+
+HOME = Path(__file__).resolve().parents[2] / 'runs/external/good-settler'
+SOURCE = '4242928e2deba104fbcba6a7f01c069d6bb9ec54'
+WEIGHTS = '3750c35be178cdac7cd15d375d4a4477984f6f597a85174d85b68bffc8e85c07'
+
+
+class Worker:
+    def __init__(self):
+        def git(*args):
+            return subprocess.check_output(['git', '-C', HOME / 'src', *args], text=True).strip()
+        if git('rev-parse', 'HEAD') != SOURCE or git('status', '--porcelain'):
+            raise RuntimeError('unexpected GoodSettler source')
+        self.owner = os.getpid()
+        self.proc = subprocess.Popen(
+            [HOME / '.venv/bin/python', '-I', '-u', Path(__file__).with_name('goodsettler_worker.py'),
+             HOME / 'weights', WEIGHTS], text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            env={**os.environ, **dict.fromkeys(('OMP_NUM_THREADS', 'MKL_NUM_THREADS',
+                                               'OPENBLAS_NUM_THREADS', 'VECLIB_MAXIMUM_THREADS'), '1')})
+        atexit.register(self.close)
+        if self.call({'op': 'probe'}) != {'threads': 1, 'weights_sha256': WEIGHTS}:
+            self.close()
+            raise RuntimeError('unexpected GoodSettler runtime')
+
+    def close(self):
+        if self.owner == os.getpid() and self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait()
+
+    def call(self, request):
+        self.proc.stdin.write(json.dumps(request) + '\n')
+        self.proc.stdin.flush()
+        if not select.select([self.proc.stdout], [], [], 60)[0]:
+            self.close()
+            raise TimeoutError('GoodSettler worker timed out')
+        line = self.proc.stdout.readline()
+        if not line:
+            raise RuntimeError('GoodSettler worker exited')
+        reply = json.loads(line)
+        if 'error' in reply:
+            raise RuntimeError(reply['error'])
+        return reply['result']
+
+
+@functools.cache
+def runtime(pid):
+    return Worker()
+
+
+def request(gid, color, state, board, mode, trade_id=None):
+    view = public_view(state, color)
+    view['devCardDeck'] = {'remaining': view['devCardDeck']['remaining']}
+    return dict(op='decide', id=gid, color=color, view=view, board=board, mode=mode, trade_id=trade_id)
+
+
+class Seat:
+    def __init__(self, client, color, worker):
+        self.client, self.color, self.worker = client, color, worker
+        self.gid = uuid.uuid4().hex
+        self.board = None
+        self.stats = dict(errors=0, decisions=0, actions=0, native_fallbacks=0)
+        self.poll_ms, self.upstream_ms = [], []
+
+    def step(self):
+        reply = self.client.get_state(self.gid)
+        if reply['game']['status'] != 'active':
+            return 'over'
+        state = reply['state']
+        decision, offer = pending_decision(state, self.color)
+        if not decision:
+            return 'waiting'
+        if self.board is None:
+            self.board = self.client.get_board(self.gid)['board']
+        mode = 'respond' if offer else 'turn'
+        if decision == 'actions':
+            offer = next((t for t in state.get('trades') or [] if t['proposer'] == self.color), None)
+            if offer:
+                mode = 'confirm'
+        start = time.perf_counter()
+        try:
+            result = self.worker.call(request(self.gid, self.color, state, self.board, mode,
+                                              offer['tradeId'] if offer else None))
+            self.poll_ms.append((time.perf_counter() - start) * 1000)
+            self.upstream_ms.append(result['upstream_ms'])
+            self.stats['decisions'] += 1
+            self.stats['native_fallbacks'] += result['fallbacks']
+            action = result['action']
+            outcome = self.client.submit_action(self.gid, action)
+            if not outcome['success']:
+                raise RuntimeError(f'GoodSettler {action} rejected: {outcome["error"]}')
+        except Exception:
+            self.stats['errors'] += 1
+            raise
+        self.stats['actions'] += 1
+        if action['type'] == 'proposeTrade':
+            self.client.sleep(1)
+        return 'acted'
+
+    def close(self):
+        if self.board is not None and self.worker.proc.poll() is None:
+            self.worker.call(dict(op='close', id=self.gid))
+
+    def arena_diagnostics(self):
+        return dict(**self.stats, poll_ms=self.poll_ms, upstream_ms=self.upstream_ms)
+
+
+def make(*, client, color, seed, arg=None):
+    if arg is not None:
+        raise ValueError('GoodSettler has no seat options')
+    return Seat(client, color, runtime(os.getpid()))

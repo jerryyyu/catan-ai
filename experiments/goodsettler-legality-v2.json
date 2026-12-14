@@ -1,18 +1,18 @@
 {
   "kind": "openhex-arena",
-  "name": "goodsettler-legality-v1",
+  "name": "goodsettler-legality-v2",
   "status": "ready",
   "role": "external-descriptive",
-  "seeds": [9810000, 16],
+  "seeds": [19810000, 16],
   "max_actions": 5000,
   "matchups": [
     {
       "name": "goodsettler-vs-three-catanrl",
       "candidate": "plugin:tools.openhex.goodsettler:make",
       "opponents": [
-        "plugin:tools.openhex.catanrl:make",
-        "plugin:tools.openhex.catanrl:make",
-        "plugin:tools.openhex.catanrl:make"
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
       ]
     },
     {

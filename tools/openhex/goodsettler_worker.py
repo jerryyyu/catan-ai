@@ -536,16 +536,14 @@ def same_action(a, b):
     norm = {}
     for k in keys:
         va, vb = a.get(k), b.get(k)
-        if k in ('offering', 'requesting', 'resources') and isinstance(va, dict) or isinstance(vb, dict):
+        if k in ('offering', 'requesting', 'resources') and (isinstance(va, dict) or isinstance(vb, dict)):
             va = {r: n for r, n in (va or {}).items() if n}
             vb = {r: n for r, n in (vb or {}).items() if n}
-        if k == 'resources' and isinstance(va, list):
+        if k == 'resources' and a['type'] == 'discardResources' and isinstance(va, list):
             va, vb = sorted(va), sorted(vb or [])
         if k == 'vertices':
             va = sorted(json.dumps(v, sort_keys=True) for v in va or [])
             vb = sorted(json.dumps(v, sort_keys=True) for v in vb or [])
-        if k == 'tradeId':
-            continue
         norm[k] = va == vb
     return all(norm.values())
 
@@ -553,6 +551,9 @@ def same_action(a, b):
 # ------------------------------------------------------------------------------------------------ service
 class Service:
     def __init__(self, weights: Path, expected_sha: str):
+        if hashlib.sha256((weights / 'config.json').read_bytes()).hexdigest() != (
+                'f1ebb4b77bf265d2b076b63fabc534e8421b8701242641ded4c5330a8bc9e220'):
+            raise RuntimeError('unexpected model config')
         got = hashlib.sha256((weights / 'model.safetensors').read_bytes()).hexdigest()
         if got != expected_sha:
             raise RuntimeError(f'GoodSettler weights sha256 {got} differs from the pin')
@@ -592,9 +593,10 @@ class Service:
     def replay(self, req):
         st, view, me, mode, trade, g, seat = self._setup(req)
         gs_legal = g.compute_mask()
-        forced = int(openhex_filter(g, view, me, gs_legal, mode, trade).sum()) <= 1
+        forced = int(gs_legal.sum()) == 1 or (
+            req['logged']['type'] == 'stealFromPlayer' and len(view['pendingAction']['targets']) == 1)
         started = perf_counter()
-        pred, psteps, _, fallbacks = rollout(self.policy, g.copy(), st['hidden'], view, st['map'], me, seat,
+        pred, psteps, predicted_hidden, fallbacks = rollout(self.policy, g.copy(), st['hidden'], view, st['map'], me, seat,
                                              mode, trade, argmax_pick)
         ms = (perf_counter() - started) * 1000
         logged = req['logged']
@@ -606,8 +608,7 @@ class Service:
         except ForceError as exc:
             fsteps, force_error = [], str(exc)
             # keep the GRU moving on the observation the bot saw (one step, its own argmax)
-            _, _, st['hidden'], _ = rollout(self.policy, g.copy(), st['hidden'], view, st['map'], me, seat, mode,
-                                            trade, argmax_pick)
+            st['hidden'] = predicted_hidden
         st['compose'] += sum(1 for a, _, _ in fsteps if GIVE <= a <= OPEN)
         return {'predicted': pred, 'agree': same_action(pred, logged), 'forced': forced, 'fallbacks': fallbacks,
                 'pred_gs': [a for a, _, _ in psteps],
