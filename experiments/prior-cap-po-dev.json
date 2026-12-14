@@ -30,7 +30,8 @@
   "tiles_qualification": {
     "seed": 16534096,
     "games": 8,
-    "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles, run by admission and --admit-only): for planner_hybrid_158k_d12 (resolved from the counted R14 seats by _ours_policies), 8 seeded native self-play games' action traces under float64 NumPy and float32 Accelerate must be identical, else admission refuses. The prior-cap plugin seat uses the same T12s and P1 nets and builds through scripts/prior_cap_seat.make_planner under use_tiles_dtype + arena_tiles.attest (as scripts/prior_swap_seat, #443), so it fails closed in admission and every worker unless both nets run float32 on Accelerate; the prior (torch) is unaffected by the tiles dtype. Seeds 16534096-16534103: adjacent to and disjoint from the arena block; free on all remote refs (seed_check)."
+    "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles, run by admission and --admit-only): for planner_hybrid_158k_d12 (resolved from the counted R14 seats by _ours_policies), 8 seeded native self-play games' action traces under float64 NumPy and float32 Accelerate must be identical, else admission refuses. The prior-cap plugin seat uses the same T12s and P1 nets and builds through scripts/prior_cap_seat.make_planner under use_tiles_dtype + arena_tiles.attest (as scripts/prior_swap_seat, #443), so it fails closed in admission and every worker unless both nets run float32 on Accelerate; the prior (torch) is unaffected by the tiles dtype. Seeds 16534096-16534103: adjacent to and disjoint from the arena block; free on all remote refs (seed_check).",
+    "preflight": "--admit-only on the Mini 2026-12-14 (cython_run, CATAN_TILES_ACCEL=1, source 4ba47d5, rc 0): planner_hybrid_158k_d12 float64/float32 traces 78ec09fb... identical; power 0.9447 at 1,024 seeds. The plugin seat built under the bound float32 dtype (cython_run) attests float32 Accelerate tiles and setup nets (max_penalty .30, prior 37de711b...). Release 13/14 float64 traces on this tree reproduce the recorded r14-heldout qualification hashes (seeds 16161280+8)."
   },
   "max_actions": 5000,
   "ladder_config": {
@@ -152,5 +153,6 @@
   "cost": "4 matchups x 1024 seeds x 4 rotations = 16,384 games (32,768 for the family of two).",
   "runtime": "Unmeasured for this lineup. Each config is 0.8x the games of r14-heldout (20,480 games); F-prod tables seat four counted seats. Read the first matchup's games_per_minute before scheduling anything after it.",
   "consequence": "PASS: a held-out confirmation of that arm vs Release 14 may be declared (Jerry's call). FAIL: recorded as a result; Release 14 keeps cap .15.",
-  "note": "Predeclared 2026-12-14 before any game."
+  "note": "Predeclared 2026-12-14 before any game.",
+  "offline_pick_change": "Offline (Mini 2026-12-14, no arena game; probe script not committed): 20 native self-play games of four Release 14 policies at cap .15 (seeds 900001-900020, float64), 4,004 prior-adjusted plan picks with 2+ candidates. Re-picking each identical scored list (base picker's first strict max): cap .30 with the 158k prior changes 60/4,004 = 1.5% of picks (all with a different first action); cap .30 with the policy-only prior changes 725/4,004 = 18.1%. The cap .15 penalty binds on at least one candidate in 83.8% of picks, but raising it to .30 rarely flips the argmax. Consequence for arm (a): its effect is bounded by a ~1.5% pick-change rate; a +3 pp lift is unlikely, and a FAIL there is the expected, informative outcome. Recorded before any game."
 }
