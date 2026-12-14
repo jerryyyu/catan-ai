@@ -1,0 +1,35 @@
+{
+  "kind": "openhex-arena",
+  "name": "goodsettler-legality-v1",
+  "status": "ready",
+  "role": "external-descriptive",
+  "seeds": [9810000, 16],
+  "max_actions": 5000,
+  "matchups": [
+    {
+      "name": "goodsettler-vs-three-catanrl",
+      "candidate": "plugin:tools.openhex.goodsettler:make",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make",
+        "plugin:tools.openhex.catanrl:make",
+        "plugin:tools.openhex.catanrl:make"
+      ]
+    },
+    {
+      "name": "goodsettler-x4",
+      "candidate": "plugin:tools.openhex.goodsettler:make",
+      "opponents": [
+        "plugin:tools.openhex.goodsettler:make",
+        "plugin:tools.openhex.goodsettler:make",
+        "plugin:tools.openhex.goodsettler:make"
+      ]
+    }
+  ],
+  "acceptance": {
+    "max_rejected_actions": 0,
+    "max_bridge_errors": 0,
+    "max_truncations": 0,
+    "max_unhealthy": 0
+  },
+  "analysis_note": "Legality receipt for the GoodSettler seat (tools/openhex/goodsettler.py): 16 seeds x 4 rotations = 64 games per matchup on the pinned reference engine. Report rejected actions (must be 0), argmax fallbacks (argmax translated to an action the seat's OpenHex filter refuses; the next-best legal action is taken and counted), errors, truncations and seat ms/decision. Descriptive only: no strength claim."
+}

@@ -1,0 +1,19 @@
+{
+  "kind": "goodsettler-fidelity",
+  "name": "goodsettler-fidelity-v1",
+  "status": "ready",
+  "role": "external-fidelity",
+  "seat": "plugin:tools.openhex.goodsettler:make",
+  "archive": {
+    "path": "/Users/jerryyu/Projects/catan-ai-openhex/runs/openhex-archive",
+    "selection": "4p games in index.jsonl with status completed, the ladder config (10 VP, discard 7, normal robber, random dice), a GoodSettler seat, and replays/<id>.json present; sorted by id; every game that folds through the reference engine (scripts/openhex_replay_rows.fold) is scored, every other is listed with its reason",
+    "games_expected_at_declaration": 49
+  },
+  "procedure": "Fold each replay through the pinned reference engine. Before every action of the GoodSettler seat, build GoodSettler's seat-visible view (the server's filter_state_for_player of the state), mirror it into the GoodSettler engine and run the network carrying that seat's GRU across the whole game. Prediction: the seat's own argmax rollout of the decision (sub-steps for discards, offer composition, knight robber) translated to one OpenHex action, from a copy of the GRU. Then the GRU is advanced along the logged action (teacher forcing: at each sub-step the highest-scoring sub-action consistent with the logged action).",
+  "decision": "one logged OpenHex action of the GoodSettler seat (excluding events the engine derives); counter-offers made to it are answered as a responder decision",
+  "forced": "a decision whose mirrored GoodSettler legal mask at the first sub-step has exactly one action, or a steal with one target",
+  "primary_metric": "top-1 agreement: fraction of non-forced decisions where the seat's translated action equals the logged action (same type and arguments; discards and offers compared as resource multisets)",
+  "bar": {"metric": "primary_metric", "min": 0.90},
+  "secondary": "agreement by decision type; sub-step agreement under teacher forcing; disagreement types",
+  "predeclared": "2026-12-14 before any agreement was computed; the bar is not tuned after it is seen"
+}
