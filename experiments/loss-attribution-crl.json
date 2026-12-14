@@ -83,5 +83,10 @@
     "result": "40 trunks / 10 boards, production won 5 (12.5%); 310 forks; fidelity passed (0 unhealthy trunks or branches, 0 prefix mismatches, replay_a 40/40, replay_plain 10/10, 0 shadow errors, 116 unpaired steals excluded).",
     "earlier": "v1 (b401b03b... receipt, head 30556642): 26/313 branches rejected (a fresh shadow's steal victim; fixed in 6820557 by pairing the steal with the shadow's own robber move). v2: games played, analysis crashed before the receipt was written (no outcome kept; fixed by writing results first).",
     "cost": "trunk 9.7 s, fork 6.0 s, shadow 28 ms mean per decision (6 workers on a shared 10-core Mini; single-worker smoke: trunk 6.5 s, fork 3.3 s)"
+  },
+  "requalification": {
+    "receipt": "runs/loss-attribution-crl-requal-v1/receipt.json (local, Mini; sha256 fa71bd1536730746672e1d7d1161df020662db274ca219409fa40dbac448c178)",
+    "source": "28c10fc9343adfe85f27e6667d151c9961e6739c (clean; main with #440 merged), Cython, 6 workers, 64.5 s; --block pilot --limit 8 (seeds 16200000-16200001, all rotations)",
+    "result": "fidelity passed: 8 trunks, 64 forks, 0 unhealthy trunks or branches, 0 prefix mismatches, replay_a 1/1, replay_plain 1/1, 0 replays missing, 722 eligible answers, 0 shadow errors, 0 missing, 16 unpaired steals, 0 placeholder stand-asides or fallbacks. All 8 trunk traces and all 64 fork outcomes equal pilot v3's (the #440 change does not alter these games)."
   }
 }
