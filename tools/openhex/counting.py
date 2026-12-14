@@ -36,12 +36,18 @@ decision can already hold another debtor's discard that the state we decide on p
 ``7488e74d560b461b``: two ``CountingError`` fallbacks, both at several-debtor 7s). Until we discard the game
 cannot move on, so only other seats' discards can follow that state: ``counted_events`` drops those trailing
 per-card discard events until the counts meet the view's hand sizes, which is the history at that state.
+
+Read-only events (performance only). ``counted_events`` hands out recursively read-only copies
+(``catan_ai.engine.freeze``), made once per event and reused, as native ``Game.observed_view_events`` does, so
+``card_planner.resource_estimates`` resumes its fold instead of refolding the whole history on every call. The
+contents, their order and the fold arithmetic are unchanged. The tail of our pending own discards stays plain and
+fresh per call, so a history ending in it folds from scratch, as before.
 """
 from __future__ import annotations
 
 from dataclasses import replace
 
-from catan_ai.engine import RESOURCES
+from catan_ai.engine import RESOURCES, freeze
 from scripts.joint_events import PublicHistory
 from tools.openhex.board import RESOURCE
 
@@ -71,6 +77,7 @@ class CountedHistory(PublicHistory):
         self.me = self.seats.engine(me)
         self.counts = [0, 0, 0, 0]
         self.turn = 0
+        self._frozen = []         # read-only copies of ``events[:len(_frozen)]`` (performance only)
 
     # -- event construction -----------------------------------------------------------------------
     def _deltas(self, changes: dict[int, dict[str, int]]) -> list[dict]:
@@ -178,6 +185,18 @@ class CountedHistory(PublicHistory):
             self._annotate(entry, self._deltas({}), SETUP_PHASES.get(kind, 'openhex'))
         self._annotate(last, self._deltas(changes), SETUP_PHASES.get(kind, 'openhex'))
 
+    def frozen_events(self) -> list:
+        """Read-only copies of ``events``, each made once and reused while its event is unchanged.
+
+        Only the last event can still change (``_add_to_last`` amends it; ``consume`` annotates only the
+        events it appends), so every copy but the last is final; the last is compared and refrozen if amended.
+        """
+        frozen, events = self.__dict__.setdefault('_frozen', []), self.events
+        if frozen and frozen[-1] != events[len(frozen) - 1]:
+            frozen[-1] = freeze(events[len(frozen) - 1])
+        frozen.extend(freeze(event) for event in events[len(frozen):])
+        return list(frozen)
+
     # -- checks -----------------------------------------------------------------------------------
     def own_hand(self) -> dict[str, int]:
         hand = {r.value: 0 for r in RESOURCES}
@@ -228,7 +247,7 @@ def _pending_own_discards(history: CountedHistory, view, counts: list[int]) -> l
 def counted_events(history: CountedHistory, view) -> tuple[dict, ...]:
     """The counted history for ``view`` (the reconstructed observation), verified against it."""
     sizes = [p.resource_count for p in view.players]
-    events = list(history.events)
+    events = history.frozen_events()
     if view.phase == 'discard':
         # Another debtor's discard the state predates (module docstring): the history at the state ends before it
         while (events and events[-1]['seat'] != history.me and events[-1]['action']['type'] == 'discard'
