@@ -471,6 +471,17 @@ def counter(policy, g, hidden, trade, view, me, seat):
     return None
 
 
+def network_observation(g, seat, rules):
+    obs = g.observation(seat)
+    if rules is not None and rules.variant == 'uniform':
+        # Upstream docs/observation.md, slots 1037..1041, normalized by 25.
+        # Keep the public total and remove all type-specific information.
+        # g.observation returns a copy, so the engine and mask are untouched.
+        deck = obs[1037:1042]
+        deck[:] = deck.mean()
+    return obs
+
+
 def rollout(policy, g, hidden, view, bmap, me, seat, mode, trade, pick, rules=None):
     """Play GoodSettler sub-steps in the mirror until one OpenHex action results.
 
@@ -482,14 +493,14 @@ def rollout(policy, g, hidden, view, bmap, me, seat, mode, trade, pick, rules=No
     for _ in range(120):
         gs_legal = g.compute_mask()
         legal = openhex_filter(g, view, me, gs_legal, mode, trade)
-        obs = g.observation(i_me)
+        obs = network_observation(g, i_me, rules)
         logits, hidden = policy.logits(obs, hidden)
         raw = int(np.argmax(np.where(gs_legal, logits, -np.inf))) if gs_legal.any() else None
         if raw is not None and not legal[raw]:
             fallbacks += 1
         if rules is not None and pick is argmax_pick:
             legal = rules.filter(g, i_me, legal)
-            if rules.variant == 'build' and mode == 'respond' and public_vp(view, trade['proposer']) >= 8:
+            if rules.variant in ('build', 'uniform') and mode == 'respond' and public_vp(view, trade['proposer']) >= 8:
                 legal[ACCEPT] = False
         a = pick(len(steps), logits, legal, gs_legal)
         if rules is not None:
@@ -497,8 +508,8 @@ def rollout(policy, g, hidden, view, bmap, me, seat, mode, trade, pick, rules=No
                 legal[a] = False
                 a = choose(logits, legal)
             rules.observe(g, i_me, a)
-            if a == DECLINE and pick is argmax_pick and rules.variant in ('online', 'build'):
-                proposal = (build_counter(trade, view, me) if rules.variant == 'build'
+            if a == DECLINE and pick is argmax_pick and rules.variant in ('online', 'build', 'uniform'):
+                proposal = (build_counter(trade, view, me) if rules.variant in ('build', 'uniform')
                             else counter(policy, g, initial, trade, view, me, seat))
                 if proposal:
                     return proposal, [(a, a, int(legal.sum()))], hidden, fallbacks
@@ -681,11 +692,11 @@ class Service:
 
     def trade_probe(self, st, g, i_me):
         """Accept-minus-decline logits, first as seen then adding each resource in turn."""
-        variants = [g.observation(i_me)]
+        variants = [network_observation(g, i_me, st.get('rules'))]
         for r in range(5):
             trial = g.copy()
             trial._state[trial.O['trade_give'] + r] += 1
-            variants.append(trial.observation(i_me))
+            variants.append(network_observation(trial, i_me, st.get('rules')))
         return [float(scores[ACCEPT] - scores[DECLINE])
                 for scores, _ in (self.policy.logits(obs, st['hidden']) for obs in variants)]
 

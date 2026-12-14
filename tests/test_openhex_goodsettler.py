@@ -36,9 +36,17 @@ def test_counter_probe_updates_only_trial_and_checks_terms():
     subprocess.run([HOME / '.venv/bin/python', '-I', '-c', """
 import sys
 sys.path.append('.')
-from tools.openhex.goodsettler_worker import Game, ACCEPT, DECLINE, counter, same_action, build_counter
+from tools.openhex.goodsettler_worker import Game, ACCEPT, DECLINE, counter, same_action, build_counter, network_observation
 import numpy as np
 g = Game(1)
+from types import SimpleNamespace
+before = g.observation(0)
+mask = g.compute_mask()
+flat = network_observation(g, 0, SimpleNamespace(variant='uniform'))
+assert np.allclose(flat[1037:1042], before[1037:1042].sum() / 5)
+assert np.array_equal(flat[:1037], before[:1037]) and np.array_equal(flat[1042:], before[1042:])
+assert np.array_equal(g.observation(0), before) and np.array_equal(g.compute_mask(), mask)
+assert np.array_equal(network_observation(g, 0, SimpleNamespace(variant='build')), before)
 g.compute_mask = lambda: {ACCEPT: True}
 g._state[g.O['player_handsize'] + 1] = 3
 g._state[g.O['trade_give'] + 2] = 1
@@ -69,7 +77,7 @@ assert same_action(a, dict(a, offering={'ore': 1, 'wood': 0}))
                     reason='requires local weights and reference engine')
 def test_offline_repeatable():
     from tools.openhex.arena import play_game
-    specs = ['plugin:tools.openhex.goodsettler:make:online'] * 4
+    specs = ['plugin:tools.openhex.goodsettler:make:uniform'] * 4
     a, b = [play_game(42, 0, specs)[0] for _ in range(2)]
     for row in (a, b):
         assert row['healthy'] and not row['truncated']

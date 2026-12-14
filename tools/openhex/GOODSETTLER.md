@@ -1,6 +1,6 @@
 # GoodSettler offline on OpenHex
 
-Use `plugin:tools.openhex.goodsettler:make:rules` for a local four-player
+Use `plugin:tools.openhex.goodsettler:make:rules` for the rules-only four-player
 opponent. It runs the published network with its published online rules.
 The seat passed legality. **Archive fidelity remains below 90%.** Label it as
 an offline approximation in comparisons with the live bot.
@@ -124,4 +124,47 @@ fd08c609a6c86e575c8645614a84b191e394afb03aa1ce904bb0fb249590bb57  goodsettler-vs
 74af502754b4676f6009befd74229841d21a574e8a6bb1c5c32531a612cdda07  goodsettler-x4.json
 4552204db150bafe49a260f67b769b926e6fb7da579499478232e00292afd7bb  summary.json (fidelity)
 8bc1aad5b6dde8bc897c17d0bc65bb59589f155841239a2505848043a60edb44  games.jsonl
+```
+
+## Build-aware counters, 2026-12-14
+
+Use `plugin:tools.openhex.goodsettler:make:build` for the closest measured
+offline approximation. In the commands above use
+`experiments/goodsettler-legality-build-v1.json`, `--online build` and
+fresh directories. Raw, rules-only and extra-card variants remain distinct.
+
+This variant uses the published rules. It refuses proposals from a player
+showing at least eight points. When declining a payable offer it checks
+whether asking for one extra resource would make a previously unaffordable
+city or settlement affordable. It tries city first, then settlement, and
+breaks ties by upstream resource order. Affordability here is just the
+resource cost. The adapter does not infer a legal site or inspect opponent
+cards. These are inferred client behaviors, evaluated on the same archive
+used to discover them. A counter still advances the upstream GRU as a decline.
+
+Clean producer `7e0fdc50a49ce03ccac1809fae5ad92ef7889841`, main, OpenHex,
+weights, Ultra worker counts and math limits as above. Mini and Ultra
+agreed on the seed 42 fixture (363 actions, 63 turns, winner position 2).
+Both fresh 64-game lineups passed with zero illegal submissions, bridge
+errors, crashes or truncations. The mixed result was 19/64, descriptive only.
+
+| Field | GS decisions | Filtered substeps | Median ms | p95 ms |
+|---|---:|---:|---:|---:|
+| Against three openhex-v2-tight-batch seats | 5,661 | 3 | 4.41 | 14.58 |
+| Four GS seats | 21,952 | 12 | 3.37 | 9.10 |
+
+All 241 games folded. Exact top-1 agreement was 18,159/20,508, **88.55%**
+(game bootstrap 95% interval 87.99–89.11%). That is a net gain of 1,125
+decisions over rules-only, still 299 short of 90%. The largest remaining
+mismatch is an extra proposal when the live bot ended its turn (232).
+The bootstrap reflects game sampling only and does not correct for
+iterating on this archive.
+
+Local receipts in `runs/gs-legal7` and `runs/gs-fidelity7` on both hosts.
+
+```text
+80de34a8df94d1f0e783b59c596d9451edbfeb80b5f8dd51a8e8ec199b05c2ed  goodsettler-vs-three-catanrl.json
+aa8268d344a8cf36ef5af02d5cc5790076e72adbcfe228070d40d0c78647541e  goodsettler-x4.json
+3d7c09a494f9393432c187f2197d5bb93f6ddf9047871a0339abfb703e810374  summary.json (fidelity)
+a69a36e75ce62dfb422382d6af487044dcb7562827f66695ef93b9428e7659c9  games.jsonl
 ```
