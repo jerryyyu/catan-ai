@@ -1,0 +1,12 @@
+{
+ "method": "copy",
+ "name": "prior-policy-only",
+ "npz_sha256": "37de711b6de843d822b24404e4f3d24f91c51ac229b9b84149ba0ccf40f87a5f",
+ "sources": [
+  {
+   "file": "snapshot.pt",
+   "sha256": "3e34fc92405e6322d0d59b3549ba129fa855aa77601bf0f589f672ba0bad330a"
+  }
+ ],
+ "width": 64
+}
