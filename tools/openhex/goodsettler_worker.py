@@ -2,7 +2,7 @@
 
 Protocol: one JSON request per stdin line, one JSON reply per stdout line (``{"result": ...}`` or ``{"error"}``).
 
-* ``{"op": "probe"}`` -> the pinned identity (weights sha256, package commit).
+* ``{"op": "probe"}`` -> the pinned identity (weights and native library hashes, library versions, threads).
 * ``{"op": "decide", "id", "color", "view", "board", "mode", "trade_id"}`` -> ``{"action", "gs", "fallbacks",
   "forced", "upstream_ms"}``: the seat's next OpenHex action, carrying the GRU of game ``id``.
 * ``{"op": "replay", "id", "color", "view", "board", "mode", "trade_id", "logged"}`` -> the prediction from a
@@ -31,6 +31,7 @@ import numpy as np
 import torch
 
 from goodsettler import topology as T
+from goodsettler.engine import _library_path
 from goodsettler.engine import (FLAG_DISCARD, FLAG_MOVE_ROBBER, FLAG_NONE, FLAG_PLACE_ROAD, FLAG_STEAL,
                                 FLAG_TRADE_PENDING, NO_PLAYER, PHASE_MAIN, PHASE_SETUP_1, PHASE_SETUP_2, Game)
 from goodsettler.model import load_model
@@ -311,7 +312,6 @@ def refresh_mask(g):
 class Policy:
     def __init__(self, weights: Path):
         self.net = load_model(str(weights)).eval()
-        self.games = {}
 
     @torch.inference_mode()
     def logits(self, obs, hidden):
@@ -454,6 +454,8 @@ def rollout(policy, g, hidden, view, bmap, me, seat, mode, trade, pick, rules=No
         obs = g.observation(i_me)
         logits, hidden = policy.logits(obs, hidden)
         raw = int(np.argmax(np.where(gs_legal, logits, -np.inf))) if gs_legal.any() else None
+        if raw is not None and not legal[raw]:
+            fallbacks += 1
         if rules is not None and pick is argmax_pick:
             legal = rules.filter(g, i_me, legal)
         a = pick(len(steps), logits, legal, gs_legal)
@@ -466,8 +468,6 @@ def rollout(policy, g, hidden, view, bmap, me, seat, mode, trade, pick, rules=No
                 proposal = counter(policy, g, initial, trade, view, me, seat)
                 if proposal:
                     return proposal, [(a, a, int(legal.sum()))], hidden, fallbacks
-        if raw is not None and not legal[raw] and a != raw:
-            fallbacks += 1
         steps.append((a, choose(logits, legal), int(legal.sum())))
         if DISCARD <= a < ROBBER:
             discard[a - DISCARD] += 1
@@ -603,6 +603,10 @@ class Service:
         got = hashlib.sha256((weights / 'model.safetensors').read_bytes()).hexdigest()
         if got != expected_sha:
             raise RuntimeError(f'GoodSettler weights sha256 {got} differs from the pin')
+        src = weights.parent / 'src/src/goodsettler'
+        for file in src.glob('*.py'):
+            if file.read_bytes() != (Path(T.__file__).parent / file.name).read_bytes():
+                raise RuntimeError(f'installed GoodSettler differs from pin in {file.name}')
         self.sha = got
         self.policy = Policy(weights)
         self.games = {}
@@ -676,8 +680,9 @@ class Service:
             force_error = None
         except ForceError as exc:
             fsteps, force_error = [], str(exc)
-            # keep the GRU moving on the observation the bot saw (one step, its own argmax)
-            st['hidden'] = predicted_hidden
+            # No model action for an OpenHex departure. Preserve the mismatch.
+            if logged['type'] != 'leaveGame':
+                st['hidden'] = predicted_hidden
         if ((req.get('memory') == 'unforced' and forced)
                 or (req.get('memory') == 'own' and me != view['currentPlayer'])):
             st['hidden'] = previous
@@ -689,7 +694,9 @@ class Service:
     def handle(self, req):
         op = req['op']
         if op == 'probe':
-            return {'weights_sha256': self.sha, 'threads': torch.get_num_threads()}
+            return {'weights_sha256': self.sha, 'threads': torch.get_num_threads(),
+                    'torch': torch.__version__, 'numpy': np.__version__,
+                    'engine_sha256': hashlib.sha256(Path(_library_path()).read_bytes()).hexdigest()}
         if op == 'decide':
             return self.decide(req)
         if op == 'replay':

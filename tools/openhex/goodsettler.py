@@ -23,13 +23,16 @@ class Worker:
         if git('rev-parse', 'HEAD') != SOURCE or git('status', '--porcelain'):
             raise RuntimeError('unexpected GoodSettler source')
         self.owner = os.getpid()
+        env = dict(os.environ, HF_HUB_OFFLINE='1', OMP_NUM_THREADS='1', MKL_NUM_THREADS='1',
+                   OPENBLAS_NUM_THREADS='1', VECLIB_MAXIMUM_THREADS='1')
+        env.pop('GOODSETTLER_ENGINE_LIB', None)
         self.proc = subprocess.Popen(
             [HOME / '.venv/bin/python', '-I', '-u', Path(__file__).with_name('goodsettler_worker.py'),
              HOME / 'weights', WEIGHTS], text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            env={**os.environ, **dict.fromkeys(('OMP_NUM_THREADS', 'MKL_NUM_THREADS',
-                                               'OPENBLAS_NUM_THREADS', 'VECLIB_MAXIMUM_THREADS'), '1')})
+            env=env)
         atexit.register(self.close)
-        if self.call({'op': 'probe'}) != {'threads': 1, 'weights_sha256': WEIGHTS}:
+        self.identity = dict(self.call({'op': 'probe'}), source=SOURCE)
+        if self.identity['threads'] != 1 or self.identity['weights_sha256'] != WEIGHTS:
             self.close()
             raise RuntimeError('unexpected GoodSettler runtime')
 
@@ -64,6 +67,9 @@ def runtime(pid):
 
 def request(gid, color, state, board, mode, trade_id=None):
     view = public_view(state, color)
+    view = {k: view[k] for k in ('players', 'board', 'currentPlayer', 'turnNumber', 'turnOrder', 'trades',
+                                  'pendingAction', 'bank', 'dice', 'isSetupPhase', 'playedDevCardThisTurn',
+                                  'longestRoadPlayer', 'largestArmyPlayer', 'devCardDeck') if k in view}
     view['devCardDeck'] = {'remaining': view['devCardDeck']['remaining']}
     return dict(op='decide', id=gid, color=color, view=view, board=board, mode=mode, trade_id=trade_id)
 
@@ -121,7 +127,7 @@ class Seat:
             self.worker.call(dict(op='close', id=self.gid))
 
     def arena_diagnostics(self):
-        return dict(**self.stats, poll_ms=self.poll_ms, upstream_ms=self.upstream_ms)
+        return dict(**self.stats, runtime=self.worker.identity, poll_ms=self.poll_ms, upstream_ms=self.upstream_ms)
 
 
 def make(*, client, color, seed, arg=None):

@@ -6,8 +6,13 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import subprocess
+import sys
 import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts.openhex_build import verify  # noqa: E402
+from tools.openhex.arena import source_revision  # noqa: E402
 
 from scripts.openhex_replay_rows import FoldError, fold, seat_view, static_board
 from tools.openhex.goodsettler import SOURCE, WEIGHTS, request, runtime
@@ -98,6 +103,21 @@ def summarize(results):
                 types=types, matches=matches, differences=differences, **counts)
 
 
+def game_interval(results):
+    """Percentile interval resampling whole games to retain within-game dependence."""
+    import numpy as np
+    pairs = []
+    for game in results:
+        rows = [d for d in game.get('decisions', []) if not d['forced']]
+        if rows:
+            pairs.append((sum(d['agree'] for d in rows), len(rows)))
+    if not pairs:
+        return None
+    sample = np.random.default_rng(42).integers(len(pairs), size=(5000, len(pairs)))
+    totals = np.asarray(pairs)[sample].sum(axis=1)
+    return np.quantile(totals[:, 0] / totals[:, 1], [.025, .975]).tolist()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('archive', type=Path)
@@ -111,6 +131,9 @@ def main():
     args = parser.parse_args()
     jobs = [(path, colors, args.online, args.probe, args.memory)
             for path, colors in select(args.archive)[:args.diagnostic_limit]]
+    if not jobs:
+        parser.error('no matching GoodSettler games')
+    engine, source = verify(), source_revision()
     args.out.mkdir(parents=True)
     start = time.monotonic()
     results = []
@@ -119,9 +142,10 @@ def main():
             print(json.dumps(row), file=f, flush=True)
             results.append(row)
             print(len(results), '/', len(jobs), row['game'], flush=True)
-    summary = dict(summarize(results), workers=args.workers, online=args.online, probe=args.probe,
+    summary = dict(summarize(results), game_bootstrap95=game_interval(results),
+                   workers=args.workers, online=args.online, probe=args.probe,
                    memory=args.memory, diagnostic_limit=args.diagnostic_limit, seconds=time.monotonic() - start,
-                   source=subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
+                   source=source, openhex=engine, runtime=runtime(os.getpid()).identity,
                    upstream=SOURCE, weights=WEIGHTS)
     (args.out / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
     print(summary)
