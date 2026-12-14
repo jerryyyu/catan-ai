@@ -248,4 +248,4 @@ def test_rest_declaration_covers_the_unused_corpus_train_games():
     assert all(lo + count <= u.start or lo >= u.stop for u in used)
     for key in ('point', 'stride', 'max_turns', 'shard_games', 'world_policy', 'producer'):
         assert rest[key] == base[key]
-    assert rest['status'] == 'predeclared'
+    assert rest['status'] == 'ready'  # Jerry approved 2026-12-14

@@ -1,6 +1,6 @@
 {
  "name": "value-data-catanrl-tiles-all",
- "status": "predeclared",
+ "status": "ready",
  "producer": "scripts/catanrl_value_rows.py",
  "point": "end_turn",
  "stride": 3,
