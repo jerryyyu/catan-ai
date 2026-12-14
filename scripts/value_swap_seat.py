@@ -1,0 +1,136 @@
+"""Opt-in arena seat: Release 13 with a different actions-phase value net (value-swap screens).
+
+Release 13 (``ours:planner_hybrid_158k``) is ``hybrid_serving.make_hybrid(PRIMARY, rng)``: a
+``joint_rank.ServingPlanner`` whose base, ``openhex_tuned.OpenHexTunedP1T12sPlanner``, scores actions-phase
+afterstates with the released T12s tiles net (``self.net``). This seat builds Release 13 through ``make_hybrid``
+itself (u158 prior, PICKER, read_history None, P1 setup net, every release pin and pinned dependency re-verified)
+and then replaces ``self.net`` with a pinned local export of a candidate tiles net, exactly as the T12 and OH1 DEV
+planners replace it (``openhex_p1et_t12``). Nothing else changes; no production default, release pin or pinned
+dependency is touched.
+
+    plugin:scripts.value_swap_seat:make:checkpoints/value-t15c
+
+The argument is the export stem; it must be a ``PINS`` key whose npz, meta and source .pt digests match, and the arena
+admits a plugin seat only when the config declares the same stem and hashes under ``artifacts``. Exports are produced
+by ``scripts/export_tiles_npz.py`` (the method that produced the served T12s bytes, re-checked byte-for-byte) and stay
+local (``checkpoints/*.npz`` is ignored); only hashes and the meta are committed.
+
+Under a declared arena dtype (``catan_ai.arena_tiles``) both the release build and the swapped net load inside
+``use_tiles_dtype`` and the finished seat is ``attest``ed, so the swapped net (``net``) and the P1 net (``setup_net``)
+must run float32 on Accelerate or construction raises. ``scripts/openhex_arena.bind_tiles`` also qualifies this seat
+(float64 vs float32 self-play traces, ``traces``) and seals its identity before any game.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+import random
+
+ROOT = Path(__file__).resolve().parents[1]
+
+# stem -> (value arm, npz sha256, meta sha256, source .pt sha256)
+PINS = {
+    # T15 arm t15c (experiments/value-t15c.json; Ultra runs/value-t15c-v1/t15c.pt). Export:
+    # uv run --with numpy --with torch==2.15.0 python scripts/export_tiles_npz.py --pt t15c.pt
+    #   --npz checkpoints/value-t15c.npz --meta checkpoints/value-t15c.meta.json --source-run 'runs/value-t15c-v1 (ultra)'
+    'checkpoints/value-t15c': ('t15c', 'e4781540472d6ea5e830e7102cd00ebe7688455c78af0157fd9269680ebee5a9',
+                               '745958bcd440dd44420fc6a1c473c6c46c57ec639027918ef41413d1e0a77a96',
+                               'dce6ef54d6db923b0b4d42462347261780f0d99cad91f26e2eb754e3e84983aa'),
+    # Identity control (tests only, never screened): the released T12s export Release 13 already serves.
+    'checkpoints/value_tiles_va_t12s': ('t12s', 'ce4d40a8f3fced3ef6fee01082f67c4a50dfc12e1e3374818588cbcad26a7b3e',
+                                        '5257ce389f8709a2a8957f952845ad368958536ed05c6eea68c61fe6cfaa111f',
+                                        '570f2b3db7d51c02ab67ecb16c890b06bd8507a0e1f186b05d332f42d89bbb6e'),
+}
+
+
+def verify(stem: str) -> str:
+    """The value arm of ``stem`` after its npz and meta bytes match the pins; raises before anything loads."""
+    if stem not in PINS:
+        raise ValueError(f'unpinned value checkpoint {stem!r}')
+    arm, npz_pin, meta_pin, pt_pin = PINS[stem]
+    raw = (ROOT / f'{stem}.npz').read_bytes()
+    meta_raw = (ROOT / f'{stem}.meta.json').read_bytes()
+    meta = json.loads(meta_raw)
+    if (hashlib.sha256(raw).hexdigest() != npz_pin or hashlib.sha256(meta_raw).hexdigest() != meta_pin
+            or meta.get('npz_sha256') != npz_pin or meta.get('pt_sha256') != pt_pin or meta.get('value_arm') != arm):
+        raise ValueError(f'{stem}: value checkpoint hash mismatch')
+    return arm
+
+
+def load_net(stem: str):
+    """The pinned tiles net of ``stem`` at the current ``use_tiles_dtype`` (the loader re-checks SHA and parity)."""
+    from catan_ai.tiles_value import load_tiles_value_net
+    verify(stem)
+    net = load_tiles_value_net(ROOT / stem)
+    if net.meta.get('npz_sha256') != PINS[stem][1]:
+        raise ValueError(f'{stem}: loaded other weights')
+    return net
+
+
+def _build(stem: str, rng, dtype: str | None):
+    from catan_ai.hybrid_serving import PRIMARY, make_hybrid
+    arm = verify(stem)   # fail closed before the release loads
+    bot = make_hybrid(PRIMARY, rng)
+    bot.net = load_net(stem)
+    bot.VALUE_ARM = arm   # admission_identity reports the swapped arm and its npz
+    return bot
+
+
+def make_planner(stem: str, rng, dtype: str | None = None):
+    """Release 13 with the value net of ``stem``.
+
+    ``dtype`` None follows the declared arena dtype (``arena_tiles.bound_dtype``): unset builds float64 as
+    ``make_policy`` does; float32 builds inside ``use_tiles_dtype`` and ``attest``s. An explicit ``dtype`` (the
+    float64/float32 qualification traces) builds at that dtype without attesting, as ``t14_preflight.traces`` does."""
+    from catan_ai.arena_tiles import attest, bound_dtype
+    from catan_ai.local_checkpoint import select_parameter_checkpoint
+    from catan_ai.tiles_value import use_tiles_dtype
+    select_parameter_checkpoint()   # as catan_ai.bots.make_policy
+    if dtype is not None:
+        with use_tiles_dtype(dtype):
+            return _build(stem, rng, dtype)
+    bound = bound_dtype()   # refuses a bad declaration before anything loads
+    if bound is None:
+        return _build(stem, rng, None)
+    with use_tiles_dtype(bound):
+        return attest(_build(stem, rng, bound))
+
+
+def traces(stem: str, seed: int, games: int, dtype: str) -> list[str]:
+    """``t14_preflight.traces`` for this seat: per-game action-trace sha256 of seeded self-play at ``dtype``."""
+    from catan_ai.engine import Game
+    from catan_ai.observation import Observation
+    out = []
+    for s in range(seed, seed + games):
+        game = Game.new([f'value-swap-{i}' for i in range(4)], s)
+        bots = [make_planner(stem, random.Random(s * 17 + i + 1), dtype) for i in range(4)]
+        digest = hashlib.sha256()
+        while game.winner is None and game.turn < 1000:
+            seat = game.current
+            action = bots[seat].choose(Observation.for_policy(game, seat, bots[seat]), seat)
+            digest.update(json.dumps([seat, action], sort_keys=True).encode())
+            game.apply(seat, action)
+        digest.update(json.dumps([game.winner, game.turn]).encode())
+        out.append(digest.hexdigest())
+    return out
+
+
+def game_id(seed: int, color: str) -> str:
+    """Invert ``arena.participant_seed`` (any slot, non-wrapping block) to the arena game id."""
+    return f'arena-{seed // 16}-r{seed // 4 % 4}-{color}'
+
+
+def make(*, client, color, seed, arg):
+    """Arena plugin factory: the same ``SeatDriver`` + recording ``Bridge`` an ``ours:`` seat gets."""
+    from catan_ai.hybrid_serving import PRIMARY
+    from tools.openhex.arena import _recording_bridge
+    from tools.openhex.client import SeatDriver
+
+    make_planner(arg, random.Random(0))   # fail closed at seat construction (pins, release, float32 attestation)
+
+    def factory(derived_seed):
+        return make_planner(arg, random.Random(derived_seed))
+
+    bridge = _recording_bridge()(PRIMARY, seed=seed, factory=factory)
+    return SeatDriver(client, bridge, game_id(seed, color))

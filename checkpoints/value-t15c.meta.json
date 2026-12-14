@@ -1,0 +1,433 @@
+{
+ "schema": "catan-value-tiles-v1",
+ "arm": "tiles",
+ "pt_sha256": "dce6ef54d6db923b0b4d42462347261780f0d99cad91f26e2eb754e3e84983aa",
+ "npz_sha256": "e4781540472d6ea5e830e7102cd00ebe7688455c78af0157fd9269680ebee5a9",
+ "source_run": "runs/value-t15c-v1 (ultra)",
+ "arrays": {
+  "mean": [
+   1324
+  ],
+  "parity_logit": [
+   456
+  ],
+  "parity_x": [
+   456,
+   1324
+  ],
+  "sd": [
+   1324
+  ],
+  "tidx": [
+   19,
+   116
+  ],
+  "types": [
+   24
+  ],
+  "w:encoder.layers.0.linear1.bias": [
+   256
+  ],
+  "w:encoder.layers.0.linear1.weight": [
+   256,
+   128
+  ],
+  "w:encoder.layers.0.linear2.bias": [
+   128
+  ],
+  "w:encoder.layers.0.linear2.weight": [
+   128,
+   256
+  ],
+  "w:encoder.layers.0.norm1.bias": [
+   128
+  ],
+  "w:encoder.layers.0.norm1.weight": [
+   128
+  ],
+  "w:encoder.layers.0.norm2.bias": [
+   128
+  ],
+  "w:encoder.layers.0.norm2.weight": [
+   128
+  ],
+  "w:encoder.layers.0.self_attn.in_proj_bias": [
+   384
+  ],
+  "w:encoder.layers.0.self_attn.in_proj_weight": [
+   384,
+   128
+  ],
+  "w:encoder.layers.0.self_attn.out_proj.bias": [
+   128
+  ],
+  "w:encoder.layers.0.self_attn.out_proj.weight": [
+   128,
+   128
+  ],
+  "w:encoder.layers.1.linear1.bias": [
+   256
+  ],
+  "w:encoder.layers.1.linear1.weight": [
+   256,
+   128
+  ],
+  "w:encoder.layers.1.linear2.bias": [
+   128
+  ],
+  "w:encoder.layers.1.linear2.weight": [
+   128,
+   256
+  ],
+  "w:encoder.layers.1.norm1.bias": [
+   128
+  ],
+  "w:encoder.layers.1.norm1.weight": [
+   128
+  ],
+  "w:encoder.layers.1.norm2.bias": [
+   128
+  ],
+  "w:encoder.layers.1.norm2.weight": [
+   128
+  ],
+  "w:encoder.layers.1.self_attn.in_proj_bias": [
+   384
+  ],
+  "w:encoder.layers.1.self_attn.in_proj_weight": [
+   384,
+   128
+  ],
+  "w:encoder.layers.1.self_attn.out_proj.bias": [
+   128
+  ],
+  "w:encoder.layers.1.self_attn.out_proj.weight": [
+   128,
+   128
+  ],
+  "w:encoder.layers.2.linear1.bias": [
+   256
+  ],
+  "w:encoder.layers.2.linear1.weight": [
+   256,
+   128
+  ],
+  "w:encoder.layers.2.linear2.bias": [
+   128
+  ],
+  "w:encoder.layers.2.linear2.weight": [
+   128,
+   256
+  ],
+  "w:encoder.layers.2.norm1.bias": [
+   128
+  ],
+  "w:encoder.layers.2.norm1.weight": [
+   128
+  ],
+  "w:encoder.layers.2.norm2.bias": [
+   128
+  ],
+  "w:encoder.layers.2.norm2.weight": [
+   128
+  ],
+  "w:encoder.layers.2.self_attn.in_proj_bias": [
+   384
+  ],
+  "w:encoder.layers.2.self_attn.in_proj_weight": [
+   384,
+   128
+  ],
+  "w:encoder.layers.2.self_attn.out_proj.bias": [
+   128
+  ],
+  "w:encoder.layers.2.self_attn.out_proj.weight": [
+   128,
+   128
+  ],
+  "w:encoder.layers.3.linear1.bias": [
+   256
+  ],
+  "w:encoder.layers.3.linear1.weight": [
+   256,
+   128
+  ],
+  "w:encoder.layers.3.linear2.bias": [
+   128
+  ],
+  "w:encoder.layers.3.linear2.weight": [
+   128,
+   256
+  ],
+  "w:encoder.layers.3.norm1.bias": [
+   128
+  ],
+  "w:encoder.layers.3.norm1.weight": [
+   128
+  ],
+  "w:encoder.layers.3.norm2.bias": [
+   128
+  ],
+  "w:encoder.layers.3.norm2.weight": [
+   128
+  ],
+  "w:encoder.layers.3.self_attn.in_proj_bias": [
+   384
+  ],
+  "w:encoder.layers.3.self_attn.in_proj_weight": [
+   384,
+   128
+  ],
+  "w:encoder.layers.3.self_attn.out_proj.bias": [
+   128
+  ],
+  "w:encoder.layers.3.self_attn.out_proj.weight": [
+   128,
+   128
+  ],
+  "w:glob.bias": [
+   128
+  ],
+  "w:glob.weight": [
+   128,
+   20
+  ],
+  "w:head.bias": [
+   1
+  ],
+  "w:head.weight": [
+   1,
+   128
+  ],
+  "w:kind": [
+   3,
+   128
+  ],
+  "w:norm.bias": [
+   128
+  ],
+  "w:norm.weight": [
+   128
+  ],
+  "w:player.bias": [
+   128
+  ],
+  "w:player.weight": [
+   128,
+   27
+  ],
+  "w:pos": [
+   24,
+   128
+  ],
+  "w:tile.bias": [
+   128
+  ],
+  "w:tile.weight": [
+   128,
+   116
+  ]
+ },
+ "params": 555009,
+ "epoch": 11,
+ "val_bce": 0.45908710264884894,
+ "epochs": null,
+ "train_identity": {
+  "original": {
+   "identity": "357454ad9f771952b02214b8efc4ee95aa0254efb9720b00368d7b460d6111fd",
+   "arrays_sha256": "48728ccdea17d682fedf50b3e01619adfdd561d5efd2a056d7f081fb639d861d",
+   "done_sha256": "b3f19f7b636aa8f4e0846cf3e6eaa2f2602800c112ab8c725c5fba02d41c27a8"
+  },
+  "onpolicy": {
+   "identity": "a76c571d8551e528dfb40faf4e57edf050943318830b6da54e9194416b1b9f25",
+   "arrays_sha256": "8790100db9f0ca77c00e7227f7ad20614604315f427603c3cc63c82567ba2795",
+   "done_sha256": "0def7a526eb0c198780057948aaf0a4175f97cf25cd4e55b9cd79a3dd2707602"
+  },
+  "t13": {
+   "identity": "b9d30fd7871c966ba1260320b7c85b0321766d37658445f9faccd141f697cf4c",
+   "arrays_sha256": "dbe3335fc23c4e1003436c693834c5f9118f5ef89b3363f0e23889e08c3b324a",
+   "done_sha256": "bbed2a2f5146c31ad2e3e3852102d362af9c8f769c3e0e50ba31b86fd2d8f5ea"
+  },
+  "t10": {
+   "identity": "3f6cfd54406f421d8bf70f54452a50c2dd52d8d2afe4392ed3c7e44bd4c2cc1d",
+   "arrays_sha256": "cfc738ba1ec557d07a02767d1d4d5e5ce8f9db91bc4e43df11747d6d98fa913f",
+   "done_sha256": "1c273d59e0dca1ff2efe23b90721f2107dd47454368e807007443976569d896a"
+  },
+  "t14a": {
+   "identity": "0e97c46e5c42913ac04b32e6851a69af2c87e26af35846e998469c759b4687f8",
+   "arrays_sha256": "4747d5772415f7218e4a142edc6e532eaa84a67c8ec15c41970bed12fa5b6ad0",
+   "done_sha256": "cc45c92acdaf70c5608f797ce2e5505b021a16f5211ab5b8efdad1d704e7a76a"
+  },
+  "t14b": {
+   "identity": "5790a393231c744ac7a6c373d3fe89151f6943734f37b5ed296e10a1e570c91d",
+   "arrays_sha256": "4e7e4152f2155a1fb1ff5cf0b00384700add1e61e2c0d8919224e0622fc3040b",
+   "done_sha256": "af52e1edd817476b702506c986ceb8f2885942dc1f604d1883135eca34bad932"
+  },
+  "catanrl": {
+   "identity": "ecf33be9df53b7b945aa3905c3c30c16a85cd176534643afae8b2f3d57726654",
+   "arrays_sha256": "92fc34a5be3a6f3051fdc1c85716da1c3520c4818780a9fc849c4982173b324a",
+   "done_sha256": "7ca4e4ad6a10c245e6634351743cd30d3fbc29074cca5557cb062a321d7e807e"
+  }
+ },
+ "train_seconds": null,
+ "config": {
+  "name": "value-t15c",
+  "status": "predeclared",
+  "status_note": "No training or gate run under this declaration until runs/value-data-catanrl-tiles/DONE.json exists (experiments/value-data-catanrl-tiles.json, itself predeclared: Jerry flips it to ready) and value-t15.json's t15s checkpoint is complete (the matched control). Nothing under this declaration has been generated or trained.",
+  "stage": "offline gate (T15 amendment: the t12s recipe from scratch on every native root plus catanrl-Greedy self-play rows)",
+  "decision": "Jerry 2026-12-13: \"For t14, I would want to try catan rl data too.\" value-t15.json excluded catanrl-greedy data (another policy; the unified outcome head trained only on Greedy data did worse on native sources, #172 comment 7667321482). T15c asks the narrower question that exclusion left open: added to every native root under the same recipe, does catanrl data help, and does it at least not hurt native positions (#351)? t15s (value-t15.json, trained there) is the matched control; only the catanrl root differs.",
+  "amends": {
+   "declaration": "value-t15.json",
+   "sha256_note": "value-t15.json is unchanged; t15s and t15a are trained and gated there. T15c adds one arm and gates it against both the served t12s (as T15) and t15s."
+  },
+  "reference": {
+   "pt": "value-t12-v1/t12s.pt",
+   "pt_sha256": "570f2b3db7d51c02ab67ecb16c890b06bd8507a0e1f186b05d332f42d89bbb6e",
+   "npz_sha256": "ce4d40a8f3fced3ef6fee01082f67c4a50dfc12e1e3374818588cbcad26a7b3e",
+   "note": "the served t12s (src/catan_ai/value_arms_serving.py T12_ARMS['t12s'] pt sha; RELEASE_NPZ['t12s'] npz, the value net of the served P1+E+T+t12s, release row 12, and of T14's producing policy). t15a warm-starts from it (weights, size and standardization); every arm is gated against it on the same rows."
+  },
+  "out_dir": "value-t15c-v1",
+  "roots": {
+   "original": {
+    "shards": "value-v2-100k-shards",
+    "declaration": "value-v2-100k.json"
+   },
+   "onpolicy": {
+    "shards": "value-v2-tiles-shards",
+    "declaration": "value-v2-tiles.json"
+   },
+   "t13": {
+    "shards": "value-data-t13-shards",
+    "declaration": "value-data-t13.json"
+   },
+   "t10": {
+    "shards": "value-v2-t10-shards",
+    "declaration": "value-v2-t10.json"
+   },
+   "t14a": {
+    "shards": "value-data-t14a-shards",
+    "declaration": "value-data-t14a.json"
+   },
+   "t14b": {
+    "shards": "value-data-t14b-shards",
+    "declaration": "value-data-t14b.json"
+   },
+   "catanrl": {
+    "shards": "value-data-catanrl-tiles",
+    "declaration": "value-data-catanrl-tiles.json"
+   }
+  },
+  "selection": [
+   "original",
+   "onpolicy",
+   "t13",
+   "t10",
+   "t14a",
+   "t14b"
+  ],
+  "selection_note": "the epoch is chosen on the same native validation rows as t15s (the last 5,000 train games of each native root); catanrl validation rows (its last 5,000 train games) are held out of the fit but never choose the epoch",
+  "common": {
+   "optimizer": "adamw",
+   "learning_rate": 0.0007,
+   "weight_decay": 0.05,
+   "schedule": "cosine",
+   "warmup_fraction": 0.03,
+   "augment": "one of the 12 hex symmetries per row per batch (encoder-v2 permutation applied before any structuring)",
+   "epochs": 12,
+   "batch": 4096,
+   "validation_games": 5000,
+   "seed": 0,
+   "epoch_selection": "lowest validation BCE of P(I win) on the last 5,000 train games of every selection root; never test"
+  },
+  "arms": {
+   "t15c": {
+    "purpose": "t15s + catanrl: the t12s recipe from scratch on every native root plus 200,000 catanrl-Greedy games (~4.2M rows; the only difference from t15s)",
+    "data": [
+     "original",
+     "onpolicy",
+     "t13",
+     "t10",
+     "t14a",
+     "t14b",
+     "catanrl"
+    ]
+   }
+  },
+  "control": {
+   "arm": "t15s",
+   "declaration": "value-t15.json",
+   "data": [
+    "original",
+    "onpolicy",
+    "t13",
+    "t10",
+    "t14a",
+    "t14b"
+   ],
+   "note": "same recipe, roots, seed, epochs and selection rows; t15c adds only the catanrl root"
+  },
+  "gate": {
+   "reference_note": "t15c vs the served t12s on the same rows exactly as value-t15.json gates t15s (tests, all_arms, capacity), plus t15c vs t15s (the matched control) on every native test root; game-clustered bootstrap, 1000 resamples, seed 31, one-sided 1st-percentile lower bound. scripts/value_arms_gate.py: gate.control and gate.reported_tests.",
+   "tests": {
+    "original": -0.005,
+    "onpolicy": -0.005,
+    "t13": -0.005,
+    "t10": -0.005,
+    "t14b": 0.0
+   },
+   "all_arms": {
+    "original_test_lcb_gt": -0.005,
+    "onpolicy_test_lcb_gt": -0.005,
+    "xeval_margin": 0.002,
+    "xeval": "scripts/cross_eval_arch.py on runs/pv2-test-v2 (both receipts from this tree, no TTA, corpus recomputed): new pick - served >= reference pick - served - margin, new receipt eligible"
+   },
+   "capacity_arms": {
+    "arms": [
+     "t15c"
+    ],
+    "gain_root": "t14b",
+    "gain_lcb_gt": 0.0
+   },
+   "control": {
+    "arm": "t15s",
+    "declaration": "value-t15.json",
+    "tests": {
+     "original": -0.005,
+     "onpolicy": -0.005,
+     "t13": -0.005,
+     "t10": -0.005,
+     "t14b": -0.005
+    },
+    "note": "non-inferiority on all five native test roots: AUC(t15c) - AUC(t15s) lower bound > -0.005 on each (the T15 non-inferiority margin). catanrl must not hurt native positions (#351)."
+   },
+   "reported_tests": [
+    "catanrl"
+   ],
+   "reported_note": "catanrl test (its corpus final test: 20,000 games, game ids 90200000+20000, never trained on) is reported descriptively vs t12s and vs t15s, never gated: a gain there is expected from in-distribution data and says nothing about native play.",
+   "selection": "t15c goes to the next stage only if it passes every check here AND its T14-test AUC point exceeds t15s's (the control comparison's t14b point difference > 0); otherwise catanrl data did not help and t15s (or t15a, per value-t15.json) is preferred. A pass answers \"does catanrl data help offline\", nothing more.",
+   "reported": [
+    "test AUC, log loss, ECE10 on every native test root and the catanrl test",
+    "paired AUC differences vs t12s and vs t15s with their lower bounds",
+    "params, chosen epoch, train seconds, peak RSS"
+   ],
+   "on_fail": "recorded; no next stage for t15c",
+   "on_pass": "not a promotion. Offline is necessary, not sufficient: offline value gains have repeatedly failed to transfer to play (#305, #329). In-game screens decide: a passing t15c next faces the #329-style decision panel vs t12s and a native in-game screen vs 3x the served policy, each predeclared separately with its own power block."
+  },
+  "order": "ultra: (0) value-data-catanrl-tiles generation on CPU once it is flipped to ready (~0.5 h, see cost_note); (1) t15s under value-t15.json (the control); (2) t15c on ultra MPS; (3) gate t15c against t12s and t15s.",
+  "memory_note": "value-t15.json projects ~27.35M native train rows (~72 GB float16, peak RSS ~73 GB). catanrl adds 200,000 games x ~21.1 rows (stride 3, audited) = ~4.22M rows (~11.2 GB float16): ~31.6M rows, ~84 GB (~78 GiB) peak in value_arms.load_bounded on ultra's 96 GiB. That headroom is why the budget is 200,000 games, not all 380,000 corpus train games (~8.0M rows, ~88 GiB peak).",
+  "cost_note": "t15s ~6,900 s on ultra MPS (value-t15.json, scaled from t12s by rows); t15c scales by rows: 6,900 x 31.6/27.35 = ~8,000 s (~2.2 h) plus loading. Producing the catanrl root: ~23 min on 30 ultra cores (value-data-catanrl-tiles.json cost).",
+  "note": "Predeclared 2026-12-13 before any catanrl row was produced or any T15 arm trained. Same recipe, seed, epoch selection and T15 gate; adds the catanrl root, the t15s control comparison and the descriptive catanrl test. catanrl DEV (the milestone 100k corpus's 5,000 held-out games) and TEST (the continuation corpus's 20,000 final-test games) never enter training. Weights stay local."
+ },
+ "torch_version": "2.15.0",
+ "probe": {
+  "seed": 20261108,
+  "random_rows": 64,
+  "game_seed": 2690000,
+  "rows": 456
+ },
+ "value_arm": "t15c",
+ "phase_vec_dropped": false,
+ "init_from_sha256": null,
+ "producer_source_revision": "4dd9bea63bfda4d21c99501faf433cdb78b966c9",
+ "parity_max_abs_diff": 1.5685738663506754e-06
+}
