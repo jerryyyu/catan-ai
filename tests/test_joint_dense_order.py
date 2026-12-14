@@ -43,6 +43,8 @@ def test_same_prefix_and_reproducible_shuffle(steps, monkeypatch):
         assert collect(arm) == (control, a)
     mixed, b = collect('shuffle')
     assert collect('shuffle') == (mixed, b)
+    # Same prefix and the same window-4096 order as #398's shuffle arm.
+    assert collect(order.POLICY_ONLY) == (mixed, b)
     assert Counter(mixed) == Counter(control)
     assert a['order_sha256'] == a['prefix_sha256'] == b['prefix_sha256']
     if steps > 1:
@@ -68,6 +70,7 @@ def test_weight_isolation():
     assert order.weights('control') == order.weights('shuffle') == base
     assert order.weights('light') == dict(base, value=.1, placement_value=.05)
     assert order.weights('placement') == dict(base, placement_value=.05)
+    assert order.weights(order.POLICY_ONLY) == dict(base, value=0., placement_value=0., belief=0.)
     assert d.CONFIG['weights'] == base
     with pytest.raises(ValueError):
         order.weights('other')
@@ -76,6 +79,7 @@ def test_weight_isolation():
 @pytest.mark.parametrize('arm,disabled', [
     ('aux_control', set()), ('no_placement', {'placement_value'}),
     ('no_belief', {'belief'}), ('no_aux', {'placement_value', 'belief'}),
+    ('policy_only_shuffle', {'value', 'placement_value', 'belief'}),
 ])
 def test_frozen_heads_do_not_decay(arm, disabled):
     import torch
@@ -92,10 +96,26 @@ def test_frozen_heads_do_not_decay(arm, disabled):
     for k, v in m.named_parameters():
         if k.split('.')[0] in ('placement_value', 'belief', 'policy', 'value'):
             assert (v.grad is None) == (k.split('.')[0] in disabled)
+    assert m.project.weight.grad is not None
     opt.step()
     for k, v in m.named_parameters():
         if k.split('.')[0] in disabled:
             assert torch.equal(v, before[k])
+    # Bitwise unchanged across further AdamW steps with momentum and decay.
+    for _ in range(3):
+        opt.zero_grad()
+        order.weighted_loss(d.forward(m, *x, idx), y, w).backward()
+        opt.step()
+    for k, v in m.named_parameters():
+        if k.split('.')[0] in disabled:
+            assert torch.equal(v, before[k])
+    if disabled:
+        assert not torch.equal(m.policy[0].weight, before['policy.0.weight'])
+
+
+def test_policy_only_requires_mps():
+    with pytest.raises(ValueError, match='matched to the MPS shuffle'):
+        order.run(Path('missing'), Path('missing'), order.POLICY_ONLY, 'cpu')
 
 
 def test_handoff_retains_masked_turns_and_only_changes_value(monkeypatch):
