@@ -86,12 +86,12 @@
   "seal: write runs/s0-bulk/index.json listing (dir, manifest sha256, role, start, count) per shard, the receipt S1 passes to sealed_reader",
   "consumer smoke: #333 sealed_reader over the index completes one pass (S1 side, after merge of #332/#333)"
  ],
- "memory_bound": "a shard buffers at most 64 games: about 26k sidecar rows (~27 MB JSON at ~0.42 MB/game from the fixture), well under 1 GB per worker; verify_join holds one shard's rows; afterstates add ~SMOKE_MB per game held per shard until the shard ends (float16 rows)",
+ "memory_bound": "a shard buffers at most 64 games: about 26k sidecar rows (~27 MB JSON at ~0.42 MB/game from the fixture), well under 1 GB per worker; verify_join holds one shard's rows; afterstates add ~778 rows x 1,324 per game (float64 until the shard writes: ~0.5 GB per 64-game shard, ~16 GB over 30 workers) held per shard until the shard ends (float16 rows)",
  "cost_estimate": {
-  "basis": "fixture float32: 121.9 s / 6 games on one Mini worker (20.3 s/game; 80.9 s at c759616 = 13.5 s/game)",
-  "worker_hours": "20,480 games x 13.5-20.3 s = 77-116 worker-hours",
-  "wall_clock": "about 2.6-3.9 h on 30 ultra workers if a worker matches a Mini core, plus per-shard verify; budget 6 h",
-  "disk": "~9 GB sidecars, ~20 MB replays"
+  "basis": "4-game smoke 2026-12-13, experiments/s0-afterstates-smoke.json at 7deab8d (cython, float32, Accelerate, --afterstates), 2 workers x 2 games on the busy Mini (load ~25 on 10 cores): shard elapsed 20.5 s and 23.2 s (10.3-11.6 s/game incl. model load), 0 truncated, 503 searched / 293 contested decisions, 3,111 afterstate rows (778/game), afterstates.npz 2.07 MB/game, sidecar 0.47 MB/game; earlier fixture float32 121.9 s / 6 games (20.3 s/game) on one Mini worker",
+  "worker_hours": "20,480 games x 10.9-20.3 s = 62-116 CPU-hours (afterstate capture adds only the npz write: the rows are the ones T12s already encodes)",
+  "wall_clock": "about 2.1-3.9 h on 30 ultra workers if a worker matches a Mini core, plus per-shard verify; budget 6 h",
+  "disk": "~42 GB afterstates (20,480 x 2.07 MB; TRAIN ~38 GB), ~10 GB sidecars, ~25 MB replays"
  },
  "seed_check": "python3 scripts/check_seed_blocks.py 31210000 31242047 after git fetch origin: no overlap beyond this config",
  "note": "Declared 2026-12-12 before any bulk game. Declaration and producer sharding/pin changes only; not launched.",

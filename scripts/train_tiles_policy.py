@@ -94,7 +94,7 @@ def load_rank(dirs, seeds=None):
     ``group_decision``, ``group_move`` (menu index), ``group_prior`` (Release 13's 158k log prior at that move);
     decision arrays ``target_group``, ``game``, ``decision_index``, ``row_start``/``row_stop`` (rows are contiguous
     per decision) and ``plan_start``/``plan_stop``, ``group_start``/``group_stop``."""
-    xs, weight, row_plan, plan_group = [], [], [], []
+    slices, weight, row_plan, plan_group = [], [], [], []
     g_dec, g_move, g_prior = [], [], []
     target, game, dindex, rspan, pspan, gspan = [], [], [], [], [], []
     n_rows = n_plans = n_groups = 0
@@ -104,8 +104,8 @@ def load_rank(dirs, seeds=None):
             raise ValueError(f'{d}: shard recorded without --afterstates')
         rows = {(r['seed'], r['decision_index']): r for r in map(json.loads, (d / 'sidecar.jsonl').read_text().splitlines())}
         with np.load(d / 'afterstates.npz', allow_pickle=False) as a:
-            arr = {k: a[k] for k in a.files}
-        if len(arr['x']) != manifest['afterstates']['rows']:
+            arr = {k: a[k] for k in ('game', 'decision', 'plan', 'weight')}  # x is read once, in the fill pass
+        if len(arr['game']) != manifest['afterstates']['rows']:
             raise ValueError(f'{d}: afterstates rows differ from the manifest')
         keys = np.stack([arr['game'], arr['decision']], 1)
         cuts = np.flatnonzero(np.any(keys[1:] != keys[:-1], 1)) + 1
@@ -123,7 +123,7 @@ def load_rank(dirs, seeds=None):
             if len(moves) < 2 or r['plans'][r['chosen']]['first_move'] not in moves:
                 continue
             gid = {m: n_groups + i for i, m in enumerate(moves)}
-            xs.append(arr['x'][lo:hi])
+            slices.append((d, lo, hi))
             weight.append(arr['weight'][lo:hi])
             row_plan.append(n_plans + np.array([local[p] for p in plans.tolist()], np.int64))
             plan_group.extend(gid[r['plans'][p]['first_move']] for p in present)
@@ -143,7 +143,16 @@ def load_rank(dirs, seeds=None):
     if not target:
         raise ValueError('no contested decisions')
     rs, ps, gs = (np.asarray(s, np.int64) for s in (rspan, pspan, gspan))
-    return {'x': np.concatenate(xs), 'weight': np.concatenate(weight).astype(np.float32),
+    x, at, current = None, 0, (None, None)
+    for d, lo, hi in slices:  # one preallocated array: never two copies of the rank rows (Ultra RAM)
+        if current[0] != d:
+            with np.load(d / 'afterstates.npz', allow_pickle=False) as a:
+                current = (d, a['x'])
+        if x is None:
+            x = np.empty((n_rows, current[1].shape[1]), current[1].dtype)
+        x[at:at + hi - lo] = current[1][lo:hi]
+        at += hi - lo
+    return {'x': x, 'weight': np.concatenate(weight).astype(np.float32),
             'row_plan': np.concatenate(row_plan), 'plan_group': np.asarray(plan_group, np.int64),
             'group_decision': np.asarray(g_dec, np.int64), 'group_move': np.asarray(g_move, np.int64),
             'group_prior': np.asarray(g_prior, np.float64), 'target_group': np.asarray(target, np.int64),

@@ -55,12 +55,12 @@ class RankHead:
 
 
 def load_head(path: str) -> RankHead:
-    import torch
     if path not in PINS:
         raise ValueError(f'unpinned tiles prior checkpoint {path!r}')
     full = ROOT / path
     if PINS[path] != hashlib.sha256(full.read_bytes()).hexdigest():
         raise ValueError(f'unpinned or mismatched tiles prior checkpoint {path!r}')
+    import torch
     return RankHead(torch.load(full, weights_only=False, map_location='cpu'))
 
 

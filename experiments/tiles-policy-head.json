@@ -16,11 +16,24 @@
  },
  "out_dir": "tiles-policy-head-v1",
  "roots": {
-  "original": {"shards": "value-v2-100k-shards", "declaration": "value-v2-100k.json"},
-  "onpolicy": {"shards": "value-v2-tiles-shards", "declaration": "value-v2-tiles.json"},
-  "t13": {"shards": "value-data-t13-shards", "declaration": "value-data-t13.json"}
+  "original": {
+   "shards": "value-v2-100k-shards",
+   "declaration": "value-v2-100k.json"
+  },
+  "onpolicy": {
+   "shards": "value-v2-tiles-shards",
+   "declaration": "value-v2-tiles.json"
+  },
+  "t13": {
+   "shards": "value-data-t13-shards",
+   "declaration": "value-data-t13.json"
+  }
  },
- "selection": ["original", "onpolicy", "t13"],
+ "selection": [
+  "original",
+  "onpolicy",
+  "t13"
+ ],
  "common": {
   "optimizer": "adamw",
   "learning_rate": 0.0007,
@@ -36,9 +49,16 @@
  "arms": {
   "tph": {
    "purpose": "t12s plus a plan-ranking head, fine-tuned jointly on t12s's own value rows and S0 search choices (t12a/t15a-style warm start)",
-   "data": ["original", "onpolicy", "t13"],
+   "data": [
+    "original",
+    "onpolicy",
+    "t13"
+   ],
    "init_from": "reference",
-   "common": {"learning_rate": 0.0002, "epochs": 4}
+   "common": {
+    "learning_rate": 0.0002,
+    "epochs": 4
+   }
   }
  },
  "network": {
@@ -62,8 +82,20 @@
  "data": {
   "value": "t12s's three roots, all train rows, bounded loader (value_arms.load): 14,176,271 rows float16 (value-t15.json memory_note)",
   "rank": "runs/s0-bulk/train/*/afterstates.npz + sidecar.jsonl (scripts/s0_recorder.py --afterstates)",
-  "s0_split": {"train": [31210000, 18432], "dev": [31230000, 2048]},
-  "s0_shards": {"train": 288, "dev": 32},
+  "s0_split": {
+   "train": [
+    31210000,
+    18432
+   ],
+   "dev": [
+    31230000,
+    2048
+   ]
+  },
+  "s0_shards": {
+   "train": 288,
+   "dev": 32
+  },
   "seed_check": "python3 scripts/check_seed_blocks.py 31210000 31242047 after git fetch origin: only s0-bulk.json and this file declare the block"
  },
  "bar": {
@@ -76,11 +108,18 @@
   },
   "value_retention": {
    "metric": "AUC(head net value output) - AUC(t12s) on each standard tiles test root, value_arms_gate.paired_auc (game-clustered, 1,000 resamples, seed 31, 1st-percentile lower bound); BCE reported",
-   "tests": {"original": -0.005, "onpolicy": -0.005, "t13": -0.005},
+   "tests": {
+    "original": -0.005,
+    "onpolicy": -0.005,
+    "t13": -0.005
+   },
    "pass": "every lower bound > -0.005 (the T15 margin)"
   },
   "production_menus": "reported, not gated: scripts/tiles_policy_eval.py production on the #387 Release 13 vs catanrl internal DEV decisions (156,756 R13 decisions; prior_swap_filter replay, PR #443 must be merged): pick change rate vs R13, and top-1 / CE vs the played move over the scored plans' first moves for both priors",
-  "bootstrap": {"draws": 4000, "seed": 17207},
+  "bootstrap": {
+   "draws": 4000,
+   "seed": 17207
+  },
   "on_pass": "passing search_agreement AND value_retention permits a prior-swap gameplay screen vs catanrl (separate declaration with its own power block); not a promotion",
   "on_fail": "recorded; no screen",
   "caveat": "the search's choice is mostly the argmax of t12s's own value (median top-2 gap ~0.10 logit) plus the 158k penalty, so a head on t12s's trunk can agree with it by re-deriving the value; agreement is necessary, not sufficient. Only the gameplay screen answers whether it is a better prior."
@@ -95,6 +134,13 @@
   "command": ".venv/bin/python scripts/train_tiles_policy.py --config experiments/tiles-policy-head.json --arm tph --runs runs --s0 runs/s0-bulk --out runs/tiles-policy-head-v1 --device mps",
   "outputs": "runs/tiles-policy-head-v1/tph.pt (value 'state' loads as a value_arms tiles checkpoint; 'rank_state' the head) + tph-train.json; weights stay local, only hashes are committed (tiles_prior_seat.PINS)"
  },
- "cost_estimate": "FILLED_BELOW",
- "note": "Predeclared 2026-12-13 before any S0 bulk game, training or DEV read."
+ "cost_estimate": {
+  "s0_bulk": "see experiments/s0-bulk.json cost_estimate: 62-116 CPU-hours, ~2.1-3.9 h on 30 ultra workers",
+  "rank_rows": "smoke: ~73 contested decisions and ~774 afterstate rows per game (6.7 first moves per contested decision) -> TRAIN ~1.35M decisions, ~14.3M rows x 1,324 float16 = ~38 GB",
+  "ram": "value rows ~38 GB (t12s peak RSS 37.98 GB, bounded loader) + rank rows ~38 GB (one preallocated array) = ~76 GB peak on ultra's 96 GiB; the Mini (16 GB) cannot train it",
+  "mps_time": "t12a (4 epochs, 14.18M rows, ultra MPS) took 1,593 s; each step here adds ~4,100 rank rows to the 4,096 value rows, so ~2x: ~3,200 s plus ~10-15 min loading 288 sidecars -> ~1-1.2 h if MPS is free",
+  "eval": "s0dev on ~150k DEV decisions / ~1.6M rows: minutes on MPS; value bar as value_arms_gate (minutes); production replay as prior_swap_filter (head adds one tiles forward per decision)"
+ },
+ "note": "Predeclared 2026-12-13 before any S0 bulk game, training or DEV read.",
+ "smoke_receipt": "pipeline smoke (no claim): load_rank + tiles_policy_eval.s0dev on the 4 smoke games with a random-init head: 291 contested decisions; the 158k prior's top-1 agreement with the search is 0.75 there, and the 158k penalty itself changed the search's choice in 61 of 293 contested decisions (21%), so that control's agreement is partly built into the label"
 }
