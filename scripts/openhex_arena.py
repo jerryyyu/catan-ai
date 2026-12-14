@@ -64,7 +64,31 @@ def _ours_policies(config: dict) -> list[str]:
     return sorted(policies)
 
 
+# Plugin seats that load our tiles nets outside ``make_policy``: bind_tiles qualifies and attests them like an
+# ``ours`` policy, keyed by their full seat spec (``scripts.value_swap_seat``: Release 13 with a swapped value net).
+SWAP_PREFIX = 'plugin:scripts.value_swap_seat:make:'
+
+
+def _swap_seats(config: dict) -> list[str]:
+    specs = {spec for m in config['matchups'] for spec in [m['candidate'], *m['opponents']]}
+    return sorted(spec for spec in specs if spec.startswith(SWAP_PREFIX))
+
+
+def _attested(policy: str):
+    """The float32-attested seat of ``policy`` (an ``ours`` policy name or a ``SWAP_PREFIX`` seat spec)."""
+    from catan_ai.arena_tiles import attest
+    if policy.startswith(SWAP_PREFIX):
+        import random
+        from scripts.value_swap_seat import make_planner
+        return make_planner(policy[len(SWAP_PREFIX):], random.Random(0))   # attests under the bound dtype
+    from catan_ai.bots import make_policy
+    return attest(make_policy(policy, 0))
+
+
 def _traces(policy: str, seed: int, games: int, dtype: str) -> list[str]:
+    if policy.startswith(SWAP_PREFIX):
+        from scripts.value_swap_seat import traces as seat_traces
+        return seat_traces(policy[len(SWAP_PREFIX):], seed, games, dtype)
     sys.path.insert(0, str(ROOT / 'scripts'))
     from t14_preflight import traces
     return traces(policy, seed, games, dtype)
@@ -91,8 +115,9 @@ def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
     ``games`` seeded self-play action traces (scripts/t14_preflight.traces) float64 NumPy vs float32 Accelerate must be
     identical. Then ``ENV`` is set, so ``catan_ai.bots.make_policy`` builds each seat float32 and refuses unless the
     T12s and P1 nets attest float32 + Accelerate (in admission and in each worker). The record is sealed into every
-    receipt as ``admission.tiles``."""
-    from catan_ai.arena_tiles import ENV, attest, identity
+    receipt as ``admission.tiles``. Value-swap plugin seats (``SWAP_PREFIX``) are qualified and attested the same way,
+    keyed by their seat spec."""
+    from catan_ai.arena_tiles import ENV, identity
     environ.pop(ENV, None)
     declared = [k for k in TILES_FIELDS if k in config]
     if not declared:
@@ -109,7 +134,8 @@ def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
         raise AdmissionRefused('tiles_qualification needs integer seed and games >= 1')
     binary = _accel_binary()
     qualification = {}
-    for policy in _ours_policies(config):
+    seats = _ours_policies(config) + _swap_seats(config)
+    for policy in seats:
         control, candidate = trace(policy, seed, games, 'float64'), trace(policy, seed, games, 'float32')
         differ = [seed + i for i, (a, b) in enumerate(zip(control, candidate, strict=True)) if a != b]
         qualification[policy] = {'seed': seed, 'games': games, 'differing_seeds': differ, 'pass': not differ,
@@ -119,14 +145,13 @@ def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
             print(json.dumps({policy: qualification[policy]}), file=sys.stderr)   # a failed bar is a result
             raise AdmissionRefused(f'{policy}: float32 Accelerate traces differ from float64 on seeds {differ}')
     environ[ENV] = 'float32'
-    from catan_ai.bots import make_policy
     identities = {}
-    for policy in _ours_policies(config):
+    for policy in seats:
         try:
-            identities[policy] = identity(attest(make_policy(policy, 0)))
+            identities[policy] = identity(_attested(policy))
         except ValueError as exc:
             environ.pop(ENV, None)
-            raise AdmissionRefused(f'ours:{policy}: {exc}') from exc
+            raise AdmissionRefused(f'{policy if policy.startswith(SWAP_PREFIX) else "ours:" + policy}: {exc}') from exc
     return {'tiles_dtype': 'float32', 'tiles_accel': True, **binary, 'identities': identities,
             'qualification': qualification}
 
