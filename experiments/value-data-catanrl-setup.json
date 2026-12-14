@@ -1,0 +1,49 @@
+{
+ "name": "value-data-catanrl-setup",
+ "status": "predeclared",
+ "status_note": "scripts/catanrl_value_rows.py refuses any status but 'ready'. Jerry flips status to 'ready' (no other field changes) to produce; until then no row under this declaration exists or may be produced. Only experiments/p15.json arm p15c reads it.",
+ "producer": "scripts/catanrl_value_rows.py",
+ "point": "setup",
+ "stride": 1,
+ "shard_games": 2000,
+ "world_policy": "planner_pv2_tiles_p1et_t12dev_explore",
+ "roots": [
+  {
+   "corpus": "catanrl continuation-400k (openhex-catanrl-selfplay, seeds 11600000+408000, variant openhex-v1-fused-residual)",
+   "corpus_done_sha256": "db0bb3957999e01bdc02fdd56b1a725b513afa9d094be2af938b908cfacf4b18",
+   "index_sha256": "129f5addd9d3ab7562a9598c8eafafbee8d508d3d5bb53c111cd013e93857a92",
+   "corpus_split": {
+    "train": [
+     0,
+     380000
+    ],
+    "test": [
+     380000,
+     20000
+    ]
+   },
+   "openhex_commit": "77febb9ff7c16335ec4e2d79009129a834ca400d"
+  }
+ ],
+ "max_turns": null,
+ "split": {
+  "train": [
+   90000000,
+   200000
+  ],
+  "test": [
+   90200000,
+   20000
+  ]
+ },
+ "stage": "data generation (native replay of an existing sealed corpus; no game is played; P15 arm p15c)",
+ "purpose": "catanrl-Greedy setup positions as native setup rows in P1's format (8 per game: after each setup settlement, the placing seat's view; label = that seat won), for experiments/p15.json arm p15c (Jerry 2026-12-14: \"Any way we can improve placements? Can we train from p1 on all our latest data\").",
+ "same_games_note": "Same corpus, pins, split and game ids as value-data-catanrl-tiles.json (the t15c root): only point (setup) and stride (1) differ, so the train/test games and their exclusions are exactly that declaration's (its split_note and source_note apply verbatim).",
+ "replay_rule": "Jerry's no-replay rule (2026-12-10) forbids re-running a policy over a corpus to re-encode it. This declaration runs no policy: the OpenHex archive is the game's record (dice, draws, steals all logged) and the declared producer replays it natively in lockstep, exactly as the t15c root was made; the world projection is bound without weights. That is the same class of consumer as the #88 move records, so it is within the rule's spirit.",
+ "view": "Rows mirror direct_shards._walk at point=setup: after the OpenHex setupSettlementPlaced action has been applied natively and compared, Observation.for_policy(game, seat, policy) and the declared policy's _world (UnifiedPlanner._world, as the t15c root). Turn 0; leaf/shared NaN.",
+ "replay": "Native lockstep replay (scripts/catanrl_value_rows.py docstring): reference engine and native Game.apply step together; after every OpenHex action every hand, piece, development card, knight count, award, robber hex, deck and winner must agree, or the producer refuses the whole run (native_replay_failures must be 0).",
+ "precision": "No network is evaluated: features are encoder-v2 arithmetic on the native state and leaf/shared are NaN, so float32 Accelerate (#323) does not apply and there is no tiles dtype to match.",
+ "cost": "The producer replays each game to its end (the label and the fail-closed winner check need the whole game), so the cost is the t15c root's: its DONE.json records 49,342 replay cpu-s for 220,000 games (0.22 s/game) and 3,356 s elapsed on ultra; setup encoding adds 8 encodes per game instead of ~21. Projection: ~1 h on 30 ultra cores. Rows: 8 per game -> 1,600,000 train + 160,000 test; ~0.25 GB on disk, ~4.2 GB float16 in memory.",
+ "workers": 30,
+ "note": "Predeclared 2026-12-14 before any row was produced. Declaration and code only. A changed corpus, budget or world policy is a new declaration."
+}

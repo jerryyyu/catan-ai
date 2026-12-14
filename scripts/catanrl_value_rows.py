@@ -63,6 +63,8 @@ NATIVE_DECK = ['knight'] * 14 + ['victory_point'] * 5 + ['monopoly', 'year_of_pl
 # Events that change no native state: trade negotiation without an exchange, and outcomes the native engine derives.
 NO_STATE = frozenset({'tradeProposed', 'tradeAccepted', 'tradeRejected', 'tradeAnswerWithdrawn', 'tradeCancelled'})
 DONE_KIND = 'catanrl-native-value-shards-v1'
+POINTS = ('end_turn', 'setup')  # setup: experiments/value-data-catanrl-setup.json (P15)
+SETUP_DECISIONS = 8
 
 
 class NativeReplayError(ValueError):
@@ -354,13 +356,30 @@ def native_replay(replay, on_end_turn=None, on_compared=None):
     return table.game, table.seats
 
 
-def game_rows(replay, stride, world_of, policy_stub):
-    """(rows, stats): rows (turn, seat, botId, features, won) at the strided native end_turn handoffs."""
+def game_rows(replay, stride, world_of, policy_stub, point='end_turn'):
+    """(rows, stats): rows (turn, seat, botId, features, won) at the strided native end_turn handoffs, or with
+    ``point='setup'`` (stride 1) after each of the 8 setup settlements from the placing seat's view (turn 0), as
+    ``direct_shards._walk`` at ``point=setup``: the native state after the OpenHex setupSettlementPlaced action
+    has been applied and compared."""
     from catan_ai.encoding import encode
     from catan_ai.observation import Observation
+    if point not in POINTS or (point == 'setup' and stride != 1):
+        raise ValueError(f'point {point!r} stride {stride} is not a declared row point')
     offset = replay['seed'] % stride
     seen, raw = set(), []
     k = 0
+
+    def on_compared(table, _state_json, j):
+        nonlocal k
+        event = replay['events'][j]
+        if event['type'] != 'setupSettlementPlaced':
+            return
+        seat, game = table.seat(event['player']), table.game
+        if game.phase != 'setup_road' or game.current != seat:
+            raise NativeReplayError(f'event {j}: setup settlement left native phase {game.phase} seat {game.current}')
+        view = Observation.for_policy(game, seat, policy_stub)
+        raw.append((0, seat, np.asarray(encode(view, world_of(view)), dtype=np.float16)))
+        k += 1
 
     def on_end_turn(game, seat):
         nonlocal k
@@ -373,20 +392,27 @@ def game_rows(replay, stride, world_of, policy_stub):
         k += 1
 
     started = time.perf_counter()
-    game, seats = native_replay(replay, on_end_turn)
+    if point == 'setup':
+        game, seats = native_replay(replay, None, on_compared)
+        if k != SETUP_DECISIONS:
+            raise NativeReplayError(f'{k} setup settlements')
+    else:
+        game, seats = native_replay(replay, on_end_turn)
     bots = {p['color']: p['botId'] for p in replay['players']}
     if bots[seats.color(game.winner)] != replay['winnerBotId']:
         raise NativeReplayError('native winner is not the logged winner bot')
     rows = [(turn, seat, bots[seats.color(seat)], x, int(seat == game.winner)) for turn, seat, x in raw]
-    return rows, {'end_turns': k, 'rows': len(rows), 'turns': game.turn, 'winner': game.winner,
+    return rows, {('setups' if point == 'setup' else 'end_turns'): k, 'rows': len(rows), 'turns': game.turn, 'winner': game.winner,
                   'seconds': time.perf_counter() - started}
 
 
 # ------------------------------------------------------------------------------------------------- producer
 def load_config(path):
     cfg = json.loads(Path(path).read_text())
-    if cfg.get('producer') != 'scripts/catanrl_value_rows.py' or cfg.get('point') != 'end_turn':
+    if cfg.get('producer') != 'scripts/catanrl_value_rows.py' or cfg.get('point') not in POINTS:
         raise ValueError('not a catanrl native value-row declaration')
+    if cfg['point'] == 'setup' and cfg.get('stride') != 1:
+        raise ValueError('setup rows are stride 1')
     return cfg
 
 
@@ -414,7 +440,7 @@ def selected(cfg, corpus, shards):
             yield t_lo + record['index'] - c_test_lo, record, raw
 
 
-def convert_shard(out, split, number, block, items, stride, policy):
+def convert_shard(out, split, number, block, items, stride, policy, point='end_turn'):
     world_of, stub = policy_world(policy)
     results = []
     for game_id, record, raw in items:
@@ -422,7 +448,7 @@ def convert_shard(out, split, number, block, items, stride, policy):
         if replay['seed'] != record['seed'] or hashlib.sha256(raw).hexdigest() != record['sha256']:
             raise ValueError(f'{record["id"]}: replay differs from its index record')
         try:
-            rows, stats = game_rows(replay, stride, world_of, stub)
+            rows, stats = game_rows(replay, stride, world_of, stub, point)
         except (FoldError, NativeReplayError) as exc:
             raise NativeReplayError(f'{record["id"]} (game {game_id}): {exc}') from exc
         results.append({'index': game_id, 'id': record['id'], 'sha256': record['sha256'], 'skip': None,
@@ -470,7 +496,7 @@ def run(cfg, corpus, shards, out, workers):
                 if [g for g, _, _ in items] != list(range(block[0], block[1] + 1)):
                     raise ValueError(f'{split}: games out of declared order at {block}')
                 running.add(pool.submit(convert_shard, out, split, start // size, block, items,
-                                        cfg['stride'], cfg['world_policy']))
+                                        cfg['stride'], cfg['world_policy'], cfg['point']))
                 if len(running) >= workers:  # bounded: at most one shard of replay bytes queued per worker
                     running = collect(concurrent.futures.FIRST_COMPLETED)
         collect(concurrent.futures.ALL_COMPLETED)
@@ -486,7 +512,7 @@ def run(cfg, corpus, shards, out, workers):
     return done
 
 
-def audit(games, limit, stride, policy):
+def audit(games, limit, stride, policy, point='end_turn'):
     """Native replay fidelity and cost on archived replays (one JSON line each); writes nothing."""
     world_of, stub = policy_world(policy)
     report = {'games': 0, 'faithful': 0, 'failures': {}, 'rows': 0, 'end_turns': 0, 'seconds': 0.0}
@@ -497,13 +523,13 @@ def audit(games, limit, stride, policy):
             replay = json.loads(line)
             report['games'] += 1
             try:
-                rows, stats = game_rows(replay, stride, world_of, stub)
+                rows, stats = game_rows(replay, stride, world_of, stub, point)
             except (FoldError, NativeReplayError) as exc:
                 report['failures'][str(replay.get('seed', replay.get('gameId')))] = f'{type(exc).__name__}: {exc}'
                 continue
             report['faithful'] += 1
             report['rows'] += stats['rows']
-            report['end_turns'] += stats['end_turns']
+            report['end_turns'] += stats.get('end_turns', 0)
             report['seconds'] += stats['seconds']
     if report['faithful']:
         report['rows_per_game'] = report['rows'] / report['faithful']
@@ -523,7 +549,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     cfg = load_config(args.config)
     if args.audit:
-        print(json.dumps(audit(args.audit, args.limit, cfg['stride'], cfg['world_policy']), indent=1))
+        print(json.dumps(audit(args.audit, args.limit, cfg['stride'], cfg['world_policy'], cfg['point']), indent=1))
         return 0
     if not (args.corpus and args.shards and args.out):
         parser.error('--corpus, --shards and --out are required unless --audit')

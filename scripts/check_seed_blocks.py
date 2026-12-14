@@ -6,7 +6,9 @@
 Codex HOLD @11c0780 (#86): a new data or evaluation block must be checked against reserved and completed
 ranges on all open experiment branches, not only main. Recognised fields: ``seeds`` [start, count], ``split``
 {name: [start, count]}, panels' ``seed`` with ``seeds_per_panel``, ``seed``/``base_seed`` with ``games``, and
-``fresh_seeds``. Exits 1 when anything other than the ``--self`` configs overlaps [LO, HI].
+``fresh_seeds``. Exits 1 when anything other than the ``--self`` configs overlaps [LO, HI]. A re-encode of an
+existing root's games (``source_declaration``, e.g. experiments/setup-t13.json) plays no game: its intervals are
+attributed to that source declaration.
 """
 import argparse
 import json
@@ -48,12 +50,19 @@ def declared(config, out, source):
     return out
 
 
+def _owner(config, name):
+    """The declaration that owns ``config``'s seeds: its ``source_declaration`` for a re-encode, else itself."""
+    src = config.get('source_declaration') if isinstance(config, dict) else None
+    return src if isinstance(src, str) else name
+
+
 def intervals(tree=None):
     out = []
     if tree:
         for path in sorted(Path(tree, 'experiments').glob('*.json')):
             try:
-                declared(json.loads(path.read_text()), out, path.name)
+                config = json.loads(path.read_text())
+                declared(config, out, _owner(config, path.name))
             except ValueError:
                 continue
         return sorted(set(out))
@@ -62,7 +71,8 @@ def intervals(tree=None):
             if not name.endswith('.json'):
                 continue
             try:
-                declared(json.loads(_sh('git', 'show', f'{branch}:{name}')), out, name.rsplit('/', 1)[-1])
+                config = json.loads(_sh('git', 'show', f'{branch}:{name}'))
+                declared(config, out, _owner(config, name.rsplit('/', 1)[-1]))
             except ValueError:
                 continue
     return sorted(set(out))

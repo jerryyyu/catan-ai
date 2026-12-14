@@ -1,0 +1,32 @@
+{
+ "name": "setup-t13",
+ "stage": "re-encode from sealed move records (P15: experiments/p15.json)",
+ "producer": "scripts/setup_rows_from_records.py",
+ "source_declaration": "value-data-t13.json",
+ "roots": [
+  {
+   "root": "value-data-t13-shards",
+   "done_sha256": "bbed2a2f5146c31ad2e3e3852102d362af9c8f769c3e0e50ba31b86fd2d8f5ea"
+  }
+ ],
+ "policy": "planner_pv2_tiles_va_p1_explore",
+ "point": "setup",
+ "stride": 1,
+ "max_turns": 1000,
+ "shard_games": 5000,
+ "split": {
+  "train": [
+   4500000,
+   380000
+  ],
+  "test": [
+   4880000,
+   20000
+  ]
+ },
+ "rows": {
+  "train": "3,040,000 (380,000 games x 8; 0 truncated games in the source sidecars)",
+  "test": "160,000 (20,000 games x 8; 0 truncated games in the source sidecars)"
+ },
+ "note": "Predeclared 2026-12-14 before any row was produced. P1's setup rows (setup-v2-100k.json) on the T13 games: after each of the 8 setup settlements, the placing seat's view (encoder v2, bot._world); label = the record's winner is that seat. Rebuilt from the source's sealed catan-action-record-v1 move records with no policy decision (the #88 records exist so no consumer replays the policy; Jerry's no-replay rule is about re-running the policy). Same games and split as the source, so test games stay test. No new games."
+}

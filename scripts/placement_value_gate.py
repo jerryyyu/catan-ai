@@ -11,6 +11,12 @@ Reported: the placement metric for T9 and the served net, the same metric on pla
 oracle rate, top-1 agreement with the economic choice, and setupfork test rows vs T9. Anything missing leaves
 ``pass`` null; a smoke run never passes.
 
+The same gate serves a later declaration that names it (experiments/p15.json): ``--arm`` picks the arm, the
+declaration's ``reference.label`` names the reference (default ``t9``), and ``gate`` may set ``lower_percentile``,
+``noninferior_roots``, ``gain_roots`` (test AUC vs the reference, lower bound > ``gain_lcb_gt``) and
+``reported_roots``; it then also reports the paired placement difference new pick - reference pick. Absent keys
+keep P1's gate exactly.
+
     placement_value_gate.py --runs runs --placetest runs/placement-test-served-v1 \\
         --legacy-test runs/placement-data-v1 --out runs/placement-value-v1/p1-gate.json
 """
@@ -83,7 +89,7 @@ def load_legacy(root, test=LEGACY_TEST):
     return out
 
 
-def placement_metric(decisions, scores):
+def placement_metric(decisions, scores, pct=PCT):
     """decisions {(seed, i): [rows]}, scores {(seed, i): [score per row]} -> summary with a game-clustered bound."""
     per_game, top1, oracle = {}, [], []
     for key, rows in decisions.items():
@@ -102,8 +108,34 @@ def placement_metric(decisions, scores):
         draw = [v for _ in games for v in flat[rng.choice(games)]]
         boots.append(float(np.mean(draw)))
     boots.sort()
-    return {'pick_minus_served': mean, 'lcb': boots[int(PCT * RESAMPLES)], 'decisions': len(top1), 'games': len(games),
+    return {'pick_minus_served': mean, 'lcb': boots[int(pct * RESAMPLES)], 'decisions': len(top1), 'games': len(games),
             'top1_agrees_with_served': float(np.mean(top1)), 'oracle_minus_served': float(np.mean(oracle))}
+
+
+def placement_paired(decisions, scores_new, scores_ref, pct=PCT):
+    """Per decision rate(new pick) - rate(reference pick); mean and game-clustered lower bound (reported)."""
+    per_game = {}
+    for key, rows in decisions.items():
+        rate = [r['wins'] / r['playouts'] for r in rows]
+        per_game.setdefault(key[0], []).append(rate[int(np.argmax(scores_new[key]))] - rate[int(np.argmax(scores_ref[key]))])
+    games = sorted(per_game)
+    rng = random.Random(BOOT_SEED)
+    boots = sorted(float(np.mean([v for _ in games for v in per_game[rng.choice(games)]])) for _ in range(RESAMPLES))
+    agree = [int(np.argmax(scores_new[k])) == int(np.argmax(scores_ref[k])) for k in decisions]
+    return {'new_minus_reference': float(np.mean([v for g in games for v in per_game[g]])),
+            'lcb': boots[int(pct * RESAMPLES)], 'top1_agreement': float(np.mean(agree)), 'games': len(games)}
+
+
+def verdict(gate, placement_new, truncated, parts, smoke=False):
+    """(checks, pass) for a gate block; P1's keys when the block declares no roots of its own."""
+    checks = {'placement': None if truncated else bool(placement_new['lcb'] > 0)}
+    for root in gate.get('noninferior_roots', ['original', 'onpolicy']):
+        checks[f'{root}_noninferior'] = None if parts.get(root) is None else bool(parts[root]['lcb'] > NONINF)
+    for root in gate.get('gain_roots', []):
+        checks[f'{root}_gain'] = None if parts.get(root) is None else bool(parts[root]['lcb'] > gate['gain_lcb_gt'])
+    if smoke or any(v is None for v in checks.values()):
+        return checks, None
+    return checks, all(checks.values())
 
 
 def score_decisions(torch, net, saved, decisions, device):
@@ -123,6 +155,7 @@ def main(argv=None):
     parser.add_argument('--config', type=Path, default=DECL)
     parser.add_argument('--runs', type=Path, required=True)
     parser.add_argument('--model', type=Path)
+    parser.add_argument('--arm', default='p1')
     parser.add_argument('--placetest', type=Path, required=True)
     parser.add_argument('--legacy-test', type=Path)
     parser.add_argument('--out', type=Path, required=True)
@@ -131,14 +164,19 @@ def main(argv=None):
     args = parser.parse_args(argv)
     cfg = json.loads(args.config.read_text())
     smoke = bool(args.max_rows)
-    model = args.model or args.runs / 'placement-value-v1' / 'p1.pt'
+    arm, gate = args.arm, cfg['gate']
+    pct = gate.get('lower_percentile', PCT)
+    ref_label = cfg['reference'].get('label', 't9')
+    model = args.model or args.runs / cfg.get('out_dir', 'placement-value-v1') / f'{arm}.pt'
     new = torch.load(model, weights_only=False, map_location='cpu')
-    if new.get('value_arm') != 'p1' or new['config'] != cfg or (new.get('smoke') and not smoke):
-        raise ValueError(f'{model} is not a full p1 checkpoint trained under this declaration')
-    va.check_training(cfg, 'p1', new, args.runs)
+    if new.get('value_arm') != arm or new['config'] != cfg or (new.get('smoke') and not smoke):
+        raise ValueError(f'{model} is not a full {arm} checkpoint trained under this declaration')
+    va.check_training(cfg, arm, new, args.runs)
     device = ab.device_of(torch, args.device)
     nets = {}
-    for name, ref in (('new', None), ('t9', cfg['reference']), ('served', cfg['served_reference'])):
+    refs = [('new', None), (ref_label, cfg['reference'])] + \
+        ([('served', cfg['served_reference'])] if cfg.get('served_reference') else [])
+    for name, ref in refs:
         if ref is None:
             saved = new
         else:
@@ -150,15 +188,23 @@ def main(argv=None):
         net.load_state_dict(saved['state'])
         nets[name] = (net.to(device), saved)
     decisions, placetest_sha, truncated = load_placetest(args.placetest)
-    placement = {n: placement_metric(decisions, score_decisions(torch, net, s, decisions, device))
-                 for n, (net, s) in nets.items()}
+    scored = {n: score_decisions(torch, net, s, decisions, device) for n, (net, s) in nets.items()}
+    placement = {n: placement_metric(decisions, sc, pct) for n, sc in scored.items()}
+    paired = placement_paired(decisions, scored['new'], scored[ref_label], pct) if 'gain_roots' in gate else None
     legacy = None
     if args.legacy_test is not None:  # reported only: placement-data-v1 recorded no truncation counts (censoring unknown)
         old = load_legacy(args.legacy_test)
         legacy = {'censoring': 'unknown (truncations not recorded)',
-                  **{n: placement_metric(old, score_decisions(torch, net, s, old, device)) for n, (net, s) in nets.items()}}
+                  **{n: placement_metric(old, score_decisions(torch, net, s, old, device), pct)
+                     for n, (net, s) in nets.items()}}
     parts = {}
-    roots = va.check_roots(cfg, args.runs, ['original', 'onpolicy', 'setupfork'])
+    gated = gate.get('noninferior_roots', ['original', 'onpolicy']) + gate.get('gain_roots', [])
+    roots = va.check_roots(cfg, args.runs, gated)
+    for name in gate.get('reported_roots', ['setupfork']):
+        try:  # a reported root that was never produced is reported as absent, not a failure
+            roots.update(va.check_roots(cfg, args.runs, [name]))
+        except ValueError as exc:
+            parts[name] = {'absent': str(exc)}
     for label, (path, split) in roots.items():
         test = ab.subsample(shards(path, 'test'), args.max_rows, 0)
         lo, n = split['test']
@@ -166,20 +212,18 @@ def main(argv=None):
             raise ValueError(f'{label}: test rows outside the declared test split')
         rows = np.arange(len(test['y']))
         preds = {k: ab.score(torch, nets[k][0], 'tiles', test['x'], rows, nets[k][1]['mean'].to(device),
-                             nets[k][1]['sd'].to(device), device)[0] for k in ('new', 't9')}
-        parts[label] = paired_auc(preds['new'], preds['t9'], test['y'].astype(np.float64), test['game'], pct=PCT,
-                                  seed=BOOT_SEED)
+                             nets[k][1]['sd'].to(device), device)[0] for k in ('new', ref_label)}
+        parts[label] = paired_auc(preds['new'], preds[ref_label], test['y'].astype(np.float64), test['game'],
+                                  pct=pct, seed=BOOT_SEED)
     # Codex HOLD @57504d3 (1): a censored rollout would count as a loss, so any truncation makes the primary ineligible.
-    checks = {'placement': None if truncated else bool(placement['new']['lcb'] > 0),
-              'original_noninferior': bool(parts['original']['lcb'] > NONINF),
-              'onpolicy_noninferior': bool(parts['onpolicy']['lcb'] > NONINF)}
-    passed = None if smoke else all(checks.values())
-    out = {'arm': 'p1', 'declaration_sha256': va.sha256(args.config), 'script_sha256': va.sha256(__file__),
+    checks, passed = verdict(gate, placement['new'], truncated, parts, smoke)
+    out = {'arm': arm, 'declaration_sha256': va.sha256(args.config), 'script_sha256': va.sha256(__file__),
            'model_sha256': va.sha256(model), 'placetest_done_sha256': placetest_sha, 'placement': placement,
            'placetest_truncated_playouts': truncated,
            'placement_ineligible': (f'{truncated} truncated playouts (censored as losses)' if truncated else None),
-           'legacy_placement': legacy, 'parts_vs_t9': parts, 'checks': checks, 'pass': passed, 'smoke': smoke,
-           'bar': {**cfg['gate'], 'resamples': RESAMPLES, 'seed': BOOT_SEED, 'lower_percentile': PCT, 'non_inferiority': NONINF},
+           'legacy_placement': legacy, f'parts_vs_{ref_label}': parts, 'checks': checks, 'pass': passed, 'smoke': smoke,
+           **({'placement_vs_reference': paired} if paired is not None else {}),
+           'bar': {**cfg['gate'], 'resamples': RESAMPLES, 'seed': BOOT_SEED, 'lower_percentile': pct, 'non_inferiority': NONINF},
            'train_roots': new['train'], 'model_provenance': new.get('provenance'), 'provenance': producer_provenance(),
            'device': str(device)}
     with args.out.open('x') as f:

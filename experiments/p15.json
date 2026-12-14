@@ -1,0 +1,194 @@
+{
+ "name": "p15",
+ "status": "predeclared",
+ "status_note": "No row, training or gate under this declaration yet. p15 and p15w need only setup-t13/t14a/t14b (derived from sealed move records; no game played) and then train and gate under the 2026-12-11 standing go for reviewed runs. p15c additionally waits for value-data-catanrl-setup.json, which Jerry flips to ready.",
+ "stage": "offline gate (P1 setup/placement value net, P1 recipe retrained with every self-play setup row through T14)",
+ "decision": "Jerry 2026-12-14: \"Any way we can improve placements? Can we train from p1 on all our latest data\". P1 (experiments/placement-value.json, checkpoints/value_tiles_va_p1.npz) is the setup_net of every served planner since release 10 (R13/R14): it picks opening settlements over afterstates. It saw 200,000 self-play games of setup rows (setup-v2-100k, setup-v2-tiles; T9-era policies) plus 95,000 setup forks. Since then T13 (400k), T14a (50k) and T14b (450k) games were played by P1-placing policies and keep full move records, so their 8 setup rows per game can be rebuilt with no policy decision: 6.84M new train setup rows against P1's 1.52M.",
+ "evidence": {
+  "for_placement_headroom": "P1 itself passed its gate with pick-minus-served +.0375 (lcb5 +.020) on placement-test-served and an oracle-minus-served of .21: the best of 16 candidates wins ~21pp more than the served choice, so the setup decision is far from saturated.",
+  "against_a_placement_deficit": "#438 (step 2): R13 and catanrl choose different setup settlements 59.7% of the time, but the per-fork win delta is +0.11pp [-1.01, +1.26]: no evidence that R13 places worse than catanrl. #252 learned openings: -2.1, FAIL.",
+  "for_the_recipe": "The T15 recipe extension worked for the actions value net: t15c (+catanrl rows) +1.88pp vs catanrl (#446 lineage). P15 asks the same question for the setup net with P1's recipe unchanged."
+ },
+ "reference": {
+  "label": "p1",
+  "pt": "placement-value-v1/p1.pt",
+  "pt_sha256": "95571cf567db6cc74a13fe790bd7372e748fa3b8e4f76fc8181a8368d4ecc4b0",
+  "note": "P1 as trained (runs/placement-value-v1/p1-train.json model_sha256; served as checkpoints/value_tiles_va_p1.npz, meta pt 95571cf5...). p15w warm-starts from it; every arm is gated against it on the same rows."
+ },
+ "out_dir": "p15-v1",
+ "roots": {
+  "original": {
+   "shards": "value-v2-100k-shards",
+   "declaration": "value-v2-100k.json"
+  },
+  "onpolicy": {
+   "shards": "value-v2-tiles-shards",
+   "declaration": "value-v2-tiles.json"
+  },
+  "setup_original": {
+   "shards": "setup-v2-100k-shards",
+   "declaration": "setup-v2-100k.json"
+  },
+  "setup_onpolicy": {
+   "shards": "setup-v2-tiles-shards",
+   "declaration": "setup-v2-tiles.json"
+  },
+  "setupfork": {
+   "shards": "setupfork-v1-shards",
+   "declaration": "setupfork-v1.json"
+  },
+  "setup_t13": {
+   "shards": "setup-t13-shards",
+   "declaration": "setup-t13.json"
+  },
+  "setup_t14a": {
+   "shards": "setup-t14a-shards",
+   "declaration": "setup-t14a.json"
+  },
+  "setup_t14b": {
+   "shards": "setup-t14b-shards",
+   "declaration": "setup-t14b.json"
+  },
+  "setup_catanrl": {
+   "shards": "value-data-catanrl-setup",
+   "declaration": "value-data-catanrl-setup.json"
+  }
+ },
+ "selection": [
+  "original",
+  "onpolicy"
+ ],
+ "common": {
+  "optimizer": "adamw",
+  "learning_rate": 0.0007,
+  "weight_decay": 0.05,
+  "schedule": "cosine",
+  "warmup_fraction": 0.03,
+  "augment": "one of the 12 hex symmetries per row per batch (encoder-v2 permutation applied before any structuring)",
+  "epochs": 12,
+  "batch": 4096,
+  "validation_games": 5000,
+  "seed": 0,
+  "epoch_selection": "lowest validation BCE of P(I win) on the last 5,000 train games; never test"
+ },
+ "arms": {
+  "p15": {
+   "purpose": "P1's recipe exactly (same end-of-turn roots, setup roots, setupfork, weights .25 per setup row and 4 per fork, optimizer, schedule, 12 epochs, seed, epoch selection on the original/on-policy validation games) plus the T13, T14a and T14b setup rows at P1's setup weight",
+   "data": [
+    "original",
+    "onpolicy",
+    "setup_original",
+    "setup_onpolicy",
+    "setupfork",
+    "setup_t13",
+    "setup_t14a",
+    "setup_t14b"
+   ],
+   "weight": {
+    "setup_original": 0.25,
+    "setup_onpolicy": 0.25,
+    "setupfork": 4.0,
+    "setup_t13": 0.25,
+    "setup_t14a": 0.25,
+    "setup_t14b": 0.25
+   }
+  },
+  "p15w": {
+   "purpose": "\"train from p1\": the p15 data, warm-started from P1 (weights and standardization), t12a/t15a-style fine-tune",
+   "data": [
+    "original",
+    "onpolicy",
+    "setup_original",
+    "setup_onpolicy",
+    "setupfork",
+    "setup_t13",
+    "setup_t14a",
+    "setup_t14b"
+   ],
+   "weight": {
+    "setup_original": 0.25,
+    "setup_onpolicy": 0.25,
+    "setupfork": 4.0,
+    "setup_t13": 0.25,
+    "setup_t14a": 0.25,
+    "setup_t14b": 0.25
+   },
+   "init_from": "reference",
+   "common": {
+    "learning_rate": 0.0002,
+    "epochs": 4
+   }
+  },
+  "p15c": {
+   "purpose": "p15 plus 200,000 catanrl-Greedy games of setup rows (value-data-catanrl-setup.json) at the same setup weight: does another strong policy's opening data help the native setup net",
+   "data": [
+    "original",
+    "onpolicy",
+    "setup_original",
+    "setup_onpolicy",
+    "setupfork",
+    "setup_t13",
+    "setup_t14a",
+    "setup_t14b",
+    "setup_catanrl"
+   ],
+   "weight": {
+    "setup_original": 0.25,
+    "setup_onpolicy": 0.25,
+    "setupfork": 4.0,
+    "setup_t13": 0.25,
+    "setup_t14a": 0.25,
+    "setup_t14b": 0.25,
+    "setup_catanrl": 0.25
+   }
+  }
+ },
+ "gate": {
+  "script": "scripts/placement_value_gate.py --config experiments/p15.json --arm <arm> --placetest runs/placement-test-served-v1 --legacy-test runs/placement-data-v1",
+  "lower_percentile": 0.01,
+  "lower_percentile_note": "P1 used the 5th percentile for one arm; three arms here, so every bound is the 1st percentile (stricter than Bonferroni .05/3). Game-clustered bootstrap, 1,000 resamples, seed 37, as P1.",
+  "placement": "primary, P1's own bar on P1's own test: experiments/placement-test-served.json (400 decisions, 50 games, 16 candidates x 8 playouts): the arm's top candidate's playout win rate minus the served economic choice's, mean over decisions, lower bound > 0; eligible only with the complete inventory and zero truncated playouts (else null). P1 scored +.0375 (lcb5 +.020) here.",
+  "noninferior_roots": [
+   "original",
+   "onpolicy"
+  ],
+  "noninferior_note": "vs P1 on the end-of-turn test rows P1 was gated on: test AUC difference lower bound > -0.005 each (P1's margin).",
+  "gain_roots": [
+   "setup_t14b"
+  ],
+  "gain_lcb_gt": 0.0,
+  "gain_note": "the newest test split: setup rows of T14b's 25,000 test games (5575000+25000, never trained on; 200,000 rows), played by the served P1+E+T+t12s, whose setup choices P1 made. Test AUC of P(placing seat wins) vs P1, lower bound > 0.",
+  "reported_roots": [
+   "setupfork",
+   "setup_original",
+   "setup_onpolicy",
+   "setup_t13",
+   "setup_catanrl"
+  ],
+  "reported": [
+   "placement_vs_reference: per decision rate(arm pick) - rate(P1 pick) with its bound and top-1 agreement with P1 (reported, not gated: 400 decisions cannot resolve a difference between two nets that agree on most picks)",
+   "the placement metric for P1 and the legacy placement-data-v1 test (censoring unknown)",
+   "setupfork test (true counterfactual labels, 5,000 forks), P1's setup test splits and T13's setup test (160,000 rows): AUC, log loss, ECE vs P1",
+   "params, chosen epoch, train seconds, peak RSS"
+  ],
+  "selection": "among passing arms, the highest setup_t14b test AUC point goes to the next stage; ties to p15 (P1's recipe unchanged)",
+  "on_fail": "recorded; no screen for that arm. P1 stays the setup net.",
+  "on_pass": "not a promotion. Next: a separately predeclared setup-net swap screen of the passing arm vs catanrl, the #446 pattern (value_swap_seat can swap setup_net: the served seat with only setup_net replaced, actions value net unchanged, so a lift is attributable to placement), with its own power block sized from #438's fork-delta variance; then the swap vs the served seat if it passes."
+ },
+ "power_note": "An offline gate, not a game screen: no power block (as value-t15.json). The swap screen that follows declares one.",
+ "rows": {
+  "p1_roots": "from runs/placement-value-v1/p1-train.json: 5,999,787 fit + 247,727 selection-validation rows (original 2,376,389 and onpolicy 2,341,125 end-of-turn; setup-v2-100k 760,000, setup-v2-tiles 760,000 setup; setupfork 95,000)",
+  "new_setup": "setup_t13 3,040,000 (380,000 games x 8); setup_t14a 400,000 (50,000 x 8); setup_t14b 3,400,000 (425,000 x 8) = 6,840,000 train rows; test 160,000 (T13) + 200,000 (T14b). Source sidecars on ultra 2026-12-14: 0 truncated games in all three roots.",
+  "catanrl_setup": "1,600,000 train (200,000 games x 8) + 160,000 test",
+  "totals": "p15 / p15w ~13.09M rows; p15c ~14.69M rows",
+  "effective_mix": "setup rows weigh .25 each and forks 4: in P1 the loss mass was ~4.72M end-of-turn, ~0.38M setup (1.52M x .25, ~7%) and ~0.38M forks (~7%); p15 has ~2.09M setup (8.36M x .25, ~29%) and forks ~5%. That shift is the intended change (more opening evidence at P1's per-row weight), not a retuned weight."
+ },
+ "cost": {
+  "data": "setup_rows_from_records.py: no policy decision; each game is Game.new plus the recorded actions (observations only in setup). Measured locally (pure-Python engine, planner_offer_accept records, 428 actions/game): 0.013 s/game vs 0.026 s/game for direct_shards.rebuild_rows. ~875,000 games -> ~3-10 cpu-h depending on bot construction for the tiles policies -> ~10-20 min on 30 ultra cores (Cython). value-data-catanrl-setup: ~1 h on 30 ultra cores (the t15c root's measured replay cost). Disk ~0.25 GB per 1M setup rows compressed.",
+  "ram": "value_arms.load_bounded holds x as float16 (1,324 x 2 B): t15s peaked at 83.7 GB for 27.34M rows (3.06 KB/row). p15/p15w ~13.1M rows -> ~40 GB peak; p15c ~14.7M -> ~45 GB. Ultra only (96 GiB); the Mini (16 GB) cannot hold it.",
+  "mps": "P1 trained 6.25M rows x 12 epochs in 1,386 s on ultra MPS (t15s ran at the same per-row rate). p15 ~2,900 s (~48 min); p15c ~3,250 s (~54 min); p15w 4 epochs ~970 s (~16 min); plus ~5-10 min loading each. Gate: minutes per arm.",
+  "total": "~2.5 h of ultra MPS for all three arms plus ~1.5 h of ultra CPU for data, both alongside other work."
+ },
+ "order": "ultra: (1) setup-t13, setup-t14a, setup-t14b (CPU; scripts/cython_run.py -- ... setup_rows_from_records.py); (2) train p15 then p15w (MPS) and gate each; (3) once Jerry flips value-data-catanrl-setup.json: produce it, train p15c, gate.",
+ "note": "Predeclared 2026-12-14 before any of the new setup rows existed or any arm was trained. P1's recipe (placement-value.json common, roots, weights, selection) is copied unchanged and its gate script is reused; a changed root, weight or bar is a new declaration. Weights stay local (no committed weights)."
+}
