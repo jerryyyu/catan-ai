@@ -58,14 +58,34 @@ def test_declaration_rows_match_the_catanrl_and_native_convention():
 
 
 # ------------------------------------------------------------------------------------------------- gate
-def _gate_tree(tmp_path, wins, games=4096, **receipt_extra):
+def _receipt(wins, strength_raw):
+    """A full synthetic strength receipt: every declared seed x rotation, declared lineup, ``wins`` candidate wins."""
+    from tools.openhex.arena import seat_assignment, summarize
+    strength = json.loads(strength_raw)
+    (m,) = strength['matchups']
+    specs = [m['candidate'], *m['opponents']]
+    lo, n = strength['seeds']
+    rows = []
+    for i, (seed, rotation) in enumerate((s, r) for s in range(lo, lo + n) for r in range(4)):
+        winner = rotation if i < wins else (rotation + 1) % 4
+        rows.append({'seed': seed, 'rotation': rotation, 'seats': seat_assignment(specs, rotation),
+                     'winner_position': winner, 'candidate_won': winner == rotation, 'healthy': True,
+                     'truncated': False, 'crash': None, 'rejected': [0] * 4, 'bridge_errors': [0] * 4,
+                     'fallbacks': [0] * 4, 'defaults': [0] * 4, 'audit_failures': 0, 'turns': 60})
+    return {'kind': 'openhex-arena', 'config': strength, 'config_sha256': hashlib.sha256(strength_raw).hexdigest(),
+            'matchup': {k: m[k] for k in ('name', 'candidate', 'opponents')}, 'seeds': strength['seeds'],
+            'shard': [0, 1], 'source': {'head': 'a' * 40, 'dirty': False},
+            'openhex': {'commit': '77febb9ff7c16335ec4e2d79009129a834ca400d'}, 'per_game': rows, **summarize(rows)}
+
+
+def _gate_tree(tmp_path, wins, mutate=None):
     """A root with the strength declaration, a receipt and a value-data-gs declaration whose gate names it."""
     (tmp_path / 'experiments').mkdir()
     strength = (EXP / 'goodsettler-strength-v1.json').read_bytes()
     (tmp_path / 'experiments' / 'goodsettler-strength-v1.json').write_bytes(strength)
-    receipt = {'config_sha256': hashlib.sha256(strength).hexdigest(), 'healthy': True, 'games': games,
-               'matchup': {'name': 'goodsettler-vs-three-catanrl'},
-               'candidate': {'wins': wins, 'games': games}, **receipt_extra}
+    receipt = _receipt(wins, strength)
+    if mutate:
+        mutate(receipt)
     raw = json.dumps(receipt).encode()
     (tmp_path / 'receipt.json').write_bytes(raw)
     cfg = copy.deepcopy(avr.load_config(EXP / 'value-data-gs.json'))
@@ -88,18 +108,79 @@ def test_producer_refuses_as_declared():
 
 def test_strength_gate_passes_only_on_the_declared_bar(tmp_path):
     passed = avr.check_gate(_gate_tree(tmp_path, 1300), root=tmp_path)   # 0.317, Wilson lower ~0.303
+    assert passed['games'] == 4096 and passed['wins'] == 1300
     assert passed['win_share'] >= 0.30 and passed['wilson95_lower'] > 0.25
 
 
-@pytest.mark.parametrize('wins,games,extra,match', [
-    (1228, 4096, {}, 'misses the bar'),                    # 0.2998 < 0.30
-    (1300, 4092, {}, 'games'),                             # not 1,024 seeds x 4 rotations
-    (1300, 4096, {'healthy': False}, 'unhealthy'),
-    (1300, 4096, {'config_sha256': '0' * 64}, 'declared strength config'),
+def _codex_repro(r):
+    """Codex pre-review of 5b98cef: no per-game rows, a dirty tree, summary counts claiming 4,096 games."""
+    r.update(per_game=[], source={'head': 'a' * 40, 'dirty': True}, games=4096)
+
+
+def _drop_seed(r):
+    r['per_game'] = [g for g in r['per_game'] if g['seed'] != r['seeds'][0] + 5]
+
+
+def _wrong_lineup(r):
+    r['per_game'][7]['seats'][(r['per_game'][7]['rotation'] + 1) % 4] = 'plugin:tools.openhex.goodsettler:make:uniform'
+
+
+def _summary_only_wins(r):
+    r['candidate'] = {**r['candidate'], 'wins': 1400}
+
+
+def _resummarize(r):
+    from tools.openhex.arena import row_healthy, summarize
+    r.update(summarize([{**g, 'healthy': row_healthy(g)} for g in r['per_game']]))
+
+
+def _truncate(r):   # one truncation, summary consistent with the rows: refused by the declared acceptance
+    r['per_game'][3].update(truncated=True, winner_position=None, candidate_won=False)
+    _resummarize(r)
+
+
+def _crash_many(r):
+    for g in r['per_game'][:50]:
+        g['crash'] = 'RuntimeError: x'
+    _resummarize(r)
+
+
+def _dirty_only(r):
+    r['source'] = {'head': 'a' * 40, 'dirty': True}
+
+
+def _other_engine(r):
+    r['openhex'] = {'commit': '0' * 40}
+
+
+def _partial_shard(r):
+    r['shard'] = [0, 2]
+
+
+@pytest.mark.parametrize('wins,mutate,match', [
+    (1228, None, 'misses the bar'),                        # 0.2998 < 0.30
+    (1300, _codex_repro, 'clean'),
+    (1300, lambda r: r.update(per_game=[]), 'inventory'),
+    (1300, _drop_seed, 'inventory'),
+    (1300, _wrong_lineup, 'lineup'),
+    (1300, _summary_only_wins, 'inventory'),               # summary disagrees with its rows
+    (1300, _truncate, 'acceptance'),
+    (1300, _crash_many, 'acceptance'),
+    (1300, _dirty_only, 'clean'),
+    (1300, _other_engine, 'OpenHex'),
+    (1300, _partial_shard, 'partial shard'),
+    (1300, lambda r: r.update(config_sha256='0' * 64), 'declared strength config'),
 ])
-def test_strength_gate_refuses(tmp_path, wins, games, extra, match):
+def test_strength_gate_refuses(tmp_path, wins, mutate, match):
     with pytest.raises(avr.GateRefused, match=match):
-        avr.check_gate(_gate_tree(tmp_path, wins, games, **extra), root=tmp_path)
+        avr.check_gate(_gate_tree(tmp_path, wins, mutate), root=tmp_path)
+
+
+def test_strength_gate_counts_wins_from_rows(tmp_path):
+    def inflate(r):   # rows say 1,228 wins; a consistent-looking summary cannot raise it
+        r['candidate'] = {**r['candidate'], 'wins': 1300, 'win_share': 0.3174}
+    with pytest.raises(avr.GateRefused):
+        avr.check_gate(_gate_tree(tmp_path, 1228, inflate), root=tmp_path)
 
 
 def test_strength_gate_refuses_a_changed_receipt(tmp_path):

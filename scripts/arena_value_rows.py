@@ -22,9 +22,10 @@ order and the candidate's rotation come from ``random.Random(seed)``. Seat specs
 the table's reference event stream on before the first action; the wrapper returns the declared factory's own object.
 
 Gating (``check_gate``): the producer refuses unless the declaration's ``status`` is ``ready`` AND its
-``gating.goodsettler_strength`` is ``passed`` with an arena receipt on disk whose sha256 matches, which was produced
-from the declared strength config (its ``config_sha256``), is healthy, has the declared game count, and whose GoodSettler
-win share and Wilson 95% lower bound clear the declared bar (recomputed here from wins and games). ``--measure N``
+``gating.goodsettler_strength`` is ``passed`` with an arena receipt on disk whose sha256 matches, produced from the
+declared strength config on a clean tree and the declared OpenHex engine, whose per-game rows are exactly the declared
+seeds x 4 rotations in the declared lineup within the declared acceptance, and whose GoodSettler win share and Wilson
+95% lower bound, recomputed from those rows, clear the declared bar. ``--measure N``
 plays N scratch games from the declared measurement block for cost and replay fidelity and writes a report without any
 row array; it needs no gate.
 
@@ -89,7 +90,13 @@ def wilson_lower(wins, games, z=1.96):
 
 
 def check_gate(cfg, root=ROOT, *, need_ready=True):
-    """Refuse unless the GoodSettler strength receipt passed its declared bar (and, to produce, status ready)."""
+    """Refuse unless the GoodSettler strength receipt passed its declared bar (and, to produce, status ready).
+
+    Everything is recomputed from the receipt's per-game rows, never from its summary: the exact declared seed x
+    rotation inventory (``arena.verify_inventory``: each once, none missing or extra, summaries agreeing with the
+    rows), the declared lineup in every row, per-game health against the declaration's acceptance, a clean producing
+    tree on the declared OpenHex commit, and the GoodSettler seat's wins (truncated or crashed games are losses)."""
+    from tools.openhex.arena import PairingRefused, row_healthy, seat_assignment, verify_inventory
     if need_ready and cfg.get('status') != 'ready':
         raise GateRefused(f'declaration status is {cfg.get("status")!r}; only "ready" may produce rows')
     gate = cfg['gating']['goodsettler_strength']
@@ -105,19 +112,44 @@ def check_gate(cfg, root=ROOT, *, need_ready=True):
     declared = Path(root) / 'experiments' / gate['declaration']
     strength = json.loads(declared.read_text())
     body = json.loads(raw)
-    if body.get('config_sha256') != hashlib.sha256(declared.read_bytes()).hexdigest():
+    if body.get('config_sha256') != hashlib.sha256(declared.read_bytes()).hexdigest() or body.get('config') != strength:
         raise GateRefused('the strength receipt was not produced from the declared strength config')
-    if body.get('matchup', {}).get('name') != gate['matchup'] or not body.get('healthy'):
-        raise GateRefused('the strength receipt is another matchup or unhealthy')
-    games, wins = body['candidate']['games'], body['candidate']['wins']
-    if games != 4 * strength['seeds'][1] or games != body.get('games'):
+    (matchup,) = [m for m in strength['matchups'] if m['name'] == gate['matchup']]
+    specs = [matchup['candidate'], *matchup['opponents']]
+    if (body.get('matchup') != {k: matchup[k] for k in ('name', 'candidate', 'opponents')}
+            or list(body.get('shard') or ()) != [0, 1]):
+        raise GateRefused('the strength receipt is another matchup or a partial shard')
+    source = body.get('source') or {}
+    if source.get('dirty') is not False or len(str(source.get('head') or '')) != 40:
+        raise GateRefused('the strength receipt was not produced from a clean committed tree')
+    if (body.get('openhex') or {}).get('commit') != cfg['openhex_commit']:
+        raise GateRefused('the strength receipt was not played on the declared OpenHex engine')
+    try:
+        rows = verify_inventory(body, 'strength receipt')
+    except (PairingRefused, KeyError, TypeError) as exc:
+        raise GateRefused(f'strength receipt inventory: {exc}') from exc
+    games = len(rows)
+    if games != 4 * strength['seeds'][1]:
         raise GateRefused(f'the strength receipt has {games} games, not the declared {4 * strength["seeds"][1]}')
+    if any(row.get('seats') != seat_assignment(specs, row['rotation']) for row in rows):
+        raise GateRefused('a strength game was not seated with the declared lineup')
+    accept = strength['acceptance']
+    unhealthy = sum(not row_healthy(row) for row in rows)
+    limits = {'rejected actions': (sum(sum(r.get('rejected') or []) for r in rows), accept['max_rejected_actions']),
+              'bridge errors': (sum(sum(r.get('bridge_errors') or []) for r in rows), accept['max_bridge_errors']),
+              'truncations': (sum(bool(r.get('truncated')) for r in rows), accept['max_truncations']),
+              'unhealthy games': (unhealthy, accept['max_unhealthy_fraction'] * games)}
+    over = {k: v for k, (v, limit) in limits.items() if v > limit}
+    if over:
+        raise GateRefused(f'the strength receipt exceeds its declared acceptance: {over}')
+    wins = sum(row.get('winner_position') == row['rotation'] and row_healthy(row) and not row.get('truncated')
+               for row in rows)
     bar = gate['bar']
     share, lower = wins / games, wilson_lower(wins, games)
     if not (share >= bar['min_win_share'] and lower > bar['wilson95_lower_gt']):
         raise GateRefused(f'GoodSettler win share {share:.4f} (Wilson lower {lower:.4f}) misses the bar {bar}')
-    return {'receipt': receipt, 'wins': wins, 'games': games, 'win_share': share, 'wilson95_lower': lower,
-            'bar': bar}
+    return {'receipt': receipt, 'source': source, 'wins': wins, 'games': games, 'win_share': share,
+            'wilson95_lower': lower, 'unhealthy': unhealthy, 'bar': bar}
 
 
 # ------------------------------------------------------------------------------------------------- lineups
