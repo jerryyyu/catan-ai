@@ -38,7 +38,8 @@ needs_openhex = pytest.mark.skipif(not (REFERENCE / 'openhex/engine.py').exists(
 
 
 def test_r15_seat_is_the_r14_policy_with_a_swapped_net():
-    assert seat.FACTORY_BASES == {'make': seat.R13_BASE, 'make_r15_seat': seat.R14_BASE}
+    assert seat.FACTORY_BASES == {'make': seat.R13_BASE, 'make_r15_seat': seat.R14_BASE,
+                                  'make_r15_fin_seat': seat.FIN_BASE}
     assert seat.R14_BASE == dc.R14_POLICY and seat.R13_BASE == 'planner_hybrid_158k'
     assert cli._swap_seat(R15) == (T15C, seat.R14_BASE)
     assert cli._swap_seat(f'{cli.SWAP_PREFIX}{T15C}') == (T15C, seat.R13_BASE)

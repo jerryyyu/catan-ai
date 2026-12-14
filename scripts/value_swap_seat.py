@@ -72,17 +72,24 @@ def load_net(stem: str):
 # dev-card play (``make_r15_seat``). Each base is built by the exact constructor ``bots.make_policy`` uses for it.
 R13_BASE = 'planner_hybrid_158k'
 R14_BASE = 'planner_hybrid_158k_d12'
-BASES = (R13_BASE, R14_BASE)
+# Release 15 + endgame finishing (scripts/finish_r15.py, experiments/finish-r15-dev.json): the R14_BASE planner with
+# finish_r15.FinishMixin composed in front after it is built (same constructor, RNG draws and weights).
+FIN_BASE = 'planner_hybrid_158k_d12_fin'
+BASES = (R13_BASE, R14_BASE, FIN_BASE)
 
 
 def _base(base: str, rng):
     if base == R13_BASE:
         from catan_ai.hybrid_serving import make_hybrid
         return make_hybrid(base, rng)
-    if base == R14_BASE:
+    if base in (R14_BASE, FIN_BASE):
         from catan_ai.bots import DEVCARD
         from catan_ai.devcard_planner import make as make_devcard
-        return make_devcard(DEVCARD[base], rng)
+        bot = make_devcard(DEVCARD[R14_BASE], rng)
+        if base == FIN_BASE:
+            from scripts.finish_r15 import attach
+            attach(bot)
+        return bot
     raise ValueError(f'unknown value-swap base {base!r}')
 
 
@@ -155,19 +162,26 @@ def make(*, client, color, seed, arg):
 
 # Release 15 candidate (experiments/r15-heldout.json): the Release 14 seat (strict counted bridge + D1+D2 dev-card
 # play, ``decide_counted.make_r14_seat``) with the swapped value net, built per game by ``make_planner`` on R14_BASE.
-FACTORY_BASES = {'make': R13_BASE, 'make_r15_seat': R14_BASE}
+FACTORY_BASES = {'make': R13_BASE, 'make_r15_seat': R14_BASE, 'make_r15_fin_seat': FIN_BASE}
 
 
-def make_r15_seat(*, client, color, seed, arg, counting: bool = True):
+def make_r15_seat(*, client, color, seed, arg, counting: bool = True, base: str = R14_BASE):
     """Arena plugin factory: ``decide_counted.policy_seat`` on the Release 14 policy, every per-game policy built by
     ``make_planner(arg, ..., base=R14_BASE)`` (same derived seed and RNG as ``bots.make_policy``). ``counting=False``
     gives the arena's ``ours`` recording bridge over the same factory (the equivalence tests' control)."""
     from tools.openhex.decide_counted import R14_POLICY, policy_seat
     if R14_POLICY != R14_BASE:
         raise ValueError('Release 14 policy moved; re-declare the Release 15 seat')
-    make_planner(arg, random.Random(0), base=R14_BASE)   # fail closed at seat construction
+    make_planner(arg, random.Random(0), base=base)   # fail closed at seat construction
 
     def factory(derived_seed):
-        return make_planner(arg, random.Random(derived_seed), base=R14_BASE)
+        return make_planner(arg, random.Random(derived_seed), base=base)
 
     return policy_seat(R14_POLICY, client=client, color=color, seed=seed, counting=counting, factory=factory)
+
+
+def make_r15_fin_seat(*, client, color, seed, arg, counting: bool = True):
+    """Arena plugin factory for the finish-search candidate (experiments/finish-r15-dev.json): ``make_r15_seat``
+    with every per-game policy built on ``FIN_BASE`` (Release 15 + ``finish_r15.FinishMixin``). Same counted bridge,
+    seat seed, derived seeds and value net as the Release 15 seat."""
+    return make_r15_seat(client=client, color=color, seed=seed, arg=arg, counting=counting, base=FIN_BASE)

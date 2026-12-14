@@ -1,0 +1,53 @@
+{
+  "kind": "finish-audit",
+  "name": "finish-audit-r15-v1",
+  "role": "diagnostic",
+  "status": "declared",
+  "declared": "2026-12-14, before any game of this declaration. Played so far: unit/seat tests (tests/test_finish_r15.py, tests/test_r15_fin_seat.py) and two plumbing smokes of scripts/finish_audit.py on test seeds 172 and 306-309 (not receipts, not read for any decision below).",
+  "decision": "Jerry 2026-12-14 ('Yea 5 point bar seems too high, let's try it again'): revive endgame finishing on Release 15; this audit is descriptive and sizes experiments/finish-r15-dev.json.",
+  "question": "How often does Release 15 reach finishing positions against 3x catanrl, does it ever miss a certain win this turn, how far is its move from the best next-turn finishing move, and how often would the finish variant (scripts/finish_r15.py) act differently?",
+  "candidate": "plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c",
+  "opponents": [
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+  ],
+  "seeds": [
+    16900000,
+    64
+  ],
+  "seed_note": "64 boards x 4 rotations = 256 games (the candidate in every seat on every board). Reserved conservatively as an arena block widened to 4 rotations: 16900000-16900255.",
+  "max_actions": 5000,
+  "audit_nodes": 200000,
+  "finish_margin": 0.05,
+  "variant": {
+    "module": "scripts/finish_r15.py",
+    "EXACT_POINTS": 7,
+    "EXACT_DEPTH": 12,
+    "EXACT_NODES": 4000,
+    "FINISH_POINTS": 8,
+    "FINISH_DEPTH": 3,
+    "FINISH_NODES": 32,
+    "FINISH_SAMPLES": 128,
+    "FINISH_MARGIN": 0.05
+  },
+  "measures": {
+    "a": "At each of our roll/actions/free_roads decisions with own points (VP cards included) >= 7: finish_r15.exact_win on the seat's view (public projection + own hand and cards; bank trades only against the certain bank floor; no purchases, monopoly or steals) with node cap audit_nodes (capped reported) and with the variant's cap.",
+    "b": "A found win is taken when Release 15 wins in that same OpenHex turn; otherwise it is a missed exact win.",
+    "c": "Actions phase: finish_r15.next_turn on the seat's card-counted world (_world): next-turn win chance of Release 15's action vs the best candidate first action (finish_search estimate). Gap = best - served, reported at >= 7 and >= 8 (decisions with an exact win excluded).",
+    "defence": "Every opponent turn starting with that opponent at >= 8 true points (descriptive label from the table, never shown to a seat): on our previous turn, did we move the robber, onto that opponent's best tile (pips x buildings), was a knight available; since that opponent's previous turn, did we accept its trade offers; did it win in this turn.",
+    "change_rate": "Seat-games where the variant would choose a different action at some probed decision (exact line first action, else next-turn override at >= 8 past the margin). 'Material' excludes exact-line reorderings of a turn Release 15 won anyway; the material rate sizes the screen.",
+    "latency": "Per probed decision: Release 15 choose time, the variant's added time (exact search at its cap + next-turn search at >= 8)."
+  },
+  "predeclared_rules": {
+    "margin": "FINISH_MARGIN stays .05 (the 2026-11-03 constant) unless, at >= 8 points, more than 25% of decisions without an exact win have gap > .05 (overrides would then be frequent enough that estimate noise dominates); then it becomes .10. Decided from this audit before the screen is declared final.",
+    "exact_cap": "If the variant's cap (EXACT_NODES 4000) misses any win the audit cap finds, EXACT_NODES rises to 20000 provided the audit's variant-total p99 stays under 500 ms; otherwise it stays and the miss is a declared limitation.",
+    "power": "The screen's alternative is planned from the material change rate (Wilson lower bound), as in experiments/d3-card-trade-dev.json."
+  },
+  "workers": 6,
+  "host": "Mini (ultra is training); <= 6 workers, total Mini load kept under ~9",
+  "run": "uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- uv run --group native --with numpy --with torch==2.15.0 python scripts/finish_audit.py --config experiments/finish-audit-r15-v1.json --out runs/finish-audit-r15-v1 --workers 6",
+  "receipt": "runs/finish-audit-r15-v1/receipt.json + games.jsonl (local; config sha, source revision, backend, per-game outcomes, truncations, elapsed)",
+  "note": "Descriptive only: no gate, no win-rate claim. The config is never edited after the run starts.",
+  "seed_check": "Batched scan after git fetch origin 2026-12-14 (git cat-file --batch over every refs/remotes/origin/*:experiments/*.json, parsed with check_seed_blocks.declared, arena 'seeds' blocks widened to 4 rotations): 401 remote refs, 425 unique blobs, 665 intervals, 0 overlaps with 16900000-16960000 (this audit 16900000-16900255 and the planned finish-r15-dev blocks above it). Nearest declared: 16800064-16800319 (habit-forks-crl-v1) below, 17100000 (value-data-gs) above. 16700000-16760000 was checked first and is taken (multiturn-v1-dev, value-swap-t16-r15-dev)."
+}
