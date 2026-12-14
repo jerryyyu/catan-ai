@@ -432,7 +432,7 @@ def counter(policy, g, hidden, trade, view, me, seat):
                for t in view.get('trades') or []):
             continue
         trial = g.copy()
-        trial._u8('trade_give', 5)[i] += 1
+        trial._state[trial.O['trade_give'] + i] += 1
         logits, _ = policy.logits(trial.observation(seat[me]), hidden)
         if logits[ACCEPT] > logits[DECLINE]:
             return dict(type='proposeTrade', counterTo=trade['tradeId'], offering=trade['requesting'],
