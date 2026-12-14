@@ -24,7 +24,9 @@ A config whose ``status`` is not ``ready`` is refused (declarations such as the 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -39,6 +41,92 @@ from tools.openhex.arena import (AdmissionRefused, PairingRefused, admit, load_c
 SUMMARY_KEYS = ('games', 'truncated', 'crashes', 'unhealthy', 'healthy', 'rejected_actions', 'bridge_errors',
                 'fallbacks', 'defaults', 'candidate', 'opponent_wins_by_slot', 'mean_turns', 'elapsed_s',
                 'games_per_minute', 'think_ms_ours')
+
+
+TILES_FIELDS = ('tiles_dtype', 'tiles_accel', 'tiles_qualification')
+
+
+def _ours_policies(config: dict) -> list[str]:
+    specs = {spec for m in config['matchups'] for spec in [m['candidate'], *m['opponents']]}
+    return sorted(spec.split(':', 1)[1] for spec in specs if spec.startswith('ours:'))
+
+
+def _traces(policy: str, seed: int, games: int, dtype: str) -> list[str]:
+    sys.path.insert(0, str(ROOT / 'scripts'))
+    from t14_preflight import traces
+    return traces(policy, seed, games, dtype)
+
+
+def _accel_binary() -> dict:
+    from catan_ai.experiments import source_files
+    from catan_ai.tiles_value import native_accel_binary
+    binary = native_accel_binary()
+    if binary is None:
+        raise AdmissionRefused('the verified Accelerate kernel is not active')
+    digest = hashlib.sha256(Path(binary).read_bytes()).hexdigest()
+    if source_files().get('tiles_binary') != digest:
+        raise AdmissionRefused('provenance would not record the loaded Accelerate binary')
+    return {'tiles_binary': Path(binary).name, 'tiles_binary_sha256': digest}
+
+
+def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
+    """The declared tiles precision, applied before admission and inherited by every spawned worker.
+
+    A config without ``tiles_dtype`` / ``tiles_accel`` / ``tiles_qualification`` is unchanged: ``ENV`` is cleared and
+    every policy loads float64 as before (None). A declaring DEV config must declare all three (float32, true,
+    {seed, games}) and run with ``CATAN_TILES_ACCEL=1``. Its matched control runs first: for every ``ours`` policy,
+    ``games`` seeded self-play action traces (scripts/t14_preflight.traces) float64 NumPy vs float32 Accelerate must be
+    identical. Then ``ENV`` is set, so ``catan_ai.bots.make_policy`` builds each seat float32 and refuses unless the
+    T12s and P1 nets attest float32 + Accelerate (in admission and in each worker). The record is sealed into every
+    receipt as ``admission.tiles``."""
+    from catan_ai.arena_tiles import ENV, attest, identity
+    environ.pop(ENV, None)
+    declared = [k for k in TILES_FIELDS if k in config]
+    if not declared:
+        return None
+    if (config.get('role') != 'dev' or config.get('tiles_dtype') != 'float32' or config.get('tiles_accel') is not True
+            or not isinstance(config.get('tiles_qualification'), dict)):
+        raise AdmissionRefused('a tiles declaration is a DEV config with tiles_dtype float32, tiles_accel true and '
+                               'tiles_qualification {seed, games}, all together')
+    if environ.get('CATAN_TILES_ACCEL') != '1':
+        raise AdmissionRefused('this declaration runs float32 on Accelerate; CATAN_TILES_ACCEL=1 is not set')
+    q = config['tiles_qualification']
+    seed, games = q.get('seed'), q.get('games')
+    if not (isinstance(seed, int) and isinstance(games, int) and games >= 1):
+        raise AdmissionRefused('tiles_qualification needs integer seed and games >= 1')
+    binary = _accel_binary()
+    qualification = {}
+    for policy in _ours_policies(config):
+        control, candidate = trace(policy, seed, games, 'float64'), trace(policy, seed, games, 'float32')
+        differ = [seed + i for i, (a, b) in enumerate(zip(control, candidate, strict=True)) if a != b]
+        qualification[policy] = {'seed': seed, 'games': games, 'differing_seeds': differ, 'pass': not differ,
+                                 'float64_sha256': hashlib.sha256(''.join(control).encode()).hexdigest(),
+                                 'float32_sha256': hashlib.sha256(''.join(candidate).encode()).hexdigest()}
+        if differ:
+            print(json.dumps({policy: qualification[policy]}), file=sys.stderr)   # a failed bar is a result
+            raise AdmissionRefused(f'{policy}: float32 Accelerate traces differ from float64 on seeds {differ}')
+    environ[ENV] = 'float32'
+    from catan_ai.bots import make_policy
+    identities = {}
+    for policy in _ours_policies(config):
+        try:
+            identities[policy] = identity(attest(make_policy(policy, 0)))
+        except ValueError as exc:
+            environ.pop(ENV, None)
+            raise AdmissionRefused(f'ours:{policy}: {exc}') from exc
+    return {'tiles_dtype': 'float32', 'tiles_accel': True, **binary, 'identities': identities,
+            'qualification': qualification}
+
+
+def admit_with_tiles(config: dict) -> dict | None:
+    """``admit`` after ``bind_tiles``; a declaring config's record carries ``tiles``."""
+    tiles = bind_tiles(config)
+    record = admit(config)
+    if tiles is not None:
+        if record is None:
+            raise AdmissionRefused('a tiles declaration must be a DEV config')
+        record['tiles'] = tiles
+    return record
 
 
 def _write(path: Path, data: dict) -> None:
@@ -56,7 +144,7 @@ def run(config_path: Path, out: Path, workers: int, shard: tuple[int, int], only
     selected = [m for m in config['matchups'] if not only or m['name'] in only]
     refuse_existing(out / 'summary.json', *(out / f'{m["name"]}.json' for m in selected))
     try:
-        admission = admit(config)   # DEV declarations only: pinned artifacts, policy identities, power
+        admission = admit_with_tiles(config)   # DEV declarations only: pinned artifacts, policy identities, power
     except AdmissionRefused as exc:
         print(f'refused: {config_path}: {exc}', file=sys.stderr)
         return 2
@@ -106,7 +194,7 @@ def admit_only(config_path: Path) -> int:
     nothing, so it is allowed on a declaration whose status is not yet ``ready``."""
     config, sha = load_config(config_path)
     try:
-        record = admit(config)
+        record = admit_with_tiles(config)
     except AdmissionRefused as exc:
         print(f'refused: {config_path}: {exc}', file=sys.stderr)
         return 2
