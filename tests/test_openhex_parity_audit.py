@@ -157,3 +157,13 @@ def test_lockstep_follows_reference_games_with_trades(seed):
     table.play()
     assert lock.error is None, lock.error
     assert lock.actions == table.actions
+
+
+def test_meta_fixed_events_takes_native_metadata_and_keeps_trade_events():
+    roll_b = _event(0, {'type': 'roll'}, turn=0, public_points=[0] * 4)
+    roll_n = _event(0, {'type': 'roll'}, turn=5, public_points=[2, 2, 2, 2])
+    offer = _event(0, {'type': 'offer_trade', 'give': {'wool': 1}, 'receive': {'ore': 1}})
+    fixed = audit.meta_fixed_events((roll_b, offer), (roll_n,))
+    assert [e['action']['type'] for e in fixed] == ['roll', 'offer_trade']
+    assert fixed[0]['turn'] == 5 and fixed[1]['public_points'] == [2, 2, 2, 2]
+    assert audit.meta_fixed_events((roll_b,), (roll_n, roll_n)) is None

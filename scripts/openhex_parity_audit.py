@@ -279,6 +279,26 @@ def transplant(native_view, bridge_view, field: str):
     return replace(native_view, **{name: getattr(bridge_view, name)})
 
 
+def meta_fixed_events(bridge_events, native_events):
+    """The counted history with the native per-event metadata (turn, phase, public points, turn owner, counts):
+    non-trade events align one to one when their (seat, action) sequences agree (else None); a trade negotiation
+    event takes the metadata of the core event before it. Isolates metadata from the trade-event structure."""
+    core_n = [e for e in native_events if e['action']['type'] not in TRADE_EVENTS]
+    core_b = [e for e in bridge_events if e['action']['type'] not in TRADE_EVENTS]
+    if len(core_n) != len(core_b) or any(x['seat'] != y['seat'] for x, y in zip(core_n, core_b)):
+        return None
+    out, k, last = [], 0, None
+    for e in bridge_events:
+        if e['action']['type'] in TRADE_EVENTS:
+            src = last
+        else:
+            src = last = core_n[k]
+            k += 1
+        meta = {m: src[m] for m in EVENT_META if src is not None and m in src and m != 'counts'}
+        out.append({**e, **meta})
+    return tuple(out)
+
+
 def ablate(native_view, bridge_view, seat: int, policy, target, fields: list[str]) -> dict:
     """Which single transplanted input (bridge -> native view) makes a copy of ``policy`` choose ``target``;
     ``all`` transplants every differing input at once (does the input difference explain the mismatch?)."""
@@ -292,6 +312,13 @@ def ablate(native_view, bridge_view, seat: int, policy, target, fields: list[str
             out[field] = normalized(clone_policy(policy).choose(view, seat)) == target
         except Exception as exc:  # noqa: BLE001
             out[field] = f'{type(exc).__name__}: {exc}'[:120]
+    if 'events' in fields:
+        from dataclasses import replace
+        fixed = meta_fixed_events(bridge_view.events, native_view.events)
+        if fixed is not None:
+            # counted history with native metadata: True = still production's choice (trade structure explains it)
+            out['events_meta_fixed'] = normalized(clone_policy(policy).choose(
+                replace(native_view, events=fixed), seat)) == target
     return out
 
 
@@ -388,7 +415,9 @@ def native_decide(g, seat: int, decision: str, policy, allowed_keys: set[str] | 
     answer = {'engine_action': action, 'native_only': sorted(native_keys - (allowed_keys or native_keys))[:4]}
     if action.get('type') == 'play_development' and action.get('card') == 'knight':
         g.apply(seat, action)
-        if g.winner is None and g.phase == 'robber':
+        if g.phase == 'finished':   # Largest Army won on the knight; OpenHex still moves the robber (as the bridge)
+            g.winner, g.phase = None, 'robber'
+        if g.phase == 'robber':
             sub = Observation.for_policy(g, seat, policy)
             views.append(sub)
             answer['robber_action'] = normalized(policy.choose(sub, seat))
@@ -454,8 +483,7 @@ class AuditProbe:
                         world = getattr(self.world_policy, '_world', None)
                         rec['inputs'] = input_diff(views[0], nviews[0], world)
                         target = (reply.get('engine_action') or {})
-                        if (comparable(answer) != rec['counted'] and decision != 'discard'
-                                and len(views) == len(nviews)):
+                        if comparable(answer) != rec['counted'] and decision != 'discard':
                             fields = list((rec['inputs'].get('obs') or {}))
                             if views[0].events != nviews[0].events:
                                 fields.append('events')
@@ -641,6 +669,7 @@ def main(argv=None) -> int:
     parser.add_argument('--seeds', type=int, nargs=2, metavar=('FIRST', 'COUNT'))
     parser.add_argument('--workers', type=int, default=2)
     parser.add_argument('--limit', type=int, help='first N games only (a smoke)')
+    parser.add_argument('--games-from', type=Path, help='only the games with a counted mismatch in this receipt')
     parser.add_argument('--out', type=Path)
     parser.add_argument('--analyze', type=Path)
     args = parser.parse_args(argv)
@@ -664,6 +693,11 @@ def main(argv=None) -> int:
         raise ValueError('reference engine differs from the archived run')
     crl = catanrl.probe('openhex-v2-tight-batch')
     tasks = tasks_for(index, *args.seeds)[:args.limit] if args.limit else tasks_for(index, *args.seeds)
+    if args.games_from:
+        prior = json.loads(args.games_from.read_text())
+        keep = {(g['seed'], g['rotation']) for g in prior['games']
+                if any(d.get('match') is False for d in g['decisions'])}
+        tasks = [t for t in tasks if (t['seed'], t['rotation']) in keep]
     started = time.time()
     games = run(tasks, args.workers, log=lambda m: print(m, file=sys.stderr, flush=True))
     elapsed = time.time() - started
@@ -671,6 +705,7 @@ def main(argv=None) -> int:
     receipt = {'kind': KIND, 'schema': SCHEMA, 'index_sha256': hashlib.sha256(raw).hexdigest(),
                'archived': json.loads(args.source.read_text()) if args.source else None,
                'archived_source': index['source'], 'seeds': args.seeds, 'limit': args.limit,
+               'games_from': str(args.games_from) if args.games_from else None,
                'provenance_start': start, 'provenance_end': end, 'unchanged': start == end,
                'openhex': pinned, 'catanrl': crl, 'engine_backend': BACKEND, 'python_hash_seed': '0',
                'workers': args.workers, 'elapsed_s': round(elapsed, 2), 'games': games}
