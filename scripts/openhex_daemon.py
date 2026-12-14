@@ -1,6 +1,10 @@
 """OpenHex ladder daemon: our served policy plays 4p ladder games through the bridge.
 
-    uv run --with numpy python scripts/openhex_daemon.py --api-key KEY --mode 4p [--games N]
+    uv run --with numpy python scripts/openhex_daemon.py --api-key-file PATH --mode 4p [--games N]
+
+``--api-key-file`` names a file holding the bot's API key (mode 0600 or stricter); the daemon reads it itself, so
+the key never appears in argv, in ``scripts/cython_run.py``'s command echo, in logs or in records. ``--api-key KEY``
+is kept for back-compat only: it puts the key on the command line, where wrappers and ``ps`` can see it.
 
 The bot must already be registered for the mode (this script never registers one; see
 ``tools/openhex/README.md``). Loop: play any active game, else join the mode's queue and wait;
@@ -26,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import stat
 import sys
 import time
 from pathlib import Path
@@ -78,6 +83,32 @@ def warm(bridge, game_seed: int = WARM_GAME_SEED) -> dict:
             'decide_ms': round(1e3 * (done - loaded), 1), 'action_type': action.get('type')}
 
 
+def read_api_key(path: Path) -> str:
+    """The API key in ``path``, stripped. Refuses a file that group or others can read or write (mode must be 0600
+    or stricter) and an empty file. Errors name the path and mode, never the content."""
+    path = Path(path)
+    mode = stat.S_IMODE(path.stat().st_mode)
+    if mode & 0o077:
+        raise ValueError(f'{path}: mode {mode:04o} is group- or world-accessible; chmod 600 it')
+    key = path.read_text().strip()
+    if not key:
+        raise ValueError(f'{path}: empty API key file')
+    return key
+
+
+def _counting_fallbacks(bridge) -> int | None:
+    """The bridge's cumulative counting-fallback counter (None for a snapshot bridge)."""
+    return getattr(bridge, 'counting_fallbacks', None)
+
+
+def _with_counting(stats: dict, bridge, before: int | None) -> dict:
+    """``stats`` plus this game's ``counting_fallbacks`` (the counter's delta since ``before``, its value at game
+    start) and the daemon's cumulative ``counting_fallbacks_total``; both None for a snapshot bridge."""
+    total = _counting_fallbacks(bridge)
+    game_delta = None if total is None else total - (before or 0)
+    return dict(stats, counting_fallbacks=game_delta, counting_fallbacks_total=total)
+
+
 def _summary(stats: dict) -> dict:
     think = sorted(stats['think_ms'])
     out = {k: v for k, v in stats.items() if k != 'think_ms'}
@@ -118,11 +149,14 @@ def run(client, bridge, *, mode: str = '4p', games: int | None = None, records: 
                 (record_dir / 'meta.json').write_text(json.dumps(meta, indent=2))
                 driver = SeatDriver(client, bridge, game_id, record_dir=record_dir, poll=poll,
                                     offer_wait=offer_wait, log=log)
+                # The bridge's counter is cumulative over the daemon's life (end_game keeps it): record this game's
+                # delta as ``counting_fallbacks`` and the running total as ``counting_fallbacks_total``.
+                counted_before = _counting_fallbacks(bridge)
                 try:
-                    stats = driver.run()
+                    stats = _with_counting(driver.run(), bridge, counted_before)
                 except BaseException:  # interrupted or failed mid-game: keep a receipt that says so
-                    stats = dict(driver.stats, end_reason='interrupted', timeouts=None, removed=None,
-                                 log_verified=False)
+                    stats = _with_counting(dict(driver.stats, end_reason='interrupted', timeouts=None, removed=None,
+                                                log_verified=False), bridge, counted_before)
                     summary = {**meta, 'game': None, 'stats': _summary(stats)}
                     (record_dir / 'summary.json').write_text(json.dumps(summary, indent=2))
                     raise
@@ -133,7 +167,8 @@ def run(client, bridge, *, mode: str = '4p', games: int | None = None, records: 
                                 'timeouts': stats['timeouts'], 'healthy': summary['stats']['healthy'],
                                 'rejected': stats['rejected'],
                                 'fallbacks': stats['fallbacks'], 'decisions': stats['decisions'],
-                                'counting_fallbacks': getattr(bridge, 'counting_fallbacks', None)}))
+                                'counting_fallbacks': stats['counting_fallbacks'],
+                                'counting_fallbacks_total': stats['counting_fallbacks_total']}))
                 played.append(summary)
                 continue
             status = client.join_queue(mode)
@@ -157,7 +192,12 @@ def resolve_seat(release: str | None, policy: str | None, count_cards: bool) -> 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('--api-key', help='the registered bot\'s API key (required unless --replay)')
+    key = parser.add_mutually_exclusive_group()
+    key.add_argument('--api-key-file', type=Path,
+                     help='file holding the registered bot\'s API key, mode 0600 or stricter (required unless '
+                          '--replay); read by the daemon, so the key stays out of argv and logs')
+    key.add_argument('--api-key', help='the API key itself (back-compat only: it is visible in argv, in ps and in '
+                                       'cython_run\'s command echo; use --api-key-file)')
     parser.add_argument('--mode', default='4p', choices=sorted(MODES))
     parser.add_argument('--games', type=int, help='stop after this many games (default: run until Ctrl-C)')
     seat = parser.add_mutually_exclusive_group()
@@ -186,11 +226,18 @@ def main(argv=None) -> int:
         bridge = Bridge(meta.get('policy', policy), seed=int(meta.get('seed', args.seed)))
         print(json.dumps(replay(args.replay, bridge), indent=2))
         return 0
-    if not args.api_key:
-        parser.error('--api-key is required (the daemon never registers a bot)')
+    if args.api_key_file is not None:
+        try:
+            api_key = read_api_key(args.api_key_file)
+        except (OSError, ValueError) as exc:
+            parser.error(f'--api-key-file: {exc}')
+    else:
+        api_key = args.api_key
+    if not api_key:
+        parser.error('--api-key-file is required (the daemon never registers a bot)')
     if args.mode != '4p':
         parser.error('the bridge plays 4-player games only (--mode 4p)')
-    client = LadderClient(args.api_key, args.base_url)
+    client = LadderClient(api_key, args.base_url)
     if count_cards:
         from tools.openhex.decide_counted import CountedBridge, ladder_events
         bridge = CountedBridge(policy, seed=args.seed, events_for=ladder_events(client), strict=False)

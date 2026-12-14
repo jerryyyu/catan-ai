@@ -281,5 +281,17 @@ occurred); the ladder seat is non-strict, so a failed event-stream read plays th
 records `card_counting.fallback` (exception class only). Arena seats were seeded from the game seed; the daemon
 seeds each game's policy from its game id and `--seed` (default 0). No native transfer check was run (Jerry, 2026-12-14: the OpenHex ladder is enough).
 
+**Launch.** One daemon for `catanai-r14`, its key in a 0600 file that the daemon reads itself (the key never
+reaches argv, `cython_run`'s command echo, logs or records):
+
+```
+uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- \
+  uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_daemon.py \
+  --api-key-file runs/openhex-r14/API_KEY --records runs/openhex-r14 --mode 4p --games 40
+```
+
+Each game's log line and `summary.json` carry that game's `counting_fallbacks` (the delta over the game) and the
+daemon's running `counting_fallbacks_total`.
+
 **Rollback.** Stop the `catanai-r14` daemon (it leaves the queue on exit) and restart `catanai-t9`'s daemon with
 `--release t9`; `--release r13` plays Release 13 on the snapshot bridge. No code change is needed.
