@@ -65,30 +65,45 @@ def _ours_policies(config: dict) -> list[str]:
 
 
 # Plugin seats that load our tiles nets outside ``make_policy``: bind_tiles qualifies and attests them like an
-# ``ours`` policy, keyed by their full seat spec (``scripts.value_swap_seat``: Release 13 with a swapped value net).
-SWAP_PREFIX = 'plugin:scripts.value_swap_seat:make:'
+# ``ours`` policy, keyed by their full seat spec (``scripts.value_swap_seat``: a base policy with a swapped value net;
+# ``make`` is Release 13, ``make_r15_seat`` the Release 15 candidate on the Release 14 policy, FACTORY_BASES).
+SWAP_MODULE = 'plugin:scripts.value_swap_seat:'
+SWAP_PREFIX = SWAP_MODULE + 'make:'
+
+
+def _swap_seat(spec: str) -> tuple[str, str] | None:
+    """(value stem, base policy) of a value-swap plugin seat spec; None for any other spec."""
+    if not spec.startswith(SWAP_MODULE):
+        return None
+    from scripts.value_swap_seat import FACTORY_BASES
+    factory, _, stem = spec[len(SWAP_MODULE):].partition(':')
+    if factory not in FACTORY_BASES or not stem:
+        raise AdmissionRefused(f'{spec}: unknown value-swap seat')
+    return stem, FACTORY_BASES[factory]
 
 
 def _swap_seats(config: dict) -> list[str]:
     specs = {spec for m in config['matchups'] for spec in [m['candidate'], *m['opponents']]}
-    return sorted(spec for spec in specs if spec.startswith(SWAP_PREFIX))
+    return sorted(spec for spec in specs if _swap_seat(spec))
 
 
 def _attested(policy: str):
-    """The float32-attested seat of ``policy`` (an ``ours`` policy name or a ``SWAP_PREFIX`` seat spec)."""
+    """The float32-attested seat of ``policy`` (an ``ours`` policy name or a value-swap seat spec)."""
     from catan_ai.arena_tiles import attest
-    if policy.startswith(SWAP_PREFIX):
+    swap = _swap_seat(policy)
+    if swap:
         import random
         from scripts.value_swap_seat import make_planner
-        return make_planner(policy[len(SWAP_PREFIX):], random.Random(0))   # attests under the bound dtype
+        return make_planner(swap[0], random.Random(0), base=swap[1])   # attests under the bound dtype
     from catan_ai.bots import make_policy
     return attest(make_policy(policy, 0))
 
 
 def _traces(policy: str, seed: int, games: int, dtype: str) -> list[str]:
-    if policy.startswith(SWAP_PREFIX):
+    swap = _swap_seat(policy)
+    if swap:
         from scripts.value_swap_seat import traces as seat_traces
-        return seat_traces(policy[len(SWAP_PREFIX):], seed, games, dtype)
+        return seat_traces(swap[0], seed, games, dtype, base=swap[1])
     sys.path.insert(0, str(ROOT / 'scripts'))
     from t14_preflight import traces
     return traces(policy, seed, games, dtype)
@@ -115,7 +130,7 @@ def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
     ``games`` seeded self-play action traces (scripts/t14_preflight.traces) float64 NumPy vs float32 Accelerate must be
     identical. Then ``ENV`` is set, so ``catan_ai.bots.make_policy`` builds each seat float32 and refuses unless the
     T12s and P1 nets attest float32 + Accelerate (in admission and in each worker). The record is sealed into every
-    receipt as ``admission.tiles``. Value-swap plugin seats (``SWAP_PREFIX``) are qualified and attested the same way,
+    receipt as ``admission.tiles``. Value-swap plugin seats (``SWAP_MODULE``) are qualified and attested the same way,
     keyed by their seat spec."""
     from catan_ai.arena_tiles import ENV, identity
     environ.pop(ENV, None)
@@ -151,7 +166,7 @@ def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
             identities[policy] = identity(_attested(policy))
         except ValueError as exc:
             environ.pop(ENV, None)
-            raise AdmissionRefused(f'{policy if policy.startswith(SWAP_PREFIX) else "ours:" + policy}: {exc}') from exc
+            raise AdmissionRefused(f'{policy if policy.startswith(SWAP_MODULE) else "ours:" + policy}: {exc}') from exc
     return {'tiles_dtype': 'float32', 'tiles_accel': True, **binary, 'identities': identities,
             'qualification': qualification}
 

@@ -139,15 +139,16 @@ def ladder_events(client):
     return events_for
 
 
-def policy_seat(policy: str, *, client, color, seed, counting: bool = True):
+def policy_seat(policy: str, *, client, color, seed, counting: bool = True, factory=None):
     """A ``SeatDriver`` for ``policy`` on this seat's client: a strict ``CountedBridge`` (``counting``) or the
-    arena's ``ours`` bridge over the pinned ``decide.Bridge`` (``counting=False``)."""
+    arena's ``ours`` bridge over the pinned ``decide.Bridge`` (``counting=False``). ``factory`` (derived seed ->
+    policy) replaces ``bots.make_policy(policy, seed)`` per game, as ``decide.Bridge`` takes it (None: unchanged)."""
     from .client import SeatDriver
     if counting:
-        bridge = CountedBridge(policy, seed=seed, events_for=local_events(client))
+        bridge = CountedBridge(policy, seed=seed, factory=factory, events_for=local_events(client))
     else:
         from .arena import _recording_bridge   # the bridge an ``ours:<policy>`` arena seat uses
-        bridge = _recording_bridge()(policy, seed=seed)
+        bridge = _recording_bridge()(policy, seed=seed, factory=factory)
     return SeatDriver(client, bridge, f'counted-{color}-{seed}')
 
 

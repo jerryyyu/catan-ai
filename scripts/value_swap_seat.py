@@ -68,17 +68,34 @@ def load_net(stem: str):
     return net
 
 
-def _build(stem: str, rng, dtype: str | None):
-    from catan_ai.hybrid_serving import PRIMARY, make_hybrid
+# Base policies a swapped seat may build: Release 13 (``make``) and the Release 14 policy, Release 13 + D1+D2
+# dev-card play (``make_r15_seat``). Each base is built by the exact constructor ``bots.make_policy`` uses for it.
+R13_BASE = 'planner_hybrid_158k'
+R14_BASE = 'planner_hybrid_158k_d12'
+BASES = (R13_BASE, R14_BASE)
+
+
+def _base(base: str, rng):
+    if base == R13_BASE:
+        from catan_ai.hybrid_serving import make_hybrid
+        return make_hybrid(base, rng)
+    if base == R14_BASE:
+        from catan_ai.bots import DEVCARD
+        from catan_ai.devcard_planner import make as make_devcard
+        return make_devcard(DEVCARD[base], rng)
+    raise ValueError(f'unknown value-swap base {base!r}')
+
+
+def _build(stem: str, rng, dtype: str | None, base: str = R13_BASE):
     arm = verify(stem)   # fail closed before the release loads
-    bot = make_hybrid(PRIMARY, rng)
+    bot = _base(base, rng)
     bot.net = load_net(stem)
     bot.VALUE_ARM = arm   # admission_identity reports the swapped arm and its npz
     return bot
 
 
-def make_planner(stem: str, rng, dtype: str | None = None):
-    """Release 13 with the value net of ``stem``.
+def make_planner(stem: str, rng, dtype: str | None = None, base: str = R13_BASE):
+    """``base`` (Release 13 by default; ``R14_BASE`` for the Release 15 candidate) with the value net of ``stem``.
 
     ``dtype`` None follows the declared arena dtype (``arena_tiles.bound_dtype``): unset builds float64 as
     ``make_policy`` does; float32 builds inside ``use_tiles_dtype`` and ``attest``s. An explicit ``dtype`` (the
@@ -89,22 +106,22 @@ def make_planner(stem: str, rng, dtype: str | None = None):
     select_parameter_checkpoint()   # as catan_ai.bots.make_policy
     if dtype is not None:
         with use_tiles_dtype(dtype):
-            return _build(stem, rng, dtype)
+            return _build(stem, rng, dtype, base)
     bound = bound_dtype()   # refuses a bad declaration before anything loads
     if bound is None:
-        return _build(stem, rng, None)
+        return _build(stem, rng, None, base)
     with use_tiles_dtype(bound):
-        return attest(_build(stem, rng, bound))
+        return attest(_build(stem, rng, bound, base))
 
 
-def traces(stem: str, seed: int, games: int, dtype: str) -> list[str]:
+def traces(stem: str, seed: int, games: int, dtype: str, base: str = R13_BASE) -> list[str]:
     """``t14_preflight.traces`` for this seat: per-game action-trace sha256 of seeded self-play at ``dtype``."""
     from catan_ai.engine import Game
     from catan_ai.observation import Observation
     out = []
     for s in range(seed, seed + games):
         game = Game.new([f'value-swap-{i}' for i in range(4)], s)
-        bots = [make_planner(stem, random.Random(s * 17 + i + 1), dtype) for i in range(4)]
+        bots = [make_planner(stem, random.Random(s * 17 + i + 1), dtype, base) for i in range(4)]
         digest = hashlib.sha256()
         while game.winner is None and game.turn < 1000:
             seat = game.current
@@ -134,3 +151,23 @@ def make(*, client, color, seed, arg):
 
     bridge = _recording_bridge()(PRIMARY, seed=seed, factory=factory)
     return SeatDriver(client, bridge, game_id(seed, color))
+
+
+# Release 15 candidate (experiments/r15-heldout.json): the Release 14 seat (strict counted bridge + D1+D2 dev-card
+# play, ``decide_counted.make_r14_seat``) with the swapped value net, built per game by ``make_planner`` on R14_BASE.
+FACTORY_BASES = {'make': R13_BASE, 'make_r15_seat': R14_BASE}
+
+
+def make_r15_seat(*, client, color, seed, arg, counting: bool = True):
+    """Arena plugin factory: ``decide_counted.policy_seat`` on the Release 14 policy, every per-game policy built by
+    ``make_planner(arg, ..., base=R14_BASE)`` (same derived seed and RNG as ``bots.make_policy``). ``counting=False``
+    gives the arena's ``ours`` recording bridge over the same factory (the equivalence tests' control)."""
+    from tools.openhex.decide_counted import R14_POLICY, policy_seat
+    if R14_POLICY != R14_BASE:
+        raise ValueError('Release 14 policy moved; re-declare the Release 15 seat')
+    make_planner(arg, random.Random(0), base=R14_BASE)   # fail closed at seat construction
+
+    def factory(derived_seed):
+        return make_planner(arg, random.Random(derived_seed), base=R14_BASE)
+
+    return policy_seat(R14_POLICY, client=client, color=color, seed=seed, counting=counting, factory=factory)

@@ -143,7 +143,7 @@ DECLARED = {'role': 'dev', 'tiles_dtype': 'float32', 'tiles_accel': True,
 def accel(monkeypatch):
     monkeypatch.setattr(cli, '_accel_binary', lambda: {'tiles_binary': 'x.so', 'tiles_binary_sha256': 'f' * 64})
     monkeypatch.setattr('catan_ai.bots.make_policy', lambda name, seed: _Bot())
-    monkeypatch.setattr(seat, 'make_planner', lambda stem, rng, dtype=None: _Bot())
+    monkeypatch.setattr(seat, 'make_planner', lambda stem, rng, dtype=None, base=None: _Bot())
 
 
 def test_bind_tiles_qualifies_and_attests_the_swapped_seat(accel):
@@ -168,7 +168,7 @@ def test_bind_tiles_refuses_a_swapped_seat_trace_diff_or_float64_net(accel, monk
 
     with pytest.raises(AdmissionRefused, match='16404097'):
         cli.bind_tiles(DECLARED, environ=env, trace=trace)
-    monkeypatch.setattr(seat, 'make_planner', lambda stem, rng, dtype=None: at.attest(_Bot(('float64', False))))
+    monkeypatch.setattr(seat, 'make_planner', lambda stem, rng, dtype=None, base=None: at.attest(_Bot(('float64', False))))
     with pytest.raises(AdmissionRefused, match='value_swap_seat'):
         cli.bind_tiles(DECLARED, environ=env, trace=lambda p, s, g, d: [str(i) for i in range(g)])
     assert at.ENV not in env
@@ -176,8 +176,8 @@ def test_bind_tiles_refuses_a_swapped_seat_trace_diff_or_float64_net(accel, monk
 
 def test_traces_route_swapped_seats_to_the_seat(monkeypatch):
     got = []
-    monkeypatch.setattr(seat, 'traces', lambda stem, s, g, d: got.append((stem, s, g, d)) or ['t'])
-    assert cli._traces(SPEC, 5, 1, 'float32') == ['t'] and got == [(T15C, 5, 1, 'float32')]
+    monkeypatch.setattr(seat, 'traces', lambda stem, s, g, d, base=None: got.append((stem, s, g, d, base)) or ['t'])
+    assert cli._traces(SPEC, 5, 1, 'float32') == ['t'] and got == [(T15C, 5, 1, 'float32', seat.R13_BASE)]
 
 
 # ------------------------------------------------------------------------------------------------ config
