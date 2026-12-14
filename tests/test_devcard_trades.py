@@ -89,7 +89,7 @@ def test_registry_switches_and_never_served():
     from tools.openhex import decide_counted as counted
     assert DEVCARD_TRADES == dt.NAMES == {D3: 'D1+D2+D3'} and DEVCARD[R14] == 'D1+D2'
     assert D3 not in hybrid_serving.RELEASES and D3 not in api.CHECKPOINT_POLICIES
-    assert dt.TRADE_STEPS == 2 and dt.TARGETS == ('city', 'settlement', 'development')
+    assert dt.TRADE_STEPS == 3 and dt.TARGETS == ('city', 'settlement', 'development')
     assert counted.D3_POLICY == D3 and counted.seat_policy('make_d3_seat', counted.R14_STEM) == D3
     assert counted.seat_policy('make_d3_seat', 'checkpoints/value_tiles_va_t9') is None
     with pytest.raises(ValueError):
@@ -236,6 +236,109 @@ def test_random_states_every_plan_is_legal_and_keeps_needed_cards():
                 _check_plan(game, seat, p)
                 checked += 1
     assert checked > 50
+
+
+def test_4ac48aee_wool_monopoly_three_trades_then_city():
+    """The ladder hand: 2 ore and 3 lumber, a monopoly on wool bringing 16; three 4:1 wool trades (two grain, one
+    ore) complete a city on each settlement. Needs TRADE_STEPS >= 3."""
+    game, seat = _actions_state()
+    game.players[seat].resources = _hand(ore=2, lumber=3)
+    others = [s for s in range(4) if s != seat]
+    for other, n in zip(others, (6, 5, 5)):
+        game.players[other].resources[Resource.WOOL] = n
+    game.players[seat].development = [('monopoly', game.turn - 1)]
+    play = {'type': 'play_development', 'card': 'monopoly', 'resource': 'wool'}
+    plans = dt.card_trade_plans(game, seat, play, game.trade_rates(seat), deck=True)
+    cities = [p for p in plans if p[-1]['type'] == 'build_city']
+    assert {p[-1]['vertex'] for p in cities} == set(game.players[seat].settlements)
+    for p in cities:
+        assert sorted((t['give'], t['receive']) for t in p[1:-1]) == [
+            ('wool', 'grain'), ('wool', 'grain'), ('wool', 'ore')]
+    for p in plans:
+        _check_plan(game, seat, p)
+
+
+class _Stub:
+    """A planner base whose fixed pick is ``plan`` (when its first step is legal) on the live game's world."""
+
+    def __init__(self, game, plan):
+        self.game, self.plan, self.picks = game, plan, 0
+
+    def _world(self, view):
+        return self.game.clone()
+
+    def _pick(self, view, seat, fixed=True):
+        self.picks += 1
+        return list(self.plan) if self.plan[0] in view.actions else []
+
+    def choose(self, view, seat):
+        pick = self._pick(view, seat)
+        return pick[0] if pick else {'type': 'end_turn'}
+
+
+def _stub_bot(game, plan, switches='D1+D2+D3'):
+    return dt.compose(_Stub, switches)(game, plan)
+
+
+def _wool_monopoly_city():
+    game, seat = _actions_state()
+    game.players[seat].resources = _hand(ore=2, lumber=3)
+    for other, n in zip([s for s in range(4) if s != seat], (6, 5, 5)):
+        game.players[other].resources[Resource.WOOL] = n
+    game.players[seat].development = [('monopoly', game.turn - 1)]
+    play = {'type': 'play_development', 'card': 'monopoly', 'resource': 'wool'}
+    plan = next(p for p in dt.card_trade_plans(game, seat, play, game.trade_rates(seat), deck=True)
+                if p[-1]['type'] == 'build_city')
+    return game, seat, plan
+
+
+def test_chosen_card_trade_plan_is_followed_to_the_build():
+    game, seat, plan = _wool_monopoly_city()
+    bot = _stub_bot(game, plan)
+    played = []
+    for _ in range(len(plan)):
+        view = Observation.for_policy(game, seat, bot)
+        action = bot.choose(view, seat)
+        assert action in view.legal_actions(seat)
+        played.append(action)
+        game.apply(seat, action)
+    assert played == plan and len(plan) == 5
+    assert plan[-1]['vertex'] in game.players[seat].cities
+    assert bot.picks == 1          # every step after the play came from the stored plan, not a new pick
+    assert {k: bot.dev_stats[k] for k in ('d3_chosen', 'd3_followed', 'd3_completed', 'd3_dropped')} == {
+        'd3_chosen': 1, 'd3_followed': 4, 'd3_completed': 1, 'd3_dropped': 0}
+    assert bot._trade_plan is None
+
+
+def test_card_trade_plan_is_dropped_once_a_step_turns_illegal():
+    game, seat, plan = _wool_monopoly_city()
+    bot = _stub_bot(game, plan)
+    view = Observation.for_policy(game, seat, bot)
+    game.apply(seat, bot.choose(view, seat))                   # the monopoly
+    view = Observation.for_policy(game, seat, bot)
+    game.apply(seat, bot.choose(view, seat))                   # first trade, followed
+    assert bot.dev_stats['d3_followed'] == 1
+    game.players[seat].resources[Resource.WOOL] = 4            # the remainder no longer replays
+    view = Observation.for_policy(game, seat, bot)
+    action = bot.choose(view, seat)
+    assert action == {'type': 'end_turn'}                      # the release (stub) decides
+    assert bot.dev_stats['d3_dropped'] == 1 and bot._trade_plan is None and bot.picks == 2
+
+
+def test_stale_plan_is_dropped_on_a_new_turn_and_d3_off_never_stores():
+    game, seat, plan = _wool_monopoly_city()
+    bot = _stub_bot(game, plan)
+    view = Observation.for_policy(game, seat, bot)
+    game.apply(seat, bot.choose(view, seat))
+    assert bot._trade_plan is not None
+    bot._trade_plan = (bot._trade_plan[0] - 1,) + bot._trade_plan[1:]
+    view = Observation.for_policy(game, seat, bot)
+    bot.choose(view, seat)
+    assert bot.dev_stats['d3_followed'] == 0 and bot.picks == 2
+    game, seat, plan = _wool_monopoly_city()
+    off = _stub_bot(game, plan, 'D1+D2')
+    view = Observation.for_policy(game, seat, off)
+    assert off.choose(view, seat) == plan[0] and off._trade_plan is None
 
 
 # ------------------------------------------------------------------------------------------------ games

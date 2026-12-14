@@ -14,7 +14,11 @@ action for action (no method below does anything new unless ``D3`` is set).
   then the build: every legal ``build_city`` / ``build_settlement`` vertex (as D2 picks builds from the post-play
   legal set) or the purchase (from the public deck count, as D2 and D1 do; the card-counted world has no deck).
   Plans are scored exactly as D2's: the value net over the plan (the purchase marginalized over the deck estimate).
-  Only the first action is played; the next decision is the release's own (as for D2's ``[play, build]`` plans).
+* **Follow-through.** When the chosen plan is a D3 plan (the play, then a trade), its remaining steps are stored, as
+  D2 stores a chosen knight or Road Building plan. On each later decision of the same turn and seat in the actions
+  phase, the next step is played while it is legal and the whole remainder still replays legally on the card-counted
+  world built from the current view (our exact hand, so a monopoly that yielded less than estimated drops the plan);
+  otherwise the plan is dropped and the release decides.
 
 Every plan is built on the card-counted world, so no decision reads hidden information.
 """
@@ -28,17 +32,19 @@ from .engine import COSTS, RESOURCES
 NAMES = {'planner_hybrid_158k_d123': 'D1+D2+D3'}
 SWITCHES = D12_SWITCHES + ('D3',)
 # Declared 2026-12-14 before any game.
-TRADE_STEPS = 2                                   # bank/port trades after the play, at most
+TRADE_STEPS = 3                                   # bank/port trades after the play, at most (revised 2026-12-14
+                                                  # before any screen game: 4ac48aee needs 3)
 TARGETS = ('city', 'settlement', 'development')   # what the trades complete
 TRADE_PLAYS = ('monopoly', 'year_of_plenty')
 BUILD = {'city': 'build_city', 'settlement': 'build_settlement'}
 
 
-def completions(hand, cost, rates, steps=TRADE_STEPS):
+def completions(hand, cost, rates, steps=None):
     """Every shortest bank/port trade list (``{'type': 'bank_trade', 'give', 'receive'}``) turning ``hand`` into one
     that affords ``cost``, at most ``steps`` trades, never giving a resource below what ``cost`` needs; [] if none.
     Each trade receives one missing card, so the list is exactly as long as the (rounded-up) shortfall."""
     # The card-counted world's hand can be fractional after a monopoly (opponents' hands are estimates).
+    steps = TRADE_STEPS if steps is None else steps
     missing = [r for r in RESOURCES for _ in range(max(0, math.ceil(cost.get(r, 0) - hand[r])))]
     if not 1 <= len(missing) <= steps:
         return []
@@ -95,6 +101,18 @@ def card_trade_plans(world, seat, play, rates, deck):
     return out
 
 
+def _replays(world, seat, steps, deck):
+    """``steps`` legal in order on a clone of ``world`` (a final purchase: public deck count and affordability)."""
+    g = world.clone()
+    for i, a in enumerate(steps):
+        if a == BUY:
+            return i == len(steps) - 1 and deck and g.phase == 'actions' and g.players[seat].can_afford('development')
+        if a not in g.legal_actions(seat):
+            return False
+        g.apply_trusted(seat, a)
+    return True
+
+
 class CardTradeMixin(DevCardMixin):
     """``DevCardMixin`` plus switch ``D3`` (needs ``D2``: D3 plans join D2's play plans)."""
 
@@ -102,7 +120,45 @@ class CardTradeMixin(DevCardMixin):
 
     def __init__(self, *args, **kw):
         super().__init__(*args, **kw)
-        self.dev_stats['d3_plans'] = 0
+        self.dev_stats.update({'d3_plans': 0, 'd3_chosen': 0, 'd3_followed': 0, 'd3_completed': 0, 'd3_dropped': 0})
+        self._trade_plan = None
+
+    # ----------------------------------------------------------------------------------- follow-through
+    def choose(self, view, seat):
+        if not self.D3:
+            return super().choose(view, seat)
+        step = self._follow_trade(view, seat)
+        if step is not None:
+            return step
+        action = super().choose(view, seat)
+        if view.phase == 'actions' and action.get('type') == 'play_development' and action['card'] in TRADE_PLAYS:
+            pick = self._memo_pick(view, seat)
+            if pick and pick[0] == action and len(pick) > 2 and pick[1]['type'] == 'bank_trade':
+                self._trade_plan = (view.turn, seat, [dict(a) for a in pick[1:]])
+                self.dev_stats['d3_chosen'] += 1
+        return action
+
+    def _follow_trade(self, view, seat):
+        plan = self._trade_plan
+        if plan is None:
+            return None
+        turn, owner, steps = plan
+        if turn != view.turn or owner != seat or not steps:
+            self._trade_plan = None
+            return None
+        if view.phase != 'actions':
+            return None      # e.g. a trade response mid-turn: keep the plan, let the release answer
+        step = steps[0]
+        legal = (step == BUY and BUY in view.actions) or (step != BUY and step in view.actions)
+        if not legal or not _replays(self._world(view), seat, steps, _deck_left(view)):
+            self._trade_plan = None
+            self.dev_stats['d3_dropped'] += 1
+            return None
+        self._trade_plan = (turn, owner, steps[1:]) if len(steps) > 1 else None
+        self.dev_stats['d3_followed'] += 1
+        if len(steps) == 1:
+            self.dev_stats['d3_completed'] += 1
+        return dict(step)
 
     def admission_identity(self):
         ident = super().admission_identity()

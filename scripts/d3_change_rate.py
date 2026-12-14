@@ -6,12 +6,14 @@ where a monopoly or Year of Plenty play is legal, two shadow planners for that s
 with production's offer bookkeeping copied in: Release 14 (D1+D2) and the D3 arm (D1+D2+D3), built from the same
 derived seed and asked at exactly the same decisions, so the only difference between them is D3. A decision
 "changes" when the two shadows' actions differ; a seat-game changes when any of its decisions does (the screen's
-unit is the candidate seat in one game). The receipt records the config, source revision, backend, per-game rows,
+unit is the candidate seat in one game). A second part plays the same seeds with D3 at seat ``i % 4`` against three
+Release 14 seats and counts the D3 plans chosen, the steps followed, the plans followed through to their build and
+the plans dropped (``CardTradeMixin.dev_stats``). The receipt records the config, source revision, backend, per-game rows,
 truncations and elapsed time.
 
     uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- \
         uv run --group native --with numpy --with torch==2.15.0 python scripts/d3_change_rate.py \
-        --out runs/d3-change-rate-v1 --games 64 --workers 8
+        --out runs/d3-change-rate-v2 --games 64 --workers 8
 """
 import argparse
 from concurrent.futures import ProcessPoolExecutor
@@ -55,6 +57,7 @@ def play_game(seed):
                     value = getattr(prod[seat], k, None)
                     setattr(bot, k, list(value) if isinstance(value, list) else value)
                 bot._dev_plan = None
+                bot._trade_plan = None if name == ARM else getattr(bot, '_trade_plan', None)
                 picks[name] = bot.choose(view, seat)
         action = prod[seat].choose(view, seat)
         if probed:
@@ -68,6 +71,32 @@ def play_game(seed):
     return {'seed': seed, 'winner': game.winner, 'decisions': decisions, 'truncated': game.winner is None,
             'probed': len(rows), 'probed_seats': sorted({r['seat'] for r in rows}), 'changed_seats': changed_seats,
             'rows': rows, 'seconds': time.monotonic() - start}
+
+
+FOLLOW_KEYS = ('d3_plans', 'd3_chosen', 'd3_followed', 'd3_completed', 'd3_dropped')
+
+
+def follow_game(job):
+    from catan_ai.bots import make_policy
+    from catan_ai.engine import Game
+    from catan_ai.observation import Observation
+    seed, index = job
+    start = time.monotonic()
+    cand = index % 4
+    pols = [make_policy(ARM if s == cand else PROD, seed * 17 + s + 1) for s in range(4)]
+    game = Game.new([f'p{s}' for s in range(4)], seed)
+    decisions = 0
+    while game.winner is None and decisions < MAX_DECISIONS:
+        seat = game.current
+        view = Observation.for_policy(game, seat, pols[seat])
+        action = pols[seat].choose(view, seat)
+        if seat == cand and action['type'] != 'offer_trade':
+            assert action in view.legal_actions(seat), action
+        game.apply(seat, action)
+        decisions += 1
+    stats = {k: pols[cand].dev_stats[k] for k in FOLLOW_KEYS}
+    return {'seed': seed, 'seat': cand, 'winner': game.winner, 'won': game.winner == cand,
+            'truncated': game.winner is None, 'decisions': decisions, **stats, 'seconds': time.monotonic() - start}
 
 
 def wilson(k, n, z=1.96):
@@ -98,6 +127,7 @@ def main():
               'workers': args.workers, 'backend': BACKEND, 'probe': 'actions phase with a legal monopoly/YoP play'}
     with ProcessPoolExecutor(args.workers) as pool:
         games = list(pool.map(play_game, range(SEEDS, SEEDS + args.games)))
+        follow = list(pool.map(follow_game, [(SEEDS + i, i) for i in range(args.games)]))
     if source_revision() != rev:
         raise SystemExit('source changed during the run')
     seat_games = 4 * len(games)
@@ -113,12 +143,15 @@ def main():
         'r14_shadow_equals_prod': sum(r['r14_is_prod'] for r in rows),
         'changed_d3_first_actions': {},
     }
+    summary['follow_through'] = {k: sum(g[k] for g in follow) for k in FOLLOW_KEYS} | {
+        'games': len(follow), 'games_with_a_chosen_plan': sum(g['d3_chosen'] > 0 for g in follow),
+        'truncated': sum(g['truncated'] for g in follow), 'candidate_wins': sum(g['won'] for g in follow)}
     for r in rows:
         if r['changed']:
             k = r['d3']['type'] + (':' + r['d3']['card'] if r['d3'].get('card') else '')
             summary['changed_d3_first_actions'][k] = summary['changed_d3_first_actions'].get(k, 0) + 1
     receipt = {'config': config, 'source': rev, 'elapsed_s': time.monotonic() - start, 'summary': summary,
-               'per_game': [{k: v for k, v in g.items() if k != 'rows'} for g in games]}
+               'per_game': [{k: v for k, v in g.items() if k != 'rows'} for g in games], 'follow_games': follow}
     (args.out / 'decisions.jsonl').write_text(''.join(json.dumps(g) + '\n' for g in games))
     (args.out / 'receipt.json').write_text(json.dumps(receipt, indent=1))
     print(json.dumps(summary, indent=1))
