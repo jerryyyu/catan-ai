@@ -44,7 +44,7 @@ DEPENDENCIES = {
     "tools/openhex/__init__.py": "c5f0216c0f39c5ebf7ca8ef57bdde65a903ab704b3309fcb51d804b58015ec79",
     "tools/openhex/arena.py": "55ef240bb1e09eea59ae456d26f950e81919e3a53f628f27232525f0a553ba96",
     "tools/openhex/board.py": "d19a78a15e5f3545234fa48da8db5e5a4570548ce35ec52bb4da432c786d39b5",
-    "tools/openhex/client.py": "dd89969109cfb1f279c09dc2c071cd097dcbd881423caa5108f7de55007e3038",
+    "tools/openhex/client.py": "37c11216d17e08e4dd0d7becd56b10911b8daa778ecce584f54ea3176417316f",
     "tools/openhex/clone.py": "e2f7e0aefce9aa837f3c4879cb56bf807ee57561536635b6d200136bc9f14525",
     "tools/openhex/decide.py": "751a80ab5d345c2a3b9f121d6f59cc1bd5f47997323bd3a8121de83556c696ec",
     "tools/openhex/state.py": "e3276c20623f3c8b3535aeddc8ae0220a684cdf4c11e6c1e5dd2143962d58f85"

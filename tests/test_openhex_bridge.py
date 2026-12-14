@@ -709,6 +709,39 @@ def test_a_lost_reply_is_never_resent_and_leaves_the_game_unverified(server_entr
     assert openhex_daemon._summary(stats)['healthy'] is False
 
 
+@pytest.mark.parametrize('status,finished', [(500, True), (502, False), (503, False), (504, False)])
+def test_ladder_client_marks_only_a_500_reply_as_finished(monkeypatch, status, finished):
+    import io
+    from tools.openhex import client as oh_client
+
+    def fail(request, timeout=None):
+        raise oh_client.urllib.error.HTTPError(request.full_url, status, 'err', {}, io.BytesIO(b'{}'))
+    monkeypatch.setattr(oh_client.urllib.request, 'urlopen', fail)
+    monkeypatch.setattr(oh_client.time, 'sleep', lambda s: None)
+    result = oh_client.LadderClient('key').submit_action('g', {'type': 'rejectTrade', 'tradeId': 1})
+    assert result['ambiguous'] and result['success'] is None and result['finished'] is finished
+
+
+def test_a_500_reply_is_re_read_at_once_and_still_unverified(tmp_path):
+    # R14 7488e74d560b461b seq 73 / T9 07d3daf707014b6d seq 31: a trade write answered HTTP 500. The request is
+    # over, so the driver never resends it, does not sit out the 65 s settle window (which outlasts the
+    # 60 s turn deadline), and the game stays unverified for the health bar.
+    class Erroring(_LossyLadder):
+        def submit_action(self, game_id, action, duration_ms=None):
+            self.submitted.append(action)
+            return {'success': None, 'ambiguous': True, 'finished': True, 'error': 'HTTP 500 {}', 'events': []}
+    client = Erroring(commit=False)
+    driver = SeatDriver(client, _StubBridge([BANK]), 'g', record_dir=tmp_path)
+    driver.step()
+    assert client.submitted == [BANK['action']] and client.sleeps == 0 and driver.landed == []
+    assert driver.stats['ambiguous_writes'] == 1 and driver._settle_until == 0
+    assert driver.audit()['log_verified'] is False and _healthy(driver) is False
+    rows = [json.loads(x) for x in (tmp_path / 'submits.jsonl').read_text().splitlines()]
+    assert rows[-1]['ambiguous'] and rows[-1]['finished']
+    resumed = SeatDriver(client, _StubBridge([]), 'g', record_dir=tmp_path)
+    assert resumed.stats['ambiguous_writes'] == 1 and resumed._settle_until == 0
+
+
 def test_a_replacement_driver_resumes_the_games_confirmed_writes(tmp_path):
     # Codex HOLD @a2fbb1a: after a daemon restart the earlier driver's committed bank trade is in the
     # server log; the new driver takes it over from submits.jsonl instead of counting it as a server move.

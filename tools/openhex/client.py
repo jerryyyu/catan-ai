@@ -186,7 +186,8 @@ class SeatDriver:
             self.seq = max(self.seq, int(row.get('seq', 0)))
             if row.get('ambiguous'):
                 self.stats['ambiguous_writes'] += 1
-                self._settle_until = now + self.settle_s  # see the recovery deadline below
+                if not row.get('finished'):
+                    self._settle_until = now + self.settle_s  # see the recovery deadline below
             elif row.get('success'):
                 self.landed.append(row['action'])
                 self.stats['resumed_writes'] += 1
@@ -221,6 +222,11 @@ class SeatDriver:
         never attributes it: it waits until every request has settled (the API function's 60 s timeout) and
         returns ``ambiguous`` so the caller re-reads the state and decides afresh. A game with an ambiguous
         write is unverified for the health bar.
+
+        A reply that did arrive as HTTP 500 (``finished``) is just as unattributable, but the request is over,
+        so the driver re-reads at once. Waiting it out can cost a turn: these 500s hit trade writes only (about
+        1% of them; seats answering one offer contend for the game document), some on our own turn, whose 60 s
+        deadline the settle window outlasts (T9 ``07d3daf707014b6d``: confirmTrade 500, turn ended by the server).
         """
         self.stats['submitted'] += 1
         self.seq += 1
@@ -229,9 +235,16 @@ class SeatDriver:
         ambiguous = bool(result.get('ambiguous'))
         if ambiguous:
             result = {**result, 'success': None}
-        self._record('submits.jsonl', {'seq': self.seq, 'action': action, 'success': result.get('success'),
-                                       'error': result.get('error'), 'ambiguous': ambiguous})
-        if ambiguous:
+        finished = ambiguous and bool(result.get('finished'))
+        row = {'seq': self.seq, 'action': action, 'success': result.get('success'), 'error': result.get('error'),
+               'ambiguous': ambiguous}
+        if finished:
+            row['finished'] = True
+        self._record('submits.jsonl', row)
+        if finished:
+            self.stats['ambiguous_writes'] += 1
+            self.log(f'ambiguous write (server error, request over), re-reading the state: {action}')
+        elif ambiguous:
             self.stats['ambiguous_writes'] += 1
             self.log(f'ambiguous write (reply lost), waiting {self.settle_s} s for it to settle: {action}')
             self._settle_until = time.time() + self.settle_s
@@ -501,7 +514,11 @@ class LadderClient:
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             return {'success': None, 'ambiguous': True, 'error': f'{type(exc).__name__}: {exc}', 'events': []}
         if status >= 500:  # the request may or may not have committed before the failure
-            return {'success': None, 'ambiguous': True, 'error': f'HTTP {status} {payload}', 'events': []}
+            # A 500 is the API function's own unhandled exception (e.g. its Firestore transaction giving up
+            # under contention): the handler has returned, so nothing of this request is still in flight.
+            # A gateway 502-504 or a lost reply may leave it running.
+            return {'success': None, 'ambiguous': True, 'finished': status == 500,
+                    'error': f'HTTP {status} {payload}', 'events': []}
         if status >= 400 and 'success' not in payload:
             return {'success': False, 'error': f'HTTP {status} {payload}', 'events': []}
         return payload
