@@ -59,8 +59,13 @@ float64 Tiles, i.e. no `CATAN_ARENA_TILES_DTYPE`). `--release r13` (Release 13, 
 each counted reply in `decisions.jsonl` carries `card_counting` (`events` used, or `fallback` with the exception
 class). Counted recordings cannot be replayed (the event stream is not kept).
 
+`--release r15` plays Release 15 (owner-promoted 2026-12-14): the Release 14 seat with only its actions-phase value
+net replaced by t15c. It is opt-in until its ladder bot is registered, which waits for the owner's go-ahead. It
+also needs the local `checkpoints/value-t15c.npz` (sha256 `e4781540…`, pinned in `scripts/value_swap_seat.PINS`;
+never committed) and runs float64 like Release 14. Its `meta.json` adds `value_net` (stem, arm, npz sha256).
+
 Ladder bots (4p): `catanai-t9` (registered 2026-12-10, T9 then paused for Release 14) and `catanai-r14`
-(Release 14, owner-approved 2026-12-14). One daemon per bot, each with its own API key file (0600, passed as
+(Release 14, owner-approved 2026-12-14). Release 15 has no ladder bot yet. One daemon per bot, each with its own API key file (0600, passed as
 `--api-key-file`, never in git, argv or logs) and its own `--records` directory. A bot plays only while its daemon is in the queue or in a
 game; pausing a bot is stopping its daemon (which leaves the queue). Never register or rename a bot without
 the owner's explicit approval for that bot.

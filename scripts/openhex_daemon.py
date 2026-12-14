@@ -19,9 +19,11 @@ Release 14 (docs/AI_POLICIES.md#release-14): ``planner_hybrid_158k_d12`` (Releas
 behind the card-counting identity (``tools.openhex.decide_counted.CountedBridge``): the planner sees the native
 per-viewer hand history rebuilt from the server's seat-filtered event stream instead of the pinned hand snapshot.
 On the ladder the bridge is non-strict: a decision whose stream read or history fails falls back to the snapshot
-and its reply says so (``card_counting.fallback``, the exception class only). ``--release r13`` / ``t9`` are the
-rollback seats (snapshot bridge). ``--policy NAME`` instead plays any policy on the snapshot bridge, with
-``--count-cards`` opting it into counting, as before.
+and its reply says so (``card_counting.fallback``, the exception class only). ``--release r15`` plays Release 15
+(docs/AI_POLICIES.md#release-15): the same non-strict counted Release 14 seat with only its actions-phase value net
+replaced by the pinned local t15c export (``LADDER_VALUE_SWAP``, ``scripts.value_swap_seat``); it is opt-in until
+its ladder bot is registered. ``--release r13`` / ``t9`` are the rollback seats (snapshot bridge). ``--policy NAME``
+instead plays any policy on the snapshot bridge, with ``--count-cards`` opting it into counting, as before.
 
 ``--replay runs/openhex/<game_id>`` re-runs the recorded decisions offline through the bridge (no
 network, no API key) and reports which replies differ.
@@ -46,13 +48,44 @@ from tools.openhex.decide_counted import R14_POLICY  # noqa: E402
 RECORDS = ROOT / 'runs' / 'openhex'
 MODES = {'1v1': 2, '3p': 3, '4p': 4}
 
-# Ladder seat per release: (policy, card counting). LADDER_RELEASE is production; the rest are kept for rollback.
+# Ladder seat per release: (policy, card counting). LADDER_RELEASE is the default seat; the rest are opt-in or kept
+# for rollback. A release in LADDER_VALUE_SWAP builds its policy per game as that policy with only its actions-phase
+# value net replaced by the pinned local export (scripts/value_swap_seat.PINS; local, never committed).
 LADDER_SEATS = {
+    'r15': (R14_POLICY, True),                # Release 15: Release 14 with the t15c value net, non-strict counted bridge
     'r14': (R14_POLICY, True),                # Release 14: Release 13 + D1+D2, non-strict counted bridge
     'r13': ('planner_hybrid_158k', False),    # Release 13 (hybrid_serving.PRIMARY) on the snapshot bridge
     't9': (POLICY, False),                    # the seat of ladder bot catanai-t9 (from 2026-12-10)
 }
 LADDER_RELEASE = 'r14'
+LADDER_VALUE_SWAP = {'r15': 'checkpoints/value-t15c'}
+
+
+def seat_factory(release: str | None):
+    """The per-game policy factory of a value-swap release (None for every other seat): derived seed ->
+    ``value_swap_seat.make_planner(stem, random.Random(seed), base=R14_BASE)``, the construction the R15 arena seat
+    (``make_r15_seat``) used. No arena dtype is bound on the ladder, so it builds float64 like ``make_policy``."""
+    stem = LADDER_VALUE_SWAP.get(release)
+    if stem is None:
+        return None
+    import random
+    from scripts.value_swap_seat import R14_BASE, make_planner
+    if LADDER_SEATS[release][0] != R14_BASE:
+        raise ValueError(f'{release}: the value-swap base moved; re-declare the seat')
+
+    def factory(derived_seed):
+        return make_planner(stem, random.Random(derived_seed), base=R14_BASE)
+    return factory
+
+
+def value_net(release: str | None) -> dict | None:
+    """The swapped value net a release records per game (stem, arm and pinned npz sha256), or None."""
+    stem = LADDER_VALUE_SWAP.get(release)
+    if stem is None:
+        return None
+    from scripts.value_swap_seat import PINS
+    arm, npz_sha256, _, _ = PINS[stem]
+    return {'stem': stem, 'value_arm': arm, 'npz_sha256': npz_sha256}
 
 
 WARM_GAME_ID = 'startup-check'
@@ -143,6 +176,9 @@ def run(client, bridge, *, mode: str = '4p', games: int | None = None, records: 
                         'started': time.strftime('%Y-%m-%dT%H:%M:%S%z')}
                 if release is not None:
                     meta['release'] = release
+                    swapped = value_net(release)
+                    if swapped is not None:
+                        meta['value_net'] = swapped
                 if getattr(bridge, 'events_for', None) is not None:
                     from tools.openhex.decide_counted import IDENTITY
                     meta['card_counting'] = IDENTITY
@@ -202,7 +238,7 @@ def main(argv=None) -> int:
     parser.add_argument('--games', type=int, help='stop after this many games (default: run until Ctrl-C)')
     seat = parser.add_mutually_exclusive_group()
     seat.add_argument('--release', choices=sorted(LADDER_SEATS),
-                      help=f'ladder seat (default: the production seat {LADDER_RELEASE})')
+                      help=f'ladder seat (default: {LADDER_RELEASE})')
     seat.add_argument('--policy', help='play this policy instead of a release seat (snapshot bridge unless '
                                        '--count-cards)')
     parser.add_argument('--seed', type=int, default=0)
@@ -240,9 +276,10 @@ def main(argv=None) -> int:
     client = LadderClient(api_key, args.base_url)
     if count_cards:
         from tools.openhex.decide_counted import CountedBridge, ladder_events
-        bridge = CountedBridge(policy, seed=args.seed, events_for=ladder_events(client), strict=False)
+        bridge = CountedBridge(policy, seed=args.seed, factory=seat_factory(release),
+                               events_for=ladder_events(client), strict=False)
     else:
-        bridge = Bridge(policy, seed=args.seed)
+        bridge = Bridge(policy, seed=args.seed, factory=seat_factory(release))
     # Load the policy and make one throwaway decision now: fails at start-up, not mid-game, if the policy cannot load,
     # and moves the cold-start import + weight load out of the first ladder move. Decisions are unchanged.
     print(json.dumps({'release': release, 'card_counting': count_cards, 'warm': warm(bridge)}), file=sys.stderr)
