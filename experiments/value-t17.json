@@ -1,0 +1,166 @@
+{
+ "name": "value-t17",
+ "status": "predeclared",
+ "status_note": "No training or gate run under this declaration until runs/value-data-gs/DONE.json exists (experiments/value-data-gs.json, itself predeclared and gated in code on the GoodSettler strength receipt) AND t16 has trained under value-t16.json (its full checkpoint runs/value-t16-v1/t16.pt is this gate's control; its train receipt's peak_rss_bytes replaces the projection in memory_note before launch). Nothing under this declaration has been generated or trained.",
+ "stage": "offline gate (T17: t16's exact recipe and data plus the GoodSettler-arena root gs, compact rows)",
+ "decision": "Jerry 2026-12-14 approved the GoodSettler plan ('Yes I'm good with your goodsettler plan'; 'can we also help queue the work to use good settler'). The lesson of t15c/t16: strong-opponent games gave the largest value gain (+3.82 pp vs catanrl). T17 asks whether rows from live arena games with GoodSettler-approx and catanrl seats (most with Release 15 seated) add to t16, with nothing else changed.",
+ "amends": {
+  "declaration": "value-t16.json",
+  "sha256_note": "value-t16.json is unchanged, so value_arms_gate.load_control accepts the t16 checkpoint (trained under it) as the control."
+ },
+ "reference": {
+  "pt": "value-t12-v1/t12s.pt",
+  "pt_sha256": "570f2b3db7d51c02ab67ecb16c890b06bd8507a0e1f186b05d332f42d89bbb6e",
+  "npz_sha256": "ce4d40a8f3fced3ef6fee01082f67c4a50dfc12e1e3374818588cbcad26a7b3e",
+  "note": "the served t12s (src/catan_ai/value_arms_serving.py T12_ARMS['t12s'] pt sha; RELEASE_NPZ['t12s'] npz, the value net of the served P1+E+T+t12s, release row 12, and of T14's producing policy). t15a warm-starts from it (weights, size and standardization); every arm is gated against it on the same rows."
+ },
+ "out_dir": "value-t17-v1",
+ "storage": "compact-u8f16",
+ "storage_note": "scripts/value_arms.py CompactRows: every column that is a whole number in [0, 255] (not -0.0) in every loaded row of every root is held as uint8, the rest as float16; the split is derived from the data at load (encoder v2 labels no column as a count or a fraction) and recorded in the train receipt and checkpoint (storage.integer_columns, its sha256 and per-root digests). Row indexing returns the stored float16 bits exactly, so standardization (on the fit rows), the 12-symmetry gather and every batch tensor equal the float16 path (tests/test_value_compact.py: decode, batch sequence, trained checkpoint). Measured on ultra (read-only, 2026-12-14): see memory_note.",
+ "roots": {
+  "original": {
+   "shards": "value-v2-100k-shards",
+   "declaration": "value-v2-100k.json"
+  },
+  "onpolicy": {
+   "shards": "value-v2-tiles-shards",
+   "declaration": "value-v2-tiles.json"
+  },
+  "t13": {
+   "shards": "value-data-t13-shards",
+   "declaration": "value-data-t13.json"
+  },
+  "t10": {
+   "shards": "value-v2-t10-shards",
+   "declaration": "value-v2-t10.json"
+  },
+  "t14a": {
+   "shards": "value-data-t14a-shards",
+   "declaration": "value-data-t14a.json"
+  },
+  "t14b": {
+   "shards": "value-data-t14b-shards",
+   "declaration": "value-data-t14b.json"
+  },
+  "catanrl": {
+   "shards": "value-data-catanrl-tiles",
+   "declaration": "value-data-catanrl-tiles.json"
+  },
+  "catanrl_all": {
+   "shards": "value-data-catanrl-tiles-all",
+   "declaration": "value-data-catanrl-tiles-all.json",
+   "validation_games": 0
+  },
+  "gs": {
+   "shards": "value-data-gs",
+   "declaration": "value-data-gs.json"
+  }
+ },
+ "roots_note": "Every t16 root byte for byte (its shards reused, never regenerated). gs is value-data-gs.json: 95,000 train games (ids = seeds 17100000+95000; its last 5,000 held out of the fit as validation rows that never choose the epoch, as the catanrl root) and 5,000 test games (17195000+5000, never trained on). Its rows use the same point, stride, encoder, world and label as the native and catanrl roots (catanrl_value_rows.game_rows on native lockstep replay of the arena game's own event log, written as each game ends).",
+ "selection": [
+  "original",
+  "onpolicy",
+  "t13",
+  "t10",
+  "t14a",
+  "t14b"
+ ],
+ "selection_note": "the epoch is chosen on the same native validation rows as t15s (the last 5,000 train games of each native root); catanrl validation rows (its last 5,000 train games) are held out of the fit but never choose the epoch",
+ "common": {
+  "optimizer": "adamw",
+  "learning_rate": 0.0007,
+  "weight_decay": 0.05,
+  "schedule": "cosine",
+  "warmup_fraction": 0.03,
+  "augment": "one of the 12 hex symmetries per row per batch (encoder-v2 permutation applied before any structuring)",
+  "epochs": 12,
+  "batch": 4096,
+  "validation_games": 5000,
+  "seed": 0,
+  "epoch_selection": "lowest validation BCE of P(I win) on the last 5,000 train games of every selection root; never test"
+ },
+ "arms": {
+  "t17": {
+   "purpose": "t16 + the GoodSettler-arena root gs (~2.16M train rows incl. validation; the only difference from t16)",
+   "data": [
+    "original",
+    "onpolicy",
+    "t13",
+    "t10",
+    "t14a",
+    "t14b",
+    "catanrl",
+    "catanrl_all",
+    "gs"
+   ]
+  }
+ },
+ "control": {
+  "arm": "t16",
+  "declaration": "value-t16.json",
+  "data": [
+   "original",
+   "onpolicy",
+   "t13",
+   "t10",
+   "t14a",
+   "t14b",
+   "catanrl",
+   "catanrl_all"
+  ],
+  "note": "same recipe, roots, seed, epochs, selection rows and compact storage; t17 adds only the gs root"
+ },
+ "gate": {
+  "reference_note": "t17 vs the served t12s on the same rows exactly as value-t16.json gates t16 (tests, all_arms, capacity), plus t17 vs t16 (the matched control) on every native test root; game-clustered bootstrap, 1000 resamples, seed 31, one-sided 1st-percentile lower bound (scripts/value_arms_gate.py, unchanged settings).",
+  "tests": {
+   "original": -0.005,
+   "onpolicy": -0.005,
+   "t13": -0.005,
+   "t10": -0.005,
+   "t14b": 0.0
+  },
+  "all_arms": {
+   "original_test_lcb_gt": -0.005,
+   "onpolicy_test_lcb_gt": -0.005,
+   "xeval_margin": 0.002,
+   "xeval": "scripts/cross_eval_arch.py on runs/pv2-test-v2 (both receipts from this tree, no TTA, corpus recomputed): new pick - served >= reference pick - served - margin, new receipt eligible"
+  },
+  "capacity_arms": {
+   "arms": [
+    "t17"
+   ],
+   "gain_root": "t14b",
+   "gain_lcb_gt": 0.0
+  },
+  "control": {
+   "arm": "t16",
+   "declaration": "value-t16.json",
+   "tests": {
+    "original": -0.005,
+    "onpolicy": -0.005,
+    "t13": -0.005,
+    "t10": -0.005,
+    "t14b": -0.005
+   },
+   "note": "non-inferiority on all five native test roots: AUC(t17) - AUC(t16) lower bound > -0.005 on each (the T15/T16 margin). GoodSettler-arena rows must not hurt native positions."
+  },
+  "reported_tests": [
+   "catanrl",
+   "gs"
+  ],
+  "reported_note": "catanrl test (corpus final test, 20,000 games, never trained on) and gs test (value-data-gs test block, 5,000 games, never trained on) reported descriptively vs t12s and vs t16, never gated. The gs test is descriptive while GoodSettler fidelity is unmeasured out of sample.",
+  "selection": "t17 goes to the swap screen (experiments/value-swap-t17-r15-dev.json) only if it passes every check here (t12s tests, all_arms, capacity, and non-inferiority to t16 on all five native tests). Unlike t16 (whose added rows were more of an existing root) no native T14-test point gain over the control is required: the gs root adds an opponent population absent from every native test, so the strength question belongs to the swap screen. Fixed now.",
+  "reported": [
+   "test AUC, log loss, ECE10 on every native test root, the catanrl test and the gs test",
+   "paired AUC differences vs t12s and vs t16 with their lower bounds",
+   "params, chosen epoch, train seconds, peak RSS, the storage block (integer columns and digests, bytes per row)"
+  ],
+  "on_fail": "recorded; no swap screen for t17; the release keeps its value net",
+  "on_pass": "not a promotion: it unlocks the predeclared swap screen value-swap-t17-r15-dev.json."
+ },
+ "order": "ultra: (0) goodsettler-strength-v1 (CPU arena) -> on PASS value-data-gs (CPU, ~30 workers) once Jerry flips it to ready; (1) t17 on ultra MPS after t16 has trained (python scripts/value_arms.py --config experiments/value-t17.json --arm t17 --runs runs --out runs/value-t17-v1 --device mps, launched through scripts/cython_run.py); (2) gate t17 against t12s and t16; (3) on PASS, export t17 and finalize value-swap-t17-r15-dev.json.",
+ "memory_note": "Projection from t16's (value-t16.json memory_note, measured on ultra 2026-12-14): t16 peaks at ~58.7 GB (~35.40M rows; x at 1,430 B/row compact = ~50.6 GB plus t15c's measured non-x overhead scaled by rows, ~8.1 GB = ~229 B/row). The gs root adds its train rows (fit + validation): 95,000 x ~22.0 rows/game (measured on 24 games, value-data-gs.json cost) = ~2.09M rows -> x ~2.99 GB + overhead ~0.48 GB = ~3.5 GB. t17 peak ~62.2 GB (~57.9 GiB) of ultra's 96 GiB (103.08 GB): ~40.9 GB free with Darkbloom paused (floor 20 GB: met), ~21.4 GB free even with Darkbloom at its 19.48 GB RSS measured today. Ceiling for the gs root at >= 20 GB free with Darkbloom paused: (103.08 - 20 - 58.7) / ~1,659 B = ~14.7M rows (~670,000 games); with Darkbloom running, ~2.95M rows (~134,000 games). 100,000 games is inside both. Assumptions: the gs rows keep the same 1,218 integer / 106 fractional column split (a fractional value in an integer column anywhere would move that column to float16 for every root; the train receipt records storage.integer_columns); t16's ~8.1 GB non-x overhead is a scaled projection, not a measurement. Rule: before launch, replace the t16 term with t16's train receipt peak_rss_bytes; launch only if that + 3.5 GB leaves >= 20 GB on 103.08 GB with Darkbloom paused, and pause Darkbloom (literal-PID SIGSTOP) for the run.",
+ "cost_note": "Data: goodsettler-strength-v1 (4,096 CPU arena games, minutes on 30 ultra workers), then value-data-gs ~3.2 h on 30 ultra workers (measured 3.44 s/game/worker weighted, value-data-gs.json cost). Training: t16 projects ~6,800 s on ultra MPS for ~34.48M fit rows x 12 epochs; t17 fits ~36.5M rows (+~1.98M gs fit rows) -> ~7,200 s (~2.0 h) plus loading (~11-13 min for the compact passes) and the per-batch decode. Gate: as t16 (minutes) plus cross_eval_arch.",
+ "note": "Predeclared 2026-12-14 before any gs row was produced, before t16 trained, and before t17 trained. Same recipe, seed, epoch selection, storage, gate settings and bootstrap as t16; adds the gs root and the t16 control comparison. Weights stay local.",
+ "goodsettler_gating": "Data: value-data-gs.json produces only after the GoodSettler strength receipt passes (goodsettler-strength-v1.json; Jerry 2026-12-14). Use as a gate field: GoodSettler out-of-sample fidelity (bar 0.90, https://github.com/jerryyyu/catan-ai/pull/452#issuecomment-7708059020) must pass before any GoodSettler field gates a screen; until then the gs test here and F-gs in the swap screen are reported only."
+}

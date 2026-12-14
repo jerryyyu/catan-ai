@@ -1,0 +1,205 @@
+"""GoodSettler arena value rows: producer gates, lineups, row path, and the T17 declarations."""
+import copy
+import hashlib
+import json
+from collections import Counter
+from pathlib import Path
+
+import pytest
+
+from scripts import arena_value_rows as avr
+from tools.openhex.client import REFERENCE
+
+ROOT = Path(__file__).resolve().parents[1]
+EXP = ROOT / 'experiments'
+needs_openhex = pytest.mark.skipif(not (REFERENCE / 'openhex/engine.py').exists(), reason='requires pinned OpenHex')
+FIDELITY = 'https://github.com/jerryyyu/catan-ai/pull/452#issuecomment-7708059020'
+
+
+def _load(name):
+    return json.loads((EXP / name).read_text())
+
+
+def random_seat(*, client, color, seed, arg):
+    """Test plugin: the arena's uniform random bot behind a plugin spec (the producer seats plugins only)."""
+    from tools.openhex.arena import NativeRandomBot
+    return NativeRandomBot(client.table, color, seed)
+
+
+# ------------------------------------------------------------------------------------------------- lineups
+def test_lineups_hold_the_declared_shares_and_mixes():
+    cfg = avr.load_config(EXP / 'value-data-gs.json')
+    lo, n = cfg['split']['train']
+    seen = [avr.lineup(cfg, lo + i, i) for i in range(2000)]
+    assert Counter(name for name, _, _ in seen) == {'r15-mix': 1200, 'gs4': 500, 'r15-gs3': 300}
+    for name, labels, rotation in seen:
+        assert rotation in range(4) and len(labels) == 4
+        if name == 'r15-mix':
+            assert labels[0] == 'r15' and 1 <= labels.count('gs') <= 3 and set(labels[1:]) <= {'gs', 'catanrl'}
+        elif name == 'gs4':
+            assert labels == ['gs'] * 4
+        else:
+            assert labels == ['r15', 'gs', 'gs', 'gs']
+    assert {labels[1:].count('gs') for name, labels, _ in seen if name == 'r15-mix'} == {1, 2, 3}
+    assert avr.lineup(cfg, lo + 7, 7) == seen[7]            # seed-determined
+    assert sorted(avr.measure_indices(cfg, 3)) == [0, 12, 17]
+
+
+def test_declaration_rows_match_the_catanrl_and_native_convention():
+    cfg, crl, t14b = _load('value-data-gs.json'), _load('value-data-catanrl-tiles.json'), _load('value-data-t14b.json')
+    assert (cfg['point'], cfg['stride'], cfg['world_policy']) == (crl['point'], crl['stride'], crl['world_policy'])
+    assert (cfg['point'], cfg['stride']) == (t14b['point'], t14b['stride'])
+    assert cfg['seats'] == {'r15': 'plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c',
+                            'gs': 'plugin:tools.openhex.goodsettler:make:uniform',
+                            'catanrl': 'plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch'}
+    assert cfg['split']['test'][1] >= 5000 and sum(n for _, n in cfg['split'].values()) == 100_000
+    assert cfg['status'] == 'predeclared' and cfg['gating']['goodsettler_strength']['status'] == 'pending'
+    assert cfg['gating']['goodsettler_fidelity']['requirement'] == FIDELITY
+
+
+# ------------------------------------------------------------------------------------------------- gate
+def _gate_tree(tmp_path, wins, games=4096, **receipt_extra):
+    """A root with the strength declaration, a receipt and a value-data-gs declaration whose gate names it."""
+    (tmp_path / 'experiments').mkdir()
+    strength = (EXP / 'goodsettler-strength-v1.json').read_bytes()
+    (tmp_path / 'experiments' / 'goodsettler-strength-v1.json').write_bytes(strength)
+    receipt = {'config_sha256': hashlib.sha256(strength).hexdigest(), 'healthy': True, 'games': games,
+               'matchup': {'name': 'goodsettler-vs-three-catanrl'},
+               'candidate': {'wins': wins, 'games': games}, **receipt_extra}
+    raw = json.dumps(receipt).encode()
+    (tmp_path / 'receipt.json').write_bytes(raw)
+    cfg = copy.deepcopy(avr.load_config(EXP / 'value-data-gs.json'))
+    cfg['status'] = 'ready'
+    cfg['gating']['goodsettler_strength'].update(status='passed', receipt={'path': 'receipt.json',
+                                                                           'sha256': hashlib.sha256(raw).hexdigest()})
+    return cfg
+
+
+def test_producer_refuses_as_declared():
+    cfg = avr.load_config(EXP / 'value-data-gs.json')
+    with pytest.raises(avr.GateRefused, match='status'):
+        avr.check_gate(cfg)
+    with pytest.raises(avr.GateRefused, match='strength check'):
+        avr.check_gate(cfg, need_ready=False)
+    with pytest.raises(avr.GateRefused):
+        avr.run(cfg, ROOT / 'runs' / 'never-written', 1)
+    assert avr.main(['--config', str(EXP / 'value-data-gs.json'), '--check']) == 2
+
+
+def test_strength_gate_passes_only_on_the_declared_bar(tmp_path):
+    passed = avr.check_gate(_gate_tree(tmp_path, 1300), root=tmp_path)   # 0.317, Wilson lower ~0.303
+    assert passed['win_share'] >= 0.30 and passed['wilson95_lower'] > 0.25
+
+
+@pytest.mark.parametrize('wins,games,extra,match', [
+    (1228, 4096, {}, 'misses the bar'),                    # 0.2998 < 0.30
+    (1300, 4092, {}, 'games'),                             # not 1,024 seeds x 4 rotations
+    (1300, 4096, {'healthy': False}, 'unhealthy'),
+    (1300, 4096, {'config_sha256': '0' * 64}, 'declared strength config'),
+])
+def test_strength_gate_refuses(tmp_path, wins, games, extra, match):
+    with pytest.raises(avr.GateRefused, match=match):
+        avr.check_gate(_gate_tree(tmp_path, wins, games, **extra), root=tmp_path)
+
+
+def test_strength_gate_refuses_a_changed_receipt(tmp_path):
+    cfg = _gate_tree(tmp_path, 1300)
+    (tmp_path / 'receipt.json').write_text('{}')
+    with pytest.raises(avr.GateRefused, match='sha256'):
+        avr.check_gate(cfg, root=tmp_path)
+
+
+def test_strength_declaration_is_the_data_gate():
+    s, gate = _load('goodsettler-strength-v1.json'), _load('value-data-gs.json')['gating']['goodsettler_strength']
+    from tools.openhex.arena import validate_config
+    validate_config(s)
+    assert s['status'] == 'predeclared' and s['role'] == 'external-descriptive' and 'gates' not in s
+    (m,) = s['matchups']
+    assert m['name'] == gate['matchup'] and m['candidate'] == 'plugin:tools.openhex.goodsettler:make:uniform'
+    assert m['opponents'] == ['plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch'] * 3
+    assert s['seeds'][1] == 1024
+    assert (s['bar']['min_win_share'], s['bar']['wilson95_lower_gt']) == (0.30, 0.25)
+    assert gate['bar'] == {'min_win_share': 0.30, 'wilson95_lower_gt': 0.25} and gate['declaration'] == 'goodsettler-strength-v1.json'
+
+
+# ------------------------------------------------------------------------------------------------- row path
+@needs_openhex
+def test_one_arena_game_becomes_native_rows():
+    import numpy as np
+    from scripts.openhex_replay_rows import write_shard
+    cfg = avr.load_config(EXP / 'value-data-gs.json')
+    spec = 'plugin:test_arena_value_rows:random_seat'
+    cfg = {**cfg, 'seats': {label: spec for label in avr.LABELS}}
+    result = avr.play((17200050, 0, cfg))
+    assert result['skip'] is None and result['game']['healthy']
+    rows = result['rows']
+    assert rows and len(rows) == result['game']['rows']
+    labels = result['game']['seats']
+    for _turn, seat, bot, x, won in rows:
+        assert bot == f'{labels[seat]}-{seat}' and won in (0, 1) and x.dtype == np.float16
+    assert {won for _, seat, _, _, won in rows if seat == result['game']['winner_position']} <= {1}
+    assert sum(won for *_, won in rows) == sum(1 for r in rows if r[1] == result['game']['winner_position'])
+    import tempfile
+    with tempfile.TemporaryDirectory() as out:
+        sidecar = write_shard(np, Path(out), 'train', 0, (17200050, 17200050), [result], avr.bot_ids(), compressed=True)
+        with np.load(Path(out) / 'train-0000.npz') as z:
+            assert sidecar['rows'] == len(rows) == len(z['y'])
+            assert set(z['bot'].tolist()) <= set(avr.BOT_CODES.values())
+
+
+# ------------------------------------------------------------------------------------------------- T17
+def test_t17_is_t16_plus_the_gs_root():
+    import scripts.value_arms as va
+    t16, t17 = _load('value-t16.json'), _load('value-t17.json')
+    common, spec = va.arm_spec(t17, 't17')
+    c_common, c_spec = va.arm_spec(t16, 't16')
+    assert common == c_common and t17['common'] == t16['common'] and 'init_from' not in spec
+    assert spec['data'] == c_spec['data'] + ['gs'] and t17['selection'] == t16['selection']
+    assert {k: t17['roots'][k] for k in t16['roots']} == t16['roots']
+    assert t17['roots']['gs'] == {'shards': 'value-data-gs', 'declaration': 'value-data-gs.json'}
+    assert t17['reference'] == t16['reference'] and va.storage_of(t17) == 'compact-u8f16'
+    gate, g = t17['gate'], t16['gate']
+    assert gate['tests'] == g['tests'] and gate['all_arms'] == g['all_arms']
+    assert gate['control']['arm'] == 't16' and gate['control']['declaration'] == 'value-t16.json'
+    assert gate['control']['tests'] == g['control']['tests'] and gate['reported_tests'] == ['catanrl', 'gs']
+    assert gate['capacity_arms'] == {**g['capacity_arms'], 'arms': ['t17']}
+    assert t17['status'] == 'predeclared' and t17['out_dir'] != t16['out_dir']
+
+
+def test_t17_swap_screen_gates_crl_and_reports_prod_and_gs():
+    from tools.openhex.arena import check_power, validate_config
+    cfg, comp = _load('value-swap-t17-r15-dev.json'), _load('value-swap-t17-r15-gs.json')
+    validate_config(cfg)
+    validate_config(comp)
+    assert cfg['status'] == comp['status'] == 'predeclared'
+    cand = 'plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t17'
+    ctl = 'plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c'
+    gs = 'plugin:tools.openhex.goodsettler:make:uniform'
+    m = {x['name']: x for x in cfg['matchups']}
+    assert m['crl-arm']['candidate'] == m['prod-arm']['candidate'] == cand
+    assert m['crl-ctl']['candidate'] == m['prod-ctl']['candidate'] == ctl
+    assert m['prod-arm']['opponents'] == m['prod-ctl']['opponents'] == [ctl] * 3
+    assert m['crl-arm']['opponents'] == m['crl-ctl']['opponents']
+    assert cfg['artifacts']['value_t15c'] == _load('r15-heldout.json')['artifacts']['value']
+    (gate,) = cfg['gates']
+    assert (gate['field'], gate['min_point'], gate['min_lcb']) == ('F-crl', 0.015, 0.0)
+    assert [r['field'] for r in cfg['reported']] == ['F-prod'] and 'F-gs' in cfg['fields']
+    power = check_power(cfg)
+    assert power['joint'] >= cfg['power']['power'] and power['joint'] == cfg['power']['pass_probability_at_alternative']
+    lo, n = cfg['seeds']
+    assert cfg['tiles_qualification']['seed'] == lo + 4 * n and cfg['tiles_dtype'] == 'float32'
+    c = {x['name']: x for x in comp['matchups']}
+    assert comp['role'] == 'external-descriptive' and 'gates' not in comp and comp['companion_of'] == 'value-swap-t17-r15-dev.json'
+    assert (c['gs-arm']['candidate'], c['gs-ctl']['candidate']) == (cand, ctl)
+    assert c['gs-arm']['opponents'] == c['gs-ctl']['opponents'] == [gs] * 3
+    assert FIDELITY in cfg['fields']['F-gs'] and FIDELITY in comp['decision']
+
+
+def test_gs_blocks_are_free_in_this_tree():
+    from scripts.check_seed_blocks import overlaps
+    own = ('value-data-gs.json', 'goodsettler-strength-v1.json', 'value-swap-t17-r15-dev.json', 'value-swap-t17-r15-gs.json')
+    for name in own[2:] + own[1:2]:
+        lo, n = _load(name)['seeds']
+        assert not overlaps(lo, lo + 4 * n + 8 - 1, tree=str(ROOT), own=own)[1]
+    for lo, n in _load('value-data-gs.json')['split'].values():
+        assert not overlaps(lo, lo + n - 1, tree=str(ROOT), own=own)[1]

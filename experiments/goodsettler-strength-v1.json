@@ -1,0 +1,48 @@
+{
+ "kind": "openhex-arena",
+ "name": "goodsettler-strength-v1",
+ "status": "predeclared",
+ "status_note": "scripts/openhex_arena.py refuses any status but 'ready'. Jerry (or Claude under his standing permission for declared checks) flips status to 'ready' with no other field change, then it runs on Ultra's CPU. Until then no game of this declaration exists.",
+ "role": "external-descriptive",
+ "stage": "STRENGTH check of the GoodSettler-approx seat (descriptive arena; its one bar unlocks GoodSettler data generation)",
+ "declared": "2026-12-14, before any game of this block.",
+ "decision": "Jerry 2026-12-14: there are no fresh GoodSettler ladder games, so the out-of-sample fidelity check (bar 0.90; #452 review requirement https://github.com/jerryyyu/catan-ai/pull/452#issuecomment-7708059020) cannot run for days. Data generation (experiments/value-data-gs.json) unlocks instead on this predeclared strength check. The fidelity check still gates GoodSettler as a GATE field in any screen; until it passes, GoodSettler fields stay reported only.",
+ "hypothesis": "The offline GoodSettler-approx seat plays at least as strongly against three catanrl tight-batch seats as an approximation of a bot that sits ~124 Elo above catanrl on the live OpenHex ladder should: win share >= 0.30 (a 4-player seat at par wins 0.25).",
+ "seeds": [
+  17210000,
+  1024
+ ],
+ "seed_check": "Batched scan after git fetch origin 2026-12-14 (git cat-file --batch over every refs/remotes/origin/*:experiments/*.json, one read per unique blob, parsed with scripts/check_seed_blocks.declared; each arena 'seeds' block widened to 4 rotations): 399 remote refs, 420 unique blobs, 593 intervals, 0 overlaps with 17100000-17214095 (value-data-gs train/test, its measurement and tiles qualification blocks, goodsettler-strength-v1 x4) or 17300000-17304103 (value-swap-t17-r15-dev x4 plus its tiles qualification). Nearest declared: 16800319 below (habit-forks-crl-v1), 19810000 above (goodsettler-legality-v2). Rerun scripts/check_seed_blocks.py immediately before launch.",
+ "max_actions": 5000,
+ "matchups": [
+  {
+   "name": "goodsettler-vs-three-catanrl",
+   "candidate": "plugin:tools.openhex.goodsettler:make:uniform",
+   "opponents": [
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+   ]
+  }
+ ],
+ "bar": {
+  "metric": "the receipt's candidate wins / games (the GoodSettler seat's raw win share over 1,024 seeds x 4 rotations = 4,096 games) and its Wilson 95% interval (tools/openhex/arena.wilson, z 1.96)",
+  "min_win_share": 0.3,
+  "wilson95_lower_gt": 0.25,
+  "health": "the receipt must be healthy (arena: <= 1% unhealthy games); 0 rejected actions expected (legality receipts had none)",
+  "rule": "PASS only if win share >= 0.30 AND Wilson 95% lower bound > 0.25 AND the receipt is healthy with 4,096 games. Fixed now, never changed after any result. PASS unlocks value-data-gs.json (its gating.goodsettler_strength, checked in code by scripts/arena_value_rows.check_gate); FAIL is a result and GoodSettler data is not generated under that declaration.",
+  "power": "At 4,096 games the Wilson half-width near 0.30 is ~0.014, so the lower bound clears 0.25 whenever the point clears 0.30; the point bar binds. If the true share is 0.33 (the three 64-game legality receipts: 25/64, 19/64 and 21/64, 65/192 = 0.34), P(point >= 0.30) ~ 1.0; at a true 0.31, ~0.92; at 0.30, 0.5."
+ },
+ "reported": "everything else is descriptive only: wins by rotation, opponent wins by slot, mean turns, GoodSettler poll and upstream ms (external_poll_ms), truncations, rejected actions, bridge errors. No claim beyond the one bar.",
+ "acceptance": {
+  "max_rejected_actions": 0,
+  "max_bridge_errors": 0,
+  "max_truncations": 0,
+  "max_unhealthy_fraction": 0.01
+ },
+ "host": "Ultra CPU arena (later, when the training queue leaves CPU room): GoodSettler is one CPU worker process per arena process, single math thread, ~4 ms per decision (GOODSETTLER.md).",
+ "launch": "uv run --group native python scripts/cython_run.py -- env PYTHONHASHSEED=0 uv run --group native python scripts/openhex_arena.py --config experiments/goodsettler-strength-v1.json --out runs/goodsettler-strength-v1 --workers 30",
+ "receipt": "runs/goodsettler-strength-v1/goodsettler-vs-three-catanrl.json (arena receipt: config_sha256, per-game rows, candidate.wins/games/wilson95, source, openhex, catanrl identity). Its sha256 and path go into value-data-gs.json gating.goodsettler_strength.receipt with status 'passed' only if the bar passes.",
+ "cost": "4,096 games; mixed GS-vs-catanrl legality games ran ~1-2 s of CPU each locally; on 30 Ultra workers roughly 5-10 min plus catanrl and GS worker start-up.",
+ "note": "Predeclared 2026-12-14. No game has been played under this block."
+}

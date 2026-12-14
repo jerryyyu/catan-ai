@@ -1,0 +1,108 @@
+{
+ "name": "value-data-gs",
+ "stage": "data generation (OpenHex-arena games played live; native value rows written in the same worker as each game ends)",
+ "status": "predeclared",
+ "status_note": "scripts/arena_value_rows.py refuses any status but 'ready' AND refuses unless gating.goodsettler_strength is 'passed' with its receipt on disk (check_gate). Jerry flips status to 'ready' (no other field changes) and the strength gate is filled from the goodsettler-strength-v1 receipt; until both, no game under this declaration exists or may be produced.",
+ "decision": "Jerry 2026-12-14 approved the GoodSettler plan ('Yes I'm good with your goodsettler plan') and asked to queue the work that uses it ('can we also help queue the work to use good settler'). The same day he changed the data gate: no fresh GoodSettler ladder games exist, so the out-of-sample fidelity check (bar 0.90, the #452 review requirement https://github.com/jerryyyu/catan-ai/pull/452#issuecomment-7708059020) cannot run for days; data generation unlocks instead on the predeclared arena strength check experiments/goodsettler-strength-v1.json. The fidelity check still gates any use of GoodSettler as a GATE field in a screen (gating.goodsettler_fidelity).",
+ "purpose": "The lesson of t15c/t16: rows from games against a strong outside opponent (catanrl) gave the largest value gain (+3.82 pp vs catanrl, r15-heldout #449). GoodSettler-approx (#452) is a second, different strong opponent (the live bot sits ~124 Elo above catanrl on the OpenHex ladder). These rows teach the value net positions from games where GoodSettler and catanrl seats play, with the production Release 15 seat in most games.",
+ "producer": "scripts/arena_value_rows.py",
+ "gating": {
+  "goodsettler_strength": {
+   "status": "pending",
+   "declaration": "goodsettler-strength-v1.json",
+   "matchup": "goodsettler-vs-three-catanrl",
+   "bar": {
+    "min_win_share": 0.3,
+    "wilson95_lower_gt": 0.25
+   },
+   "receipt": null,
+   "rule": "check_gate refuses unless status is 'passed' and receipt {path, sha256} names the arena receipt runs/goodsettler-strength-v1/goodsettler-vs-three-catanrl.json: its sha256 matches, its config_sha256 is the sha256 of experiments/goodsettler-strength-v1.json, it is healthy, it has 4 x 1,024 = 4,096 games, and the GoodSettler seat's wins/games >= 0.30 with Wilson 95% lower bound > 0.25 (recomputed by the producer from wins and games). Jerry's decision 2026-12-14 (see decision). A failed bar is a result: this declaration then never produces."
+  },
+  "goodsettler_fidelity": {
+   "status": "pending",
+   "bar": 0.9,
+   "requirement": "https://github.com/jerryyyu/catan-ai/pull/452#issuecomment-7708059020",
+   "scope": "Does NOT gate this data (Jerry 2026-12-14). It gates GoodSettler as a GATE field in any screen: until it passes, every GoodSettler field (e.g. F-gs in value-swap-t17-r15-dev.json) is reported only."
+  }
+ },
+ "seats": {
+  "r15": "plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c",
+  "gs": "plugin:tools.openhex.goodsettler:make:uniform",
+  "catanrl": "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+ },
+ "seats_note": "r15 is Release 15 exactly as confirmed in r15-heldout (#449) and released in #454 (value_swap_seat.make_r15_seat on R14_POLICY planner_hybrid_158k_d12 with the t15c value net, strict counted bridge, D1+D2 dev-card play). gs is the validated GoodSettler-approx seat (tools/openhex/GOODSETTLER.md: uniform deck encoding, 96.18% in-sample archive agreement; one isolated CPU worker process per arena process, separate recurrent state per seat). catanrl is the qualified tight-batch seat the F-crl fields use. Every seat is a plugin wrapped by arena_value_rows.seat only to enable the reference event stream.",
+ "lineup_cycle": 20,
+ "lineups": {
+  "r15-mix": {
+   "share": 12,
+   "candidate": "r15",
+   "gs_opponents": [
+    1,
+    3
+   ],
+   "fill": "catanrl",
+   "note": "60%: R15 vs a per-game mix: 1-3 GoodSettler seats (uniform from random.Random(seed)), the rest catanrl, in a seeded order"
+  },
+  "gs4": {
+   "share": 5,
+   "candidate": "gs",
+   "gs_opponents": [
+    3,
+    3
+   ],
+   "note": "25%: four GoodSettler seats"
+  },
+  "r15-gs3": {
+   "share": 3,
+   "candidate": "r15",
+   "gs_opponents": [
+    3,
+    3
+   ],
+   "fill": "catanrl",
+   "note": "15%: R15 vs three GoodSettler seats"
+  }
+ },
+ "lineup_note": "Lineup by block position (index % 20) so every 20-game block holds 12/5/3 exactly; the candidate's turn-order rotation is random.Random(seed).randrange(4). Rows are taken from every seat (all four), each labelled 1 if that seat won; the shard's bot array records the lineup label (BOT_CODES r15 0, gs 1, catanrl 2) for descriptive splits.",
+ "point": "end_turn",
+ "stride": 3,
+ "world_policy": "planner_pv2_tiles_p1et_t12dev_explore",
+ "roots": null,
+ "max_turns": null,
+ "max_actions": 5000,
+ "max_unhealthy_fraction": 0.01,
+ "openhex_commit": "77febb9ff7c16335ec4e2d79009129a834ca400d",
+ "rows": "Mirrors the catanrl root of t15c/t16 (value-data-catanrl-tiles.json) exactly: catanrl_value_rows.game_rows on the finished game's reference event log, native lockstep replay (every hand, piece, development card, knight count, award, robber hex, deck and winner agree after every OpenHex action, or the whole run refuses), a row at each seat's first native end_turn per (turn, seat) when the counter k % 3 == seed % 3, features encode(Observation.for_policy(game, seat, policy), world) with the declared policy's UnifiedPlanner._world (encoder v2, the T14 producer direct_shards._walk's view and world), float16, label = that seat won, leaf/shared NaN. Same point, stride, encoder and label as every native and catanrl root of t16.",
+ "hidden_information": "None beyond the native rows. Observation.for_policy is the actor-filtered native view (own hand and development cards; opponents' public pieces, hand and development-card counts, played cards and the native public history; steals and discards private, drawn cards private, executed trades public). This is the convention of the T14 native rows and the catanrl rows; no full-state field enters any feature. The native Game holds every hand only for the lockstep check and the label.",
+ "split": {
+  "train": [
+   17100000,
+   95000
+  ],
+  "test": [
+   17195000,
+   5000
+  ]
+ },
+ "split_note": "Train/test by seed block. 95,000 train games (value_arms holds the last 5,000 out of the fit as validation rows, never choosing the epoch, as the catanrl root) and 5,000 test games (the GS test root, never trained on, reported descriptively by the t17 gate). Each game is one seed: one rotation, no paired rotations (data, not a strength comparison).",
+ "shard_games": 1000,
+ "measurement": {
+  "seed": 17200000,
+  "games": 24,
+  "note": "Scratch block for --measure (cost and replay fidelity; writes a report and no row array). Never trained on."
+ },
+ "tiles_dtype": "float32",
+ "tiles_accel": true,
+ "tiles_qualification": {
+  "seed": 17200100,
+  "games": 8,
+  "rule": "As every R15 arena run: scripts/openhex_arena.bind_tiles (via arena_value_rows.bind_r15_tiles) qualifies the R15 seat float64 NumPy vs float32 Accelerate on 8 seeded self-play traces (seeds 17200100-17200107) before any game, else refuses; every worker then builds the R15 seat float32 and attests it. The rows themselves evaluate no network (encoder arithmetic), so precision changes the R15 seat's play only."
+ },
+ "workers": 30,
+ "cost": "Measured 2026-12-14 on the Mini (Apple M4, 4 workers, Cython, CATAN_TILES_ACCEL=1 float32 R15 seat qualified and attested by bind_tiles, GoodSettler venv and catanrl tight-batch installed locally; tree 10a6bfa + this producer uncommitted): scripts/arena_value_rows.py --measure 24 on the measurement block (8 games per lineup, round-robin), local report runs/gs-measure-r15/measurement.json sha256 ed416caa...: 24/24 healthy, 0 truncations, 0 native replay failures, 555 rows (23.1/game); per game play 2.93 s + rows 0.24 s = 3.18 s per worker on average (r15-mix 3.88 s and 20.2 rows, gs4 2.62 s and 25.0 rows, r15-gs3 3.03 s and 24.1 rows). Weighted by the 60/25/15 shares: ~3.44 s and ~22.0 rows per game. Each arena worker drives one GoodSettler CPU process that runs only while the arena waits on it, so a worker is ~1 busy core. Projection: 100,000 games x 3.44 s / 30 Ultra workers = ~11,500 s (~3.2 h) plus start-up and the 8-game tiles qualification; ~2.2M rows (train ~2.09M incl. validation, test ~0.11M). 24 games is a small sample: the DONE.json elapsed is the real number.",
+ "size_and_memory": "100,000 games x ~22.0 rows/game (measured) = ~2.2M rows. At t16's measured 1,430 B/row compact plus t15c's scaled non-x overhead (~229 B/row), the ~2.09M train rows add ~3.5 GB to t17's peak (value-t17.json memory_note). Disk: ~150 B/row npz (~0.33 GB) plus gzip replays and game records (~80 KB raw JSON per game before gzip).",
+ "health": "Unhealthy games (any rejected action, plugin error or crash) and truncations write no rows and are counted; more than 1% unhealthy refuses the run. Any native replay failure refuses the whole run (fail closed).",
+ "p15_note": "A setup-rows arm (the P15 pattern, #448) can later read the same games' setup placements: the producer keeps each shard's replays (<split>-NNNN.replays.jsonl.gz, sha256 per game in the sidecar). That arm is a separate declaration; nothing here produces setup rows.",
+ "note": "Predeclared 2026-12-14 before any game. Declaration and code only: nothing generated or trained. A changed lineup, seat, stride, world policy or budget is a new declaration. Weights stay local.",
+ "seed_check": "Batched scan after git fetch origin 2026-12-14 (git cat-file --batch over every refs/remotes/origin/*:experiments/*.json, one read per unique blob, parsed with scripts/check_seed_blocks.declared; each arena 'seeds' block widened to 4 rotations): 399 remote refs, 420 unique blobs, 593 intervals, 0 overlaps with 17100000-17214095 (value-data-gs train/test, its measurement and tiles qualification blocks, goodsettler-strength-v1 x4) or 17300000-17304103 (value-swap-t17-r15-dev x4 plus its tiles qualification). Nearest declared: 16800319 below (habit-forks-crl-v1), 19810000 above (goodsettler-legality-v2). Rerun scripts/check_seed_blocks.py immediately before launch."
+}
