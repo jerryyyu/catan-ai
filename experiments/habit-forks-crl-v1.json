@@ -1,0 +1,62 @@
+{
+  "kind": "openhex-habit-forks",
+  "name": "habit-forks-crl-v1",
+  "status": "ready",
+  "status_note": "Descriptive diagnostic with no promotion consequence; launched on the owner's brief (2026-12-14) after this file is committed and pushed. Any change after a main-block game exists means a new name and a new run.",
+  "stage": "descriptive diagnostic (docs/MULTITURN.md section 4 step 1): does each game-review 'mistake habit' of Release 14 cost wins when the other three seats are catanrl-greedy? Follows runs/multiturn-horizon-v1.json, whose forks were all-Release-14.",
+  "declared": "2026-12-14, before any main-block game. Before this declaration: plumbing smokes on smoke-block seeds only (1 trunk + 2 H1 forks at k=1 on 16800000 r0; trunks-only frequency smoke on 16800000-16800005, 24 trunks; one k=1 fork per habit H2-H5 for fidelity flags). Smoke outcomes are never part of the result.",
+  "candidate": "plugin:tools.openhex.decide_counted:make_r14_seat:checkpoints/u158",
+  "candidate_note": "Release 14 (planner_hybrid_158k_d12 behind the strict card-counting CountedBridge), the r14-heldout candidate seat.",
+  "opponents": [
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+  ],
+  "shadow_variant": "openhex-v2-tight-batch",
+  "max_actions": 5000,
+  "ladder_config": {"victory_points": 10, "discard_limit": 7, "num_players": 4, "robber_mode": "normal", "dice_mode": "random"},
+  "split": {"smoke": [16800000, 64], "main": [16800064, 256]},
+  "seed_split": "Every board is played in all four seat rotations of Release 14 (trunks). Smoke seeds 16800000-16800063 are never part of the result.",
+  "seed_check": "2026-12-14 after git fetch origin: 16800000-16800319 against experiments/*.json on all 397 remote refs (414 unique blobs, 538 intervals, parsed with scripts/check_seed_blocks.declared through git cat-file, the fast equivalent used by r14-heldout; the full scripts/check_seed_blocks.py run hit its 600 s timeout): 0 overlaps. Clear of 16500000-16540000 and 16700000-16710100.",
+  "habits": {
+    "H1": "near-city dev buy (tools/openhex/habit_forks.h1_near_city): actions phase, buy_development legal, city not affordable, exactly one card short of a city, a settlement to upgrade, < 4 cities. First qualifying decision per seat-turn, whatever Release 14 does. Arms: alt = end the turn now, habit = buy now (both forced, Release 14 continues).",
+    "H2": "idle hoard (h2_hoard_plans): >= 3 of a resource at our previous turn's last actions decision and >= 3 now, and one bank/port trade giving that resource makes a city or settlement affordable (exactly one card short) with a legal location; Release 14 builds no city and no settlement for the rest of that turn. First qualifying decision per seat-turn. Arms: alt = [that trade, that build], habit = Release 14's own play.",
+    "H3": "skipped affordable city (h3_city_plans): build_city legal and Release 14 builds no city for the rest of the turn. First qualifying decision per seat-turn. Arms: alt = [build that city], habit = Release 14's own play.",
+    "H4": "longest-road claim (h4_claim_plans): up to 3 roads after up to 2 bank/port trades for brick/lumber take the longest-road award this turn (fewest roads first), we do not hold it, and Release 14 ends the turn without holding it. First qualifying decision per seat-turn. Arms: alt = [trades, roads], habit = Release 14's own play.",
+    "H5": "road where catanrl would end its turn (Codex's #438 lead): Release 14 builds a road in the actions phase and the shadow catanrl (tools/openhex/loss_attribution.Shadow, our seat's filtered view) would play endTurn first. First such decision per seat-turn. Arms: alt = end the turn now, habit = Release 14's road.",
+    "alt_choice": "H2-H4 with several qualifying plans: the plan Release 14's own scorer (_score_sequences) values highest."
+  },
+  "forks": {
+    "k": 8,
+    "method": "Each playout re-plays the board from the first move (#438: no engine clone; catanrl state lives upstream), same participant seeds. At the fork decision the engine RNG becomes SplitRng(fork_seed(seed, rotation, index, habit, k)) in both arms (dice from one stream, development draws and steals from another): common random numbers. Continuations: Release 14 for us, catanrl for the opponents. The alt plan is forced one step per decision of ours, then Release 14 plays on."
+  },
+  "sizing": {
+    "target": 120,
+    "cap": 160,
+    "batch_boards": 16,
+    "max_boards": 256,
+    "frequent": ["H1", "H2", "H3", "H5"],
+    "rule": "Stage 1 plays boards from the start of the main block in batches of 16 (x4 rotations) until H1, H2, H3 and H5 each have >= 120 resolved instances or 256 boards are played (instance counts only, never outcomes). Stage 2 forks every instance of a habit, or a seeded draw of 160 when there are more (random.Random('habit-forks-select:<habit>')). H4 is forked up to the same cap; fewer is reported as is.",
+    "smoke_rates_per_game": "24 smoke trunks: H1 .79, H2 .25 (before the stricter idle rule), H3 .17, H4 1.29, H5 .29; H3 binds at about 180 boards.",
+    "cost": "smoke: trunk 6.4 s, playout 2-3 s at 6 workers; ~720 trunks + ~760 instances x 16 playouts, about 2.5 h on 6 Mini workers, well under 1 h on 26 Ultra workers."
+  },
+  "analysis": {
+    "estimand": "per habit: mean over forked instances of d = (alt win rate - habit win rate) over the k common-random-number pairs where both playouts are healthy and untruncated. d > 0 means the habit costs wins.",
+    "interval": "95% bootstrap interval clustered by board seed (its four rotations resample together), 2000 resamples, seed 20261214; clustered normal SE also reported.",
+    "frequency": "resolved instances per healthy trunk game (and raw trigger hits per game).",
+    "value_net": "sign agreement of Release 14's scorer margin (value of the alt plan minus value of the habit plan: Release 14's picked plan; H1 end vs buy) with d, on instances with d != 0; and the correlation of margin with d.",
+    "slices": "H1: where Release 14 bought vs did something else.",
+    "real_cost": "a habit is a real cost when its interval's lower bound is > 0 (favouring the alternative).",
+    "gate": "none (descriptive)"
+  },
+  "power": {
+    "note": "Descriptive, no gate: sized by n (>= 100 decisions per frequent habit), not by a power calculation. From runs/multiturn-horizon-v1.json (k=6, all-R14) the per-decision sd of d was about .22 (SE 1.7 pp at n=163); at n=120 and k=8 expect a 95% half-width near 3.5-4 pp."
+  },
+  "fidelity": {
+    "replay_plain_every": 16,
+    "determinism_every": 10,
+    "checks": "fail closed: every trunk healthy (no rejected action, bridge error, crash, audit failure or shadow error); every playout healthy; every playout's action-log hash at the fork decision equals the trunk's; every forced step legal when due; the habit arm's natural first action equals the trunk's; every 16th trunk replayed without the detectors gives the same trace; every 10th instance's first habit-arm playout replayed gives the same trace (catanrl continuation determinism)."
+  },
+  "workers": 26,
+  "host": "Ultra (idle after S0 bulk, coordinator's go 2026-12-14), fresh checkout ~/Projects/catan-habitforks at this config's commit; Cython via scripts/cython_run.py; artifacts copied/linked from the screen-r14 checkout (u158 0f60c29f..., p1 6220b36f..., t12s ce4d40a8..., sha256-equal to the Mini's)."
+}
