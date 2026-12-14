@@ -76,21 +76,46 @@ def _build(stem: str, rng, cap: float):
     return bot
 
 
-def make_planner(stem: str, rng, cap: float | None = None):
+def make_planner(stem: str, rng, cap: float | None = None, dtype: str | None = None):
     """Release 14's policy (D1+D2 on Release 13) with the prior of ``stem`` capped at ``cap`` (default ``CAP``).
 
-    Under a declared arena dtype (``catan_ai.arena_tiles``) it is built as ``bots.make_policy`` builds an ``ours`` seat:
-    inside ``use_tiles_dtype`` and then ``attest``ed (T12s and P1 float32 on Accelerate, or construction raises)."""
+    ``dtype`` None follows the declared arena dtype (``catan_ai.arena_tiles``): unset builds float64 as
+    ``bots.make_policy`` does; float32 builds inside ``use_tiles_dtype`` and is ``attest``ed (T12s and P1 float32 on
+    Accelerate, or construction raises). An explicit ``dtype`` (the float64/float32 trace qualification) builds at
+    that dtype, as ``t14_preflight.traces`` builds an ``ours`` policy."""
     from catan_ai.arena_tiles import attest, bound_dtype
     from catan_ai.local_checkpoint import select_parameter_checkpoint
     from catan_ai.tiles_value import use_tiles_dtype
     cap = CAP if cap is None else cap
     select_parameter_checkpoint()   # as catan_ai.bots.make_policy
-    dtype = bound_dtype()   # refuses a bad declaration before anything loads
-    if dtype is None:
+    if dtype is not None:
+        with use_tiles_dtype(dtype):
+            return _build(stem, rng, cap)
+    bound = bound_dtype()   # refuses a bad declaration before anything loads
+    if bound is None:
         return _build(stem, rng, cap)
-    with use_tiles_dtype(dtype):
+    with use_tiles_dtype(bound):
         return attest(_build(stem, rng, cap))
+
+
+def traces(stem: str, seed: int, games: int, dtype: str) -> list[str]:
+    """``t14_preflight.traces`` for this seat (cap ``CAP``): per-game action-trace sha256 of seeded self-play at
+    ``dtype``, each seat built with ``bots.make_policy``'s derived seed (``s * 17 + i + 1``)."""
+    from catan_ai.engine import Game
+    from catan_ai.observation import Observation
+    out = []
+    for s in range(seed, seed + games):
+        game = Game.new([f'prior-cap-{i}' for i in range(4)], s)
+        bots = [make_planner(stem, random.Random(s * 17 + i + 1), dtype=dtype) for i in range(4)]
+        digest = hashlib.sha256()
+        while game.winner is None and game.turn < 1000:
+            seat = game.current
+            action = bots[seat].choose(Observation.for_policy(game, seat, bots[seat]), seat)
+            digest.update(json.dumps([seat, action], sort_keys=True).encode())
+            game.apply(seat, action)
+        digest.update(json.dumps([game.winner, game.turn]).encode())
+        out.append(digest.hexdigest())
+    return out
 
 
 def make(*, client, color, seed, arg, counting: bool = True):

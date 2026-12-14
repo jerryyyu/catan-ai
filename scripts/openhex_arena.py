@@ -87,14 +87,40 @@ def _swap_seats(config: dict) -> list[str]:
     return sorted(spec for spec in specs if _swap_seat(spec))
 
 
+# ``scripts.prior_cap_seat``: Release 14 with its prior penalty capped at ``prior_cap_seat.CAP`` (prior-cap screen).
+# A changed cap moves which near-tied plans win, so the seat gets its own float64/float32 trace qualification.
+PRIOR_CAP_MODULE = 'plugin:scripts.prior_cap_seat:'
+PRIOR_CAP_PREFIX = PRIOR_CAP_MODULE + 'make:'
+
+
+def _prior_cap_seat(spec: str) -> str | None:
+    """The prior stem of a prior-cap plugin seat spec; None for any other spec."""
+    if not spec.startswith(PRIOR_CAP_MODULE):
+        return None
+    stem = spec[len(PRIOR_CAP_PREFIX):] if spec.startswith(PRIOR_CAP_PREFIX) else ''
+    if not stem:
+        raise AdmissionRefused(f'{spec}: unknown prior-cap seat')
+    return stem
+
+
+def _plugin_seats(config: dict) -> list[str]:
+    """Every plugin seat bind_tiles qualifies and attests by its full spec: value-swap and prior-cap seats."""
+    specs = {spec for m in config['matchups'] for spec in [m['candidate'], *m['opponents']]}
+    return sorted(spec for spec in specs if _swap_seat(spec) or _prior_cap_seat(spec))
+
+
 def _attested(policy: str):
-    """The float32-attested seat of ``policy`` (an ``ours`` policy name or a value-swap seat spec)."""
+    """The float32-attested seat of ``policy`` (an ``ours`` policy name or a value-swap / prior-cap seat spec)."""
     from catan_ai.arena_tiles import attest
+    import random
     swap = _swap_seat(policy)
     if swap:
-        import random
         from scripts.value_swap_seat import make_planner
         return make_planner(swap[0], random.Random(0), base=swap[1])   # attests under the bound dtype
+    stem = _prior_cap_seat(policy)
+    if stem:
+        from scripts.prior_cap_seat import make_planner as make_capped
+        return make_capped(stem, random.Random(0))   # attests under the bound dtype
     from catan_ai.bots import make_policy
     return attest(make_policy(policy, 0))
 
@@ -104,6 +130,10 @@ def _traces(policy: str, seed: int, games: int, dtype: str) -> list[str]:
     if swap:
         from scripts.value_swap_seat import traces as seat_traces
         return seat_traces(swap[0], seed, games, dtype, base=swap[1])
+    stem = _prior_cap_seat(policy)
+    if stem:
+        from scripts.prior_cap_seat import traces as capped_traces
+        return capped_traces(stem, seed, games, dtype)
     sys.path.insert(0, str(ROOT / 'scripts'))
     from t14_preflight import traces
     return traces(policy, seed, games, dtype)
@@ -130,8 +160,8 @@ def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
     ``games`` seeded self-play action traces (scripts/t14_preflight.traces) float64 NumPy vs float32 Accelerate must be
     identical. Then ``ENV`` is set, so ``catan_ai.bots.make_policy`` builds each seat float32 and refuses unless the
     T12s and P1 nets attest float32 + Accelerate (in admission and in each worker). The record is sealed into every
-    receipt as ``admission.tiles``. Value-swap plugin seats (``SWAP_MODULE``) are qualified and attested the same way,
-    keyed by their seat spec."""
+    receipt as ``admission.tiles``. Value-swap (``SWAP_MODULE``) and prior-cap (``PRIOR_CAP_MODULE``) plugin seats are
+    qualified and attested the same way, keyed by their seat spec."""
     from catan_ai.arena_tiles import ENV, identity
     environ.pop(ENV, None)
     declared = [k for k in TILES_FIELDS if k in config]
@@ -149,7 +179,7 @@ def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
         raise AdmissionRefused('tiles_qualification needs integer seed and games >= 1')
     binary = _accel_binary()
     qualification = {}
-    seats = _ours_policies(config) + _swap_seats(config)
+    seats = _ours_policies(config) + _plugin_seats(config)
     for policy in seats:
         control, candidate = trace(policy, seed, games, 'float64'), trace(policy, seed, games, 'float32')
         differ = [seed + i for i, (a, b) in enumerate(zip(control, candidate, strict=True)) if a != b]
@@ -166,7 +196,7 @@ def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
             identities[policy] = identity(_attested(policy))
         except ValueError as exc:
             environ.pop(ENV, None)
-            raise AdmissionRefused(f'{policy if policy.startswith(SWAP_MODULE) else "ours:" + policy}: {exc}') from exc
+            raise AdmissionRefused(f'{policy if policy.startswith("plugin:") else "ours:" + policy}: {exc}') from exc
     return {'tiles_dtype': 'float32', 'tiles_accel': True, **binary, 'identities': identities,
             'qualification': qualification}
 
