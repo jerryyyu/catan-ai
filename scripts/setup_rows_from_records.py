@@ -13,7 +13,8 @@ row.
 The declaration binds the source root's sealed ``DONE.json`` (SHA-256); its split, shard size, max turns, policy and
 tiles dtype must equal the source's; every move-record file must match the source's sealed
 ``shard_actions_sha256``; every rebuilt game's winner and turns must equal both the record and the source sidecar's
-outcome; the loaded bot (only its ``_world`` projection is used) must have the source's sealed value-net, setup-net
+outcome, and each sidecar's outcomes must cover exactly the shard's seeds and match the sealed
+``shard_outcomes_sha256`` before any game is rebuilt; the loaded bot (only its ``_world`` projection is used) must have the source's sealed value-net, setup-net
 and tiles-dtype identity. The economic ``checkpoint_sha256`` is exempt: ``cython_run.py`` binds the parameter model
 to the current source tree, so it differs on every tree by construction (both are recorded in DONE.json).
 Output shards are ``reencode_v2.write_shard`` shards (the format of the P1 setup roots), one per source shard.
@@ -84,7 +85,7 @@ def _job(args):
     line, policy, max_turns, tiles_dtype, sealed = args
     record = json.loads(line)
     xs, ys, keys, outcome = setup_rows(record, policy, max_turns, tiles_dtype)
-    if sealed is not None and any(sealed.get(k) != outcome[k] for k in ('winner', 'turns', 'truncated')):
+    if any(sealed.get(k) != outcome[k] for k in ('winner', 'turns', 'truncated')):
         raise ValueError(f'seed {record["seed"]}: rebuilt outcome {outcome} differs from the source sidecar {sealed}')
     sha = hashlib.sha256(line.encode()).hexdigest()
     return record['seed'], xs, ys, keys, sha, outcome['truncated']
@@ -110,6 +111,8 @@ def check_source(cfg, runs):
         raise ValueError('setup rows are point "setup", stride 1')
     if not done.get('shard_actions_sha256'):
         raise ValueError(f'{root["root"]}: no sealed move records')
+    if not done.get('shard_outcomes_sha256'):
+        raise ValueError(f'{root["root"]}: no sealed shard outcomes')
     return src, done
 
 
@@ -139,13 +142,17 @@ def main(argv=None):
                 if file_sha256(side) != done['shard_actions_sha256'].get(stem):
                     raise ValueError(f'{side} is not the sealed move record')
                 sidecar = json.loads((src / f'{stem}.json').read_text())
-                outcomes = sidecar.get('outcomes', {})
+                outcomes = sidecar.get('outcomes')
+                if not isinstance(outcomes, dict) or set(outcomes) != {str(s) for s in chunk}:
+                    raise ValueError(f'{stem}: sidecar outcomes do not cover exactly the declared seeds')
+                if direct_shards.canonical_sha(outcomes) != done['shard_outcomes_sha256'].get(stem):
+                    raise ValueError(f'{stem}: sidecar outcomes are not the sealed shard_outcomes_sha256')
                 with gzip.open(side, 'rt') as stream:
                     lines = stream.read().splitlines()
                 seeds = [json.loads(line)['seed'] for line in lines]
                 if seeds != chunk:
                     raise ValueError(f'{stem}: move records cover seeds {seeds[:1]}..{seeds[-1:]}, declared {chunk[0]}..')
-                jobs = [(line, cfg['policy'], cfg['max_turns'], cfg.get('tiles_dtype'), outcomes.get(str(s)))
+                jobs = [(line, cfg['policy'], cfg['max_turns'], cfg.get('tiles_dtype'), outcomes[str(s)])
                         for line, s in zip(lines, seeds)]
                 results = pool.map(_job, jobs, chunksize=16)
                 name = write_shard(args.output, split, index, chunk, results)

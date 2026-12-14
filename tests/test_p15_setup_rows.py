@@ -133,6 +133,33 @@ def test_tampered_record_fails(tmp_path, temp_checkpoint, in_process):
         srr.setup_rows({**record, 'winner': (record['winner'] + 1) % 4}, POLICY, 1000)
 
 
+def _convert_after(tmp_path, edit):
+    src = _produce(tmp_path, SOURCE, 'source')
+    path, _ = _declaration(tmp_path, src)
+    sidecar_path = src / 'train-0000.json'
+    sidecar = json.loads(sidecar_path.read_text())
+    edit(sidecar['outcomes'])
+    sidecar_path.write_text(json.dumps(sidecar))  # the sealed DONE.json is left untouched
+    out = tmp_path / 'runs' / 'setup-out'
+    return out, ['--config', str(path), '--runs', str(tmp_path / 'runs'), '--output', str(out), '--workers', '1']
+
+
+def test_missing_outcome_fails_closed(tmp_path, temp_checkpoint, in_process):
+    out, argv = _convert_after(tmp_path, lambda outcomes: outcomes.pop('210'))
+    with pytest.raises(ValueError, match='do not cover exactly the declared seeds'):
+        srr.main(argv)
+    assert not (out / 'DONE.json').exists()
+
+
+def test_tampered_outcome_fails_the_sealed_sha(tmp_path, temp_checkpoint, in_process):
+    def tamper(outcomes):
+        outcomes['210']['turns'] += 1
+    out, argv = _convert_after(tmp_path, tamper)
+    with pytest.raises(ValueError, match='not the sealed shard_outcomes_sha256'):
+        srr.main(argv)
+    assert not (out / 'DONE.json').exists()
+
+
 def test_p15_declaration_binds_its_roots():
     cfg = json.loads((ROOT / 'experiments' / 'p15.json').read_text())
     p1 = json.loads((ROOT / 'experiments' / 'placement-value.json').read_text())
