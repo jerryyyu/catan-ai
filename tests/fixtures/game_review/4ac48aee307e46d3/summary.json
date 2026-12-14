@@ -1,0 +1,73 @@
+{
+  "game_id": "4ac48aee307e46d3",
+  "policy": "planner_hybrid_158k_d12",
+  "seed": 0,
+  "mode": "4p",
+  "started": "2026-12-14T10:52:03-0500",
+  "release": "r14",
+  "card_counting": "openhex-card-counting-v2",
+  "game": {
+    "action_deadline": null,
+    "current_player_color": "orange",
+    "id": "4ac48aee307e46d3",
+    "mode": "4p",
+    "players": [
+      {
+        "color": "orange",
+        "name": "puffer-4p-v3s",
+        "seat": 0
+      },
+      {
+        "color": "white",
+        "name": "puffer-4p-v5s",
+        "seat": 1
+      },
+      {
+        "color": "red",
+        "name": "puffer-4p-v4s",
+        "seat": 2
+      },
+      {
+        "color": "blue",
+        "name": "catanai-r14",
+        "seat": 3
+      }
+    ],
+    "status": "completed",
+    "turn_number": 61,
+    "winner": {
+      "color": "orange",
+      "name": "puffer-4p-v3s",
+      "seat": 0
+    }
+  },
+  "stats": {
+    "decisions": 102,
+    "submitted": 106,
+    "rejected": 0,
+    "fallbacks": 0,
+    "defaults": 0,
+    "offers": 7,
+    "offers_confirmed": 3,
+    "offers_cancelled": 1,
+    "offers_closed": 3,
+    "answers": 27,
+    "rejections": [],
+    "ambiguous_writes": 1,
+    "end_reason": "completed",
+    "resumed_writes": 0,
+    "timeouts": null,
+    "timeouts_max": 0,
+    "removed": false,
+    "log_verified": false,
+    "server_ok": 105,
+    "server_refused": 0,
+    "ours_ok": 105,
+    "counting_fallbacks": 0,
+    "counting_fallbacks_total": 0,
+    "think_ms_p50": 196.65,
+    "think_ms_p95": 386.77,
+    "think_ms_max": 697.82,
+    "healthy": false
+  }
+}

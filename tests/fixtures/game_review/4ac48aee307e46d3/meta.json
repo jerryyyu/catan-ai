@@ -1,0 +1,9 @@
+{
+  "game_id": "4ac48aee307e46d3",
+  "policy": "planner_hybrid_158k_d12",
+  "seed": 0,
+  "mode": "4p",
+  "started": "2026-12-14T10:52:03-0500",
+  "release": "r14",
+  "card_counting": "openhex-card-counting-v2"
+}
