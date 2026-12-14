@@ -41,9 +41,23 @@ The bot must be registered for mode `4p` beforehand, by hand (`POST /api/bots`, 
 README); the daemon never registers, and it uses the default `coordinates` format.
 
 ```
-uv run --with numpy python scripts/openhex_daemon.py --api-key KEY --mode 4p --games 5
+uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- \
+  uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_daemon.py --api-key KEY --mode 4p --games 5
 uv run --with numpy python scripts/openhex_daemon.py --replay runs/openhex/<game_id>
 ```
+
+The default seat is the production release, Release 14 (`--release r14`: `planner_hybrid_158k_d12` behind the
+non-strict card-counting bridge; needs the local `checkpoints/u158.npz` and the T12s/P1 exports, and
+float64 Tiles, i.e. no `CATAN_ARENA_TILES_DTYPE`). `--release r13` (Release 13, snapshot bridge) and
+`--release t9` (the first ladder seat) are the rollback seats. Each game's `meta.json` names the release, and
+each counted reply in `decisions.jsonl` carries `card_counting` (`events` used, or `fallback` with the exception
+class). Counted recordings cannot be replayed (the event stream is not kept).
+
+Ladder bots (4p): `catanai-t9` (registered 2026-12-10, T9 then paused for Release 14) and `catanai-r14`
+(Release 14, owner-approved 2026-12-14). One daemon per bot, each with its own API key file (0600, never in
+git or argv logs) and its own `--records` directory. A bot plays only while its daemon is in the queue or in a
+game; pausing a bot is stopping its daemon (which leaves the queue). Never register or rename a bot without
+the owner's explicit approval for that bot.
 
 Each game records `meta.json`, `board.json`, `decisions.jsonl` (state, decision, trade history,
 reply, think time), `submits.jsonl` (every action and the server's answer), `offers.jsonl` and
