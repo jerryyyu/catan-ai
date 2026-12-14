@@ -69,7 +69,9 @@ def request(gid, color, state, board, mode, trade_id=None):
 
 
 class Seat:
-    def __init__(self, client, color, worker):
+    def __init__(self, client, color, worker, online=False):
+        self.online = online
+        self.answered = set()
         self.client, self.color, self.worker = client, color, worker
         self.gid = uuid.uuid4().hex
         self.board = None
@@ -81,7 +83,7 @@ class Seat:
         if reply['game']['status'] != 'active':
             return 'over'
         state = reply['state']
-        decision, offer = pending_decision(state, self.color)
+        decision, offer = pending_decision(state, self.color, self.answered)
         if not decision:
             return 'waiting'
         if self.board is None:
@@ -93,8 +95,9 @@ class Seat:
                 mode = 'confirm'
         start = time.perf_counter()
         try:
-            result = self.worker.call(request(self.gid, self.color, state, self.board, mode,
-                                              offer['tradeId'] if offer else None))
+            req = request(self.gid, self.color, state, self.board, mode,
+                                              offer['tradeId'] if offer else None)
+            result = self.worker.call(dict(req, online=self.online))
             self.poll_ms.append((time.perf_counter() - start) * 1000)
             self.upstream_ms.append(result['upstream_ms'])
             self.stats['decisions'] += 1
@@ -107,7 +110,9 @@ class Seat:
             self.stats['errors'] += 1
             raise
         self.stats['actions'] += 1
-        if action['type'] == 'proposeTrade':
+        if decision == 'trade_response':
+            self.answered.add(offer['tradeId'])
+        elif action['type'] == 'proposeTrade':
             self.client.sleep(1)
         return 'acted'
 
@@ -120,6 +125,6 @@ class Seat:
 
 
 def make(*, client, color, seed, arg=None):
-    if arg is not None:
-        raise ValueError('GoodSettler has no seat options')
-    return Seat(client, color, runtime(os.getpid()))
+    if arg not in (None, 'online'):
+        raise ValueError('unknown GoodSettler option')
+    return Seat(client, color, runtime(os.getpid()), arg == 'online')

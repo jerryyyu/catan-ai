@@ -19,6 +19,7 @@ opponents' unseen cards).
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import math
@@ -33,6 +34,7 @@ from goodsettler import topology as T
 from goodsettler.engine import (FLAG_DISCARD, FLAG_MOVE_ROBBER, FLAG_NONE, FLAG_PLACE_ROAD, FLAG_STEAL,
                                 FLAG_TRADE_PENDING, NO_PLAYER, PHASE_MAIN, PHASE_SETUP_1, PHASE_SETUP_2, Game)
 from goodsettler.model import load_model
+from goodsettler.rules import OnlineRules
 
 torch.set_num_threads(1)
 
@@ -410,20 +412,60 @@ def translate(g, a, view, bmap, me, seat, mode, trade):
     return None
 
 
-def rollout(policy, g, hidden, view, bmap, me, seat, mode, trade, pick):
+def counter(policy, g, hidden, trade, view, me, seat):
+    """Ask for one extra card if that would make declined terms acceptable.
+
+    Probe alternative terms from the same pre-response GRU, in resource order.
+    Use only the proposer's public hand size. Never counter a counter.
+    """
+    if trade.get('counterTo') is not None or not g.compute_mask()[ACCEPT]:
+        return None
+    original = trade['offering']
+    if sum(original.values()) >= int(g.handsize[seat[trade['proposer']]]):
+        return None
+    for i, resource in enumerate(RES):
+        if trade['requesting'].get(resource):
+            continue
+        requested = dict(original)
+        requested[resource] = requested.get(resource, 0) + 1
+        if any(t['proposer'] == me and t['offering'] == trade['requesting'] and t['requesting'] == requested
+               for t in view.get('trades') or []):
+            continue
+        trial = g.copy()
+        trial._u8('trade_give', 5)[i] += 1
+        logits, _ = policy.logits(trial.observation(seat[me]), hidden)
+        if logits[ACCEPT] > logits[DECLINE]:
+            return dict(type='proposeTrade', counterTo=trade['tradeId'], offering=trade['requesting'],
+                        requesting=requested)
+    return None
+
+
+def rollout(policy, g, hidden, view, bmap, me, seat, mode, trade, pick, rules=None):
     """Play GoodSettler sub-steps in the mirror until one OpenHex action results.
 
     ``pick(step, logits, legal, gs_legal)`` returns the sub-action (argmax for play, a constrained choice for
     teacher forcing). Returns (OpenHex action, [(sub-action, argmax, n_legal)], hidden, fallbacks)."""
     steps, fallbacks, discard = [], 0, [0] * 5
     i_me = seat[me]
+    initial = hidden
     for _ in range(120):
         gs_legal = g.compute_mask()
         legal = openhex_filter(g, view, me, gs_legal, mode, trade)
         obs = g.observation(i_me)
         logits, hidden = policy.logits(obs, hidden)
         raw = int(np.argmax(np.where(gs_legal, logits, -np.inf))) if gs_legal.any() else None
+        if rules is not None and pick is argmax_pick:
+            legal = rules.filter(g, i_me, legal)
         a = pick(len(steps), logits, legal, gs_legal)
+        if rules is not None:
+            if pick is argmax_pick and not rules.admit(g, i_me, a)[0]:
+                legal[a] = False
+                a = choose(logits, legal)
+            rules.observe(g, i_me, a)
+            if a == DECLINE and pick is argmax_pick:
+                proposal = counter(policy, g, initial, trade, view, me, seat)
+                if proposal:
+                    return proposal, [(a, a, int(legal.sum()))], hidden, fallbacks
         if raw is not None and not legal[raw] and a != raw:
             fallbacks += 1
         steps.append((a, choose(logits, legal), int(legal.sum())))
@@ -574,6 +616,8 @@ class Service:
 
     def _setup(self, req):
         st = self.game(req['id'], req['board'])
+        if req.get('online') and 'rules' not in st:
+            st['rules'] = OnlineRules()
         view, me, mode = req['view'], req['color'], req.get('mode', 'turn')
         turn = (view.get('turnNumber'), view.get('currentPlayer'))
         if turn != st['turn']:
@@ -589,7 +633,7 @@ class Service:
         st, view, me, mode, trade, g, seat = self._setup(req)
         forced = int(g.compute_mask().sum()) <= 1
         action, steps, st['hidden'], fallbacks = rollout(self.policy, g, st['hidden'], view, st['map'], me, seat,
-                                                         mode, trade, argmax_pick)
+                                                         mode, trade, argmax_pick, st.get('rules'))
         st['compose'] += sum(1 for a, _, _ in steps if GIVE <= a <= OPEN)
         return {'action': action, 'gs': [a for a, _, _ in steps], 'fallbacks': fallbacks, 'forced': forced,
                 'upstream_ms': (perf_counter() - started) * 1000}
@@ -601,7 +645,7 @@ class Service:
             req['logged']['type'] == 'stealFromPlayer' and len(view['pendingAction']['targets']) == 1)
         started = perf_counter()
         pred, psteps, predicted_hidden, fallbacks = rollout(self.policy, g.copy(), st['hidden'], view, st['map'], me, seat,
-                                             mode, trade, argmax_pick)
+                                             mode, trade, argmax_pick, copy.deepcopy(st.get('rules')))
         ms = (perf_counter() - started) * 1000
         logged = req['logged']
         # Countering declines the original terms. There is no upstream
@@ -610,7 +654,7 @@ class Service:
         pick = forcing_pick(equivalent, st['map'], seat, view, me)
         try:
             _, fsteps, st['hidden'], _ = rollout(self.policy, g, st['hidden'], view, st['map'], me, seat, mode,
-                                                 trade, pick)
+                                                 trade, pick, st.get("rules"))
             force_error = None
         except ForceError as exc:
             fsteps, force_error = [], str(exc)

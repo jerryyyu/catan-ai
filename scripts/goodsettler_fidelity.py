@@ -32,7 +32,7 @@ def select(archive):
 
 
 def score(job):
-    path, colors = job
+    path, colors, online = job
     data = path.read_bytes()
     replay = json.loads(data)
     result = dict(game=path.stem, sha256=hashlib.sha256(data).hexdigest())
@@ -53,7 +53,7 @@ def score(job):
             mode = 'confirm'
         req = request(path.stem + color, color, seat_view(to_json(state), color), board, mode,
                       logged.get('counterTo', logged.get('tradeId')))
-        decisions.append(dict(req, op='replay', logged=logged))
+        decisions.append(dict(req, op='replay', logged=logged, online=online))
 
     try:
         fold(replay, record, keep_turns=set())
@@ -103,8 +103,9 @@ def main():
     parser.add_argument('archive', type=Path)
     parser.add_argument('out', type=Path)
     parser.add_argument('--workers', type=int, default=1)
+    parser.add_argument('--online', action='store_true')
     args = parser.parse_args()
-    jobs = select(args.archive)
+    jobs = [(path, colors, args.online) for path, colors in select(args.archive)]
     args.out.mkdir(parents=True)
     start = time.monotonic()
     results = []
@@ -113,7 +114,7 @@ def main():
             print(json.dumps(row), file=f, flush=True)
             results.append(row)
             print(len(results), '/', len(jobs), row['game'], flush=True)
-    summary = dict(summarize(results), workers=args.workers, seconds=time.monotonic() - start,
+    summary = dict(summarize(results), workers=args.workers, online=args.online, seconds=time.monotonic() - start,
                    source=subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
                    upstream=SOURCE, weights=WEIGHTS)
     (args.out / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
