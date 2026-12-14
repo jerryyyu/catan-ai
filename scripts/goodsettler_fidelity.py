@@ -46,11 +46,13 @@ def score(job):
             return
         logged = _action_to_json(action)
         mode = 'turn'
-        if action.type in ('acceptTrade', 'rejectTrade') or (action.type == 'confirmTrade' and not action.partner):
+        if (logged.get('counterTo') is not None or action.type in ('acceptTrade', 'rejectTrade')
+                or (action.type == 'confirmTrade' and not action.partner)):
             mode = 'respond'
         elif action.type in ('confirmTrade', 'cancelTrade'):
             mode = 'confirm'
-        req = request(path.stem + color, color, seat_view(to_json(state), color), board, mode, logged.get('tradeId'))
+        req = request(path.stem + color, color, seat_view(to_json(state), color), board, mode,
+                      logged.get('counterTo', logged.get('tradeId')))
         decisions.append(dict(req, op='replay', logged=logged))
 
     try:
@@ -61,7 +63,10 @@ def score(job):
     rows = []
     try:
         for req in decisions:
-            rows.append(dict(worker.call(req), logged=req['logged']))
+            try:
+                rows.append(dict(worker.call(req), logged=req['logged']))
+            except RuntimeError as exc:
+                raise RuntimeError(f"{path.stem} decision {len(rows)} {req['logged']}: {exc}") from exc
     finally:
         for color in colors:
             worker.call(dict(op='close', id=path.stem + color))

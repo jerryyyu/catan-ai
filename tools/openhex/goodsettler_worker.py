@@ -435,7 +435,11 @@ def rollout(policy, g, hidden, view, bmap, me, seat, mode, trade, pick):
                         'resources': {RES[r]: n for r, n in enumerate(discard) if n}}, steps, hidden, fallbacks
             continue
         if a == KNIGHT:
-            g.step(a)
+            if g.step(a):
+                # Taking Largest Army can end the upstream game immediately.
+                # OpenHex still needs the robber hex in this atomic action.
+                g._state[g.O['phase']] = PHASE_MAIN
+                refresh_mask(g)
             continue
         if ROBBER <= a < STEAL and steps[:-1] and steps[-2][0] == KNIGHT:
             return {'type': 'playKnight', 'location': bmap.hpoint(a - ROBBER)}, steps, hidden, fallbacks
@@ -600,7 +604,10 @@ class Service:
                                              mode, trade, argmax_pick)
         ms = (perf_counter() - started) * 1000
         logged = req['logged']
-        pick = forcing_pick(logged, st['map'], seat, view, me)
+        # Countering declines the original terms. There is no upstream
+        # counter action, so advance the responder GRU once on that offer.
+        equivalent = {'type': 'rejectTrade'} if logged.get('counterTo') is not None else logged
+        pick = forcing_pick(equivalent, st['map'], seat, view, me)
         try:
             _, fsteps, st['hidden'], _ = rollout(self.policy, g, st['hidden'], view, st['map'], me, seat, mode,
                                                  trade, pick)
