@@ -3,7 +3,7 @@
   "name": "r14-heldout",
   "role": "dev",
   "role_note": "role 'dev' is the arena's mechanism for a gated, admitted, power-checked declaration (tools/openhex/arena.py refuses gates under any other role; scripts/openhex_arena.bind_tiles admits float32 only for it). The stage is a held-out confirmation, following the evaluator held-outs' convention (experiments/p1-heldout.json, value-arms-heldout.json, tiles-heldout.json): fresh seeds disjoint from every DEV block, a fixed bar declared before any game, one run, no re-test without a new owner decision.",
-  "status": "predeclared",
+  "status": "ready",
   "status_note": "The arena refuses any status but 'ready'. Jerry flips status to 'ready' (no other field changes) to launch; until then no game under this declaration exists or may be produced. --admit-only (which plays only the 8-game native float32 trace qualification, no arena game) is allowed now.",
   "stage": "heldout (confirmatory, before any promotion decision; paired OpenHex arena STRENGTH confirmation in two fields; control = Release 13 planner_hybrid_158k): Release 14 candidate (Release 13 + OpenHex card counting #336 + D1+D2 dev-card play #335/D12) vs Release 13",
   "declared": "2026-12-13, before any game of this declaration. Only unit/equivalence tests (tests/test_r14_seat.py: 2 seeded arena games per equivalence vs native:random, not measurements) and the admission trace qualification were played.",
