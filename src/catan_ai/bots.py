@@ -46,6 +46,10 @@ DEVCARD = {
 # Arena candidate only; never served.
 NO_OFFER = ('planner_hybrid_158k_no_offer',)
 
+# Release 14 with the opt-in two-turn lookahead (src/catan_ai/multiturn_planner.py, experiments/multiturn-v1-dev.json).
+# Arena candidate only; never served.
+MULTITURN = ('planner_hybrid_158k_d12_l2',)
+
 
 class Policy(Protocol):
     def choose(self, game: Game, seat: int) -> dict: ...
@@ -257,6 +261,9 @@ def _make_policy(name: str, seed: int) -> Policy:
     if name in DEVCARD:
         from .devcard_planner import make as make_devcard
         return make_devcard(DEVCARD[name], rng)
+    if name in MULTITURN:
+        from .multiturn_planner import make as make_multiturn
+        return make_multiturn(rng)
     if name in NO_OFFER:
         from .no_offer import make as make_no_offer
         return make_no_offer(rng)

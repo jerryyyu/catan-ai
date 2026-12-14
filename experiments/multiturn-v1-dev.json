@@ -1,0 +1,181 @@
+{
+  "kind": "openhex-arena",
+  "name": "multiturn-v1-dev",
+  "role": "dev",
+  "status": "predeclared",
+  "status_note": "The arena refuses any status but 'ready'. The status flips to 'ready' (no other field changes) after Codex review of this declaration; until then no game under it exists or may be produced. --admit-only (the 8-game native float32 trace qualification, no arena game) is allowed now. RECOMMENDATION (docs/MULTITURN.md \u00a71.3): do not flip. The offline horizon diagnosis found Release 14's net already prefers the arm that wins at near-city decisions (buying beats saving by 6.1 pp, seed-clustered SE 1.8), and the prototype's most frequent change (buy -> end_turn, 9 of 32 changes in the probe) is that losing direction on average. The declaration is kept complete so the owner can still run it.",
+  "stage": "DEV screen (paired OpenHex arena STRENGTH screen, F-crl gated, F-prod reported): the two-turn lookahead (docs/MULTITURN.md, prototype L2) on the Release 14 seat vs the Release 14 seat",
+  "declared": "2026-12-14, before any arena game of this declaration. Only unit/equivalence tests (tests/test_multiturn_planner.py), the offline horizon diagnosis (runs/multiturn-horizon-v1.json, native self-play, seeds 16710000+64) and the offline change-rate/latency probe (runs/multiturn-probe-v1.json, seeds 16710100+32) were played; none is an arena game or a strength measurement.",
+  "amendments": [],
+  "decision": "Jerry 2026-12-14: multi-turn planning approved as the main project toward #1 on the OpenHex 4p ladder; this is its cheapest first test (docs/MULTITURN.md, 'Recommended first prototype').",
+  "hypothesis": "Pricing a kept hand one chance layer past end_turn (our next roll and the three opponent rolls before it, opponents passing) instead of by the T12s value of the end-of-turn afterstate alone raises the Release 14 seat's win rate against catanrl by at least +1.5 pp.",
+  "candidate": "plugin:tools.openhex.decide_counted:make_mt_seat:checkpoints/u158 = Release 14 (planner_hybrid_158k_d12: Release 13 u158 export and pins via hybrid_serving.resolve, picker {width 4, depth 5, prior_weight .05, max_penalty .15}, D1+D2 dev-card play) with catan_ai.multiturn_planner.MultiTurnMixin (switch L: TOP_PLANS 4, SAMPLES 24, NEXT_PLANS 12, NEXT_ROADS 2, MARGIN .05) in front, inside the strict openhex-card-counting-v2 CountedBridge (decide_counted.policy_seat, the constructor the Release 14 seat uses). Policy name planner_hybrid_158k_d12_l2.",
+  "control": "plugin:tools.openhex.decide_counted:make_r14_seat:checkpoints/u158 (the Release 14 seat as served on the ladder: planner_hybrid_158k_d12 behind the same strict counted bridge)",
+  "policy_identity_note": "Arena admission seals plugin seats by artifact pin only. make_mt_seat refuses any argument but checkpoints/u158 and runs decide_counted.MT_POLICY = planner_hybrid_158k_d12_l2 (bots.MULTITURN -> multiturn_planner.make, which builds Release 14 through devcard_planner.compose over hybrid_serving.resolve, raising on any other weights); scripts/openhex_arena._ours_policies resolves both plugin seats through decide_counted.seat_policy, so both are float32-qualified and attested in admission like ours seats. tests/test_multiturn_planner.py asserts: lookahead off plays Release 14 move for move (native); the seat with counting off equals ours:planner_hybrid_158k_d12_l2; the seat with MT_POLICY swapped for Release 14 equals the Release 14 seat (arena, every submitted action); the seat counts strictly.",
+  "family": {
+    "multiplicity_note": "One gated field (F-crl), family of one: one-sided alpha .05. F-prod is reported, never gated."
+  },
+  "multiplicity": 1,
+  "seeds": [
+    16700000,
+    1024
+  ],
+  "seed_check": "Batched scan after git fetch origin 2026-12-14 (every refs/remotes/origin/*:experiments/*.json blob read once through git cat-file --batch and parsed with check_seed_blocks.declared; each arena 'seeds' block widened to 4 rotations): 397 remote refs, 402-407 unique blobs, 630 intervals (rescanned after the second fetch), 0 overlaps with 16700000-16719999 (arena block 16700000+1024 x 4 rotations to 16704095, qualification 16704096+8, offline blocks below). Nearest declared at the rescan: 16618455 below, 19810000 above. Outside 16500000-16540000; origin/claude/d3-card-trade did not exist at the scan, and a concurrent scan of 16600000-16640000 (likely its pick) was avoided. scripts/check_seed_blocks.py --tree passes (tests/test_multiturn_planner.py). Rerun after git fetch origin before the status flips.",
+  "tiles_dtype": "float32",
+  "tiles_accel": true,
+  "tiles_qualification": {
+    "seed": 16704096,
+    "games": 8,
+    "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles, run by admission and --admit-only): for each policy our seats run (planner_hybrid_158k_d12 and planner_hybrid_158k_d12_l2, both resolved from their counted plugin seats by _ours_policies), 8 seeded native self-play games' action traces (scripts/t14_preflight.traces) under float64 NumPy and float32 Accelerate must be identical, else admission refuses. The lookahead's chance outcomes are seeded by the public decision key and its budget is a count, not a clock, so its traces are deterministic. Seeds 16704096-16704103: adjacent to and disjoint from the arena block x 4 rotations."
+  },
+  "max_actions": 5000,
+  "ladder_config": {
+    "victory_points": 10,
+    "discard_limit": 7,
+    "num_players": 4,
+    "robber_mode": "normal",
+    "dice_mode": "random"
+  },
+  "fields": {
+    "F-crl": "3x catanrl-greedy: the qualified pinned public catanrl 4p release in its OpenHex v2 tight-batch seat (tools/openhex/catanrl.py; docs/CONTRACT.md 'Greedy seat for new screens'). PRIMARY (gated).",
+    "F-prod": "3x the Release 14 seat (make_r14_seat). Reported, not gated."
+  },
+  "artifacts": {
+    "r13": {
+      "stem": "checkpoints/u158",
+      "npz_sha256": "0f60c29f02fcf25a9c4444062bb6394ca7e14bf879ae4e3652a20c18e653c7b4",
+      "meta_sha256": "00453f286a71ed2fb2d01a4b2bac16487a4b6b763ea1414fc328ed5c0092181a"
+    }
+  },
+  "matchups": [
+    {
+      "name": "crl-arm",
+      "candidate": "plugin:tools.openhex.decide_counted:make_mt_seat:checkpoints/u158",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+      ]
+    },
+    {
+      "name": "crl-ctl",
+      "candidate": "plugin:tools.openhex.decide_counted:make_r14_seat:checkpoints/u158",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+      ]
+    },
+    {
+      "name": "prod-arm",
+      "candidate": "plugin:tools.openhex.decide_counted:make_mt_seat:checkpoints/u158",
+      "opponents": [
+        "plugin:tools.openhex.decide_counted:make_r14_seat:checkpoints/u158",
+        "plugin:tools.openhex.decide_counted:make_r14_seat:checkpoints/u158",
+        "plugin:tools.openhex.decide_counted:make_r14_seat:checkpoints/u158"
+      ]
+    },
+    {
+      "name": "prod-ctl",
+      "candidate": "plugin:tools.openhex.decide_counted:make_r14_seat:checkpoints/u158",
+      "opponents": [
+        "plugin:tools.openhex.decide_counted:make_r14_seat:checkpoints/u158",
+        "plugin:tools.openhex.decide_counted:make_r14_seat:checkpoints/u158",
+        "plugin:tools.openhex.decide_counted:make_r14_seat:checkpoints/u158"
+      ]
+    }
+  ],
+  "analysis": {
+    "alpha": 0.05,
+    "variance_floor": 0.25
+  },
+  "pairing": "scripts/openhex_arena.py --verdict: seed-clustered paired normal per field (<field>-arm vs <field>-ctl), one-sided alpha .05, SD floor .25, identical seeds, lineups, source and backend; clean tree required (gate_eligible)",
+  "gates": [
+    {
+      "field": "F-crl",
+      "candidate": "crl-arm",
+      "control": "crl-ctl",
+      "min_lcb": 0.0,
+      "min_point": 0.015,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.03,
+      "planning_sigma": 0.27,
+      "meaning": "MULTITURN GATE (two-turn lookahead vs Release 14) in F-crl: paired point lift >= +1.5 pp and paired LCB > 0 at one-sided alpha .05 (family of one), 0 rejected actions, per-decision p95 <= 2 s."
+    }
+  ],
+  "reported": [
+    {
+      "field": "F-prod",
+      "candidate": "prod-arm",
+      "control": "prod-ctl"
+    }
+  ],
+  "reported_reading": "F-prod (vs 3x Release 14) is reported with its paired interval for the record only. A lookahead that wins F-crl but loses F-prod by more than its interval is flagged in the result for the owner before any held-out, not re-gated.",
+  "gate_rule": "PASS only if the F-crl gate passes (tools/openhex/arena.verdict: gate_eligible, lcb, point, p95_ms, rejected_actions). Fixed now, never changed after any result. One run; a FAIL is a result.",
+  "power": {
+    "power": 0.8,
+    "alternative_effect": 0.03,
+    "planning_sigma": 0.27,
+    "gates": {
+      "F-crl": {
+        "alternative": 0.03,
+        "planning_sigma": 0.27,
+        "pass_probability_at_1024": 0.9623,
+        "pass_probability_at_+0.025": 0.882,
+        "pass_probability_at_+0.02": 0.7233,
+        "pass_probability_at_bar_+0.015": 0.5,
+        "point_threshold_at_1024": 0.015
+      }
+    },
+    "joint_pass_probability_at_alternative": 0.9623,
+    "joint_pass_probability_at_bar": 0.5,
+    "required_seeds_for_0.8_at_alternative": 512,
+    "alternative_source": "Bounded deeper searches over the same value family moved DEV win rate +2 to +4 pp when they helped (exact-screen-v2 +2.1 to +4.3 pp; finish-next-dev-v2 +1.6 to +2.0 pp; pv2_tiles precise +4.4 pp; docs/MULTITURN.md 'What failed before'). The alternative +3 pp is the middle of that range; 1024 seeds keep pass probability .88 at +2.5 pp and .72 at +2 pp.",
+    "planning_sigma_source": "As devcard-d2-dev: paired per-seed SD (tools/openhex/arena.pair) of every candidate-vs-control pair in the latest completed two-field arena receipts, /Users/jerryyu/catan-receipts/critic-trades-v1 (1024 seeds each): prod 0.183-0.196, crl 0.211-0.220. scripts/screen_power.py reads evaluator receipts only, so the arena pairs were read directly. Planned at 0.27: above every measured SD and the 0.25 floor.",
+    "method": "catan_ai.power.family_pass_probability, paired_normal, one panel (F-crl), multiplicity 1 (alpha .05), gate {minimum_paired_win_lift 0.015, minimum_paired_lcb 0} at true lift 0.03, variance floor .25; enforced at admission by tools/openhex/arena.check_power (refuses below power). scripts/screen_power.py reads evaluator receipts only; the arena SDs were read from the arena pairs directly (planning_sigma_source).",
+    "note": "1024 seeds. At 1024 seeds LCB > 0 needs +1.50 pp, equal to the point bar."
+  },
+  "transfer_check": "Arena results here are OpenHex-bridge results. A native (engine-native) transfer check before any promotion follows the Release 14 precedent and is the owner's call; this declaration does not run it.",
+  "admission": {
+    "enforced_by": "scripts/openhex_arena.py -> bind_tiles then tools/openhex/arena.admit before any game (rc 2 on refusal)",
+    "checks": "the r13 artifact (checkpoints/u158) matches its pins; both plugin seats name that declared stem; every ours policy loads under CATAN_ARENA_STRICT=1 (hybrid_serving.resolve re-verifies the u158 export, its metadata and the hash-pinned joint_* / tools.openhex dependencies); every catanrl seat is verified by tools/openhex/catanrl.identity and sealed; the seed count reaches power.power; tiles: CATAN_TILES_ACCEL=1, the verified Accelerate binary active and recorded, and the float64/float32 trace qualification passes for planner_hybrid_158k_d12 and planner_hybrid_158k_d12_l2; then every policy is built float32 and attested. The candidate's admission_identity carries lookahead 'L2 top4 s24 n12 r2 m0.05'.",
+    "admit_only": "CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_arena.py --admit-only experiments/multiturn-v1-dev.json",
+    "launch": "CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_arena.py --config experiments/multiturn-v1-dev.json --out runs/multiturn-v1-dev --workers 30",
+    "verdict": "python scripts/openhex_arena.py --verdict experiments/multiturn-v1-dev.json runs/multiturn-v1-dev --out runs/multiturn-v1-dev/verdict.json",
+    "local_install": "the launching tree needs checkpoints/u158.npz and .meta.json (Release 13, never committed), the t12s and P1 exports, the local OpenHex reference (runs/external/openhex) and the untracked catanrl install (runs/external/catanrl, runs/external/catanrl-openhex-v2, runs/catanrl-local-critics/critic-v1.py) or admission refuses."
+  },
+  "source": "Runs from a clean checkout of the commit carrying this declaration (gate_eligible requires a clean tree).",
+  "latency": {
+    "gate": "per-decision p95 <= 2000 ms for the gated candidate (arena.verdict)",
+    "reference": "Offline probe (runs/multiturn-probe-v1.json, 16 native games, Cython, float64, lookahead seat vs 3x Release 14, Mini): per-decision p50 1.0 ms, p95 253 ms, p99 386 ms, max 531 ms over 1584 decisions. Release 14 alone: p99 about 40 ms native; counted R13 ours p95 80.8 ms on the bridge."
+  },
+  "cost": "4 matchups x 1024 seeds x 4 rotations = 16,384 games. Release 14 reference (r14-heldout): several hours on ultra x 30; the lookahead seat adds roughly its p50 latency per decision (runs/multiturn-probe-v1.json) on one seat in two of the four matchups.",
+  "limitations": "Prototype opponent model: opponents pass between our turns (no builds, no robber placement, no trades); their rolls still pay everyone. Our 7-discards drop the most plentiful cards, not the served discard policy. Next-turn plans are one build, a purchase, the two best roads, or one bank/port trade then a build; no dev-card play next turn. Only the release's four best plans of this turn are re-scored, and dev-play / steal plans are left to D2. Shared chance outcomes (24 samples) are common to every plan, so the comparison is paired but the absolute values carry sampling noise of about +/-0.1 logit.",
+  "consequence": "PASS: the horizon hypothesis earns the next step in docs/MULTITURN.md (opponent model, more samples, held-out). FAIL: recorded as a result; the design doc's diagnosis and the probe decide between a better opponent model and search-then-distill.",
+  "precision": "float32 on Apple Accelerate for the T12s value net and the P1 placement net in both arms (#323 default for new runs). Bound only by this declaration; qualified by the matched trace control (tiles_qualification) and attested per seat. The Release 13 joint policy prior (torch) is unchanged. Candidate and control share precision.",
+  "note": "Predeclared 2026-12-14 before any arena game.",
+  "offline_blocks": {
+    "horizon_diagnosis": {
+      "seeds": [
+        16710000,
+        64
+      ],
+      "receipt": "runs/multiturn-horizon-v1.json"
+    },
+    "change_rate_probe": {
+      "seeds": [
+        16710100,
+        32
+      ],
+      "used": 16,
+      "receipt": "runs/multiturn-probe-v1.json"
+    },
+    "unit_tests": {
+      "seeds": [
+        16719990,
+        4
+      ]
+    }
+  }
+}
