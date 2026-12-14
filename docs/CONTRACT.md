@@ -22,6 +22,15 @@ ran float32 Tiles with matched 8-game trace qualification). It plays as a new 4p
 keeps its rating and record and is paused (no daemon, out of the queue). Solo games are unchanged (Release 13).
 Rollback seats: `--release r13`, `--release t9`. See [release 14](AI_POLICIES.md#release-14).
 
+Release 15 (owner promotion 2026-12-14, "Yes let's promote release 15", after a held-out PASS, #449) is Release 14
+with only its actions-phase value net replaced by the T15 arm t15c (local export, npz e4781540…, pinned in
+`scripts/value_swap_seat.PINS`, never committed). Held-out vs Release 14 on 2,112 fresh seeds × 4 rotations: vs 3×
+catanrl (the gate) 22.46% vs 18.63%, **+3.82 pp, LB +2.92**; vs 3× Release 14 (reported) +2.76 pp, LB +1.86; p95
+43 ms; 0 truncations, rejected actions and bridge errors; one catanrl `ReplayError` crash in the control arm, verdict
+eligible (verdict sha256 12eaf1ad…). It is served by `scripts/openhex_daemon.py --release r15` (opt-in, non-strict
+counted bridge, float64), but it is **not on the OpenHex ladder yet**. Its ladder bot is not registered, pending
+Jerry's go-ahead, and the default ladder seat stays `--release r14`. See [release 15](AI_POLICIES.md#release-15).
+
 ## Previous solo default
 
 - **Policy:** `planner_pv2_tiles_va_p1_oh_et_t12s` (P1+E+T+t12s) for new solo web and API games, promoted by the owner
