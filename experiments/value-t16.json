@@ -1,0 +1,159 @@
+{
+ "name": "value-t16",
+ "status": "predeclared",
+ "status_note": "No training or gate run under this declaration until runs/value-data-catanrl-tiles-all/DONE.json exists (experiments/value-data-catanrl-tiles-all.json, itself predeclared: Jerry flips it to ready). Nothing under this declaration has been generated or trained.",
+ "stage": "offline gate (T16: t15c's exact recipe with all 380,000 catanrl corpus train games instead of 200,000, held in RAM as compact rows)",
+ "decision": "Jerry 2026-12-14 approved the compaction ('Yea let's try the compaction'). t15c (value-t15c.json) capped catanrl at 200,000 of the corpus's 380,000 train games only for memory (its memory_note: ~88 GiB peak for all of them on ultra's 96 GiB). t15c is the value net of Release 15 (r15-heldout #449 PASS, +3.82 pp vs catanrl). T16 asks whether the other 180,000 games add to that, with nothing else changed.",
+ "amends": {
+  "declaration": "value-t15c.json",
+  "sha256_note": "value-t15c.json is unchanged (sha256 fbab5374..., the config_sha256 recorded in Ultra runs/value-t15c-v1/t15c-train.json, so value_arms_gate.load_control accepts the t15c checkpoint as the control)."
+ },
+ "reference": {
+  "pt": "value-t12-v1/t12s.pt",
+  "pt_sha256": "570f2b3db7d51c02ab67ecb16c890b06bd8507a0e1f186b05d332f42d89bbb6e",
+  "npz_sha256": "ce4d40a8f3fced3ef6fee01082f67c4a50dfc12e1e3374818588cbcad26a7b3e",
+  "note": "the served t12s (src/catan_ai/value_arms_serving.py T12_ARMS['t12s'] pt sha; RELEASE_NPZ['t12s'] npz, the value net of the served P1+E+T+t12s, release row 12, and of T14's producing policy). t15a warm-starts from it (weights, size and standardization); every arm is gated against it on the same rows."
+ },
+ "out_dir": "value-t16-v1",
+ "storage": "compact-u8f16",
+ "storage_note": "scripts/value_arms.py CompactRows: every column that is a whole number in [0, 255] (not -0.0) in every loaded row of every root is held as uint8, the rest as float16; the split is derived from the data at load (encoder v2 labels no column as a count or a fraction) and recorded in the train receipt and checkpoint (storage.integer_columns, its sha256 and per-root digests). Row indexing returns the stored float16 bits exactly, so standardization (on the fit rows), the 12-symmetry gather and every batch tensor equal the float16 path (tests/test_value_compact.py: decode, batch sequence, trained checkpoint). Measured on ultra (read-only, 2026-12-14): see memory_note.",
+ "roots": {
+  "original": {
+   "shards": "value-v2-100k-shards",
+   "declaration": "value-v2-100k.json"
+  },
+  "onpolicy": {
+   "shards": "value-v2-tiles-shards",
+   "declaration": "value-v2-tiles.json"
+  },
+  "t13": {
+   "shards": "value-data-t13-shards",
+   "declaration": "value-data-t13.json"
+  },
+  "t10": {
+   "shards": "value-v2-t10-shards",
+   "declaration": "value-v2-t10.json"
+  },
+  "t14a": {
+   "shards": "value-data-t14a-shards",
+   "declaration": "value-data-t14a.json"
+  },
+  "t14b": {
+   "shards": "value-data-t14b-shards",
+   "declaration": "value-data-t14b.json"
+  },
+  "catanrl": {
+   "shards": "value-data-catanrl-tiles",
+   "declaration": "value-data-catanrl-tiles.json"
+  },
+  "catanrl_all": {
+   "shards": "value-data-catanrl-tiles-all",
+   "declaration": "value-data-catanrl-tiles-all.json",
+   "validation_games": 0
+  }
+ },
+ "roots_note": "catanrl is t15c's root byte for byte (its shards reused, never regenerated: corpus train indices 0-199,999 as ids 90000000+; its last 5,000 train games stay held out of the fit and never choose the epoch, exactly as in t15c). catanrl_all is the other 180,000 corpus train games (indices 200,000-379,999, ids 90220000-90399999); validation_games 0 puts all of them in the fit. Together: every one of the corpus's 380,000 train games, 375,000 in the fit. The corpus's final test (90200000+20,000) and the unified lane's DEV (the milestone corpus) never enter training.",
+ "selection": [
+  "original",
+  "onpolicy",
+  "t13",
+  "t10",
+  "t14a",
+  "t14b"
+ ],
+ "selection_note": "the epoch is chosen on the same native validation rows as t15s (the last 5,000 train games of each native root); catanrl validation rows (its last 5,000 train games) are held out of the fit but never choose the epoch",
+ "common": {
+  "optimizer": "adamw",
+  "learning_rate": 0.0007,
+  "weight_decay": 0.05,
+  "schedule": "cosine",
+  "warmup_fraction": 0.03,
+  "augment": "one of the 12 hex symmetries per row per batch (encoder-v2 permutation applied before any structuring)",
+  "epochs": 12,
+  "batch": 4096,
+  "validation_games": 5000,
+  "seed": 0,
+  "epoch_selection": "lowest validation BCE of P(I win) on the last 5,000 train games of every selection root; never test"
+ },
+ "arms": {
+  "t16": {
+   "purpose": "t15c + the other 180,000 catanrl-Greedy corpus games (~3.82M rows; the only difference from t15c)",
+   "data": [
+    "original",
+    "onpolicy",
+    "t13",
+    "t10",
+    "t14a",
+    "t14b",
+    "catanrl",
+    "catanrl_all"
+   ]
+  }
+ },
+ "control": {
+  "arm": "t15c",
+  "declaration": "value-t15c.json",
+  "data": [
+   "original",
+   "onpolicy",
+   "t13",
+   "t10",
+   "t14a",
+   "t14b",
+   "catanrl"
+  ],
+  "note": "same recipe, roots, seed, epochs and selection rows; t16 adds only the catanrl_all root (and holds rows compactly, which changes no tensor)"
+ },
+ "gate": {
+  "reference_note": "t16 vs the served t12s on the same rows exactly as value-t15c.json gates t15c (tests, all_arms, capacity), plus t16 vs t15c (the matched control) on every native test root; game-clustered bootstrap, 1000 resamples, seed 31, one-sided 1st-percentile lower bound (scripts/value_arms_gate.py, unchanged settings).",
+  "tests": {
+   "original": -0.005,
+   "onpolicy": -0.005,
+   "t13": -0.005,
+   "t10": -0.005,
+   "t14b": 0.0
+  },
+  "all_arms": {
+   "original_test_lcb_gt": -0.005,
+   "onpolicy_test_lcb_gt": -0.005,
+   "xeval_margin": 0.002,
+   "xeval": "scripts/cross_eval_arch.py on runs/pv2-test-v2 (both receipts from this tree, no TTA, corpus recomputed): new pick - served >= reference pick - served - margin, new receipt eligible"
+  },
+  "capacity_arms": {
+   "arms": [
+    "t16"
+   ],
+   "gain_root": "t14b",
+   "gain_lcb_gt": 0.0
+  },
+  "control": {
+   "arm": "t15c",
+   "declaration": "value-t15c.json",
+   "tests": {
+    "original": -0.005,
+    "onpolicy": -0.005,
+    "t13": -0.005,
+    "t10": -0.005,
+    "t14b": -0.005
+   },
+   "note": "non-inferiority on all five native test roots: AUC(t16) - AUC(t15c) lower bound > -0.005 on each (the T15 margin, as t15c vs t15s). More catanrl must not hurt native positions (#351)."
+  },
+  "reported_tests": [
+   "catanrl"
+  ],
+  "reported_note": "catanrl test (the corpus final test: 20,000 games, ids 90200000+20000, never trained on) reported descriptively vs t12s and vs t15c, never gated.",
+  "selection": "t16 goes to the swap screen (experiments/value-swap-t16-r15-dev.json) only if it passes every check here AND its T14-test AUC point exceeds t15c's (the control comparison's t14b point difference > 0); otherwise the extra catanrl games did not help offline and Release 15 keeps t15c.",
+  "reported": [
+   "test AUC, log loss, ECE10 on every native test root and the catanrl test",
+   "paired AUC differences vs t12s and vs t15c with their lower bounds",
+   "params, chosen epoch, train seconds, peak RSS, the storage block (integer columns and digests, bytes per row)"
+  ],
+  "on_fail": "recorded; no swap screen for t16; Release 15 keeps t15c",
+  "on_pass": "not a promotion: it unlocks the predeclared swap screen value-swap-t16-r15-dev.json (t16 in Release 15 vs Release 15)."
+ },
+ "goodsettler_slot": "Reserved, no arm: GoodSettler-seat rows may later join as their own root under a separate declaration. That data plan is separate and blocked on the GoodSettler out-of-sample fidelity check; nothing here produces, reads or gates GoodSettler rows. Memory: at 1,430 B/row, every further 1M rows costs ~1.43 GB of the headroom below.",
+ "order": "ultra: (0) value-data-catanrl-tiles-all on CPU once Jerry flips it to ready (~19 min on 30 cores plus the serial corpus verify pass); (1) t16 on ultra MPS (python scripts/value_arms.py --config experiments/value-t16.json --arm t16 --runs runs --out runs/value-t16-v1 --device mps, launched through scripts/cython_run.py); (2) gate t16 against t12s and t15c; (3) on PASS, export t16 and finalize value-swap-t16-r15-dev.json.",
+ "memory_note": "Measured on ultra 2026-12-14 (fresh clone at aa8de59, read-only shards, one process per load, value_arms.load bounded path): t14a 1,138,223 rows: x 3.014 GB float16 (2,648 B/row), peak RSS 4.62 GB -> compact 1.628 GB (1,430 B/row), peak RSS 4.29 GB, load 2.0 s -> 23.3 s; catanrl 4,239,683 rows: x 11.227 GB -> 6.063 GB (1,430 B/row, -46.0%), peak RSS 12.52 GB -> 7.48 GB, load 6.9 s -> 68.2 s (two passes). Both roots: 1,218 integer / 106 fractional columns, the same list (integer_columns_sha256 e1040a069061793c29485663784c30c8f3d5ac93a57b1f76340e2dbc080adacb); every one of the 5,377,906 rows decoded bit-identical to its shard (0 differing). Projection: native train rows from the sidecars 27,340,284 + catanrl 4,239,683 + catanrl_all ~3,816,000 (180,000 x 21.20) = ~35.40M rows; x at 1,430 B/row = ~50.6 GB. t15c's receipt (31,579,967 rows, x 83.6 GB) peaked at 90.82 GB, i.e. ~7.2 GB beyond x; scaled by rows that is ~8.1 GB, so t16 peaks at ~58.7 GB (~54.7 GiB) vs ~94 GB float16 (would not fit). Headroom on ultra's 96 GiB (103.08 GB): 103.08 - 58.7 - 18.5 (Darkbloom) = ~25.9 GB. That meets the 25 GB floor only just: it is 24.1 GiB, and with Darkbloom at its RSS measured today (19.48 GB) it is ~24.9 GB. The ~8.1 GB non-x overhead is t15c's measured peak scaled, not measured for t16; the train receipt records peak_rss_bytes. Run with no other large-memory job on ultra (the CPU screen workers there are ~0.6 GB each).",
+ "cost_note": "Data: value-data-catanrl-tiles-all ~19 min on 30 ultra cores (180,000 games x ~0.19 s) plus the serial corpus verify pass. Training: t15c took 6,048 s on ultra MPS for 30.75M fit rows x 12 epochs; t16 fits ~34.48M rows -> ~6,800 s (~1.9 h) plus loading (~10-12 min for the two compact passes at the measured 16-20 s per 1M rows) and an unmeasured per-batch decode cost (one 4,096-row gather into float16, CPU). Gate: as t15c (minutes) plus cross_eval_arch.",
+ "note": "Predeclared 2026-12-14 before any catanrl_all row was produced or t16 trained. Same recipe, seed, epoch selection, gate and bootstrap as t15c; adds the catanrl_all root, the compact storage and the t15c control comparison. Weights stay local."
+}
