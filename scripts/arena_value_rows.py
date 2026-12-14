@@ -25,9 +25,12 @@ Gating (``check_gate``): the producer refuses unless the declaration's ``status`
 ``gating.goodsettler_strength`` is ``passed`` with an arena receipt on disk whose sha256 matches, produced from the
 declared strength config on a clean tree and the declared OpenHex engine, whose per-game rows are exactly the declared
 seeds x 4 rotations in the declared lineup within the declared acceptance, and whose GoodSettler win share and Wilson
-95% lower bound, recomputed from those rows, clear the declared bar. ``--measure N``
-plays N scratch games from the declared measurement block for cost and replay fidelity and writes a report without any
-row array; it needs no gate.
+95% lower bound, recomputed from those rows, clear the declared bar. ``--measure N`` plays the declared scratch games
+of the measurement block for cost and replay fidelity and writes a report without any row array; it needs no gate, so it
+is bounded instead (``measure_seeds``): N must be the declared positive ``measurement.games`` and the seeds it plays
+must be exactly the declared ``measurement.seed_set`` (the sparse set the seed-block check reserves), else it refuses
+before any worker starts. Codex HOLD on #456 @c373d38: an arbitrary N reached the tiles-qualification and strength
+blocks.
 
     CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- \\
         env CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python \\
@@ -81,6 +84,7 @@ def load_config(path):
     for split, (_, n) in cfg['split'].items():
         if n % cfg['lineup_cycle'] or n % cfg['shard_games']:
             raise ValueError(f'{split}: block size must be a multiple of the lineup cycle and the shard size')
+    measure_seeds(cfg, cfg['measurement']['games'])
     return cfg
 
 
@@ -274,7 +278,13 @@ def external_identity(cfg):
 
 
 def measure_indices(cfg, games):
-    """``games`` block positions that walk the lineups round-robin (each lineup's first slots in turn)."""
+    """Block positions of the declared measurement games, walking the lineups round-robin (each lineup's first slots in
+    turn). Refuses any ``games`` but the declared positive ``measurement.games``."""
+    declared = cfg['measurement'].get('games')
+    if not isinstance(declared, int) or isinstance(declared, bool) or declared <= 0:
+        raise GateRefused('measurement.games must be a declared positive count')
+    if not isinstance(games, int) or isinstance(games, bool) or games != declared:
+        raise GateRefused(f'--measure plays exactly the declared {declared} measurement games, not {games!r}')
     starts, at = [], 0
     for x in cfg['lineups'].values():
         starts.append((at, x['share']))
@@ -287,16 +297,26 @@ def measure_indices(cfg, games):
     return out
 
 
+def measure_seeds(cfg, games):
+    """The seeds ``--measure games`` plays, refused unless they are exactly the declared ``measurement.seed_set``."""
+    lo = cfg['measurement']['seed']
+    seeds = [lo + i for i in measure_indices(cfg, games)]
+    if seeds != cfg['measurement'].get('seed_set'):
+        raise GateRefused('the measurement seeds differ from the declared measurement.seed_set')
+    return seeds
+
+
 def run(cfg, out, workers, *, measure=None):
+    seeds = None if measure is None else measure_seeds(cfg, measure)   # refuse before any import, gate or worker
     import numpy as np
     from artifact_guard import producer_provenance
     from catan_ai.engine import BACKEND
     from openhex_replay_rows import write_shard
     from scripts.openhex_build import verify
     from tools.openhex.arena import source_revision
-    gate = None if measure else check_gate(cfg)
+    gate = None if seeds else check_gate(cfg)
     source = source_revision()
-    if BACKEND != 'cython' or (source['dirty'] and not measure):
+    if BACKEND != 'cython' or (source['dirty'] and not seeds):
         raise ValueError('a clean Cython producer is required')
     engine = verify()
     if engine['commit'] != cfg['openhex_commit']:
@@ -314,10 +334,9 @@ def run(cfg, out, workers, *, measure=None):
     try:
         with single_thread_blas(workers), \
                 concurrent.futures.ProcessPoolExecutor(max_workers=workers, mp_context=ctx) as pool:
-            if measure:
+            if seeds:
                 lo = cfg['measurement']['seed']
-                tasks = [(lo + i, i, cfg) for i in measure_indices(cfg, measure)]
-                results = list(pool.map(play, tasks, chunksize=1))
+                results = list(pool.map(play, [(s, s - lo, cfg) for s in seeds], chunksize=1))
                 report = {'kind': 'arena-value-rows-measurement', 'games': [r['game'] for r in results],
                           'native_replay_failures': 0, 'workers': workers, 'tiles': tiles,
                           'catanrl': catanrl_identity, 'source': source, 'openhex': engine,
@@ -367,7 +386,7 @@ def main(argv=None):
     parser.add_argument('--out', type=Path)
     parser.add_argument('--workers', type=int, default=4)
     parser.add_argument('--measure', type=int, default=None,
-                        help='play N scratch games of the measurement block; report cost, write no rows')
+                        help='play the N (= measurement.games) declared scratch games; report cost, write no rows')
     parser.add_argument('--check', action='store_true', help='only check the gates (rc 2 when refused)')
     args = parser.parse_args(argv)
     cfg = load_config(args.config)

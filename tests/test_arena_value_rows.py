@@ -42,7 +42,63 @@ def test_lineups_hold_the_declared_shares_and_mixes():
             assert labels == ['r15', 'gs', 'gs', 'gs']
     assert {labels[1:].count('gs') for name, labels, _ in seen if name == 'r15-mix'} == {1, 2, 3}
     assert avr.lineup(cfg, lo + 7, 7) == seen[7]            # seed-determined
-    assert sorted(avr.measure_indices(cfg, 3)) == [0, 12, 17]
+
+
+# The 24 games of the existing measurement report runs/gs-measure-r15/measurement.json (sha256 ed416caa...), in play
+# order with their lineups and candidate rotations, copied from its per-game rows. That report stands unchanged.
+MEASURED = [(17200000, 'r15-mix'), (17200012, 'gs4'), (17200017, 'r15-gs3'), (17200001, 'r15-mix'), (17200013, 'gs4'),
+            (17200018, 'r15-gs3'), (17200002, 'r15-mix'), (17200014, 'gs4'), (17200019, 'r15-gs3'),
+            (17200003, 'r15-mix'), (17200015, 'gs4'), (17200037, 'r15-gs3'), (17200004, 'r15-mix'), (17200016, 'gs4'),
+            (17200038, 'r15-gs3'), (17200005, 'r15-mix'), (17200032, 'gs4'), (17200039, 'r15-gs3'),
+            (17200006, 'r15-mix'), (17200033, 'gs4'), (17200057, 'r15-gs3'), (17200007, 'r15-mix'), (17200034, 'gs4'),
+            (17200058, 'r15-gs3')]
+
+
+def test_measurement_plays_exactly_the_declared_seed_set():
+    """Codex HOLD on #456 @c373d38: an arbitrary --measure N reached the tiles-qualification and strength blocks."""
+    cfg = avr.load_config(EXP / 'value-data-gs.json')
+    m = cfg['measurement']
+    assert m['games'] == 24 and m['seed_set'] == [s for s, _ in MEASURED]
+    seeds = avr.measure_seeds(cfg, 24)
+    assert seeds == [s for s, _ in MEASURED]
+    assert [avr.lineup(cfg, s, s - m['seed'])[0] for s in seeds] == [name for _, name in MEASURED]
+    assert max(seeds) == 17200058 < cfg['tiles_qualification']['seed'] < _load('goodsettler-strength-v1.json')['seeds'][0]
+    for games in (181, 4503, 0, -1, 3, 23, 25, True, None, 24.0):   # 181 and 4503 are Codex's repros
+        with pytest.raises(avr.GateRefused, match='measure'):
+            avr.measure_indices(cfg, games)
+        with pytest.raises(avr.GateRefused):
+            avr.measure_seeds(cfg, games)
+    for mutate in ({'games': 0}, {'games': -24}, {'games': True}, {'games': None}):
+        bad = copy.deepcopy(cfg)
+        bad['measurement'].update(mutate)
+        with pytest.raises(avr.GateRefused, match='positive'):
+            avr.measure_indices(bad, mutate['games'])
+
+
+@pytest.mark.parametrize('seed_set', [None, [s for s, _ in MEASURED][:-1], [s for s, _ in MEASURED][::-1],
+                                      [s for s, _ in MEASURED][:-1] + [17200100]])
+def test_load_config_refuses_a_seed_set_other_than_the_measured_one(tmp_path, seed_set):
+    cfg = _load('value-data-gs.json')
+    cfg['measurement']['seed_set'] = seed_set
+    (tmp_path / 'c.json').write_text(json.dumps(cfg))
+    with pytest.raises(avr.GateRefused, match='seed_set'):
+        avr.load_config(tmp_path / 'c.json')
+
+
+@pytest.mark.parametrize('games', [181, 4503, 0])
+def test_a_refused_measurement_starts_no_worker(tmp_path, monkeypatch, games):
+    def never(*args, **kwargs):
+        raise AssertionError('reached the gate, the engine or the worker pool')
+    monkeypatch.setattr(avr.concurrent.futures, 'ProcessPoolExecutor', never)
+    monkeypatch.setattr(avr, 'check_gate', never)
+    monkeypatch.setattr(avr, 'bind_r15_tiles', never)
+    monkeypatch.setattr(avr, 'play', never)
+    cfg = avr.load_config(EXP / 'value-data-gs.json')
+    with pytest.raises(avr.GateRefused, match='measure'):
+        avr.run(cfg, tmp_path / 'out', 1, measure=games)
+    assert avr.main(['--config', str(EXP / 'value-data-gs.json'), '--out', str(tmp_path / 'out'),
+                     '--measure', str(games)]) == 2
+    assert not (tmp_path / 'out').exists()
 
 
 def test_declaration_rows_match_the_catanrl_and_native_convention():
@@ -284,3 +340,18 @@ def test_gs_blocks_are_free_in_this_tree():
         assert not overlaps(lo, lo + 4 * n + 8 - 1, tree=str(ROOT), own=own)[1]
     for lo, n in _load('value-data-gs.json')['split'].values():
         assert not overlaps(lo, lo + n - 1, tree=str(ROOT), own=own)[1]
+    for seed in _load('value-data-gs.json')['measurement']['seed_set']:
+        assert not overlaps(seed, seed, tree=str(ROOT), own=own)[1]
+
+
+def test_seed_check_reserves_the_sparse_measurement_set():
+    from scripts.check_seed_blocks import declared, overlaps
+    seen = overlaps(0, 0, tree=str(ROOT))[0]
+    mine = {(a, z) for a, z, f in seen if f == 'value-data-gs.json'}
+    for seed, _ in MEASURED:                              # every measured seed, including 17200032-58 beyond seed+games
+        assert (seed, seed) in mine
+        assert any(f == 'value-data-gs.json' for *_, f in overlaps(seed, seed, tree=str(ROOT))[1])
+    assert (17200000, 17200023) in mine                   # the [seed, seed + games - 1] interval is still reserved
+    assert declared({'seed_set': [17200057, 5, True, 'x', 17200058]}, [], 'c') == [(17200057, 17200057, 'c'),
+                                                                                (17200058, 17200058, 'c')]
+    assert declared({'seed': 17200000, 'games': 24}, [], 'c') == [(17200000, 17200023, 'c')]   # unchanged forms

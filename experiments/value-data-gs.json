@@ -89,7 +89,33 @@
  "measurement": {
   "seed": 17200000,
   "games": 24,
-  "note": "Scratch block for --measure (cost and replay fidelity; writes a report and no row array). Never trained on."
+  "seed_set": [
+   17200000,
+   17200012,
+   17200017,
+   17200001,
+   17200013,
+   17200018,
+   17200002,
+   17200014,
+   17200019,
+   17200003,
+   17200015,
+   17200037,
+   17200004,
+   17200016,
+   17200038,
+   17200005,
+   17200032,
+   17200039,
+   17200006,
+   17200033,
+   17200057,
+   17200007,
+   17200034,
+   17200058
+  ],
+  "note": "Scratch block for --measure (cost and replay fidelity; writes a report and no row array). Never trained on. --measure plays exactly games=24 (any other N refuses before a worker starts) on block positions measure_indices(cfg, 24), which walk the three lineups round-robin; their seeds are sparse (17200000-17200007, 17200012-17200019, 17200032-17200034, 17200037-17200039, 17200057-17200058; max 17200058) and are declared here in play order as seed_set, each reserved singly by scripts/check_seed_blocks.py on top of the [seed, seed+games-1] interval. They are exactly the seeds and lineups of the existing 24-game report runs/gs-measure-r15/measurement.json (sha256 ed416caa...), which stands unchanged; load_config refuses if the derived seeds ever differ from seed_set. Codex HOLD on #456 @c373d38 (https://github.com/jerryyyu/catan-ai/pull/456#issuecomment-7716548022)."
  },
  "tiles_dtype": "float32",
  "tiles_accel": true,
@@ -104,5 +130,5 @@
  "health": "Unhealthy games (any rejected action, plugin error or crash) and truncations write no rows and are counted; more than 1% unhealthy refuses the run. Any native replay failure refuses the whole run (fail closed).",
  "p15_note": "A setup-rows arm (the P15 pattern, #448) can later read the same games' setup placements: the producer keeps each shard's replays (<split>-NNNN.replays.jsonl.gz, sha256 per game in the sidecar). That arm is a separate declaration; nothing here produces setup rows.",
  "note": "Predeclared 2026-12-14 before any game. Declaration and code only: nothing generated or trained. A changed lineup, seat, stride, world policy or budget is a new declaration. Weights stay local.",
- "seed_check": "Batched scan after git fetch origin 2026-12-14 (git cat-file --batch over every refs/remotes/origin/*:experiments/*.json, one read per unique blob, parsed with scripts/check_seed_blocks.declared; each arena 'seeds' block widened to 4 rotations): 399 remote refs, 420 unique blobs, 593 intervals, 0 overlaps with 17100000-17214095 (value-data-gs train/test, its measurement and tiles qualification blocks, goodsettler-strength-v1 x4) or 17300000-17304103 (value-swap-t17-r15-dev x4 plus its tiles qualification). Nearest declared: 16800319 below (habit-forks-crl-v1), 19810000 above (goodsettler-legality-v2). Rerun scripts/check_seed_blocks.py immediately before launch."
+ "seed_check": "Batched scan after git fetch origin 2026-12-14 (git cat-file --batch over every refs/remotes/origin/*:experiments/*.json, one read per unique blob, parsed with scripts/check_seed_blocks.declared; each arena 'seeds' block widened to 4 rotations): 399 remote refs, 420 unique blobs, 593 intervals, 0 overlaps with 17100000-17214095 (value-data-gs train/test, its measurement and tiles qualification blocks, goodsettler-strength-v1 x4) or 17300000-17304103 (value-swap-t17-r15-dev x4 plus its tiles qualification). Nearest declared: 16800319 below (habit-forks-crl-v1), 19810000 above (goodsettler-legality-v2). Rerun scripts/check_seed_blocks.py immediately before launch. Rescan 2026-12-14 after the #456 HOLD (git fetch origin --prune; same batched read; scripts/check_seed_blocks.declared now also reads seed_set as single seeds): 402 remote refs, 427 unique blobs, 515 intervals; this tree's value-data-gs.json declares 28 intervals (train, test, the measurement interval 17200000-17200023, its 24 single measured seeds up to 17200058, the tiles qualification 17200100-17200107): 0 overlaps with any other config, and no measured seed falls in the tiles-qualification block or the goodsettler-strength-v1 block (17210000-17214095 with 4 rotations) or the t17 screens. Nearest declared: 16918455 below (finish-r15-dev), 19810000 above (goodsettler-legality-v2)."
 }
