@@ -323,6 +323,83 @@ def test_counted_bridge_discard_sees_every_public_debt():
     pytest.fail('no several-debtor discard in the seed block')
 
 
+def _discard_all(m, seat):
+    """Submit ``seat``'s whole owed discard on the OpenHex table only (another debtor acting concurrently)."""
+    from tools.openhex.board import RESOURCE_NAME
+    hand, wire = dict(m.game.players[seat].resources), {}
+    for _ in range(m.game.discard_remaining[seat]):
+        r = next(r for r in RESOURCES if hand[r] > 0)
+        hand[r] -= 1
+        wire[RESOURCE_NAME[r]] = wire.get(RESOURCE_NAME[r], 0) + 1
+    assert m.table.submit(m.colors[seat], {'type': 'discardResources', 'resources': wire})['success']
+
+
+@needs_openhex
+def test_discard_counted_from_a_state_that_predates_another_debtors_discard():
+    """R14 ladder ``7488e74d560b461b``: another debtor discards between our state read and our event read.
+    The counted view must be the one at the state (no ``CountingError`` fallback), on every per-card step."""
+    from tools.openhex.counting import public_debts
+    from tools.openhex.decide_counted import CountedBridge
+    for seed in SEEDS:
+        m = Matched(seed)
+        for _ in range(400):
+            if m.game.winner is not None:
+                break
+            if m.game.phase == 'discard' and len(m.game.discard_remaining) > 1:
+                seat = m.game.current
+                color = m.colors[seat]
+                state = m.table.view(color)['state']
+                _, view, _ = m.shell(seat)
+                before = counted_view(view, m.reads[seat](), public_debts(state, color))
+                others = [s for s in m.game.discard_remaining if s != seat]
+                for other in others:
+                    _discard_all(m, other)
+                after = counted_view(view, m.reads[seat](), public_debts(state, color))
+                assert len(m.reads[seat]().events) > len(before.events)   # the stream ran ahead of the state
+                assert after.events == before.events and after.discard_remaining == before.discard_remaining
+
+                recorder = _Recorder()
+                source = (m.table.client(color).get_events, m.colors, m.board, color)
+                bridge = CountedBridge(factory=lambda _seed, r=recorder: r, events_for=lambda _g, s=source: s)
+                reply = bridge.decide(state, color, m.board, game_id='g')
+                assert 'fallback' not in reply['card_counting'], reply['card_counting']
+                owed = m.game.discard_remaining[seat]
+                debts = {s: m.game.discard_remaining[s] for s in others}
+                assert recorder.debts == [{seat: owed - i, **debts} for i in range(owed)]
+                return
+            m.step()
+    pytest.fail('no several-debtor discard in the seed block')
+
+
+def test_stale_discard_trim_keeps_every_other_mismatch_an_error():
+    """Only other seats' discards past the view are dropped; any other disagreement still raises."""
+    from tools.openhex.counting import CountingError, counted_events
+
+    class P:
+        def __init__(self, n):
+            self.resource_count, self.resources = n, {r: 0 for r in RESOURCES}
+
+    class V:
+        phase = 'discard'
+        players = [P(0), P(8), P(0), P(0)]
+
+    h = _bare_history(me=0, counts=(0, 8, 0, 0))
+    h.events.append(dict(seat=1, action=dict(type='roll'), resource_deltas=[{}] * 4, counts=[0, 8, 0, 0]))
+    h.consume({'type': 'resourcesDiscarded', 'player': 'b', 'resources': {'brick': 4}})
+
+    def sizes(view):
+        return counted_events(h, view)[-1]['counts']
+    assert sizes(V) == [0, 8, 0, 0]                 # the state predates b's discard: dropped
+    V.players = [P(0), P(4), P(0), P(0)]
+    assert sizes(V) == [0, 4, 0, 0]                 # the state has it: kept
+    V.players = [P(0), P(9), P(0), P(0)]            # more cards than the stream ever had
+    with pytest.raises(CountingError):
+        counted_events(h, V)
+    V.phase, V.players = 'actions', [P(0), P(8), P(0), P(0)]   # outside a discard nothing is dropped
+    with pytest.raises(CountingError):
+        counted_events(h, V)
+
+
 def test_public_debts_read_only_the_pending_discard():
     from tools.openhex.counting import CountingError, discard_debts, public_debts
     state = {'turnOrder': ['a', 'b', 'c', 'd'], 'pendingAction': {'type': 'discardResources',
