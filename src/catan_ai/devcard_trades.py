@@ -20,6 +20,8 @@ Every plan is built on the card-counted world, so no decision reads hidden infor
 """
 from __future__ import annotations
 
+import math
+
 from .devcard_planner import BUY, SWITCHES as D12_SWITCHES, DevCardMixin, _deck_left, _key
 from .engine import COSTS, RESOURCES
 
@@ -35,8 +37,9 @@ BUILD = {'city': 'build_city', 'settlement': 'build_settlement'}
 def completions(hand, cost, rates, steps=TRADE_STEPS):
     """Every shortest bank/port trade list (``{'type': 'bank_trade', 'give', 'receive'}``) turning ``hand`` into one
     that affords ``cost``, at most ``steps`` trades, never giving a resource below what ``cost`` needs; [] if none.
-    Each trade receives one missing card, so the list is exactly as long as the shortfall."""
-    missing = [r for r in RESOURCES for _ in range(max(0, cost.get(r, 0) - hand[r]))]
+    Each trade receives one missing card, so the list is exactly as long as the (rounded-up) shortfall."""
+    # The card-counted world's hand can be fractional after a monopoly (opponents' hands are estimates).
+    missing = [r for r in RESOURCES for _ in range(max(0, math.ceil(cost.get(r, 0) - hand[r])))]
     if not 1 <= len(missing) <= steps:
         return []
     out, seen = [], set()
