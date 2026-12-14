@@ -47,8 +47,21 @@ TILES_FIELDS = ('tiles_dtype', 'tiles_accel', 'tiles_qualification')
 
 
 def _ours_policies(config: dict) -> list[str]:
+    """Every policy our seats run: ``ours:<policy>`` seats and counted-bridge plugin seats
+    (``plugin:tools.openhex.decide_counted:<factory>:<arg>``, resolved by ``decide_counted.seat_policy``), so a
+    counted seat is float32-qualified and attested in admission like an ``ours`` seat. An unresolvable counted
+    seat refuses."""
     specs = {spec for m in config['matchups'] for spec in [m['candidate'], *m['opponents']]}
-    return sorted(spec.split(':', 1)[1] for spec in specs if spec.startswith('ours:'))
+    policies = {spec.split(':', 1)[1] for spec in specs if spec.startswith('ours:')}
+    for spec in specs:
+        parts = spec.split(':')
+        if spec.startswith('plugin:tools.openhex.decide_counted:'):
+            from tools.openhex.decide_counted import seat_policy
+            policy = seat_policy(parts[2], parts[3] if len(parts) > 3 else None)
+            if policy is None:
+                raise AdmissionRefused(f'{spec}: unknown counted seat')
+            policies.add(policy)
+    return sorted(policies)
 
 
 def _traces(policy: str, seed: int, games: int, dtype: str) -> list[str]:

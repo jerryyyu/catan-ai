@@ -183,7 +183,7 @@ def _policies(name, seed):
 
 
 @needs_openhex
-@pytest.mark.parametrize('policy', ['planner_pv2_tiles_va_t9', 'planner_hybrid_158k'])
+@pytest.mark.parametrize('policy', ['planner_pv2_tiles_va_t9', 'planner_hybrid_158k', 'planner_hybrid_158k_d12'])
 def test_counted_decisions_match_native(policy):
     """Fixed trajectories: the counted bridge chooses what native play chooses; the snapshot often does not."""
     pytest.importorskip('torch')
