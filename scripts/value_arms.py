@@ -145,8 +145,21 @@ def storage_record(x, per_root):
             'per_root': {name: {'integer_columns': int(m.sum()),
                                 'integer_columns_sha256': columns_sha256(np.flatnonzero(m))}
                          for name, m in per_root.items()},
-            'rows': len(x), 'x_bytes': x.nbytes, 'bytes_per_row': x.nbytes / max(1, len(x)),
-            'float16_bytes': x.shape[0] * x.shape[1] * 2}
+            'rows': int(len(x)), 'x_bytes': int(x.nbytes), 'bytes_per_row': float(int(x.nbytes) / max(1, int(len(x)))),
+            'float16_bytes': int(x.shape[0]) * int(x.shape[1]) * 2}  # Python scalars: a numpy shape (load_rank's
+    # np.int64 row count) crashed the 2026-12-14 t12s receipt write; the receipt must json.dump as is
+
+
+def json_default(o):
+    """``json.dump(default=...)`` for receipts: a numpy scalar becomes the Python int/float/bool of the same value
+    (ints stay ints, floats stay floats); anything else still raises, as without a default."""
+    if isinstance(o, np.bool_):
+        return bool(o)
+    if isinstance(o, np.integer):
+        return int(o)
+    if isinstance(o, np.floating):
+        return float(o)
+    raise TypeError(f'Object of type {type(o).__name__} is not JSON serializable')
 
 
 def check_training(cfg, arm, saved, runs):
