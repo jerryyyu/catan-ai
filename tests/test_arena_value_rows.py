@@ -250,7 +250,7 @@ def test_strength_declaration_is_the_data_gate():
     s, gate = _load('goodsettler-strength-v1.json'), _load('value-data-gs.json')['gating']['goodsettler_strength']
     from tools.openhex.arena import validate_config
     validate_config(s)
-    assert s['status'] == 'predeclared' and s['role'] == 'external-descriptive' and 'gates' not in s
+    assert s['status'] == 'ready' and s['role'] == 'external-descriptive' and 'gates' not in s
     (m,) = s['matchups']
     assert m['name'] == gate['matchup'] and m['candidate'] == 'plugin:tools.openhex.goodsettler:make:uniform'
     assert m['opponents'] == ['plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch'] * 3

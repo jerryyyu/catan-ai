@@ -1,7 +1,7 @@
 {
  "kind": "openhex-arena",
  "name": "goodsettler-strength-v1",
- "status": "predeclared",
+ "status": "ready",
  "status_note": "scripts/openhex_arena.py refuses any status but 'ready'. Jerry (or Claude under his standing permission for declared checks) flips status to 'ready' with no other field change, then it runs on Ultra's CPU. Until then no game of this declaration exists.",
  "role": "external-descriptive",
  "stage": "STRENGTH check of the GoodSettler-approx seat (descriptive arena; its one bar unlocks GoodSettler data generation)",
