@@ -513,7 +513,7 @@
    }
   },
   "full": {
-   "status": "held",
+   "status": "ready",
    "replays": "runs/openhex-replays: the pilot's 300 network replays + 1,976 copied read-only from catan-ai-openhex/runs/openhex-archive (same endpoint, fetched 2026-12-10..14; sha256 checked against its fetch inventory where pinned) + 4 fetched 2026-12-15 (games completed after the archive and the pilot). The pilot itself had re-downloaded 196 games the archive already held, before the archive was pointed out.",
    "index_offset": 9110000,
    "out": {
@@ -2821,7 +2821,7 @@
    },
    "harvest": "2026-12-15: listing refreshed (14,973 games, 2,280 eligible strong tables), all 2,280 kept; 0 failures, 0 refused",
    "growth": "~80-160 new strong-table games a day lately; a later root re-runs the harvester (it fetches only missing games, ~1.1 s each) and is a new declaration",
-   "status_note": "Full-harvest hold (Codex HOLD on #468 @574067f): the producer refuses any status but 'ready'; flip to 'ready' (no other field changes) only after Codex PASSes the fixed head. Before the hold reached this lane, the archive seeding and the incremental fetch had run (4 games fetched; ids pinned above) and one conversion attempt was started and stopped before writing any shard or DONE (empty output dirs removed). No full-root row exists."
+   "status_note": "Codex PASS on a6a993e (https://github.com/jerryyyu/catan-ai/pull/468#issuecomment-7745293720) lifted the full-harvest hold; flipped to 'ready' with no other field change. Keep the 291 reused test games labeled DEV. History: before the hold reached this lane, the archive seeding and the incremental fetch had run (4 games fetched; ids pinned above) and one conversion attempt was stopped before writing any shard or DONE (empty output dirs removed)."
   }
  },
  "consumers": {
