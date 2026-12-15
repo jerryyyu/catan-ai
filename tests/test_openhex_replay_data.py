@@ -265,9 +265,10 @@ def test_producer_refuses_tampered_replays_and_undeclared_roots(tmp_path):
         run(cfg, 't', out, tmp_path / 'z', require_clean=False)
 
 
-def test_declaration_holds_out_test_games_and_pins_the_pilot():
+@pytest.mark.parametrize('name', ['pilot', 'full'])
+def test_declaration_holds_out_test_games_and_pins_the_roots(name):
     from scripts.openhex_replay_native_rows import is_test
-    pilot = CONFIG['roots']['pilot']
+    pilot = CONFIG['roots'][name]
     train, test = pilot['game_ids']['train'], pilot['game_ids']['test']
     assert not set(train) & set(test) and train == sorted(train) and test == sorted(test)
     assert all(is_test(g, CONFIG['test_first_byte_below']) for g in test)
@@ -278,6 +279,11 @@ def test_declaration_holds_out_test_games_and_pins_the_pilot():
     assert pilot['split'] == {'train': [pilot['index_offset'], len(train)],
                               'test': [pilot['index_offset'] + len(train), len(test)]}
     assert set(CONFIG['parity']['game_ids']) <= set(ids)
+    if name == 'full':
+        reused = CONFIG['oh1_history']['reused_dev_evidence']
+        assert set(reused['consulted_test_ids']) <= set(test) and len(reused['consulted_test_ids']) == reused['consulted_test_games']
+        assert set(CONFIG['roots']['pilot']['game_ids']['test']) <= set(test)
+        assert pilot['index_offset'] >= CONFIG['roots']['pilot']['index_offset'] + CONFIG['roots']['pilot']['games']
 
 
 def test_seed_from_archive_copies_read_only_and_checks_inventory_pins(tmp_path):
