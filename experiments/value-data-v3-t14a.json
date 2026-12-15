@@ -1,0 +1,38 @@
+{
+ "name": "value-data-v3-t14a",
+ "status": "predeclared",
+ "status_note": "Rows are produced only after Jerry flips status to ready (the producer refuses any other status). Codex review gates the launch.",
+ "stage": "encoder-v3 re-encode of the t14a native root from its sealed move records (no policy decision)",
+ "producer": "scripts/value_rows_v3.py",
+ "mode": "records",
+ "encoder": "v3",
+ "source": {
+  "declaration": "value-data-t14a.json",
+  "shards": "value-data-t14a-shards",
+  "done_sha256": "cc45c92acdaf70c5608f797ce2e5505b021a16f5211ab5b8efdad1d704e7a76a",
+  "done_sha256_note": "the sealed DONE.json digest P15 bound (origin/claude/p15 experiments/setup-t14a.json)",
+  "action_record_schema": "catan-action-record-v2 (sealed partial of value-data-t14.json; scripts/seal_partial_shards.py)"
+ },
+ "roots": null,
+ "point": "end_turn",
+ "stride": 3,
+ "max_turns": 1000,
+ "shard_games": 5000,
+ "split": {
+  "train": [
+   5100000,
+   50000
+  ]
+ },
+ "policy_note": "The source policy (planner_pv2_tiles_p1et_t12dev_explore) is loaded only for Observation.for_policy and its card-counted _world, exactly as direct_shards.rebuild_rows and setup_rows_from_records; choose is never called (tests/test_encoding_v3.py forbids it). Its tiles dtype is the source DONE.json config's.",
+ "outputs": {
+  "shards": "value-data-v3-t14a-shards",
+  "format": "reencode_v2.write_shard shards (float16 x of width 1777, y, game, leaf/shared copied from the source), one per source shard, same names and seed blocks; DONE.json config = the source data keys + encoder v3"
+ },
+ "rows": "1,138,223 train rows (measured on ultra, value-t16.json memory_note)",
+ "games": 50000,
+ "cost": "Measured locally 2026-12-14 (Python engine, planner_offer_accept records, 6 games): 0.076 s/game for the v3 rebuild vs 0.060 s/game for direct_shards.rebuild_rows (v2 only); encoding_v3.extend adds 0.32 ms/row. Planned at <= 0.15 s/game for the declared planner's _world on Cython: 50000 games x 0.15 s = 7500 cpu-s, ~4 min on 30 cores (Mini at 8 workers ~0.3 h). Disk: x is uncompressed float16 at 3,554 B/row.",
+ "workers": "ultra x 30 when no screen or data generation runs there; or the Mini at <= 8 workers when it is free",
+ "launch": "scripts/cython_run.py -- .venv/bin/python scripts/value_rows_v3.py --config experiments/value-data-v3-t14a.json --runs runs --out runs/value-data-v3-t14a-shards --workers 30",
+ "note": "Row selection is the source's exactly (same games, turns, stride, offsets, order): the producer recomputes each v2 row from the same position and requires it to equal the sealed source row bit for bit before it writes the v3 row, so v2 vs v3 is a pure feature comparison. Predeclared 2026-12-14; nothing produced."
+}

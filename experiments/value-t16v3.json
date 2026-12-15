@@ -1,0 +1,152 @@
+{
+ "name": "value-t16v3",
+ "status": "predeclared",
+ "status_note": "No training or gate until every root below has a DONE.json: the five value-data-v3-* re-encodes (predeclared; Jerry flips each to ready) and catanrl_all (value-data-catanrl-tiles-all.json, predeclared). Nothing under this declaration has been produced or trained.",
+ "stage": "offline gate (encoder v3: t16's recipe on encoder-v3 rows vs a matched encoder-v2 control on the same rows)",
+ "decision": "Jerry 2026-12-14: \"yea those additional features seem to help for encoder v3\". Encoder v3 (src/catan_ai/encoding_v3.py) = encoder v2 unchanged + 453 public-information columns: card history (played dev cards by type per seat, the unknown dev pool by type, deck size, expected hidden VP cards per opponent), turn-phase flags, catanrl-style graph features (open/buildable vertices, road-hop distance from each seat's network, buildable edges) and trade-offer slots.",
+ "encoder_note": "Trade-offer slots, free roads and every phase one-hot but actions are constant in end_turn rows (the only rows here): they standardize to zero (sd clamps at 1e-6 on zero-variance columns, so the serving seat pins them to end_turn values; encoding_v3.end_turn_context). They inform a net only once trade-answer-state rows exist; proposed follow-on, not declared here: rebuild the trade_response decisions of the T13/T14 move records (the recipient's view with the pending offer, label = that seat won) as their own root with its own declaration and gate.",
+ "no_replay": {
+  "rule": "Jerry's no-replay rule: corpora are never re-played through a policy again (#88). Every row here is rebuilt from sealed move records (T13, T14a, T14b) or the archived OpenHex replays (catanrl), with no policy decision.",
+  "excluded_roots": [
+   "original",
+   "onpolicy",
+   "t10"
+  ],
+  "excluded_note": "value-v2-100k (value100k-v1/v1b), value-v2-tiles (value-tiles-v1) and value-v2-t10 (value-t10-v1) were made by scripts/reencode_v2.py from raw records that store only legacy value_rows, no moves; a v3 re-encode would have to replay their policies. Excluded from both arms (about 7.1M of t16's 35.4M rows), so the comparison stays matched; t16 itself is reported, not gated, against t16v3."
+ },
+ "reference": {
+  "pt": "value-t12-v1/t12s.pt",
+  "pt_sha256": "570f2b3db7d51c02ab67ecb16c890b06bd8507a0e1f186b05d332f42d89bbb6e",
+  "npz_sha256": "ce4d40a8f3fced3ef6fee01082f67c4a50dfc12e1e3374818588cbcad26a7b3e",
+  "note": "the served t12s (src/catan_ai/value_arms_serving.py T12_ARMS['t12s'] pt sha; RELEASE_NPZ['t12s'] npz, the value net of the served P1+E+T+t12s, release row 12, and of T14's producing policy). t15a warm-starts from it (weights, size and standardization); every arm is gated against it on the same rows."
+ },
+ "out_dir": "value-t16v3-v1",
+ "storage": "compact-u8f16",
+ "storage_note": "scripts/value_arms.py CompactRows: every column that is a whole number in [0, 255] (not -0.0) in every loaded row of every root is held as uint8, the rest as float16; the split is derived from the data at load (encoder v2 labels no column as a count or a fraction) and recorded in the train receipt and checkpoint (storage.integer_columns, its sha256 and per-root digests). Row indexing returns the stored float16 bits exactly, so standardization (on the fit rows), the 12-symmetry gather and every batch tensor equal the float16 path (tests/test_value_compact.py: decode, batch sequence, trained checkpoint). The integer split is derived per arm from its own rows at load (v3 rows: 1,218 + 215 integer columns; v2 rows: 1,218).",
+ "roots": {
+  "t13": {
+   "shards": "value-data-t13-shards",
+   "declaration": "value-data-t13.json"
+  },
+  "t14a": {
+   "shards": "value-data-t14a-shards",
+   "declaration": "value-data-t14a.json"
+  },
+  "t14b": {
+   "shards": "value-data-t14b-shards",
+   "declaration": "value-data-t14b.json"
+  },
+  "catanrl": {
+   "shards": "value-data-catanrl-tiles",
+   "declaration": "value-data-catanrl-tiles.json"
+  },
+  "catanrl_all": {
+   "shards": "value-data-catanrl-tiles-all",
+   "declaration": "value-data-catanrl-tiles-all.json",
+   "validation_games": 0
+  },
+  "t13_v3": {
+   "shards": "value-data-v3-t13-shards",
+   "declaration": "value-data-v3-t13.json"
+  },
+  "t14a_v3": {
+   "shards": "value-data-v3-t14a-shards",
+   "declaration": "value-data-v3-t14a.json"
+  },
+  "t14b_v3": {
+   "shards": "value-data-v3-t14b-shards",
+   "declaration": "value-data-v3-t14b.json"
+  },
+  "catanrl_v3": {
+   "shards": "value-data-v3-catanrl-tiles",
+   "declaration": "value-data-v3-catanrl-tiles.json"
+  },
+  "catanrl_all_v3": {
+   "shards": "value-data-v3-catanrl-tiles-all",
+   "declaration": "value-data-v3-catanrl-tiles-all.json",
+   "validation_games": 0
+  }
+ },
+ "roots_note": "Each *_v3 root is its v2 twin re-encoded row for row (value_rows_v3.py proves the v2 row before writing the v3 row): same games, labels, order, split and validation games. catanrl and catanrl_all are t16's roots byte for byte.",
+ "selection": [
+  "t13",
+  "t14a",
+  "t14b",
+  "t13_v3",
+  "t14a_v3",
+  "t14b_v3"
+ ],
+ "selection_note": "each arm chooses its epoch on the validation rows (last 5,000 train games) of its own native roots, the same games for both arms; catanrl validation rows are held out of the fit and never choose the epoch (catanrl_all: none, as t16)",
+ "common": {
+  "optimizer": "adamw",
+  "learning_rate": 0.0007,
+  "weight_decay": 0.05,
+  "schedule": "cosine",
+  "warmup_fraction": 0.03,
+  "augment": "one of the 12 hex symmetries per row per batch: encoder-v2 permutation for t16r, encoding_v3.symmetry_permutations (v2 permutation + the same vertex/edge maps on the new vertex and edge blocks) for t16v3",
+  "epochs": 12,
+  "batch": 4096,
+  "validation_games": 5000,
+  "seed": 0,
+  "epoch_selection": "lowest validation BCE of P(I win) on the last 5,000 train games of every selection root; never test"
+ },
+ "arms": {
+  "t16v3": {
+   "purpose": "encoder v3: t16's recipe (tiles d 128, 4 heads, MLP 256, 4 layers, dropout .1; AdamW lr 7e-4 wd .05, cosine, 3% warmup, 12 epochs, batch 4096, seed 0, compact storage) on the v3 re-encodes of the record-backed roots. Only the encoder and the input projections differ (tile 158, player 31, global 61 inputs vs 116, 27, 20).",
+   "encoder": "v3",
+   "data": [
+    "t13_v3",
+    "t14a_v3",
+    "t14b_v3",
+    "catanrl_v3",
+    "catanrl_all_v3"
+   ]
+  },
+  "t16r": {
+   "purpose": "matched encoder-v2 control: t16's recipe exactly on the v2 twins of the same rows (t16 minus the three excluded roots)",
+   "data": [
+    "t13",
+    "t14a",
+    "t14b",
+    "catanrl",
+    "catanrl_all"
+   ]
+  }
+ },
+ "gate": {
+  "script": "scripts/value_v3_gate.py (game-clustered paired bootstrap from value_arms_gate.paired_auc: 1,000 resamples, seed 31, one-sided 1st-percentile lower bound)",
+  "candidate": "t16v3",
+  "control": "t16r",
+  "tests": {
+   "t13_v3": {
+    "twin": "t13",
+    "lcb_gt": -0.005
+   },
+   "t14b_v3": {
+    "twin": "t14b",
+    "lcb_gt": -0.005
+   }
+  },
+  "tests_note": "non-inferiority on every native test root with records (T14a has no test split): AUC(t16v3 on v3 rows) - AUC(t16r on the same rows as v2) lower bound > -0.005 (the T15/T16 margin)",
+  "gain": {
+   "root": "t14b_v3",
+   "point_gt": 0.0,
+   "note": "declared gain criterion: the T14b-test AUC point difference (t16v3 - t16r) > 0; T14b is the newest policy's data, as t16's selection rule"
+  },
+  "reported_tests": {
+   "catanrl_v3": {
+    "twin": "catanrl"
+   }
+  },
+  "reported_note": "catanrl corpus final test (20,000 games, never trained on): t16v3 vs t16r, descriptive, never gated. Also descriptive, outside the gate script: t16 (value-t16.json, trained with the excluded roots too) on the same v2 test rows, and per-test log loss and ECE10.",
+  "xeval_note": "No pv2-test-v2 cross-eval: that corpus holds v2 decision rows without the history and phase context v3 needs.",
+  "rule": "PASS = every tests check and the gain check. Fixed now, never changed after any result.",
+  "on_pass": "not a promotion: export t16v3 (scripts/tiles_v3.py export), pin it in scripts/value_swap_seat.PINS_V3 and finalize experiments/value-swap-t16v3-r15-dev.json",
+  "on_fail": "recorded as a result; no swap screen for encoder v3"
+ },
+ "memory_note": "Measured locally 2026-12-14 on 2,721 rebuilt end_turn v3 rows (value_arms.integer_columns): the v2 columns split 1,218 integer / 106 fractional (as measured on ultra), the 453 new columns 215 integer (open/buildable/edge flags, phase and offer slots, own-card counts, turn flags) / 238 fractional (216 distances at 0.2 steps, 12 played-card halves, 4 expected VP, 5 pool fractions, the deck fraction). Compact bytes: v3 1,433 + 2 x 344 = 2,121 B/row; v2 1,430. Rows: t13 ~9.46M + t14a 1,138,223 + t14b ~9.66M + catanrl 4,239,683 + catanrl_all ~3.82M = ~28.31M train rows. t16v3: x ~60.0 GB, plus t15c's measured non-x overhead scaled by rows (~6.5 GB) = ~66.5 GB peak; t16r: x ~40.5 GB, ~47 GB peak. Ultra 103.08 GB - 66.5 - 18.5 (Darkbloom) = ~18.1 GB for t16v3: below the 25 GB floor, so t16v3 runs only with Darkbloom stopped (~36.6 GB headroom) or after a later declaration stores the 0.2-step and 0.5-step columns as codes. t16r fits beside Darkbloom (~37.6 GB). The arms run one at a time.",
+ "cost_note": "Data: the five re-encodes (value-data-v3-*.json cost fields): native ~900,000 games at <= 0.15 s = ~135,000 cpu-s (~75 min on 30 ultra cores), catanrl 400,000 games at ~0.06 s = ~24,000 cpu-s (~13 min) plus the corpus verify passes. Training on ultra MPS: t15c took 6,048 s for 30.75M fit rows x 12 epochs; t16r fits ~27.9M rows -> ~5,500 s (~1.5 h); t16v3 the same rows with 1.34x wider rows (gather, standardize, input projections; the encoder layers are unchanged) -> planned ~6,600 s (~1.8 h), plus loading (two compact passes, ~10 min each). Gate: minutes.",
+ "order": "ultra (Jerry's go on each data root): (0) value-data-catanrl-tiles-all, then the five value-data-v3-* re-encodes on CPU; (1) t16r: python scripts/value_arms.py --config experiments/value-t16v3.json --arm t16r --runs runs --out runs/value-t16v3-v1 --device mps; (2) t16v3 (same command, --arm t16v3) with Darkbloom stopped; both through scripts/cython_run.py; (3) python scripts/value_v3_gate.py --config experiments/value-t16v3.json --runs runs --out runs/value-t16v3-v1/t16v3-gate.json.",
+ "serving_note": "A v3 net serves through the seat's own v2 afterstate rows: tiles_value_v3.bind_planner maps each scored batch to v3 with the decision's public context (cards the scored line plays or buys are read off the row). NumPy only (no Accelerate kernel for v3 widths). Local probe 2026-12-14 (Mini, nice 15, busy host): extend 0.05-0.07 ms/row batched; v3 extend+forward vs v2 NumPy forward 1.0-1.4x at batch >= 16, ~2x at batch 1; planner_pv2_tiles paired per-decision p95 9.85 -> 12.12 ms (float64), 7.72 -> 9.76 ms (float32).",
+ "note": "Predeclared 2026-12-14 before any v3 row was produced or any arm trained. Weights stay local."
+}

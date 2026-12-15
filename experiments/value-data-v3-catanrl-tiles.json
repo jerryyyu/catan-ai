@@ -1,0 +1,58 @@
+{
+ "name": "value-data-v3-catanrl-tiles",
+ "status": "predeclared",
+ "status_note": "Rows are produced only after Jerry flips status to ready. source.done_sha256 is filled from Ultra runs/value-data-catanrl-tiles/DONE.json (read-only) before then; while it is null the producer fails closed.",
+ "stage": "encoder-v3 re-encode of the catanrl-tiles root by the same native replay of the OpenHex archives (no policy acts)",
+ "producer": "scripts/value_rows_v3.py",
+ "mode": "catanrl",
+ "encoder": "v3",
+ "source": {
+  "declaration": "value-data-catanrl-tiles.json",
+  "shards": "value-data-catanrl-tiles",
+  "done_sha256": null
+ },
+ "roots": [
+  {
+   "corpus": "catanrl continuation-400k (openhex-catanrl-selfplay, seeds 11600000+408000, variant openhex-v1-fused-residual)",
+   "corpus_done_sha256": "db0bb3957999e01bdc02fdd56b1a725b513afa9d094be2af938b908cfacf4b18",
+   "index_sha256": "129f5addd9d3ab7562a9598c8eafafbee8d508d3d5bb53c111cd013e93857a92",
+   "corpus_split": {
+    "train": [
+     0,
+     380000
+    ],
+    "test": [
+     380000,
+     20000
+    ]
+   },
+   "openhex_commit": "77febb9ff7c16335ec4e2d79009129a834ca400d"
+  }
+ ],
+ "point": "end_turn",
+ "stride": 3,
+ "max_turns": null,
+ "shard_games": 2000,
+ "split": {
+  "train": [
+   90000000,
+   200000
+  ],
+  "test": [
+   90200000,
+   20000
+  ]
+ },
+ "world_policy": "planner_pv2_tiles_p1et_t12dev_explore",
+ "replay": "catanrl_value_rows.selected (the pinned corpus manifest, index and OpenHex commit, every replay hashed) and native_replay (scripted dice, draws and steals; every emitted event equals the logged event); at each sampled end_turn the v2 row must equal the sealed v2 root's row bit for bit, then encoding_v3.extend writes the v3 row. Trade proposals are not replayed, so the offer slots are zero, as in every end_turn row.",
+ "outputs": {
+  "shards": "value-data-v3-catanrl-tiles",
+  "format": "catanrl_value_rows (openhex_replay_rows.write_shard, compressed) shards of width 1777, same names and blocks"
+ },
+ "rows": "4,239,683 train rows (measured) + ~0.42M test",
+ "games": 220000,
+ "cost": "The v2 root measured 0.19 s/game on Cython before #458 (3.66x faster native replay, typed state copy): ~0.052 s/game now, plus encoding_v3.extend (~21 rows x 0.32 ms = ~7 ms/game) and the source-shard compare: ~0.06 s/game x 220000 = ~13200 cpu-s, ~7 min on 30 ultra cores plus the serial corpus verify pass.",
+ "workers": "ultra x 30 (corpus is on ultra)",
+ "launch": "scripts/cython_run.py -- .venv/bin/python scripts/value_rows_v3.py --config experiments/value-data-v3-catanrl-tiles.json --runs runs --corpus <corpus> --shards <corpus shards> --out runs/value-data-v3-catanrl-tiles --workers 30",
+ "note": "Row selection is the source's exactly (same games, turns, stride, offsets, order): the producer recomputes each v2 row from the same position and requires it to equal the sealed source row bit for bit before it writes the v3 row, so v2 vs v3 is a pure feature comparison. Predeclared 2026-12-14; nothing produced."
+}

@@ -44,16 +44,24 @@ PINS = {
 }
 
 
+# Encoder-v3 exports (experiments/value-t16v3.json; scripts/tiles_v3.py export). Same tuple as PINS. A v3 net reads
+# v3 rows: the seat keeps the base planner and maps each scored batch of its v2 afterstate rows to v3 with the
+# decision's public context (``tiles_value_v3.bind_planner``). Filled at finalization of value-swap-t16v3-r15-dev.
+PINS_V3: dict[str, tuple[str, str, str, str]] = {}
+
+
 def verify(stem: str) -> str:
     """The value arm of ``stem`` after its npz and meta bytes match the pins; raises before anything loads."""
-    if stem not in PINS:
+    pins = PINS_V3 if stem in PINS_V3 else PINS
+    if stem not in pins:
         raise ValueError(f'unpinned value checkpoint {stem!r}')
-    arm, npz_pin, meta_pin, pt_pin = PINS[stem]
+    arm, npz_pin, meta_pin, pt_pin = pins[stem]
     raw = (ROOT / f'{stem}.npz').read_bytes()
     meta_raw = (ROOT / f'{stem}.meta.json').read_bytes()
     meta = json.loads(meta_raw)
     if (hashlib.sha256(raw).hexdigest() != npz_pin or hashlib.sha256(meta_raw).hexdigest() != meta_pin
-            or meta.get('npz_sha256') != npz_pin or meta.get('pt_sha256') != pt_pin or meta.get('value_arm') != arm):
+            or meta.get('npz_sha256') != npz_pin or meta.get('pt_sha256') != pt_pin or meta.get('value_arm') != arm
+            or (meta.get('encoder') == 'v3') != (stem in PINS_V3)):
         raise ValueError(f'{stem}: value checkpoint hash mismatch')
     return arm
 
@@ -86,11 +94,49 @@ def _base(base: str, rng):
     raise ValueError(f'unknown value-swap base {base!r}')
 
 
+def _v3():
+    """``scripts/tiles_value_v3`` (beside this file, outside the source-bound package), however this module was imported."""
+    import importlib
+    import sys
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    return importlib.import_module('tiles_value_v3')
+
+
+def load_net_v3(stem: str):
+    """The pinned encoder-v3 net of ``stem`` (NumPy, at the current ``use_tiles_dtype``)."""
+    from catan_ai.tiles_value import current_tiles_dtype
+    load_tiles_value_net_v3 = _v3().load_tiles_value_net_v3
+    verify(stem)
+    net = load_tiles_value_net_v3(ROOT / stem, dtype=current_tiles_dtype())
+    if net.meta.get('npz_sha256') != PINS_V3[stem][1]:
+        raise ValueError(f'{stem}: loaded other weights')
+    return net
+
+
 def _build(stem: str, rng, dtype: str | None, base: str = R13_BASE):
     arm = verify(stem)   # fail closed before the release loads
     bot = _base(base, rng)
-    bot.net = load_net(stem)
+    if stem in PINS_V3:
+        _v3().bind_planner(bot, load_net_v3(stem))
+    else:
+        bot.net = load_net(stem)
     bot.VALUE_ARM = arm   # admission_identity reports the swapped arm and its npz
+    return bot
+
+
+V3_IDENTITY = {'tiles_dtype': 'float32', 'tiles_kernel': 'numpy',
+               'setup_dtype': 'float32', 'setup_kernel': 'accelerate'}
+
+
+def attest_v3(bot):
+    """``arena_tiles.attest`` for a v3 seat: no Accelerate kernel exists for v3 widths, so its value net must run
+    float32 NumPy while the P1 setup net runs float32 on Accelerate."""
+    from catan_ai.arena_tiles import identity
+    found = identity(bot)
+    if found != V3_IDENTITY:
+        raise ValueError(f'declared float32 (v3 NumPy value net, Accelerate setup net), but the loaded nets run {found}')
     return bot
 
 
@@ -111,7 +157,7 @@ def make_planner(stem: str, rng, dtype: str | None = None, base: str = R13_BASE)
     if bound is None:
         return _build(stem, rng, None, base)
     with use_tiles_dtype(bound):
-        return attest(_build(stem, rng, bound, base))
+        return (attest_v3 if stem in PINS_V3 else attest)(_build(stem, rng, bound, base))
 
 
 def traces(stem: str, seed: int, games: int, dtype: str, base: str = R13_BASE) -> list[str]:
