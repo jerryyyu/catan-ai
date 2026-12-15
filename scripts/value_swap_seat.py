@@ -29,6 +29,14 @@ import random
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# A pin whose checkpoint does not exist yet (the arm's offline gate has not passed); never a sha256.
+PENDING = 'pending: sha256 to be bound after the offline gate passes'
+
+
+def pending(pin) -> bool:
+    return isinstance(pin, str) and pin.startswith('pending')
+
+
 # stem -> (value arm, npz sha256, meta sha256, source .pt sha256)
 PINS = {
     # T15 arm t15c (experiments/value-t15c.json; Ultra runs/value-t15c-v1/t15c.pt). Export:
@@ -44,6 +52,12 @@ PINS = {
     'checkpoints/value-t16': ('t16', '2aaae92cbf7c8dab9a47576c964d9e550c573fe68fe2c644d875c2763a5820ad',
                               'ab8e04971294f276fab30e5cddd53db9497cea7efd24166cbfed93dd77d93543',
                               'd342fcafea4768f929dac0eba07bc17c93c3ab1741aa0417490fffda63fcbdd1'),
+    # Pending pins (experiments/r16-models-dev.json arms B and C): nets not trained yet. ``verify`` refuses them with
+    # PENDING until the arm's offline gate passes; then its export's hashes replace PENDING here and in the declaration.
+    # T17 (experiments/value-t17.json, #456 at 5097e74: from scratch with the GoodSettler rows).
+    'checkpoints/value-t17': ('t17', PENDING, PENDING, PENDING),
+    # T17w (the warm-start variant declared on claude/t17w).
+    'checkpoints/value-t17w': ('t17w', PENDING, PENDING, PENDING),
     # Identity control (tests only, never screened): the released T12s export Release 13 already serves.
     'checkpoints/value_tiles_va_t12s': ('t12s', 'ce4d40a8f3fced3ef6fee01082f67c4a50dfc12e1e3374818588cbcad26a7b3e',
                                         '5257ce389f8709a2a8957f952845ad368958536ed05c6eea68c61fe6cfaa111f',
@@ -56,6 +70,8 @@ def verify(stem: str) -> str:
     if stem not in PINS:
         raise ValueError(f'unpinned value checkpoint {stem!r}')
     arm, npz_pin, meta_pin, pt_pin = PINS[stem]
+    if any(pending(p) for p in (npz_pin, meta_pin, pt_pin)):
+        raise ValueError(f'{stem}: {PENDING}')
     raw = (ROOT / f'{stem}.npz').read_bytes()
     meta_raw = (ROOT / f'{stem}.meta.json').read_bytes()
     meta = json.loads(meta_raw)
@@ -83,13 +99,20 @@ R14_BASE = 'planner_hybrid_158k_d12'
 # R14_BASE planner with trade_answers_r15.TradeAnswerMixin composed in front after it is built (same constructor, RNG
 # draws and weights); one base per arm.
 TA_BASES = {'planner_hybrid_158k_d12_ta_rule': 'rule', 'planner_hybrid_158k_d12_ta_value': 'value'}
-BASES = (R13_BASE, R14_BASE, *TA_BASES)
+# Release 16 (= the value arm base) with the t15c arm's plan-ranking head as its re-rank prior
+# (scripts/tiles_prior_seat.attach_head; experiments/r16-models-dev.json arm D): one base per pinned head.
+HEAD_BASES = {'planner_hybrid_158k_d12_ta_value_head_t15c': 'runs/tiles-policy-head-v1/t15c.pt'}
+BASES = (R13_BASE, R14_BASE, *TA_BASES, *HEAD_BASES)
 
 
 def _base(base: str, rng):
     if base == R13_BASE:
         from catan_ai.hybrid_serving import make_hybrid
         return make_hybrid(base, rng)
+    if base in HEAD_BASES:
+        from scripts.tiles_prior_seat import attach_head, load_head
+        head = load_head(HEAD_BASES[base])   # fail closed (unpinned, pending or mismatched) before the release loads
+        return attach_head(_base('planner_hybrid_158k_d12_ta_value', rng), head)
     if base == R14_BASE or base in TA_BASES:
         from catan_ai.bots import DEVCARD
         from catan_ai.devcard_planner import make as make_devcard
@@ -171,7 +194,8 @@ def make(*, client, color, seed, arg):
 # Release 15 candidate (experiments/r15-heldout.json): the Release 14 seat (strict counted bridge + D1+D2 dev-card
 # play, ``decide_counted.make_r14_seat``) with the swapped value net, built per game by ``make_planner`` on R14_BASE.
 FACTORY_BASES = {'make': R13_BASE, 'make_r15_seat': R14_BASE, 'make_r15_ta_rule_seat': 'planner_hybrid_158k_d12_ta_rule',
-                 'make_r15_ta_value_seat': 'planner_hybrid_158k_d12_ta_value'}
+                 'make_r15_ta_value_seat': 'planner_hybrid_158k_d12_ta_value',
+                 'make_r16_head_seat': 'planner_hybrid_158k_d12_ta_value_head_t15c'}
 
 
 def make_r15_seat(*, client, color, seed, arg, counting: bool = True, base: str = R14_BASE):
@@ -201,3 +225,17 @@ def make_r15_ta_value_seat(*, client, color, seed, arg, counting: bool = True):
     """Arena plugin factory for the trade-answer value arm: as ``make_r15_ta_rule_seat`` with arm 'value'."""
     return make_r15_seat(client=client, color=color, seed=seed, arg=arg, counting=counting,
                          base=FACTORY_BASES['make_r15_ta_value_seat'])
+
+
+# Release 16 = ``make_r15_ta_value_seat`` (experiments/r16-heldout.json). Its value net drives both plan scoring and
+# the trade answers: ``_build`` sets ``self.net`` after the mixin is attached and ``value_answer`` scores through
+# ``planner._logits`` (``self.net``), so ``make_r15_ta_value_seat:<stem>`` is Release 16 with the net of ``<stem>``
+# in both places (experiments/r16-models-dev.json arms A-C; tests/test_r16_models.py).
+
+
+def make_r16_head_seat(*, client, color, seed, arg, counting: bool = True):
+    """Arena plugin factory for experiments/r16-models-dev.json arm D: the Release 16 seat (``make_r15_ta_value_seat``)
+    with every per-game policy built on the head base (Release 16 + ``tiles_prior_seat.TilesPriorMixin`` holding the
+    pinned t15c plan-ranking head). Same counted bridge, seat seed, derived seeds and value net as Release 16."""
+    return make_r15_seat(client=client, color=color, seed=seed, arg=arg, counting=counting,
+                         base=FACTORY_BASES['make_r16_head_seat'])

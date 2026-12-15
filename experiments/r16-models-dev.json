@@ -1,0 +1,355 @@
+{
+ "kind": "openhex-arena",
+ "name": "r16-models-dev",
+ "role": "dev",
+ "status": "predeclared",
+ "status_note": "Declared 2026-12-15 before t17, t17w and the t15c head exist and before any game. Finalization, the only change allowed before launch: each pending arm whose model passes its offline gate gets its export's hashes in place of the pending strings (here, in value_swap_seat.PINS or tiles_prior_seat.PINS) and its --admit-only preflight recorded; each arm whose model fails gets 'dropped': '<offline gate receipt path + sha256>'. Then status becomes 'ready'. The arena refuses any status but 'ready', and refuses a run or verdict while any arm is still pending (scripts/openhex_arena.arm_scope). No other field changes.",
+ "stage": "dev (paired OpenHex arena STRENGTH screen; one shared control = Release 16): four model arms on top of Release 16 (t16, t17, t17w value nets; the t15c plan-ranking head)",
+ "declared": "2026-12-15, before t17, t17w or the t15c head were trained and before any game of this declaration.",
+ "amendments": [],
+ "decision": "Jerry 2026-12-15: test the new value nets and the policy head on top of Release 16 (Release 15 + the value-net trade-answer arm; held-out PASS, F-crl +1.72 pp).",
+ "hypothesis": "Each arm beats Release 16 by at least +1.0 pp win rate against three catanrl-greedy seats (one hypothesis per arm).",
+ "control": "plugin:scripts.value_swap_seat:make_r15_ta_value_seat:checkpoints/value-t15c = Release 16 (experiments/r16-heldout.json candidate): the Release 15 seat with every per-game policy built on planner_hybrid_158k_d12_ta_value (Release 15 planner + scripts/trade_answers_r15.TradeAnswerMixin, TA=value) on t15c.",
+ "arms_note": "Arms A-C are make_r15_ta_value_seat:<stem>: Release 16 with only the value net swapped. The swapped net drives BOTH plan scoring and the trade answers: value_swap_seat._build attaches TradeAnswerMixin inside _base and then sets self.net to the swapped net, and trade_answers_r15.value_answer scores the four accept/decline rows through planner._logits, i.e. self.net (tests/test_r16_models.py checks the mixin's rows go through the swapped net and not t15c). Arm D is make_r16_head_seat:checkpoints/value-t15c: Release 16 (t15c value, TA=value) with scripts/tiles_prior_seat.TilesPriorMixin in front (attach_head), whose head replaces only the 158k model's capped re-rank prior over the scored plan afterstates (#445's mechanism, now composed onto Release 16 instead of Release 13); value net, trade answers, menu, beam, cap and counted bridge are Release 16's.",
+ "arms": {
+  "A": {
+   "label": "Release 16 + t16 (value net swapped to t16)",
+   "matchups": [
+    "crl-t16",
+    "prod-t16"
+   ],
+   "gate": "F-crl-t16",
+   "reported": "F-prod-t16",
+   "checkpoint": {
+    "kind": "value",
+    "artifact": "value_t16"
+   },
+   "offline_gate": "PASSED before this declaration: experiments/value-t16.json on Ultra runs/value-t16-v1/t16-gate.json (offline PASS, sha256 d1d13ea63dfb20f57b2d5d1037105f2e60ba35e8996005b51bbfd84c0ea79f1b) and t16-t14b-check.json (sha256 b1cbce3a0556c2a4c10d73ee5443d41568ec4d4540da8d553347670fb5fdb662, swap_screen_eligible true); pins as #462 at 54715cf (source t16.pt d342fcafea4768f929dac0eba07bc17c93c3ab1741aa0417490fffda63fcbdd1)."
+  },
+  "B": {
+   "label": "Release 16 + t17 (value net swapped to t17, from scratch with the GoodSettler rows)",
+   "matchups": [
+    "crl-t17",
+    "prod-t17"
+   ],
+   "gate": "F-crl-t17",
+   "reported": "F-prod-t17",
+   "checkpoint": {
+    "kind": "value",
+    "artifact": "value_t17"
+   },
+   "offline_gate": "experiments/value-t17.json gate (#456 at 5097e74: t17 vs t12s tests/all_arms/capacity as value-t16.json, plus non-inferiority vs t16 on all five native test roots), read once from its sealed gate receipt."
+  },
+  "C": {
+   "label": "Release 16 + t17w (value net swapped to t17w, the warm-start variant)",
+   "matchups": [
+    "crl-t17w",
+    "prod-t17w"
+   ],
+   "gate": "F-crl-t17w",
+   "reported": "F-prod-t17w",
+   "checkpoint": {
+    "kind": "value",
+    "artifact": "value_t17w"
+   },
+   "offline_gate": "the offline gate of the t17w declaration on claude/t17w, as declared there before t17w trains, read once from its sealed gate receipt."
+  },
+  "D": {
+   "label": "Release 16 + the t15c plan-ranking head as re-rank prior",
+   "matchups": [
+    "crl-head",
+    "prod-head"
+   ],
+   "gate": "F-crl-head",
+   "reported": "F-prod-head",
+   "checkpoint": {
+    "kind": "head",
+    "path": "runs/tiles-policy-head-v1/t15c.pt",
+    "sha256": "pending: sha256 to be bound after the offline gate passes"
+   },
+   "offline_gate": "the t15c arm bar of experiments/tiles-policy-head.json (#445 at be47ab0: search_agreement AND value_retention, Bonferroni over its two arms as declared there), read once from its sealed receipt."
+  }
+ },
+ "drop_rule": "An arm whose model fails its offline gate (arms.<X>.offline_gate) is dropped before any game: finalization records arms.<X>.dropped (receipt path + sha256), and scripts/openhex_arena.arm_scope removes its matchups, gate, reported pair and artifact from admission, the run and the verdict. A dropped arm is a recorded FAIL at the offline stage and never plays. A pending arm (pin still 'pending: ...') blocks the run and the verdict; --admit-only admits the live arms and lists the pending ones as refused. A live arm's pins must equal the seat module's pins and the bytes on disk, else admission refuses.",
+ "family": {
+  "multiplicity_note": "Family of four: the F-crl gates of arms A-D, each LCB one-sided at alpha .05/4 (Bonferroni; analysis.alpha, arena.check_power multiplicity). The correction stays over the declared four even when arms are dropped: m is fixed before any offline gate is read, so alpha never depends on which models happened to pass; dropping can only make each surviving test conservative (Bonferroni over the remaining arms would also control the family-wise error, since offline gates use no arena data, but it would let training outcomes change the arena bar). Power is sized at four live arms, so dropping arms only raises the joint power. F-prod is reported only.",
+  "siblings": [
+   "r16-models-dev:A",
+   "r16-models-dev:B",
+   "r16-models-dev:C",
+   "r16-models-dev:D"
+  ]
+ },
+ "multiplicity": 4,
+ "seeds": [
+  17500000,
+  3136
+ ],
+ "seed_check": "Batched scan after git fetch origin 2026-12-15 (git ls-tree + one git cat-file --batch over every refs/remotes/origin/*:experiments/*.json, one read per unique blob, parsed with check_seed_blocks.declared; each arena seeds block also widened to 4 rotations): 409 remote refs, 444 unique blobs, 705 intervals, 0 overlaps with 17500000-17512551 (arena block 17500000+3136 x 4 rotations to 17512543, plus the tiles qualification block 17512544+8). Nearest declared: 17408455 (r16-heldout tiles qualification, claude/r16-candidate) below, 19810000 (goodsettler-legality-v2, claude/encoder-v3) above. claude/t17w was not on the remote at the scan. scripts/check_seed_blocks.py --tree confirms this tree. Rerun immediately before launch.",
+ "tiles_dtype": "float32",
+ "tiles_accel": true,
+ "tiles_qualification": {
+  "seed": 17512544,
+  "games": 8,
+  "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles, run by admission and --admit-only): every live value-swap seat of the scoped config, the Release 16 control and each live arm's candidate (A-C: make_r15_ta_value_seat on its stem; D: make_r16_head_seat, routed by openhex_arena._swap_seat through value_swap_seat.FACTORY_BASES -> traces / make_planner on base planner_hybrid_158k_d12_ta_value_head_t15c, which loads the pinned head), plays 8 seeded native self-play games under float64 NumPy and float32 Accelerate; identical traces or admission refuses. Each is then built float32 and attested (its value net and the P1 setup net) and sealed into admission.tiles; every worker builds each under use_tiles_dtype + attest. The head runs torch float32 on CPU under both dtypes. Seeds 17512544-17512551: adjacent to and disjoint from the arena block.",
+  "preflight": "--admit-only on the Mini 2026-12-15 (cython_run, CATAN_TILES_ACCEL=1, this branch's code, rc 0): arm_scope admitted arm A and refused B, C, D as pending (value_t17, value_t17w, runs/tiles-policy-head-v1/t15c.pt); Release 16 control (make_r15_ta_value_seat on value-t15c) float64/float32 traces 750dc4f7... identical; arm A (make_r15_ta_value_seat on value-t16) 10c21053... identical; both attest float32 Accelerate tiles and setup nets (binary 56b2368f...); power over the live gate 0.9717 at 3,136 seeds. No game played. Each pending arm's preflight is recorded at its finalization."
+ },
+ "max_actions": 5000,
+ "ladder_config": {
+  "victory_points": 10,
+  "discard_limit": 7,
+  "num_players": 4,
+  "robber_mode": "normal",
+  "dice_mode": "random"
+ },
+ "fields": {
+  "F-crl": "3x catanrl-greedy: the qualified pinned public catanrl 4p release in its OpenHex v2 tight-batch seat (tools/openhex/catanrl.py). PRIMARY, gated (one gate per arm).",
+  "F-prod": "3x Release 16 (the control seat). Secondary, reported only."
+ },
+ "artifacts": {
+  "value": {
+   "stem": "checkpoints/value-t15c",
+   "npz_sha256": "e4781540472d6ea5e830e7102cd00ebe7688455c78af0157fd9269680ebee5a9",
+   "meta_sha256": "745958bcd440dd44420fc6a1c473c6c46c57ec639027918ef41413d1e0a77a96"
+  },
+  "r13": {
+   "stem": "checkpoints/u158",
+   "npz_sha256": "0f60c29f02fcf25a9c4444062bb6394ca7e14bf879ae4e3652a20c18e653c7b4",
+   "meta_sha256": "00453f286a71ed2fb2d01a4b2bac16487a4b6b763ea1414fc328ed5c0092181a"
+  },
+  "value_t16": {
+   "stem": "checkpoints/value-t16",
+   "npz_sha256": "2aaae92cbf7c8dab9a47576c964d9e550c573fe68fe2c644d875c2763a5820ad",
+   "meta_sha256": "ab8e04971294f276fab30e5cddd53db9497cea7efd24166cbfed93dd77d93543"
+  },
+  "value_t17": {
+   "stem": "checkpoints/value-t17",
+   "npz_sha256": "pending: sha256 to be bound after the offline gate passes",
+   "meta_sha256": "pending: sha256 to be bound after the offline gate passes"
+  },
+  "value_t17w": {
+   "stem": "checkpoints/value-t17w",
+   "npz_sha256": "pending: sha256 to be bound after the offline gate passes",
+   "meta_sha256": "pending: sha256 to be bound after the offline gate passes"
+  }
+ },
+ "artifacts_note": "value/r13: Release 16 (t15c, u158) as in r16-heldout.json. value_t16: #462 at 54715cf. value_t17 / value_t17w and arms.D.checkpoint.sha256 are pending until their offline gates pass. Weights stay local (no committed weights).",
+ "matchups": [
+  {
+   "name": "crl-ctl",
+   "candidate": "plugin:scripts.value_swap_seat:make_r15_ta_value_seat:checkpoints/value-t15c",
+   "opponents": [
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+   ]
+  },
+  {
+   "name": "crl-t16",
+   "candidate": "plugin:scripts.value_swap_seat:make_r15_ta_value_seat:checkpoints/value-t16",
+   "opponents": [
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+   ]
+  },
+  {
+   "name": "crl-t17",
+   "candidate": "plugin:scripts.value_swap_seat:make_r15_ta_value_seat:checkpoints/value-t17",
+   "opponents": [
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+   ]
+  },
+  {
+   "name": "crl-t17w",
+   "candidate": "plugin:scripts.value_swap_seat:make_r15_ta_value_seat:checkpoints/value-t17w",
+   "opponents": [
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+   ]
+  },
+  {
+   "name": "crl-head",
+   "candidate": "plugin:scripts.value_swap_seat:make_r16_head_seat:checkpoints/value-t15c",
+   "opponents": [
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+   ]
+  },
+  {
+   "name": "prod-ctl",
+   "candidate": "plugin:scripts.value_swap_seat:make_r15_ta_value_seat:checkpoints/value-t15c",
+   "opponents": [
+    "plugin:scripts.value_swap_seat:make_r15_ta_value_seat:checkpoints/value-t15c",
+    "plugin:scripts.value_swap_seat:make_r15_ta_value_seat:checkpoints/value-t15c",
+    "plugin:scripts.value_swap_seat:make_r15_ta_value_seat:checkpoints/value-t15c"
+   ]
+  },
+  {
+   "name": "prod-t16",
+   "candidate": "plugin:scripts.value_swap_seat:make_r15_ta_value_seat:checkpoints/value-t16",
+   "opponents": [
+    "plugin:scripts.value_swap_seat:make_r15_ta_value_seat:checkpoints/value-t15c",
+    "plugin:scripts.value_swap_seat:make_r15_ta_value_seat:checkpoints/value-t15c",
+    "plugin:scripts.value_swap_seat:make_r15_ta_value_seat:checkpoints/value-t15c"
+   ]
+  },
+  {
+   "name": "prod-t17",
+   "candidate": "plugin:scripts.value_swap_seat:make_r15_ta_value_seat:checkpoints/value-t17",
+   "opponents": [
+    "plugin:scripts.value_swap_seat:make_r15_ta_value_seat:checkpoints/value-t15c",
+    "plugin:scripts.value_swap_seat:make_r15_ta_value_seat:checkpoints/value-t15c",
+    "plugin:scripts.value_swap_seat:make_r15_ta_value_seat:checkpoints/value-t15c"
+   ]
+  },
+  {
+   "name": "prod-t17w",
+   "candidate": "plugin:scripts.value_swap_seat:make_r15_ta_value_seat:checkpoints/value-t17w",
+   "opponents": [
+    "plugin:scripts.value_swap_seat:make_r15_ta_value_seat:checkpoints/value-t15c",
+    "plugin:scripts.value_swap_seat:make_r15_ta_value_seat:checkpoints/value-t15c",
+    "plugin:scripts.value_swap_seat:make_r15_ta_value_seat:checkpoints/value-t15c"
+   ]
+  },
+  {
+   "name": "prod-head",
+   "candidate": "plugin:scripts.value_swap_seat:make_r16_head_seat:checkpoints/value-t15c",
+   "opponents": [
+    "plugin:scripts.value_swap_seat:make_r15_ta_value_seat:checkpoints/value-t15c",
+    "plugin:scripts.value_swap_seat:make_r15_ta_value_seat:checkpoints/value-t15c",
+    "plugin:scripts.value_swap_seat:make_r15_ta_value_seat:checkpoints/value-t15c"
+   ]
+  }
+ ],
+ "analysis": {
+  "alpha": 0.0125,
+  "variance_floor": 0.25
+ },
+ "pairing": "scripts/openhex_arena.py --verdict: seed-clustered paired normal per arm field (crl-<arm> vs crl-ctl; prod-<arm> vs prod-ctl), one-sided alpha .05/4, SD floor .25, identical seeds, lineups, source and backend; clean tree required (gate_eligible).",
+ "gates": [
+  {
+   "field": "F-crl-t16",
+   "candidate": "crl-t16",
+   "control": "crl-ctl",
+   "min_lcb": 0.0,
+   "min_point": 0.01,
+   "max_p95_ms": 2000,
+   "max_rejected": 0,
+   "alternative": 0.02,
+   "planning_sigma": 0.27,
+   "meaning": "ARM A GATE (Release 16 + t16 (value net swapped to t16) vs Release 16) in F-crl: paired point lift >= +1.0 pp and paired LCB > 0 at one-sided alpha .05/4 (Bonferroni over the four declared arms), 0 rejected actions, per-decision p95 <= 2 s."
+  },
+  {
+   "field": "F-crl-t17",
+   "candidate": "crl-t17",
+   "control": "crl-ctl",
+   "min_lcb": 0.0,
+   "min_point": 0.01,
+   "max_p95_ms": 2000,
+   "max_rejected": 0,
+   "alternative": 0.02,
+   "planning_sigma": 0.27,
+   "meaning": "ARM B GATE (Release 16 + t17 (value net swapped to t17, from scratch with the GoodSettler rows) vs Release 16) in F-crl: paired point lift >= +1.0 pp and paired LCB > 0 at one-sided alpha .05/4 (Bonferroni over the four declared arms), 0 rejected actions, per-decision p95 <= 2 s."
+  },
+  {
+   "field": "F-crl-t17w",
+   "candidate": "crl-t17w",
+   "control": "crl-ctl",
+   "min_lcb": 0.0,
+   "min_point": 0.01,
+   "max_p95_ms": 2000,
+   "max_rejected": 0,
+   "alternative": 0.02,
+   "planning_sigma": 0.27,
+   "meaning": "ARM C GATE (Release 16 + t17w (value net swapped to t17w, the warm-start variant) vs Release 16) in F-crl: paired point lift >= +1.0 pp and paired LCB > 0 at one-sided alpha .05/4 (Bonferroni over the four declared arms), 0 rejected actions, per-decision p95 <= 2 s."
+  },
+  {
+   "field": "F-crl-head",
+   "candidate": "crl-head",
+   "control": "crl-ctl",
+   "min_lcb": 0.0,
+   "min_point": 0.01,
+   "max_p95_ms": 2000,
+   "max_rejected": 0,
+   "alternative": 0.02,
+   "planning_sigma": 0.27,
+   "meaning": "ARM D GATE (Release 16 + the t15c plan-ranking head as re-rank prior vs Release 16) in F-crl: paired point lift >= +1.0 pp and paired LCB > 0 at one-sided alpha .05/4 (Bonferroni over the four declared arms), 0 rejected actions, per-decision p95 <= 2 s."
+  }
+ ],
+ "reported": [
+  {
+   "field": "F-prod-t16",
+   "candidate": "prod-t16",
+   "control": "prod-ctl",
+   "bar": "read with the same bar (point >= +1.0 pp, LCB > 0 at one-sided .05/4); descriptive only"
+  },
+  {
+   "field": "F-prod-t17",
+   "candidate": "prod-t17",
+   "control": "prod-ctl",
+   "bar": "read with the same bar (point >= +1.0 pp, LCB > 0 at one-sided .05/4); descriptive only"
+  },
+  {
+   "field": "F-prod-t17w",
+   "candidate": "prod-t17w",
+   "control": "prod-ctl",
+   "bar": "read with the same bar (point >= +1.0 pp, LCB > 0 at one-sided .05/4); descriptive only"
+  },
+  {
+   "field": "F-prod-head",
+   "candidate": "prod-head",
+   "control": "prod-ctl",
+   "bar": "read with the same bar (point >= +1.0 pp, LCB > 0 at one-sided .05/4); descriptive only"
+  }
+ ],
+ "gate_rule": "Each arm is judged on its own gate only: arm A PASSES iff verdict.gates['F-crl-t16'].pass, B iff gates['F-crl-t17'].pass, C iff gates['F-crl-t17w'].pass, D iff gates['F-crl-head'].pass (the verdict's overall 'verdict' field is PASS only when every live arm passes and is not the decision). A dropped arm is a FAIL at its offline gate. F-prod is descriptive and never gates. Fixed now, never changed after any result. One run; a PASS is a DEV result (a held-out confirmation is Jerry's call).",
+ "power": {
+  "power": 0.8,
+  "alternative_effect": 0.02,
+  "planning_sigma": 0.27,
+  "per_arm": {
+   "pass_probability_at_+0.01": 0.4336,
+   "pass_probability_at_+0.015": 0.8078,
+   "pass_probability_at_+0.02": 0.9717,
+   "pass_probability_at_+0.025": 0.9984,
+   "point_threshold_at_3136": 0.01081,
+   "note": "each arm alone, one-sided alpha .05/4, bar point >= +1.0 pp and LCB > 0; at 3136 seeds the LCB binds (pass needs a point lift >= 1.08 pp)"
+  },
+  "joint_pass_probability_at_alternative": {
+   "1_live_arms": 0.9717,
+   "2_live_arms": 0.9442,
+   "3_live_arms": 0.9175,
+   "4_live_arms": 0.8916
+  },
+  "joint_at_+0.015_4_live_arms": 0.4257,
+  "sizing": "3,136 seeds (a multiple of 64) is the smallest count at which each arm has >= 0.8 power at +1.5 pp alone (0.8078; 3,072 gives 0.7989), and the arena's joint check (product over the four live gates at the +2.0 pp alternative) gives 0.8916 >= 0.8 (it reaches 0.8 at about 2,700 seeds). Dropping arms raises the joint. Planning every arm at +1.5 pp jointly (0.8 over four gates) would need about 8,192 seeds (327,680 games, ~12 h on ultra x 28); a true +1.0 pp (= the point bar) passes with 0.4336 at most.",
+  "alternative_source": "Planned at +2 pp per arm, as r16-heldout (the Release 16 change itself measured +1.27 pp DEV and +1.72 pp held-out in F-crl). Sized so that each arm alone also has >= 0.8 power at +1.5 pp; at +1.0 pp (the point bar) no arm can be expected to pass.",
+  "planning_sigma_source": "As r16-heldout / trade-answers-r15-dev: paired per-seed SD of the catanrl tight-batch field in completed two-field arena receipts 0.2106-0.2198; planned at 0.27, above every measured SD and the 0.25 floor.",
+  "method": "catan_ai.power.family_pass_probability, paired_normal, multiplicity 4 (alpha .05/4), gates {minimum_paired_win_lift 0.01, minimum_paired_lcb 0}, variance floor .25; enforced at admission by tools/openhex/arena.check_power over the live gates of the scoped config (arm_scope)"
+ },
+ "precision": "float32 on Apple Accelerate for every seat's tiles value net and P1 placement net (#323 default for new runs), including the trade-answer batch (the planner's own net) and, for arms A-C, the swapped net in both places; qualified by the matched trace control per seat and attested in admission and each worker. The t15c head (arm D) and the Release 13 joint prior run torch float32 on CPU, unchanged by the tiles dtype. Candidates and control share precision.",
+ "admission": {
+  "enforced_by": "scripts/openhex_arena.py -> arm_scope, bind_tiles, then tools/openhex/arena.admit before any game (rc 2 on refusal)",
+  "checks": "arm_scope: pending arms refuse a run/verdict; live arms' pins equal value_swap_seat.PINS / tiles_prior_seat.PINS (and the head file's sha256); dropped arms are removed. Then the scoped artifacts match on disk, every value-swap seat re-checks value_swap_seat.PINS (a pending stem raises 'pending: ...') and builds through devcard_planner.make; arm D's load_head refuses an unpinned, pending or mismatched head; catanrl seats are verified by catanrl.identity; the seed count reaches power.power over the live gates; bind_tiles qualifies and attests every live value-swap seat.",
+  "admit_only": "CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_arena.py --admit-only experiments/r16-models-dev.json",
+  "launch": "CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_arena.py --config experiments/r16-models-dev.json --out runs/r16-models-dev-v1 --workers 28",
+  "verdict": "python scripts/openhex_arena.py --verdict experiments/r16-models-dev.json runs/r16-models-dev-v1 --out runs/r16-models-dev-v1/verdict.json",
+  "local_install": "the launching tree needs checkpoints/u158, value-t15c, value-t16, value_tiles_va_t12s and value_tiles_va_p1 (npz + meta), each live pending arm's export (checkpoints/value-t17, value-t17w; runs/tiles-policy-head-v1/t15c.pt), the local OpenHex reference (runs/external/openhex) and the untracked catanrl install (runs/external/catanrl, runs/external/catanrl-openhex-v2, runs/catanrl-local-critics), or admission refuses."
+ },
+ "source": "Runs from a clean checkout of the commit carrying the finalized declaration (gate_eligible requires a clean tree). Code: Release 16 (claude/r16-candidate at d14e262) + #462 at 54715cf (t16 pin) + #445 at be47ab0 (tiles head) + this branch (arm scope, head base, pending pins).",
+ "latency": {
+  "gate": "per-decision p95 <= 2000 ms for each gated candidate (arena.verdict)",
+  "reference": "arms A-C: same seat and cost as Release 16. Arm D adds one batched torch forward over the scored plans' afterstates per ranked decision; unmeasured until the head exists (measured at finalization in the preflight)."
+ },
+ "cost": "10 matchups (2 control + 2 per arm) x 3,136 seeds x 4 rotations = 125,440 games with all four arms live; 25,088 games per arm (12,544 per matchup).",
+ "runtime": "Rate from the Release 16 held-out on ultra: 33,792 games in 74 min at 28 workers = 457 games/min (same seat types). All four arms live: 125,440 games = 275 min = 4.6 h at 28 workers (~4.3 h at 30, if linear). Each matchup 12,544 games = 27 min; each dropped arm saves 55 min; control alone 55 min. Arm D adds a torch forward per ranked decision and is unmeasured: read its first matchup's games_per_minute before scheduling anything after it.",
+ "limitations": "Counted history covers resources only (opponents' development cards stay placeholders, as native). strict=True in every counted seat. The trade-answer proposer view is our counted estimate of its hand. The four arms share one control, so their gate statistics are positively correlated; the arena's joint power (a product over gates) is therefore conservative for \"every arm passes\" and exact per arm.",
+ "consequence": "Per arm: PASS supports a held-out confirmation of Release 16 + that model (Jerry's call); FAIL is recorded and Release 16 keeps t15c / the 158k prior for that change.",
+ "related": "tiles-head-t15c-r15-dev (#445, predeclared on Release 15, never run) screened the same head on Release 15; Jerry's 2026-12-15 decision moves the head screen onto Release 16 here.",
+ "note": "Predeclared 2026-12-15 before any game. Not run."
+}
