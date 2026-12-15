@@ -1,0 +1,154 @@
+{
+  "kind": "openhex-arena",
+  "name": "tiles-head-r2-scratch-dev",
+  "role": "dev",
+  "status": "predeclared",
+  "status_note": "Predeclared 2026-12-14 before round 1's offline gates were read and before any round 2 game, training or DEV read (experiments/tiles-policy-head-r2.json screens). Finalized (seat code, checkpoint pin, admission preflight, status ready) only if the round 2 scratch arm passes its offline bar, and after Codex review of the seat. The arena refuses any status but 'ready'.",
+  "stage": "dev (paired OpenHex arena STRENGTH screen; control = Release 15): Release 15 with the round 2 scratch arm's plan-ranking head as its re-rank prior in place of the 158k unified policy",
+  "declared": "2026-12-14, before any round 2 game, training, DEV read or game of this declaration.",
+  "decision": "Jerry 2026-12-14: \"yea do both if policy passes offline\" (round 2 S0 by Release 15 and a retrained policy head); each round 2 arm that passes its offline bar is screened on the release whose value net its trunk is, as round 1.",
+  "offline_gate": {
+    "declaration": "experiments/tiles-policy-head-r2.json",
+    "arm": "scratch"
+  },
+  "offline_gate_rule": "This screen runs only if the round 2 scratch arm passes experiments/tiles-policy-head-r2.json bar (search_agreement on both DEV blocks AND value_retention AND non_inferiority_vs_round1, Bonferroni over three arms), whatever the other arms' outcomes or the order bars are read in. A failed bar or an arm that never ran: no screen, recorded.",
+  "hypothesis": "Release 15 with the round 2 scratch head as prior beats Release 15 by at least +1.5 pp win rate against three catanrl-greedy seats.",
+  "mechanism": "The prior enters Release 15's plan pick in joint_rank.RankedPlanner._argmax via joint_rank.adjust (each plan loses min(.15, .05 * (peak - prior[first move])), hybrid_serving.PICKER). The candidate replaces only the prior scores with the round 2 scratch head's first-move logits over the scored plan afterstates (as scripts/tiles_prior_seat.TilesPriorPlanner does on Release 13); the 158k model still proposes beam continuations; menu, beam, value (t15c), road bias, cap, weight, D1+D2 dev-card play and the strict counted bridge are the control's.",
+  "candidate": "plugin:scripts.tiles_prior_seat:make_r15_seat:runs/tiles-policy-head-r2/scratch.pt (PLANNED, not yet built: Release 15's seat with the round 2 scratch head as prior; built and pinned in tiles_prior_seat.PINS only after the offline pass)",
+  "control": "plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c (Release 15: the Release 14 seat with t15c as value, value_swap_seat.make_r15_seat on claude/r15-candidate, as r15-heldout.json)",
+  "family": {
+    "multiplicity_note": "Bonferroni over the three round 2 tiles-head screens (experiments/tiles-policy-head-r2.json screens): each F-crl gate's LCB is one-sided at alpha .05/3, fixed at 3 however many arms pass their offline bar. F-prod is reported only.",
+    "siblings": [
+      "tiles-head-r2-t12s-r14-dev",
+      "tiles-head-r2-t15c-r15-dev",
+      "tiles-head-r2-scratch-dev"
+    ]
+  },
+  "multiplicity": 3,
+  "seeds": [
+    16660000,
+    1024
+  ],
+  "seed_check": "Batched scan after git fetch origin 2026-12-14 over every remote ref (see experiments/s0-r15.json seed_check): 0 overlaps with 16640000-16664103 (all three round 2 screens, each arena block x 4 rotations plus its tiles qualification block); tree check with the three files as --self: 0 overlaps. Rerun immediately before launch.",
+  "tiles_dtype": "float32",
+  "tiles_accel": true,
+  "tiles_qualification": {
+    "seed": 16664096,
+    "games": 8,
+    "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles, run by admission and --admit-only), as #450: for planner_hybrid_158k_d12 with t15c as actions-phase value (the control's policy) and for the candidate seat routed through the same qualification (8 seeded native self-play games' action traces under float64 NumPy and float32 Accelerate must be identical, else admission refuses); each seat is then built float32 and attested (arena_tiles.attest on the value and setup nets) in admission and every worker. The head itself runs in torch float32 on CPU and is unaffected by the tiles dtype. Seeds 16664096-16664103: adjacent to and disjoint from the arena block."
+  },
+  "max_actions": 5000,
+  "ladder_config": {
+    "victory_points": 10,
+    "discard_limit": 7,
+    "num_players": 4,
+    "robber_mode": "normal",
+    "dice_mode": "random"
+  },
+  "fields": {
+    "F-crl": "3x catanrl-greedy: the qualified pinned public catanrl 4p release in its OpenHex v2 tight-batch seat (tools/openhex/catanrl.py). PRIMARY, gated.",
+    "F-prod": "3x Release 15 (the control seat). Secondary, reported only."
+  },
+  "artifacts": {
+    "value": {
+      "stem": "checkpoints/value-t15c",
+      "npz_sha256": "e4781540472d6ea5e830e7102cd00ebe7688455c78af0157fd9269680ebee5a9",
+      "meta_sha256": "745958bcd440dd44420fc6a1c473c6c46c57ec639027918ef41413d1e0a77a96"
+    },
+    "r13": {
+      "stem": "checkpoints/u158",
+      "npz_sha256": "0f60c29f02fcf25a9c4444062bb6394ca7e14bf879ae4e3652a20c18e653c7b4",
+      "meta_sha256": "00453f286a71ed2fb2d01a4b2bac16487a4b6b763ea1414fc328ed5c0092181a"
+    }
+  },
+  "artifacts_note": "plus the round 2 scratch head checkpoint pin (sha256 of runs/tiles-policy-head-r2/scratch.pt), added at finalization; weights stay local",
+  "matchups": [
+    {
+      "name": "crl-arm",
+      "candidate": "plugin:scripts.tiles_prior_seat:make_r15_seat:runs/tiles-policy-head-r2/scratch.pt",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+      ]
+    },
+    {
+      "name": "crl-ctl",
+      "candidate": "plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+      ]
+    },
+    {
+      "name": "prod-arm",
+      "candidate": "plugin:scripts.tiles_prior_seat:make_r15_seat:runs/tiles-policy-head-r2/scratch.pt",
+      "opponents": [
+        "plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c",
+        "plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c",
+        "plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c"
+      ]
+    },
+    {
+      "name": "prod-ctl",
+      "candidate": "plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c",
+      "opponents": [
+        "plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c",
+        "plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c",
+        "plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c"
+      ]
+    }
+  ],
+  "analysis": {
+    "alpha": 0.016667,
+    "variance_floor": 0.25
+  },
+  "pairing": "scripts/openhex_arena.py --verdict: seed-clustered paired normal per field (<field>-arm vs <field>-ctl), one-sided alpha .05/3, SD floor .25, identical seeds, lineups, source and backend; clean tree required (gate_eligible)",
+  "gates": [
+    {
+      "field": "F-crl",
+      "candidate": "crl-arm",
+      "control": "crl-ctl",
+      "min_lcb": 0.0,
+      "min_point": 0.015,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.03,
+      "planning_sigma": 0.27,
+      "meaning": "TILES-HEAD GATE in F-crl: paired point lift >= +1.5 pp and paired LCB > 0 at one-sided alpha .05/3 (Bonferroni over the three round 2 tiles-head screens), 0 rejected actions, per-decision p95 <= 2 s."
+    }
+  ],
+  "reported": [
+    {
+      "field": "F-prod",
+      "candidate": "prod-arm",
+      "control": "prod-ctl",
+      "bar": "read with the same bar (point >= +1.5 pp, LCB > 0 at one-sided .05/3); descriptive only"
+    }
+  ],
+  "gate_rule": "PASS only if the F-crl gate passes. F-prod is descriptive and never gates. Fixed now, never changed after any result. A PASS is a DEV result; promotion would need a held-out confirmation.",
+  "power": {
+    "power": 0.8,
+    "alternative_effect": 0.03,
+    "planning_sigma": 0.27,
+    "pass_probability_at_alternative": 0.9233,
+    "pass_probability_at_+0.02": 0.5957,
+    "pass_probability_at_bar_+0.015": 0.3631,
+    "point_threshold_at_1024": 0.01796,
+    "alternative_source": "as round 1's screens: +3 pp is the smallest lift worth a held-out in this lineage",
+    "planning_sigma_source": "as round 1's screens (catanrl tight-batch paired per-seed SD 0.2106-0.2198 in completed receipts; planned at 0.27, above the 0.25 floor)",
+    "method": "catan_ai.power.family_pass_probability, paired_normal, one gate, multiplicity 3 (alpha .05/3), gates {minimum_paired_win_lift 0.015, minimum_paired_lcb 0} at true lift 0.03, variance floor .25 (computed 2026-12-14); enforced at admission by tools/openhex/arena.check_power",
+    "note": "At 1,024 seeds and one-sided alpha .05/3 LCB > 0 needs about +1.80 pp, above the +1.5 pp point bar, so the LCB binds."
+  },
+  "latency": {
+    "gate": "per-decision p95 <= 2000 ms for the gated candidate (arena.verdict)",
+    "reference": "the head adds one batched torch forward over the scored plans' afterstates per ranked decision; measured at finalization"
+  },
+  "cost": "4 matchups x 1024 seeds x 4 rotations = 16,384 games (up to 49,152 for all three round 2 screens).",
+  "consequence": "PASS: a held-out confirmation of Release 15 + the round 2 scratch head may be declared (Jerry's call). FAIL: recorded.",
+  "source": "Runs from a clean checkout of the commit carrying the finalized declaration (gate_eligible requires a clean tree).",
+  "note": "Predeclared 2026-12-14 before round 1's gates were read and before any round 2 game, training or DEV read.",
+  "dependency": "make_r15_seat and the t15c export pins come from claude/r15-candidate (experiments/r15-heldout.json); the finalized config needs them on its source tree",
+  "trunk_rule": "The scratch arm's trunk is t15c if round 1's t15c arm passed, else t12s (experiments/tiles-policy-head-r2.json arms.scratch). This file is written for the t15c trunk (Release 15 control). If the trunk is t12s, finalization rewrites the seat strings, control, fields, artifacts and tiles_qualification policy to Release 14 exactly as experiments/tiles-head-r2-t12s-r14-dev.json, with this file's name, seeds and gates unchanged."
+}

@@ -1,0 +1,18 @@
+{
+ "name": "s0-afterstates-smoke",
+ "stage": "cost smoke for the amended S0 bulk producer (experiments/s0-bulk.json with --afterstates): seconds per game and afterstate bytes per game, Mini, 2 workers x 2 games",
+ "policy": "planner_hybrid_158k",
+ "max_turns": 1000,
+ "split": {
+  "smoke": [31244000, 4]
+ },
+ "shard_roles": ["smoke"],
+ "shard_games": 2,
+ "tiles_dtypes": ["float32"],
+ "tiles_accel": true,
+ "fail_on_truncation": true,
+ "afterstates": true,
+ "rotation": 0,
+ "claim": "timing and interface smoke only: no gameplay-strength claim, never training or DEV data",
+ "note": "Declared 2026-12-13 before any smoke game. Outputs stay local under runs/s0-afterstates-smoke/ (gitignored)."
+}

@@ -1,0 +1,123 @@
+{
+ "name": "s0-r15",
+ "status": "predeclared",
+ "stage": "distillation S0 round 2: Release 15 native self-play with search-score sidecars and plan afterstates for the round 2 plan-ranking heads (experiments/tiles-policy-head-r2.json)",
+ "decision": "Jerry 2026-12-14: \"yea do both if policy passes offline\": (1) a second round of S0 search-recording games played by Release 15, (2) retraining the policy head on it. Both gated on round 1 passing offline (gate).",
+ "gate": {
+  "rule": "Runs only after round 1's official offline gates (experiments/tiles-policy-head.json bar) pass for at least one arm (t12s or t15c). Neither arm passing: this declaration is void, recorded, never launched. The order in which the arms' bars are read does not matter; one passing arm suffices.",
+  "round1_declaration": "experiments/tiles-policy-head.json (claude/tiles-policy-head, Codex PASS at d38f69eb356d0606ac7900726b16532d99840746)",
+  "receipts": {
+   "t12s": [
+    "runs/tiles-policy-head-v1/t12s-s0dev.json",
+    "runs/tiles-policy-head-v1/t12s-value.json"
+   ],
+   "t15c": [
+    "runs/tiles-policy-head-v1/t15c-s0dev.json",
+    "runs/tiles-policy-head-v1/t15c-value.json"
+   ]
+  },
+  "pass_condition": "an arm passes iff search_agreement passes (scripts/tiles_policy_eval.py s0dev: head top-1 minus 158k-prior top-1 on contested S0 DEV decisions, game-clustered percentile bootstrap 4,000 draws seed 17207; point >= 0 and lower bound > 0, lower bound at the 1.25th percentile = two-sided alpha .05/2, Bonferroni over the two arms) AND value_retention passes (scripts/tiles_policy_eval.py value: AUC(head value) - AUC(arm's init_from reference) on original, onpolicy and t13, value_arms_gate.paired_auc 1,000 resamples seed 31, every lower bound at the 0.5th percentile > -0.005)",
+  "record": "the launch note quotes both receipts' sha256 and the passing arm(s)",
+  "round1_pass_format": "Absent while predeclared. The amendment that sets status 'ready' adds gate.round1_pass = {arms: [passing round 1 arms], receipts: {<receipt path>: <sha256>} for both receipts of each named arm}; scripts/s0_recorder_r15.py refuses to produce unless status is 'ready' and every named arm's two receipts are present at those hashes with pass true and not a smoke (check_round1)."
+ },
+ "policy": "planner_hybrid_158k_d12+value-t15c",
+ "policy_note": "Release 15 = Release 14 (planner_hybrid_158k_d12: Release 13 + D1+D2 dev-card play) with the t15c value net in self.net (#446, #454 daemon release r15). Built per seat by scripts/value_swap_seat.make_planner('checkpoints/value-t15c', rng, 'float32', base='planner_hybrid_158k_d12'), the constructor make_r15_seat uses per game, rng random.Random(seed * 17 + seat + 1) as round 1 (s0_recorder.bot_rng_seed).",
+ "value_swap": {
+  "stem": "checkpoints/value-t15c",
+  "base": "planner_hybrid_158k_d12",
+  "value_arm": "t15c",
+  "npz_sha256": "e4781540472d6ea5e830e7102cd00ebe7688455c78af0157fd9269680ebee5a9",
+  "meta_sha256": "745958bcd440dd44420fc6a1c473c6c46c57ec639027918ef41413d1e0a77a96",
+  "pt_sha256": "dce6ef54d6db923b0b4d42462347261780f0d99cad91f26e2eb754e3e84983aa"
+ },
+ "lineup": "self-play, Release 15 in all four seats, rotation 0 (round 1's convention: experiments/s0-bulk.json)",
+ "max_turns": 1000,
+ "split": {
+  "train": [
+   31250000,
+   8192
+  ],
+  "dev": [
+   31260000,
+   2048
+  ],
+  "reserve": [
+   31270000,
+   2048
+  ]
+ },
+ "shard_roles": [
+  "train",
+  "dev"
+ ],
+ "shard_games": 64,
+ "shards": {
+  "train": 128,
+  "dev": 32
+ },
+ "game_count_note": "TRAIN is 8,192 games, not round 1's 18,432: training RAM, not generation cost, binds. Release 15 records ~2.3x round 1's afterstate rows per game (probe below: D1 adds build-then-buy and trade-then-buy plans, each one row per non-winning deck card), so 8,192 games (~14.7M rows, probe range ~11-18M) plus round 1's 16.18M slightly overfill the round 2 trainer's 28M rank-row cap (experiments/tiles-policy-head-r2.json data.rank_row_cap; projected ~25 fit shards dropped by its fixed rule, a margin that also covers the probe's row uncertainty); 18,432 games would be ~33M new rows that the declared training could not hold. DEV keeps round 1's 2,048 games (gate power on the per-game clusters).",
+ "tiles_dtypes": [
+  "float32"
+ ],
+ "tiles_accel": true,
+ "afterstates": true,
+ "fail_on_truncation": true,
+ "rotation": 0,
+ "claim": "round 2 policy-head training/DEV data: no gameplay-strength claim",
+ "producer": {
+  "script": "scripts/s0_recorder_r15.py",
+  "reviewed_recorder": "scripts/s0_recorder.py byte-identical to its Codex PASS at 15967f440e01811d4d13dd897f0e6135816b0d79 (sha256 313da4339aad22f3cf8d82a385267369a1c2d7e6904f6c514cfde0c4b477fd66, tests/test_s0_recorder_r15.py)",
+  "why_new_module": "s0_recorder hard-codes Release 13: POLICY = 'planner_hybrid_158k' (check_pins refuses any other config policy) and make_bots builds hybrid_serving.resolve(POLICY) with a recording subclass of ServingPlanner. Release 15 is a DevCardMixin composition with a swapped value net, and D2 scores steal plans in a second value-net call that the Release 13 afterstate hook refuses ('afterstate rows do not tile'). So the recorder cannot play Release 15 by config.",
+  "approach": "scripts/s0_recorder_r15.py (opt-in, new): make_bots builds each seat with value_swap_seat.make_planner(..., base=R14) and, to record, re-classes the built bot to a recording subclass of its own composed class (same hooks as s0_recorder.RecordingPlanner on the outermost layer; D2 steal plans' rows and n/total weights captured and checked by rebuilding the served value bit for bit; DevCardMixin's memoised redecision recorded once). s0_recorder.run/play/main run unchanged inside release15(), which rebinds only s0_recorder.POLICY and s0_recorder.make_bots for the call, so the sidecar schema, afterstates.npz layout, manifest, join check and every pin are the reviewed code's. check_config refuses a config whose value_swap differs from value_swap_seat.PINS.",
+  "revision": "the reviewed head of claude/s0-r2 carrying this file and scripts/s0_recorder_r15.py (one clean producer commit); every shard manifest records revision.head",
+  "pins": {
+   "tiles_dtype": "float32 (t15c value and P1 setup nets; s0_recorder refuses unless both load float32)",
+   "tiles_kernel": "Apple Accelerate under CATAN_TILES_ACCEL=1, as round 1 (check_pins, native_accel_binary, manifest tiles_kernel)",
+   "backend": "cython via scripts/cython_run.py"
+  },
+  "row_semantics": "as round 1 (s0_recorder docstring) plus: a D2 steal plan [play knight, move_robber, steal v] has one afterstate row per resource in v's card-counted hand that does not win at once, weight n/total (DevCardMixin._score_steals); its raw is the log-odds of the weighted mean win probability. D2 follow-up steps and pre-roll knights decide outside the ranked picker and record as skipped/served. The sidecar log_prior is still the 158k prior Release 15 serves.",
+  "probe": "Mini 2026-12-14 (Python engine, NumPy float32, 2 processes, load ~14; not a run, nothing kept): recorded-vs-unrecorded Release 15 traces identical on seeds 31200100 and 31200101 (57 and 79 turns; 7 and 31 contested decisions with steal plans; every steal plan's value rebuilt bit for bit); paired cost probe on seeds 31200102-31200105, warm process, one game at a time: Release 13 recorder 26.8 s / 4 games (247 turns, 304 contested, 3,183 afterstate rows = 796/game), Release 15 recorder 25.6 s / 4 games (225 turns, 386 contested, 7,180 rows = 1,795/game, range 1,336-2,175); per turn 0.109 s (R13) vs 0.114 s (R15)"
+ },
+ "truncation_scheme": {
+  "rule": "as round 1: fail_on_truncation aborts a shard at the first truncated game (nonzero exit, no manifest); exact 8,192/2,048 counts or the run fails",
+  "on_truncation": "the affected seed block is void; no seed replayed under changed settings. A truncated DEV game: a reviewed amendment may substitute the whole reserve block [31270000, 2048] for DEV. A truncated TRAIN game: a new reviewed declaration on a fresh block.",
+  "transient_failures": "a shard that dies without a truncation (OOM, host restart) is rerun at the same producer, seeds and settings into a fresh directory after deleting the incomplete one; trace_sha256 per game binds the rerun",
+  "reserve": "[31270000, 2048] is reserved only; never produced under this declaration"
+ },
+ "host": {
+  "name": "ultra",
+  "workers": 30,
+  "data_gen": "pause any data generation on ultra first (literal-pid SIGSTOP), resume after; not concurrent with a tiles-policy-head training job (RAM)"
+ },
+ "output_layout": {
+  "root": "runs/s0-r15/ (gitignored, local artifacts)",
+  "shard_dir": "runs/s0-r15/<role>/<NNN>/, shard k of a role covers [block_start + 64k, 64]",
+  "files": [
+   "replay.actions.jsonl.gz",
+   "sidecar.jsonl",
+   "afterstates.npz",
+   "manifest.json"
+  ],
+  "logs": "runs/s0-r15/logs/<role>-<k>.log"
+ },
+ "launch": {
+  "do_not_run_before": "the gate above is met, and Codex PASS on this producer head",
+  "cwd": "a clean checkout of the producer head on ultra, with checkpoints/value-t15c.npz (pinned) present",
+  "command": "mkdir -p runs/s0-r15/logs && CATAN_TILES_ACCEL=1 .venv/bin/python scripts/cython_run.py -- sh -c '{ seq 0 31 | sed s/^/dev\\ /; seq 0 127 | sed s/^/train\\ /; } | xargs -P 30 -L 1 sh -c \".venv/bin/python scripts/s0_recorder_r15.py --config experiments/s0-r15.json --tiles-dtype float32 --afterstates --shard \\$0 \\$1 --out runs/s0-r15/\\$0/\\$(printf %03d \\$1) > runs/s0-r15/logs/\\$0-\\$1.log 2>&1\"'"
+ },
+ "verification": [
+  "per shard: .venv/bin/python scripts/s0_recorder_r15.py --verify runs/s0-r15/<role>/<NNN> exits 0 and prints rows == manifest.sidecar.rows",
+  "coverage: exactly 32 dev and 128 train manifests tiling [31260000, 2048] and [31250000, 8192] with no gap or overlap",
+  "every manifest: revision == {head: producer, dirty: false}, backend cython, policy planner_hybrid_158k_d12+value-t15c, bot_identity.value_net_sha256 == value_swap.npz_sha256, truncated 0, rotation 0, tiles_dtype float32, tiles_accel true, net_dtypes float32, one bot_identity and one tiles_kernel.sha256 across all shards",
+  "seal: runs/s0-r15/index.json (dir, manifest sha256, role, start, count) per shard, written by the round 2 trainer's --validate-only against this producer"
+ ],
+ "memory_bound": "a shard buffers at most 64 games: ~1,795 afterstate rows x 1,324 per game held float64 until the shard writes (~1.2 GB per worker, ~37 GB over 30 workers, 2.3x round 1's ~16 GB) plus ~30 MB sidecar JSON; with ~1 GB per worker process this is ~67 GB of ultra's 96 GiB, so nothing else heavy runs beside it",
+ "cost_estimate": {
+  "basis": "round 1 (experiments/s0-bulk.json cost_estimate: 10.9-20.3 s/game, 62-116 CPU-hours for 20,480 games) scaled by the paired probe: Release 15 records at 0.96x Release 13's per-game time (1.05x per turn; R15 games ran shorter on these seeds). #458 speeds up the counted OpenHex fold and typed state copies in the arena and native replay, not the native recorder's self-play, so no credit is taken for it.",
+  "worker_hours": "10,240 games x 10.5-21.3 s = 30-61 CPU-hours",
+  "wall_clock": "~1.0-2.0 h on 30 ultra workers plus per-shard verify; budget 4 h",
+  "disk": "afterstates ~2.07 MB/game x 2.26 = ~4.7 MB/game -> ~48 GB (TRAIN ~38.5 GB, DEV ~9.6 GB), sidecars ~5 GB, replays ~15 MB; beside round 1's 54 GB under runs/"
+ },
+ "seed_check": "python3 scripts/check_seed_blocks.py 31250000 31272047 --tree . --self s0-r15.json --self tiles-policy-head-r2.json (rc 0), plus a batched scan after git fetch origin 2026-12-14 (git cat-file --batch over every refs/remotes/origin/*:experiments/*.json, parsed with check_seed_blocks.declared): 403 refs, 427 unique blobs, 558 intervals, 0 overlaps with 31250000-31272047 (this file's train, dev and reserve) or 16640000-16664103 (the three round 2 screens' arena blocks x 4 rotations plus tiles qualification). Nearest below 31244000-31244003 (s0-afterstates-smoke), above 90000000 (value-data-catanrl-tiles); arena nearest below 16618448-16618455 (d3-card-trade-dev), above 16700000 (multiturn-v1-dev). Rerun immediately before launch.",
+ "note": "Predeclared 2026-12-14 before any round 2 game, and before round 1's offline gates were read. Not launched."
+}

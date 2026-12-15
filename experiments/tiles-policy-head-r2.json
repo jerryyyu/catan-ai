@@ -1,0 +1,174 @@
+{
+ "name": "tiles-policy-head-r2",
+ "status": "predeclared",
+ "status_note": "Predeclared 2026-12-14 before round 1's offline gates were read, before any round 2 game, training or DEV read. Nothing trained or read under this declaration. Launch needs: (1) round 1 gate met (gate), (2) experiments/s0-r15.json produced, verified and sealed, (3) the trainer/evaluator amendments in code_required, reviewed (Codex PASS).",
+ "decision": "Jerry 2026-12-14: \"yea do both if policy passes offline\": a second round of S0 games by Release 15 (experiments/s0-r15.json) and retraining the policy head on it.",
+ "stage": "offline bar, round 2: the plan-ranking head retrained on round 1 + round 2 S0 rank decisions (the full mix), warm-started per passing round 1 arm, with a from-scratch control on the same mix",
+ "gate": {
+  "rule": "Each warm arm exists only if its round 1 arm passed experiments/tiles-policy-head.json bar (search_agreement AND value_retention, Bonferroni over its two arms; receipts runs/tiles-policy-head-v1/<arm>-s0dev.json and <arm>-value.json). No round 1 arm passing: this declaration is void. The control runs whenever at least one warm arm runs.",
+  "round1_declaration": "experiments/tiles-policy-head.json (claude/tiles-policy-head at d38f69eb356d0606ac7900726b16532d99840746)"
+ },
+ "storage": "compact-u8f16",
+ "storage_note": "value_arms.CompactRows as round 1's storage_amendment (#455): value rows and rank rows uint8 where every loaded value is a whole number in [0, 255] and not -0.0, else float16; batches identical to the float16 path. The uint8 column set of the rank rows is the intersection over every kept row of both S0 roots.",
+ "references": {
+  "t12s": {
+   "pt": "value-t12-v1/t12s.pt",
+   "pt_sha256": "570f2b3db7d51c02ab67ecb16c890b06bd8507a0e1f186b05d332f42d89bbb6e",
+   "npz_sha256": "ce4d40a8f3fced3ef6fee01082f67c4a50dfc12e1e3374818588cbcad26a7b3e"
+  },
+  "t15c": {
+   "pt": "value-t15c-v1/t15c.pt",
+   "pt_sha256": "dce6ef54d6db923b0b4d42462347261780f0d99cad91f26e2eb754e3e84983aa",
+   "npz_sha256": "e4781540472d6ea5e830e7102cd00ebe7688455c78af0157fd9269680ebee5a9"
+  },
+  "note": "the production trunks, as round 1's reference / reference_t15c; the value_retention bar compares against these, never against a round 1 checkpoint"
+ },
+ "round1_checkpoints": {
+  "t12s": "runs/tiles-policy-head-v1/t12s.pt",
+  "t15c": "runs/tiles-policy-head-v1/t15c.pt",
+  "pin": "sha256 of each round 1 arm checkpoint and its <arm>-train.json, read from the sealed round 1 receipts and written into this file by an amendment before any round 2 training (weights stay local)"
+ },
+ "out_dir": "tiles-policy-head-r2",
+ "roots": {
+  "original": {"shards": "value-v2-100k-shards", "declaration": "value-v2-100k.json"},
+  "onpolicy": {"shards": "value-v2-tiles-shards", "declaration": "value-v2-tiles.json"},
+  "t13": {"shards": "value-data-t13-shards", "declaration": "value-data-t13.json"}
+ },
+ "selection": ["original", "onpolicy", "t13"],
+ "common": {
+  "optimizer": "adamw",
+  "learning_rate": 0.0002,
+  "weight_decay": 0.05,
+  "schedule": "cosine",
+  "warmup_fraction": 0.03,
+  "augment": "one of the 12 hex symmetries per row per batch (value and rank rows alike)",
+  "epochs": 4,
+  "batch": 4096,
+  "validation_games": 5000,
+  "seed": 0,
+  "note": "round 1's arm recipe unchanged (lr 2e-4, 4 epochs, lambda 1.0, batching, epoch selection); only the rank data and the init differ"
+ },
+ "arms": {
+  "t12s_warm": {
+   "requires": "round 1 arm t12s passed",
+   "purpose": "continue round 1's t12s arm on the full mix",
+   "init_from": "round1_checkpoints.t12s: value trunk 'state', rank head 'rank_state', and its standardization (mean/sd, t12s's), all loaded",
+   "value_reference": "references.t12s",
+   "data": ["original", "onpolicy", "t13"],
+   "rank": "full mix (data.rank)",
+   "screen": "experiments/tiles-head-r2-t12s-r14-dev.json"
+  },
+  "t15c_warm": {
+   "requires": "round 1 arm t15c passed",
+   "purpose": "continue round 1's t15c arm on the full mix",
+   "init_from": "round1_checkpoints.t15c: value trunk 'state', rank head 'rank_state', and its standardization (t15c's), all loaded",
+   "value_reference": "references.t15c",
+   "data": ["original", "onpolicy", "t13"],
+   "rank": "full mix (data.rank)",
+   "screen": "experiments/tiles-head-r2-t15c-r15-dev.json"
+  },
+  "scratch": {
+   "requires": "at least one warm arm runs",
+   "purpose": "from-scratch control: round 1's recipe (production trunk, freshly initialised rank head) on the same full mix, so a warm arm's gain can be split into 'more data' vs 'continued training'",
+   "trunk": "t15c if round 1 arm t15c passed, else t12s (fixed now; Release 15 is the round 2 producer and the newest release)",
+   "init_from": "references.<trunk> (value trunk and standardization only; rank head from the trainer's seeded init, as round 1)",
+   "value_reference": "references.<trunk>",
+   "data": ["original", "onpolicy", "t13"],
+   "rank": "full mix (data.rank)",
+   "screen": "experiments/tiles-head-r2-scratch-dev.json"
+  }
+ },
+ "arms_note": "Warm starts train on the full mix (old + new rows), not on round 2 rows alone: a warm start fine-tuned only on new data forgot the old distribution in earlier lineages; on the full mix it helped. All arms see identical value rows, identical rank decisions in identical order, and differ only in init.",
+ "rank": {
+  "label": "hard: the first move of the search's final choice (sidecar 'chosen'), as round 1",
+  "decisions": "contested searched S0 TRAIN decisions of both roots (at least two distinct plan first moves); decisions whose choice wins at once are dropped",
+  "loss": "mean over decisions of -log softmax(first-move logits)[label]",
+  "lambda": 1.0,
+  "batching": "every value step (4,096 rows) also takes ceil(rank fit decisions / steps per epoch) rank decisions drawn from the pooled mix, so one pass over both rounds' rank decisions per value epoch",
+  "validation": "round 1's last 1,024 TRAIN games (31227408-31228431) plus round 2's last 512 TRAIN games (31257680-31258191); never either DEV block; value validation as round 1",
+  "epoch_selection": "lowest val_bce + lambda * val_rank_ce on the validation rows above (both rounds pooled)"
+ },
+ "data": {
+  "value": "t12s's three roots, all train rows (value_arms.load): 14,176,271 rows, as round 1",
+  "rank": {
+   "round1": {"s0": "runs/s0-bulk (experiments/s0-bulk.json, producer 15967f440e01811d4d13dd897f0e6135816b0d79, sealed index)", "split": {"train": [31210000, 18432], "dev": [31230000, 2048]}, "shards": {"train": 288, "dev": 32}, "train_rows_measured": 16176457},
+   "round2": {"s0": "runs/s0-r15 (experiments/s0-r15.json, producer = its reviewed head, sealed index)", "split": {"train": [31250000, 8192], "dev": [31260000, 2048]}, "shards": {"train": 128, "dev": 32}, "train_rows_projected": "8,192 x 1,795 = ~14.7M (probe range 11-18M)"}
+  },
+  "rank_row_cap": 28000000,
+  "subsampling": "If round 1 TRAIN rows + round 2 TRAIN rows (from the sealed manifests' afterstates.rows, before loading) exceed rank_row_cap, the loader drops whole round 2 TRAIN fit shards from the high end of the fit range (shard 119 downward; the 8 validation shards 120-127 are never dropped) until the total is <= cap. Round 1 rows and validation rows are never dropped. Fixed now; the receipt records the dropped shards. Projected: ~30.9M rows -> about 25 shards (~1,600 games) dropped; at <= 28M nothing else changes."
+ },
+ "ram": {
+  "budget": "~85 GB free on ultra with Darkbloom paused",
+  "per_row": "1,430 B compact row (round 1's measured compact bytes/row) + 38.5 B index arrays = 1,468.5 B per rank row",
+  "projection_at_cap": "value rows 20.3 GB + 0.45 GB other value arrays + rank rows 28.0M x 1,468.5 B = 41.1 GB + load transient ~0.74 GB + Python/torch ~1 GB + MPS working set ~13.4 GB (round 1's ~9 GB per 4,096 + ~4,100-row step scaled to 4,096 + ~8,090 rank rows per step) = ~77 GB peak",
+  "mps_cap": "the round 2 trainer caps the MPS pool at 16 GiB (round 1: 24 GiB): worst case 20.75 + 41.1 + 17.2 + 1.74 = ~81 GB <= 85",
+  "without_cap": "the full projected mix (~30.9M rank rows) would be ~45.4 GB of rank rows and ~82-90 GB peak: does not fit reliably, hence rank_row_cap"
+ },
+ "bar": {
+  "dev_reads": "each DEV block once per arm, after training; never during training or epoch selection",
+  "multiplicity": {
+   "arms": ["t12s_warm", "t15c_warm", "scratch"],
+   "method": "Bonferroni over three arms, fixed at 3 whatever number of arms runs",
+   "alpha_two_sided": 0.016667,
+   "bootstrap_lower_pct": 0.8333,
+   "value_retention_pct": 0.0033
+  },
+  "search_agreement": {
+   "metric": "round 1's: on contested S0 DEV decisions, head top-1 first move vs the search's final choice minus the 158k prior's top-1 (recorded log_prior), ties to the first first-move in plan order",
+   "dev": "round 2 DEV (runs/s0-r15/dev, Release 15's search): gated; round 1 DEV (runs/s0-bulk/dev): gated too (the head must still agree with Release 13's search better than the 158k prior)",
+   "cluster": "game, percentile bootstrap 4,000 draws seed 17207, lower bound at the 0.8333th percentile (two-sided .05/3)",
+   "pass": "on each DEV block: point >= 0 and lower bound > 0"
+  },
+  "value_retention": {
+   "metric": "round 1's: AUC(head value) - AUC(the arm's value_reference) on original, onpolicy, t13 (value_arms_gate.paired_auc, game-clustered, 1,000 resamples seed 31)",
+   "pass": "every lower bound (0.33rd percentile) > -0.005"
+  },
+  "non_inferiority_vs_round1": {
+   "comparator": "the round 1 checkpoint of the arm's trunk (t12s_warm and scratch-on-t12s vs runs/tiles-policy-head-v1/t12s.pt; t15c_warm and scratch-on-t15c vs runs/tiles-policy-head-v1/t15c.pt)",
+   "metric": "top-1 agreement with the search's final choice on contested S0 DEV decisions, round 2 head minus round 1 head, paired per decision, game-clustered percentile bootstrap 4,000 draws seed 17213",
+   "dev": "both DEV blocks, each gated (round 2 DEV: the new distribution; round 1 DEV: no forgetting)",
+   "margin": -0.005,
+   "pass": "on each DEV block the lower bound (0.8333th percentile) > -0.005"
+  },
+  "arm_pass": "search_agreement AND value_retention AND non_inferiority_vs_round1",
+  "reported": "point gain of round 2 over round 1 on round 2 DEV (descriptive); warm minus scratch on both DEV blocks (descriptive, no gate); production_menus as round 1",
+  "on_pass": "the arm's swap screen (screens); not a promotion",
+  "on_fail": "recorded; no screen for that arm"
+ },
+ "screens": {
+  "rule": "Each round 2 arm that passes its own bar gets one paired OpenHex swap screen on the release whose value net its trunk is, whatever the other arms' outcomes or the order bars are read in. A failed bar: no screen. Bonferroni over the three round 2 screens (one-sided alpha .05/3), fixed at 3.",
+  "configs": {
+   "t12s_warm": "experiments/tiles-head-r2-t12s-r14-dev.json",
+   "t15c_warm": "experiments/tiles-head-r2-t15c-r15-dev.json",
+   "scratch": "experiments/tiles-head-r2-scratch-dev.json"
+  },
+  "status": "all predeclared; each is finalized (seat, checkpoint pin, admission, status ready) only after its arm passes and Codex reviews the seat"
+ },
+ "code_required": {
+  "note": "not on this head; added and reviewed after round 1's gate is met, before any round 2 training. Round 1's trainer and evaluator stay unchanged for round 1.",
+  "train_tiles_policy": [
+   "two sealed S0 roots, each validated against its own producer and index (round 1: S0_PRODUCER 15967f44; round 2: the s0-r15 producer head) and its own split",
+   "init_from a round 1 policy checkpoint: load value 'state', 'rank_state', mean and sd (pinned sha256), not only a value reference",
+   "rank_row_cap with the shard-drop rule above, decided from manifests before loading; receipt lists dropped shards",
+   "MPS pool cap 16 GiB for this declaration"
+  ],
+  "tiles_policy_eval": [
+   "s0dev on either sealed root (round 1 or round 2 producer)",
+   "a head-vs-head paired agreement mode for non_inferiority_vs_round1 on the same decisions",
+   "Bonferroni percentile 0.8333 / value_retention 0.33 read from this file"
+  ]
+ },
+ "training": {
+  "host": "ultra MPS, one arm at a time, Darkbloom paused; never beside the s0-r15 generation",
+  "order": "t15c_warm, t12s_warm, scratch (those that run)",
+  "outputs": "runs/tiles-policy-head-r2/<arm>.pt + <arm>-train.json; weights local, hashes committed",
+  "mps_time": "per step 4,096 value rows + ~8,090 rank rows (round 1: ~4,100) -> ~3.0x t12a's 1,593 s = ~4,800 s, plus ~30 min loading 416 TRAIN shards -> ~1.8 h per arm; up to 3 arms ~5.5 h"
+ },
+ "evaluation": {
+  "s0dev_r2": "tiles_policy_eval.py s0dev --model runs/tiles-policy-head-r2/<arm>.pt --s0 runs/s0-r15 --out runs/tiles-policy-head-r2/<arm>-s0dev-r2.json",
+  "s0dev_r1": "tiles_policy_eval.py s0dev --model runs/tiles-policy-head-r2/<arm>.pt --s0 runs/s0-bulk --out runs/tiles-policy-head-r2/<arm>-s0dev-r1.json",
+  "value": "tiles_policy_eval.py value --model runs/tiles-policy-head-r2/<arm>.pt --runs runs --device mps --out runs/tiles-policy-head-r2/<arm>-value.json",
+  "non_inferiority": "tiles_policy_eval.py (head-vs-head mode, code_required) on each DEV block vs the arm's round 1 checkpoint -> runs/tiles-policy-head-r2/<arm>-vs-r1-<block>.json"
+ },
+ "note": "Predeclared 2026-12-14 before round 1's gates were read and before any round 2 game."
+}
