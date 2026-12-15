@@ -16,6 +16,10 @@ Optional ``gate`` keys (value-t15c.json): ``reported_tests`` names test roots sc
 reported, never gated; ``control`` = {``arm``, ``declaration``, ``tests``: {root: bar}} also pairs the arm against
 a matched control arm's full checkpoint (``runs/<its out_dir>/<arm>.pt``, trained under that declaration, its
 training roots checked as here) on each named test root, each a ``control_<root>_auc`` check (lower bound > bar).
+``compare`` = {``arm``, ``declaration``, ``tests``: [root], ``receipt``} (value-t17w.json) pairs the arm against
+another arm's full checkpoint on the same rows, reported only and never a check; while that checkpoint does not
+exist the receipt records ``compare: {status: pending}``. A warm-started arm (``init_from``) must record the
+declaration's pinned init sha256 (``init_from_sha256``) or the gate refuses it.
 
     value_arms_gate.py --arm t9 --runs runs --xeval runs/value-arms-v1/t9-xeval.json \\
         --reference-xeval runs/value-arms-v1/reference-xeval.json --pv2-data runs/pv2-test-v2 --out runs/value-arms-v1/t9-gate.json
@@ -125,19 +129,48 @@ def parity_check(cfg, arm, saved):
 
 def load_control(torch, gate, runs):
     """(declaration, checkpoint) of the matched control arm, or None; refuses anything but its full checkpoint."""
-    control = gate.get('control')
+    return load_arm(torch, gate.get('control'), runs, 'gate.control')
+
+
+def load_compare(torch, gate, runs):
+    """(declaration, checkpoint, sha256) of the descriptive comparison arm; None when undeclared or not yet trained."""
+    compare = gate.get('compare')
+    if not compare:
+        return None
+    ccfg = json.loads((ROOT / 'experiments' / compare['declaration']).read_text())
+    if not (Path(runs) / ccfg.get('out_dir', 'value-arms-v1') / f'{compare["arm"]}.pt').exists():
+        return None
+    return load_arm(torch, compare, runs, 'gate.compare')
+
+
+def load_arm(torch, control, runs, label):
     if not control:
         return None
     ccfg = json.loads((ROOT / 'experiments' / control['declaration']).read_text())
     va.arm_spec(ccfg, control['arm'])
     path = Path(runs) / ccfg.get('out_dir', 'value-arms-v1') / f'{control["arm"]}.pt'
     if control.get('pt_sha256') and va.sha256(path) != control['pt_sha256']:
-        raise ValueError(f'{path} differs from the pinned control checkpoint (gate.control.pt_sha256)')
+        raise ValueError(f'{path} differs from the pinned {label[5:]} checkpoint ({label}.pt_sha256)')
     saved = torch.load(path, weights_only=False, map_location='cpu')
     if saved.get('value_arm') != control['arm'] or saved['config'] != ccfg or saved.get('smoke'):
         raise ValueError(f'{path} is not a full {control["arm"]} checkpoint trained under {control["declaration"]}')
     va.check_training(ccfg, control['arm'], saved, runs)
     return ccfg, saved, va.sha256(path)
+
+
+def compare_receipt(gate, runs, compare, parts):
+    """The descriptive comparison block: pending until the compare arm's checkpoint exists; never a check."""
+    decl = gate.get('compare')
+    if not decl:
+        return None
+    if not compare:
+        return {'arm': decl['arm'], 'status': 'pending', 'note': 'checkpoint absent when this gate ran'}
+    ccfg = compare[0]
+    receipt = Path(runs) / ccfg.get('out_dir', 'value-arms-v1') / decl.get('receipt', f'{decl["arm"]}-gate.json')
+    theirs = json.loads(receipt.read_text()) if receipt.exists() else None
+    return {'arm': decl['arm'], 'status': 'compared', 'sha256': compare[2], 'parts': parts,
+            'gate_receipt': theirs and {'sha256': va.sha256(receipt), 'pass': theirs.get('pass'),
+                                        'model_sha256': theirs.get('model_sha256')}}
 
 
 def main(argv=None):
@@ -154,31 +187,37 @@ def main(argv=None):
     parser.add_argument('--max-rows', type=int, default=None, help='smoke only')
     args = parser.parse_args(argv)
     cfg = json.loads(args.config.read_text())
-    va.arm_spec(cfg, args.arm)
+    _, spec = va.arm_spec(cfg, args.arm)
     gate = cfg['gate']
     smoke = bool(args.max_rows)
     model = args.model or args.runs / cfg.get('out_dir', 'value-arms-v1') / f'{args.arm}.pt'
     new = torch.load(model, weights_only=False, map_location='cpu')
     if new.get('value_arm') != args.arm or new['config'] != cfg or (new.get('smoke') and not smoke):
         raise ValueError(f'{model} is not a full {args.arm} checkpoint trained under this declaration')
+    if spec.get('init_from') and new.get('init_from_sha256') != va.init_sha256(cfg, spec):
+        raise ValueError(f'{model}: init_from_sha256 {new.get("init_from_sha256")} is not the declared init')
     ref_path = args.runs / cfg['reference']['pt']
     if va.sha256(ref_path) != cfg['reference']['pt_sha256']:
         raise ValueError('reference is not the served checkpoint')
     ref = torch.load(ref_path, weights_only=False, map_location='cpu')
     device = ab.device_of(torch, args.device)
     control = load_control(torch, gate, args.runs)
+    compare = load_compare(torch, gate, args.runs)
     nets = {}
-    for name, saved in (('new', new), ('ref', ref)) + ((('control', control[1]),) if control else ()):
+    for name, saved in ((('new', new), ('ref', ref)) + ((('control', control[1]),) if control else ())
+                        + ((('compare', compare[1]),) if compare else ())):
         net = ab.make_net(torch, 'tiles', ab.layout(), size=saved.get('size'), phase='phase_vec' in saved['state'])
         net.load_state_dict(saved['state'])
         nets[name] = (net.to(device), saved)
     va.check_training(cfg, args.arm, new, args.runs)  # every training root, exactly (Codex HOLD @e19e5a1)
     control_tests = list((gate.get('control') or {}).get('tests', {}))
     reported = list(gate.get('reported_tests', []))
-    roots = va.check_roots(cfg, args.runs, list(dict.fromkeys([*test_bars(gate), *control_tests, *reported])))
+    compare_tests = list((gate.get('compare') or {}).get('tests', []))
+    roots = va.check_roots(cfg, args.runs, list(dict.fromkeys([*test_bars(gate), *control_tests, *reported,
+                                                               *compare_tests])))
     if 'endnow' in cfg['roots'] and (args.runs / cfg['roots']['endnow']['shards'] / 'DONE.json').exists():
         roots.update(va.check_roots(cfg, args.runs, ['endnow']))  # end-now diagnostic, reported once complete
-    parts, control_parts = {}, {}
+    parts, control_parts, compare_parts = {}, {}, {}
     for label, (path, split) in roots.items():
         test = ab.subsample(shards(path, 'test'), args.max_rows, 0)
         lo, n = split['test']
@@ -191,6 +230,8 @@ def main(argv=None):
                         'test_identity': test['identity'], 'test_arrays_sha256': test['arrays_sha256']}
         if control and label in control_tests + reported:
             control_parts[label] = paired_auc(preds['new'], preds['control'], test['y'].astype(np.float64), test['game'])
+        if compare and label in compare_tests:
+            compare_parts[label] = paired_auc(preds['new'], preds['compare'], test['y'].astype(np.float64), test['game'])
     diagnostic = parts.pop('endnow', None)
     corpus = None
     if args.pv2_data is not None:
@@ -201,7 +242,8 @@ def main(argv=None):
     script = va.sha256(XEVAL_SCRIPT)
     binding = [f'new: {p}' for p in bind_xeval(xe, va.sha256(model), script, corpus)] + \
               [f'reference: {p}' for p in bind_xeval(xr, cfg['reference']['pt_sha256'], script, corpus)]
-    reported_parts = {label: parts.pop(label) for label in reported if label in parts and label not in test_bars(gate)}
+    reported_parts = {label: parts.pop(label) for label in dict.fromkeys([*reported, *compare_tests])
+                      if label in parts and label not in test_bars(gate)}
     if control:
         parts['control'] = control_parts
     checks, passed = verdict(args.arm, gate, parts, xe, xr, binding)
@@ -214,7 +256,8 @@ def main(argv=None):
     out = {'arm': args.arm, 'declaration_sha256': va.sha256(args.config), 'script_sha256': va.sha256(__file__),
            'model_sha256': va.sha256(model), 'reference_sha256': cfg['reference']['pt_sha256'], 'parts': parts,
            'endnow_diagnostic': diagnostic, 'reported_parts': reported_parts,
-           'control_sha256': control and control[2], 'checks': checks, 'pass': passed, 'smoke': smoke,
+           'control_sha256': control and control[2], 'compare': compare_receipt(gate, args.runs, compare, compare_parts),
+           'init_from_sha256': new.get('init_from_sha256'), 'checks': checks, 'pass': passed, 'smoke': smoke,
            'xeval': xe and {k: xe.get(k) for k in ('pick_minus_served', 'pick_minus_served_lcb95', 'eligible_for_next_gate',
                                                    'city_ranked_above_end_by_model')},
            'reference_xeval': xr and {k: xr.get(k) for k in ('pick_minus_served', 'city_ranked_above_end_by_model')},
