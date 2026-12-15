@@ -9,7 +9,6 @@
 * routing: every arm seat is qualified and attested through value_swap_seat (float32 qualification);
 * the swapped net drives the trade answers as well as plan scoring (local weights);
 * the head base is Release 16 with ``TilesPriorMixin`` in front and plays a full native game (local weights)."""
-import copy
 import json
 from pathlib import Path
 import random
