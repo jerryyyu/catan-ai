@@ -275,7 +275,7 @@ def fetch(http: Http, out: Path, todo, log=print) -> list:
             tmp = path.with_suffix('.json.tmp')
             tmp.write_bytes(raw)
             os.replace(tmp, path)
-            rec = {'id': gid, 'sha256': sha256_bytes(raw), 'bytes': len(raw), 'fetched': now(),
+            rec = {'id': gid, 'sha256': sha256_bytes(raw), 'bytes': len(raw), 'fetched': now(), 'source': 'openhex.io',
                    'createdAt': row.get('createdAt'), 'names': [p['name'] for p in row['players']]}
             manifest.write(json.dumps(rec, sort_keys=True) + '\n')
             manifest.flush()
@@ -283,6 +283,58 @@ def fetch(http: Http, out: Path, todo, log=print) -> list:
             if (n + 1) % 25 == 0:
                 log(json.dumps({'fetched': len(kept), 'of_todo': len(todo), 'requests': http.requests}))
     return failures
+
+
+def archive_pins(archive: Path) -> dict:
+    """id -> sha256 recorded by the archive's own fetch inventories (``fetch-*-new.jsonl``), where it has them."""
+    pins = {}
+    for inv in sorted(archive.glob('fetch-*-new.jsonl')):
+        for line in inv.read_text().splitlines():
+            if line.strip():
+                rec = json.loads(line)
+                pins[rec['id']] = rec['replay_sha256']
+    return pins
+
+
+def seed_from_archive(out: Path, archive: Path, listing: dict, log=print) -> dict:
+    """Copy the eligible replays an earlier harvest of the same endpoint already holds (``archive/replays``, read only;
+    never written) into ``out``, with manifest lines naming the source. A replay must pass ``check_replay`` and, where
+    the archive's fetch inventory pinned it, match that SHA-256. Returns counts."""
+    kept, pins = read_manifest(out), archive_pins(archive)
+    counts = {'copied': 0, 'already_kept': 0, 'not_in_archive': 0, 'refused': {}}
+    with (out / 'manifest.jsonl').open('a') as manifest:
+        for row in sorted((r for r in listing.values() if eligible(r)), key=lambda r: r['id']):
+            gid = row['id']
+            src = archive / 'replays' / f'{gid}.json'
+            if gid in kept:
+                counts['already_kept'] += 1
+                continue
+            if not src.exists():
+                counts['not_in_archive'] += 1
+                continue
+            raw = src.read_bytes()
+            digest = sha256_bytes(raw)
+            try:
+                if gid in pins and pins[gid] != digest:
+                    raise ValueError('bytes differ from the archive fetch inventory')
+                check_replay(raw, gid)
+            except Exception as exc:  # noqa: BLE001 (recorded, not kept)
+                counts['refused'][gid] = f'{type(exc).__name__}: {exc}'[:200]
+                continue
+            path = out / f'{gid}.json'
+            if path.exists():
+                raise ValueError(f'{path} exists without a manifest line; refusing to guess its provenance')
+            tmp = path.with_suffix('.json.tmp')
+            tmp.write_bytes(raw)
+            os.replace(tmp, path)
+            rec = {'id': gid, 'sha256': digest, 'bytes': len(raw), 'fetched': None, 'source': f'archive:{archive}',
+                   'archive_pinned': gid in pins, 'createdAt': row.get('createdAt'),
+                   'names': [p['name'] for p in row['players']]}
+            manifest.write(json.dumps(rec, sort_keys=True) + '\n')
+            kept[gid] = rec
+            counts['copied'] += 1
+    log(json.dumps({k: (len(v) if isinstance(v, dict) else v) for k, v in counts.items()}))
+    return counts
 
 
 def plan(listing: dict, kept: dict, ids=(), max_games=None) -> list:
@@ -306,6 +358,7 @@ def main(argv=None):
     parser.add_argument('--list-only', action='store_true')
     parser.add_argument('--no-list', action='store_true', help='use the cached listing as it is')
     parser.add_argument('--verify', action='store_true')
+    parser.add_argument('--seed-archive', type=Path, help='earlier harvest (index.jsonl + replays/) to copy from, read only')
     args = parser.parse_args(argv)
     out = args.out
     out.mkdir(parents=True, exist_ok=True)
@@ -318,6 +371,9 @@ def main(argv=None):
     pool = [r for r in listing.values() if eligible(r)]
     print(json.dumps({'listed': len(listing), 'eligible': len(pool)}), flush=True)
     failures = []
+    if args.seed_archive:
+        counts = seed_from_archive(out, args.seed_archive, listing)
+        failures += [{'id': g, 'error': f'archive: {e}'} for g, e in counts['refused'].items()]
     if not args.list_only:
         ids = [line.strip() for line in args.ids.read_text().splitlines() if line.strip()] if args.ids else []
         todo = plan(listing, read_manifest(out), ids, args.max_games)

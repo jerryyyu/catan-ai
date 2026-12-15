@@ -278,3 +278,28 @@ def test_declaration_holds_out_test_games_and_pins_the_pilot():
     assert pilot['split'] == {'train': [pilot['index_offset'], len(train)],
                               'test': [pilot['index_offset'] + len(train), len(test)]}
     assert set(CONFIG['parity']['game_ids']) <= set(ids)
+
+
+def test_seed_from_archive_copies_read_only_and_checks_inventory_pins(tmp_path):
+    archive = tmp_path / 'archive'
+    (archive / 'replays').mkdir(parents=True)
+    listing = {}
+    for g in (*FAITHFUL, LEFT):
+        raw = (FIXTURES / f'{g}.json').read_bytes()
+        (archive / 'replays' / f'{g}.json').write_bytes(raw)
+        listing[g] = row_for(json.loads(raw))
+    inv = [{'id': FAITHFUL[0], 'replay_sha256': hashlib.sha256((FIXTURES / f'{FAITHFUL[0]}.json').read_bytes()).hexdigest()},
+           {'id': LEFT, 'replay_sha256': '0' * 64}]
+    (archive / 'fetch-2026-12-14-new.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in inv))
+    before = {p.name: (p.stat().st_mtime_ns, p.read_bytes()) for p in (archive / 'replays').iterdir()}
+    out = tmp_path / 'out'
+    out.mkdir()
+    counts = harvest.seed_from_archive(out, archive, listing, log=lambda *_: None)
+    assert counts['copied'] == 2 and list(counts['refused']) == [LEFT]
+    kept = harvest.verify_manifest(out)
+    assert set(kept) == set(FAITHFUL) and kept[FAITHFUL[0]]['archive_pinned'] and not kept[FAITHFUL[1]]['archive_pinned']
+    assert before == {p.name: (p.stat().st_mtime_ns, p.read_bytes()) for p in (archive / 'replays').iterdir()}
+    again = harvest.seed_from_archive(out, archive, listing, log=lambda *_: None)
+    assert again['copied'] == 0 and again['already_kept'] == 2
+    http, seen, _ = http_with([])
+    assert harvest.plan(listing, harvest.read_manifest(out)) == [listing[LEFT]] and seen == []
