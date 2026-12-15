@@ -1,0 +1,233 @@
+{
+  "kind": "openhex-arena",
+  "name": "value-heuristics-r16-dev",
+  "role": "dev",
+  "status": "ready",
+  "status_note": "Jerry 2026-12-15 asked for value-net heuristics on Release 16 sized for the Mini. The arena refuses any status but 'ready'. Launch follows Codex review of this declaration; it has not been run.",
+  "stage": "DEV screen (paired OpenHex arena STRENGTH; control = the Release 16 seat), F-crl only, family of three arms with a shared control: Release 16 + value-net offers (to), + value-net robber (rb), + value-net discard (dc), each vs Release 16",
+  "declared": "2026-12-15, before any game of this declaration. Played so far: tests/test_r16_vh_seat.py (constructed positions, seeded native self-play on seeds 173-174, arena games on test boards 172 and 306; not measurements), a native self-play latency smoke (seeds 173-178) and the descriptive probes experiments/value-heuristics-probe-r16-v1.json (float64) and value-heuristics-probe-r16-f32.json (float32 Accelerate): Release 16 alone vs 3x catanrl, no candidate game; they size this screen.",
+  "amendments": [],
+  "decision": "Jerry 2026-12-15: \"let's try it again now value is better\", \"can we run it on mini\". Four arms were asked for; the partner-choice arm (tp) is dropped before any game because the confirmation partner is chosen in the pinned OpenHex client (tools/openhex/client.SeatDriver._offer: the named recipient if it accepted, else the first accepting seat). Bar as #460: +1.0 pp, LB > 0 at the corrected alpha. Promotion is Jerry's call.",
+  "hypothesis": "Each arm beats Release 16 by at least +1.0 pp win rate against three catanrl-greedy seats.",
+  "arms": {
+    "to": "plugin:scripts.value_swap_seat:make_r16_vh_to_seat:checkpoints/value-t15c = value_swap_seat.make_r15_seat with every per-game policy built on planner_hybrid_158k_d12_ta_value_vh_to: the Release 16 planner (same constructor, RNG draws, weights, trade-answer value arm) with scripts/value_heuristics_r16.ValueHeuristicMixin (VH=to) in front. Replaces openhex_tuned.OpenHexTunedPlanner.ranked_offers' scoring and filter (acceptance-weighted fitted gain - LAMBDA threat - HELP_WEIGHT recipient help, LEADER_POINTS recipient filter, margin .05). Generator (_gives x each resource not given: 1:1, 2:1, 1+1:1), 3-per-turn cap, per-turn de-duplication and end-of-turn timing unchanged. For each shape and each other seat whose counted hand holds the requested card, the accept world (our give to that seat, one requested card to us) and the counted world are encoded from our seat and that seat and scored by t15c in one batch. A pair qualifies iff our_gain > 0 and recipient_gain <= our_gain (gain = P(win) after - before from that seat). Each shape names its qualifying recipient with the largest our_gain (ties: lower seat); offers are ranked by our_gain (ties: generator order). No acceptance-probability weighting (not needed to rank). Limitation: OpenHex shows the offer to every seat and the pinned client confirms with any acceptor when the named seat declines, so the recipient test covers the named seat only.",
+    "rb": "plugin:scripts.value_swap_seat:make_r16_vh_rb_seat:checkpoints/value-t15c = the same with VH=rb (planner_hybrid_158k_d12_ta_value_vh_rb). Replaces UnifiedPlanner._best_robber / _robber_value / _steal_value at every move_robber and steal decision Release 16 does not take from a D2 knight plan it is following (7-rolls, and a knight whose followed plan broke). Each legal tile x victim (a tile without a victim: the move alone) gives post-move, post-steal worlds, the steal expected over the victim's counted hand (weight n_r / total); every world is scored by t15c from all four seats. Combination rule: maximize E[P_us] - max over opponents of E[P_opp] (ties: lower tile, then lower victim). The steal step applies the same rule among the legal victims on the robber's tile. Unchanged: D2 knight plans (devcard_planner._knight_plans: the served robber score's best 3 tiles, each victim, scored by t15c from our seat) and the pre-roll knight gate.",
+    "dc": "plugin:scripts.value_swap_seat:make_r16_vh_dc_seat:checkpoints/value-t15c = the same with VH=dc (planner_hybrid_158k_d12_ta_value_vh_dc). Replaces the one-card-at-a-time fitted-score discard (UnifiedPlanner.choose, 'discard' branch). At the first discard step every multiset of discard_remaining cards from our hand is enumerated (cap 500, keeping the best by the served fitted score of the kept hand; never reached in the probes, max 80 sets); each kept hand's world is scored by t15c from our seat and the best is the target (ties: lexicographic enumeration order). Each step discards the first resource (brick, lumber, wool, grain, ore) still above the target; the encoder reads hands, not the debt, so every step heads to the same target."
+  },
+  "dropped_arms": {
+    "tp": "Trade partner choice when several seats accept our offer: decided in tools/openhex/client.py (pinned by hybrid_serving.DEPENDENCIES), which confirms the named recipient if it accepted, else the first accepting seat. A policy can only restrict the confirmable set through the existing offer_partners hook (tools/openhex/decide.py); a value-ranked choice among several non-recipient acceptors needs a pinned edit. Dropped before any game (task STOP rule); a filter-only variant through offer_partners is possible and left to Jerry."
+  },
+  "control": "plugin:scripts.value_swap_seat:make_r15_ta_value_seat:checkpoints/value-t15c (Release 16 exactly as in experiments/r16-heldout.json's candidate)",
+  "constants": {
+    "TO_MARGIN": 0.0,
+    "DC_CAP": 500,
+    "RB_RULE": "E[P_us] - max_opp E[P_opp]",
+    "declared": "2026-12-15 (scripts/value_heuristics_r16.py at 296be0d, before either probe ran); not tuned on the probes."
+  },
+  "policy_identity_note": "Arena admission seals plugin seats by artifact pin; the factory name fixes the base (value_swap_seat.FACTORY_BASES: make_r16_vh_to_seat -> planner_hybrid_158k_d12_ta_value_vh_to, make_r16_vh_rb_seat -> ..._vh_rb, make_r16_vh_dc_seat -> ..._vh_dc, make_r15_ta_value_seat -> planner_hybrid_158k_d12_ta_value) and value_swap_seat.PINS fixes the net. tests/test_r16_vh_seat.py: the three seats route to (t15c, their base) for qualification and attestation; each built planner is the Release 16 planner with ValueHeuristicMixin in front (same cfg, model, net, RNG state; admission_identity adds value_heuristics); arms off each plays action for action as Release 16 in native self-play and in full arena games (field 2x Release 16 + random); arms on the native trace changes; each rule matches a brute-force evaluation on constructed positions with a scripted value function; every arm's output (values included) is deterministic across planner seeds and identical when every opponent hand and development card is redealt; arms on, arena games are healthy and count strictly with 0 fallbacks. No pinned file is edited (modules in scripts/, outside the source-bound parameter checkpoint and hybrid_serving.DEPENDENCIES).",
+  "family": {
+    "multiplicity_note": "Family of three: the F-crl gates of the to, rb and dc arms, each LCB one-sided at alpha .05/3 (Bonferroni; analysis.alpha, arena.check_power multiplicity). The dropped tp arm is not a hypothesis of this family.",
+    "siblings": [
+      "value-heuristics-r16-dev:to",
+      "value-heuristics-r16-dev:rb",
+      "value-heuristics-r16-dev:dc"
+    ]
+  },
+  "multiplicity": 3,
+  "seeds": [
+    17510000,
+    2368
+  ],
+  "seed_check": "Batched scan after git fetch origin 2026-12-15 (git cat-file --batch over every refs/remotes/*:experiments/*.json, parsed with check_seed_blocks.declared; openhex-arena seeds blocks widened to 4 rotations; the full per-ref check_seed_blocks.py walk was not used because it runs one git show per file per ref over 691 refs): 691 remote refs, 453 unique blobs, 1195 intervals, 0 overlaps with 17500000-17699999 (probes 17500000-17500063 and 17500100-17500163, this arena block 17510000+2368 x 4 rotations to 17519471, tiles qualification 17519472+8). Nearest declared below: 17408455 (r16-heldout tiles qualification); above: 19810000 (goodsettler-legality-v2). Rerun immediately before launch.",
+  "tiles_dtype": "float32",
+  "tiles_accel": true,
+  "tiles_qualification": {
+    "seed": 17519472,
+    "games": 8,
+    "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles, run by admission and --admit-only): the four value-swap plugin seats (make_r15_ta_value_seat, make_r16_vh_to_seat, make_r16_vh_rb_seat, make_r16_vh_dc_seat on checkpoints/value-t15c, routed by openhex_arena._swap_seats -> value_swap_seat.traces / make_planner with their FACTORY_BASES base) play 8 seeded native self-play games under float64 NumPy and float32 Accelerate; identical traces or admission refuses. Each is then built float32 and attested (t15c net and setup net) and sealed into admission.tiles. Seeds 17519472-17519479: adjacent to and disjoint from the arena block.",
+    "preflight": "--admit-only on the Mini 2026-12-15 (cython_run, CATAN_TILES_ACCEL=1, source 3fda0f9 + this declaration, rc 0): make_r15_ta_value_seat float64/float32 traces 11ab556e... identical; make_r16_vh_to_seat 90519416... identical; make_r16_vh_rb_seat c4fc5196... identical; make_r16_vh_dc_seat 039e78d7... identical (each arm differs from Release 16 as expected); all four attest float32 Accelerate tiles and setup nets (binary 79016582...); power 0.9301 per gate, joint 0.8046 at 2,368 seeds. No game played."
+  },
+  "max_actions": 5000,
+  "ladder_config": {
+    "victory_points": 10,
+    "discard_limit": 7,
+    "num_players": 4,
+    "robber_mode": "normal",
+    "dice_mode": "random"
+  },
+  "fields": {
+    "F-crl": "3x catanrl-greedy: the qualified pinned public catanrl 4p release in its OpenHex v2 tight-batch seat (tools/openhex/catanrl.py). The only field, gated per arm (gate fields F-crl-to, F-crl-rb, F-crl-dc share the crl-ctl control). No F-prod field (Mini budget)."
+  },
+  "artifacts": {
+    "value": {
+      "stem": "checkpoints/value-t15c",
+      "npz_sha256": "e4781540472d6ea5e830e7102cd00ebe7688455c78af0157fd9269680ebee5a9",
+      "meta_sha256": "745958bcd440dd44420fc6a1c473c6c46c57ec639027918ef41413d1e0a77a96"
+    },
+    "r13": {
+      "stem": "checkpoints/u158",
+      "npz_sha256": "0f60c29f02fcf25a9c4444062bb6394ca7e14bf879ae4e3652a20c18e653c7b4",
+      "meta_sha256": "00453f286a71ed2fb2d01a4b2bac16487a4b6b763ea1414fc328ed5c0092181a"
+    }
+  },
+  "matchups": [
+    {
+      "name": "crl-to",
+      "candidate": "plugin:scripts.value_swap_seat:make_r16_vh_to_seat:checkpoints/value-t15c",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+      ]
+    },
+    {
+      "name": "crl-rb",
+      "candidate": "plugin:scripts.value_swap_seat:make_r16_vh_rb_seat:checkpoints/value-t15c",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+      ]
+    },
+    {
+      "name": "crl-dc",
+      "candidate": "plugin:scripts.value_swap_seat:make_r16_vh_dc_seat:checkpoints/value-t15c",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+      ]
+    },
+    {
+      "name": "crl-ctl",
+      "candidate": "plugin:scripts.value_swap_seat:make_r15_ta_value_seat:checkpoints/value-t15c",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+      ]
+    }
+  ],
+  "analysis": {
+    "alpha": 0.016666666666666666,
+    "variance_floor": 0.25
+  },
+  "pairing": "scripts/openhex_arena.py --verdict: seed-clustered paired normal per gate (<arm> vs crl-ctl), one-sided alpha .05/3, SD floor .25, identical seeds, lineups, source and backend; clean tree required (gate_eligible)",
+  "gates": [
+    {
+      "field": "F-crl-to",
+      "candidate": "crl-to",
+      "control": "crl-ctl",
+      "min_lcb": 0.0,
+      "min_point": 0.01,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.02,
+      "planning_sigma": 0.27,
+      "meaning": "OFFER (to) ARM GATE in F-crl: paired point lift >= +1.0 pp and paired LCB > 0 at one-sided alpha .05/3, 0 rejected actions, per-decision p95 <= 2 s."
+    },
+    {
+      "field": "F-crl-rb",
+      "candidate": "crl-rb",
+      "control": "crl-ctl",
+      "min_lcb": 0.0,
+      "min_point": 0.01,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.02,
+      "planning_sigma": 0.27,
+      "meaning": "ROBBER (rb) ARM GATE in F-crl: paired point lift >= +1.0 pp and paired LCB > 0 at one-sided alpha .05/3, 0 rejected actions, per-decision p95 <= 2 s."
+    },
+    {
+      "field": "F-crl-dc",
+      "candidate": "crl-dc",
+      "control": "crl-ctl",
+      "min_lcb": 0.0,
+      "min_point": 0.01,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.02,
+      "planning_sigma": 0.27,
+      "meaning": "DISCARD (dc) ARM GATE in F-crl: paired point lift >= +1.0 pp and paired LCB > 0 at one-sided alpha .05/3, 0 rejected actions, per-decision p95 <= 2 s."
+    }
+  ],
+  "gate_rule": "Each arm is judged on its own gate: to PASSES iff verdict.gates['F-crl-to'].pass, rb iff verdict.gates['F-crl-rb'].pass, dc iff verdict.gates['F-crl-dc'].pass. The verdict's overall 'verdict' field is PASS only when all three pass and is NOT the per-arm reading. Fixed now, never changed after any result. One run; no re-test without a new owner decision.",
+  "power": {
+    "power": 0.8,
+    "alternative_effect": 0.02,
+    "planning_sigma": 0.27,
+    "gates": {
+      "F-crl-to": {
+        "alternative": 0.02,
+        "planning_sigma": 0.27,
+        "pass_probability_at_2368": 0.9301,
+        "pass_probability_at_+0.01": 0.3723,
+        "pass_probability_at_+0.0125": 0.5497,
+        "pass_probability_at_+0.015": 0.7175,
+        "pass_probability_at_+0.0175": 0.8475,
+        "pass_probability_at_+0.025": 0.9913,
+        "point_threshold_at_2368": 0.01181
+      },
+      "F-crl-rb": {
+        "alternative": 0.02,
+        "planning_sigma": 0.27,
+        "pass_probability_at_2368": 0.9301,
+        "pass_probability_at_+0.01": 0.3723,
+        "pass_probability_at_+0.0125": 0.5497,
+        "pass_probability_at_+0.015": 0.7175,
+        "pass_probability_at_+0.0175": 0.8475,
+        "pass_probability_at_+0.025": 0.9913,
+        "point_threshold_at_2368": 0.01181
+      },
+      "F-crl-dc": {
+        "alternative": 0.02,
+        "planning_sigma": 0.27,
+        "pass_probability_at_2368": 0.9301,
+        "pass_probability_at_+0.01": 0.3723,
+        "pass_probability_at_+0.0125": 0.5497,
+        "pass_probability_at_+0.015": 0.7175,
+        "pass_probability_at_+0.0175": 0.8475,
+        "pass_probability_at_+0.025": 0.9913,
+        "point_threshold_at_2368": 0.01181
+      }
+    },
+    "joint_pass_probability_at_alternative": 0.8046,
+    "per_arm_power": {
+      "+1.5pp": 0.7175,
+      "+2pp": 0.9301
+    },
+    "sizing": "Per arm, alpha .05/3, point bar +1.0 pp: at 2,368 seeds the point threshold is +1.181 pp; pass probability 0.7175 at +1.5 pp and 0.9301 at +2 pp. arena.check_power multiplies the three gates: joint 0.8046 at +2 pp (2,304 seeds give 0.7871, refused). At +1.5 pp the joint never reaches 0.8 within the Mini budget (0.686 at 4,096 seeds; per arm 0.80 needs ~2,900 seeds). Declared alternative +2 pp per arm; the design is honest about +1.5 pp (0.72 per arm).",
+    "alternative_source": "Probes (float32, 64 games each): to changes 64/64 seat-games (83% of offer steps; the arm offers on 787 steps where Release 16 ends the turn), rb changes 55/64 (49% of the 5.1 owned robber/steal decisions per game), dc changes 32/64 (66% of ~1 discard event per game). +2 pp overall is +2 to +2.5 pp per changed game for to and rb and about +4 pp for dc; an honest prior is +0 to +2 pp per arm, with dc the least likely to reach +2 pp.",
+    "planning_sigma_source": "As r16-heldout / trade-answers-r15-dev: paired per-seed SD of the catanrl tight-batch field in the latest completed arena receipts 0.21-0.22; planned at 0.27. The .25 SD floor binds; no credit taken for shared seeds.",
+    "method": "catan_ai.power.family_pass_probability, paired_normal, three gates, multiplicity 3 (alpha .05/3), gates {minimum_paired_win_lift 0.01, minimum_paired_lcb 0} at true lift 0.02 per arm, variance floor .25; enforced at admission by tools/openhex/arena.check_power (joint over the three gates)"
+  },
+  "design_choice": "Mini budget ~12 h at 8 workers (56-67 arena games/min; the float32 probe ran 58.6 games/min at 4 workers with every arm evaluated on every Release 16 seat-decision). One run: F-crl only, the three arms and one shared Release 16 control, 4 matchups x 2,368 seeds x 4 rotations = 37,888 games = 9.4-11.3 h at 56-67 games/min. No arm is dropped for low flip rate (all three change at least half the seat-games). Not chosen: splitting into two runs (each would need its own control, more games than one shared-control run at the same per-arm power) and a +1.5 pp alternative (joint 0.8 is out of the Mini budget).",
+  "precision": "float32 on Apple Accelerate for the t15c value net and the P1 placement net in every Release 16 seat, including every arm's batch (the planner's own net). Bound only by this declaration, qualified by the matched trace control for all four plugin seats and attested in admission and each worker. Candidates and control share precision.",
+  "transfer_check": "Arena results are OpenHex-bridge results; no native transfer check is run by this declaration.",
+  "admission": {
+    "enforced_by": "scripts/openhex_arena.py -> bind_tiles then tools/openhex/arena.admit before any game (rc 2 on refusal)",
+    "checks": "artifacts.value matches checkpoints/value-t15c and artifacts.r13 matches checkpoints/u158; all four plugin seats re-check value_swap_seat.PINS and build planner_hybrid_158k_d12 through devcard_planner.make (hybrid_serving.resolve re-verifies u158, the pinned dependencies and torch); all add trade_answers_r15.TradeAnswerMixin (value); the candidates add value_heuristics_r16.ValueHeuristicMixin; catanrl seats are verified by catanrl.identity; the seed count reaches power.power jointly over the three gates; bind_tiles qualifies and attests the four value-swap seats.",
+    "admit_only": "CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_arena.py --admit-only experiments/value-heuristics-r16-dev.json",
+    "launch": "CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_arena.py --config experiments/value-heuristics-r16-dev.json --out runs/value-heuristics-r16-dev-v1 --workers 8",
+    "verdict": "python scripts/openhex_arena.py --verdict experiments/value-heuristics-r16-dev.json runs/value-heuristics-r16-dev-v1 --out runs/value-heuristics-r16-dev-v1/verdict.json",
+    "host": "Mini, 8 workers (ultra not used). Another Mini job may run; if so expect the slow end of the estimate.",
+    "local_install": "the launching tree needs checkpoints/u158, value-t15c, value_tiles_va_t12s and value_tiles_va_p1 (npz + meta), the local OpenHex reference (runs/external/openhex) and the untracked catanrl install (runs/external/catanrl, runs/external/catanrl-openhex-v2, runs/catanrl-local-critics), or admission refuses."
+  },
+  "source": "Runs from a clean checkout of the commit carrying this declaration (gate_eligible requires a clean tree).",
+  "latency": {
+    "gate": "per-decision p95 <= 2000 ms for each gated candidate (arena.verdict)",
+    "budget": "each arm < 200 ms extra per decision at p99",
+    "measured": "Float32 probe (runs/value-heuristics-probe-r16-f32, Mini cython, 4 workers, 64 games): to extra over Release 16's ranked_offers p50 5.5 ms, p95 23.4, p99 71.1, max 133 ms (1,866 calls); rb p50 17.1, p95 84.0, p99 128.6, max 162 ms (328 owned decisions; move step p99 142.8 ms); dc p50 2.0, p99 8.9, max 19.7 ms (294 steps). Float64 probe (v1) for reference: rb move step p99 298 ms, which is why the f32 probe was run; the screen binds float32."
+  },
+  "cost": "4 matchups x 2368 seeds x 4 rotations = 37,888 games.",
+  "runtime": "9.4-11.3 h on the Mini at 8 workers (56-67 games/min); probe-measured mean 4.0 s per game per worker.",
+  "limitations": "to: the recipient test covers the named seat only (any acceptor can be confirmed by the pinned client); the arm offers far more often than Release 16 (1,659 vs 906 next offers over 1,866 offer steps). rb: opponents' P(win) use our counted estimate of their hands and placeholder development cards. All arms: t15c is trained on afterstates from the acting seat; opponent-seat rows reuse it seat-relatively.",
+  "consequence": "Per arm: PASS supports a Release 16 + that arm candidate (held-out confirmation and promotion are Jerry's call). FAIL: Release 16 unchanged for that decision; recorded as a result; no re-test without a new owner decision.",
+  "note": "Predeclared 2026-12-15 before any screen game.",
+  "probe_evidence": {
+    "receipts": "runs/value-heuristics-probe-r16-v1/receipt.json (float64, source 296be0d clean, 75.9 s on the Mini x 4) and runs/value-heuristics-probe-r16-f32/receipt.json (float32 Accelerate, source 3fda0f9 clean, 65.5 s on the Mini x 4); both 64 games Release 16 vs 3x catanrl, 64/64 healthy, 0 truncated, 0 fallbacks, 0 rejected; Release 16 won 16/64 in each.",
+    "to": "f32: 1,866 offer steps (29.2 per game); Release 16's next offer differs from the arm's on 1,553 (83.2%): 787 where Release 16 ends the turn and the arm offers, 34 the reverse; 64/64 seat-games changed (Wilson 94.3-100%). v1: 84.5%, 64/64.",
+    "rb": "f32: 592 robber/steal decisions, 264 followed D2 knight plans (kept), 328 owned (5.1 per game: 165 moves, 163 steals); 162 flips (49.4%; 125 moves); 55/64 seat-games changed (Wilson 75.4-92.4%). v1: 44.7%, 50/64.",
+    "dc": "f32: 68 discard events (294 steps, max 46 sets, cap never reached); the kept hand differs from the arm's target in 45 (66.2%); 32/64 seat-games changed (Wilson 38.1-61.9%). v1: 73.4%, 32/64."
+  }
+}
