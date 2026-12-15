@@ -116,13 +116,30 @@ def test_recorded_release15_equals_unrecorded_and_tiles_steal_plans(tmp_path):
 
 
 # ------------------------------------------------------------------------------------------------ dispatch guard
-def _ready(tmp_path, arms=('t15c',), passed=True, smoke=False):
-    """A ready copy of the round 2 config whose gate names ``arms`` with receipts written under ``tmp_path``."""
+def _receipt(arm, mode, **over):
+    report = {'mode': mode, 'arm': arm, 'model_sha256': hashlib.sha256(arm.encode()).hexdigest(),
+              'declaration_sha256': r15.ROUND1_DECLARATION_SHA256, 'pass': True, 'smoke': False,
+              'checkpoint_smoke': False}
+    report.update(over)
+    return {k: v for k, v in report.items() if v is not _DROP}
+
+
+_DROP = object()
+
+
+def _ready(tmp_path, arms=('t15c',), passed=True, smoke=False, reports=None, paths=None):
+    """A ready copy of the round 2 config whose gate names ``arms``, with tiles_policy_eval-shaped receipts written
+    under ``tmp_path`` (``reports`` maps a declared path to a replacement report; ``paths`` replaces an arm's
+    declared receipt list)."""
     cfg = json.loads(json.dumps(CONFIG))
+    for arm, listed in (paths or {}).items():
+        cfg['gate']['receipts'][arm] = listed
     pins = {}
     for arm in arms:
         for path in cfg['gate']['receipts'][arm]:
-            raw = json.dumps({'mode': 's0dev' if 's0dev' in path else 'value', 'pass': passed, 'smoke': smoke}).encode()
+            mode = 's0dev' if 's0dev' in path else 'value'
+            report = (reports or {}).get(path) or _receipt(arm, mode, **{'pass': passed, 'smoke': smoke})
+            raw = json.dumps(report).encode()
             (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
             (tmp_path / path).write_bytes(raw)
             pins[path] = hashlib.sha256(raw).hexdigest()
@@ -199,3 +216,37 @@ def test_verify_and_compare_stay_read_only(dispatched, monkeypatch, tmp_path):
         with pytest.raises((ValueError, SystemExit)):
             r15.main(argv)
     assert dispatched == [] and len(seen) == 1
+
+
+def test_round1_receipts_must_be_one_full_pass_per_mode_on_one_checkpoint(dispatched, tmp_path):
+    """Codex HOLD 2 on #459: unrelated, partial or smoke receipts never meet the gate."""
+    s0dev, value = CONFIG['gate']['receipts']['t12s']
+    t15c_model = hashlib.sha256(b'other checkpoint').hexdigest()
+    out = tmp_path / 'out'
+    refused = {
+        'mixed arm (Codex repro)': dict(arms=('t12s',), reports={value: _receipt('t15c', 'value', model_sha256=t15c_model)}),
+        'missing mode': dict(arms=('t12s',), paths={'t12s': [s0dev]}),
+        'single path': dict(arms=('t12s',), paths={'t12s': [s0dev, s0dev]}),
+        'duplicate mode': dict(arms=('t12s',), reports={value: _receipt('t12s', 's0dev')}),
+        'model digest mismatch': dict(arms=('t12s',), reports={value: _receipt('t12s', 'value', model_sha256=t15c_model)}),
+        'wrong declaration': dict(arms=('t12s',), reports={value: _receipt('t12s', 'value', declaration_sha256='0' * 64)}),
+        'smoke missing': dict(arms=('t12s',), reports={value: _receipt('t12s', 'value', smoke=_DROP)}),
+        'smoke true': dict(arms=('t12s',), reports={s0dev: _receipt('t12s', 's0dev', smoke=True)}),
+        'checkpoint_smoke missing': dict(arms=('t12s',), reports={s0dev: _receipt('t12s', 's0dev', checkpoint_smoke=_DROP)}),
+        'checkpoint_smoke true': dict(arms=('t12s',), reports={value: _receipt('t12s', 'value', checkpoint_smoke=True)}),
+        'mode missing': dict(arms=('t12s',), reports={value: {k: v for k, v in _receipt('t12s', 'value').items() if k != 'mode'}}),
+        'pass null': dict(arms=('t12s',), reports={value: _receipt('t12s', 'value', **{'pass': None})}),
+    }
+    for name, kwargs in refused.items():
+        path, _ = _ready(tmp_path, **kwargs)
+        with pytest.raises(ValueError):
+            r15.main(_argv(path, out))
+        assert dispatched == [], name
+    path, _ = _ready(tmp_path, arms=('t12s', 't15c'))
+    r15.main(_argv(path, out))
+    assert len(dispatched) == 1
+
+
+def test_round1_declaration_pin_is_the_reviewed_file():
+    assert hashlib.sha256((ROOT / 'experiments' / 'tiles-policy-head.json').read_bytes()).hexdigest() \
+        == r15.ROUND1_DECLARATION_SHA256

@@ -248,9 +248,17 @@ ROUND1_ARMS = ('t12s', 't15c')
 OPTIONS = ('--config', '--out', '--tiles-dtype', '--shard', '--afterstates', '--verify', '--compare')
 
 
+# experiments/tiles-policy-head.json as reviewed at d38f69eb (Codex PASS); tiles_policy_eval receipts record it
+ROUND1_DECLARATION_SHA256 = '2b3d2a7fe6e9bd1a6d5f8483498af9bc456872bfdfbc7f0fd2926ee179c4001b'
+ROUND1_MODES = ('s0dev', 'value')
+
+
 def check_round1(cfg, root=ROOT):
-    """The round 1 gate is met: ``gate.round1_pass`` names >= 1 arm, and each named arm's two declared receipts
-    (``gate.receipts[arm]``) are present at their pinned sha256 with ``pass`` true and not a smoke."""
+    """The round 1 gate is met: ``gate.round1_pass.arms`` names >= 1 arm, and for each named arm its declared
+    receipts (``gate.receipts[arm]``) are exactly one ``s0dev`` and one ``value`` report of
+    ``scripts/tiles_policy_eval.py``, each at its pinned sha256 (``gate.round1_pass.receipts``), both for that arm,
+    on the same checkpoint (``model_sha256``), under the reviewed round 1 declaration (``declaration_sha256``),
+    with ``pass`` true and ``smoke`` and ``checkpoint_smoke`` explicitly false."""
     import hashlib
     import json
     gate = cfg.get('gate') or {}
@@ -259,13 +267,30 @@ def check_round1(cfg, root=ROOT):
     if not isinstance(arms, list) or not arms or len(set(arms)) != len(arms) or not set(arms) <= set(ROUND1_ARMS):
         raise ValueError('round 1 gate not met: gate.round1_pass.arms names no passing round 1 arm')
     for arm in arms:
-        for path in (gate.get('receipts') or {}).get(arm) or [None]:
-            if path is None or path not in pins:
-                raise ValueError(f'round 1 gate not met: no pinned receipt for arm {arm}')
+        paths = (gate.get('receipts') or {}).get(arm)
+        if not isinstance(paths, list) or len(paths) != len(ROUND1_MODES) or len(set(paths)) != len(paths):
+            raise ValueError(f'round 1 gate not met: arm {arm} does not declare one receipt per mode')
+        reports = {}
+        for path in paths:
+            if path not in pins:
+                raise ValueError(f'round 1 gate not met: {path} is not pinned')
             raw = (Path(root) / path).read_bytes()
+            if hashlib.sha256(raw).hexdigest() != pins[path]:
+                raise ValueError(f'round 1 gate not met: {path} differs from its pin')
             report = json.loads(raw)
-            if hashlib.sha256(raw).hexdigest() != pins[path] or report.get('pass') is not True or report.get('smoke'):
-                raise ValueError(f'round 1 gate not met: {path} is not a pinned passing receipt')
+            mode = report.get('mode')
+            if mode not in ROUND1_MODES or mode in reports:
+                raise ValueError(f'round 1 gate not met: {path} mode {mode!r} is missing, unknown or repeated')
+            if (report.get('arm') != arm or report.get('declaration_sha256') != ROUND1_DECLARATION_SHA256
+                    or report.get('pass') is not True or report.get('smoke') is not False
+                    or report.get('checkpoint_smoke') is not False
+                    or not isinstance(report.get('model_sha256'), str) or len(report['model_sha256']) != 64):
+                raise ValueError(f'round 1 gate not met: {path} is not a full passing {arm} report under the '
+                                 'reviewed round 1 declaration')
+            reports[mode] = report
+        if set(reports) != set(ROUND1_MODES) or len({r['model_sha256'] for r in reports.values()}) != 1:
+            raise ValueError(f'round 1 gate not met: arm {arm} receipts are not one s0dev and one value report '
+                             'of the same checkpoint')
 
 
 def parse(argv):
