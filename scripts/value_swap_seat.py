@@ -37,6 +37,13 @@ PINS = {
     'checkpoints/value-t15c': ('t15c', 'e4781540472d6ea5e830e7102cd00ebe7688455c78af0157fd9269680ebee5a9',
                                '745958bcd440dd44420fc6a1c473c6c46c57ec639027918ef41413d1e0a77a96',
                                'dce6ef54d6db923b0b4d42462347261780f0d99cad91f26e2eb754e3e84983aa'),
+    # T16 (experiments/value-t16.json; Ultra runs/value-t16-v1/t16.pt; offline gate PASS t16-gate.json d1d13ea6...,
+    # t14b point check t16-t14b-check.json b1cbce3a...). Export, as t15c's:
+    # uv run --with numpy --with torch==2.15.0 python scripts/export_tiles_npz.py --pt t16.pt
+    #   --npz checkpoints/value-t16.npz --meta checkpoints/value-t16.meta.json --source-run 'runs/value-t16-v1 (ultra)'
+    'checkpoints/value-t16': ('t16', '2aaae92cbf7c8dab9a47576c964d9e550c573fe68fe2c644d875c2763a5820ad',
+                              'ab8e04971294f276fab30e5cddd53db9497cea7efd24166cbfed93dd77d93543',
+                              'd342fcafea4768f929dac0eba07bc17c93c3ab1741aa0417490fffda63fcbdd1'),
     # Identity control (tests only, never screened): the released T12s export Release 13 already serves.
     'checkpoints/value_tiles_va_t12s': ('t12s', 'ce4d40a8f3fced3ef6fee01082f67c4a50dfc12e1e3374818588cbcad26a7b3e',
                                         '5257ce389f8709a2a8957f952845ad368958536ed05c6eea68c61fe6cfaa111f',

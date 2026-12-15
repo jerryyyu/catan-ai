@@ -40,7 +40,10 @@ def test_t16_reads_every_corpus_train_game_once():
 def test_swap_screen_is_r15_with_t16_and_powered():
     from tools.openhex.arena import check_power
     cfg = _load('value-swap-t16-r15-dev.json')
-    assert cfg['status'] == 'predeclared'
+    assert cfg['status'] == 'ready'
+    from scripts import value_swap_seat as seat
+    pin = cfg['artifacts']['value_t16']
+    assert pin['stem'] == 'checkpoints/value-t16' and seat.PINS[pin['stem']][1:3] == (pin['npz_sha256'], pin['meta_sha256'])
     cand = 'plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t16'
     ctl = 'plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c'
     m = {x['name']: x for x in cfg['matchups']}

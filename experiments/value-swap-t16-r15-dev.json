@@ -2,8 +2,8 @@
  "kind": "openhex-arena",
  "name": "value-swap-t16-r15-dev",
  "role": "dev",
- "status": "predeclared",
- "status_note": "Finalized only after t16 passes its offline gate (experiments/value-t16.json): then the t16 export's hashes fill artifacts.value_t16 and scripts/value_swap_seat.PINS gains checkpoints/value-t16, the --admit-only preflight is recorded, and status becomes 'ready'. No other field changes. The arena refuses any status but 'ready'; if t16 fails its offline gate this screen never runs.",
+ "status": "ready",
+ "status_note": "Finalized 2026-12-14 after t16 passed its offline gate (experiments/value-t16.json): Ultra runs/value-t16-v1/t16-gate.json (offline PASS, sha256 d1d13ea63dfb20f57b2d5d1037105f2e60ba35e8996005b51bbfd84c0ea79f1b) and t16-t14b-check.json (sha256 b1cbce3a0556c2a4c10d73ee5443d41568ec4d4540da8d553347670fb5fdb662: offline_pass true, t14b AUC t16 0.753572 vs t15c 0.753543, diff +0.000029 > 0, swap_screen_eligible true under Codex's #455 rule). Source t16.pt sha256 d342fcafea4768f929dac0eba07bc17c93c3ab1741aa0417490fffda63fcbdd1, exported with scripts/export_tiles_npz.py (parity max abs diff 1.4e-06 on 456 probe rows) into artifacts.value_t16; scripts/value_swap_seat.PINS gained checkpoints/value-t16; --admit-only preflight in tiles_qualification.preflight. No other field changed. Before finalization: Finalized only after t16 passes its offline gate (experiments/value-t16.json): then the t16 export's hashes fill artifacts.value_t16 and scripts/value_swap_seat.PINS gains checkpoints/value-t16, the --admit-only preflight is recorded, and status becomes 'ready'. No other field changes. The arena refuses any status but 'ready'; if t16 fails its offline gate this screen never runs.",
  "stage": "dev (paired OpenHex arena STRENGTH screen; control = Release 15): Release 15 with the T16 value net t16 in place of t15c, a straight value-net swap",
  "declared": "2026-12-14, before t16 was trained and before any game of this declaration.",
  "decision": "Jerry 2026-12-14 approved the compaction that makes T16 (all catanrl train games) fit in RAM. The success metric stays win rate vs catanrl lineups (board #1 reset plan).",
@@ -28,7 +28,7 @@
   "seed": 16744096,
   "games": 8,
   "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles, run by admission and --admit-only): for each value-swap seat in this config, the candidate plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t16 and the control plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c (openhex_arena._swap_seat -> value_swap_seat.traces on base planner_hybrid_158k_d12), 8 seeded native self-play games' action traces under float64 NumPy and float32 Accelerate must be identical, else admission refuses. Each is then built float32 and attested (arena_tiles.attest checks self.net, t16 or t15c, and setup_net) and sealed into admission.tiles; every worker builds both under use_tiles_dtype + attest. Seeds 16744096-16744103: adjacent to and disjoint from the arena block; free on all remote refs (seed_check).",
-  "preflight": "pending: --admit-only after the t16 export exists (finalization)."
+  "preflight": "--admit-only on the Mini 2026-12-14 (cython_run, CATAN_TILES_ACCEL=1, rc 0): Release 15 control (value-t15c) float64/float32 traces 4dabef8b... identical; t16 candidate 954c7670... identical (differs from the control as expected); both attest float32 Accelerate tiles and setup nets; catanrl identity verified; power joint 0.882 at 1,024 seeds."
  },
  "max_actions": 5000,
  "ladder_config": {
@@ -45,8 +45,8 @@
  "artifacts": {
   "value_t16": {
    "stem": "checkpoints/value-t16",
-   "npz_sha256": "PENDING-after-offline-gate",
-   "meta_sha256": "PENDING-after-offline-gate"
+   "npz_sha256": "2aaae92cbf7c8dab9a47576c964d9e550c573fe68fe2c644d875c2763a5820ad",
+   "meta_sha256": "ab8e04971294f276fab30e5cddd53db9497cea7efd24166cbfed93dd77d93543"
   },
   "value_t15c": {
    "stem": "checkpoints/value-t15c",
