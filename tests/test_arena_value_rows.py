@@ -109,7 +109,7 @@ def test_declaration_rows_match_the_catanrl_and_native_convention():
                             'gs': 'plugin:tools.openhex.goodsettler:make:uniform',
                             'catanrl': 'plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch'}
     assert cfg['split']['test'][1] >= 5000 and sum(n for _, n in cfg['split'].values()) == 100_000
-    assert cfg['status'] == 'predeclared' and cfg['gating']['goodsettler_strength']['status'] == 'pending'
+    assert cfg['status'] == 'ready' and cfg['gating']['goodsettler_strength']['status'] == 'passed'
     assert cfg['gating']['goodsettler_fidelity']['requirement'] == FIDELITY
 
 
@@ -151,15 +151,19 @@ def _gate_tree(tmp_path, wins, mutate=None):
     return cfg
 
 
-def test_producer_refuses_as_declared():
+def test_producer_refuses_as_declared(tmp_path):
     cfg = avr.load_config(EXP / 'value-data-gs.json')
+    gate = cfg['gating']['goodsettler_strength']
+    assert cfg['status'] == 'ready' and gate['status'] == 'passed'
+    assert gate['receipt']['path'] == 'runs/goodsettler-strength-v1/goodsettler-vs-three-catanrl.json'
+    assert gate['receipt']['sha256'] == '6f9f80f83d56cd55855f227666c8b5faa92a964161c1991afcb9ecb545201afe'
     with pytest.raises(avr.GateRefused, match='status'):
-        avr.check_gate(cfg)
+        avr.check_gate({**cfg, 'status': 'predeclared'}, root=tmp_path)
     with pytest.raises(avr.GateRefused, match='strength check'):
-        avr.check_gate(cfg, need_ready=False)
-    with pytest.raises(avr.GateRefused):
-        avr.run(cfg, ROOT / 'runs' / 'never-written', 1)
-    assert avr.main(['--config', str(EXP / 'value-data-gs.json'), '--check']) == 2
+        avr.check_gate({**cfg, 'gating': {**cfg['gating'], 'goodsettler_strength': {**gate, 'status': 'pending'}}},
+                       need_ready=False, root=tmp_path)
+    with pytest.raises(avr.GateRefused, match='no receipt on disk'):   # the receipt stays local under runs/
+        avr.check_gate(cfg, root=tmp_path)
 
 
 def test_strength_gate_passes_only_on_the_declared_bar(tmp_path):
