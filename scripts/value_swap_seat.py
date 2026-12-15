@@ -76,10 +76,17 @@ R14_BASE = 'planner_hybrid_158k_d12'
 # R14_BASE planner with trade_answers_r15.TradeAnswerMixin composed in front after it is built (same constructor, RNG
 # draws and weights); one base per arm.
 TA_BASES = {'planner_hybrid_158k_d12_ta_rule': 'rule', 'planner_hybrid_158k_d12_ta_value': 'value'}
-BASES = (R13_BASE, R14_BASE, *TA_BASES)
+# Release 16 + value-net placement (scripts/value_placement.py, experiments/value-placement-r16-dev.json): the Release 16
+# base (TA=value) with value_placement.ValuePlacementMixin composed in front after it is built (same constructor, RNG
+# draws and weights); only the four setup decisions change.
+VPLACE_BASES = {'planner_hybrid_158k_d12_ta_value_vplace': 'planner_hybrid_158k_d12_ta_value'}
+BASES = (R13_BASE, R14_BASE, *TA_BASES, *VPLACE_BASES)
 
 
 def _base(base: str, rng):
+    if base in VPLACE_BASES:
+        from scripts.value_placement import attach as attach_vplace
+        return attach_vplace(_base(VPLACE_BASES[base], rng))
     if base == R13_BASE:
         from catan_ai.hybrid_serving import make_hybrid
         return make_hybrid(base, rng)
@@ -164,7 +171,8 @@ def make(*, client, color, seed, arg):
 # Release 15 candidate (experiments/r15-heldout.json): the Release 14 seat (strict counted bridge + D1+D2 dev-card
 # play, ``decide_counted.make_r14_seat``) with the swapped value net, built per game by ``make_planner`` on R14_BASE.
 FACTORY_BASES = {'make': R13_BASE, 'make_r15_seat': R14_BASE, 'make_r15_ta_rule_seat': 'planner_hybrid_158k_d12_ta_rule',
-                 'make_r15_ta_value_seat': 'planner_hybrid_158k_d12_ta_value'}
+                 'make_r15_ta_value_seat': 'planner_hybrid_158k_d12_ta_value',
+                 'make_r16_vplace_seat': 'planner_hybrid_158k_d12_ta_value_vplace'}
 
 
 def make_r15_seat(*, client, color, seed, arg, counting: bool = True, base: str = R14_BASE):
@@ -194,3 +202,12 @@ def make_r15_ta_value_seat(*, client, color, seed, arg, counting: bool = True):
     """Arena plugin factory for the trade-answer value arm: as ``make_r15_ta_rule_seat`` with arm 'value'."""
     return make_r15_seat(client=client, color=color, seed=seed, arg=arg, counting=counting,
                          base=FACTORY_BASES['make_r15_ta_value_seat'])
+
+
+def make_r16_vplace_seat(*, client, color, seed, arg, counting: bool = True):
+    """Arena plugin factory for the value-placement arm (experiments/value-placement-r16-dev.json): the Release 16 seat
+    (``make_r15_ta_value_seat``) with every per-game policy built on the vplace base (Release 16 +
+    ``value_placement.ValuePlacementMixin``). Same counted bridge, seat seed, derived seeds and value net; only the
+    setup settlements and roads change."""
+    return make_r15_seat(client=client, color=color, seed=seed, arg=arg, counting=counting,
+                         base=FACTORY_BASES['make_r16_vplace_seat'])
