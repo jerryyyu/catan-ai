@@ -420,7 +420,97 @@
      "fcfd2f429bec4443"
     ]
    },
-   "excluded_at_declaration": {}
+   "excluded_at_declaration": {},
+   "receipt": {
+    "harvest": "runs/openhex-replays 2026-12-15 ~12:20-12:27 ET: 315 requests (15 listing pages + 300 replays) at 1.1 s, 0 failures, 0 backoffs; MANIFEST.json sha256 98b40ceabb244e95e58b046dfc59c090e8c8be3608baf248ff909718c2b4d7c0. The 40 parity replays are byte-identical to the probe copies.",
+    "run": "runs/openhex-replay-pilot-{value,setup} (cython, source f1de32e clean, 1 process, nice 19; 134 s wall, 86 replay cpu-s, max RSS 360 MB; DONE.json local, not committed)",
+    "games": 300,
+    "games_with_rows": 297,
+    "skipped": {
+     "a4f46c6b592a4e22": "NativeReplayError: event 11 (playerLeft): no native action replays a logged playerLeft event",
+     "e3488b21e8674a7a": "NativeReplayError: event 402 (playerLeft): no native action replays a logged playerLeft event",
+     "01eff99838ac448c": "NativeReplayError: event 736 (playerLeft): no native action replays a logged playerLeft event"
+    },
+    "value_rows": {
+     "train": 16787,
+     "test": 2747
+    },
+    "value_arrays_sha256": "23c1fffccd15eb6a68ca1bf44b3b0a6b26bad443846b5b3fa35ee018e713036b",
+    "setup_rows": {
+     "train": 2040,
+     "test": 336
+    },
+    "setup_arrays_sha256": "c65c07e42538c717a56205b54bedd868b6f33503fbf6ac79201a6fa78ea91e9a",
+    "bots": {
+     "puffer-4p-v3s": {
+      "seats": 202,
+      "wins": 50,
+      "value_rows": 3296,
+      "setup_rows": 404
+     },
+     "daddy-o-0.9": {
+      "seats": 185,
+      "wins": 75,
+      "value_rows": 3046,
+      "setup_rows": 370
+     },
+     "catanrl-4p-greedy-v2": {
+      "seats": 168,
+      "wins": 19,
+      "value_rows": 2735,
+      "setup_rows": 336
+     },
+     "puffer-4p-v5s": {
+      "seats": 148,
+      "wins": 47,
+      "value_rows": 2442,
+      "setup_rows": 296
+     },
+     "Quo": {
+      "seats": 143,
+      "wins": 43,
+      "value_rows": 2383,
+      "setup_rows": 286
+     },
+     "puffer-4p-v4s": {
+      "seats": 131,
+      "wins": 40,
+      "value_rows": 2205,
+      "setup_rows": 262
+     },
+     "daddy-o-lite": {
+      "seats": 79,
+      "wins": 3,
+      "value_rows": 1282,
+      "setup_rows": 158
+     },
+     "puffer-4p-v6s": {
+      "seats": 41,
+      "wins": 8,
+      "value_rows": 651,
+      "setup_rows": 82
+     },
+     "GoodSettler": {
+      "seats": 40,
+      "wins": 6,
+      "value_rows": 677,
+      "setup_rows": 80
+     },
+     "catanai-r14": {
+      "seats": 40,
+      "wins": 3,
+      "value_rows": 614,
+      "setup_rows": 80
+     },
+     "puffer-4p-v7s": {
+      "seats": 11,
+      "wins": 3,
+      "value_rows": 203,
+      "setup_rows": 22
+     }
+    },
+    "note": "per-bot win rates are counts in this pilot (newest strong tables, 2026-12-13..15), not ratings; seats of one table are correlated"
+   }
   },
   "full": {
    "status": "planned",
