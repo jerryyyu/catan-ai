@@ -131,6 +131,8 @@ def load_control(torch, gate, runs):
     ccfg = json.loads((ROOT / 'experiments' / control['declaration']).read_text())
     va.arm_spec(ccfg, control['arm'])
     path = Path(runs) / ccfg.get('out_dir', 'value-arms-v1') / f'{control["arm"]}.pt'
+    if control.get('pt_sha256') and va.sha256(path) != control['pt_sha256']:
+        raise ValueError(f'{path} differs from the pinned control checkpoint (gate.control.pt_sha256)')
     saved = torch.load(path, weights_only=False, map_location='cpu')
     if saved.get('value_arm') != control['arm'] or saved['config'] != ccfg or saved.get('smoke'):
         raise ValueError(f'{path} is not a full {control["arm"]} checkpoint trained under {control["declaration"]}')

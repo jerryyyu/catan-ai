@@ -214,6 +214,8 @@ def check_roots(cfg, runs, names):
                 raise ValueError(f'{name}: a pin binds the arrays digest or the game and test id digests')
             if 'arrays_sha256' in pin and sealed.get('arrays_sha256') != pin['arrays_sha256']:
                 raise ValueError(f'{name}: shard arrays differ from the pinned dataset digest')
+            if 'done_sha256' in pin and sha256(done) != pin['done_sha256']:
+                raise ValueError(f'{name}: {done} differs from the pinned DONE.json digest')
             # a root predeclared before conversion (placement-oh) pins its game set instead of its unknown digest
             for key in ('game_ids_sha256', 'test_ids_sha256'):
                 if key in pin and sealed.get(key) != pin[key]:
