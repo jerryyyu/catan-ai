@@ -275,9 +275,10 @@ def main(argv=None):
     report = {'s0dev': s0dev, 'value': value, 'production': production}[args.mode](args, cfg)
     report.update(mode=args.mode, model_sha256=va_sha(args.model), declaration_sha256=va_sha(args.config),
                   script_sha256=va_sha(__file__), provenance=producer_provenance())
+    from value_arms import json_default  # numpy scalars in a report serialize as their Python value, never crash
     with args.out.open('x') as f:
-        json.dump(report, f, indent=1)
-    print(json.dumps({k: report[k] for k in ('mode', 'pass') if k in report}))
+        json.dump(report, f, indent=1, default=json_default)
+    print(json.dumps({k: report[k] for k in ('mode', 'pass') if k in report}, default=json_default))
 
 
 if __name__ == '__main__':

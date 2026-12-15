@@ -707,3 +707,37 @@ def test_compact_storage_trains_the_identical_checkpoint(tmp_path, monkeypatch):
     assert strip == [{k: v for k, v in h.items() if k != 'seconds'} for h in b['history']]
     assert sa == sb == a['model_sha256'] == b['model_sha256']
     assert 'storage' not in b and a['storage']['rank']['integer_columns_sha256'] == va.columns_sha256(range(1218))
+    # The receipt main() writes: strict json (no default), so a numpy scalar at the source fails here. The 2026-12-14
+    # Ultra t12s run crashed on the rank record's np.int64 float16_bytes after saving t12s.pt; this test used to stop
+    # at train()'s return value and never serialized it.
+    for out in (a, b):
+        text = json.dumps(out, indent=1)
+        assert json.loads(text) == json.loads(json.dumps(json.loads(text), indent=1))
+    back = json.loads(json.dumps(a))['storage']
+    assert back == a['storage']
+    for part in ('value', 'rank'):
+        rec = a['storage'][part]
+        for k in ('rows', 'x_bytes', 'float16_bytes', 'fractional_columns'):
+            assert type(rec[k]) is int and back[part][k] == rec[k]
+        assert type(rec['bytes_per_row']) is float
+        assert all(type(c) is int for c in rec['integer_columns'])
+        assert all(type(v['integer_columns']) is int for v in rec['per_root'].values())
+    assert a['storage']['rank']['float16_bytes'] == a['storage']['rank']['rows'] * 1324 * 2
+
+
+def test_main_writes_the_compact_receipt(tmp_path, monkeypatch):
+    """main()'s receipt write survives numpy scalars anywhere in train()'s output, unchanged in value and type."""
+    np = pytest.importorskip('numpy')
+    import train_tiles_policy as tp
+    out = {'chosen_epoch': np.int64(2), 'model_sha256': 'x', 'seconds': np.float32(1.5), 'pass': np.bool_(True),
+           'storage': {'rank': {'float16_bytes': np.int64(2648), 'bytes_per_row': np.float64(.5), 'rows': 7}}}
+    monkeypatch.setattr(tp, 'train', lambda args, cfg: out)
+    tp.main(['--s0', str(tmp_path), '--runs', str(tmp_path), '--out', str(tmp_path), '--arm', 't12s'])
+    got = json.loads((tmp_path / 't12s-train.json').read_text())
+    assert got == {'chosen_epoch': 2, 'model_sha256': 'x', 'seconds': 1.5, 'pass': True,
+                   'storage': {'rank': {'float16_bytes': 2648, 'bytes_per_row': .5, 'rows': 7}}}
+    assert type(got['chosen_epoch']) is int and type(got['seconds']) is float and type(got['pass']) is bool
+    assert type(got['storage']['rank']['float16_bytes']) is int
+    import value_arms as va
+    with pytest.raises(TypeError, match='not JSON serializable'):
+        json.dumps({'a': np.zeros(2)}, default=va.json_default)

@@ -646,8 +646,8 @@ def main(argv=None):
         parser.error('--runs and --out are required for training')
     out = train(args, cfg)
     with (args.out / f'{args.arm}-train.json').open('x') as f:
-        json.dump(out, f, indent=1)
-    print(json.dumps({k: out[k] for k in ('chosen_epoch', 'model_sha256', 'seconds')}))
+        json.dump(out, f, indent=1, default=va.json_default)
+    print(json.dumps({k: out[k] for k in ('chosen_epoch', 'model_sha256', 'seconds')}, default=va.json_default))
 
 
 if __name__ == '__main__':
