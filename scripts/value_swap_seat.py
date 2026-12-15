@@ -52,12 +52,21 @@ PINS = {
     'checkpoints/value-t16': ('t16', '2aaae92cbf7c8dab9a47576c964d9e550c573fe68fe2c644d875c2763a5820ad',
                               'ab8e04971294f276fab30e5cddd53db9497cea7efd24166cbfed93dd77d93543',
                               'd342fcafea4768f929dac0eba07bc17c93c3ab1741aa0417490fffda63fcbdd1'),
-    # Pending pins (experiments/r16-models-dev.json arms B and C): nets not trained yet. ``verify`` refuses them with
-    # PENDING until the arm's offline gate passes; then its export's hashes replace PENDING here and in the declaration.
-    # T17 (experiments/value-t17.json, #456 at 5097e74: from scratch with the GoodSettler rows).
-    'checkpoints/value-t17': ('t17', PENDING, PENDING, PENDING),
-    # T17w (the warm-start variant declared on claude/t17w).
-    'checkpoints/value-t17w': ('t17w', PENDING, PENDING, PENDING),
+    # experiments/r16-models-dev.json arms B and C, declared PENDING before training (``verify`` refuses a PENDING pin)
+    # and bound after each passed its offline gate.
+    # T17 (experiments/value-t17.json, #456 at 5097e74: from scratch with the GoodSettler rows; Ultra
+    # runs/value-t17-v1/t17.pt; offline gate PASS t17-gate.json 1afc6e36746eb2e6...). Export, as t15c's:
+    # uv run --with numpy --with torch==2.15.0 python scripts/export_tiles_npz.py --pt t17.pt
+    #   --npz checkpoints/value-t17.npz --meta checkpoints/value-t17.meta.json --source-run 'runs/value-t17-v1 (ultra)'
+    'checkpoints/value-t17': ('t17', 'ed7f507d636d7d63d33cb1d7a1c861c7ce9d91e809fb82db5e27def6614e6f87',
+                              'fd63b3cd25ea7a4703ac93e01628f2b1b27bb321a6dddc5750440c4ef5a14805',
+                              '607b04fe6545f29a62ef3f9631bb1057b8bf547868db290fbeb1a913106cc536'),
+    # T17w (the warm-start variant declared on claude/t17w; Ultra runs/value-t17w-v1/t17w.pt; offline gate PASS
+    # t17w-gate.json 97215fcbb3bb89dd...). Export: as t17's, --pt t17w.pt --npz/--meta checkpoints/value-t17w.*
+    #   --source-run 'runs/value-t17w-v1 (ultra)'
+    'checkpoints/value-t17w': ('t17w', '78b2384e271cf63ee5b73f6f50eeabaf56e2ad78233f68e5b62cc8d05163e752',
+                               '27e08a25e8d14ee55369345c8476d083a0f102b81812d47b0e6ca5d95581972e',
+                               'fe6641573efe46871bc3721e8af46b950f1832d4469c10eb0871d3fe2c738eb4'),
     # Identity control (tests only, never screened): the released T12s export Release 13 already serves.
     'checkpoints/value_tiles_va_t12s': ('t12s', 'ce4d40a8f3fced3ef6fee01082f67c4a50dfc12e1e3374818588cbcad26a7b3e',
                                         '5257ce389f8709a2a8957f952845ad368958536ed05c6eea68c61fe6cfaa111f',

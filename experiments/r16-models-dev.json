@@ -2,11 +2,22 @@
  "kind": "openhex-arena",
  "name": "r16-models-dev",
  "role": "dev",
- "status": "predeclared",
- "status_note": "Declared 2026-12-15 before t17, t17w and the t15c head exist and before any game. Finalization, the only change allowed before launch: each pending arm whose model passes its offline gate gets its export's hashes in place of the pending strings (here, in value_swap_seat.PINS or tiles_prior_seat.PINS) and its --admit-only preflight recorded; each arm whose model fails gets 'dropped': '<offline gate receipt path + sha256>'. Then status becomes 'ready'. The arena refuses any status but 'ready', and refuses a run or verdict while any arm is still pending (scripts/openhex_arena.arm_scope). No other field changes.",
+ "status": "ready",
+ "status_note": "Finalized 2026-12-15 after training, before any game: B (t17) and C (t17w) passed their offline gates and are bound (artifacts.value_t17 / value_t17w, value_swap_seat.PINS); D (t15c head) failed value retention and is kept by amendment 1 (Jerry), bound in arms.D.checkpoint and tiles_prior_seat.PINS; A (t16) was bound at declaration. No arm is dropped or pending. The --admit-only preflight on Ultra is in tiles_qualification.preflight. No other field changed. Declaration-time note: Declared 2026-12-15 before t17, t17w and the t15c head exist and before any game. Finalization, the only change allowed before launch: each pending arm whose model passes its offline gate gets its export's hashes in place of the pending strings (here, in value_swap_seat.PINS or tiles_prior_seat.PINS) and its --admit-only preflight recorded; each arm whose model fails gets 'dropped': '<offline gate receipt path + sha256>'. Then status becomes 'ready'. The arena refuses any status but 'ready', and refuses a run or verdict while any arm is still pending (scripts/openhex_arena.arm_scope). No other field changes.",
  "stage": "dev (paired OpenHex arena STRENGTH screen; one shared control = Release 16): four model arms on top of Release 16 (t16, t17, t17w value nets; the t15c plan-ranking head)",
  "declared": "2026-12-15, before t17, t17w or the t15c head were trained and before any game of this declaration.",
- "amendments": [],
+ "amendments": [
+  {
+   "id": 1,
+   "date": "2026-12-15 (~10:25 ET), before any game of this declaration",
+   "by": "Jerry (owner decision; noted on #467, https://github.com/jerryyyu/catan-ai/pull/467#issuecomment-7740487167, verified by Codex)",
+   "decision": "Arm D (Release 16 + the t15c plan-ranking head) stays in the screen despite its offline FAIL. Jerry: \"We can still screen the t15c policy\".",
+   "offline_result": "Recorded on #445 and kept: search agreement +9.29 pp PASS; value retention FAIL (LB -0.0068 to -0.0079 vs -0.005).",
+   "rationale": "Arm D serves only the head's prior: plan scoring and trade answers keep Release 16's t15c value net (make_r16_head_seat), so the failed value-retention gate measures a trunk output arm D does not use. The screen tests the head's actual strength contribution.",
+   "unchanged": "alpha .05/4 (.0125), the bar (+1.0 pp, LCB > 0), seeds, power and the other arms; D was always one of the declared four, so no bar moves. The drop rule still applies to every other arm.",
+   "binding": "D is bound to its real hashes (t15c.pt fed93b266ff51bba0889a892fb8f144530c96ae62a4b498edac4fbcbcbc0e41d; train ea06b84e0ac7c288179d744bb7b2e301110db7c0d6b63d408f98d4c63804552c; s0dev 2f3c51c163c8d412d3771497089de6b8fcd68465d140af1f4c17f25a7956d662; value d5ebb29c3e3929529bdc8195184a9e465fc20cccecd70caf0565cacab468f4c5) instead of dropped."
+  }
+ ],
  "decision": "Jerry 2026-12-15: test the new value nets and the policy head on top of Release 16 (Release 15 + the value-net trade-answer arm; held-out PASS, F-crl +1.72 pp).",
  "hypothesis": "Each arm beats Release 16 by at least +1.0 pp win rate against three catanrl-greedy seats (one hypothesis per arm).",
  "control": "plugin:scripts.value_swap_seat:make_r15_ta_value_seat:checkpoints/value-t15c = Release 16 (experiments/r16-heldout.json candidate): the Release 15 seat with every per-game policy built on planner_hybrid_158k_d12_ta_value (Release 15 planner + scripts/trade_answers_r15.TradeAnswerMixin, TA=value) on t15c.",
@@ -38,7 +49,7 @@
     "kind": "value",
     "artifact": "value_t17"
    },
-   "offline_gate": "experiments/value-t17.json gate (#456 at 5097e74: t17 vs t12s tests/all_arms/capacity as value-t16.json, plus non-inferiority vs t16 on all five native test roots), read once from its sealed gate receipt."
+   "offline_gate": "experiments/value-t17.json gate (#456 at 5097e74: t17 vs t12s tests/all_arms/capacity as value-t16.json, plus non-inferiority vs t16 on all five native test roots), read once from its sealed gate receipt. PASSED 2026-12-15: Ultra runs/value-t17-v1/t17-gate.json (pass true, sha256 1afc6e36746eb2e6998e1689cc538df3e4edca2f7e2365570d22733224af76ad); train receipt t17-train.json c404ccab5170ace0fd878b1bc6ae840d5f5323dc7fde86d0262ad3ec67e0a7bd; source t17.pt 607b04fe6545f29a62ef3f9631bb1057b8bf547868db290fbeb1a913106cc536; exported with scripts/export_tiles_npz.py (parity max abs diff 1.9e-06 on 456 probe rows)."
   },
   "C": {
    "label": "Release 16 + t17w (value net swapped to t17w, the warm-start variant)",
@@ -52,7 +63,7 @@
     "kind": "value",
     "artifact": "value_t17w"
    },
-   "offline_gate": "the offline gate of the t17w declaration on claude/t17w, as declared there before t17w trains, read once from its sealed gate receipt."
+   "offline_gate": "the offline gate of the t17w declaration on claude/t17w, as declared there before t17w trains, read once from its sealed gate receipt. PASSED 2026-12-15: Ultra runs/value-t17w-v1/t17w-gate.json (pass true, sha256 97215fcbb3bb89ddf1763301707a82976f467df615cbf6f9eed9ef86b0fd2498); train receipt t17w-train.json ab175902b531e31c8db3fecbf3882e7a62ef97204a47ecaaf06cc59a2c34816e; source t17w.pt fe6641573efe46871bc3721e8af46b950f1832d4469c10eb0871d3fe2c738eb4; exported with scripts/export_tiles_npz.py (parity max abs diff 1.5e-06 on 456 probe rows)."
   },
   "D": {
    "label": "Release 16 + the t15c plan-ranking head as re-rank prior",
@@ -65,9 +76,9 @@
    "checkpoint": {
     "kind": "head",
     "path": "runs/tiles-policy-head-v1/t15c.pt",
-    "sha256": "pending: sha256 to be bound after the offline gate passes"
+    "sha256": "fed93b266ff51bba0889a892fb8f144530c96ae62a4b498edac4fbcbcbc0e41d"
    },
-   "offline_gate": "the t15c arm bar of experiments/tiles-policy-head.json (#445 at be47ab0: search_agreement AND value_retention, Bonferroni over its two arms as declared there), read once from its sealed receipt."
+   "offline_gate": "the t15c arm bar of experiments/tiles-policy-head.json (#445 at be47ab0: search_agreement AND value_retention, Bonferroni over its two arms as declared there), read once from its sealed receipt. Result 2026-12-15 (Ultra runs/tiles-policy-head-v1): search_agreement PASS (+9.29 pp; t15c-s0dev.json 2f3c51c163c8d412d3771497089de6b8fcd68465d140af1f4c17f25a7956d662, pass true); value_retention FAIL (LB -0.0068 to -0.0079 vs -0.005; t15c-value.json d5ebb29c3e3929529bdc8195184a9e465fc20cccecd70caf0565cacab468f4c5, pass false); train receipt t15c-train.json ea06b84e0ac7c288179d744bb7b2e301110db7c0d6b63d408f98d4c63804552c; head t15c.pt fed93b266ff51bba0889a892fb8f144530c96ae62a4b498edac4fbcbcbc0e41d. The offline FAIL stays recorded; D is kept by amendment 1."
   }
  },
  "drop_rule": "An arm whose model fails its offline gate (arms.<X>.offline_gate) is dropped before any game: finalization records arms.<X>.dropped (receipt path + sha256), and scripts/openhex_arena.arm_scope removes its matchups, gate, reported pair and artifact from admission, the run and the verdict. A dropped arm is a recorded FAIL at the offline stage and never plays. A pending arm (pin still 'pending: ...') blocks the run and the verdict; --admit-only admits the live arms and lists the pending ones as refused. A live arm's pins must equal the seat module's pins and the bytes on disk, else admission refuses.",
@@ -124,16 +135,16 @@
   },
   "value_t17": {
    "stem": "checkpoints/value-t17",
-   "npz_sha256": "pending: sha256 to be bound after the offline gate passes",
-   "meta_sha256": "pending: sha256 to be bound after the offline gate passes"
+   "npz_sha256": "ed7f507d636d7d63d33cb1d7a1c861c7ce9d91e809fb82db5e27def6614e6f87",
+   "meta_sha256": "fd63b3cd25ea7a4703ac93e01628f2b1b27bb321a6dddc5750440c4ef5a14805"
   },
   "value_t17w": {
    "stem": "checkpoints/value-t17w",
-   "npz_sha256": "pending: sha256 to be bound after the offline gate passes",
-   "meta_sha256": "pending: sha256 to be bound after the offline gate passes"
+   "npz_sha256": "78b2384e271cf63ee5b73f6f50eeabaf56e2ad78233f68e5b62cc8d05163e752",
+   "meta_sha256": "27e08a25e8d14ee55369345c8476d083a0f102b81812d47b0e6ca5d95581972e"
   }
  },
- "artifacts_note": "value/r13: Release 16 (t15c, u158) as in r16-heldout.json. value_t16: #462 at 54715cf. value_t17 / value_t17w and arms.D.checkpoint.sha256 are pending until their offline gates pass. Weights stay local (no committed weights).",
+ "artifacts_note": "value/r13: Release 16 (t15c, u158) as in r16-heldout.json. value_t16: #462 at 54715cf. value_t17 / value_t17w: exported on Ultra from runs/value-t17-v1 and runs/value-t17w-v1 after their offline PASS (were pending at declaration). arms.D.checkpoint: the t15c head .pt. Weights stay local (no committed weights).",
  "matchups": [
   {
    "name": "crl-ctl",

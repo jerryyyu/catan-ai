@@ -2,8 +2,9 @@
 
 * the declaration: arms A-C are Release 16 (make_r15_ta_value_seat) with the value net swapped, arm D is Release 16 with
   the t15c plan-ranking head; one shared control; Bonferroni over the four arms; powered over the live gates;
-* pending pins: t17, t17w and the head are refused by their seat modules and by the arena's ``arm_scope`` until bound;
-  --admit-only scope admits arm A alone, a run refuses while any arm is pending, a dropped arm plays no game, and a
+* binding: every arm is bound to full hashes (t17, t17w after their offline PASS; the head by amendment 1);
+* pending pins (as declared before training): refused by their seat modules and by the arena's ``arm_scope``;
+  --admit-only scope admits the bound arms only, a run refuses while any arm is pending, a dropped arm plays no game, and a
   live arm whose pin differs from its seat module's is refused;
 * routing: every arm seat is qualified and attested through value_swap_seat (float32 qualification);
 * the swapped net drives the trade answers as well as plan scoring (local weights);
@@ -46,7 +47,7 @@ def _cfg():
 # ------------------------------------------------------------------------------------------- declaration
 def test_declaration_is_four_arms_on_one_release16_control():
     cfg = _cfg()
-    assert cfg['status'] == 'predeclared' and cfg['role'] == 'dev' and cfg['tiles_dtype'] == 'float32'
+    assert cfg['status'] == 'ready' and cfg['role'] == 'dev' and cfg['tiles_dtype'] == 'float32'
     m = {x['name']: x for x in cfg['matchups']}
     assert m['crl-ctl']['candidate'] == m['prod-ctl']['candidate'] == R16
     assert all(o == CRL for x in m.values() if x['name'].startswith('crl-') for o in x['opponents'])
@@ -63,12 +64,27 @@ def test_declaration_is_four_arms_on_one_release16_control():
     assert cfg['seeds'] == [17600000, 3136] and cfg['tiles_qualification']['seed'] == 17600000 + 4 * 3136
 
 
-def test_declared_power_matches_the_arena_check():
+def _pending(monkeypatch, names='BCD'):
+    """The declaration as it stood before training (arms ``names`` pending in the config and the seat modules)."""
+    cfg = _cfg()
+    for name in names:
+        ck = cfg['arms'][name]['checkpoint']
+        if ck['kind'] == 'value':
+            art = cfg['artifacts'][ck['artifact']]
+            art['npz_sha256'] = art['meta_sha256'] = seat.PENDING
+            monkeypatch.setitem(seat.PINS, art['stem'], (seat.PINS[art['stem']][0], *[seat.PENDING] * 3))
+        else:
+            ck['sha256'] = tps.PENDING
+            monkeypatch.setitem(tps.PINS, ck['path'], tps.PENDING)
+    return cfg
+
+
+def test_declared_power_matches_the_arena_check(monkeypatch):
     cfg = _cfg()
     rec = check_power(cfg)   # all four arms: the arena's joint product at the +2 pp alternative
     assert rec['joint'] == pytest.approx(cfg['power']['joint_pass_probability_at_alternative']['4_live_arms'], abs=1e-4)
     assert rec['joint'] >= .8
-    scoped, _ = cli.arm_scope(cfg, allow_pending=True)
+    scoped, _ = cli.arm_scope(_pending(monkeypatch), allow_pending=True)
     assert check_power(scoped)['joint'] == pytest.approx(cfg['power']['per_arm']['pass_probability_at_+0.02'], abs=1e-4)
 
 
@@ -79,24 +95,47 @@ def test_seed_block_is_free_in_this_tree():
     assert not hits
 
 
+# ------------------------------------------------------------------------------------------- binding
+def test_every_arm_is_bound_to_full_hashes_and_ready():
+    cfg = _cfg()
+    assert cfg['status'] == 'ready' and not any(a.get('dropped') for a in cfg['arms'].values())
+    hexes = set('0123456789abcdef')
+    for name in ('value_t16', 'value_t17', 'value_t17w'):
+        art = cfg['artifacts'][name]
+        assert seat.PINS[art['stem']][1:3] == (art['npz_sha256'], art['meta_sha256'])
+        assert all(len(h) == 64 and set(h) <= hexes for h in seat.PINS[art['stem']][1:])
+        meta = json.loads((ROOT / f"{art['stem']}.meta.json").read_text())   # committed meta names the pinned bytes
+        assert (meta['npz_sha256'], meta['pt_sha256'], meta['value_arm']) == (art['npz_sha256'], *seat.PINS[art['stem']][3:], seat.PINS[art['stem']][0])
+    head = cfg['arms']['D']['checkpoint']
+    assert tps.PINS[HEAD] == head['sha256'] == 'fed93b266ff51bba0889a892fb8f144530c96ae62a4b498edac4fbcbcbc0e41d'
+    assert [a['id'] for a in cfg['amendments']] == [1] and 'value retention FAIL' in cfg['amendments'][0]['offline_result']
+
+
+def test_the_bound_declaration_admits_all_four_arms():
+    for p in (*[f'checkpoints/{n}.npz' for n in ('value-t16', 'value-t17', 'value-t17w')], HEAD):
+        if not (ROOT / p).exists():
+            pytest.skip(f'local {p} not installed')
+    scoped, state = cli.arm_scope(_cfg())
+    assert state['live'] == ['A', 'B', 'C', 'D'] and not state['pending'] and not state['dropped']
+    assert scoped['matchups'] == _cfg()['matchups'] and scoped['gates'] == _cfg()['gates']
+
+
 # ------------------------------------------------------------------------------------------- pending pins and arm scope
-def test_pending_checkpoints_are_refused_by_their_seats():
+def test_pending_checkpoints_are_refused_by_their_seats(monkeypatch):
+    cfg = _pending(monkeypatch)
     for stem in ('checkpoints/value-t17', 'checkpoints/value-t17w'):
         assert all(seat.pending(p) for p in seat.PINS[stem][1:])
         with pytest.raises(ValueError, match='pending'):
             seat.verify(stem)
-    assert tps.PINS[HEAD] == tps.PENDING
     with pytest.raises(ValueError, match='pending'):
         tps.load_head(HEAD)
     with pytest.raises(ValueError, match='pending'):
         seat._base(HEAD_BASE, random.Random(0))   # the head base fails closed before Release 16 loads
-    cfg = _cfg()
     assert cfg['artifacts']['value_t17']['npz_sha256'] == seat.PENDING
-    assert cfg['arms']['D']['checkpoint']['sha256'] == tps.PENDING
 
 
-def test_admit_scope_keeps_arm_a_and_lists_the_pending_arms():
-    scoped, state = cli.arm_scope(_cfg(), allow_pending=True)
+def test_admit_scope_keeps_arm_a_and_lists_the_pending_arms(monkeypatch):
+    scoped, state = cli.arm_scope(_pending(monkeypatch), allow_pending=True)
     assert state['live'] == ['A'] and sorted(state['pending']) == ['B', 'C', 'D'] and not state['dropped']
     assert [m['name'] for m in scoped['matchups']] == ['crl-ctl', 'crl-t16', 'prod-ctl', 'prod-t16']
     assert [g['field'] for g in scoped['gates']] == ['F-crl-t16'] and [r['field'] for r in scoped['reported']] == ['F-prod-t16']
@@ -105,9 +144,9 @@ def test_admit_scope_keeps_arm_a_and_lists_the_pending_arms():
     assert cli._swap_seats(scoped) == sorted([R16, ARM_SEATS['A']])
 
 
-def test_a_run_or_verdict_refuses_while_any_arm_is_pending():
+def test_a_run_or_verdict_refuses_while_any_arm_is_pending(monkeypatch):
     with pytest.raises(AdmissionRefused, match='pending'):
-        cli.arm_scope(_cfg())
+        cli.arm_scope(_pending(monkeypatch, 'B'))
 
 
 def test_dropped_arms_play_no_game():
@@ -123,14 +162,15 @@ def test_dropped_arms_play_no_game():
 
 
 def test_a_bound_arm_must_match_its_seat_pins_and_bytes(monkeypatch, tmp_path):
-    cfg = copy.deepcopy(_cfg())
+    cfg = _pending(monkeypatch, 'D')
     cfg['artifacts']['value_t16']['npz_sha256'] = '0' * 64
     with pytest.raises(AdmissionRefused, match='value_swap_seat.PINS'):
         cli.arm_scope(cfg, allow_pending=True)
-    cfg = _cfg()   # a head pin bound in the declaration but not in the seat module
-    cfg['arms']['D']['checkpoint']['sha256'] = '1' * 64
+    cfg = _pending(monkeypatch, 'BC')   # a head pin bound in the declaration but not in the seat module
+    monkeypatch.setitem(tps.PINS, HEAD, tps.PENDING)
     with pytest.raises(AdmissionRefused, match='tiles_prior_seat.PINS'):
         cli.arm_scope(cfg, allow_pending=True)
+    cfg['arms']['D']['checkpoint']['sha256'] = '1' * 64
     monkeypatch.setitem(tps.PINS, HEAD, '1' * 64)   # bound in both, but the bytes on disk differ / are missing
     with pytest.raises(AdmissionRefused, match='missing or its sha256 differs'):
         cli.arm_scope(cfg, allow_pending=True)

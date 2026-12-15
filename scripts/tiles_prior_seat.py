@@ -34,8 +34,9 @@ PENDING = 'pending: sha256 to be bound after the offline gate passes'
 
 # checkpoint path (relative to the checkout) -> sha256. Filled after the declared training run, before any screen.
 PINS: dict[str, str] = {
-    # experiments/r16-models-dev.json arm D (Release 16 + this head): the t15c arm of experiments/tiles-policy-head.json.
-    'runs/tiles-policy-head-v1/t15c.pt': PENDING,
+    # experiments/r16-models-dev.json arm D (Release 16 + this head): the t15c arm of experiments/tiles-policy-head.json
+    # (Ultra ~/catan-rank/runs/tiles-policy-head-v1/t15c.pt; kept by Jerry's amendment despite its value-retention FAIL).
+    'runs/tiles-policy-head-v1/t15c.pt': 'fed93b266ff51bba0889a892fb8f144530c96ae62a4b498edac4fbcbcbc0e41d',
 }
 
 
