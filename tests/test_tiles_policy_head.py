@@ -592,3 +592,118 @@ def test_plan_rows_are_the_rows_t12s_scored():
                 assert bot._logits(rows)[0] == pytest.approx(value, abs=1e-9)
                 checked += 1
     assert checked
+
+
+# ------------------------------------------------------------------------------------------ compact rank rows (storage)
+def _mixed_rows(rng, n):
+    """Encoder-like float16 rows: whole-number columns in [0, 11] and 106 fractional columns (#455's split)."""
+    np = pytest.importorskip('numpy')
+    x = np.empty((n, 1324), np.float16)
+    x[:, :1218] = rng.integers(0, 12, (n, 1218))
+    x[:, 1218:] = rng.random((n, 106), dtype=np.float32)
+    return x
+
+
+def _mixed_shard(root, k, seeds, rng, per_game=12):
+    """A sealed-format S0 TRAIN shard dir ``root/train/k`` with contested and uncontested decisions and mixed rows."""
+    pytest.importorskip('numpy')
+    from scripts import s0_recorder as s0
+    side, items = [], []
+    for seed in seeds:
+        for di in range(per_game):
+            n_pl = int(rng.integers(1, 7))
+            fm = rng.integers(0, int(rng.integers(1, 4)), n_pl).tolist()
+            side.append({'seed': seed, 'decision_index': di, 'kind': 'searched', 'chosen': int(rng.integers(0, n_pl)),
+                         'first_moves': sorted(set(fm)),
+                         'plans': [{'first_move': f, 'raw': -float(rng.random()), 'log_prior': -float(rng.random())}
+                                   for f in fm]})
+            for p in range(n_pl):
+                r = 1 if rng.random() < .8 else 3
+                items.extend((seed, di, p, 1.0 / r, row) for row in _mixed_rows(rng, r))
+    d = root / 'train' / f'{k:03d}'
+    d.mkdir(parents=True)
+    (d / 'sidecar.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in side))
+    meta = s0.write_afterstates(d / 'afterstates.npz', items)
+    (d / 'manifest.json').write_text(json.dumps({'afterstates': meta, 'games': [{'seed': s} for s in seeds],
+                                                 'sidecar': {'path': 'sidecar.jsonl', 'sha256': _sha(d / 'sidecar.jsonl')}}))
+    return d
+
+
+def _mixed_bulk(tmp_path):
+    np = pytest.importorskip('numpy')
+    rng = np.random.default_rng(11)
+    start, count = DECL['data']['s0_split']['train']
+    hold = start + count - DECL['rank']['validation_games']
+    return [_mixed_shard(tmp_path, 0, range(start, start + 6), rng), _mixed_shard(tmp_path, 1, range(hold, hold + 3), rng)]
+
+
+def test_compact_rank_rows_decode_bit_for_bit(tmp_path):
+    np = pytest.importorskip('numpy')
+    import train_tiles_policy as tp
+    import value_arms as va
+    dirs = _mixed_bulk(tmp_path)
+    for seeds in (None, set(range(31210000, 31210003))):
+        plain, compact = tp.load_rank(dirs, seeds), tp.load_rank(dirs, seeds, storage='compact-u8f16')
+        assert isinstance(compact['x'], va.CompactRows) and list(plain) == list(compact)
+        for k in plain:
+            if k != 'x':
+                assert compact[k].dtype == plain[k].dtype and np.array_equal(compact[k], plain[k])
+        assert np.array_equal(compact['x'][:].view(np.uint16), plain['x'].view(np.uint16))
+        assert len(compact['x'].int_cols) == 1218 and compact['x'].nbytes < plain['x'].nbytes * .55
+        assert compact['x'].split['integer_columns_sha256'] == va.columns_sha256(range(1218))
+        n = len(plain['game'])
+        for decisions in (np.arange(n), np.random.default_rng(1).permutation(n)[:n // 2 + 1]):
+            rows = tp.rank_batch(plain, decisions)[0]
+            assert np.array_equal(compact['x'][rows].view(np.uint16), plain['x'][rows].view(np.uint16))
+    with pytest.raises(ValueError, match='storage'):
+        tp.load_rank(dirs, storage='u8')
+
+
+def test_compact_storage_trains_the_identical_checkpoint(tmp_path, monkeypatch):
+    """CPU, fixed seed, the declared (compact) layout vs the float16 path through train(): same loss history and the
+    same t12s.pt bytes; only the receipt records the column split."""
+    np = pytest.importorskip('numpy')
+    torch = pytest.importorskip('torch')
+    import argparse
+    import train_tiles_policy as tp
+    import value_arms as va
+    assert DECL['storage'] == 'compact-u8f16'
+    dirs = _mixed_bulk(tmp_path)
+    cfg = json.loads(json.dumps(DECL))
+    cfg['common']['batch'] = 96
+    torch.manual_seed(5)
+    ref = tmp_path / 'ref.pt'
+    torch.save({'state': tp.make_policy_net(torch).value.state_dict(), 'mean': torch.full((1324,), .2),
+                'sd': torch.full((1324,), 2.), 'size': None}, ref)
+    cfg['reference'] = dict(cfg['reference'], pt='ref.pt', pt_sha256=va.sha256(ref))
+    rng = np.random.default_rng(3)
+    x = _mixed_rows(rng, 400)
+    y, w = (rng.random(400) < .5).astype(np.float32), np.ones(400, np.float32)
+    val = np.arange(400) >= 340
+
+    def load(cfg_, *_a, **_k):
+        rows = va.CompactRows.from_array(x, va.integer_columns(x)) if va.storage_of(cfg_) == 'compact-u8f16' else x
+        if isinstance(rows, va.CompactRows):
+            rows.split = va.storage_record(rows, {'synthetic': va.integer_columns(x)})
+        return (rows, y, None, w, val, np.ones(400, bool)), {'synthetic': True}
+
+    monkeypatch.setattr(va, 'check_roots', lambda *a, **k: None)
+    monkeypatch.setattr(va, 'load', load)
+    monkeypatch.setattr(va, 'peak_rss', lambda: 0)
+    monkeypatch.setattr(tp, 'provenance', lambda: {'fixed': True})
+    monkeypatch.setattr(tp, 'load_index', lambda *a, **k: ({}, 'sealed'))
+    monkeypatch.setattr(tp, 'sealed_dirs', lambda *a, **k: dirs)
+    runs = {}
+    for name in ('compact', 'float16'):
+        if name == 'float16':
+            monkeypatch.setattr(va, 'storage_of', lambda _cfg: 'float16')
+        args = argparse.Namespace(arm='t12s', epochs=2, device='cpu', runs=tmp_path, s0=tmp_path, index=None,
+                                  out=tmp_path / 'out', max_rows=None, max_shards=None)
+        out = tp.train(args, cfg)
+        runs[name] = (out, _sha(tmp_path / 'out' / 't12s.pt'))
+        (tmp_path / 'out' / 't12s.pt').unlink()
+    (a, sa), (b, sb) = runs['compact'], runs['float16']
+    strip = [{k: v for k, v in h.items() if k != 'seconds'} for h in a['history']]
+    assert strip == [{k: v for k, v in h.items() if k != 'seconds'} for h in b['history']]
+    assert sa == sb == a['model_sha256'] == b['model_sha256']
+    assert 'storage' not in b and a['storage']['rank']['integer_columns_sha256'] == va.columns_sha256(range(1218))

@@ -32,6 +32,7 @@ import os
 from pathlib import Path
 import sys
 import time
+import zipfile
 
 import numpy as np
 
@@ -47,6 +48,7 @@ S0_DECL = ROOT / 'experiments' / 's0-bulk.json'
 S0_PRODUCER = '15967f440e01811d4d13dd897f0e6135816b0d79'  # Codex PASS on #445 for the S0 recorder/bulk producer
 S0_SCHEMA = 'catan-s0-search-sidecar-v1'
 S0_WIDTH = 1324
+FILL_CHUNK = 8192  # rows per staging copy in load_rank
 MPS_CAP_GIB = 24  # safety net only: ~3x the measured ~8-9 GB MPS working set of a 4,096 + ~4,100 row step
 
 
@@ -211,19 +213,99 @@ def sealed_dirs(s0_root, role, index):
     return [Path(s0_root) / e['dir'] for e in validate_s0(s0_root, role, index)]
 
 
-def load_rank(dirs, seeds=None):
+class _MemFile(io.RawIOBase):
+    """A read-only seekable file over a memoryview (no copy), for zipfile's directory and the npy headers."""
+
+    def __init__(self, mv):
+        self.mv, self.pos = mv, 0
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, off, whence=0):
+        self.pos = (off, self.pos + off, len(self.mv) + off)[whence]
+        return self.pos
+
+    def readinto(self, b):
+        n = max(0, min(len(b), len(self.mv) - self.pos))
+        b[:n] = self.mv[self.pos:self.pos + n]
+        self.pos += n
+        return n
+
+
+class ShardReader:
+    """Reads stored (uncompressed) ``afterstates.npz`` files into one reusable buffer sized for the largest shard.
+
+    The file's bytes are hashed in the buffer before any array is made (what is hashed is what is used), and the
+    arrays are zero-copy views on that buffer: values are exactly what ``np.load`` returns, but no per-shard
+    allocation is made, so the allocator does not accumulate freed shard-sized blocks across 288 shards (measured on
+    the Mini: +~0.15 GB footprint per shard otherwise). Views are valid only until the next ``read``; callers copy."""
+
+    def __init__(self, paths):
+        self.buf = bytearray(max([Path(p).stat().st_size for p in paths], default=0))
+
+    def read(self, path, sha256, keys):
+        n = Path(path).stat().st_size
+        if n > len(self.buf):
+            self.buf = bytearray(n)
+        mv = memoryview(self.buf)[:n]
+        with open(path, 'rb') as f:
+            if f.readinto(mv) != n or f.read(1):
+                raise ValueError(f'{path}: changed while reading')
+        if hashlib.sha256(mv).hexdigest() != sha256:
+            raise ValueError(f'{path}: sha256 differs from the manifest')
+        out = {}
+        with zipfile.ZipFile(_MemFile(mv)) as z:
+            for key in keys:
+                info = z.getinfo(f'{key}.npy')
+                if info.compress_type != zipfile.ZIP_STORED:
+                    raise ValueError(f'{path}: {key} is compressed (S0 afterstates are stored)')
+                head = mv[info.header_offset:info.header_offset + 30]
+                if bytes(head[:4]) != b'PK\x03\x04':
+                    raise ValueError(f'{path}: bad zip member header for {key}')
+                start = info.header_offset + 30 + int.from_bytes(head[26:28], 'little') + int.from_bytes(head[28:30], 'little')
+                f = _MemFile(mv[start:start + info.file_size])
+                version = np.lib.format.read_magic(f)
+                shape, fortran, dtype = (np.lib.format.read_array_header_1_0 if version == (1, 0)
+                                         else np.lib.format.read_array_header_2_0)(f)
+                count = int(np.prod(shape, dtype=np.int64))
+                if fortran or dtype.hasobject or f.tell() + count * dtype.itemsize != info.file_size:
+                    raise ValueError(f'{path}: unexpected npy layout for {key}')
+                arr = np.frombuffer(self.buf, dtype, count, start + f.tell()).reshape(shape)
+                arr.flags.writeable = False
+                out[key] = arr
+        return out
+
+
+def load_rank(dirs, seeds=None, storage='float16'):
     """Ranking arrays over the contested decisions of S0 shard dirs (optionally only ``seeds``).
 
     Returns dict with row arrays ``x`` (float16), ``weight``, ``row_plan``; plan array ``plan_group``; group arrays
     ``group_decision``, ``group_move`` (menu index), ``group_prior`` (Release 13's 158k log prior at that move);
     decision arrays ``target_group``, ``game``, ``decision_index``, ``row_start``/``row_stop`` (rows are contiguous
-    per decision) and ``plan_start``/``plan_stop``, ``group_start``/``group_stop``."""
-    slices, weight, row_plan, plan_group = [], [], [], []
-    g_dec, g_move, g_prior = [], [], []
-    target, game, dindex, rspan, pspan, gspan = [], [], [], [], [], []
-    n_rows = n_plans = n_groups = 0
+    per decision) and ``plan_start``/``plan_stop``, ``group_start``/``group_stop``.
+
+    Index arrays are built per shard and kept as numpy arrays (no corpus-length Python lists). With ``storage``
+    ``compact-u8f16`` the rows are held as ``value_arms.CompactRows`` (#455): a column is uint8 only if every kept
+    row of every shard holds a whole number in [0, 255] that is not -0.0; indexing returns the float16 rows bit for
+    bit and the fill re-checks every uint8 cell, so batches are identical to the float16 path."""
+    va.storage_of({'storage': storage})
+    compact = storage == 'compact-u8f16'
+    names = ('weight', 'row_plan', 'plan_group', 'group_decision', 'group_move', 'group_prior', 'target_group',
+             'game', 'decision_index', 'row_len', 'plan_len', 'group_len')
+    dtypes = dict.fromkeys(names, np.int64) | {'weight': np.float32, 'group_prior': np.float64}
+    parts, picks, integer = {k: [] for k in names}, [], None
+    n_rows = n_plans = n_groups = n_dec = 0
     seen_dirs, seen_seeds, sums = set(), set(), {}
-    for d in map(Path, dirs):
+    dirs = [Path(d) for d in dirs]
+    reader = ShardReader([d / 'afterstates.npz' for d in dirs if (d / 'afterstates.npz').is_file()])
+    for d in dirs:
         if d.resolve() in seen_dirs:
             raise ValueError(f'{d}: shard supplied twice')
         seen_dirs.add(d.resolve())
@@ -243,14 +325,16 @@ def load_rank(dirs, seeds=None):
             if r['seed'] not in own or key in rows:
                 raise ValueError(f'{d}: sidecar row {key} is outside the shard or duplicated')
             rows[key] = r
-        with np.load(io.BytesIO(checked_bytes(d / 'afterstates.npz', sums[d])), allow_pickle=False) as a:
-            arr = {k: a[k] for k in ('game', 'decision', 'plan', 'weight')}  # x is read once, in the fill pass
+        del text
+        arr = reader.read(d / 'afterstates.npz', sums[d], ('game', 'decision', 'plan', 'weight') + (('x',) if compact else ()))
         if len(arr['game']) != manifest['afterstates']['rows']:
             raise ValueError(f'{d}: afterstates rows differ from the manifest')
         if not set(np.unique(arr['game']).tolist()) <= own:
             raise ValueError(f'{d}: afterstate rows outside the shard seeds')
         keys = np.stack([arr['game'], arr['decision']], 1)
         cuts = np.flatnonzero(np.any(keys[1:] != keys[:-1], 1)) + 1
+        local = {k: [] for k in names if k != 'weight'}
+        keep = []
         for lo, hi in zip(np.r_[0, cuts], np.r_[cuts, len(keys)]):
             seed, di = int(keys[lo, 0]), int(keys[lo, 1])
             if seeds is not None and seed not in seeds:
@@ -259,49 +343,72 @@ def load_rank(dirs, seeds=None):
             if r['chosen'] is None or r['plans'][r['chosen']]['raw'] == 'inf':
                 continue
             plans = arr['plan'][lo:hi].astype(np.int64)
-            present = sorted(set(plans.tolist()))
-            local = {p: i for i, p in enumerate(present)}
-            moves = list(dict.fromkeys(r['plans'][p]['first_move'] for p in present))
+            present = np.unique(plans)
+            moves = list(dict.fromkeys(r['plans'][p]['first_move'] for p in present.tolist()))
             if len(moves) < 2 or r['plans'][r['chosen']]['first_move'] not in moves:
                 continue
             gid = {m: n_groups + i for i, m in enumerate(moves)}
-            slices.append((d, lo, hi))
-            weight.append(arr['weight'][lo:hi])
-            row_plan.append(n_plans + np.array([local[p] for p in plans.tolist()], np.int64))
-            plan_group.extend(gid[r['plans'][p]['first_move']] for p in present)
-            for m in moves:
-                g_dec.append(len(target))
-                g_move.append(m)
-                g_prior.append(next(float(p['log_prior']) for p in r['plans'] if p['first_move'] == m))
-            target.append(gid[r['plans'][r['chosen']]['first_move']])
-            game.append(seed)
-            dindex.append(di)
-            rspan.append((n_rows, n_rows + hi - lo))
-            pspan.append((n_plans, n_plans + len(present)))
-            gspan.append((n_groups, n_groups + len(moves)))
+            keep.append((lo, hi))
+            local['row_plan'].append(n_plans + np.searchsorted(present, plans))
+            local['plan_group'].append([gid[r['plans'][p]['first_move']] for p in present.tolist()])
+            local['group_decision'].append([n_dec] * len(moves))
+            local['group_move'].append(moves)
+            local['group_prior'].append([next(float(p['log_prior']) for p in r['plans'] if p['first_move'] == m)
+                                         for m in moves])
+            local['target_group'].append([gid[r['plans'][r['chosen']]['first_move']]])
+            local['game'].append([seed])
+            local['decision_index'].append([di])
+            local['row_len'].append([hi - lo])
+            local['plan_len'].append([len(present)])
+            local['group_len'].append([len(moves)])
             n_rows += hi - lo
             n_plans += len(present)
             n_groups += len(moves)
-    if not target:
+            n_dec += 1
+        del rows
+        if not keep:
+            continue
+        idx = np.concatenate([np.arange(lo, hi) for lo, hi in keep])
+        picks.append((d, idx))
+        parts['weight'].append(arr['weight'][idx])
+        for k, v in local.items():  # one shard's Python objects at a time, then compact arrays
+            parts[k].append(np.concatenate([np.asarray(e, dtypes[k]) for e in v]))
+        if compact:
+            for lo in range(0, len(idx), FILL_CHUNK):
+                mask = va.integer_columns(arr['x'][idx[lo:lo + FILL_CHUNK]])
+                integer = mask if integer is None else integer & mask
+        del arr, local, keep
+    if not n_dec:
         raise ValueError('no contested decisions')
-    rs, ps, gs = (np.asarray(s, np.int64) for s in (rspan, pspan, gspan))
-    x, at, current = None, 0, (None, None)
-    for d, lo, hi in slices:  # one preallocated array: never two copies of the rank rows (Ultra RAM)
-        if current[0] != d:
-            current = (None, None)
-            with np.load(io.BytesIO(checked_bytes(d / 'afterstates.npz', sums[d])), allow_pickle=False) as a:
-                current = (d, a['x'])
+    out = {k: np.concatenate(v).astype(dtypes[k], copy=False) for k, v in parts.items()}
+    del parts
+    x, at = None, 0
+    block = None
+    for d, idx in picks:  # one preallocated array: never two copies of the rank rows (Ultra RAM)
+        xs = reader.read(d / 'afterstates.npz', sums[d], ('x',))['x']
         if x is None:
-            x = np.empty((n_rows, current[1].shape[1]), current[1].dtype)
-        x[at:at + hi - lo] = current[1][lo:hi]
-        at += hi - lo
-    return {'x': x, 'weight': np.concatenate(weight).astype(np.float32),
-            'row_plan': np.concatenate(row_plan), 'plan_group': np.asarray(plan_group, np.int64),
-            'group_decision': np.asarray(g_dec, np.int64), 'group_move': np.asarray(g_move, np.int64),
-            'group_prior': np.asarray(g_prior, np.float64), 'target_group': np.asarray(target, np.int64),
-            'game': np.asarray(game, np.int64), 'decision_index': np.asarray(dindex, np.int64),
-            'row_start': rs[:, 0], 'row_stop': rs[:, 1], 'plan_start': ps[:, 0], 'plan_stop': ps[:, 1],
-            'group_start': gs[:, 0], 'group_stop': gs[:, 1]}
+            x = va.CompactRows(n_rows, integer) if compact else np.empty((n_rows, xs.shape[1]), xs.dtype)
+            block = np.empty((FILL_CHUNK, xs.shape[1]), xs.dtype)  # one fixed staging block, reused
+        for lo in range(0, len(idx), FILL_CHUNK):  # mode='clip': unbuffered; every index is in range by construction
+            part = idx[lo:lo + FILL_CHUNK]
+            if compact:
+                x.put(at, np.take(xs, part, axis=0, out=block[:len(part)], mode='clip'))
+            else:
+                np.take(xs, part, axis=0, out=x[at:at + len(part)], mode='clip')
+            at += len(part)
+        del xs
+    if compact:
+        x.split = va.storage_record(x, {'s0_train': integer})
+    spans = {}
+    for k in ('row', 'plan', 'group'):  # rows, plans and groups are contiguous per decision, in decision order
+        n = out.pop(f'{k}_len')
+        spans[f'{k}_stop'] = np.cumsum(n)
+        spans[f'{k}_start'] = spans[f'{k}_stop'] - n
+    return {'x': x, 'weight': out['weight'], 'row_plan': out['row_plan'], 'plan_group': out['plan_group'],
+            'group_decision': out['group_decision'], 'group_move': out['group_move'],
+            'group_prior': out['group_prior'], 'target_group': out['target_group'], 'game': out['game'],
+            'decision_index': out['decision_index'],
+            **{f'{k}_{e}': spans[f'{k}_{e}'] for k in ('row', 'plan', 'group') for e in ('start', 'stop')}}
 
 
 def rank_batch(rank, decisions):
@@ -390,7 +497,8 @@ def train(args, cfg):
     dirs = sealed_dirs(args.s0, 'train', index)  # all 288 sealed TRAIN shards, even for a smoke
     if args.max_shards:
         dirs = dirs[:args.max_shards]
-    rank = load_rank(dirs, seeds=set(train_seeds))
+    storage = va.storage_of(cfg)  # declared row layout for both the value and the rank rows; batches are identical
+    rank = load_rank(dirs, seeds=set(train_seeds), storage=storage)
     rank_val = np.flatnonzero(np.isin(rank['game'], list(hold)))
     rank_fit = np.flatnonzero(~np.isin(rank['game'], list(hold)))
     if not len(fit_rows) or not len(val_rows) or not len(rank_fit) or not len(rank_val):
@@ -417,7 +525,7 @@ def train(args, cfg):
     print(json.dumps({'arm': args.arm, 'device': str(device), 'params': params, 'fit_rows': len(fit_rows),
                       'rank_fit_decisions': len(rank_fit), 'rank_val_decisions': len(rank_val),
                       'rank_rows': len(rank['x']), 'rank_per_step': rank_per_step, 'lambda': lam,
-                      'epochs': epochs}), flush=True)
+                      'epochs': epochs, 'storage': storage}), flush=True)
     best, history, started = None, [], time.monotonic()
     for epoch in range(epochs):
         net.train()
@@ -463,7 +571,8 @@ def train(args, cfg):
     publish(path, lambda tmp: torch.save(blob, tmp))
     return {'arm': args.arm, 'chosen_epoch': best[1], 'history': history, 'params': params, 'device': str(device),
             'smoke': smoke, 'model_sha256': va.sha256(path), 'seconds': time.monotonic() - started,
-            'peak_rss_bytes': va.peak_rss(), 'provenance': provenance()}
+            'peak_rss_bytes': va.peak_rss(), 'provenance': provenance(),
+            **({'storage': {'value': x.split, 'rank': rank['x'].split}} if storage == 'compact-u8f16' else {})}
 
 
 def rank_metrics(torch, net, rank, decisions, mean, sd, device, chunk=2048):
