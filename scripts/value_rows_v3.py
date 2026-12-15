@@ -69,11 +69,16 @@ def bind_source(cfg, runs):
 
 
 def source_shard(src, done, stem):
-    """(sidecar, arrays) of one source shard, its NPZ bound to the sealed DONE.json digest."""
+    """(sidecar, arrays) of one source shard, its NPZ bound to the sealed DONE.json digest.
+
+    The sealed inventory is the only authority: a shard with no ``DONE.shards`` entry is refused (the mutable
+    sidecar never supplies the digest; Codex HOLD on #461), and the NPZ and its sidecar must both match it."""
+    sealed = (done.get('shards') or {}).get(stem)
+    if not isinstance(sealed, str):
+        raise ValueError(f'{stem}: not in the sealed shard inventory (DONE.json shards)')
     meta = json.loads((src / f'{stem}.json').read_text())
     npz = src / f'{stem}.npz'
-    sealed = (done.get('shards') or {}).get(stem)
-    if file_sha256(npz) != meta['npz_sha256'] or (sealed is not None and sealed != meta['npz_sha256']):
+    if file_sha256(npz) != sealed or meta.get('npz_sha256') != sealed:
         raise ValueError(f'{stem}: source NPZ differs from its sealed digest')
     with np.load(npz) as data:
         return meta, {k: data[k] for k in data.files}
@@ -90,8 +95,10 @@ def _verified(stem, game_id, v2_rows, ys, arrays, index):
     rows = index.get(game_id, [])
     if len(rows) != len(v2_rows):
         raise ValueError(f'{stem} game {game_id}: {len(v2_rows)} rebuilt rows, the source has {len(rows)}')
+    if not rows:   # a game with no sampled row (or a truncated one) in both: nothing to compare
+        return rows
     got = np.asarray(v2_rows, dtype=np.float16).reshape(len(rows), -1)
-    if len(rows) and (not np.array_equal(got.view(np.uint16), arrays['x'][rows].view(np.uint16))
+    if (not np.array_equal(got.view(np.uint16), arrays['x'][rows].view(np.uint16))
                       or not np.array_equal(np.asarray(ys, dtype=np.uint8), arrays['y'][rows])):
         raise ValueError(f'{stem} game {game_id}: rebuilt v2 rows differ from the source rows')
     return rows
@@ -141,8 +148,10 @@ def records_shard(args):
     src, done, out, stem, seeds, cfg = args
     meta, arrays = source_shard(src, done, stem)
     actions = src / meta['actions_file']
-    sealed = (done.get('shard_actions_sha256') or {}).get(stem, meta['actions_sha256'])
-    if file_sha256(actions) != meta['actions_sha256'] or sealed != meta['actions_sha256']:
+    sealed = (done.get('shard_actions_sha256') or {}).get(stem)
+    if not isinstance(sealed, str):
+        raise ValueError(f'{stem}: no sealed move-record digest (DONE.json shard_actions_sha256)')
+    if file_sha256(actions) != sealed or meta.get('actions_sha256') != sealed:
         raise ValueError(f'{stem}: move record differs from its sealed digest')
     records = direct_shards.read_action_records(actions)
     if [r['seed'] for r in records] != list(range(seeds[0], seeds[1] + 1)):

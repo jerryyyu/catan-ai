@@ -3,7 +3,7 @@
  "name": "value-swap-t16v3-r15-dev",
  "role": "dev",
  "status": "predeclared",
- "status_note": "Finalized only after t16v3 passes its offline gate (experiments/value-t16v3.json): then the t16v3 export (scripts/tiles_v3.py export) fills artifacts.value_t16v3, scripts/value_swap_seat.PINS_V3 gains checkpoints/value-t16v3, the control rule below fixes the control stem, the --admit-only preflight is recorded, the seed check is rerun, and status becomes ready. No other field changes. If t16v3 fails its offline gate this screen never runs.",
+ "status_note": "Finalized only after t16v3 passes its offline gate (experiments/value-t16v3.json): then the t16v3 export (scripts/tiles_v3.py export) fills artifacts.value_t16v3, scripts/value_swap_seat.PINS_V3 gains checkpoints/value-t16v3, the control rule below fixes the control stem, the --admit-only preflight is recorded, the seed check is rerun, and status becomes ready. No other field changes. If t16v3 fails its offline gate this screen never runs. It also waits for accelerate_requirement to be resolved.",
  "stage": "dev (paired OpenHex arena STRENGTH screen; control = Release 15): Release 15 with the encoder-v3 value net t16v3 in place of its actions-phase value net",
  "declared": "2026-12-14, before any v3 row existed and before any game of this declaration.",
  "decision": "Jerry 2026-12-14 approved encoder v3 (\"yea those additional features seem to help for encoder v3\"). The success metric stays win rate vs catanrl lineups.",
@@ -155,5 +155,14 @@
  "cost": "4 matchups x 1024 seeds x 4 rotations = 16,384 games; F-prod tables seat four counted Release 15 seats, slower per game than the catanrl field. Plan for roughly half of r15-heldout's 33,792-game runtime on ultra x 30.",
  "consequence": "PASS: t16v3 (encoder v3) becomes a Release 16 candidate value net, confirmed by a separately declared held-out screen. FAIL: Release 15 keeps its net; recorded as a result.",
  "note": "Predeclared 2026-12-14 before t16v3 existed. Only status, artifacts.value_t16v3, the control stem (control_rule), the seed check and the preflight record change at finalization.",
- "control_rule": "The control is Release 15 with the value net Release 15 serves when this screen is finalized: t15c (checkpoints/value-t15c) unless value-swap-t16-r15-dev passed and Jerry put t16 into Release 15 before finalization, in which case every control seat (crl-ctl, prod-arm opponents, prod-ctl) uses checkpoints/value-t16. Fixed at finalization, before any game; never changed after a result."
+ "control_rule": "The control is Release 15 with the value net Release 15 serves when this screen is finalized: t15c (checkpoints/value-t15c) unless value-swap-t16-r15-dev passed and Jerry put t16 into Release 15 before finalization, in which case every control seat (crl-ctl, prod-arm opponents, prod-ctl) uses checkpoints/value-t16. Fixed at finalization, before any game; never changed after a result.",
+ "accelerate_requirement": {
+  "status": "unresolved: this screen stays predeclared until one option below is reviewed and in place (Codex HOLD on #461 at 1f2adde)",
+  "problem": "A float32 arena binding requires every value net on Apple Accelerate (arena_tiles.attest, ACCEL_IDENTITY). _tiles_accel.c fixes the v2 widths, so the v3 net can only run float32 NumPy; value_swap_seat.attest_v3 exists in the tree but is not an approved exemption.",
+  "options": {
+   "a": "A reviewed exemption: admit the v3 seat with its value net in float32 NumPy (setup net on Accelerate), attested by value_swap_seat.attest_v3 and qualified by the matched float64 vs float32 trace identity. Needs Codex review of the arena admission path and Jerry's approval of the precision asymmetry (candidate NumPy, control Accelerate).",
+   "b": "An Accelerate kernel for the v3 widths (tile 158, player 31, global 61 inputs, gathered by encoding_v3.token_index), with its own parity tests and native-manifest provenance, so the v3 seat passes the existing arena_tiles.attest unchanged."
+  },
+  "note": "Neither option is implemented here."
+ }
 }

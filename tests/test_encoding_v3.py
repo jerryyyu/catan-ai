@@ -356,3 +356,58 @@ def test_swap_seat_serves_a_pinned_v3_export_through_the_v2_rows_of_its_planner(
         if view.phase == 'actions' and len(view.legal_actions(seat)) > 1:
             assert 'type' in bot.choose(view, seat)
     assert scored and all(shape[1] == 1777 for shape in scored)   # the planner's v2 rows reached the net as v3
+
+
+def _sealed_source(tmp_path, stems=('test-0000', 'test-0001'), seal=('test-0000',), actions=True):
+    """A source root whose DONE.json seals only ``seal``; every stem has an NPZ, a sidecar and a move-record file."""
+    import gzip
+    from train_value_v2 import file_sha256
+    src = tmp_path / 'src'
+    src.mkdir()
+    done = {'shards': {}, 'shard_actions_sha256': {}}
+    for stem in stems:
+        np.savez(src / f'{stem}.npz', x=np.zeros((1, 1324), np.float16), y=np.zeros(1, np.uint8), game=np.zeros(1, np.int32))
+        with gzip.open(src / f'{stem}.actions.jsonl.gz', 'wt') as f:
+            f.write('{}\n')
+        meta = {'npz_sha256': file_sha256(src / f'{stem}.npz'), 'actions_file': f'{stem}.actions.jsonl.gz',
+                'actions_sha256': file_sha256(src / f'{stem}.actions.jsonl.gz')}
+        (src / f'{stem}.json').write_text(json.dumps(meta))
+        if stem in seal:
+            done['shards'][stem] = meta['npz_sha256']
+            if actions:
+                done['shard_actions_sha256'][stem] = meta['actions_sha256']
+    return src, done
+
+
+def test_source_shards_must_be_in_the_sealed_inventory(tmp_path):
+    """Codex HOLD on #461: test-0001 is on disk with a self-consistent sidecar but not in DONE.shards."""
+    import value_rows_v3
+    src, done = _sealed_source(tmp_path)
+    meta, arrays = value_rows_v3.source_shard(src, done, 'test-0000')
+    assert arrays['x'].shape == (1, 1324)
+    with pytest.raises(ValueError, match='not in the sealed shard inventory'):
+        value_rows_v3.source_shard(src, done, 'test-0001')
+    tampered = json.loads((src / 'test-0000.json').read_text())
+    tampered['npz_sha256'] = '0' * 64
+    (src / 'test-0000.json').write_text(json.dumps(tampered))
+    with pytest.raises(ValueError, match='differs from its sealed digest'):
+        value_rows_v3.source_shard(src, done, 'test-0000')
+
+
+def test_native_records_need_the_sealed_move_record_digest(tmp_path):
+    import value_rows_v3
+    src, done = _sealed_source(tmp_path, actions=False)
+    with pytest.raises(ValueError, match='no sealed move-record digest'):
+        value_rows_v3.records_shard((src, done, tmp_path / 'out', 'test-0000', [0, 0], {'stride': 3, 'max_turns': 1000}))
+    done['shard_actions_sha256']['test-0000'] = '0' * 64
+    with pytest.raises(ValueError, match='move record differs from its sealed digest'):
+        value_rows_v3.records_shard((src, done, tmp_path / 'out', 'test-0000', [0, 0], {'stride': 3, 'max_turns': 1000}))
+
+
+def test_games_without_sampled_rows_verify_as_empty():
+    import value_rows_v3
+    arrays = {'x': np.zeros((2, 1324), np.float16), 'y': np.zeros(2, np.uint8), 'game': np.asarray([7, 7], np.int32)}
+    index = value_rows_v3._by_game(arrays)
+    assert value_rows_v3._verified('train-0000', 8, [], [], arrays, index) == []
+    with pytest.raises(ValueError, match='rebuilt rows'):
+        value_rows_v3._verified('train-0000', 7, [], [], arrays, index)
