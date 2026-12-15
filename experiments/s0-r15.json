@@ -17,7 +17,8 @@
    ]
   },
   "pass_condition": "an arm passes iff search_agreement passes (scripts/tiles_policy_eval.py s0dev: head top-1 minus 158k-prior top-1 on contested S0 DEV decisions, game-clustered percentile bootstrap 4,000 draws seed 17207; point >= 0 and lower bound > 0, lower bound at the 1.25th percentile = two-sided alpha .05/2, Bonferroni over the two arms) AND value_retention passes (scripts/tiles_policy_eval.py value: AUC(head value) - AUC(arm's init_from reference) on original, onpolicy and t13, value_arms_gate.paired_auc 1,000 resamples seed 31, every lower bound at the 0.5th percentile > -0.005)",
-  "record": "the launch note quotes both receipts' sha256 and the passing arm(s)"
+  "record": "the launch note quotes both receipts' sha256 and the passing arm(s)",
+  "round1_pass_format": "Absent while predeclared. The amendment that sets status 'ready' adds gate.round1_pass = {arms: [passing round 1 arms], receipts: {<receipt path>: <sha256>} for both receipts of each named arm}; scripts/s0_recorder_r15.py refuses to produce unless status is 'ready' and every named arm's two receipts are present at those hashes with pass true and not a smoke (check_round1)."
  },
  "policy": "planner_hybrid_158k_d12+value-t15c",
  "policy_note": "Release 15 = Release 14 (planner_hybrid_158k_d12: Release 13 + D1+D2 dev-card play) with the t15c value net in self.net (#446, #454 daemon release r15). Built per seat by scripts/value_swap_seat.make_planner('checkpoints/value-t15c', rng, 'float32', base='planner_hybrid_158k_d12'), the constructor make_r15_seat uses per game, rng random.Random(seed * 17 + seat + 1) as round 1 (s0_recorder.bot_rng_seed).",

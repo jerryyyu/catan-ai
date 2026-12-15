@@ -113,3 +113,89 @@ def test_recorded_release15_equals_unrecorded_and_tiles_steal_plans(tmp_path):
         stream.write(record + '\n')
     sidecar.write_text(''.join(json.dumps(r, sort_keys=True) + '\n' for r in rows))
     assert s0.verify_join(replay, sidecar) == len(rows)
+
+
+# ------------------------------------------------------------------------------------------------ dispatch guard
+def _ready(tmp_path, arms=('t15c',), passed=True, smoke=False):
+    """A ready copy of the round 2 config whose gate names ``arms`` with receipts written under ``tmp_path``."""
+    cfg = json.loads(json.dumps(CONFIG))
+    pins = {}
+    for arm in arms:
+        for path in cfg['gate']['receipts'][arm]:
+            raw = json.dumps({'mode': 's0dev' if 's0dev' in path else 'value', 'pass': passed, 'smoke': smoke}).encode()
+            (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / path).write_bytes(raw)
+            pins[path] = hashlib.sha256(raw).hexdigest()
+    cfg['status'] = 'ready'
+    cfg['gate']['round1_pass'] = {'arms': list(arms), 'receipts': pins}
+    path = tmp_path / 's0-r15-ready.json'
+    path.write_text(json.dumps(cfg))
+    return path, cfg
+
+
+@pytest.fixture
+def dispatched(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(s0, 'run', lambda *a: calls.append(a) or {
+        'config_sha256': hashlib.sha256(Path(a[0]).read_bytes()).hexdigest(),
+        'replay': {}, 'sidecar': {}, 'truncated': 0, 'elapsed_s': 0})
+    monkeypatch.setattr(r15, 'ROOT', tmp_path)
+    monkeypatch.setattr(r15.check_round1, '__defaults__', (tmp_path,))
+    return calls
+
+
+def _argv(config, out, *extra):
+    return [*extra, '--config', str(config), '--tiles-dtype', 'float32', '--afterstates', '--shard', 'train', '0',
+            '--out', str(out)]
+
+
+def test_ready_config_with_a_met_gate_dispatches(dispatched, tmp_path):
+    path, _ = _ready(tmp_path)
+    r15.main(_argv(path, tmp_path / 'out'))
+    assert len(dispatched) == 1 and dispatched[0][0] == path and dispatched[0][3] == ('train', 0)
+    assert s0.POLICY == 'planner_hybrid_158k'
+
+
+def test_codex_repros_are_refused_before_run(dispatched, tmp_path):
+    path, cfg = _ready(tmp_path)
+    bad = tmp_path / 'bad.json'
+    bad.write_text(json.dumps(dict(cfg, value_swap=dict(cfg['value_swap'], stem='checkpoints/value_tiles_va_t12s'))))
+    out = str(tmp_path / 'out')
+    refused = [
+        ['--config=' + str(bad), '--out', out, '--shard', 'train', '0', '--afterstates'],
+        ['--conf', str(bad), '--out', out, '--shard', 'train', '0', '--afterstates'],
+        ['--config', str(path), '--config', str(bad), '--out', out, '--shard', 'train', '0', '--afterstates'],
+        ['--config', str(path), '--out', out, '--out', out + '2', '--shard', 'train', '0'],
+        _argv(ROOT / 'experiments' / 's0-r15.json', out),   # the predeclared file: round 1 gate not met
+        _argv(bad, out),
+    ]
+    for argv in refused:
+        with pytest.raises((ValueError, SystemExit)):
+            r15.main(argv)
+    for kwargs in ({'passed': False}, {'smoke': True}, {'arms': ()}):
+        p, _ = _ready(tmp_path, **kwargs)
+        with pytest.raises(ValueError):
+            r15.main(_argv(p, out))
+    p, c = _ready(tmp_path)
+    (tmp_path / c['gate']['receipts']['t15c'][0]).write_text('{"pass": true}')   # receipt bytes moved off the pin
+    with pytest.raises(ValueError):
+        r15.main(_argv(p, out))
+    p, c = _ready(tmp_path, arms=('t15c',))
+    c['gate']['round1_pass']['arms'] = ['t12s']   # names an arm whose receipts are not pinned
+    p.write_text(json.dumps(c))
+    with pytest.raises(ValueError):
+        r15.main(_argv(p, out))
+    assert dispatched == []
+
+
+def test_verify_and_compare_stay_read_only(dispatched, monkeypatch, tmp_path):
+    seen = []
+    monkeypatch.setattr(s0, 'verify_join', lambda *a: seen.append(a) or 0)
+    r15.main(['--verify', str(tmp_path)])
+    assert len(seen) == 1
+    for argv in (['--verify', str(tmp_path), '--config', str(ROOT / 'experiments' / 's0-r15.json')],
+                 ['--verify', str(tmp_path), '--out', str(tmp_path / 'o')],
+                 ['--verify=' + str(tmp_path)]):
+        with pytest.raises((ValueError, SystemExit)):
+            r15.main(argv)
+    assert dispatched == [] and len(seen) == 1

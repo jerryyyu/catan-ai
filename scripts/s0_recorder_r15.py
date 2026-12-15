@@ -244,13 +244,90 @@ def check_config(cfg):
         raise ValueError('config does not declare the pinned Release 15 value swap')
 
 
+ROUND1_ARMS = ('t12s', 't15c')
+OPTIONS = ('--config', '--out', '--tiles-dtype', '--shard', '--afterstates', '--verify', '--compare')
+
+
+def check_round1(cfg, root=ROOT):
+    """The round 1 gate is met: ``gate.round1_pass`` names >= 1 arm, and each named arm's two declared receipts
+    (``gate.receipts[arm]``) are present at their pinned sha256 with ``pass`` true and not a smoke."""
+    import hashlib
+    import json
+    gate = cfg.get('gate') or {}
+    met = gate.get('round1_pass') or {}
+    arms, pins = met.get('arms'), met.get('receipts') or {}
+    if not isinstance(arms, list) or not arms or len(set(arms)) != len(arms) or not set(arms) <= set(ROUND1_ARMS):
+        raise ValueError('round 1 gate not met: gate.round1_pass.arms names no passing round 1 arm')
+    for arm in arms:
+        for path in (gate.get('receipts') or {}).get(arm) or [None]:
+            if path is None or path not in pins:
+                raise ValueError(f'round 1 gate not met: no pinned receipt for arm {arm}')
+            raw = (Path(root) / path).read_bytes()
+            report = json.loads(raw)
+            if hashlib.sha256(raw).hexdigest() != pins[path] or report.get('pass') is not True or report.get('smoke'):
+                raise ValueError(f'round 1 gate not met: {path} is not a pinned passing receipt')
+
+
+def parse(argv):
+    """The reviewed recorder's options, parsed strictly: exact long options only (no ``--opt=value``, no
+    abbreviations), each at most once, so the parsed config is the only config."""
+    import argparse
+    seen = set()
+    for token in argv:
+        if token.startswith('--'):
+            if '=' in token or token not in OPTIONS:
+                raise ValueError(f'refused option form {token!r}: use the exact long option and a separate value')
+            if token in seen:
+                raise ValueError(f'repeated option {token}')
+            seen.add(token)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--config', type=Path)
+    parser.add_argument('--out', type=Path)
+    parser.add_argument('--tiles-dtype', choices=('float32', 'float64'), default='float32')
+    parser.add_argument('--shard', nargs=2, metavar=('ROLE', 'INDEX'))
+    parser.add_argument('--afterstates', action='store_true')
+    parser.add_argument('--verify', type=Path)
+    parser.add_argument('--compare', type=Path, nargs=2)
+    args = parser.parse_args(argv)
+    if (args.verify or args.compare) and (args.config or args.out or args.shard or args.afterstates
+                                         or (args.verify and args.compare)):
+        raise ValueError('--verify / --compare are read-only and take no production options')
+    return args
+
+
+def check_production(config_path):
+    """Everything a production dispatch needs from the effective config; returns its bytes' sha256."""
+    import hashlib
+    import json
+    raw = Path(config_path).read_bytes()
+    cfg = json.loads(raw)
+    check_config(cfg)
+    if cfg.get('status') != 'ready':
+        raise ValueError(f'config status {cfg.get("status")!r}: only a ready declaration is produced')
+    check_round1(cfg)
+    return hashlib.sha256(raw).hexdigest()
+
+
 def main(argv=None):
     import json
-    args = sys.argv[1:] if argv is None else list(argv)
-    if '--config' in args:
-        check_config(json.loads(Path(args[args.index('--config') + 1]).read_bytes()))
+    args = parse(sys.argv[1:] if argv is None else list(argv))
+    if args.verify:
+        print(json.dumps({'rows': rec.verify_join(args.verify / 'replay.actions.jsonl.gz',
+                                                  args.verify / 'sidecar.jsonl')}))
+        return
+    if args.compare:
+        print(json.dumps(rec.compare_runs(*args.compare), indent=1))
+        return
+    if args.config is None or args.out is None:
+        raise ValueError('a production run needs --config and --out')
+    digest = check_production(args.config)
+    shard = None if args.shard is None else (args.shard[0], int(args.shard[1]))
     with release15():
-        rec.main(args)
+        m = rec.run(args.config, args.out, args.tiles_dtype, shard, args.afterstates)
+    if m['config_sha256'] != digest:
+        raise ValueError('config changed between the gate check and the run; discard this shard')
+    print(json.dumps({k: m[k] for k in ('replay', 'sidecar', 'truncated', 'elapsed_s')}))
 
 
 if __name__ == '__main__':
