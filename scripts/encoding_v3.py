@@ -1,4 +1,4 @@
-"""Observation encoder v3 (``ENCODER = 'v3'``): encoder v2 unchanged, then 453 public-information columns.
+"""Observation encoder v3 (``ENCODER = 'v3'``): encoder v2 unchanged, then 473 public-information columns.
 
 Approved by Jerry 2026-12-14 ("yea those additional features seem to help for encoder v3"). This module (and ``tiles_value_v3``) lives in
 ``scripts/``, outside the source-bound ``src/catan_ai`` tree: ``checkpoints/planner_parameter.json`` pins the hash of
@@ -14,9 +14,14 @@ and a small public context (``Context``) taken from the seat's ``Observation``:
   with the rules' blocking made explicit; cost and piece limits aside);
 - per edge (72 x 1, ``XE0``): ``buildable`` road for us (empty and touching our building, or our road at a vertex no
   other player has built on; in ``setup_road`` only at the settlement just placed);
-- per seat-relative player (4 x 4, ``XP0``): played monopoly / 2, year of plenty / 2, road building / 2 (knights
-  played are v2's ``knights / 14``), and expected victory-point cards in hand / 5 (ours exact; an opponent's is
-  its public card count x the victory-point share of the unknown pool);
+- per seat-relative player (4 x 9, ``XP0``): played monopoly / 2, year of plenty / 2, road building / 2 (knights
+  played are v2's ``knights / 14``); then the development-card belief (``P_HELD``, ``P_VP``, added 2026-12-15 before
+  any v3 training, so they are part of v3 rather than a v3.1): held cards by type (victory point, knight, monopoly,
+  year of plenty, road building), each / its standard deck count (5, 14, 2, 2, 2), ours exact and an opponent's
+  expected, its public held count x that type's share of the unseen pool; and P(holds >= 1 victory-point card),
+  ours 0/1 and an opponent's hypergeometric: 1 - C(U - K, h) / C(U, h) for h held cards drawn from the U unseen
+  cards of which K are victory points. "Unseen" is the standard deck minus our own hand and every publicly played
+  card (the pool below); it ignores what the opponent bought when (simple deck math, no history weighting);
 - global (41, ``XG0``): the unknown development pool by type / the standard deck count (25 minus our held cards
   minus every publicly played card, as ``purchase_scoring.deck_prior``), the deck size / 25 (25 minus every
   held and played card), has rolled, a development card already played this turn, our cards bought this turn
@@ -33,6 +38,13 @@ Hidden information: the extension reads the v2 row (public board, public counts,
 observation, and the observation's public history (``play_development`` events; card types bought by others are
 never read). ``tests/test_encoding_v3.py`` redeals opponents' hands and hidden development cards and asserts the v3
 row is unchanged.
+
+Search placeholders (not changed here): ``devcard_planner`` plans on a card-counted world whose opponent development
+cards are placeholders. A follow-up could sample them from this same belief instead: per determinization, deal each
+opponent's public held count without replacement from the unseen pool (deck minus our hand minus every publicly
+played card; ``belief_share`` / ``p_any_vp`` are its first moments), return the rest to the deck in a seeded shuffle,
+and average the leaf values over K such worlds (K small, e.g. 4-8, sharing one batched value-net call). That changes
+search, so it needs its own declaration and screen.
 
 Serving (``V3Rows``): a planner scores afterstates of its card-counted world as v2 rows (``encode_world`` and its
 fast paths); ``extend`` maps them to v3 rows with the root's context. Cards our line plays or buys are read off the
@@ -52,16 +64,18 @@ ENCODER = 'v3'
 V2_WIDTH = 1324
 N_TILES, N_VERTICES, N_EDGES, N_PLAYERS = 19, 54, 72, 4
 V0, E0, P0, G0 = 152, 908, 1196, 1304          # encoder-v2 blocks (verified in ``_topology``)
-VX, EX, PX, GX = 6, 1, 4, 41                   # new columns per vertex, edge, player; global
+VX, EX, PX, GX = 6, 1, 9, 41                   # new columns per vertex, edge, player; global
 XV0 = V2_WIDTH
 XE0 = XV0 + N_VERTICES * VX                    # 1648
 XP0 = XE0 + N_EDGES * EX                       # 1720
-XG0 = XP0 + N_PLAYERS * PX                     # 1736
-WIDTH = XG0 + GX                               # 1777
+XG0 = XP0 + N_PLAYERS * PX                     # 1756
+WIDTH = XG0 + GX                               # 1797
 DIST_CAP = 5
 CARDS = ('victory_point', 'knight', 'monopoly', 'year_of_plenty', 'road_building')   # encoder-v2 own-card order
 DECK = (5, 14, 2, 2, 2)
 HISTORY_CARDS = ('monopoly', 'year_of_plenty', 'road_building')
+# player-block offsets: played (3), held by ``CARDS`` type (5), P(holds >= 1 victory-point card)
+P_PLAYED, P_HELD, P_VP = 0, 3, 8
 PHASES = ('setup_settlement', 'setup_road', 'roll', 'actions', 'discard', 'robber', 'steal', 'trade_response',
           'free_roads')
 RESOURCES = tuple(Resource)
@@ -148,7 +162,7 @@ def _check_board(board):
 
 
 def extend(rows, ctx: Context):
-    """[n, 1324] encoder-v2 rows (float, from one decision) -> [n, 1777] encoder-v3 rows (float64)."""
+    """[n, 1324] encoder-v2 rows (float, from one decision) -> [n, 1797] encoder-v3 rows (float64)."""
     import numpy as np
     x = np.asarray(rows, dtype=np.float64)
     if x.ndim != 2 or x.shape[1] != V2_WIDTH:
@@ -204,18 +218,21 @@ def extend(rows, ctx: Context):
     played = np.broadcast_to(np.asarray(ctx.played, dtype=np.float64), (n, 4, 3)).copy()
     played[:, 0, :] += played_line
     px = out[:, XP0:XG0].reshape(n, 4, PX)
-    px[:, :, 0:3] = played / 2
+    px[:, :, P_PLAYED:P_PLAYED + 3] = played / 2
     pool = np.empty((n, 5))
     pool[:, 0] = DECK[0] - own[:, 0]
     pool[:, 1] = DECK[1] - own[:, 1] - knights.sum(1)
     pool[:, 2:5] = np.asarray(DECK[2:5])[None, :] - own[:, 2:5] - played.sum(1)
     pool = np.clip(pool, 0, None)
-    total = pool.sum(1)
-    vp_share = np.divide(pool[:, 0], total, out=np.zeros(n), where=total > 0)
-    px[:, 0, 3] = own[:, 0] / 5
-    px[:, 1:, 3] = dev_counts[:, 1:] * vp_share[:, None] / 5
+    deck = np.asarray(DECK, dtype=np.float64)
+    held = np.empty((n, 4, 5))
+    held[:, 0, :] = own
+    held[:, 1:, :] = dev_counts[:, 1:, None] * belief_share(pool)[:, None, :]
+    px[:, :, P_HELD:P_HELD + 5] = held / deck
+    px[:, 0, P_VP] = own[:, 0] > 0
+    px[:, 1:, P_VP] = p_any_vp(pool, dev_counts[:, 1:])
     g = out[:, XG0:WIDTH]
-    g[:, G_POOL:G_POOL + 5] = pool / np.asarray(DECK, dtype=np.float64)[None, :]
+    g[:, G_POOL:G_POOL + 5] = pool / deck[None, :]
     g[:, G_DECK] = np.clip(25 - dev_counts.sum(1) - knights.sum(1) - played.sum((1, 2)), 0, None) / 25
     g[:, G_ROLLED] = float(ctx.rolled)
     g[:, G_PLAYED] = np.where(ctx.played_development | (played_line.sum(1) > 0) | (knights_line > 0), 1.0, 0.0)
@@ -234,6 +251,30 @@ def extend(rows, ctx: Context):
     return out
 
 
+def belief_share(pool):
+    """[n, 5] share of each ``CARDS`` type in the unseen pool [n, 5] (zeros for an empty pool)."""
+    import numpy as np
+    pool = np.asarray(pool, dtype=np.float64)
+    total = pool.sum(1, keepdims=True)
+    return np.divide(pool, total, out=np.zeros_like(pool), where=total > 0)
+
+
+def p_any_vp(pool, held):
+    """[n, k] P(at least one victory-point card among ``held`` [n, k] cards drawn without replacement from the
+    unseen pool [n, 5]): 1 - prod_{i < h} (U - K - i) / (U - i), U the pool size and K its victory points. A count
+    above U - K forces a victory point (probability 1); no held cards or no unseen victory points give 0."""
+    import numpy as np
+    pool = np.asarray(pool, dtype=np.float64)
+    held = np.asarray(held, dtype=np.float64)
+    u = pool.sum(1)[:, None]
+    k = pool[:, 0][:, None]
+    none = np.ones_like(held)
+    for i in range(int(held.max(initial=0))):
+        step = np.divide(np.clip(u - k - i, 0, None), u - i, out=np.zeros_like(none), where=u - i > 0)
+        none = np.where(held > i, none * step, none)
+    return np.where(k > 0, 1.0 - none, 0.0)
+
+
 def encode_v3(view, world):
     """Encoder-v3 row (list of floats) for ``view.seat``; ``world`` is the planner's card-counted world, as v2."""
     _check_board(view.board)
@@ -241,15 +282,27 @@ def encode_v3(view, world):
 
 
 class V3Rows:
-    """Root-bound v2 -> v3 row mapping for a planner that scores v2 afterstate rows of one decision."""
+    """Root-bound v2 -> v3 row mapping for a planner that scores v2 afterstate rows of one decision.
 
-    def __init__(self, view, world=None):
+    ``seat`` None (or the view's seat): rows from our own perspective, bound to our root cards (``end_turn_context``).
+    Another ``seat``: rows the planner encoded from that seat's perspective (``encode_world(world, seat)``, its hand
+    our counted estimate and its development cards placeholders); the public card history is rotated to that seat,
+    and its own-card columns are read off each row as they stand (no root to diff against, nothing bought this turn
+    as far as public information goes)."""
+
+    def __init__(self, view, seat=None):
         ctx = context(view)
-        me = view.players[view.seat]
-        own = [0] * 5
-        for card in me.development or ():
-            own[CARDS.index(card)] += 1
-        self.ctx = end_turn_context(ctx, own, me.knights)
+        if seat is None or seat == view.seat:
+            me = view.players[view.seat]
+            own = [0] * 5
+            for card in me.development or ():
+                own[CARDS.index(card)] += 1
+            self.ctx = end_turn_context(ctx, own, me.knights)
+            return
+        shift = (seat - view.seat) & 3
+        played = tuple(ctx.played[(k + shift) & 3] for k in range(4))
+        self.ctx = replace(ctx, played=played, phase='actions', rolled=True, free_roads=0, offer=None,
+                           pending_vertex=None, bought=(0,) * 5, root_own=None, root_knights=None)
 
     def __call__(self, rows):
         return extend(rows, self.ctx)
@@ -277,7 +330,7 @@ def symmetry_permutations(board):
 
 # ----------------------------------------------------------------------------------------------- tokenization
 def token_index(board=None):
-    """(tile [19][158], player [4][31], global [61]) flat v3 column indices of each tiles-transformer token.
+    """(tile [19][158], player [4][36], global [61]) flat v3 column indices of each tiles-transformer token.
 
     Tile token = the v2 tile token (tile block, its 6 corner vertex blocks, its 6 side edge blocks; corners
     counterclockwise from the tile centre as ``tiles_value.tile_geometry``) + the 6 corners' new vertex columns +

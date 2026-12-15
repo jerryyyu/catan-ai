@@ -46,7 +46,9 @@ PINS = {
 
 # Encoder-v3 exports (experiments/value-t16v3.json; scripts/tiles_v3.py export). Same tuple as PINS. A v3 net reads
 # v3 rows: the seat keeps the base planner and maps each scored batch of its v2 afterstate rows to v3 with the
-# decision's public context (``tiles_value_v3.bind_planner``). Filled at finalization of value-swap-t16v3-r15-dev.
+# decision's public context (``tiles_value_v3.bind_planner``). Under a bound float32 arena dtype it runs on the native
+# v3 kernel (scripts/_tiles_accel_v3.c) and attests exactly as a v2 seat (``arena_tiles.attest``). Filled when the
+# export of experiments/value-t16v3.json exists (screen: experiments/value-swap-t16v3-r16-dev.json).
 PINS_V3: dict[str, tuple[str, str, str, str]] = {}
 
 
@@ -134,18 +136,13 @@ def _build(stem: str, rng, dtype: str | None, base: str = R13_BASE):
     return bot
 
 
-V3_IDENTITY = {'tiles_dtype': 'float32', 'tiles_kernel': 'numpy',
-               'setup_dtype': 'float32', 'setup_kernel': 'accelerate'}
-
-
-def attest_v3(bot):
-    """``arena_tiles.attest`` for a v3 seat: no Accelerate kernel exists for v3 widths, so its value net must run
-    float32 NumPy while the P1 setup net runs float32 on Accelerate."""
-    from catan_ai.arena_tiles import identity
-    found = identity(bot)
-    if found != V3_IDENTITY:
-        raise ValueError(f'declared float32 (v3 NumPy value net, Accelerate setup net), but the loaded nets run {found}')
-    return bot
+def native_kernel_v3() -> dict | None:
+    """{tiles_v3_binary, tiles_v3_binary_sha256} of the verified encoder-v3 Accelerate kernel when active, else None
+    (``openhex_arena.bind_tiles`` seals it beside the v2 kernel for configs with a v3 seat)."""
+    binary = _v3().native_accel_binary_v3()
+    if binary is None:
+        return None
+    return {'tiles_v3_binary': Path(binary).name, 'tiles_v3_binary_sha256': hashlib.sha256(Path(binary).read_bytes()).hexdigest()}
 
 
 def make_planner(stem: str, rng, dtype: str | None = None, base: str = R13_BASE):
@@ -165,7 +162,7 @@ def make_planner(stem: str, rng, dtype: str | None = None, base: str = R13_BASE)
     if bound is None:
         return _build(stem, rng, None, base)
     with use_tiles_dtype(bound):
-        return (attest_v3 if stem in PINS_V3 else attest)(_build(stem, rng, bound, base))
+        return attest(_build(stem, rng, bound, base))   # a v3 net attests on its own Accelerate kernel
 
 
 def traces(stem: str, seed: int, games: int, dtype: str, base: str = R13_BASE) -> list[str]:

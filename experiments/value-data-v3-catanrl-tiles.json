@@ -47,7 +47,7 @@
  "replay": "catanrl_value_rows.selected (the pinned corpus manifest, index and OpenHex commit, every replay hashed) and native_replay (scripted dice, draws and steals; every emitted event equals the logged event); at each sampled end_turn the v2 row must equal the sealed v2 root's row bit for bit, then encoding_v3.extend writes the v3 row. Trade proposals are not replayed, so the offer slots are zero, as in every end_turn row.",
  "outputs": {
   "shards": "value-data-v3-catanrl-tiles",
-  "format": "catanrl_value_rows (openhex_replay_rows.write_shard, compressed) shards of width 1777, same names and blocks"
+  "format": "catanrl_value_rows (openhex_replay_rows.write_shard, compressed) shards of width 1797, same names and blocks"
  },
  "rows": "4,239,683 train rows (measured) + ~0.42M test",
  "games": 220000,

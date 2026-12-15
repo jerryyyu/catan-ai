@@ -31,7 +31,7 @@
  "policy_note": "The source policy (planner_pv2_tiles_p1et_t12dev_explore) is loaded only for Observation.for_policy and its card-counted _world, exactly as direct_shards.rebuild_rows and setup_rows_from_records; choose is never called (tests/test_encoding_v3.py forbids it). Its tiles dtype is the source DONE.json config's.",
  "outputs": {
   "shards": "value-data-v3-t14b-shards",
-  "format": "reencode_v2.write_shard shards (float16 x of width 1777, y, game, leaf/shared copied from the source), one per source shard, same names and seed blocks; DONE.json config = the source data keys + encoder v3"
+  "format": "reencode_v2.write_shard shards (float16 x of width 1797, y, game, leaf/shared copied from the source), one per source shard, same names and seed blocks; DONE.json config = the source data keys + encoder v3"
  },
  "rows": "~9.66M train rows (native sidecar total 27,340,284 minus the other five roots), ~0.57M test",
  "games": 450000,

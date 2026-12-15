@@ -2,7 +2,7 @@
 
 ``make_net_v3`` is ``arch_bakeoff.make_net(torch, 'tiles')`` with the v3 token routing (``encoding_v3.token_index``):
 the same parameter names, sizes, embeddings and encoder; only the three input projections are wider (tile 158, player
-31, global 61 instead of 116, 27, 20). ``symmetry_index_v3`` is the 12-symmetry gather of v3 rows. ``export`` writes
+36, global 61 instead of 116, 27, 20). ``symmetry_index_v3`` is the 12-symmetry gather of v3 rows. ``export`` writes
 the npz + meta that ``tiles_value_v3.TilesValueNetV3`` loads (``encoder: v3``, token indices, torch parity
 probe), staged and published without clobbering exactly as ``export_tiles_npz.py``.
 
