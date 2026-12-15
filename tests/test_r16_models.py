@@ -60,7 +60,7 @@ def test_declaration_is_four_arms_on_one_release16_control():
         assert (g['candidate'], g['control'], g['min_point'], g['min_lcb']) == (crl, 'crl-ctl', 0.01, 0.0)
         assert {r['field']: r for r in cfg['reported']}[arm['reported']]['control'] == 'prod-ctl'
     assert cfg['multiplicity'] == 4 and cfg['analysis']['alpha'] == .05 / 4 and len(gates) == 4
-    assert cfg['seeds'] == [17500000, 3136] and cfg['tiles_qualification']['seed'] == 17500000 + 4 * 3136
+    assert cfg['seeds'] == [17600000, 3136] and cfg['tiles_qualification']['seed'] == 17600000 + 4 * 3136
 
 
 def test_declared_power_matches_the_arena_check():
