@@ -56,6 +56,7 @@ for _p in (ROOT, ROOT / 'src', ROOT / 'scripts'):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
+from tools.openhex.fast_state_copy import TYPED_COPY, fast_engine_type  # noqa: E402
 from scripts.openhex_replay_rows import DERIVED, FoldError, ScriptedRng, action_for, check_invariants, static_board, write_shard  # noqa: E402
 
 SEAT_BOTS = {f'greedy-seat-{seat}': seat for seat in range(4)}
@@ -317,7 +318,7 @@ def native_replay(replay, on_end_turn=None, on_compared=None):
     config, _, turn_order, _ = game_log_from_json(replay)
     state = oh.GameState.new_game(config, game_log_from_json(replay)[1], turn_order)
     rng = ScriptedRng()
-    engine = oh.OpenHexEngine(rng=rng)
+    engine = fast_engine_type()(rng=rng)   # typed state copy (TYPED_COPY): exact, refuses unpinned OpenHex
     table = NativeTable(replay)
     hook = (lambda seat: on_end_turn(table.game, seat)) if on_end_turn else (lambda seat: None)
     events = replay['events']
@@ -489,7 +490,8 @@ def run(cfg, corpus, shards, out, workers):
     done = {'kind': DONE_KIND, 'config': {k: cfg.get(k) for k in keys}, 'declaration': cfg, 'corpus': cfg['roots'][0],
             'openhex': engine, 'shards': written, 'rows': rows, 'native_replay_failures': 0,
             'arrays_sha256': hashlib.sha256(''.join(written[k] for k in sorted(written)).encode()).hexdigest(),
-            'replay_cpu_s': replay_s, 'elapsed_s': time.monotonic() - started, 'provenance': producer_provenance()}
+            'replay_cpu_s': replay_s, 'elapsed_s': time.monotonic() - started, 'state_copy': TYPED_COPY,
+            'provenance': producer_provenance()}
     with (out / 'DONE.json').open('x') as stream:
         json.dump(done, stream, indent=1)
     return done

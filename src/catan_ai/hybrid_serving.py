@@ -42,10 +42,11 @@ DEPENDENCIES = {
     "scripts/train_value.py": "aae042f4feba8ba7890413dbcadae6f9657998d2c19b1d62d8ce90df62a21096",
     "scripts/train_value_v2.py": "0d14619d209a660e37ecd5f075b1d20df68290566ebef22315c65572f1c3dbe3",
     "tools/openhex/__init__.py": "c5f0216c0f39c5ebf7ca8ef57bdde65a903ab704b3309fcb51d804b58015ec79",
-    "tools/openhex/arena.py": "55ef240bb1e09eea59ae456d26f950e81919e3a53f628f27232525f0a553ba96",
+    "tools/openhex/arena.py": "bf8e55441ff62310d92735e716e23fc97029ae34716cc6688934599307f583e5",
     "tools/openhex/board.py": "d19a78a15e5f3545234fa48da8db5e5a4570548ce35ec52bb4da432c786d39b5",
-    "tools/openhex/client.py": "dd89969109cfb1f279c09dc2c071cd097dcbd881423caa5108f7de55007e3038",
+    "tools/openhex/client.py": "5c5e2b9426cb9da985363339983b9ed2e43c3a463689058d812ea9ad9dc34a7d",
     "tools/openhex/clone.py": "e2f7e0aefce9aa837f3c4879cb56bf807ee57561536635b6d200136bc9f14525",
+    "tools/openhex/fast_state_copy.py": "0f2a1ac56c32a67319f677be5780a009cf4c7d2d3008b1e6ce577f9124f526dd",
     "tools/openhex/decide.py": "751a80ab5d345c2a3b9f121d6f59cc1bd5f47997323bd3a8121de83556c696ec",
     "tools/openhex/state.py": "e3276c20623f3c8b3535aeddc8ae0220a684cdf4c11e6c1e5dd2143962d58f85"
 }
