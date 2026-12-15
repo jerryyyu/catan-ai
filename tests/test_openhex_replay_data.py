@@ -309,3 +309,42 @@ def test_seed_from_archive_copies_read_only_and_checks_inventory_pins(tmp_path):
     assert again['copied'] == 0 and again['already_kept'] == 2
     http, seen, _ = http_with([])
     assert harvest.plan(listing, harvest.read_manifest(out)) == [listing[LEFT]] and seen == []
+
+
+@pytest.mark.parametrize('fetch_first', [False, True])
+def test_a_seal_of_zero_replays_pins_the_empty_manifest_and_verifies(tmp_path, fetch_first):
+    """Codex HOLD #468: a --list-only seal (no fetch) or an empty fetch must seal and verify the empty manifest."""
+    out = tmp_path / 'r'
+    out.mkdir()
+    if fetch_first:
+        http, seen, _ = http_with([])
+        assert harvest.fetch(http, out, []) == [] and seen == []
+    doc = harvest.seal(out, 'test', 0, [])
+    assert doc['manifest_jsonl_sha256'] == hashlib.sha256(b'').hexdigest() and doc['games'] == {}
+    assert harvest.verify_manifest(out) == {}
+    (out / 'manifest.jsonl').write_text('{"id": "x", "sha256": "0"}\n')
+    with pytest.raises(ValueError, match='differs'):
+        harvest.verify_manifest(out)
+
+
+@needs_openhex
+def test_a_trailing_all_skipped_shard_is_written_and_read(tmp_path):
+    """Codex HOLD #468: a shard whose only game fails lockstep (playerLeft) is an empty encoder-width shard that keeps
+    the skipped index and reason, for both kinds, and the reader accepts it."""
+    from scripts.openhex_replay_native_rows import run
+    from scripts.train_value_v2 import iter_shards
+    ids = (*FAITHFUL, LEFT)
+    out = harvest_dir(tmp_path, ids)
+    cfg = {**declare(tmp_path, out, ids), 'shard_games': 1}
+    done = run(cfg, 't', out, tmp_path / 'a', log=lambda *_: None, require_clean=False)
+    for kind, sub, extra in (('value', 'v', ('seat', 'turn', 'bot')), ('setup', 's', ('setup_round', 'vertex', 'bot'))):
+        assert list(done[kind]['skipped_games']) == [LEFT]
+        empty = []
+        for split, (lo, _) in done[kind]['config']['split'].items():
+            for k, z in enumerate(iter_shards(tmp_path / 'a' / sub, split, {}, extra)):
+                assert z['x'].shape[1] == 1324
+                if not len(z['y']):
+                    side = json.loads((tmp_path / 'a' / sub / f'{split}-{k:04d}.json').read_text())
+                    assert side['game_ids'] == {str(lo + k): LEFT} and 'playerLeft' in side['skipped_games'][str(lo + k)]
+                    empty.append(lo + k)
+        assert len(empty) == 1

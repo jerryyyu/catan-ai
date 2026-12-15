@@ -190,10 +190,15 @@ def check_root(cfg: dict, root: dict, sel: dict) -> dict:
 def write_shard(out: Path, kind: str, split: str, number: int, block, results, bot_ids):
     """One shard (``train_value_v2`` format: x, y, game, leaf/shared NaN, plus seat, turn, bot; setup adds
     setup_round and vertex) and its sidecar binding the NPZ and every source replay."""
+    from catan_ai.encoding import size
     from train_value_v2 import file_sha256, shard_stats
     rows = [(r['index'], row) for r in results for row in r[kind]]
     n = len(rows)
-    arrays = {'x': np.asarray([row[3] for _, row in rows], dtype=np.float16).reshape(n, -1),
+    width = size()   # explicit: a shard whose games were all skipped has no row to infer it from
+    x = np.asarray([row[3] for _, row in rows], dtype=np.float16) if n else np.zeros((0, width), dtype=np.float16)
+    if x.shape != (n, width):
+        raise ValueError(f'{kind} rows have shape {x.shape}, encoder width {width}')
+    arrays = {'x': x,
               'y': np.asarray([row[4] for _, row in rows], dtype=np.uint8),
               'game': np.asarray([g for g, _ in rows], dtype=np.int32),
               'leaf': np.full(n, np.nan, dtype=np.float32), 'shared': np.full(n, np.nan, dtype=np.float32),

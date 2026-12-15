@@ -205,6 +205,13 @@ def check_replay(raw: bytes, gid: str) -> dict:
     return replay
 
 
+def ensure_manifest(out: Path) -> Path:
+    """manifest.jsonl, created empty (the canonical empty manifest: zero bytes) when absent."""
+    path = out / 'manifest.jsonl'
+    path.touch(exist_ok=True)
+    return path
+
+
 def read_manifest(out: Path) -> dict:
     kept = {}
     path = out / 'manifest.jsonl'
@@ -223,7 +230,8 @@ def verify_manifest(out: Path, ids=None) -> dict:
     kept = read_manifest(out)
     sealed = json.loads((out / 'MANIFEST.json').read_text()) if (out / 'MANIFEST.json').exists() else None
     if sealed is not None:
-        if sealed['manifest_jsonl_sha256'] != sha256_bytes((out / 'manifest.jsonl').read_bytes()):
+        path = out / 'manifest.jsonl'
+        if sealed['manifest_jsonl_sha256'] != sha256_bytes(path.read_bytes() if path.exists() else b''):
             raise ValueError('manifest.jsonl differs from MANIFEST.json')
         if sealed['games'] != {g: r['sha256'] for g, r in sorted(kept.items())}:
             raise ValueError('MANIFEST.json games differ from manifest.jsonl')
@@ -237,6 +245,7 @@ def verify_manifest(out: Path, ids=None) -> dict:
 
 
 def seal(out: Path, started: str, requests: int, failures: list) -> dict:
+    ensure_manifest(out)
     kept = read_manifest(out)
     listing = out / 'listing.jsonl'
     doc = {'kind': KIND, 'updated': now(), 'run_started': started, 'run_requests': requests, 'run_failures': failures,
@@ -246,7 +255,7 @@ def seal(out: Path, started: str, requests: int, failures: list) -> dict:
                        'min_interval_s': MIN_INTERVAL, 'auth': None},
            'script_sha256': sha256_bytes(Path(__file__).read_bytes()),
            'listing_sha256': sha256_bytes(listing.read_bytes()) if listing.exists() else None,
-           'manifest_jsonl_sha256': sha256_bytes((out / 'manifest.jsonl').read_bytes()) if kept else None,
+           'manifest_jsonl_sha256': sha256_bytes((out / 'manifest.jsonl').read_bytes()),
            'games': {g: r['sha256'] for g, r in sorted(kept.items())}}
     tmp = out / 'MANIFEST.json.tmp'
     tmp.write_text(json.dumps(doc, indent=1))
