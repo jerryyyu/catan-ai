@@ -21,8 +21,10 @@ per-viewer hand history rebuilt from the server's seat-filtered event stream ins
 On the ladder the bridge is non-strict: a decision whose stream read or history fails falls back to the snapshot
 and its reply says so (``card_counting.fallback``, the exception class only). ``--release r15`` plays Release 15
 (docs/AI_POLICIES.md#release-15): the same non-strict counted Release 14 seat with only its actions-phase value net
-replaced by the pinned local t15c export (``LADDER_VALUE_SWAP``, ``scripts.value_swap_seat``); it is opt-in until
-its ladder bot is registered. ``--release r13`` / ``t9`` are the rollback seats (snapshot bridge). ``--policy NAME``
+replaced by the pinned local t15c export (``LADDER_VALUE_SWAP``, ``scripts.value_swap_seat``). ``--release r16``
+plays Release 16 (docs/AI_POLICIES.md#release-16): the Release 15 seat with value-net trade answers
+(``scripts.trade_answers_r15``, arm ``value``; ``LADDER_SWAP_BASE``). Both are opt-in until their ladder bots are
+registered. ``--release r13`` / ``t9`` are the rollback seats (snapshot bridge). ``--policy NAME``
 instead plays any policy on the snapshot bridge, with ``--count-cards`` opting it into counting, as before.
 
 ``--replay runs/openhex/<game_id>`` re-runs the recorded decisions offline through the bridge (no
@@ -52,40 +54,52 @@ MODES = {'1v1': 2, '3p': 3, '4p': 4}
 # for rollback. A release in LADDER_VALUE_SWAP builds its policy per game as that policy with only its actions-phase
 # value net replaced by the pinned local export (scripts/value_swap_seat.PINS; local, never committed).
 LADDER_SEATS = {
+    'r16': (R14_POLICY, True),                # Release 16: Release 15 + value-net trade answers, non-strict counted
     'r15': (R14_POLICY, True),                # Release 15: Release 14 with the t15c value net, non-strict counted bridge
     'r14': (R14_POLICY, True),                # Release 14: Release 13 + D1+D2, non-strict counted bridge
     'r13': ('planner_hybrid_158k', False),    # Release 13 (hybrid_serving.PRIMARY) on the snapshot bridge
     't9': (POLICY, False),                    # the seat of ladder bot catanai-t9 (from 2026-12-10)
 }
 LADDER_RELEASE = 'r14'
-LADDER_VALUE_SWAP = {'r15': 'checkpoints/value-t15c'}
+LADDER_VALUE_SWAP = {'r15': 'checkpoints/value-t15c', 'r16': 'checkpoints/value-t15c'}
+# The value_swap_seat base a value-swap release builds on, when not R14_BASE: Release 16 is the Release 15 planner with
+# trade_answers_r15.TradeAnswerMixin (arm 'value') in front, the base of the screened seat make_r15_ta_value_seat.
+LADDER_SWAP_BASE = {'r16': 'planner_hybrid_158k_d12_ta_value'}
 
 
 def seat_factory(release: str | None):
     """The per-game policy factory of a value-swap release (None for every other seat): derived seed ->
-    ``value_swap_seat.make_planner(stem, random.Random(seed), base=R14_BASE)``, the construction the R15 arena seat
-    (``make_r15_seat``) used. No arena dtype is bound on the ladder, so it builds float64 like ``make_policy``."""
+    ``value_swap_seat.make_planner(stem, random.Random(seed), base=base)``, the construction the screened arena seat
+    used (``make_r15_seat`` for r15 on R14_BASE, ``make_r15_ta_value_seat`` for r16 on its trade-answer base). No
+    arena dtype is bound on the ladder, so it builds float64 like ``make_policy``."""
     stem = LADDER_VALUE_SWAP.get(release)
     if stem is None:
         return None
     import random
-    from scripts.value_swap_seat import R14_BASE, make_planner
+    from scripts.value_swap_seat import BASES, R14_BASE, make_planner
     if LADDER_SEATS[release][0] != R14_BASE:
         raise ValueError(f'{release}: the value-swap base moved; re-declare the seat')
+    base = LADDER_SWAP_BASE.get(release, R14_BASE)
+    if base not in BASES:
+        raise ValueError(f'{release}: unknown value-swap base {base!r}')
 
     def factory(derived_seed):
-        return make_planner(stem, random.Random(derived_seed), base=R14_BASE)
+        return make_planner(stem, random.Random(derived_seed), base=base)
     return factory
 
 
 def value_net(release: str | None) -> dict | None:
-    """The swapped value net a release records per game (stem, arm and pinned npz sha256), or None."""
+    """The swapped value net a release records per game (stem, arm and pinned npz sha256, plus ``trade_answers`` for a
+    trade-answer base), or None."""
     stem = LADDER_VALUE_SWAP.get(release)
     if stem is None:
         return None
-    from scripts.value_swap_seat import PINS
+    from scripts.value_swap_seat import PINS, TA_BASES
     arm, npz_sha256, _, _ = PINS[stem]
-    return {'stem': stem, 'value_arm': arm, 'npz_sha256': npz_sha256}
+    out = {'stem': stem, 'value_arm': arm, 'npz_sha256': npz_sha256}
+    if release in LADDER_SWAP_BASE:
+        out['trade_answers'] = TA_BASES[LADDER_SWAP_BASE[release]]
+    return out
 
 
 WARM_GAME_ID = 'startup-check'

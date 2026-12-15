@@ -31,6 +31,16 @@ eligible (verdict sha256 12eaf1ad…). It is served by `scripts/openhex_daemon.p
 counted bridge, float64), but it is **not on the OpenHex ladder yet**. Its ladder bot is not registered, pending
 Jerry's go-ahead, and the default ladder seat stays `--release r14`. See [release 15](AI_POLICIES.md#release-15).
 
+Release 16 (owner promotion 2026-12-15, approved in advance on a held-out PASS, #463) is Release 15 with only its
+answers to opponents' trade offers changed: the value arm of `scripts/trade_answers_r15.py` scores accept vs decline
+with t15c from our seat and the proposer's on the counted world. No new weights. Held-out vs Release 15 on 2,112
+fresh seeds × 4 rotations: vs 3× catanrl (the gate) 23.91% vs 22.19%, **+1.72 pp, LB +0.82** (bar +1.5 pp, LB > 0);
+vs 3× Release 15 (reported) +2.94 pp, LB +2.04; p95 35.7 ms; 0 truncations, crashes and rejected actions (verdict
+sha256 94cef442…). It is served by `scripts/openhex_daemon.py --release r16` (opt-in, non-strict counted bridge,
+float64), but it is **not on the OpenHex ladder**: no bot is registered (Jerry: no OpenHex upload) and the default
+ladder seat stays `--release r14`. Releases 15 and 16 are the opt-in seats; solo games stay on Release 13. See
+[release 16](AI_POLICIES.md#release-16).
+
 ## Previous solo default
 
 - **Policy:** `planner_pv2_tiles_va_p1_oh_et_t12s` (P1+E+T+t12s) for new solo web and API games, promoted by the owner
