@@ -1,0 +1,34 @@
+{
+  "kind": "trade-answers-probe",
+  "name": "trade-answers-probe-r15-v1",
+  "role": "diagnostic",
+  "status": "declared",
+  "declared": "2026-12-14, before any game of this declaration. Played so far: tests/test_r15_ta_seat.py (seeded native self-play on seed 173 and arena games on test boards 172 and 306, not measurements).",
+  "decision": "Jerry 2026-12-14 approved a leader-aware trade-answer variant of Release 15 (finish audit runs/finish-audit-r15-v1: 165 accepted trades from an opponent at >= 8 true points since its previous turn, 35 of them before it won that turn). This probe is descriptive and sizes experiments/trade-answers-r15-dev.json.",
+  "question": "How often does Release 15 answer an opponent's offer against 3x catanrl, and how often would each trade-answer arm (scripts/trade_answers_r15.py: rule, value) answer differently?",
+  "candidate": "plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c",
+  "opponents": [
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+  ],
+  "seeds": [
+    16960000,
+    16
+  ],
+  "seed_note": "16 boards x 4 rotations = 64 games (the candidate in every seat on every board). Reserved conservatively as an arena block widened to 4 rotations: 16960000-16960063.",
+  "max_actions": 5000,
+  "measures": {
+    "offers": "Every answerable offer to our seat (accept and reject both legal): proposer, its public points and development-card count, Release 15's answer.",
+    "arms": "What trade_answers_r15.arm_answer would answer for 'rule' (given Release 15's answer) and 'value' (value_answer: our and the proposer's t15c win probability after declining / accepting on the counted world), on the counted view the seat decided on.",
+    "flip_rate": "Offers (and seat-games) where an arm's answer differs from Release 15's; the value arm both directions.",
+    "leader_label": "The proposer's true points at the start of the offer's turn (table, descriptive label only, never shown to a seat).",
+    "latency": "Release 15's answer time and the value arm's added time per offer."
+  },
+  "workers": 2,
+  "host": "Mini (ultra forbidden for this task); 2 workers: the Mini was already at load 14 (98% CPU: a 7-worker job plus seed scans) before this probe, so it runs at 2 instead of the planned 4",
+  "run": "uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- uv run --group native --with numpy --with torch==2.15.0 python scripts/trade_answers_probe.py --config experiments/trade-answers-probe-r15-v1.json --out runs/trade-answers-probe-r15-v1 --workers 2",
+  "receipt": "runs/trade-answers-probe-r15-v1/receipt.json + games.jsonl (local; config sha, source revision, backend, per-game outcomes, truncations, elapsed)",
+  "note": "Descriptive only: no gate, no win-rate claim. The config is never edited after the run starts.",
+  "seed_check": "Batched scan after git fetch origin 2026-12-14 (git cat-file --batch over every refs/remotes/origin/*:experiments/*.json, parsed with check_seed_blocks.declared; openhex-arena 'seeds' blocks widened to 4 rotations): 403 remote refs, 427 unique blobs, 558 intervals, 0 overlaps with 16960000-17099999 (this probe 16960000-16960063 and trade-answers-r15-dev above it). Nearest declared below: 16918455 (finish-r15-dev tiles qualification); above: 17100000 (value-data-gs)."
+}
