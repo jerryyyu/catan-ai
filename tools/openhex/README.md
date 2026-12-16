@@ -64,8 +64,12 @@ net replaced by t15c. It is opt-in until its ladder bot is registered, which wai
 also needs the local `checkpoints/value-t15c.npz` (sha256 `e4781540…`, pinned in `scripts/value_swap_seat.PINS`;
 never committed) and runs float64 like Release 14. Its `meta.json` adds `value_net` (stem, arm, npz sha256).
 
+`--release r16` plays Release 16 (owner-promoted 2026-12-15): the Release 15 seat with value-net trade answers
+(`scripts/trade_answers_r15.py`, arm `value`). It is opt-in (no OpenHex upload), needs the same local weights as
+Release 15 and runs float64. Its `meta.json` `value_net` adds `trade_answers: value`.
+
 Ladder bots (4p): `catanai-t9` (registered 2026-12-10, T9 then paused for Release 14) and `catanai-r14`
-(Release 14, owner-approved 2026-12-14). Release 15 has no ladder bot yet. One daemon per bot, each with its own API key file (0600, passed as
+(Release 14, owner-approved 2026-12-14). Releases 15 and 16 have no ladder bot yet. One daemon per bot, each with its own API key file (0600, passed as
 `--api-key-file`, never in git, argv or logs) and its own `--records` directory. A bot plays only while its daemon is in the queue or in a
 game; pausing a bot is stopping its daemon (which leaves the queue). Never register or rename a bot without
 the owner's explicit approval for that bot.

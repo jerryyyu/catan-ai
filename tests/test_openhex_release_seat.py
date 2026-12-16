@@ -1,5 +1,6 @@
-"""Release 14 is the default OpenHex ladder seat and Release 15 (Release 14 with the t15c value net) the opt-in
-``--release r15`` seat pending its ladder bot; Release 14, 13 and T9 stay constructible for rollback."""
+"""Release 14 is the default OpenHex ladder seat; Release 15 (Release 14 with the t15c value net) and Release 16
+(Release 15 with value-net trade answers) are the opt-in ``--release r15`` / ``r16`` seats pending their ladder bots;
+Release 14, 13 and T9 stay constructible for rollback."""
 import json
 from pathlib import Path
 import sys
@@ -34,7 +35,8 @@ def test_release15_seat_is_release14_with_the_t15c_net():
     from scripts import value_swap_seat as vs
     assert openhex_daemon.LADDER_RELEASE == 'r14'
     assert openhex_daemon.LADDER_SEATS['r15'] == (dc.R14_POLICY, True) == (vs.R14_BASE, True)
-    assert openhex_daemon.LADDER_VALUE_SWAP == {'r15': 'checkpoints/value-t15c'}
+    assert openhex_daemon.LADDER_VALUE_SWAP['r15'] == 'checkpoints/value-t15c'
+    assert 'r15' not in openhex_daemon.LADDER_SWAP_BASE
     assert vs.FACTORY_BASES['make_r15_seat'] == dc.R14_POLICY
     assert openhex_daemon.value_net('r15') == {
         'stem': 'checkpoints/value-t15c', 'value_arm': 't15c',
@@ -47,10 +49,36 @@ def test_release15_seat_is_release14_with_the_t15c_net():
         assert openhex_daemon.seat_factory(release) is None and openhex_daemon.value_net(release) is None
 
 
+def test_release16_seat_is_release15_with_value_net_trade_answers():
+    """``--release r16`` is the screened R16 arena seat (experiments/r16-heldout.json, make_r15_ta_value_seat): the R15
+    seat with every per-game policy built on the trade-answer value base. The default stays Release 14."""
+    from scripts import value_swap_seat as vs
+    assert openhex_daemon.LADDER_RELEASE == 'r14'
+    assert openhex_daemon.LADDER_SEATS['r16'] == openhex_daemon.LADDER_SEATS['r15'] == (dc.R14_POLICY, True)
+    assert openhex_daemon.LADDER_VALUE_SWAP == {'r15': 'checkpoints/value-t15c', 'r16': 'checkpoints/value-t15c'}
+    assert openhex_daemon.LADDER_SWAP_BASE == {'r16': vs.FACTORY_BASES['make_r15_ta_value_seat']}
+    assert vs.TA_BASES[openhex_daemon.LADDER_SWAP_BASE['r16']] == 'value'
+    assert openhex_daemon.value_net('r16') == {**openhex_daemon.value_net('r15'), 'trade_answers': 'value'}
+    heldout = json.loads((ROOT / 'experiments' / 'r16-heldout.json').read_text())
+    assert heldout['candidate'].split(' ')[0] == 'plugin:scripts.value_swap_seat:make_r15_ta_value_seat:checkpoints/value-t15c'
+    assert heldout['control'].split(' ')[0] == 'plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c'
+    assert heldout['artifacts']['value']['npz_sha256'] == vs.PINS['checkpoints/value-t15c'][1]
+
+
+def test_release16_factory_builds_on_the_trade_answer_base(monkeypatch):
+    from scripts import value_swap_seat as vs
+    built = []
+    monkeypatch.setattr(vs, 'make_planner', lambda stem, rng, dtype=None, base=None: built.append((stem, base)) or rng)
+    for release, base in (('r15', vs.R14_BASE), ('r16', 'planner_hybrid_158k_d12_ta_value')):
+        openhex_daemon.seat_factory(release)(11)
+        assert built[-1] == ('checkpoints/value-t15c', base)
+
+
 @pytest.mark.parametrize('release, policy, counting, count_flag, want', [
     (None, None, False, False, ('r14', 'planner_hybrid_158k_d12', True)),
     ('r14', None, False, False, ('r14', 'planner_hybrid_158k_d12', True)),
     ('r15', None, False, False, ('r15', 'planner_hybrid_158k_d12', True)),
+    ('r16', None, False, False, ('r16', 'planner_hybrid_158k_d12', True)),
     ('r13', None, False, False, ('r13', 'planner_hybrid_158k', False)),
     ('t9', None, False, False, ('t9', POLICY, False)),
     (None, 'planner_hybrid_158k', False, False, (None, 'planner_hybrid_158k', False)),
@@ -87,11 +115,12 @@ def test_default_launch_is_the_non_strict_counted_release14_seat(monkeypatch):
     assert bridge.factory is None
 
 
-def test_release15_launch_is_the_non_strict_counted_seat_with_the_swap_factory(monkeypatch):
-    seen = _launch(monkeypatch, ['--release', 'r15', '--mode', '4p', '--games', '1'])
+@pytest.mark.parametrize('release', ['r15', 'r16'])
+def test_value_swap_launch_is_the_non_strict_counted_seat_with_the_swap_factory(monkeypatch, release):
+    seen = _launch(monkeypatch, ['--release', release, '--mode', '4p', '--games', '1'])
     bridge = seen['bridge']
     assert isinstance(bridge, dc.CountedBridge) and bridge.strict is False
-    assert bridge.policy_name == 'planner_hybrid_158k_d12' and seen['release'] == 'r15'
+    assert bridge.policy_name == 'planner_hybrid_158k_d12' and seen['release'] == release
     assert bridge.factory is not None
 
 
@@ -145,7 +174,7 @@ def test_ladder_counting_falls_back_with_a_sanitized_reason(exc):
     assert 'payload' not in json.dumps(policy.last)
 
 
-@pytest.mark.parametrize('release', ['r14', 'r15'])
+@pytest.mark.parametrize('release', ['r14', 'r15', 'r16'])
 def test_release_is_recorded_per_game(tmp_path, monkeypatch, release):
     """Each ladder game's meta.json names the release and the counting identity (verification reads these)."""
     class Client:
@@ -176,8 +205,9 @@ def test_release_is_recorded_per_game(tmp_path, monkeypatch, release):
     meta = json.loads((tmp_path / 'g1' / 'meta.json').read_text())
     assert meta['release'] == release and meta['policy'] == 'planner_hybrid_158k_d12'
     assert meta['card_counting'] == dc.IDENTITY
-    if release == 'r15':
-        assert meta['value_net'] == openhex_daemon.value_net('r15') and meta['value_net']['value_arm'] == 't15c'
+    if release in ('r15', 'r16'):
+        assert meta['value_net'] == openhex_daemon.value_net(release) and meta['value_net']['value_arm'] == 't15c'
+        assert meta['value_net'].get('trade_answers') == ('value' if release == 'r16' else None)
     else:
         assert 'value_net' not in meta
 
@@ -230,3 +260,42 @@ def test_release15_seat_constructs_with_local_weights():
     assert r15.setup_net.meta['npz_sha256'] == r14.setup_net.meta['npz_sha256']
     assert r15.net.meta['npz_sha256'] == vs.PINS['checkpoints/value-t15c'][1] != r14.net.meta['npz_sha256']
     assert r15.VALUE_ARM == 't15c'
+
+
+def test_release16_seat_constructs_and_is_release15_without_offers():
+    """With local weights, the ``--release r16`` factory builds the Release 15 planner with ``TradeAnswerMixin``
+    (arm 'value', on) in front and nothing else changed. In native self-play it chooses Release 15's action at every
+    decision with no answerable trade offer pending; at the offers it may differ (the game follows Release 15)."""
+    pytest.importorskip('numpy')
+    pytest.importorskip('torch')
+    from catan_ai.engine import Game
+    from catan_ai.observation import Observation
+    from scripts import trade_answers_r15 as ta, value_swap_seat as vs
+    for name in ('u158', 'value_tiles_va_t12s', 'value_tiles_va_p1', 'value-t15c'):
+        if not (ROOT / 'checkpoints' / f'{name}.npz').exists():
+            pytest.skip(f'needs local {name}.npz')
+    r16 = openhex_daemon.seat_factory('r16')(7)
+    r15 = openhex_daemon.seat_factory('r15')(7)
+    assert type(r16).__name__ == 'TradeAnswer_value_' + type(r15).__name__ and type(r16).__mro__[1] is ta.TradeAnswerMixin
+    assert type(r16).__mro__[3:] == type(r15).__mro__[1:]
+    assert r16.TA == 'value' and r16.cfg == r15.cfg and r16.joint_sha256 == r15.joint_sha256
+    assert r16.net.meta['npz_sha256'] == r15.net.meta['npz_sha256'] == vs.PINS['checkpoints/value-t15c'][1]
+    assert r16.rng.getstate() == r15.rng.getstate()
+    assert r16.admission_identity()['trade_answers'].startswith('value')
+    seed = 173   # Release 15 self-play on this seed meets answerable offers (tests/test_r15_ta_seat.py)
+    game = Game.new([f'value-swap-{i}' for i in range(4)], seed)
+    bots = [openhex_daemon.seat_factory('r15')(seed * 17 + i + 1) for i in range(4)]
+    twins = [openhex_daemon.seat_factory('r16')(seed * 17 + i + 1) for i in range(4)]
+    plain = offers = 0
+    while game.winner is None and game.turn < 1000:
+        s = game.current
+        view = Observation.for_policy(game, s, bots[s])
+        want = bots[s].choose(view, s)
+        got = twins[s].choose(Observation.for_policy(game, s, twins[s]), s)
+        if ta.answer_options(view) is None:
+            assert got == want
+            plain += 1
+        else:
+            offers += 1
+        game.apply(s, want)
+    assert game.winner is not None and plain > 100 and offers > 0
