@@ -8,14 +8,15 @@ from scripts.vpto_perf_repeat_batch import install
 np = pytest.importorskip('numpy')
 
 
-def test_exact_cache_scope():
+@pytest.mark.parametrize('flexible', [False, True])
+def test_exact_cache_scope(flexible):
     shared = SimpleNamespace(dtype_name='float32', dtype=np.float32, np=np, _native_engine=object(),
                              logits=lambda x: x[:, 0].copy())
     a = SimpleNamespace(net=shared)
     b = SimpleNamespace(net=shared)
     stats = Counter()
-    install(a, stats)
-    install(b, stats)
+    install(a, stats, flexible=flexible)
+    install(b, stats, flexible=flexible)
     data = np.array([[0., 2.], [1., 3.]], dtype='f')
     a.net.logits(data)[:] = 5
     b.net.logits(data)
@@ -32,15 +33,16 @@ def test_exact_cache_scope():
     a.net.logits(data)
     assert stats['hits'] == 1
     with pytest.raises(ValueError):
-        install(a, stats)
+        install(a, stats, flexible=flexible)
 
 
-def test_input_mutation_and_returned_hits_are_isolated():
+@pytest.mark.parametrize('flexible', [False, True])
+def test_input_mutation_and_returned_hits_are_isolated(flexible):
     source = SimpleNamespace(dtype_name='float32', dtype=np.float32, np=np, _native_engine=object(),
                              logits=lambda x: x[:, 0].copy())
     bot = SimpleNamespace(net=source)
     stats = Counter()
-    install(bot, stats)
+    install(bot, stats, flexible=flexible)
     x = np.array([[1., 2.]], dtype='f')
     bot.net.logits(x)
     x[0, 0] = 9
@@ -49,7 +51,7 @@ def test_input_mutation_and_returned_hits_are_isolated():
     bot.net.logits(x)[:] = 20
     assert bot.net.logits(x)[0] == 1
     assert stats['hits'] == 2
-    large = np.ones((1, 131073), dtype='f')
+    large = np.ones((1, (524288 if flexible else 131072) + 1), dtype='f')
     bot.net.logits(large)
     bot.net.logits(large)
     assert stats['hits'] == 2
