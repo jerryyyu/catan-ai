@@ -9,7 +9,7 @@ def test_scope_and_copy():
     for rotation in range(4):
         with cache.active(rotation):
             for i in range(16):
-                result = cache.decide(i, legal, lambda: calls.append(i) or {"edge": [0, 1]})
+                result = cache.decide(i, legal, lambda i=i: calls.append(i) or {"edge": [0, 1]})
                 assert result == legal[0]
                 result["edge"].clear()
     assert calls == list(range(16)) and not cache.entries
@@ -20,7 +20,7 @@ def test_refuse_partial_reuse(change):
     cache = Decisions()
     with cache.active(0):
         for i in range(16):
-            cache.decide(i, [i], lambda: i)
+            cache.decide(i, [i], lambda i=i: i)
     with pytest.raises(ValueError, match={"order": "divergence", "legal": "illegal", "short": "incomplete"}[change]):
         with cache.active(1):
             cache.decide(int(change == "order"), [] if change == "legal" else [0], lambda: pytest.fail())
