@@ -43,6 +43,7 @@ from pathlib import Path
 import random
 import sys
 import time
+import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 for _p in (ROOT, ROOT / 'src', ROOT / 'scripts'):
@@ -215,19 +216,53 @@ def complete(stem, split=None, number=None):
     return rec
 
 
-def publish_ok(stem, rec):
-    """Write the ok record to a temporary file, then link it into place exclusively (never a torn or replaced ok)."""
-    final = ok_path(stem)
-    final.parent.mkdir(exist_ok=True)
+def publish_json(final, obj):
+    """Write ``obj`` to a temporary file, then link it into place exclusively (never torn, never replaced)."""
+    final = Path(final)
+    final.parent.mkdir(parents=True, exist_ok=True)
     tmp = final.parent / f'.{final.name}.{os.getpid()}.tmp'
     with tmp.open('x') as stream:
-        json.dump(rec, stream)
+        json.dump(obj, stream)
         stream.flush()
         os.fsync(stream.fileno())
     try:
         os.link(tmp, final)
     finally:
         tmp.unlink()
+
+
+def publish_ok(stem, rec):
+    publish_json(ok_path(stem), rec)
+
+
+def invalid_sessions(out):
+    return {p.stem for p in (Path(out) / 'invalid').glob('*.json')}
+
+
+def quarantine(out, stem, sid):
+    """Move a shard of an invalidated session (its files and ok record) to ``quarantine/<sid>/``; it is played again.
+    Nothing is deleted."""
+    dest = Path(out) / 'quarantine' / sid
+    (dest / 'ok').mkdir(parents=True, exist_ok=True)
+    moved = []
+    for p in [*shard_paths(stem).values(), ok_path(stem)]:
+        if p.exists():
+            target = dest / p.relative_to(Path(out))
+            if target.exists():
+                raise Refused(f'{target} exists; refusing to overwrite quarantined output')
+            p.rename(target)
+            moved.append(p.name)
+    return moved
+
+
+def invalidate(out, sid, reason):
+    """Persist that session ``sid`` failed a drift check (invalid/<sid>.json, before anything moves), then quarantine
+    every shard it published, so no later session can count or seal them. Earlier verified sessions are kept."""
+    publish_json(Path(out) / 'invalid' / f'{sid}.json', {'session': sid, 'reason': reason,
+                                                         'at': time.strftime('%Y-%m-%dT%H:%M:%S%z')})
+    for stem_ok in sorted((Path(out) / 'ok').glob('*.json')):
+        if json.loads(stem_ok.read_text()).get('session') == sid:
+            quarantine(out, Path(out) / stem_ok.stem, sid)
 
 
 def clear_partial(stem):
@@ -256,8 +291,9 @@ def write_games(out, split, number, results):
                 z.write(r['replay'] + b'\n')
 
 
-def write_complete_shard(np, out, split, number, seeds, results):
+def write_complete_shard(out, split, number, seeds, results, session):
     """npz + sidecar (openhex_replay_rows.write_shard), games + replays (``write_games``), then ok."""
+    import numpy as np
     from openhex_replay_rows import write_shard
     sidecar = write_shard(np, Path(out), split, number, (seeds[0], seeds[-1]), results, bot_ids(), compressed=True)
     write_games(Path(out), split, number, results)
@@ -268,7 +304,8 @@ def write_complete_shard(np, out, split, number, seeds, results):
     for r in results:
         lineups[r['game']['lineup']] = lineups.get(r['game']['lineup'], 0) + 1
         play_s[r['game']['lineup']] = play_s.get(r['game']['lineup'], 0.0) + float(r['game']['play_s'] or 0.0)
-    rec = {'split': split, 'number': number, 'seeds': [seeds[0], seeds[-1]], 'rows': sidecar['rows'],
+    rec = {'split': split, 'number': number, 'session': session, 'seeds': [seeds[0], seeds[-1]],
+           'rows': sidecar['rows'],
            'counts': counts, 'lineups': lineups, 'play_s': {k: round(v, 3) for k, v in play_s.items()},
            'sha256': {k: file_sha(p) for k, p in shard_paths(stem).items()}}
     publish_ok(stem, rec)
@@ -331,6 +368,21 @@ def goodsettler_identity():
     return dict(goodsettler.runtime(os.getpid()).identity)
 
 
+def current_identity(cfg):
+    """The identities a session must keep from start to its last published shard."""
+    from tools.openhex.arena import source_revision
+    return {'source': source_revision(), 'catanrl': external_identity(cfg), 'goodsettler': goodsettler_identity()}
+
+
+def verify_session(cfg, ident, out, sid):
+    """Refuse, and invalidate session ``sid`` (``invalidate``), unless the current identities equal the session's."""
+    now = current_identity(cfg)
+    differ = sorted(k for k in now if now[k] != ident[k])
+    if differ:
+        invalidate(out, sid, f'identity drift on {differ}')
+        raise Refused(f'{differ} changed during session {sid}; its shards are quarantined and will be played again')
+
+
 def session_identity(cfg, config_path, *, smoke):
     from catan_ai.engine import BACKEND
     from scripts.openhex_build import verify
@@ -347,7 +399,6 @@ def session_identity(cfg, config_path, *, smoke):
 
 
 def run(cfg, config_path, out, workers, *, max_shards=None, hours=None, smoke=False, log=print):
-    import numpy as np
     from artifact_guard import producer_provenance
     out = Path(out)
     if (out / 'DONE.json').exists():
@@ -366,10 +417,15 @@ def run(cfg, config_path, out, workers, *, max_shards=None, hours=None, smoke=Fa
     plan = shards_of(cfg)
     for stale in (out / 'ok').glob('.*.tmp'):   # an ok record never linked into place: its shard is partial
         stale.unlink()
+    sid = f'{time.strftime("%Y%m%dT%H%M%S")}-{os.getpid()}-{uuid.uuid4().hex[:12]}'   # unique per session
+    invalid = invalid_sessions(out)
     recs, todo = {}, []
     for split, number, first, offset in plan:
         stem = stem_of(out, split, number)
         rec = complete(stem, split, number)
+        if rec is not None and rec.get('session') in invalid:   # an invalidation interrupted before its moves
+            log(json.dumps({'quarantined': quarantine(out, stem, rec['session'])}))
+            rec = None
         if rec is None:
             removed = clear_partial(stem)
             if removed:
@@ -396,7 +452,8 @@ def run(cfg, config_path, out, workers, *, max_shards=None, hours=None, smoke=Fa
                 t0 = time.monotonic()
                 results = list(pool.map(play, [(s, s - lo, cfg) for s in seeds], chunksize=1))
                 check_goodsettler(results, ident['goodsettler'])
-                rec = write_complete_shard(np, out, split, number, seeds, results)
+                verify_session(cfg, ident, out, sid)   # before this shard's ok: drift publishes nothing
+                rec = write_complete_shard(out, split, number, seeds, results, sid)
                 recs[stem_of(out, split, number).name] = rec
                 written += 1
                 check_health(cfg, totals(recs.values())[0])
@@ -408,10 +465,8 @@ def run(cfg, config_path, out, workers, *, max_shards=None, hours=None, smoke=Fa
             os.environ.pop('PYTHONHASHSEED', None)
         else:
             os.environ['PYTHONHASHSEED'] = previous
-    from tools.openhex.arena import source_revision
-    if source_revision() != ident['source'] or external_identity(cfg) != ident['catanrl']:
-        raise Refused('the producer or the catanrl seat changed during this session; its shards stay unsealed')
-    session = {'shards_written': written, 'elapsed_s': round(time.monotonic() - started, 1), 'workers': workers,
+    verify_session(cfg, ident, out, sid)
+    session = {'session': sid, 'shards_written': written, 'elapsed_s': round(time.monotonic() - started, 1), 'workers': workers,
                'ended': time.strftime('%Y-%m-%dT%H:%M:%S%z')}
     with (out / 'SESSIONS.jsonl').open('a') as stream:
         stream.write(json.dumps(session) + '\n')

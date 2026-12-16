@@ -234,3 +234,84 @@ def test_replays_are_written_at_level_6_with_arena_value_rows_content(tmp_path):
     raw = (tmp_path / 'a' / 'train-0000.replays.jsonl.gz').read_bytes()
     assert raw[8] == 0 and op.REPLAY_GZIP_LEVEL == 6   # XFL 0: neither the level-9 (2) nor level-1 (4) flag
     assert raw != (tmp_path / 'b' / 'train-0000.replays.jsonl.gz').read_bytes() or len(raw) < 64
+
+
+def test_identity_drift_refuses_and_a_restored_identity_does_not_auto_seal(tmp_path, monkeypatch):
+    """Codex finding on 590b8df: ok records published before a failing end-of-session drift check were counted by
+    the next session, which sealed with zero games played. Drift -> refusal -> restored identity must replay."""
+    import concurrent.futures
+    import onpolicy_rows as op
+    cfg = op.load_config(DECL, smoke_seat='vpto')
+    A = {'source': {'head': 'a' * 40, 'dirty': False}, 'catanrl': {'v': 'A'}, 'goodsettler': {'engine_sha256': 'g'}}
+    now = {'identity': dict(A)}
+    played = []
+
+    class Pool:
+        def __init__(self, *a, **k):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def map(self, fn, tasks, chunksize=1):
+            return [fn(t) for t in tasks]
+
+    def play(task):
+        seed = task[0]
+        played.append(seed)
+        return {'index': seed, 'skip': None, 'game': {'seed': seed, 'seats': ['ours'] * 4, 'gs_runtimes': {},
+                                                       'lineup': 'self', 'play_s': 1.0}}
+
+    def write(out, split, number, seeds, results, session):
+        stem = op.stem_of(out, split, number)
+        for kind, path in op.shard_paths(stem).items():
+            path.write_bytes(f'{kind}{seeds[0]}'.encode())
+        rec = {'split': split, 'number': number, 'session': session, 'rows': 4, 'seeds': [seeds[0], seeds[-1]],
+               'counts': {'games': len(results), 'unhealthy': 0, 'truncated': 0}, 'lineups': {'self': len(results)},
+               'sha256': {k: op.file_sha(p) for k, p in op.shard_paths(stem).items()}}
+        op.publish_ok(stem, rec)
+        return rec
+
+    monkeypatch.setattr(concurrent.futures, 'ProcessPoolExecutor', Pool)
+    monkeypatch.setattr(op, 'play', play)
+    monkeypatch.setattr(op, 'write_complete_shard', write)
+    monkeypatch.setattr(op, 'session_identity', lambda cfg, path, smoke: dict(A))
+    monkeypatch.setattr(op, 'current_identity', lambda cfg: now['identity'])
+    monkeypatch.setattr(op, 'seal', lambda cfg, out, plan, recs, ident, prov: {
+        'status': 'sealed', 'sessions': [r['session'] for r in recs.values()]})
+    out = tmp_path / 'gen'
+    quiet = lambda *a, **k: None   # noqa: E731
+
+    # session 1 writes both shards, then the catanrl identity drifts before its end-of-session check
+    orig_verify = op.verify_session
+    calls = {'n': 0}
+
+    def verify_then_drift(cfg_, ident, out_, sid):
+        calls['n'] += 1
+        if calls['n'] == 3:   # after the two per-shard checks passed: the end-of-session check sees drift
+            now['identity'] = {**A, 'catanrl': {'v': 'B'}}
+        return orig_verify(cfg_, ident, out_, sid)
+
+    monkeypatch.setattr(op, 'verify_session', verify_then_drift)
+    with pytest.raises(op.Refused, match='catanrl'):
+        op.run(cfg, DECL, out, 2, smoke=True, log=quiet)
+    assert len(played) == 8 and len(list((out / 'invalid').glob('*.json'))) == 1
+    assert not list((out / 'ok').glob('*.json')) and len(list((out / 'quarantine').rglob('*.npz'))) == 2
+
+    # identity restored: the quarantined shards are played again, never counted, and the run seals on new ones
+    now['identity'] = dict(A)
+    monkeypatch.setattr(op, 'verify_session', orig_verify)
+    result = op.run(cfg, DECL, out, 2, smoke=True, log=quiet)
+    assert len(played) == 16 and result['status'] == 'sealed'
+    bad = next((out / 'invalid').glob('*.json')).stem
+    assert bad not in result['sessions'] and len(set(result['sessions'])) == 1
+
+    # drift at a shard boundary publishes nothing for that shard
+    out2 = tmp_path / 'gen2'
+    now['identity'] = {**A, 'source': {'head': 'b' * 40, 'dirty': False}}
+    with pytest.raises(op.Refused, match='source'):
+        op.run(cfg, DECL, out2, 2, smoke=True, log=quiet)
+    assert not list((out2 / 'ok').glob('*.json')) and not list(out2.glob('*.npz'))
