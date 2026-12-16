@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from catan_ai.engine import Game
-from catan_ai.hybrid_serving import CHECKPOINTS, PRIMARY
+from catan_ai.hybrid_serving import CHECKPOINTS, ORIGINAL, PRIMARY, RELEASES
 from catan_ai.observation import Observation
 from tools.openhex import u158_accel as ua
 
@@ -286,6 +286,98 @@ def test_import_is_torch_free():
         cwd=ua.ROOT,
         check=True,
     )
+
+
+def test_attach_u158_accel_digest_matching_and_admission_visibility(tmp_path: Path):
+    build_dir = tmp_path / 'attach'
+    primary_digest = RELEASES[PRIMARY][1]
+    original_digest = RELEASES[ORIGINAL][1]
+    eng_primary = ua.AccelJointModel(_synthetic_weights(11), build_dir=build_dir, digest=primary_digest)
+    eng_original = ua.AccelJointModel(_synthetic_weights(22), build_dir=build_dir, digest=original_digest)
+    eng_no_digest = ua.AccelJointModel(_synthetic_weights(33), build_dir=build_dir, digest=None)
+
+    class StubBot:
+        def __init__(self, digest):
+            self.joint_sha256 = digest
+            self.model = 'orig-model'
+            self._prior_scores = 'orig-prior'
+            self._beam_scores = 'orig-beam'
+
+        def admission_identity(self):
+            return {'switches': 'ET', 'value_arm': 't12s'}
+
+    try:
+        # 1. Missing bot.joint_sha256 rejected without mutating bot.
+        bot_missing = StubBot(None)
+        with pytest.raises(ValueError, match='joint_sha256'):
+            ua.attach_u158_accel(bot_missing, engine=eng_primary)
+        assert bot_missing.model == 'orig-model'
+        assert bot_missing._prior_scores == 'orig-prior'
+
+        # 2. Missing engine.digest rejected without mutating bot.
+        bot_no_eng_digest = StubBot(primary_digest)
+        with pytest.raises(ValueError, match='engine.digest'):
+            ua.attach_u158_accel(bot_no_eng_digest, engine=eng_no_digest)
+        assert bot_no_eng_digest.model == 'orig-model'
+
+        # 3. Both release directions: injected mismatched engine rejected before mutation.
+        bot_orig = StubBot(original_digest)
+        with pytest.raises(ValueError, match='does not match'):
+            ua.attach_u158_accel(bot_orig, engine=eng_primary)
+        assert bot_orig.model == 'orig-model'
+        assert bot_orig._prior_scores == 'orig-prior'
+        assert 'u158_backend' not in bot_orig.admission_identity()
+
+        bot_prim = StubBot(primary_digest)
+        with pytest.raises(ValueError, match='does not match'):
+            ua.attach_u158_accel(bot_prim, engine=eng_original)
+        assert bot_prim.model == 'orig-model'
+
+        # 4. Both release directions: explicit mismatched release name rejected before loading/mutation.
+        with pytest.raises(ValueError, match='does not match'):
+            ua.attach_u158_accel(bot_orig, release=PRIMARY, build_dir=build_dir)
+        assert bot_orig.model == 'orig-model'
+        with pytest.raises(ValueError, match='does not match'):
+            ua.attach_u158_accel(bot_prim, release=ORIGINAL, build_dir=build_dir)
+        assert bot_prim.model == 'orig-model'
+
+        # 5. Matching engines succeed in both directions and expose backend in admission_identity().
+        for bot, eng in ((bot_prim, eng_primary), (bot_orig, eng_original)):
+            ua.attach_u158_accel(bot, engine=eng)
+            assert bot.model is eng
+            ident = bot.admission_identity()
+            assert ident['switches'] == 'ET'
+            assert ident['u158_backend'] == 'accel-fp32'
+            assert ident['u158_accelerate'] == eng.has_accelerate
+            assert ident['u158_binary_sha256'] == eng.receipt['binary_sha256']
+            # Re-attaching must not recurse or corrupt admission_identity().
+            ua.attach_u158_accel(bot, engine=eng)
+            assert bot.admission_identity() == ident
+    finally:
+        eng_primary.close()
+        eng_original.close()
+        eng_no_digest.close()
+
+
+@pytest.mark.skipif(
+    not (CHECKPOINTS / 'u158.npz').exists()
+    or not (CHECKPOINTS / 'field-172.npz').exists()
+    or not (CHECKPOINTS / 'value_tiles_va_t12s.npz').exists(),
+    reason='local u158.npz, field-172.npz, or t12s weights not present',
+)
+def test_attach_u158_accel_resolves_both_releases_by_digest():
+    for rel_name, other_name in ((PRIMARY, ORIGINAL), (ORIGINAL, PRIMARY)):
+        bot = ua.make_accel_hybrid(rel_name, random.Random(3))
+        try:
+            # Default attach resolves the incumbent release from bot.joint_sha256 (never silently swaps!).
+            ua.attach_u158_accel(bot)
+            assert bot.joint_sha256 == RELEASES[rel_name][1]
+            assert bot.model.digest == RELEASES[rel_name][1]
+            assert bot.admission_identity()['u158_backend'] == 'accel-fp32'
+            with pytest.raises(ValueError, match='does not match'):
+                ua.attach_u158_accel(bot, release=other_name)
+        finally:
+            bot.model.close()
 
 
 @pytest.mark.skipif(

@@ -657,17 +657,46 @@ def make_accel_devcard(switches: str = 'D1+D2', rng=None, *,
     return bot
 
 
+_DIGEST_TO_RELEASE: dict[str, str] = {digest: name for name, (_, digest, _) in RELEASES.items()}
+
+
 def attach_u158_accel(bot, engine: AccelJointModel | None = None, *,
-                      release: str = PRIMARY, build_dir: Path = DEFAULT_BUILD):
+                      release: str | None = None, build_dir: Path = DEFAULT_BUILD):
     """Replace ``_prior_scores`` / ``_beam_scores`` on an existing hybrid planner in place.
 
-    Preserves ``bot.net``, ``bot.setup_net``, ``bot.rng``, ``bot.joint_sha256``, and any
-    composed mixins (``DevCardMixin``, ``TradeAnswerMixin``, ``ValuePlacementMixin``, etc.).
+    Fail-closed on checkpoint identity: resolves ``release`` from ``bot.joint_sha256`` when
+    omitted, and rejects missing or conflicting ``bot.joint_sha256`` / ``release`` /
+    ``engine.digest`` before mutating ``bot``. Also records the attached backend in
+    ``bot.admission_identity()``.
     """
     from scripts.joint_inputs import BoardEncoder
 
+    bot_digest = getattr(bot, 'joint_sha256', None)
+    if not isinstance(bot_digest, str) or not bot_digest:
+        raise ValueError('attach_u158_accel requires bot.joint_sha256 to match checkpoint identity')
+
+    if release is not None:
+        if release not in RELEASES:
+            raise ValueError(f'unknown hybrid release {release!r}')
+        expected_digest = RELEASES[release][1]
+        if expected_digest != bot_digest:
+            raise ValueError(
+                f'release {release!r} digest {expected_digest[:12]} does not match bot.joint_sha256 {bot_digest[:12]}'
+            )
+
     if engine is None:
-        engine = AccelJointModel.from_release(release, build_dir=build_dir)
+        resolved_release = release if release is not None else _DIGEST_TO_RELEASE.get(bot_digest)
+        if resolved_release is None:
+            raise ValueError(f'unknown bot.joint_sha256 {bot_digest[:12]}; supply matching engine explicitly')
+        engine = AccelJointModel.from_release(resolved_release, build_dir=build_dir)
+    else:
+        if not isinstance(engine.digest, str) or not engine.digest:
+            raise ValueError('attach_u158_accel requires engine.digest to verify checkpoint identity')
+        if engine.digest != bot_digest:
+            raise ValueError(
+                f'engine.digest {engine.digest[:12]} does not match bot.joint_sha256 {bot_digest[:12]}'
+            )
+
     encoder = BoardEncoder()
     bot.model = engine
     bot._board_encoder = encoder
@@ -677,6 +706,23 @@ def attach_u158_accel(bot, engine: AccelJointModel | None = None, *,
 
     bot._prior_scores = _accel_scores
     bot._beam_scores = _accel_scores
+
+    orig_admission = getattr(bot, '_u158_accel_orig_admission', None)
+    if orig_admission is None:
+        orig_admission = getattr(bot, 'admission_identity', None)
+        if callable(orig_admission):
+            bot._u158_accel_orig_admission = orig_admission
+
+    def _admission_identity():
+        ident = dict(orig_admission()) if callable(orig_admission) else {}
+        ident.update(
+            u158_backend='accel-fp32',
+            u158_accelerate=engine.has_accelerate,
+            u158_binary_sha256=engine.receipt['binary_sha256'],
+        )
+        return ident
+
+    bot.admission_identity = _admission_identity
     return bot
 
 
