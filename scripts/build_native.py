@@ -30,10 +30,10 @@ class NativeBuild(build_ext):
         manifest = json.loads(manifest_path.read_text()) if TILES_ONLY else {}
         super().run()
 
-        def identity(module, source, prefix=''):
+        def identity(module, source, prefix='', base=root):
             binary = Path(self.get_ext_fullpath(module)).resolve()
             return {
-                f'{prefix}source_sha256': hashlib.sha256((root / source).read_bytes()).hexdigest(),
+                f'{prefix}source_sha256': hashlib.sha256((base / source).read_bytes()).hexdigest(),
                 f'{prefix}binary': binary.name,
                 f'{prefix}binary_sha256': hashlib.sha256(binary.read_bytes()).hexdigest(),
             }
@@ -44,6 +44,8 @@ class NativeBuild(build_ext):
             manifest.update(cython=Cython.__version__, python=sys.version, host=platform.node(),
                             directives={'language_level': 3, 'annotation_typing': False, 'binding': True})
         manifest.update(identity('catan_ai._tiles_accel', '_tiles_accel.c', 'tiles_'))
+        # Encoder-v3 kernel: its source stays outside the source-pinned package (scripts/_tiles_accel_v3.c).
+        manifest.update(identity('catan_ai._tiles_accel_v3', '_tiles_accel_v3.c', 'tiles_v3_', ROOT / 'scripts'))
         with tempfile.NamedTemporaryFile('w', dir=root, delete=False) as handle:
             temporary = Path(handle.name)
             json.dump(manifest, handle, indent=2)
@@ -63,6 +65,12 @@ extensions = [] if TILES_ONLY else cythonize(
 extensions.append(Extension(
     'catan_ai._tiles_accel',
     ['src/catan_ai/_tiles_accel.c'],
+    extra_compile_args=['-O3'],
+    extra_link_args=['-framework', 'Accelerate'] if sys.platform == 'darwin' else [],
+))
+extensions.append(Extension(
+    'catan_ai._tiles_accel_v3',
+    ['scripts/_tiles_accel_v3.c'],
     extra_compile_args=['-O3'],
     extra_link_args=['-framework', 'Accelerate'] if sys.platform == 'darwin' else [],
 ))

@@ -64,4 +64,4 @@ def test_t16_blocks_are_free_in_this_tree():
     lo, n = _load('value-swap-t16-r15-dev.json')['seeds']
     assert not overlaps(lo, lo + 4 * n + 8 - 1, tree=str(ROOT), own=('value-swap-t16-r15-dev.json',))[1]
     a, k = _load('value-data-catanrl-tiles-all.json')['split']['train']
-    assert not overlaps(a, a + k - 1, tree=str(ROOT), own=('value-data-catanrl-tiles-all.json',))[1]
+    assert not overlaps(a, a + k - 1, tree=str(ROOT), own=('value-data-catanrl-tiles-all.json', 'value-data-v3-catanrl-tiles-all.json'))[1]
