@@ -283,7 +283,7 @@ class ShardReader:
         return out
 
 
-def load_rank(dirs, seeds=None, storage='float16'):
+def load_rank(dirs, seeds=None, storage='float16', featurize=None):
     """Ranking arrays over the contested decisions of S0 shard dirs (optionally only ``seeds``).
 
     Returns dict with row arrays ``x`` (float16), ``weight``, ``row_plan``; plan array ``plan_group``; group arrays
@@ -294,9 +294,15 @@ def load_rank(dirs, seeds=None, storage='float16'):
     Index arrays are built per shard and kept as numpy arrays (no corpus-length Python lists). With ``storage``
     ``compact-u8f16`` the rows are held as ``value_arms.CompactRows`` (#455): a column is uint8 only if every kept
     row of every shard holds a whole number in [0, 255] that is not -0.0; indexing returns the float16 rows bit for
-    bit and the fill re-checks every uint8 cell, so batches are identical to the float16 path."""
+    bit and the fill re-checks every uint8 cell, so batches are identical to the float16 path.
+
+    ``featurize`` (frozen trunk, experiments/t15c-frozen-head.json): a function from a float16 row block to a float32
+    feature block; ``x`` then holds the features (one row per afterstate, same order) and the raw rows are never kept
+    beyond one shard's staging block."""
     va.storage_of({'storage': storage})
     compact = storage == 'compact-u8f16'
+    if featurize is not None and compact:
+        raise ValueError('featurize reads the float16 rows; it takes no compact storage')
     names = ('weight', 'row_plan', 'plan_group', 'group_decision', 'group_move', 'group_prior', 'target_group',
              'game', 'decision_index', 'row_len', 'plan_len', 'group_len')
     dtypes = dict.fromkeys(names, np.int64) | {'weight': np.float32, 'group_prior': np.float64}
@@ -386,6 +392,15 @@ def load_rank(dirs, seeds=None, storage='float16'):
     block = None
     for d, idx in picks:  # one preallocated array: never two copies of the rank rows (Ultra RAM)
         xs = reader.read(d / 'afterstates.npz', sums[d], ('x',))['x']
+        if featurize is not None:
+            for lo in range(0, len(idx), FILL_CHUNK):
+                f = featurize(np.take(xs, idx[lo:lo + FILL_CHUNK], axis=0))
+                if x is None:
+                    x = np.empty((n_rows, f.shape[1]), np.float32)
+                x[at:at + len(f)] = f
+                at += len(f)
+            del xs
+            continue
         if x is None:
             x = va.CompactRows(n_rows, integer) if compact else np.empty((n_rows, xs.shape[1]), xs.dtype)
             block = np.empty((FILL_CHUNK, xs.shape[1]), xs.dtype)  # one fixed staging block, reused
@@ -575,6 +590,157 @@ def train(args, cfg):
             **({'storage': {'value': x.split, 'rank': rank['x'].split}} if storage == 'compact-u8f16' else {})}
 
 
+# ------------------------------------------------------------------------------------------------ frozen trunk
+def trunk_features(torch, net, mean, sd, device, chunk=FILL_CHUNK):
+    """``featurize`` for load_rank: the frozen trunk's pooled token (``value.norm`` output) per raw row, eval mode."""
+    def featurize(rows):
+        with torch.no_grad():
+            xb = (torch.as_tensor(np.asarray(rows, np.float32)) - mean) / sd
+            net.value(xb.to(device))   # the hook stores the pooled token on net._pooled
+            out = net._pooled.float().cpu().numpy()
+            net._pooled = None
+        return out
+    return featurize
+
+
+def value_probe(torch, value_net, rows, mean, sd):
+    """Value logits of ``rows`` on CPU float32 (eval); the bit-identity witness of the frozen trunk."""
+    with torch.no_grad():
+        return value_net.cpu().eval()((torch.as_tensor(np.asarray(rows, np.float32)) - mean) / sd).clone()
+
+
+def frozen_metrics(torch, head, rank, decisions, device, chunk=4096):
+    """Mean CE and top-1 of the head (on cached trunk features) vs the search's choice over ``decisions``."""
+    ce = hit = 0.
+    head.eval()
+    with torch.no_grad():
+        for lo in range(0, len(decisions), chunk):
+            logits, gd, tg, nd = frozen_forward(torch, head, rank, decisions[lo:lo + chunk], device)
+            ce += float(menu_ce(torch, logits, gd, tg, nd)) * nd
+            best = torch.full((nd,), -torch.inf, dtype=logits.dtype, device=logits.device)
+            best = best.scatter_reduce(0, gd, logits, reduce='amax')
+            hit += float((logits[tg] >= best).sum())
+    head.train()
+    return {'ce': ce / len(decisions), 'top1': hit / len(decisions)}
+
+
+def frozen_forward(torch, head, rank, decisions, device):
+    """``rank_forward`` on cached trunk features: the head alone, no trunk pass."""
+    rows, w, rp, pg, gd, tg, ng = rank_batch(rank, decisions)
+    scores = head(torch.from_numpy(rank['x'][rows]).to(device)).squeeze(-1)
+    t = {k: torch.from_numpy(v).to(device) for k, v in (('w', w), ('rp', rp), ('pg', pg), ('gd', gd), ('tg', tg))}
+    return menu_logits(torch, scores, t['w'].to(scores.dtype), t['rp'], t['pg'], ng), t['gd'], t['tg'], len(decisions)
+
+
+def train_frozen(args, cfg):
+    """Option A: train only the plan-ranking head on the FROZEN t15c trunk (experiments/t15c-frozen-head.json).
+
+    The trunk runs once, in eval mode, over every S0 TRAIN afterstate row (identity orientation, the serving input) and
+    its pooled token is cached; the head (the #445 architecture) trains on the cache with #445's optimizer, lr,
+    schedule, epochs and rank batching. No value rows are loaded and no trunk or value-head parameter is in the
+    optimizer; the checkpoint's value ``state`` is the reference's tensors, and value logits on probe rows are checked
+    bit-identical (torch.equal) against the reference net before the checkpoint is published."""
+    import torch
+    spec = cfg['arms'][args.arm]
+    if spec.get('trunk') != 'frozen':
+        raise ValueError(f'{args.arm}: not a frozen-trunk arm')
+    common = {**cfg['common'], **spec.get('common', {})}
+    rcfg = cfg['rank']
+    epochs = args.epochs or common['epochs']
+    torch.manual_seed(common['seed'])
+    device = ab.device_of(torch, args.device)
+    ref_decl = arm_reference(cfg, args.arm)
+    ref_path = Path(args.runs) / ref_decl['pt']
+    if va.sha256(ref_path) != ref_decl['pt_sha256']:
+        raise ValueError(f'reference checkpoint differs from the declared {ref_decl["pt"]}')
+    reference = torch.load(ref_path, weights_only=False, map_location='cpu')
+    net = make_policy_net(torch, reference.get('size'))
+    net.value.load_state_dict(reference['state'])
+    for p in net.value.parameters():
+        p.requires_grad_(False)
+    net = net.to(device).eval()
+    mean, sd = reference['mean'].float(), reference['sd'].float()
+    train_seeds = split_seeds(cfg, 'train')
+    hold = set(range(train_seeds.stop - rcfg['validation_games'], train_seeds.stop))
+    index, index_sha = load_index(args.s0, args.index)
+    dirs = sealed_dirs(args.s0, 'train', index)
+    if args.max_shards:
+        dirs = dirs[:args.max_shards]
+    started = time.monotonic()
+    rank = load_rank(dirs, seeds=set(train_seeds), featurize=trunk_features(torch, net, mean.to(device), sd.to(device), device))
+    feature_seconds = time.monotonic() - started
+    probe_dir = dirs[0]
+    probe_rows = ShardReader([probe_dir / 'afterstates.npz']).read(
+        probe_dir / 'afterstates.npz', json.loads((probe_dir / 'manifest.json').read_text())['afterstates']['sha256'],
+        ('x',))['x'][:rcfg['probe_rows']]
+    before = value_probe(torch, make_ref_value(torch, reference), probe_rows, mean, sd)
+    rank_val = np.flatnonzero(np.isin(rank['game'], list(hold)))
+    rank_fit = np.flatnonzero(~np.isin(rank['game'], list(hold)))
+    if not len(rank_fit) or not len(rank_val):
+        raise ValueError('empty fit or validation decisions')
+    per_epoch = int(rcfg['steps_per_epoch'])
+    rank_per_step = max(1, -(-len(rank_fit) // per_epoch))
+    head = net.rank.to(device).train()
+    opt, sched = make_optimizer(torch, head, common, epochs * per_epoch)
+    gen = torch.Generator().manual_seed(common['seed'])
+    params = sum(p.numel() for p in head.parameters())
+    print(json.dumps({'arm': args.arm, 'device': str(device), 'head_params': params, 'trunk': 'frozen',
+                      'rank_fit_decisions': len(rank_fit), 'rank_val_decisions': len(rank_val),
+                      'rank_rows': len(rank['x']), 'rank_per_step': rank_per_step, 'steps_per_epoch': per_epoch,
+                      'epochs': epochs, 'feature_seconds': feature_seconds}), flush=True)
+    best, history = None, []
+    for epoch in range(epochs):
+        sums = np.zeros(2)
+        order = rank_fit[torch.randperm(len(rank_fit), generator=gen).numpy()]
+        for step in range(per_epoch):
+            chunk = order[step * rank_per_step:(step + 1) * rank_per_step]
+            if not len(chunk):
+                break
+            loss = menu_ce(torch, *frozen_forward(torch, head, rank, chunk, device))
+            opt.zero_grad()
+            loss.backward()
+            opt.step()
+            if sched is not None:
+                sched.step()
+            sums += [loss.item(), 1]
+        rv = frozen_metrics(torch, head, rank, rank_val, device)
+        entry = {'epoch': epoch, 'train_rank_ce': sums[0] / max(sums[1], 1), 'val_rank_ce': rv['ce'],
+                 'val_rank_top1': rv['top1'], 'seconds': time.monotonic() - started}
+        history.append(entry)
+        print(json.dumps(entry), flush=True)
+        if best is None or entry['val_rank_ce'] < best[0]:
+            best = (entry['val_rank_ce'], epoch, {k: v.detach().cpu().clone() for k, v in head.state_dict().items()})
+    state = {k: v.detach().cpu().clone() for k, v in net.value.state_dict().items()}   # the trunk the head trained on
+    after = value_probe(torch, net.value, probe_rows, mean, sd)
+    identical = set(state) == set(reference['state']) and all(torch.equal(state[k], reference['state'][k]) for k in reference['state']) and torch.equal(before, after)
+    if not identical:
+        raise ValueError('frozen trunk: value parameters or probe logits differ from the reference')
+    smoke = bool(args.epochs or args.max_shards)
+    path = args.out / f'{args.arm}.pt'
+    args.out.mkdir(parents=True, exist_ok=True)
+    blob = {'arm': 'tiles', 'value_arm': args.arm, 'state': state, 'rank_state': best[2], 'mean': reference['mean'],
+            'sd': reference['sd'], 'size': reference.get('size'), 'epoch': best[1], 'val_objective': best[0],
+            'config': cfg, 'trunk': 'frozen',
+            'rank_train': {'dirs': [str(d) for d in dirs], 'manifest_sha256': [va.sha256(d / 'manifest.json') for d in dirs],
+                           'index_sha256': index_sha, 'producer': S0_PRODUCER,
+                           'decisions': int(len(rank_fit)), 'validation_decisions': int(len(rank_val))},
+            'params': params, 'smoke': smoke, 'init_from_sha256': ref_decl['pt_sha256'],
+            'peak_rss_bytes': va.peak_rss(), 'provenance': provenance()}
+    publish(path, lambda tmp: torch.save(blob, tmp))
+    return {'arm': args.arm, 'trunk': 'frozen', 'chosen_epoch': best[1], 'history': history, 'head_params': params,
+            'device': str(device), 'smoke': smoke, 'model_sha256': va.sha256(path), 'seconds': time.monotonic() - started,
+            'feature_seconds': feature_seconds, 'rank_per_step': rank_per_step, 'steps_per_epoch': per_epoch,
+            'value_identity': {'parameters_equal': True, 'probe_rows': int(len(probe_rows)), 'probe_logits_equal': True,
+                               'probe_sha256': hashlib.sha256(after.numpy().tobytes()).hexdigest()},
+            'peak_rss_bytes': va.peak_rss(), 'provenance': provenance()}
+
+
+def make_ref_value(torch, reference):
+    net = make_policy_net(torch, reference.get('size'))
+    net.value.load_state_dict(reference['state'])
+    return net.value
+
+
 def rank_metrics(torch, net, rank, decisions, mean, sd, device, chunk=2048):
     """Mean CE and top-1 of the head's first-move distribution vs the search's choice over ``decisions``."""
     net.eval()
@@ -644,7 +810,7 @@ def main(argv=None):
         return
     if args.runs is None or args.out is None:
         parser.error('--runs and --out are required for training')
-    out = train(args, cfg)
+    out = (train_frozen if cfg['arms'].get(args.arm, {}).get('trunk') == 'frozen' else train)(args, cfg)
     with (args.out / f'{args.arm}-train.json').open('x') as f:
         json.dump(out, f, indent=1, default=va.json_default)
     print(json.dumps({k: out[k] for k in ('chosen_epoch', 'model_sha256', 'seconds')}, default=va.json_default))

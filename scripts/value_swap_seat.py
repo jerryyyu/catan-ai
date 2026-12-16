@@ -124,13 +124,26 @@ STACK_BASES = {f'{R16_BASE}_vh_to_vplace': f'{R16_BASE}_vh_to'}
 # Release 16 (= the value arm base) with the t15c arm's plan-ranking head as its re-rank prior
 # (scripts/tiles_prior_seat.attach_head; experiments/r16-models-dev.json arm D): one base per pinned head.
 HEAD_BASES = {'planner_hybrid_158k_d12_ta_value_head_t15c': 'runs/tiles-policy-head-v1/t15c.pt'}
-BASES = (R13_BASE, R14_BASE, *TA_BASES, *VPLACE_BASES, *VH_BASES, *STACK_BASES, *HEAD_BASES)
+# Option A (experiments/t15c-frozen-head-dev.json): a base above with u158 replaced in both roles (beam proposals and
+# the capped prior) by the frozen-trunk t15c head (scripts/frozen_head_seat.py). The inner base is built without ever
+# loading u158 (frozen_head_seat.release14_without_u158), then HeadOnlyMixin + TilesPriorMixin go in front.
+FH_BASES = {f'{R16_BASE}_vh_to_vplace_fh': f'{R16_BASE}_vh_to_vplace',
+            'planner_hybrid_158k_d12_ta_value_vplace_fh': 'planner_hybrid_158k_d12_ta_value_vplace'}
+BASES = (R13_BASE, R14_BASE, *TA_BASES, *VPLACE_BASES, *VH_BASES, *STACK_BASES, *HEAD_BASES, *FH_BASES)
 
 
-def _base(base: str, rng):
+def _base(base: str, rng, joint: bool = True):
+    """``joint`` False builds the Release 14 core without u158 (only reachable through ``FH_BASES``)."""
+    if base in FH_BASES:
+        from scripts.frozen_head_seat import HEAD, attach_head_only
+        from scripts.tiles_prior_seat import load_head
+        head = load_head(HEAD)   # fail closed (unpinned, pending or mismatched) before the release loads
+        return attach_head_only(_base(FH_BASES[base], rng, joint=False), head)
     if base in VPLACE_BASES or base in STACK_BASES:
         from scripts.value_placement import attach as attach_vplace
-        return attach_vplace(_base(VPLACE_BASES.get(base) or STACK_BASES[base], rng))
+        return attach_vplace(_base(VPLACE_BASES.get(base) or STACK_BASES[base], rng, joint))
+    if not joint and (base == R13_BASE or base in HEAD_BASES):
+        raise ValueError(f'{base!r} has no u158-free build')
     if base == R13_BASE:
         from catan_ai.hybrid_serving import make_hybrid
         return make_hybrid(base, rng)
@@ -141,7 +154,11 @@ def _base(base: str, rng):
     if base == R14_BASE or base in TA_BASES or base in VH_BASES:
         from catan_ai.bots import DEVCARD
         from catan_ai.devcard_planner import make as make_devcard
-        bot = make_devcard(DEVCARD[R14_BASE], rng)
+        if joint:
+            bot = make_devcard(DEVCARD[R14_BASE], rng)
+        else:
+            from scripts.frozen_head_seat import release14_without_u158
+            bot = release14_without_u158(rng)
         if base in TA_BASES or base in VH_BASES:
             from scripts.trade_answers_r15 import attach
             attach(bot, TA_BASES[R16_BASE if base in VH_BASES else base])
@@ -226,7 +243,9 @@ FACTORY_BASES = {'make': R13_BASE, 'make_r15_seat': R14_BASE, 'make_r15_ta_rule_
                  'make_r16_vplace_seat': 'planner_hybrid_158k_d12_ta_value_vplace',
                  **{f'make_r16_vh_{arm}_seat': base for base, arm in VH_BASES.items()},
                  'make_r16_vp_to_seat': f'{R16_BASE}_vh_to_vplace',
-                 'make_r16_head_seat': 'planner_hybrid_158k_d12_ta_value_head_t15c'}
+                 'make_r16_head_seat': 'planner_hybrid_158k_d12_ta_value_head_t15c',
+                 'make_r16_vp_to_fh_seat': f'{R16_BASE}_vh_to_vplace_fh',
+                 'make_r16_vplace_fh_seat': 'planner_hybrid_158k_d12_ta_value_vplace_fh'}
 
 
 def make_r15_seat(*, client, color, seed, arg, counting: bool = True, base: str = R14_BASE):
@@ -309,3 +328,17 @@ def make_r16_head_seat(*, client, color, seed, arg, counting: bool = True):
     pinned t15c plan-ranking head). Same counted bridge, seat seed, derived seeds and value net as Release 16."""
     return make_r15_seat(client=client, color=color, seed=seed, arg=arg, counting=counting,
                          base=FACTORY_BASES['make_r16_head_seat'])
+
+
+def make_r16_vp_to_fh_seat(*, client, color, seed, arg, counting: bool = True):
+    """Arena plugin factory for experiments/t15c-frozen-head-dev.json (base R16+VP+TO): ``make_r16_vp_to_seat`` with u158
+    replaced in both roles by the frozen-trunk t15c head (``frozen_head_seat``); u158 is never loaded. Same counted
+    bridge, seat seed, derived seeds and value net."""
+    return make_r15_seat(client=client, color=color, seed=seed, arg=arg, counting=counting,
+                         base=FACTORY_BASES['make_r16_vp_to_fh_seat'])
+
+
+def make_r16_vplace_fh_seat(*, client, color, seed, arg, counting: bool = True):
+    """As ``make_r16_vp_to_fh_seat`` on the R16-VP base (``make_r16_vplace_seat``): the declared fallback base."""
+    return make_r15_seat(client=client, color=color, seed=seed, arg=arg, counting=counting,
+                         base=FACTORY_BASES['make_r16_vplace_fh_seat'])

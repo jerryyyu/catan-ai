@@ -1,0 +1,128 @@
+{
+ "name": "t15c-frozen-head",
+ "status": "predeclared",
+ "status_note": "Nothing trained or read under this declaration. Training runs once on Ultra (where the sealed S0 bulk lives), after Codex review; the offline gates read S0 DEV once, after training. Declared 2026-12-16.",
+ "stage": "option A: a plan-ranking (policy) head on the FROZEN t15c trunk, so t15c's value output is unchanged by construction, to replace the u158 joint policy in both of its served roles (beam proposals and the capped first-move nudge; scripts/frozen_head_seat.py)",
+ "decision": "Jerry 2026-12-16: option A, so production depends on fewer models; 'yea i only want to screen A on mini'. Training on Ultra (~1 h, nothing else asked of Ultra); the screen (experiments/t15c-frozen-head-dev.json) on the Mini.",
+ "differs_from_445": {
+  "trunk": "frozen: no trunk or value-head parameter is in the optimizer, the trunk runs in eval mode (dropout off), and the checkpoint's value state is the trunk's tensors after training, checked equal (torch.equal) to t15c's and with bit-identical value logits on probe rows. #445's t15c arm fine-tuned jointly and failed value retention (-0.006 AUC).",
+  "value_rows": "none loaded (no value loss: lambda is moot with a frozen trunk)",
+  "features": "the trunk's pooled token (value.norm output, d 128) is computed once per S0 TRAIN afterstate row in the identity orientation (the serving input) and cached in RAM as float32; the head trains on the cache",
+  "augmentation": "none: #445 drew one of 12 hex symmetries per row per batch to regularize a trainable trunk; with the trunk frozen, caching 12 orientations would cost ~50 GB (float16) and serving reads only the identity orientation. Declared now, before training.",
+  "epoch_selection": "lowest validation rank CE (the value term of #445's objective is constant)",
+  "rank_batching": "#445 took ceil(rank fit decisions / value steps per epoch) rank decisions with each 4,096-row value step; with no value rows the step count is declared (rank.steps_per_epoch) at #445's value step count so each step sees #445's number of rank decisions"
+ },
+ "reference_t15c": {
+  "pt": "value-t15c-v1/t15c.pt",
+  "pt_sha256": "dce6ef54d6db923b0b4d42462347261780f0d99cad91f26e2eb754e3e84983aa",
+  "npz_sha256": "e4781540472d6ea5e830e7102cd00ebe7688455c78af0157fd9269680ebee5a9",
+  "meta": "checkpoints/value-t15c.meta.json",
+  "note": "t15c (experiments/value-t15c.json; ultra runs/value-t15c-v1/t15c.pt, epoch 11, 555,009 params, the t12s architecture: arch_bakeoff.make_net('tiles'), 24 tokens, 4 layers, d 128; same 1,324 encoder rows, its own standardization). Release 15 = Release 14 with t15c as value (#446 PASS vs catanrl, r15-heldout running). The t15c arm warm-starts from it and its value bar compares against it."
+ },
+ "out_dir": "t15c-frozen-head-v1",
+ "common": {
+  "optimizer": "adamw",
+  "learning_rate": 0.0007,
+  "weight_decay": 0.05,
+  "schedule": "cosine",
+  "warmup_fraction": 0.03,
+  "augment": "one of the 12 hex symmetries per row per batch (value and rank rows alike)",
+  "epochs": 12,
+  "batch": 4096,
+  "validation_games": 5000,
+  "seed": 0
+ },
+ "arms": {
+  "t15c_frozen": {
+   "purpose": "t15c (frozen) plus the #445 plan-ranking head, trained alone on S0 TRAIN search choices",
+   "trunk": "frozen",
+   "init_from": "reference_t15c",
+   "common": {
+    "learning_rate": 0.0002,
+    "epochs": 4
+   }
+  }
+ },
+ "network": {
+  "trunk": "t15c, frozen (arch_bakeoff.make_net('tiles'), d 128, 4 layers; 555,009 params; its own standardization)",
+  "rank_head": "on the same pooled global token after the shared LayerNorm: Linear(d, d), GELU, Linear(d, 1) = one score per afterstate row (16,641 trainable params)",
+  "plan_score": "weighted mean of the rank score over the plan's rows (one row; a development purchase: one row per non-winning card, deck-prior weights, exactly the rows T12s scored)",
+  "first_move_logit": "logsumexp of the plan scores sharing a first move; softmax over the decision's distinct plan first moves (the prior slot ranks first moves)"
+ },
+ "rank": {
+  "label": "hard: the first move of the search's final choice (sidecar 'chosen', after road bias and the 158k penalty). No KL to the score distribution in this arm (S1 tests soft targets separately); scores are recorded, so a soft arm needs no new data.",
+  "decisions": "contested searched S0 TRAIN decisions (at least two distinct plan first moves); decisions whose choice wins at once are dropped",
+  "loss": "mean over decisions of -log softmax(first-move logits)[label]",
+  "validation_games": 1024,
+  "validation_note": "rank validation = the last 1,024 S0 TRAIN games (31227408-31228431), value validation = the last 5,000 train games of each root; never S0 DEV",
+  "steps_per_epoch": 3400,
+  "steps_per_epoch_note": "#445's value steps per epoch = ceil(t12s value fit rows / 4,096): 14,176,271 rows less the held-out validation games of three roots, about 3,400 (the exact count is not in the #445 receipt). Rank decisions per step = ceil(rank fit decisions / 3,400), about 600-700, as #445.",
+  "probe_rows": 4096,
+  "probe_note": "value identity witness: the first 4,096 afterstate rows of the first sealed TRAIN shard; value logits of the reference t15c and of the trunk after training must be torch.equal (CPU float32)"
+ },
+ "data": {
+  "rank": "runs/s0-bulk/train/*/afterstates.npz + sidecar.jsonl (scripts/s0_recorder.py --afterstates)",
+  "s0_split": {
+   "train": [
+    31210000,
+    18432
+   ],
+   "dev": [
+    31230000,
+    2048
+   ]
+  },
+  "s0_shards": {
+   "train": 288,
+   "dev": 32
+  },
+  "s0_measured": "ultra 2026-12-14, train_tiles_policy.py --validate-only at 300388c from a fresh clone (read-only; candidate index sha256 5a9d1122...): TRAIN 288 shards, 18,432 games, 7,812,494 sidecar rows, 2,406,780 searched decisions, 16,176,457 afterstate rows; DEV 32 shards, 2,048 games, 871,699 sidecar rows, 268,744 searched, 1,799,753 afterstate rows; 0 truncated; 54 GB on disk (train 48, dev 5.4)",
+  "seed_check": "no new seeds: the S0 bulk block (31210000-31242047) is already declared by s0-bulk.json and tiles-policy-head.json"
+ },
+ "bar": {
+  "dev_reads": "S0 DEV once, after training",
+  "value_identity": {
+   "metric": "exact: every value parameter torch.equal to t15c's and value logits on rank.probe_rows bit-identical (train receipt value_identity); train_tiles_policy.train_frozen refuses to publish otherwise",
+   "pass": "parameters_equal and probe_logits_equal"
+  },
+  "search_agreement": {
+   "metric": "on contested S0 DEV decisions: top-1 first move of the head vs the search's final choice, minus the 158k prior's top-1 (its recorded log_prior) on the same first-move sets; ties take the first first-move in plan order for both",
+   "cluster": "game (each S0 game is its own board), percentile bootstrap 4,000 draws seed 17207, two-sided interval at bar.multiplicity.search_agreement_alpha",
+   "diff_lo_gt": 0.0,
+   "pass": "point >= 0 and lower bound > 0",
+   "reference_445": "#445's jointly trained t15c head: 84.4% vs u158 75.1% (+9.3 pp) on the same metric"
+  },
+  "bootstrap": {
+   "draws": 4000,
+   "seed": 17207
+  },
+  "multiplicity": {
+   "arms": [
+    "t15c_frozen"
+   ],
+   "method": "one arm",
+   "search_agreement_alpha": 0.05
+  },
+  "on_pass": "both gates pass: bind the head's sha256 in tiles_prior_seat.PINS and experiments/t15c-frozen-head-dev.json, then run that screen on the Mini (not a promotion)",
+  "on_fail": "recorded; no screen",
+  "scope_note": "Search agreement measures the nudge role (first-move ranking over the scored menu). The beam role (per-move proposals from afterstates) has no offline gate; the gameplay screen answers it.",
+  "caveat": "the search's choice is mostly the argmax of t12s's own value (median top-2 gap ~0.10 logit) plus the 158k penalty, so a head on t12s's trunk can agree with it by re-deriving the value; agreement is necessary, not sufficient. Only the gameplay screen answers whether it is a better prior. The label also carries u158's own proposals and penalty, so u158's agreement is partly built in."
+ },
+ "evaluation": {
+  "s0dev": ".venv/bin/python scripts/tiles_policy_eval.py s0dev --config experiments/t15c-frozen-head.json --model <out>/t15c_frozen.pt --s0 <s0> --out <out>/t15c_frozen-s0dev.json",
+  "value": "not needed for the gate (identity is exact); optional: tiles_policy_eval.py value with this config reports AUC deltas of exactly 0"
+ },
+ "training": {
+  "host": "ultra (the sealed S0 bulk is at ~/Projects/s0-bulk/runs/s0-bulk, 54 GB, index.json sealed; t15c.pt at ~/catan-rank/runs/value-t15c-v1/t15c.pt). Nothing else is asked of Ultra.",
+  "checkout": "a fresh clone of this branch's head on Ultra (clean tree; provenance in the receipt)",
+  "command": ".venv/bin/python scripts/train_tiles_policy.py --config experiments/t15c-frozen-head.json --arm t15c_frozen --runs ~/catan-rank/runs --s0 ~/Projects/s0-bulk/runs/s0-bulk --out ~/catan-rank/runs/t15c-frozen-head-v1 --device mps",
+  "then": "the s0dev command above on Ultra; copy t15c_frozen.pt to the Mini checkout at runs/t15c-frozen-head-v1/t15c_frozen.pt and verify its sha256 against the train receipt",
+  "outputs": "<out>/t15c_frozen.pt (value 'state' = t15c's tensors; 'rank_state' the head; loads in tiles_prior_seat.RankHead) + t15c_frozen-train.json (history, value_identity, rank_per_step, peak RSS, provenance) + t15c_frozen-s0dev.json; weights stay local, only hashes are committed"
+ },
+ "cost_estimate": {
+  "ram": "features 16,176,457 TRAIN afterstate rows x 128 x float32 = 8.3 GB (one preallocated array) + index arrays ~0.6 GB (38.5 B/row, #445) + one shard's float16 rows in staging (~56k x 1,324 x 2 B = 0.15 GB) + sidecar text and Python ~1-2 GB + torch/MPS trunk working set for an 8,192-row eval batch ~1 GB: peak ~11-13 GB. #445's joint t15c run measured 48.5 GB peak RSS (its receipt); the raw rank rows (23 GB compact) and value rows (20 GB) are never held.",
+  "time": "S0 TRAIN loading + hashing ~20-25 min (#445 measured); one eval-mode trunk pass over 16.2M rows on MPS ~5-10 min (#445's ~855 s/epoch did forward+backward over ~30M rows); head training 4 epochs x 3,400 steps of a 16.6k-param MLP on ~5k cached rows each, a few minutes; s0dev ~10 min. About 45-60 min end to end.",
+  "mini": "the Mini (16 GB, under memory pressure) is not used for training; the S0 data are on Ultra"
+ },
+ "note": "Predeclared 2026-12-16 before any training or DEV read under this declaration."
+}

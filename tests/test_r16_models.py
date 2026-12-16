@@ -144,8 +144,9 @@ def test_admit_scope_keeps_arm_a_and_lists_the_pending_arms(monkeypatch):
 
 
 def test_a_run_or_verdict_refuses_while_any_arm_is_pending(monkeypatch):
+    # D pending too: its head file is a local install (Ultra only), and a live D would be byte-checked first
     with pytest.raises(AdmissionRefused, match='pending'):
-        cli.arm_scope(_pending(monkeypatch, 'B'))
+        cli.arm_scope(_pending(monkeypatch, 'BD'))
 
 
 def test_dropped_arms_play_no_game():

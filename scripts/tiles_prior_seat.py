@@ -37,6 +37,9 @@ PINS: dict[str, str] = {
     # experiments/r16-models-dev.json arm D (Release 16 + this head): the t15c arm of experiments/tiles-policy-head.json
     # (Ultra ~/catan-rank/runs/tiles-policy-head-v1/t15c.pt; kept by Jerry's amendment despite its value-retention FAIL).
     'runs/tiles-policy-head-v1/t15c.pt': 'fed93b266ff51bba0889a892fb8f144530c96ae62a4b498edac4fbcbcbc0e41d',
+    # experiments/t15c-frozen-head.json (option A): plan-ranking head on the FROZEN t15c trunk, replacing u158 in both
+    # roles (scripts/frozen_head_seat.py). Pending until the declared Ultra training run and its offline gates.
+    'runs/t15c-frozen-head-v1/t15c_frozen.pt': PENDING,
 }
 
 

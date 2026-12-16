@@ -248,11 +248,14 @@ def arm_scope(config: dict, allow_pending: bool = False) -> tuple[dict, dict | N
     if state['pending'] and not allow_pending:
         raise AdmissionRefused(f'arms {sorted(state["pending"])} are pending (checkpoint not pinned: offline gate '
                                'undecided); bind each pin or record the arm as dropped before any game')
-    if not state['live']:
+    control_only = not state['live'] and allow_pending and bool(state['pending'])
+    if not state['live'] and not control_only:
         raise AdmissionRefused('no live arm: every arm is pending or dropped')
     scoped = dict(config)
     scoped['matchups'] = [m for m in config['matchups'] if m['name'] not in dead_m]
-    scoped['gates'] = [g for g in config['gates'] if g['field'] not in dead_f]
+    # --admit-only with every arm pending admits the shared control seats only; the declared gates stay for the power
+    # check (a property of the seed block), and no gate can be read because a run or verdict refuses while pending.
+    scoped['gates'] = list(config['gates']) if control_only else [g for g in config['gates'] if g['field'] not in dead_f]
     scoped['reported'] = [r for r in config.get('reported') or [] if r['field'] not in dead_f]
     scoped['artifacts'] = {k: v for k, v in config['artifacts'].items() if k not in dead_a}
     return scoped, state
