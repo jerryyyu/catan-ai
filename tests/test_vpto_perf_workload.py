@@ -30,3 +30,15 @@ def test_individual_replays_in_order(tmp_path):
         path.write_bytes(gzip.compress(raw))
         with pytest.raises(ValueError):
             check_replays(path, individual)
+
+
+def test_balanced_screen_order():
+    from collections import Counter
+    from scripts.vpto_perf_identity import screen_slot
+    slots = [screen_slot(i) for i in range(32)]
+    assert {(s, r) for s, r, _ in slots} == {(21500000+i, r) for i in range(8) for r in range(4)}
+    assert set(Counter((s, first) for s, _, first in slots).values()) == {2}
+    assert set(Counter((r, first) for _, r, first in slots).values()) == {4}
+    for i in (-1, 32):
+        with pytest.raises(ValueError):
+            screen_slot(i)

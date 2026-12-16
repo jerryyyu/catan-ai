@@ -109,7 +109,7 @@ def test_reject_incomplete_and_divergent_screen(tmp_path):
                 for tag in ('base', 'fast')}
     records = [{'field': 'screen', 'head': 'test', 'bindings': bindings}]
     for i in range(4):
-        game = dict(seed=21500000, rotation=i)
+        game = dict(seed=21500000, rotation=i, healthy=True, rejected=[0]*4, bridge_errors=[0]*4)
         records.append({tag: dict(wall=seconds, game=game, replay='same',
                              observed=[[report(r, tag == 'fast') for r in ('vpto', 'vp', 'vp', 'vp')]])
                         for tag, seconds in [('base', 2.), ('fast', 1.)]})
@@ -122,6 +122,36 @@ def test_reject_incomplete_and_divergent_screen(tmp_path):
         read()
     records.append({'matched': 4})
     assert read()['speedup'] == 2.
+    assert read()['paired_interval'] is None
+    from copy import deepcopy
+    original = deepcopy(records)
+    records[0]['screen_seeds'] = 8
+    records.pop()
+    for board in range(1, 8):
+        records.extend(deepcopy(original[1:5]))
+    for i, pair in enumerate(records[1:]):
+        board, rotation = divmod(i, 4)
+        pair['order'] = ['base', 'fast'] if (board + rotation) % 2 == 0 else ['fast', 'base']
+        for tag in pair['order']:
+            pair[tag]['game']['seed'] = 21500000 + board
+        # Within each board, base totals 8 and fast totals 4. A rotation-level
+        # resample incorrectly reports uncertainty despite identical board sums.
+        pair['base']['wall'] = [1., 1., 1., 5.][rotation]
+    records.append({'matched': 32})
+    result = read()
+    assert result['units'] == 8 and result['games'] == 32 and result['paired_interval'] == [2., 2.]
+    records[5]['order'].reverse()
+    with pytest.raises(ValueError, match='arm order'):
+        read()
+    records[5]['order'].reverse()
+    records[5]['base']['wall'] = float('nan')
+    with pytest.raises(ValueError, match='elapsed'):
+        read()
+    records[5]['base']['wall'] = 1.
+    records[5] = deepcopy(records[1])
+    with pytest.raises(ValueError, match='rotation'):
+        read()
+    records = original
     reports = records[1]['fast']['observed'][0]
     reports[1] = report('vp', False)
     with pytest.raises(ValueError, match='planner identity'):

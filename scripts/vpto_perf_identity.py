@@ -54,3 +54,11 @@ def check_replays(path, individual):
         for line, (digest, _) in zip(stream, individual, strict=True):
             if not line.endswith(b'\n') or hashlib.sha256(line[:-1]).hexdigest() != digest:
                 raise ValueError('individual replay mismatch')
+
+
+def screen_slot(index):
+    """All four seats on each reserved board. Counterbalance first arm per seat."""
+    if not 0 <= index < 32:
+        raise ValueError('outside smoke block')
+    board, rotation = divmod(index, 4)
+    return 21500000 + board, rotation, bool((board + rotation) % 2)
