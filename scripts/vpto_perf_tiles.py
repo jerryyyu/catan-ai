@@ -80,11 +80,16 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--query', action='store_true', help='compare compact projection against one final query')
     parser.add_argument('--setup-fixtures', type=Path, help='recorded setup batches for --query')
+    parser.add_argument('--interleaved', action='store_true', help='compare query vs four-row LayerNorm')
     args = parser.parse_args()
+    if args.interleaved and (args.query or args.setup_fixtures):
+        parser.error('use --interleaved alone')
     if args.setup_fixtures and not args.query:
         parser.error('setup fixture comparison requires --query')
     funcs = ((native.forward_global_f32, native.forward_query_f32) if args.query else
              (native.forward_f32, native.forward_global_f32))
+    if args.interleaved:
+        funcs = native.forward_query_f32, native.forward_interleaved_f32
     limits = {k: os.getenv(k) for k in ('VECLIB_MAXIMUM_THREADS', 'OMP_NUM_THREADS',
                                          'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS')}
     if (engine.BACKEND != 'cython' or not native.HAS_ACCELERATE or set(limits.values()) != {'1'}

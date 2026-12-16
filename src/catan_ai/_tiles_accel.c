@@ -325,6 +325,48 @@ static inline void ln_f32(const float *restrict x, const float *restrict w,
     }
 }
 
+/* Independent rows hide latency in the sum and variance reductions.
+ * Keep exactly the original lane order and FMA sequence within each row.
+ * Only used for hidden states, never for the single-row output norm. */
+static inline void ln_interleaved(const float *restrict x, const float *restrict w,
+                                  const float *restrict b, float *restrict y, int rows) {
+#if HAS_NEON
+    const float invD = 1.0f / (float)D_MODEL;
+    int r = 0;
+    for (; r + 4 <= rows; r += 4) {
+        const float *base = x + (size_t)r * D_MODEL;
+        float *out = y + (size_t)r * D_MODEL;
+        float32x4_t sum[4] = {0}, var[4] = {0}, mu[4], inv[4];
+        for (int j = 0; j < D_MODEL; j += 4) {
+            for (int i = 0; i < 4; ++i)
+                sum[i] = vaddq_f32(sum[i], vld1q_f32(base + i * D_MODEL + j));
+        }
+        for (int i = 0; i < 4; ++i)
+            mu[i] = vdupq_n_f32(vaddvq_f32(sum[i]) * invD);
+        for (int j = 0; j < D_MODEL; j += 4) {
+            for (int i = 0; i < 4; ++i) {
+                float32x4_t d = vsubq_f32(vld1q_f32(base + i * D_MODEL + j), mu[i]);
+                var[i] = vfmaq_f32(var[i], d, d);
+            }
+        }
+        for (int i = 0; i < 4; ++i)
+            inv[i] = vdupq_n_f32(1.0f / sqrtf(vaddvq_f32(var[i]) * invD + LN_EPS_F32));
+        for (int j = 0; j < D_MODEL; j += 4) {
+            float32x4_t weight = vld1q_f32(w + j), bias = vld1q_f32(b + j);
+            for (int i = 0; i < 4; ++i) {
+                int k = i * D_MODEL + j;
+                float32x4_t d = vsubq_f32(vld1q_f32(base + k), mu[i]);
+                vst1q_f32(out + k, vfmaq_f32(bias, d, vmulq_f32(inv[i], weight)));
+            }
+        }
+    }
+    if (r < rows)
+        ln_f32(x + (size_t)r * D_MODEL, w, b, y + (size_t)r * D_MODEL, rows - r);
+#else
+    ln_f32(x, w, b, y, rows);
+#endif
+}
+
 static inline void ln_f64(const double *restrict x, const double *restrict w,
                           const double *restrict b, double *restrict y, int rows) {
     const double invD = 1.0 / (double)D_MODEL;
@@ -411,12 +453,12 @@ static void run_standardized_f32(EngineF32 *e, const float *x_std, int B, float 
 
     const float inv_sqrt_hd = 1.0f / sqrtf((float)HD);
     for (int l = 0; l < LAYERS; ++l) {
-        const int one_query = global_only == 2 && l == LAYERS - 1;
+        const int one_query = global_only >= 2 && l == LAYERS - 1;
         const int stride = (one_query ? 2 : 3) * D_MODEL;
         const int rows = one_query ? 1 : T_TOKENS;
         int total_scores = B * HEADS * rows * T_TOKENS;
         const LayerF32 *ly = &e->layers[l];
-        ln_f32(e->h, ly->ln1_w, ly->ln1_b, e->hn, N);
+        (global_only == 3 ? ln_interleaved : ln_f32)(e->h, ly->ln1_w, ly->ln1_b, e->hn, N);
         if (one_query) {
             /* K and V still cover all tokens. Gather the last normalized
              * token of each sample before reusing hn for the Q projection.
@@ -526,7 +568,7 @@ static void run_standardized_f32(EngineF32 *e, const float *x_std, int B, float 
         add_bias_f32(e->h, ly->out_b, N, D_MODEL);
         gemm_f32(0, N, D_MODEL, D_MODEL, 1.0f, e->attn_out, D_MODEL, ly->out_wt, D_MODEL, 1.0f, e->h, D_MODEL);
 
-        ln_f32(e->h, ly->ln2_w, ly->ln2_b, e->hn, N);
+        (global_only == 3 ? ln_interleaved : ln_f32)(e->h, ly->ln2_w, ly->ln2_b, e->hn, N);
         gemm_f32(0, N, FFN_W, D_MODEL, 1.0f, e->hn, D_MODEL, ly->f1_wt, FFN_W, 0.0f, e->ffn, FFN_W);
         bias_relu_f32(e->ffn, ly->f1_b, N, FFN_W);
         add_bias_f32(e->h, ly->f2_b, N, D_MODEL);
@@ -872,6 +914,15 @@ static PyObject *py_forward_query_f32(PyObject *self, PyObject *args) {
 #endif
 }
 
+static PyObject *py_forward_interleaved_f32(PyObject *self, PyObject *args) {
+#if HAS_ACCELERATE && HAS_NEON
+    return forward_f32_impl(args, 3);
+#else
+    PyErr_SetString(PyExc_RuntimeError, "global query probe requires Apple Silicon Accelerate");
+    return NULL;
+#endif
+}
+
 static PyObject *py_forward_f64(PyObject *self, PyObject *args) {
     PyObject *cap, *x_obj, *out_obj;
     int standardize = 1;
@@ -928,6 +979,7 @@ static PyMethodDef methods[] = {
     {"create_f32", py_create_f32, METH_VARARGS, "Create reusable float32 tiles transformer engine."},
     {"create_f64", py_create_f64, METH_VARARGS, "Create reusable float64 tiles transformer engine."},
     {"forward_f32", py_forward_f32, METH_VARARGS, "Run fused float32 forward pass on (B, 1324) rows."},
+    {"forward_interleaved_f32", py_forward_interleaved_f32, METH_VARARGS, "Offline four-row LayerNorm probe."},
     {"forward_query_f32", py_forward_query_f32, METH_VARARGS, "Offline float32 probe with one final query."},
     {"forward_global_f32", py_forward_global_f32, METH_VARARGS, "Offline float32 probe with compact final projection."},
     {"forward_f64", py_forward_f64, METH_VARARGS, "Run fused float64 forward pass on (B, 1324) rows."},

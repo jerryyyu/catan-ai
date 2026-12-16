@@ -7,10 +7,10 @@ import pytest
 from catan_ai import tiles_value as tv
 
 
-@pytest.mark.parametrize('entry', ['forward_global_f32', 'forward_query_f32'])
+@pytest.mark.parametrize('entry', ['forward_global_f32', 'forward_query_f32', 'forward_interleaved_f32'])
 def test_compact_final_layer_byte_parity(monkeypatch, entry):
     native = pytest.importorskip('catan_ai._tiles_accel')
-    if entry == 'forward_query_f32' and not (native.HAS_ACCELERATE and platform.machine() == 'arm64'):
+    if entry != 'forward_global_f32' and not (native.HAS_ACCELERATE and platform.machine() == 'arm64'):
         pytest.skip('query probe requires Apple Silicon')
     forward = getattr(native, entry)
     monkeypatch.delenv('CATAN_TILES_ACCEL', raising=False)
