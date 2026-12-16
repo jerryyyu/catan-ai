@@ -69,7 +69,7 @@ def run(first: int, games: int, fourth: str | None) -> dict:
     for seed in range(first, first + games):
         captured = {}
 
-        def capture(table):
+        def capture(table, captured=captured):
             captured['log'] = digest(table.log)
             gs_colors = {c for p, c in enumerate(table.colors) if specs[p] == GS}
             captured['gs'] = digest([e['action'] for e in table.log if e['color'] in gs_colors])
