@@ -25,6 +25,9 @@ indexing decodes the stored float16 rows bit for bit, so standardization, the sy
 are identical to the float16 path; only resident memory changes. Without ``storage`` the path is unchanged.
 
 A root may declare its own ``validation_games`` (default ``common``'s), for roots with few games (OpenHex).
+A root may name ``declaration_root`` (T18) when its data declaration seals several roots (openhex-replay-data.json:
+``pilot``, ``full``): the shards are checked against that root's block (``declared_root``) and must carry a
+``pin.done_sha256``.
 
 Validation rows are each root's last ``validation_games`` train games; the epoch is chosen on the validation
 rows of the ``selection`` roots only (end-of-turn rows of the original and on-policy data).
@@ -202,6 +205,19 @@ def grow_from(torch, net, state, base_layers):
     return new
 
 
+ROOT_PIN_KEYS = ('games', 'game_ids_sha256', 'test_ids_sha256', 'index_offset')
+
+
+def declared_root(decl, name):
+    """The data keys one root of a multi-root data declaration was produced under (openhex-replay-data.json: the
+    sealed DONE.json config of ``roots[name]`` is its game-set pin, the declaration's value point, stride 1 and
+    shard size, and the root's own split). The sealed config also records manifest and replay digests, which the
+    root's ``pin.done_sha256`` binds."""
+    block, value = decl['roots'][name], decl['value']
+    return {'roots': [{k: block[k] for k in ROOT_PIN_KEYS}], 'point': value['point'], 'stride': value['stride'],
+            'max_turns': value.get('max_turns'), 'shard_games': decl['shard_games'], 'split': block['split']}
+
+
 def check_roots(cfg, runs, names):
     """Each root's shards must be completed under its declaration's data keys (Codex HOLD @3b390e8 pattern)."""
     out = {}
@@ -212,10 +228,15 @@ def check_roots(cfg, runs, names):
         if not done.exists():
             raise ValueError(f'{name}: {done} missing (not a completed shard set)')
         made = json.loads(done.read_text())['config']
+        pin = root.get('pin')
+        if root.get('declaration_root'):  # a multi-root data declaration (openhex-replay-data.json: pilot, full)
+            if not (pin or {}).get('done_sha256'):
+                raise ValueError(f'{name}: declaration_root needs a pin with done_sha256')
+            decl, made = declared_root(decl, root['declaration_root']), {
+                **made, 'roots': [{k: r.get(k) for k in ROOT_PIN_KEYS} for r in made.get('roots') or []]}
         differ = [k for k in DATA_KEYS if made.get(k) != decl.get(k)]
         if differ:
             raise ValueError(f'{name}: shards not made under {root["declaration"]} (differs on {differ})')
-        pin = root.get('pin')
         if pin:  # Codex HOLD @66e1289: the declared dataset digest and its producing engine bind admission
             sealed = json.loads(done.read_text())
             if 'arrays_sha256' not in pin and not {'game_ids_sha256', 'test_ids_sha256'} <= set(pin):

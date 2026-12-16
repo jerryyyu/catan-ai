@@ -1,0 +1,310 @@
+{
+ "name": "value-t18",
+ "status": "predeclared",
+ "status_note": "Declared 2026-12-15 before any t18 training, after t17w's offline gate PASS and the combined R16 screen (#467) FAIL of t16/t17/t17w. Every precondition exists (openhex-replay-full-value DONE sealed and pinned below, t15c.pt and t16.pt on ultra, t17w.pt on ultra); it becomes 'ready' after Codex review. Runs alone on ultra with Darkbloom paused (memory_note), after the launch copy of the replay root (launch).",
+ "stage": "offline gate (T18: t17w's warm start from the served t15c, one joint pass over the full t17 mix plus the OpenHex strong-table replay value rows at a modest declared weight)",
+ "decision": "Jerry 2026-12-15: yes to queuing a t18 value arm, shengji-style warm start from t15c on the full t17 mix plus the OpenHex strong-table replay value rows (#468), with an explicit forgetting check.",
+ "evidence": {
+  "shengji": "~/Projects/shengji AI_POLICIES.md lines 296-302 and docs/atlas_v2/atlas_v2.html (release table rows 24 RT4 and 25 RT5; AI_POLICIES.md lines 94-95 carry the same rows): RT4 = warm from the all-data model, one joint pass over RT2's 39.76M-row mix plus every UT-GEN2 row of the 500k-round cut, then the head polish; confirmed +0.0612 [+0.0510, +0.0712] vs release 54 as served. On the same new cut: warm with replay of the full old mix +0.0355 [+0.008, +0.064] vs fine-tune on the new rows alone +0.008 [-0.0185, +0.0345] (null). RT5 again warm from the served release-55 model, polished and selected at epoch 7: +0.04745 confirmed. Earlier warm-started generations on a weak base were null.",
+  "t17w": "experiments/value-t17w.json (#465, Codex PASS 227d684): warm from t15c, 1 joint epoch at lr 3e-4 over the 37.5M-row t17 mix. Offline gate PASS (ultra runs/value-t17w-v1/t17w-gate.json sha256 97215fcb...): vs t16 every native diff within [-0.0004, -0.0001], gs +0.0058; train 653 s, peak RSS 61.08 GB. It matched t17-scratch (7,822 s) at ~1/12 the training time.",
+  "r16_screen": "Combined R16 screen (#467): R16+t16, R16+t17 and R16+t17w all FAILED in play vs R16 (-0.3 to +0.1 pp). On v2 encoding with self-play, catanrl and GoodSettler rows the value net looks plateaued; the replay rows are a different distribution (strong outside bots: puffer, daddy-o, Quo, HexN, GoodSettler).",
+  "oh_forgetting": "OH1/OH2 (experiments/value-oh1.json, value-oh2s.json, value-oh2b.json; arena #139): fine-tunes of T9/t12 on all-table OpenHex rows at ~50% of the fit mix (oh1a: OpenHex + an equal on-policy sample; oh1b: OpenHex only) gained OpenHex test AUC (+0.008 to +0.010) but lost native AUC (-0.004 to -0.010; ultra runs/value-oh2-v1 gates) and failed in arena. t18 therefore keeps full replay of every t17 root and gives the replay rows a small share of the loss (weight_note), and gates forgetting explicitly vs t15c."
+ },
+ "init": {
+  "arm": "t15c",
+  "declaration": "value-t15c.json",
+  "pt": "value-t15c-v1/t15c.pt",
+  "pt_sha256": "dce6ef54d6db923b0b4d42462347261780f0d99cad91f26e2eb754e3e84983aa",
+  "npz_sha256": "e4781540472d6ea5e830e7102cd00ebe7688455c78af0157fd9269680ebee5a9",
+  "choice": "t15c, the SERVED value net, as value-t17w.json (same pin). t16 stays the gate control and t15c is also the forgetting baseline: the question is whether adding the replay rows to t17w's pass moves t15c without costing native play.",
+  "check": "scripts/value_arms.py load_init refuses an init whose sha256 differs from pt_sha256, or that is not a full non-smoke t15c checkpoint trained under value-t15c.json (byte-equal config). The checkpoint records init_from_sha256 = pt_sha256 and value_arms_gate refuses a t18 checkpoint that does not.",
+  "note": "loaded at t15c's own size (the t12s tiles size) with its standardization (mean, sd), as t15a/p15w load their reference"
+ },
+ "reference": {
+  "pt": "value-t12-v1/t12s.pt",
+  "pt_sha256": "570f2b3db7d51c02ab67ecb16c890b06bd8507a0e1f186b05d332f42d89bbb6e",
+  "npz_sha256": "ce4d40a8f3fced3ef6fee01082f67c4a50dfc12e1e3374818588cbcad26a7b3e",
+  "note": "the served t12s (src/catan_ai/value_arms_serving.py T12_ARMS['t12s'] pt sha; RELEASE_NPZ['t12s'] npz, the value net of the served P1+E+T+t12s, release row 12, and of T14's producing policy). t15a warm-starts from it (weights, size and standardization); every arm is gated against it on the same rows."
+ },
+ "out_dir": "value-t18-v1",
+ "storage": "compact-u8f16",
+ "storage_note": "as value-t17.json: compact-u8f16. The replay root's integer columns (1,218; columns sha256 e1040a06...) equal the t17/t17w global set recorded in their train receipts (same sha256), checked locally 2026-12-15 on both replay splits, so the storage layout and ~1,430 B/row are unchanged.",
+ "roots": {
+  "original": {
+   "shards": "value-v2-100k-shards",
+   "declaration": "value-v2-100k.json"
+  },
+  "onpolicy": {
+   "shards": "value-v2-tiles-shards",
+   "declaration": "value-v2-tiles.json"
+  },
+  "t13": {
+   "shards": "value-data-t13-shards",
+   "declaration": "value-data-t13.json"
+  },
+  "t10": {
+   "shards": "value-v2-t10-shards",
+   "declaration": "value-v2-t10.json"
+  },
+  "t14a": {
+   "shards": "value-data-t14a-shards",
+   "declaration": "value-data-t14a.json"
+  },
+  "t14b": {
+   "shards": "value-data-t14b-shards",
+   "declaration": "value-data-t14b.json"
+  },
+  "catanrl": {
+   "shards": "value-data-catanrl-tiles",
+   "declaration": "value-data-catanrl-tiles.json"
+  },
+  "catanrl_all": {
+   "shards": "value-data-catanrl-tiles-all",
+   "declaration": "value-data-catanrl-tiles-all.json",
+   "validation_games": 0
+  },
+  "gs": {
+   "shards": "value-data-gs",
+   "declaration": "value-data-gs.json",
+   "pin": {
+    "arrays_sha256": "c527c4c682ef47fb28beee66197164c1142fc5aae5e34320bbb8f772539419b0",
+    "done_sha256": "587dabb71cc223bd1e0d01d847cab356a87ac5bcb130e29e6c8d812680461853"
+   },
+   "rows": {
+    "train": 2112605,
+    "test": 111442
+   }
+  },
+  "openhex": {
+   "shards": "openhex-replay-full-value",
+   "declaration": "openhex-replay-data.json",
+   "declaration_root": "full",
+   "validation_games": 0,
+   "pin": {
+    "arrays_sha256": "83373c250d4ab8fc9fc7c73a3b77bf5d69e863bcf4a9423746d590f71e14bcea",
+    "done_sha256": "ef373055a3c404b3d8195b1883d15469e1f4aa4cb83c8a52d34a400776130a6e",
+    "openhex_commit": "77febb9ff7c16335ec4e2d79009129a834ca400d"
+   },
+   "rows": {
+    "train": 124959,
+    "test": 23679
+   },
+   "games": {
+    "train": 1916,
+    "test": 364,
+    "train_with_rows": 1895,
+    "test_with_rows": 359
+   },
+   "train_arrays_sha256": "c30db1e76cf0aa97c61a407484f5a3fcd4e7e7decbf76a96b96219e9d711b90b",
+   "note": "#468 (Codex PASS a6a993e, status ready at 7c224ef): 2,280 public OpenHex 4p strong-table games replayed natively, encoder v2, t15c/t16 catanrl row format with bot/seat/turn tags. experiments/openhex-replay-data.json here is byte-identical to 7c224ef's (sha256 2ab57a1a...). validation_games 0: the 1,916 train games are all fit rows (as catanrl_all); the replay root is never a selection root and with one epoch selection is trivial. The split is by game (the declaration's split_rule): no game has rows on both sides. The game and test id digests (1162d32a..., 4dec02d1...) are bound through declaration_root: the sealed config's roots entry must equal roots.full's games, game_ids_sha256, test_ids_sha256 and index_offset."
+  }
+ },
+ "roots_note": "value-t17w.json's roots byte for byte plus openhex (the full replay value root, pinned by its sealed DONE.json).",
+ "selection": [
+  "original",
+  "onpolicy",
+  "t13",
+  "t10",
+  "t14a",
+  "t14b"
+ ],
+ "selection_note": "the epoch is chosen on the same native validation rows as t15s (the last 5,000 train games of each native root); catanrl validation rows (its last 5,000 train games) are held out of the fit but never choose the epoch",
+ "common": {
+  "optimizer": "adamw",
+  "learning_rate": 0.0007,
+  "weight_decay": 0.05,
+  "schedule": "cosine",
+  "warmup_fraction": 0.03,
+  "augment": "one of the 12 hex symmetries per row per batch (encoder-v2 permutation applied before any structuring)",
+  "epochs": 12,
+  "batch": 4096,
+  "validation_games": 5000,
+  "seed": 0,
+  "epoch_selection": "lowest validation BCE of P(I win) on the last 5,000 train games of every selection root; never test"
+ },
+ "arms": {
+  "t18": {
+   "purpose": "t17w plus the OpenHex replay rows: t15c's weights and standardization, one joint pass (1 epoch) at lr 3e-4 over every t17 root (full replay) and the 124,959 openhex train rows at loss weight 4",
+   "data": [
+    "original",
+    "onpolicy",
+    "t13",
+    "t10",
+    "t14a",
+    "t14b",
+    "catanrl",
+    "catanrl_all",
+    "gs",
+    "openhex"
+   ],
+   "init_from": "init",
+   "weight": {
+    "openhex": 4.0
+   },
+   "common": {
+    "learning_rate": 0.0003,
+    "epochs": 1
+   }
+  }
+ },
+ "weight_note": "openhex weight 4.0, every other root 1.0 (scripts/value_arms.py weight: the batch loss is sum(w*bce)/sum(w)). Fit rows: 36,568,395 (t17w) + 124,959 = 36,693,354; the replay share of the loss mass is 4*124,959/(36,568,395+4*124,959) = 1.35% (0.34% unweighted), about a quarter of gs's ~5.8% row share (2.11M of 36.57M) and ~1/37 of oh1a's ~50% OpenHex share, which forgot. Each replay row counts as four native rows in one pass: enough to move a 125k-row distribution inside a 36.7M-row epoch, small enough that the native mix still sets the gradient. Fixed before training; not tuned after the gate.",
+ "bot_weight": {
+  "used": false,
+  "note": "Not used. Per-bot weights from TRAIN-split win rates would rest on 13-131 seats per bot (DONE.json bots; e.g. puffer-4p-v2n 7/29) and need new loader code; the strong-table filter already selects the games. Every seat of every kept table trains at weight 4, including catanai-* seats."
+ },
+ "recipe_note": "value-t17w.json's recipe unchanged: AdamW, weight decay .05, cosine with 3% warmup of one epoch (~8,960 steps), batch 4096, one of 12 hex symmetries per row per batch, seed 0, peak lr 3e-4, 1 epoch, t15c's standardization (mean, sd). Only the openhex root and its weight are added.",
+ "head_polish": {
+  "status": "not declared here (follow-on)",
+  "note": "shengji follows the joint pass with a head polish (RT4, RT5 'polished and selected at epoch 7') on a seeded sample. scripts/value_arms.py has no head-only (frozen trunk) mode; the tiles net's readout is norm + head (arch_bakeoff). Building one is a new feature, so stage B is a separately declared follow-on after this stage A's gate, with epoch selection on the same native validation rows."
+ },
+ "gate": {
+  "reference_note": "t18 vs the served t12s on the same rows exactly as value-t17w.json (tests, all_arms, capacity), plus t18 vs t16 (the matched control, unchanged) on every native test root, plus the forgetting check vs the init t15c on every native test root; game-clustered bootstrap, 1000 resamples, seed 31, one-sided 1st-percentile lower bound (scripts/value_arms_gate.py, unchanged settings).",
+  "tests": {
+   "original": -0.005,
+   "onpolicy": -0.005,
+   "t13": -0.005,
+   "t10": -0.005,
+   "t14b": 0.0
+  },
+  "all_arms": {
+   "original_test_lcb_gt": -0.005,
+   "onpolicy_test_lcb_gt": -0.005,
+   "xeval_margin": 0.002,
+   "xeval": "scripts/cross_eval_arch.py on runs/pv2-test-v2 (both receipts from this tree, no TTA, corpus recomputed): new pick - served >= reference pick - served - margin, new receipt eligible"
+  },
+  "capacity_arms": {
+   "arms": [
+    "t18"
+   ],
+   "gain_root": "t14b",
+   "gain_lcb_gt": 0.0
+  },
+  "control": {
+   "arm": "t16",
+   "declaration": "value-t16.json",
+   "tests": {
+    "original": -0.005,
+    "onpolicy": -0.005,
+    "t13": -0.005,
+    "t10": -0.005,
+    "t14b": -0.005
+   },
+   "note": "non-inferiority on all five native test roots: AUC(t18) - AUC(t16) lower bound > -0.005 on each (the T15/T16/T17 margin). t16 is the gate control, not the init: t18 starts from t15c, so this also asks whether one joint pass from the served net is at least as good as t16's from-scratch fit on the same native rows.",
+   "pt_sha256": "d342fcafea4768f929dac0eba07bc17c93c3ab1741aa0417490fffda63fcbdd1",
+   "receipts": {
+    "note": "ultra runs/value-t16-v1 (t16 trained at source revision 7c999f2, config_sha256 4b4fb579... = value-t16.json here); t16-gate.json pass: true. scripts/value_arms_gate.load_control refuses a control .pt whose sha256 differs from pt_sha256.",
+    "t16-train.json": "248bae7a8ad1d544ec54e1bf8641df6407a69ea91fb1d4bc62c7d9d2ca23404f",
+    "t16-gate.json": "d1d13ea63dfb20f57b2d5d1037105f2e60ba35e8996005b51bbfd84c0ea79f1b",
+    "t16-t14b-check.json": "b1cbce3a0556c2a4c10d73ee5443d41568ec4d4540da8d553347670fb5fdb662",
+    "t16-xeval.json": "4addd4d0fe7f2c7967718d2080caacdd436ae39096d3a593dc854541b3fce4e3",
+    "reference-xeval.json": "1a72a45b121468acf8a1d5ace54ba397b617a5cbdc6082c8de37cc3be466672a"
+   }
+  },
+  "reported_tests": [
+   "catanrl",
+   "gs",
+   "openhex"
+  ],
+  "reported_note": "catanrl, gs and openhex tests reported descriptively vs t12s and vs t16, never gated; openhex again on the subsets. The openhex test is from the same public archive as the train rows but split by game; it can make no strength claim.",
+  "selection": "t18 goes to a live screen only if it passes every check here (t12s tests, all_arms, capacity, non-inferiority to t16 and the forgetting check vs t15c on all five native tests). The openhex AUC and the t17w comparison never decide it. Fixed now.",
+  "reported": [
+   "test AUC, log loss, ECE10 on every native test root, the catanrl test and the gs test",
+   "paired AUC differences vs t12s and vs t16 with their lower bounds",
+   "params, chosen epoch, train seconds, peak RSS, the storage block (integer columns and digests, bytes per row)",
+   "paired AUC differences vs t17w (compare block) or 'pending'",
+   "init_from_sha256 (must equal init.pt_sha256; the gate refuses otherwise)",
+   "forgetting parts vs t15c on every native test",
+   "openhex subset parts (all/unconsulted/unconsulted_no_probe) vs t12s, t16, t15c and t17w"
+  ],
+  "on_fail": "recorded; t18 is not screened; the release keeps its value net",
+  "on_pass": "not a promotion: it makes t18 eligible for a separately declared R16 + t18 vs R16 screen (screen_sketch).",
+  "compare": {
+   "arm": "t17w",
+   "declaration": "value-t17w.json",
+   "tests": [
+    "original",
+    "onpolicy",
+    "t13",
+    "t10",
+    "t14b",
+    "catanrl",
+    "gs",
+    "openhex"
+   ],
+   "receipt": "t17w-gate.json",
+   "pt_sha256": "fe6641573efe46871bc3721e8af46b950f1832d4469c10eb0871d3fe2c738eb4",
+   "note": "DESCRIPTIVE ONLY, never a check: t18 vs t17w (same init, recipe and rows without openhex) on every native test, catanrl, gs and openhex: the isolated effect of the replay rows. t17w.pt on ultra runs/value-t17w-v1 is pinned (sha256 fe664157..., hashed read-only 2026-12-15); load_arm refuses another file."
+  },
+  "forgetting": {
+   "arm": "t15c",
+   "declaration": "value-t15c.json",
+   "pt_sha256": "dce6ef54d6db923b0b4d42462347261780f0d99cad91f26e2eb754e3e84983aa",
+   "tests": {
+    "original": -0.005,
+    "onpolicy": -0.005,
+    "t13": -0.005,
+    "t10": -0.005,
+    "t14b": -0.005
+   },
+   "note": "explicit forgetting check (OH1/OH2 lesson): AUC(t18) - AUC(t15c) lower bound > -0.005 on each of the five native test roots, each a forgetting_<root>_auc check. t15c is loaded from its pinned checkpoint (the init pin) and checked as a full t15c under value-t15c.json with its training roots (load_arm)."
+  },
+  "subsets": {
+   "id_lists": {
+    "consulted": {
+     "declaration": "openhex-replay-data.json",
+     "path": [
+      "oh1_history",
+      "reused_dev_evidence",
+      "consulted_test_ids"
+     ],
+     "count": 291,
+     "sha256": "cd274431838ac436b71977c23b0d33094fe8133ff4e75d0af120c6ebafe9e348"
+    },
+    "probe": {
+     "declaration": "openhex-replay-data.json",
+     "path": [
+      "parity",
+      "game_ids"
+     ],
+     "count": 40,
+     "sha256": "f7e631124cabc540663f0263bd86e66de8152c38ac68b7e9d699c331c531adff"
+    }
+   },
+   "roots": {
+    "openhex": {
+     "all": {
+      "label": "reused DEV: all 364 replay test games; 291 were consulted by the OH1/OH2/P1OH gates",
+      "exclude": []
+     },
+     "unconsulted": {
+      "label": "the 73 test games no earlier gate consulted (created after 2026-12-10 13:26 UTC)",
+      "exclude": [
+       "consulted"
+      ]
+     },
+     "unconsulted_no_probe": {
+      "label": "the 65 unconsulted test games outside the 40 probe/parity games (8 of the 73 are probe games)",
+      "exclude": [
+       "consulted",
+       "probe"
+      ]
+     }
+    }
+   },
+   "note": "Reported only, never a check. Each subset reports t18 vs t12s (vs_ref), vs t16 (vs_control), vs t15c (vs_forgetting) and vs t17w (vs_compare). Codex's #468 conditions: the 291 consulted games are reused DEV evidence and stay labelled so; the 40 probe games (the 2026-12-15 R14 parity/fidelity set) stay out of any independent strength claim, hence the 65-game subset. Five test games were not replayable (playerLeft) and have no rows: 359/72/64 games carry rows. The other 32 probe games are train games (they train like any other; no claim rests on them)."
+  }
+ },
+ "launch": {
+  "copy_root": "Step 0, at launch, not now: copy the sealed root from the Mini to ultra read-only: rsync -a ~/Projects/catan-ai-replays/runs/openhex-replay-full-value/ ultra:~/catan-rank/runs/openhex-replay-full-value/; then on ultra shasum -a 256 DONE.json must equal roots.openhex.pin.done_sha256 (ef373055...), and chmod -R a-w the directory. value_arms.check_roots then rechecks the pin and iter_shards every shard digest before any step.",
+  "done_sha256": "ef373055a3c404b3d8195b1883d15469e1f4aa4cb83c8a52d34a400776130a6e",
+  "target": "ultra:~/catan-rank/runs/openhex-replay-full-value"
+ },
+ "order": "ultra, alone: (0) launch.copy_root; (1) python scripts/value_arms.py --config experiments/value-t18.json --arm t18 --runs ~/catan-rank/runs --out ~/catan-rank/runs/value-t18-v1 --device mps, launched through scripts/cython_run.py, with Darkbloom paused and nothing else on ultra; (2) cross_eval_arch t18-xeval, then value_arms_gate.py --config experiments/value-t18.json --arm t18 (reads t16, t15c and t17w checkpoints); (3) on PASS, export t18 and declare the screen (screen_sketch).",
+ "memory_note": "t17w measured peak RSS 61.08 GB on 37,508,781 loaded rows at 1,430 B/row (compact). t18 adds 124,959 rows x 1,430 B = ~0.18 GB: ~61.3 GB peak. The gate holds five nets (t18, t12s, t16, t15c, t17w; ~2.3 MB each) and one test root at a time. Launch rule unchanged: Darkbloom paused (literal-PID SIGSTOP), no concurrent screen, data generation or other training on ultra.",
+ "cost_note": "t17w: 653 s training (1 epoch, 36.57M fit rows), ~25 min wall with loading. t18: +0.34% rows, so ~655 s training and ~25-26 min wall; the gate adds the t15c and t17w scoring passes on 8 test roots (a few minutes) plus cross_eval_arch. The copy is ~37 MB.",
+ "screen_sketch": {
+  "status": "sketch only; not a declaration",
+  "note": "After t18 trains and passes this gate: one DEV screen R16 + t18 vs R16 (R16 = claude/release-16 opt-in --release r16) on fresh seed blocks checked with scripts/check_seed_blocks.py, seat-rotated, with a power block (alternative_effect above the bar, planning_sigma from #467's signal via scripts/screen_power.py, power) sized so the gate passes at the alternative, plus a reported OpenHex-style strong-table arm if one is declared. Declared in its own PR after this gate; no swap config is declared here."
+ },
+ "note": "Predeclared 2026-12-15 before t18 trained. value-t17w.json and value-t17.json are unchanged; t18 is its own family (one arm). Weights stay local; the replay rows stay local (only the declaration is in git)."
+}
