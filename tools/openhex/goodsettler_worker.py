@@ -313,17 +313,51 @@ def refresh_mask(g):
 
 
 # ------------------------------------------------------------------------------------------------ policy
+class _BoardAttention(torch.overrides.TorchFunctionMode):
+    """Trace the pinned, finite batch-one board attention without safe-softmax scans.
+
+    The learned relative bias never masks a token. Match CPU math SDPA's split
+    scale and operation order. Changing the mask layout on SDPA itself can
+    dispatch a different kernel and change logits. Only intercept during trace.
+    """
+    calls = 0
+
+    def __torch_function__(self, func, types, args=(), kwargs=None):
+        if func is not torch.nn.functional.scaled_dot_product_attention:
+            return func(*args, **(kwargs or {}))
+        if len(args) != 3 or set(kwargs or {}) != {'attn_mask'}:
+            raise RuntimeError('unexpected GoodSettler attention signature')
+        q, k, v = args
+        bias = kwargs['attn_mask']
+        if (any(tuple(t.shape) != (1, 6, 78, 32) for t in args)
+                or tuple(bias.shape) != (1, 6, 78, 78)
+                or any(t.dtype != torch.float32 or t.device.type != 'cpu' for t in (*args, bias))
+                or not torch.isfinite(bias).all()):
+            raise RuntimeError('unexpected GoodSettler attention inputs')
+        self.calls += 1
+        scale = 32 ** -0.25
+        scores = (q * scale) @ (k.transpose(-2, -1) * scale)
+        return torch.softmax(scores.add_(bias.contiguous()), dim=-1) @ v
+
+
 class Policy:
     """The pinned network. By default its batch-1 forward runs as a TorchScript trace of the same module: the same
     aten kernels in the same order without per-module Python dispatch. The forward has no data-dependent control
     flow (its branches read only shapes and the fixed config), and start-up refuses a trace whose outputs differ
-    bitwise from eager on seeded probe inputs carried through the GRU. ``GOODSETTLER_TRACE=0`` runs eager."""
+    bitwise from eager on seeded probe inputs carried through the GRU. ``GOODSETTLER_TRACE=0`` runs eager.
+    ``GOODSETTLER_BOARD_ATTENTION=1`` opts into a frozen trace with explicit CPU attention for offline use."""
 
     def __init__(self, weights: Path, traced: bool | None = None):
         self.net = load_model(str(weights)).eval()
         self.forward = self.net
         if traced is None:
             traced = os.environ.get('GOODSETTLER_TRACE', '1') != '0'
+        flag = os.environ.get('GOODSETTLER_BOARD_ATTENTION', '0')
+        if flag not in ('0', '1'):
+            raise ValueError('GOODSETTLER_BOARD_ATTENTION must be 0 or 1')
+        self.board_attention = flag == '1'
+        if self.board_attention and not traced:
+            raise RuntimeError('board attention requires traced GoodSettler')
         self.traced = False
         if traced:
             self.forward = self._trace()
@@ -337,7 +371,14 @@ class Policy:
         probes = [torch.rand(1, 1084, generator=gen) * 2 for _ in range(16)]
         with warnings.catch_warnings():
             warnings.simplefilter('ignore')
-            traced = torch.jit.trace(self.net, (probes[0], h0), check_trace=False)
+            if self.board_attention:
+                with _BoardAttention() as mode:
+                    traced = torch.jit.trace(self.net, (probes[0], h0), check_trace=False)
+                if mode.calls != 4:
+                    raise RuntimeError('expected four GoodSettler attention layers')
+                traced = torch.jit.freeze(traced, optimize_numerics=False)
+            else:
+                traced = torch.jit.trace(self.net, (probes[0], h0), check_trace=False)
         for _ in range(2):          # past the profiling executor's warm-up runs
             he = ht = h0
             for x in probes:
@@ -776,6 +817,7 @@ class Service:
         op = req['op']
         if op == 'probe':
             return {'weights_sha256': self.sha, 'threads': torch.get_num_threads(), 'traced': self.policy.traced,
+                    'board_attention': self.policy.board_attention,
                     'torch': torch.__version__, 'numpy': np.__version__,
                     'engine_sha256': hashlib.sha256(Path(_library_path()).read_bytes()).hexdigest()}
         if op == 'decide':
