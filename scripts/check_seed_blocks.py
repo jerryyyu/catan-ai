@@ -9,6 +9,7 @@ ranges on all open experiment branches, not only main. Recognised fields: ``seed
 ``fresh_seeds``. Exits 1 when anything other than the ``--self`` configs overlaps [LO, HI].
 """
 import argparse
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -17,8 +18,80 @@ import sys
 MIN_SEED = 1_000_000
 
 
-def _sh(*args):
-    return subprocess.run(args, capture_output=True, text=True).stdout
+def _git(*args, data=None):
+    return subprocess.run(['git', *args], input=data, stdout=subprocess.PIPE, check=True).stdout
+
+
+def _batch(objects, kind):
+    """Validate Git's size-framed output, including missing objects and short reads."""
+    stream = io.BytesIO(_git('cat-file', '--batch', data=b'\n'.join(objects) + b'\n'))
+    for obj in objects:
+        header = stream.readline().split()
+        if len(header) != 3 or header[:2] != [obj, kind]:
+            raise RuntimeError(f'cannot read {kind!r} {obj!r}')
+        raw = stream.read(int(header[2]))
+        if stream.read(1) != b'\n':
+            raise RuntimeError('truncated git batch')
+        yield obj, raw
+
+
+def _config_names(tips):
+    # Resolve all roots at the pinned commits. Older branches can lack experiments/.
+    paths = [tip + b':experiments' for tip in sorted(tips)]
+    lines = _git('cat-file', '--batch-check', data=b'\n'.join(paths) + b'\n').splitlines()
+    pending = set()
+    for path, line in zip(paths, lines, strict=True):
+        if line == path + b' missing':
+            # A missing commit/tree can also look like an absent path. Require
+            # a successful, empty listing before excluding a historical tip.
+            if _git('ls-tree', '--full-tree', path.split(b':')[0], '--', 'experiments'):
+                raise RuntimeError(f'unreadable experiments tree at {path!r}')
+            continue
+        oid, kind, _ = line.split()
+        if kind != b'tree':
+            raise RuntimeError(f'expected a directory at {path!r}')
+        pending.add(oid)
+
+    names, seen = {}, set()
+    while pending:
+        level = sorted(pending - seen)
+        if not level:
+            break
+        seen.update(level)
+        pending.clear()
+        for tree, raw in _batch(level, b'tree'):
+            # Git tree entries: mode SP name NUL binary object id (SHA-1 or SHA-256).
+            width = len(tree) // 2
+            pos = 0
+            while pos < len(raw):
+                end = raw.index(b'\0', pos)
+                mode, name = raw[pos:end].split(b' ', 1)
+                pos = end + 1 + width
+                if pos > len(raw):
+                    raise RuntimeError('truncated tree entry')
+                oid = raw[end + 1:pos].hex().encode()
+                if mode == b'40000':
+                    pending.add(oid)
+                elif mode != b'160000' and name.endswith(b'.json'):
+                    names.setdefault(oid, set()).add(name.decode())
+    return names
+
+
+def remote_configs():
+    """Snapshot tips, then read each unique tree and JSON blob once, retaining every source name."""
+    tips = set(_git('for-each-ref', '--format=%(objectname)', 'refs/remotes').splitlines())
+    if not tips:
+        raise RuntimeError('no remote tips available for seed checks')
+    names = _config_names(tips)
+    if not names:
+        return
+    for oid, raw in _batch(sorted(names), b'blob'):
+        try:
+            config = json.loads(raw)
+        except ValueError:
+            continue
+        for source in sorted(names[oid]):
+            yield config, source
 
 
 def declared(config, out, source):
@@ -57,14 +130,8 @@ def intervals(tree=None):
             except ValueError:
                 continue
         return sorted(set(out))
-    for branch in (b.strip() for b in _sh('git', 'branch', '-r').splitlines() if 'HEAD' not in b):
-        for name in _sh('git', 'ls-tree', '-r', '--name-only', branch, 'experiments').split():
-            if not name.endswith('.json'):
-                continue
-            try:
-                declared(json.loads(_sh('git', 'show', f'{branch}:{name}')), out, name.rsplit('/', 1)[-1])
-            except ValueError:
-                continue
+    for config, name in remote_configs():
+        declared(config, out, name)
     return sorted(set(out))
 
 
