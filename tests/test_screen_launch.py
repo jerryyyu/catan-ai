@@ -340,3 +340,41 @@ def test_repo_pins_the_always_required_checkpoints():
     assert len(constants['LOCAL_CRITIC_SHA256']) == 64
     assert {'SOURCE', 'WEIGHTS'} <= set(prep.module_constants(ROOT / 'tools/openhex/goodsettler.py'))
     assert prep.required_stems({'x': 'see checkpoints/value-t15c.'}) == sorted({*prep.ALWAYS_REQUIRED, 'value-t15c'})
+
+
+# ------------------------------------------------------------------------------------------- run -> wait-for
+
+@pytest.mark.parametrize('vrc, verdict, released', [
+    (2, None, False),                                                         # PairingRefused: no verdict.json
+    (0, {'verdict': 'FAIL', 'gates': {'F-crl': {'pass': False}}}, True),      # a computed scientific FAIL
+    (0, {'verdict': 'PASS', 'gates': {'F-crl': {'pass': True}}}, True),
+    (0, {'oops': 1}, False),                                                  # rc 0 but malformed verdict.json
+])
+def test_run_releases_dependent_wait_only_on_a_computed_verdict(tmp_path, monkeypatch, vrc, verdict, released):
+    launch = make_launch(tmp_path)
+    work, logs = launch.worktree, tmp_path / 'run-logs'
+    real_run = subprocess.run
+
+    def fake_run(cmd, *args, **kwargs):
+        if 'scripts/' + ARENA not in cmd:
+            return real_run(cmd, *args, **kwargs)
+        out = work / 'runs/x-v1'
+        if '--verdict' in cmd:
+            if verdict is not None:
+                (out / 'verdict.json').write_text(json.dumps(verdict))
+            return subprocess.CompletedProcess(cmd, vrc)
+        out.mkdir(parents=True)
+        (out / 'summary.json').write_text('{}')
+        return subprocess.CompletedProcess(cmd, 0)
+    monkeypatch.setattr(sl.Launch, 'guards', lambda self, skip=(): [])
+    monkeypatch.setattr(sl.subprocess, 'run', fake_run)
+    rc = sl.main(['run', '--worktree', str(work), '--pr', '1', '--head', HEAD, '--config', 'experiments/x.json',
+                  '--out', 'runs/x-v1', '--workers', '1', '--python', sys.executable, '--name', 'test',
+                  '--log-dir', str(logs)])
+    assert rc == (0 if released else 1)
+    monkeypatch.setattr(sl, 'tmux_alive', lambda name: False)
+    waited = sl.main(['wait-for', '--tmux', 'test', '--log', str(logs / 'queue.log'), '--done-line',
+                      'QUEUE DONE test', '--poll-s', '0'])
+    assert waited == (0 if released else 1)
+    last = sl.strip_stamp(sl.last_line(logs / 'queue.log'))
+    assert last == ('QUEUE DONE test' if released else 'QUEUE STOPPED test')

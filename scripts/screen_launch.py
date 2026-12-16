@@ -422,9 +422,28 @@ def cmd_run(args) -> int:
     with (launch.log_dir / 'verdict.out').open('w') as out, (launch.log_dir / 'verdict.err').open('w') as err:
         vrc = subprocess.run(verdict_command(launch.py, launch.config_path, launch.out), cwd=launch.worktree,
                              env=launch.env, stdout=out, stderr=err).returncode
-    launch.log(f'VERDICT rc={vrc} {summarize_verdict(launch.worktree / launch.out / "verdict.json")}')
+    verdict = launch.worktree / launch.out / 'verdict.json'
+    launch.log(f'VERDICT rc={vrc} {summarize_verdict(verdict)}')
+    # DONE means a computed verdict (a scientific FAIL included). A failed or invalid verdict computation stops the
+    # queue, so a dependent wait-for on the done-line never releases after invalid receipts (Codex HOLD @d55469c).
+    if vrc != 0 or computed_verdict(verdict) is None:
+        launch.log(f'STOP: verdict not computed (rc={vrc}, see {launch.log_dir / "verdict.err"})')
+        launch.log(stop)
+        return 1
     launch.log(f'QUEUE DONE {launch.name}')
-    return 0 if vrc == 0 else 1
+    return 0
+
+
+def computed_verdict(path: Path) -> str | None:
+    """``PASS`` or ``FAIL`` from a well-formed verdict.json with gates; None for anything else."""
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get('verdict') not in ('PASS', 'FAIL') \
+            or not isinstance(data.get('gates'), dict) or not data['gates']:
+        return None
+    return data['verdict']
 
 
 def summarize_verdict(path: Path) -> str:
