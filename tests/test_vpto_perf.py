@@ -33,3 +33,80 @@ def test_offer_inputs(actor):
         got = offer_rows(world, actor, candidates)
         assert got.tobytes() == np.asarray(ref, np.float32).tobytes()
         assert before == [p.resources for p in world.players]
+
+
+def test_offers_match_full_oracle_and_ignore_hidden_hands():
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    np = pytest.importorskip('numpy')
+    from catan_ai.observation import Observation
+    from catan_ai.openhex_tuned import OpenHexTunedPlanner
+    from catan_ai.unified_planner import UnifiedPlanner
+    from scripts.value_heuristics_r16 import to_ranked
+    from scripts.vpto_perf import ranked
+
+    # A nonconstant value function with ties between recipients.
+    def logits(rows):
+        return np.asarray(rows, dtype=np.float32)[:, enc._OFF_PLAYERS + 11]
+
+    class Planner:
+        _gives = staticmethod(OpenHexTunedPlanner._gives)
+        _world = UnifiedPlanner._world
+        net = SimpleNamespace(logits=logits)
+        _logits = staticmethod(logits)
+
+    planner = Planner()
+    game = Game.new(list('abcd'), 72)
+    game.players[0].resources[RESOURCES[0]] = 2
+    outputs = []
+    for resource, card in ((RESOURCES[1], 'knight'), (RESOURCES[2], 'monopoly')):
+        for player in game.players[1:]:
+            player.resources = {r: 5 if r == resource else 0 for r in RESOURCES}
+            player.development = [(card, 1)]
+        view = replace(Observation.from_game(game, 0),
+                       events=({'action': {'type': 'end_turn'}, 'seat': 0, 'counts': [2, 5, 5, 5]},))
+        outputs.append(ranked(planner, view, 0))
+        assert outputs[-1] == to_ranked(planner, view, 0)
+    assert outputs[0] and outputs[0] == outputs[1]
+    assert all(offer['recipient'] == 1 for _, offer in outputs[0])
+
+
+def test_raw_row_digest_sees_hidden_middle_element():
+    from scripts.vpto_perf_bench import row_digest
+
+    np = pytest.importorskip('numpy')
+    x = np.zeros(1324, dtype=np.float16)
+    row = (42, 0, 'ours', x, 1)
+    before = row_digest([row])
+    x[650] = 1
+    assert row_digest([row]) != before
+
+
+def test_prior_bound_is_strict_and_compared_by_first_move():
+    pytest.importorskip('torch')
+    from scripts.vpto_perf_picker import decisive
+
+    road = {'type': 'build_road', 'edge': (1, 2)}
+    root = ([road], 1., None)
+    assert decisive([root, ([], .84, None)], .15)
+    assert not decisive([root, ([], .85, None)], .15)
+    assert decisive([root, ([road, {'type': 'buy_development'}], .99, None)], .15)
+
+
+def test_class_composition_preserves_devcard_and_placement():
+    pytest.importorskip('torch')
+    from catan_ai.devcard_planner import DevCardMixin
+    from scripts.joint_rank import ServingPlanner
+    from scripts.value_placement import ValuePlacementMixin
+    from scripts.vpto_perf import OfferMixin
+    from scripts.vpto_perf_picker import accelerated_class, LazyPicker
+
+    class Stack(ValuePlacementMixin, DevCardMixin, ServingPlanner):
+        pass
+
+    cls = accelerated_class(Stack)
+    assert cls._pick is DevCardMixin._pick
+    assert cls.choose is ValuePlacementMixin.choose
+    assert cls.ranked_offers is OfferMixin.ranked_offers
+    assert cls.mro().index(DevCardMixin) < cls.mro().index(LazyPicker) < cls.mro().index(ServingPlanner)

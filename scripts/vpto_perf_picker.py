@@ -1,17 +1,18 @@
 """Opt-in OpenHex research picker. Use only in separately qualified screen plugins."""
 from dataclasses import replace
+from functools import lru_cache
 
 import torch
 
-from functools import lru_cache
-from scripts.vpto_perf import OfferMixin
 from scripts.joint_inputs import BoardEncoder, joint_inputs
 from scripts.joint_picker_speed import irrelevant
 from scripts.joint_rank import ServingPlanner, first, screened_context
 from scripts.joint_union import UnionPlanner, union_paths
+from scripts.vpto_perf import OfferMixin
 
 
 def decisive(scored, cap):
+    """Only a different first action can change the result. Defer to the model on an exact cap tie."""
     if not scored:
         return True
     best, peak, _ = max(scored, key=lambda row: row[1])
@@ -21,7 +22,6 @@ def decisive(scored, cap):
 class LazyPicker(ServingPlanner):
     context = None
     tokens = None
-
 
     def scores(self, view, moves, root):
         data = joint_inputs(screened_context(view), candidates=moves, encoder=self.encoder)
