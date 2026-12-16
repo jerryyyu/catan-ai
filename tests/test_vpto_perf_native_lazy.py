@@ -47,7 +47,12 @@ def test_lazy_native_seat_legality_and_privacy(role, monkeypatch):
             if i != g.current and g.phase == 'actions':
                 p.resources = {r: 5 if r == RESOURCES[1] else 0 for r in RESOURCES}
                 p.development = [('monopoly', 1)]
-        assert expected == choose(hidden, True)
+        from scripts.vpto_perf_road import road_cache
+        with road_cache() as stats:
+            assert expected == choose(g, True)
+            assert expected == choose(hidden, True)
+            if g.phase == 'actions':
+                assert stats().hits > 0
 
     check(game)
     while game.phase.startswith('setup'):
@@ -63,15 +68,16 @@ def test_lazy_native_seat_legality_and_privacy(role, monkeypatch):
 
 
 
-def test_native_screen_main_uses_plugin_context(monkeypatch, tmp_path):
+@pytest.mark.parametrize('extra', [[], ['--cache-roads']])
+def test_native_screen_main_uses_plugin_context(monkeypatch, tmp_path, extra):
     import runpy
     import sys
     from scripts import vpto_perf_native_screen as screen
     seen = []
-    monkeypatch.setattr(screen, 'run', lambda out, ref: seen.append((out, ref)))
-    monkeypatch.setattr(sys, 'argv', ['trial', str(tmp_path / 'run'), str(tmp_path / 'ref')])
+    monkeypatch.setattr(screen, 'run', lambda out, ref, cache_roads: seen.append((out, ref, cache_roads)))
+    monkeypatch.setattr(sys, 'argv', ['trial', str(tmp_path / 'run'), str(tmp_path / 'ref'), *extra])
     runpy.run_path(screen.__file__, run_name='__main__')
-    assert seen == [(tmp_path / 'run', tmp_path / 'ref')]
+    assert seen == [(tmp_path / 'run', tmp_path / 'ref', bool(extra))]
 
 
 def test_native_screen_rejects_resealed_reference(tmp_path):
