@@ -54,7 +54,7 @@ def benchmark():
         logits = service.policy.logits
         calls = 0
 
-        def counted(*args):
+        def counted(*args, logits=logits):
             nonlocal calls
             calls += 1
             return logits(*args)
