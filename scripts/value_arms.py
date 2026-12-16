@@ -102,6 +102,16 @@ class CompactRows:
         self.u8 = np.empty((n, len(self.int_cols)), np.uint8)
         self.f16 = np.empty((n, len(self.frac_cols)), np.float16)
         self.shape, self.dtype, self.split = (n, len(integer)), np.dtype(np.float16), {}
+        # Decode plan: maximal runs of same-kind columns as (integer?, output slice, source slice). Slice copies beat
+        # the two fancy-index scatters (Codex perf lead, runs/perf-offer-20261216-0725: 7.69 -> 3.00 ms per 4,096
+        # T16r rows, 60 runs over 1,324 columns) and cast uint8 -> float16 the same way, so the bits are identical.
+        edges = [0, *(np.flatnonzero(integer[1:] != integer[:-1]) + 1).tolist(), len(integer)]
+        self.runs, at = [], [0, 0]
+        for lo, hi in zip(edges, edges[1:]):
+            if hi > lo:
+                kind = bool(integer[lo])
+                self.runs.append((kind, slice(lo, hi), slice(at[kind], at[kind] + hi - lo)))
+                at[kind] += hi - lo
 
     @classmethod
     def from_array(cls, x, integer):
@@ -130,10 +140,10 @@ class CompactRows:
             self.f16[at + lo:at + lo + len(part)] = part[:, self.frac_cols]
 
     def __getitem__(self, rows):
-        u8, f16 = self.u8[rows], self.f16[rows]
-        out = np.empty((len(u8), self.shape[1]), np.float16)
-        out[:, self.int_cols] = u8
-        out[:, self.frac_cols] = f16
+        src = (self.f16[rows], self.u8[rows])
+        out = np.empty((len(src[0]), self.shape[1]), np.float16)
+        for kind, dst, cols in self.runs:
+            out[:, dst] = src[kind][:, cols]
         return out
 
 
