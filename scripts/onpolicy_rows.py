@@ -4,8 +4,9 @@
 Each game is played live in the local OpenHex arena (``tools.openhex.arena.play_game``) by the lineup its block
 position fixes: self-play (four seats of the declared generator), or one generator seat against three GoodSettler or
 three catanrl seats. In the same worker, as the game ends, its in-memory reference event log is replayed natively in
-lockstep and encoder-v2 value rows are taken exactly as ``scripts/arena_value_rows.py`` (the gs root of t17) takes them
-(``catanrl_value_rows.game_rows``: strided native end_turn handoffs, ``Observation.for_policy`` of the acting seat,
+lockstep and encoder-v2 value rows are taken as ``scripts/arena_value_rows.py`` (the gs root of t17) takes them
+(``catanrl_value_rows.game_rows``: native end_turn handoffs, one per ``stride`` at a seed-hashed position that rotates
+block by block (``row_selector``), ``Observation.for_policy`` of the acting seat,
 the declared world policy's ``_world``, float16 features, label = that seat won). Rows come from every seat; the
 shard's ``bot`` array records which label played it (``BOT_CODES``). Rows are written during generation (#88): no
 corpus is stored first and read back by a later pass, and no policy chooses anything in the replay.
@@ -15,10 +16,12 @@ turn order, events and action log; what ``catanrl_value_rows.native_replay`` and
 catanrl mode read) and ``<stem>.games.jsonl.gz`` (per-game outcome, lineup, rotation, seats, timing, replay sha256).
 Any encoder's rows can be rebuilt from these without a policy.
 
-Resume: a shard is complete only when its ``ok/<stem>.json`` (written last) exists and the sha256 of its npz, sidecar,
-games and replays files match it. On start, any shard file without a valid ``ok`` is removed and that shard is played
-again (every game is a function of its seed, so a replayed shard is identical). ``RUN.json`` pins the declaration,
-source head, OpenHex engine, tiles binding and catanrl identity of the first session; a later session refuses unless
+Resume: a shard is complete only when its ``ok/<stem>.json`` (written last, linked into place atomically) exists and
+the sha256 of its npz, sidecar, games and replays files match it; a malformed or conflicting ok record, or a sealed
+shard whose files differ, refuses (nothing sealed is deleted). On start, the files of a shard without an ok record are
+removed and that shard is played again (every game is a function of its seed, so a replayed shard is identical). ``RUN.json`` pins the declaration,
+source head, OpenHex engine, tiles binding, catanrl identity and GoodSettler runtime probe of the first session (every
+GoodSettler seat of every game must report that probe before its shard is written); a later session refuses unless
 all of them are equal. ``--max-shards`` / ``--hours`` end a session cleanly after a shard; the same command resumes.
 ``DONE.json`` is written once every declared shard is complete.
 
@@ -106,6 +109,21 @@ def lineup(cfg, seed, index):
     return name, list(cfg['lineups'][name]['seats']), random.Random(seed).randrange(4)
 
 
+def row_selector(seed, stride):
+    """``select(k)`` for the k-th first-per-(turn, seat) end_turn handoff: one handoff in each block of ``stride``,
+    at in-block position ``(base + k // stride) % stride`` with ``base`` a hash of the seed.
+
+    The gs root's ``k % stride == seed % stride`` aliases this declaration's lineup cycle (split starts and the cycle
+    are multiples of 4 = stride, so ``seed % 4 == index % 4``): on ordinary cyclic turns each lineup would sample one
+    fixed turn-order position (Codex pre-review of fabd773). Rotating the position block by block covers every
+    position of every lineup at the same budget (one row per ``stride`` handoffs); the seed is unchanged."""
+    base = int.from_bytes(hashlib.sha256(f'onpolicy-rows:{seed}'.encode()).digest()[:8], 'big') % stride
+
+    def select(k):
+        return k % stride == (base + k // stride) % stride
+    return select
+
+
 def bot_ids():
     return {f'{label}-{s}': code for label, code in BOT_CODES.items() for s in range(4)}
 
@@ -142,14 +160,16 @@ def play(task):
     game = {'seed': seed, 'lineup': name, 'rotation': rotation, 'seats': by_position, 'turns': row['turns'],
             'actions': row['actions'], 'winner_position': row['winner_position'], 'healthy': row['healthy'],
             'truncated': row['truncated'], 'crash': row['crash'], 'play_s': row['seconds'],
-            'plugin_errors': sum(row['bridge_errors']), 'rejected': sum(row['rejected'])}
+            'plugin_errors': sum(row['bridge_errors']), 'rejected': sum(row['rejected']),
+            'gs_runtimes': {p: d['runtime'] for p, d in sorted((row.get('plugin_diagnostics') or {}).items())
+                            if isinstance(d, dict) and 'runtime' in d}}
     if 'r' not in captured:
         skip = 'truncated' if row['truncated'] else 'unhealthy'
         return {'index': seed, 'id': f'onpolicy-{seed}', 'sha256': None, 'skip': skip, 'rows': [], 'game': game,
                 'replay': None}
     replay = captured['r']
     raw = json.dumps(replay, sort_keys=True, separators=(',', ':')).encode()
-    rows, stats = game_rows(replay, cfg['stride'], world_of, stub)
+    rows, stats = game_rows(replay, cfg['stride'], world_of, stub, select=row_selector(seed, cfg['stride']))
     game.update(rows=stats['rows'], end_turns=stats['end_turns'], rows_s=round(stats['seconds'], 3),
                 total_s=round(time.perf_counter() - started, 3))
     return {'index': seed, 'id': f'onpolicy-{seed}', 'sha256': hashlib.sha256(raw).hexdigest(), 'skip': None,
@@ -174,22 +194,46 @@ def ok_path(stem):
     return Path(stem).parent / 'ok' / f'{Path(stem).name}.json'
 
 
-def complete(stem):
-    """The shard's ok record if every file matches it, else None."""
+def complete(stem, split=None, number=None):
+    """The shard's ok record, or None when it has none (a partial shard). A malformed record, one for another shard,
+    or a sealed shard whose files no longer match it refuses (fail closed; nothing sealed is deleted)."""
     ok = ok_path(stem)
     if not ok.is_file():
         return None
-    rec = json.loads(ok.read_text())
-    paths = shard_paths(stem)
-    if any(not p.is_file() or file_sha(p) != rec['sha256'][k] for k, p in paths.items()):
-        return None
+    try:
+        rec = json.loads(ok.read_text())
+        digests = {k: rec['sha256'][k] for k in SHARD_FILES}
+    except (ValueError, KeyError, TypeError) as exc:
+        raise Refused(f'{ok}: malformed ok record ({exc}); refusing to resume') from exc
+    if (split, number) != (None, None) and (rec.get('split'), rec.get('number')) != (split, number):
+        raise Refused(f'{ok}: the ok record names another shard')
+    for k, p in shard_paths(stem).items():
+        if not p.is_file() or file_sha(p) != digests[k]:
+            raise Refused(f'{ok}: sealed shard file {p.name} is missing or differs from its ok record')
     return rec
+
+
+def publish_ok(stem, rec):
+    """Write the ok record to a temporary file, then link it into place exclusively (never a torn or replaced ok)."""
+    final = ok_path(stem)
+    final.parent.mkdir(exist_ok=True)
+    tmp = final.parent / f'.{final.name}.{os.getpid()}.tmp'
+    with tmp.open('x') as stream:
+        json.dump(rec, stream)
+        stream.flush()
+        os.fsync(stream.fileno())
+    try:
+        os.link(tmp, final)
+    finally:
+        tmp.unlink()
 
 
 def clear_partial(stem):
     """Remove every file of an incomplete shard (it is played again from its seeds). Returns the names removed."""
     removed = []
-    for p in [*shard_paths(stem).values(), ok_path(stem)]:
+    if ok_path(stem).exists():
+        raise Refused(f'{ok_path(stem)} exists; a sealed shard is never cleared')
+    for p in shard_paths(stem).values():
         if p.exists():
             p.unlink()
             removed.append(p.name)
@@ -212,10 +256,22 @@ def write_complete_shard(np, out, split, number, seeds, results):
     rec = {'split': split, 'number': number, 'seeds': [seeds[0], seeds[-1]], 'rows': sidecar['rows'],
            'counts': counts, 'lineups': lineups, 'play_s': {k: round(v, 3) for k, v in play_s.items()},
            'sha256': {k: file_sha(p) for k, p in shard_paths(stem).items()}}
-    ok_path(stem).parent.mkdir(exist_ok=True)
-    with ok_path(stem).open('x') as stream:
-        json.dump(rec, stream)
+    publish_ok(stem, rec)
     return rec
+
+
+def check_goodsettler(results, probe):
+    """Refuse unless every GoodSettler seat of every game reports exactly the session's probed runtime identity
+    (engine sha256, torch and numpy versions, weights sha256, threads, source), and no other seat reports one."""
+    for r in results:
+        game = r['game']
+        expected = {str(p) for p, label in enumerate(game['seats']) if label == 'gs'}
+        runtimes = game.get('gs_runtimes') or {}
+        if set(runtimes) != expected:
+            raise Refused(f'seed {game["seed"]}: GoodSettler runtimes at positions {sorted(runtimes)}, '
+                          f'seated at {sorted(expected)}')
+        if any(ident != probe for ident in runtimes.values()):
+            raise Refused(f'seed {game["seed"]}: a GoodSettler seat ran another runtime than the session probe')
 
 
 def check_health(cfg, counts):
@@ -254,6 +310,12 @@ def external_identity(cfg):
     return probed
 
 
+def goodsettler_identity():
+    """This process's GoodSettler worker probe (``goodsettler.Worker`` refuses other source, weights or threads)."""
+    from tools.openhex import goodsettler
+    return dict(goodsettler.runtime(os.getpid()).identity)
+
+
 def session_identity(cfg, config_path, *, smoke):
     from catan_ai.engine import BACKEND
     from scripts.openhex_build import verify
@@ -266,7 +328,7 @@ def session_identity(cfg, config_path, *, smoke):
         raise Refused('reference engine differs from the declared OpenHex commit')
     return {'config_sha256': file_sha(config_path), 'seats': cfg['seats'], 'split': cfg['split'],
             'shard_games': cfg['shard_games'], 'source': source, 'openhex': engine,
-            'tiles': bind_ours_tiles(cfg), 'catanrl': external_identity(cfg)}
+            'tiles': bind_ours_tiles(cfg), 'catanrl': external_identity(cfg), 'goodsettler': goodsettler_identity()}
 
 
 def run(cfg, config_path, out, workers, *, max_shards=None, hours=None, smoke=False, log=print):
@@ -287,10 +349,12 @@ def run(cfg, config_path, out, workers, *, max_shards=None, hours=None, smoke=Fa
         with run_path.open('x') as stream:
             json.dump({'kind': DONE_KIND, 'identity': ident, 'declaration': cfg}, stream, indent=1)
     plan = shards_of(cfg)
+    for stale in (out / 'ok').glob('.*.tmp'):   # an ok record never linked into place: its shard is partial
+        stale.unlink()
     recs, todo = {}, []
     for split, number, first, offset in plan:
         stem = stem_of(out, split, number)
-        rec = complete(stem)
+        rec = complete(stem, split, number)
         if rec is None:
             removed = clear_partial(stem)
             if removed:
@@ -316,6 +380,7 @@ def run(cfg, config_path, out, workers, *, max_shards=None, hours=None, smoke=Fa
                 seeds = list(range(first, first + cfg['shard_games']))
                 t0 = time.monotonic()
                 results = list(pool.map(play, [(s, s - lo, cfg) for s in seeds], chunksize=1))
+                check_goodsettler(results, ident['goodsettler'])
                 rec = write_complete_shard(np, out, split, number, seeds, results)
                 recs[stem_of(out, split, number).name] = rec
                 written += 1

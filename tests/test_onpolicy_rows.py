@@ -73,29 +73,125 @@ def test_split_shards_and_seed_blocks():
     assert not [(lo, hi, s) for lo, hi, s in others for a, b, _ in mine if lo <= b and hi >= a]
 
 
-def _fake_shard(out, stem_name):
+def _fake_shard(out, stem_name, split='train', number=0):
     import onpolicy_rows as op
     stem = out / stem_name
     for kind, path in op.shard_paths(stem).items():
         path.write_bytes(kind.encode())
-    op.ok_path(stem).parent.mkdir(exist_ok=True)
-    op.ok_path(stem).write_text(json.dumps({'sha256': {k: hashlib.sha256(k.encode()).hexdigest()
-                                                       for k in op.SHARD_FILES}}))
+    op.publish_ok(stem, {'split': split, 'number': number,
+                         'sha256': {k: hashlib.sha256(k.encode()).hexdigest() for k in op.SHARD_FILES}})
     return stem
 
 
-def test_resume_counts_only_hash_matched_shards_and_clears_partials(tmp_path):
+def test_resume_counts_only_sealed_shards_and_clears_partials(tmp_path):
     import onpolicy_rows as op
     stem = _fake_shard(tmp_path, 'train-0000')
-    assert op.complete(stem) is not None
-    op.shard_paths(stem)['replays.jsonl.gz'].write_bytes(b'tampered')
-    assert op.complete(stem) is None
+    assert op.complete(stem, 'train', 0) is not None
+    assert not list((tmp_path / 'ok').glob('.*'))   # the temporary record is gone once linked
     partial = tmp_path / 'train-0001'
     op.shard_paths(partial)['npz'].write_bytes(b'half')
-    assert op.complete(partial) is None
+    assert op.complete(partial, 'train', 1) is None
     assert op.clear_partial(partial) == ['train-0001.npz'] and not list(tmp_path.glob('train-0001*'))
+    with pytest.raises(op.Refused, match='never cleared'):
+        op.clear_partial(stem)
+    with pytest.raises(FileExistsError):   # an ok record is never replaced
+        op.publish_ok(stem, {})
     # ok markers live outside the names the shard inventory globs (train_value_v2.iter_shards)
-    assert not [p for p in tmp_path.glob('train-*.json')]
+    assert {p.name for p in tmp_path.glob('train-*.json')} == {'train-0000.json'}   # the sidecar only
+
+
+def test_malformed_conflicting_or_tampered_ok_records_fail_closed_without_deleting(tmp_path):
+    import onpolicy_rows as op
+    stem = _fake_shard(tmp_path, 'train-0000')
+    with pytest.raises(op.Refused, match='another shard'):
+        op.complete(stem, 'train', 3)
+    op.shard_paths(stem)['replays.jsonl.gz'].write_bytes(b'tampered')
+    with pytest.raises(op.Refused, match='differs'):
+        op.complete(stem, 'train', 0)
+    torn = tmp_path / 'train-0002'
+    op.shard_paths(torn)['npz'].write_bytes(b'npz')
+    op.ok_path(torn).write_text('{"split": "train", "sha2')   # a torn ok record
+    with pytest.raises(op.Refused, match='malformed'):
+        op.complete(torn, 'train', 2)
+    assert op.shard_paths(torn)['npz'].exists() and op.ok_path(torn).exists()
+    assert op.shard_paths(stem)['npz'].exists()
+
+
+def _cyclic_rows(monkeypatch, seed, select, handoffs=64):
+    """game_rows on a synthetic replay of ``handoffs`` cyclic end_turns (seat = turn-order position k % 4); only the
+    native replay and the encoder are stubbed."""
+    import catanrl_value_rows as crl
+    from catan_ai import encoding, observation
+
+    class Game:
+        phase, winner, turn = 'actions', 0, 0
+
+    class Seats:
+        @staticmethod
+        def color(seat):
+            return f'c{seat}'
+
+    def native_replay(replay, on_end_turn):
+        game = Game()
+        for k in range(handoffs):
+            game.turn = k
+            on_end_turn(game, k % 4)
+        return game, Seats()
+
+    monkeypatch.setattr(crl, 'native_replay', native_replay)
+    monkeypatch.setattr(encoding, 'encode', lambda view, world: [0.0])
+    monkeypatch.setattr(observation.Observation, 'for_policy', staticmethod(lambda game, seat, stub: None))
+    replay = {'seed': seed, 'players': [{'color': f'c{s}', 'botId': f'b{s}'} for s in range(4)], 'winnerBotId': 'b0'}
+    rows, _ = crl.game_rows(replay, 4, lambda view: None, None, select=select)
+    return [seat for _, seat, *_ in rows]
+
+
+def test_row_selector_covers_every_position_of_every_lineup(monkeypatch):
+    import onpolicy_rows as op
+    raw = json.loads(DECL.read_text())
+    cfg = op.load_config(DECL, smoke_seat='vpto')
+    for split, (lo, _) in raw['split'].items():
+        new, old = {}, {}
+        for i in range(400):
+            seed = lo + i
+            name = op.lineup(cfg, seed, i)[0]
+            for seat in _cyclic_rows(monkeypatch, seed, op.row_selector(seed, 4)):
+                new[(name, seat)] = new.get((name, seat), 0) + 1
+            for seat in _cyclic_rows(monkeypatch, seed, None):   # the gs root's seed-offset selector
+                old[(name, seat)] = old.get((name, seat), 0) + 1
+        assert sum(new.values()) == sum(old.values()) == 400 * 16   # same budget: one row per 4 handoffs
+        assert len(old) == 4, f'{split}: the seed-offset selector aliases the lineup cycle: {sorted(old)}'
+        assert set(new) == {(n, p) for n in ('self', 'gs3', 'crl3') for p in range(4)}
+        for n, share in (('self', 200), ('gs3', 100), ('crl3', 100)):
+            for p in range(4):
+                assert abs(new[(n, p)] - share * 4) <= share * 4 * 0.25, (split, n, p, new[(n, p)])
+
+
+def _game(seed, seats, runtimes):
+    return {'game': {'seed': seed, 'seats': seats, 'gs_runtimes': runtimes}}
+
+
+def test_every_goodsettler_seat_must_report_the_session_probe():
+    import onpolicy_rows as op
+    probe = {'engine_sha256': 'e', 'torch': '2.5.1', 'numpy': '2.2.6', 'weights_sha256': 'w', 'threads': 1,
+             'source': 's'}
+    seats = ['gs', 'ours', 'gs', 'gs']
+    good = _game(1, seats, {'0': dict(probe), '2': dict(probe), '3': dict(probe)})
+    op.check_goodsettler([good, _game(2, ['ours'] * 4, {})], probe)
+    with pytest.raises(op.Refused, match='another runtime'):
+        op.check_goodsettler([_game(3, seats, {'0': probe, '2': {**probe, 'torch': '2.6.0'}, '3': probe})], probe)
+    with pytest.raises(op.Refused, match='seated at'):   # a missing identity refuses
+        op.check_goodsettler([_game(4, seats, {'0': probe, '2': probe})], probe)
+    with pytest.raises(op.Refused, match='seated at'):
+        op.check_goodsettler([_game(5, ['ours'] * 4, {'1': probe})], probe)
+
+
+def test_session_identity_pins_the_goodsettler_probe():
+    import inspect
+    import onpolicy_rows as op
+    src = inspect.getsource(op.session_identity) + inspect.getsource(op.run)
+    assert "'goodsettler': goodsettler_identity()" in src
+    assert "check_goodsettler(results, ident['goodsettler'])" in src
 
 
 def test_t19_is_t17w_plus_the_vpto_root_warm_from_t15c():
