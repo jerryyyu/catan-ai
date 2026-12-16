@@ -1,0 +1,500 @@
+{
+ "schema": "catan-value-tiles-v1",
+ "arm": "tiles",
+ "pt_sha256": "fe6641573efe46871bc3721e8af46b950f1832d4469c10eb0871d3fe2c738eb4",
+ "npz_sha256": "78b2384e271cf63ee5b73f6f50eeabaf56e2ad78233f68e5b62cc8d05163e752",
+ "source_run": "runs/value-t17w-v1 (ultra)",
+ "arrays": {
+  "mean": [
+   1324
+  ],
+  "parity_logit": [
+   456
+  ],
+  "parity_x": [
+   456,
+   1324
+  ],
+  "sd": [
+   1324
+  ],
+  "tidx": [
+   19,
+   116
+  ],
+  "types": [
+   24
+  ],
+  "w:encoder.layers.0.linear1.bias": [
+   256
+  ],
+  "w:encoder.layers.0.linear1.weight": [
+   256,
+   128
+  ],
+  "w:encoder.layers.0.linear2.bias": [
+   128
+  ],
+  "w:encoder.layers.0.linear2.weight": [
+   128,
+   256
+  ],
+  "w:encoder.layers.0.norm1.bias": [
+   128
+  ],
+  "w:encoder.layers.0.norm1.weight": [
+   128
+  ],
+  "w:encoder.layers.0.norm2.bias": [
+   128
+  ],
+  "w:encoder.layers.0.norm2.weight": [
+   128
+  ],
+  "w:encoder.layers.0.self_attn.in_proj_bias": [
+   384
+  ],
+  "w:encoder.layers.0.self_attn.in_proj_weight": [
+   384,
+   128
+  ],
+  "w:encoder.layers.0.self_attn.out_proj.bias": [
+   128
+  ],
+  "w:encoder.layers.0.self_attn.out_proj.weight": [
+   128,
+   128
+  ],
+  "w:encoder.layers.1.linear1.bias": [
+   256
+  ],
+  "w:encoder.layers.1.linear1.weight": [
+   256,
+   128
+  ],
+  "w:encoder.layers.1.linear2.bias": [
+   128
+  ],
+  "w:encoder.layers.1.linear2.weight": [
+   128,
+   256
+  ],
+  "w:encoder.layers.1.norm1.bias": [
+   128
+  ],
+  "w:encoder.layers.1.norm1.weight": [
+   128
+  ],
+  "w:encoder.layers.1.norm2.bias": [
+   128
+  ],
+  "w:encoder.layers.1.norm2.weight": [
+   128
+  ],
+  "w:encoder.layers.1.self_attn.in_proj_bias": [
+   384
+  ],
+  "w:encoder.layers.1.self_attn.in_proj_weight": [
+   384,
+   128
+  ],
+  "w:encoder.layers.1.self_attn.out_proj.bias": [
+   128
+  ],
+  "w:encoder.layers.1.self_attn.out_proj.weight": [
+   128,
+   128
+  ],
+  "w:encoder.layers.2.linear1.bias": [
+   256
+  ],
+  "w:encoder.layers.2.linear1.weight": [
+   256,
+   128
+  ],
+  "w:encoder.layers.2.linear2.bias": [
+   128
+  ],
+  "w:encoder.layers.2.linear2.weight": [
+   128,
+   256
+  ],
+  "w:encoder.layers.2.norm1.bias": [
+   128
+  ],
+  "w:encoder.layers.2.norm1.weight": [
+   128
+  ],
+  "w:encoder.layers.2.norm2.bias": [
+   128
+  ],
+  "w:encoder.layers.2.norm2.weight": [
+   128
+  ],
+  "w:encoder.layers.2.self_attn.in_proj_bias": [
+   384
+  ],
+  "w:encoder.layers.2.self_attn.in_proj_weight": [
+   384,
+   128
+  ],
+  "w:encoder.layers.2.self_attn.out_proj.bias": [
+   128
+  ],
+  "w:encoder.layers.2.self_attn.out_proj.weight": [
+   128,
+   128
+  ],
+  "w:encoder.layers.3.linear1.bias": [
+   256
+  ],
+  "w:encoder.layers.3.linear1.weight": [
+   256,
+   128
+  ],
+  "w:encoder.layers.3.linear2.bias": [
+   128
+  ],
+  "w:encoder.layers.3.linear2.weight": [
+   128,
+   256
+  ],
+  "w:encoder.layers.3.norm1.bias": [
+   128
+  ],
+  "w:encoder.layers.3.norm1.weight": [
+   128
+  ],
+  "w:encoder.layers.3.norm2.bias": [
+   128
+  ],
+  "w:encoder.layers.3.norm2.weight": [
+   128
+  ],
+  "w:encoder.layers.3.self_attn.in_proj_bias": [
+   384
+  ],
+  "w:encoder.layers.3.self_attn.in_proj_weight": [
+   384,
+   128
+  ],
+  "w:encoder.layers.3.self_attn.out_proj.bias": [
+   128
+  ],
+  "w:encoder.layers.3.self_attn.out_proj.weight": [
+   128,
+   128
+  ],
+  "w:glob.bias": [
+   128
+  ],
+  "w:glob.weight": [
+   128,
+   20
+  ],
+  "w:head.bias": [
+   1
+  ],
+  "w:head.weight": [
+   1,
+   128
+  ],
+  "w:kind": [
+   3,
+   128
+  ],
+  "w:norm.bias": [
+   128
+  ],
+  "w:norm.weight": [
+   128
+  ],
+  "w:player.bias": [
+   128
+  ],
+  "w:player.weight": [
+   128,
+   27
+  ],
+  "w:pos": [
+   24,
+   128
+  ],
+  "w:tile.bias": [
+   128
+  ],
+  "w:tile.weight": [
+   128,
+   116
+  ]
+ },
+ "params": 555009,
+ "epoch": 0,
+ "val_bce": 0.459198156173123,
+ "epochs": null,
+ "train_identity": {
+  "original": {
+   "identity": "357454ad9f771952b02214b8efc4ee95aa0254efb9720b00368d7b460d6111fd",
+   "arrays_sha256": "48728ccdea17d682fedf50b3e01619adfdd561d5efd2a056d7f081fb639d861d",
+   "done_sha256": "b3f19f7b636aa8f4e0846cf3e6eaa2f2602800c112ab8c725c5fba02d41c27a8"
+  },
+  "onpolicy": {
+   "identity": "a76c571d8551e528dfb40faf4e57edf050943318830b6da54e9194416b1b9f25",
+   "arrays_sha256": "8790100db9f0ca77c00e7227f7ad20614604315f427603c3cc63c82567ba2795",
+   "done_sha256": "0def7a526eb0c198780057948aaf0a4175f97cf25cd4e55b9cd79a3dd2707602"
+  },
+  "t13": {
+   "identity": "b9d30fd7871c966ba1260320b7c85b0321766d37658445f9faccd141f697cf4c",
+   "arrays_sha256": "dbe3335fc23c4e1003436c693834c5f9118f5ef89b3363f0e23889e08c3b324a",
+   "done_sha256": "bbed2a2f5146c31ad2e3e3852102d362af9c8f769c3e0e50ba31b86fd2d8f5ea"
+  },
+  "t10": {
+   "identity": "3f6cfd54406f421d8bf70f54452a50c2dd52d8d2afe4392ed3c7e44bd4c2cc1d",
+   "arrays_sha256": "cfc738ba1ec557d07a02767d1d4d5e5ce8f9db91bc4e43df11747d6d98fa913f",
+   "done_sha256": "1c273d59e0dca1ff2efe23b90721f2107dd47454368e807007443976569d896a"
+  },
+  "t14a": {
+   "identity": "0e97c46e5c42913ac04b32e6851a69af2c87e26af35846e998469c759b4687f8",
+   "arrays_sha256": "4747d5772415f7218e4a142edc6e532eaa84a67c8ec15c41970bed12fa5b6ad0",
+   "done_sha256": "cc45c92acdaf70c5608f797ce2e5505b021a16f5211ab5b8efdad1d704e7a76a"
+  },
+  "t14b": {
+   "identity": "5790a393231c744ac7a6c373d3fe89151f6943734f37b5ed296e10a1e570c91d",
+   "arrays_sha256": "4e7e4152f2155a1fb1ff5cf0b00384700add1e61e2c0d8919224e0622fc3040b",
+   "done_sha256": "af52e1edd817476b702506c986ceb8f2885942dc1f604d1883135eca34bad932"
+  },
+  "catanrl": {
+   "identity": "ecf33be9df53b7b945aa3905c3c30c16a85cd176534643afae8b2f3d57726654",
+   "arrays_sha256": "92fc34a5be3a6f3051fdc1c85716da1c3520c4818780a9fc849c4982173b324a",
+   "done_sha256": "7ca4e4ad6a10c245e6634351743cd30d3fbc29074cca5557cb062a321d7e807e"
+  },
+  "catanrl_all": {
+   "identity": "15f34070f900c4a4716f20d77b3da4631c6d1b0f331aab5ea01957851cea4ef1",
+   "arrays_sha256": "286fbfe5027aee437cdfa8b50831f8d413c23a8ca1d53c1e67436766b5ac29e6",
+   "done_sha256": "52a8fe7a17c444d26f7e6a4394c61c3856b2620a3d587f1b655328ee15ce2591"
+  },
+  "gs": {
+   "identity": "10e91a62dc1b00445a20e78bfbcb22b2490070da5442d3a29a9d2779413296a0",
+   "arrays_sha256": "93426e49df16a1ba5b83890031e9e78c072e8c3181a3126a13d0604f6f5a0389",
+   "done_sha256": "587dabb71cc223bd1e0d01d847cab356a87ac5bcb130e29e6c8d812680461853"
+  }
+ },
+ "train_seconds": null,
+ "config": {
+  "name": "value-t17w",
+  "status": "predeclared",
+  "status_note": "Declared 2026-12-15 before any t17w training and before t17 trained. Every precondition exists (value-data-gs pinned DONE, t15c.pt and t16.pt on ultra, hashed read-only 2026-12-15); it becomes 'ready' after Codex review. Runs after t17, alone on ultra with Darkbloom paused (memory_note).",
+  "stage": "offline gate (T17w: warm start from the served value net t15c, one joint pass over the full t17 mix with full replay; shengji RT4's recipe, stage A only)",
+  "decision": "Jerry 2026-12-15: 'queue a warm start model training with new data'. Coordinator 2026-12-15: follow shengji's warm-start recipe (warm from the served model, one joint pass over the full old mix plus every new row, then a head polish).",
+  "evidence": {
+   "shengji": "~/Projects/shengji AI_POLICIES.md lines 296-302 and docs/atlas_v2/atlas_v2.html (release table rows 24 RT4 and 25 RT5; AI_POLICIES.md lines 94-95 carry the same rows): RT4 = warm from the all-data model, one joint pass over RT2's 39.76M-row mix plus every UT-GEN2 row of the 500k-round cut, then the head polish; confirmed +0.0612 [+0.0510, +0.0712] vs release 54 as served. On the same new cut: warm with replay of the full old mix +0.0355 [+0.008, +0.064] vs fine-tune on the new rows alone +0.008 [-0.0185, +0.0345] (null). RT5 again warm from the served release-55 model, polished and selected at epoch 7: +0.04745 confirmed. Earlier warm-started generations on a weak base were null.",
+   "catan": "T8 (warm) vs T9 (scratch): both passed, scratch promoted. t12a (warm, same size) +1.0 not significant vs t12s (scratch) +1.6 passed; t12b (warm +2 layers) +2.3 passed (docs/POLICIES.md). Unified-lane warm continuations on recent rows alone showed recency bias. Hence: full replay of every t17 root, never the gs rows alone."
+  },
+  "init": {
+   "arm": "t15c",
+   "declaration": "value-t15c.json",
+   "pt": "value-t15c-v1/t15c.pt",
+   "pt_sha256": "dce6ef54d6db923b0b4d42462347261780f0d99cad91f26e2eb754e3e84983aa",
+   "npz_sha256": "e4781540472d6ea5e830e7102cd00ebe7688455c78af0157fd9269680ebee5a9",
+   "choice": "t15c, the SERVED value net (Release 15 and the current release; scripts/value_swap_seat.PINS['checkpoints/value-t15c'] source .pt; ultra runs/value-t15c-v1/t15c.pt hashed read-only 2026-12-15 = this pin). Reason: shengji's warm starts that worked (RT2->RT4->RT5) each started from the served model; t16 is offline-equivalent to t15c (non-inferior, not shown better), has no swap or held-out result, and is t17w's gate control, so starting from t15c keeps the init and the gate control distinct. t15c's training rows (every native root plus catanrl) are a subset of the t17 mix, so the pass replays all of them.",
+   "check": "scripts/value_arms.py load_init refuses an init whose sha256 differs from pt_sha256, or that is not a full non-smoke t15c checkpoint trained under value-t15c.json (byte-equal config). The checkpoint records init_from_sha256 = pt_sha256 and value_arms_gate refuses a t17w checkpoint that does not.",
+   "note": "loaded at t15c's own size (the t12s tiles size) with its standardization (mean, sd), as t15a/p15w load their reference"
+  },
+  "reference": {
+   "pt": "value-t12-v1/t12s.pt",
+   "pt_sha256": "570f2b3db7d51c02ab67ecb16c890b06bd8507a0e1f186b05d332f42d89bbb6e",
+   "npz_sha256": "ce4d40a8f3fced3ef6fee01082f67c4a50dfc12e1e3374818588cbcad26a7b3e",
+   "note": "the served t12s (src/catan_ai/value_arms_serving.py T12_ARMS['t12s'] pt sha; RELEASE_NPZ['t12s'] npz, the value net of the served P1+E+T+t12s, release row 12, and of T14's producing policy). t15a warm-starts from it (weights, size and standardization); every arm is gated against it on the same rows."
+  },
+  "out_dir": "value-t17w-v1",
+  "storage": "compact-u8f16",
+  "storage_note": "as value-t17.json: compact-u8f16, the integer-column split derived from the same loaded rows.",
+  "roots": {
+   "original": {
+    "shards": "value-v2-100k-shards",
+    "declaration": "value-v2-100k.json"
+   },
+   "onpolicy": {
+    "shards": "value-v2-tiles-shards",
+    "declaration": "value-v2-tiles.json"
+   },
+   "t13": {
+    "shards": "value-data-t13-shards",
+    "declaration": "value-data-t13.json"
+   },
+   "t10": {
+    "shards": "value-v2-t10-shards",
+    "declaration": "value-v2-t10.json"
+   },
+   "t14a": {
+    "shards": "value-data-t14a-shards",
+    "declaration": "value-data-t14a.json"
+   },
+   "t14b": {
+    "shards": "value-data-t14b-shards",
+    "declaration": "value-data-t14b.json"
+   },
+   "catanrl": {
+    "shards": "value-data-catanrl-tiles",
+    "declaration": "value-data-catanrl-tiles.json"
+   },
+   "catanrl_all": {
+    "shards": "value-data-catanrl-tiles-all",
+    "declaration": "value-data-catanrl-tiles-all.json",
+    "validation_games": 0
+   },
+   "gs": {
+    "shards": "value-data-gs",
+    "declaration": "value-data-gs.json",
+    "pin": {
+     "arrays_sha256": "c527c4c682ef47fb28beee66197164c1142fc5aae5e34320bbb8f772539419b0",
+     "done_sha256": "587dabb71cc223bd1e0d01d847cab356a87ac5bcb130e29e6c8d812680461853"
+    },
+    "rows": {
+     "train": 2112605,
+     "test": 111442
+    }
+   }
+  },
+  "roots_note": "value-t17.json's roots byte for byte (same shards, same gs pin, same validation blocks).",
+  "selection": [
+   "original",
+   "onpolicy",
+   "t13",
+   "t10",
+   "t14a",
+   "t14b"
+  ],
+  "selection_note": "the epoch is chosen on the same native validation rows as t15s (the last 5,000 train games of each native root); catanrl validation rows (its last 5,000 train games) are held out of the fit but never choose the epoch",
+  "common": {
+   "optimizer": "adamw",
+   "learning_rate": 0.0007,
+   "weight_decay": 0.05,
+   "schedule": "cosine",
+   "warmup_fraction": 0.03,
+   "augment": "one of the 12 hex symmetries per row per batch (encoder-v2 permutation applied before any structuring)",
+   "epochs": 12,
+   "batch": 4096,
+   "validation_games": 5000,
+   "seed": 0,
+   "epoch_selection": "lowest validation BCE of P(I win) on the last 5,000 train games of every selection root; never test"
+  },
+  "arms": {
+   "t17w": {
+    "purpose": "stage A of shengji's warm-start recipe: t15c's weights and standardization, one joint pass (1 epoch) over the full t17 mix (every t16 root plus gs, full replay) at a fine-tune learning rate",
+    "data": [
+     "original",
+     "onpolicy",
+     "t13",
+     "t10",
+     "t14a",
+     "t14b",
+     "catanrl",
+     "catanrl_all",
+     "gs"
+    ],
+    "init_from": "init",
+    "common": {
+     "learning_rate": 0.0003,
+     "epochs": 1
+    }
+   }
+  },
+  "recipe_note": "Inherited unchanged from value-t17.json common: AdamW, weight decay .05, cosine schedule with 3% linear warmup (warmup_fraction .03, here of one epoch's ~8,900 steps), batch 4096, one of 12 hex symmetries per row per batch, seed 0, validation = last 5,000 train games per root, held out of the fit. Changed for the warm pass: peak lr 3e-4 (scratch 7e-4; t15a/p15w fine-tunes used 2e-4) and 1 epoch (shengji 'one joint pass'). With one epoch the epoch choice is trivial; the native validation BCE of that epoch is still recorded. The validation rows are the same as t17's.",
+  "head_polish": {
+   "status": "not declared here (follow-on)",
+   "note": "shengji follows the joint pass with a head polish (RT4, RT5 'polished and selected at epoch 7') on a seeded sample. scripts/value_arms.py has no head-only (frozen trunk) mode; the tiles net's readout is norm + head (arch_bakeoff). Building one is a new feature, so stage B is a separately declared follow-on after this stage A's gate, with epoch selection on the same native validation rows."
+  },
+  "gate": {
+   "reference_note": "t17w vs the served t12s on the same rows exactly as value-t17.json gates t17 (tests, all_arms, capacity), plus t17w vs t16 (the matched control, value-t17.json's gate.control unchanged) on every native test root; game-clustered bootstrap, 1000 resamples, seed 31, one-sided 1st-percentile lower bound (scripts/value_arms_gate.py, unchanged settings).",
+   "tests": {
+    "original": -0.005,
+    "onpolicy": -0.005,
+    "t13": -0.005,
+    "t10": -0.005,
+    "t14b": 0.0
+   },
+   "all_arms": {
+    "original_test_lcb_gt": -0.005,
+    "onpolicy_test_lcb_gt": -0.005,
+    "xeval_margin": 0.002,
+    "xeval": "scripts/cross_eval_arch.py on runs/pv2-test-v2 (both receipts from this tree, no TTA, corpus recomputed): new pick - served >= reference pick - served - margin, new receipt eligible"
+   },
+   "capacity_arms": {
+    "arms": [
+     "t17w"
+    ],
+    "gain_root": "t14b",
+    "gain_lcb_gt": 0.0
+   },
+   "control": {
+    "arm": "t16",
+    "declaration": "value-t16.json",
+    "tests": {
+     "original": -0.005,
+     "onpolicy": -0.005,
+     "t13": -0.005,
+     "t10": -0.005,
+     "t14b": -0.005
+    },
+    "note": "non-inferiority on all five native test roots: AUC(t17w) - AUC(t16) lower bound > -0.005 on each (the T15/T16/T17 margin). t16 is the gate control, not the init: t17w starts from t15c, so this also asks whether one joint pass from the served net is at least as good as t16's from-scratch fit on the same native rows.",
+    "pt_sha256": "d342fcafea4768f929dac0eba07bc17c93c3ab1741aa0417490fffda63fcbdd1",
+    "receipts": {
+     "note": "ultra runs/value-t16-v1 (t16 trained at source revision 7c999f2, config_sha256 4b4fb579... = value-t16.json here); t16-gate.json pass: true. scripts/value_arms_gate.load_control refuses a control .pt whose sha256 differs from pt_sha256.",
+     "t16-train.json": "248bae7a8ad1d544ec54e1bf8641df6407a69ea91fb1d4bc62c7d9d2ca23404f",
+     "t16-gate.json": "d1d13ea63dfb20f57b2d5d1037105f2e60ba35e8996005b51bbfd84c0ea79f1b",
+     "t16-t14b-check.json": "b1cbce3a0556c2a4c10d73ee5443d41568ec4d4540da8d553347670fb5fdb662",
+     "t16-xeval.json": "4addd4d0fe7f2c7967718d2080caacdd436ae39096d3a593dc854541b3fce4e3",
+     "reference-xeval.json": "1a72a45b121468acf8a1d5ace54ba397b617a5cbdc6082c8de37cc3be466672a"
+    }
+   },
+   "reported_tests": [
+    "catanrl",
+    "gs"
+   ],
+   "reported_note": "catanrl test (corpus final test, 20,000 games, never trained on) and gs test (value-data-gs test block, 5,000 games, never trained on) reported descriptively vs t12s and vs t16, never gated. The gs test is descriptive while GoodSettler fidelity is unmeasured out of sample.",
+   "selection": "t17w goes to the live screen only if it passes every check here (t12s tests, all_arms, capacity, and non-inferiority to t16 on all five native tests). The comparison with t17 never decides it. Fixed now.",
+   "reported": [
+    "test AUC, log loss, ECE10 on every native test root, the catanrl test and the gs test",
+    "paired AUC differences vs t12s and vs t16 with their lower bounds",
+    "params, chosen epoch, train seconds, peak RSS, the storage block (integer columns and digests, bytes per row)",
+    "paired AUC differences vs t17 (compare block) or 'pending'",
+    "init_from_sha256 (must equal init.pt_sha256; the gate refuses otherwise)"
+   ],
+   "on_fail": "recorded; t17w is not entered in the combined R16 screen; the release keeps its value net",
+   "on_pass": "not a promotion: it makes t17w eligible for the combined Release 16 screen (screen_note).",
+   "compare": {
+    "arm": "t17",
+    "declaration": "value-t17.json",
+    "tests": [
+     "original",
+     "onpolicy",
+     "t13",
+     "t10",
+     "t14b",
+     "catanrl",
+     "gs"
+    ],
+    "receipt": "t17-gate.json",
+    "note": "DESCRIPTIVE ONLY, never a check: t17w vs t17 (t16's recipe from scratch on the same rows) paired on every native test, the catanrl test and the gs test; the gate receipt's compare block also records t17-gate.json's pass and model sha256. If ~/catan-rank/runs/value-t17-v1/t17.pt does not exist when this gate runs, the receipt records compare.status 'pending' and the comparison is rerun as a reported addendum once t17 is trained (scripts/value_arms_gate.py load_compare; the checkpoint is checked as a full t17 under value-t17.json with its training roots)."
+   }
+  },
+  "order": "ultra, after t17 (value-t17.json) has trained, never concurrently: (1) python scripts/value_arms.py --config experiments/value-t17w.json --arm t17w --runs ~/catan-rank/runs --out ~/catan-rank/runs/value-t17w-v1 --device mps, launched through scripts/cython_run.py, with Darkbloom paused and nothing else on ultra; (2) cross_eval_arch t17w-xeval, then value_arms_gate.py --config experiments/value-t17w.json --arm t17w (compare reads runs/value-t17-v1/t17.pt and t17-gate.json if present, else pending); (3) on PASS, export t17w for the combined R16 screen (screen_note).",
+  "memory_note": "Same rows and storage as t17, so the same projection: peak ~64.90 GB (60.45 GiB) on 37,508,781 loaded rows (value-t17.json memory_note, from t16's measured 61.25 GB peak at ~1,730 B/row). The init checkpoint adds megabytes. Headroom with Darkbloom paused ~20 GB of the ~85 GB usable. Launch rule: pause Darkbloom (literal-PID SIGSTOP), no concurrent screen, data generation or t17 run on ultra.",
+  "cost_note": "Training 1 epoch of ~36.5M fit rows: 1/12 of t17's ~7,200 s = ~600 s (~10 min) on ultra MPS, plus loading (~11-13 min for the compact passes) and the init load: ~25 min wall. Gate as t17 (minutes) plus cross_eval_arch. If stage A is extended to 2 epochs in a later declaration, add ~10 min.",
+  "note": "Predeclared 2026-12-15 before t17 or t17w trained. value-t17.json is unchanged; t17w is its own family (one arm), so no multiplicity correction against t17. Weights stay local.",
+  "screen_note": "No swap-screen config is declared here (coordinator relaying Jerry, 2026-12-15: all model screens now run on top of Release 16 = R15 + value-net trade answers, held-out PASS, branch claude/r16-candidate at d14e262). The live screen is one combined R16-based screen (R16+t16 / R16+t17 / R16+t17w / R16+policy head, each vs the shared R16 control), declared with its seeds, power and multiplicity in its own PR. t17w enters it only after passing the offline gate here."
+ },
+ "torch_version": "2.15.0",
+ "probe": {
+  "seed": 20261108,
+  "random_rows": 64,
+  "game_seed": 2690000,
+  "rows": 456
+ },
+ "value_arm": "t17w",
+ "phase_vec_dropped": false,
+ "init_from_sha256": "dce6ef54d6db923b0b4d42462347261780f0d99cad91f26e2eb754e3e84983aa",
+ "producer_source_revision": "227d684ee5d5bf482800747e0d2b395fd6a49f34",
+ "parity_max_abs_diff": 1.5489187745743038e-06
+}

@@ -171,10 +171,49 @@ def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
             'qualification': qualification}
 
 
+GOODSETTLER_SEAT = 'plugin:tools.openhex.goodsettler:make'
+GOODSETTLER_ARGS = ('uniform',)   # the seat that cleared the legality and fidelity gates (tools/openhex/GOODSETTLER.md)
+
+
+def _goodsettler_seats(config: dict) -> list[str]:
+    specs = {spec for m in config['matchups'] for spec in [m['candidate'], *m['opponents']]}
+    return sorted(spec for spec in specs if spec == GOODSETTLER_SEAT or spec.startswith(GOODSETTLER_SEAT + ':'))
+
+
+def admit_goodsettler(config: dict) -> tuple[dict, dict]:
+    """(the config ``arena.admit`` sees, {spec: sealed policy}) for a DEV config with GoodSettler opponents.
+
+    ``arena.admit`` admits a plugin seat only by a declared artifact stem (and the pinned catanrl seat); its source is
+    a pinned Release 13 dependency (``hybrid_serving.DEPENDENCIES``), so the GoodSettler seat is admitted here: only
+    the validated argument (``GOODSETTLER_ARGS``), only as an opponent, and only after this process's GoodSettler
+    worker has verified its pinned source and weights (``goodsettler.runtime``), whose identity is sealed per spec. Every other
+    seat, the artifacts and the power go through ``arena.admit`` unchanged on the config without the GoodSettler
+    opponents; the games still play the full declared lineups."""
+    seats = _goodsettler_seats(config)
+    if not seats or config.get('role') != 'dev':
+        return config, {}
+    for spec in seats:
+        if spec[len(GOODSETTLER_SEAT) + 1:] not in GOODSETTLER_ARGS:
+            raise AdmissionRefused(f'{spec}: only the validated GoodSettler seat {GOODSETTLER_ARGS} is admitted')
+    if any(m['candidate'] in seats for m in config['matchups']):
+        raise AdmissionRefused('a GoodSettler seat is admitted only as an opponent')
+    from tools.openhex import goodsettler
+    try:
+        ident = goodsettler.runtime(os.getpid()).identity   # Worker() refuses other source, weights or threads
+    except (OSError, ValueError, RuntimeError, TimeoutError) as exc:
+        raise AdmissionRefused(f'{seats[0]}: {exc}') from exc
+    rest = dict(config, matchups=[dict(m, opponents=[o for o in m['opponents'] if o not in seats])
+                                  for m in config['matchups']])
+    return rest, {spec: {'goodsettler': dict(ident)} for spec in seats}
+
+
 def admit_with_tiles(config: dict) -> dict | None:
-    """``admit`` after ``bind_tiles``; a declaring config's record carries ``tiles``."""
+    """``admit`` after ``bind_tiles``; a declaring config's record carries ``tiles`` (and its GoodSettler seats)."""
     tiles = bind_tiles(config)
-    record = admit(config)
+    rest, goodsettler = admit_goodsettler(config)
+    record = admit(rest)
+    if record is not None and goodsettler:
+        record['policies'].update(goodsettler)
     if tiles is not None:
         if record is None:
             raise AdmissionRefused('a tiles declaration must be a DEV config')
