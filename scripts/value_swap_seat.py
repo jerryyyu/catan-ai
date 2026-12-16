@@ -22,7 +22,8 @@ must run float32 on Accelerate or construction raises. ``scripts/openhex_arena.b
 
 The base constructors load two value nets this seat never scores with: T9 (``ValueArmPlanner.__init__``) and the
 released T12s (``OpenHexTunedP1T12sPlanner.__init__``), both replaced by the swapped net. ``_build`` therefore runs the
-base constructor under ``_legacy_nets_deferred``: those two stems resolve to a ``DeferredNet`` that carries only the
+base constructor under ``_legacy_nets_deferred``: in the constructing thread only (a ContextVar the loader wrapper
+consults; other threads and later calls load as before), those two stems resolve to a ``DeferredNet`` that carries only the
 committed ``.meta.json`` (so every pin check in the constructors, which reads ``meta``, runs unchanged) and raises on
 any other use. Their ``.npz`` files need not exist. The swapped net is loaded first, and the finished planner is checked
 to hold no deferred net. Constructor, RNG draws, P1 setup net and everything else are the base's own; no pinned file is
@@ -31,6 +32,8 @@ touched.
 from __future__ import annotations
 
 from contextlib import contextmanager
+from contextvars import ContextVar
+import functools
 import hashlib
 import json
 from pathlib import Path
@@ -125,7 +128,10 @@ def _base(base: str, rng):
 
 # The value nets the base constructors load and ``_build`` immediately replaces (module docstring).
 LEGACY_STEMS = frozenset(str((ROOT / 'checkpoints' / f'value_tiles_va_{arm}').resolve()) for arm in ('t9', 't12s'))
-_DEFER_LOCK = threading.Lock()
+# Set only inside ``_legacy_nets_deferred`` and only in the constructing thread/context: a ContextVar is not inherited
+# by other threads (ThreadPoolExecutor workers start from an empty context), so concurrent ordinary loads never defer.
+_DEFERRING: ContextVar[bool] = ContextVar('value_swap_defer_legacy', default=False)
+_INSTALL_LOCK = threading.Lock()
 
 
 class DeferredNet:
@@ -139,24 +145,38 @@ class DeferredNet:
         raise RuntimeError(f'{self.stem}: deferred legacy net used ({name}); the value-swap seat must replace it')
 
 
+def _install_deferring_loader():
+    """Wrap ``catan_ai.tiles_value.load_tiles_value_net`` once (the constructors import it at call time). The wrapper
+    calls the original with the same arguments unless ``_DEFERRING`` is set in the caller's own context and the stem
+    is one of LEGACY_STEMS, so any other thread, and any retained reference called outside the context, gets exactly
+    the original loader's result."""
+    from catan_ai import tiles_value
+    with _INSTALL_LOCK:
+        current = tiles_value.load_tiles_value_net
+        if getattr(current, '_value_swap_original', None) is not None:
+            return
+
+        @functools.wraps(current)
+        def load(*args, **kw):
+            if _DEFERRING.get():
+                stem = Path(args[0] if args else kw.get('stem', tiles_value.TILES_V1)).resolve()
+                if str(stem) in LEGACY_STEMS:
+                    return DeferredNet(stem)
+            return current(*args, **kw)
+
+        load._value_swap_original = current
+        tiles_value.load_tiles_value_net = load
+
+
 @contextmanager
 def _legacy_nets_deferred():
-    """Resolve the LEGACY_STEMS to ``DeferredNet`` in ``catan_ai.tiles_value.load_tiles_value_net`` (the constructors
-    import it at call time); every other stem loads as before."""
-    from catan_ai import tiles_value
-    with _DEFER_LOCK:
-        real = tiles_value.load_tiles_value_net
-
-        def load(stem=tiles_value.TILES_V1, **kw):
-            if str(Path(stem).resolve()) in LEGACY_STEMS:
-                return DeferredNet(Path(stem).resolve())
-            return real(stem, **kw)
-
-        tiles_value.load_tiles_value_net = load
-        try:
-            yield
-        finally:
-            tiles_value.load_tiles_value_net = real
+    """Within this context, in this thread only, LEGACY_STEMS load as ``DeferredNet``; every other load is unchanged."""
+    _install_deferring_loader()
+    token = _DEFERRING.set(True)
+    try:
+        yield
+    finally:
+        _DEFERRING.reset(token)
 
 
 def _build(stem: str, rng, dtype: str | None, base: str = R13_BASE):

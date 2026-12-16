@@ -25,16 +25,72 @@ def test_deferred_net_carries_committed_meta_and_refuses_use():
         net.logits([])
 
 
-def test_only_legacy_stems_are_deferred(monkeypatch):
+def _fake_loader(monkeypatch):
+    """Replace the real loader with a recorder (the deferral wrapper then installs around it, and is removed with it)."""
     from catan_ai import tiles_value
     loaded = []
-    monkeypatch.setattr(tiles_value, 'load_tiles_value_net', lambda stem=None, **kw: loaded.append(stem) or 'real')
-    real = tiles_value.load_tiles_value_net
+
+    def fake(stem=None, **kw):
+        loaded.append(Path(stem))
+        return ('real', Path(stem).name)
+
+    monkeypatch.setattr(tiles_value, 'load_tiles_value_net', fake)
+    return tiles_value, loaded
+
+
+def test_only_legacy_stems_are_deferred(monkeypatch):
+    tiles_value, loaded = _fake_loader(monkeypatch)
     with vs._legacy_nets_deferred():
         for arm in ('t9', 't12s'):
             assert isinstance(tiles_value.load_tiles_value_net(ROOT / f'checkpoints/value_tiles_va_{arm}'), vs.DeferredNet)
-        assert tiles_value.load_tiles_value_net(ROOT / 'checkpoints/value_tiles_va_p1') == 'real'
-    assert tiles_value.load_tiles_value_net is real and loaded == [ROOT / 'checkpoints/value_tiles_va_p1']
+        assert tiles_value.load_tiles_value_net(ROOT / 'checkpoints/value_tiles_va_p1') == ('real', 'value_tiles_va_p1')
+    assert loaded == [ROOT / 'checkpoints/value_tiles_va_p1']
+    # outside the context the installed wrapper is the original loader
+    assert tiles_value.load_tiles_value_net(ROOT / 'checkpoints/value_tiles_va_t9') == ('real', 'value_tiles_va_t9')
+
+
+def test_other_threads_and_retained_loaders_get_real_nets(monkeypatch):
+    """Codex HOLD on #495 @dcf07cc6: deferral is confined to the constructing thread and context."""
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+    tiles_value, _ = _fake_loader(monkeypatch)
+    stems = [ROOT / f'checkpoints/value_tiles_va_{arm}' for arm in ('t9', 't12s')]
+    inside, release = threading.Event(), threading.Event()
+    with ThreadPoolExecutor(2) as pool:
+        def construct():
+            with vs._legacy_nets_deferred():
+                retained = tiles_value.load_tiles_value_net
+                assert all(isinstance(retained(s), vs.DeferredNet) for s in stems)
+                inside.set()
+                release.wait(10)
+            return retained
+
+        constructing = pool.submit(construct)
+        assert inside.wait(10)
+        concurrent = [tiles_value.load_tiles_value_net(s) for s in stems]   # main thread, during construction
+        other = pool.submit(lambda: [tiles_value.load_tiles_value_net(s) for s in stems]).result(10)
+        release.set()
+        retained = constructing.result(10)
+    expected = [('real', s.name) for s in stems]
+    assert concurrent == expected and other == expected
+    assert [retained(s) for s in stems] == expected   # a reference kept from inside the context, called later
+
+
+def test_concurrent_real_t12s_load_is_the_real_net():
+    stem = ROOT / 'checkpoints' / 'value_tiles_va_t12s'
+    if not Path(f'{stem}.npz').exists():
+        pytest.skip('local T12s export absent')
+    pytest.importorskip('numpy')
+    from concurrent.futures import ThreadPoolExecutor
+    from catan_ai import tiles_value
+    with vs._legacy_nets_deferred():
+        assert isinstance(tiles_value.load_tiles_value_net(stem), vs.DeferredNet)
+        with ThreadPoolExecutor(1) as pool:
+            net = pool.submit(tiles_value.load_tiles_value_net, stem).result(60)
+        retained = tiles_value.load_tiles_value_net
+    assert not isinstance(net, vs.DeferredNet) and net.meta['npz_sha256'] == vs.PINS['checkpoints/value_tiles_va_t12s'][1]
+    assert len(net.logits([[0.0] * len(net.mean)])) == 1   # scores, unlike a DeferredNet
+    assert not isinstance(retained(stem), vs.DeferredNet)
 
 
 def _weights_or_skip():
