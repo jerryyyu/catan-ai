@@ -5,6 +5,14 @@
 // are read directly from an mmap'd safetensors buffer (zero duplicate copies
 // across arena worker processes). Supports B=1 and batched B>1 evaluation, exact
 // 63-feature structural packing, and exact mask-gated head pruning.
+//
+// Third-party notices / attribution:
+// - Network forward pass and 63-feature structural packing port GoodSettler
+//   (commit 4242928e2deba104fbcba6a7f01c069d6bb9ec54), licensed under the
+//   Apache License, Version 2.0.
+// - Fixed base-game board topology tables (HEX_TO_NODE, EDGE_TO_NODE,
+//   PORT_TO_NODE) derive from fastCatan (bundled in GoodSettler), licensed
+//   under the MIT License.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>

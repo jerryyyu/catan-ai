@@ -1,6 +1,7 @@
 """Unit, build-receipt, numerical parity, and OpenHex arena parity tests for goodsettler_accel."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import ctypes
 import hashlib
 import json
@@ -53,6 +54,27 @@ def test_build_verify_and_tamper_detection(tmp_path):
     binary.write_bytes(raw[:-1] + bytes([raw[-1] ^ 0xFF]))
     with pytest.raises(ValueError, match='differs from its local build receipt'):
         gsa.verify(target)
+
+
+def test_reproducible_binary_sha(tmp_path):
+    r1 = gsa.build(tmp_path / 'build-a')
+    r2 = gsa.build(tmp_path / 'build-b')
+    assert r1['source_sha256'] == r2['source_sha256']
+    assert r1['binary_sha256'] == r2['binary_sha256']
+    assert r1['accelerate'] == r2['accelerate']
+
+
+def test_concurrent_first_build_no_race(tmp_path):
+    target = tmp_path / 'shared-first-build'
+
+    def worker(_i: int):
+        path, receipt = gsa.ensure_built(target)
+        return str(path), receipt['binary_sha256']
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(worker, range(4)))
+    assert len(set(results)) == 1
+    assert (target / 'build.json').is_file()
 
 
 def test_synthetic_masked_and_batched_parity(tmp_path):
@@ -335,16 +357,6 @@ def test_openhex_arena_exact_action_parity():
         assert (acc_row['vp'], acc_row['actions'], acc_row['turns'], acc_row['winner_position']) == (
             ref_row['vp'], ref_row['actions'], ref_row['turns'], ref_row['winner_position']
         )
-
-    # Also verify GOODSETTLER_ACCEL=1 opt-in routes through AccelSeat with identical hash.
-    prev = os.environ.get('GOODSETTLER_ACCEL')
-    os.environ['GOODSETTLER_ACCEL'] = '1'
-    try:
-        opt_row, opt_hash = run_digest('plugin:tools.openhex.goodsettler:make:uniform', 42)
-    finally:
-        if prev is None:
-            os.environ.pop('GOODSETTLER_ACCEL', None)
-        else:
-            os.environ['GOODSETTLER_ACCEL'] = prev
-    assert opt_row['plugin_diagnostics']['0']['runtime']['backend'] == 'accel-fp32'
-    assert opt_hash == run_digest('plugin:tools.openhex.goodsettler_accel:make:uniform', 42)[1]
+        rt_ident = acc_row['plugin_diagnostics']['0']['runtime']
+        assert rt_ident['backend'] == 'accel-fp32'
+        assert isinstance(rt_ident['accelerate'], bool)

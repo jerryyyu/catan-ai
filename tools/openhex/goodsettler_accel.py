@@ -1,19 +1,27 @@
 """In-process FP32 GoodSettler engine using Apple Accelerate / C++17 (no PyTorch subprocess).
 
-Build once (or automatically into ``DEFAULT`` on first use):
+Build once (or automatically into ``DEFAULT_BUILD`` on first use):
 
     PYTHONPATH=src:. .venv/bin/python tools/openhex/goodsettler_accel.py
 
-Use directly as an arena plugin (``plugin:tools.openhex.goodsettler_accel:make:uniform``)
-or enable on the standard ``tools.openhex.goodsettler:make:uniform`` seat with
-``GOODSETTLER_ACCEL=1``. Weights are mmap'd read-only directly from the pinned
-``model.safetensors`` file so concurrent arena workers share one physical copy.
+Use explicitly as an arena plugin (``plugin:tools.openhex.goodsettler_accel:make:uniform``)
+so receipts and ``IDENTITY_KEYS`` keep this backend distinct from the pinned PyTorch worker.
+Weights are mmap'd read-only directly from the pinned ``model.safetensors`` file so
+concurrent arena workers share one physical copy.
+
+Third-party notices / attribution:
+- Ported GoodSettler model forward pass and 63-feature packing
+  (commit ``4242928e2deba104fbcba6a7f01c069d6bb9ec54``), Apache License 2.0.
+- Fixed base-game topology tables (``HEX_TO_NODE``, ``EDGE_TO_NODE``, ``PORT_TO_NODE``)
+  derived from fastCatan (bundled in GoodSettler), MIT License.
 """
 from __future__ import annotations
 
 import argparse
 import atexit
+from contextlib import contextmanager
 import ctypes
+import fcntl
 import functools
 from hashlib import sha256
 import importlib.util
@@ -117,31 +125,64 @@ TENSOR_SPECS: tuple[tuple[str, tuple[int, ...]], ...] = (
 # Build & verification
 # ---------------------------------------------------------------------------------------------
 
-def build(target: Path = DEFAULT_BUILD) -> dict:
-    """Compile goodsettler_accel.cpp into ``target`` and publish a hash-pinned build receipt."""
-    target = Path(target)
+@contextmanager
+def _build_lock(target: Path):
     target.mkdir(parents=True, exist_ok=True)
+    lock_path = target / '.build.lock'
+    with lock_path.open('a+') as lock_file:
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+
+def _probe_binary_accelerate(binary: Path) -> bool:
+    """Query ``gs_accel_has_accelerate()`` in a short-lived subprocess so the builder never holds a dlopen handle."""
+    out = subprocess.check_output(
+        [
+            sys.executable, '-I', '-c',
+            'import ctypes, sys; lib = ctypes.CDLL(sys.argv[1]); '
+            'lib.gs_accel_has_accelerate.restype = ctypes.c_int; '
+            'print(lib.gs_accel_has_accelerate())',
+            str(binary),
+        ],
+        text=True,
+    ).strip()
+    return out == '1'
+
+
+def _build_unlocked(target: Path) -> dict:
     binary = target / BINARY_NAME
     receipt_path = target / 'build.json'
     if receipt_path.exists():
         raise FileExistsError(f'{receipt_path} already exists; use a fresh target directory')
     if platform.system() == 'Darwin':
-        flags = ['-dynamiclib', '-DACCELERATE_NEW_LAPACK', '-framework', 'Accelerate']
-        if platform.machine() == 'arm64':
-            flags.insert(0, '-mcpu=native')
+        flags = [
+            '-dynamiclib',
+            '-install_name', f'@rpath/{BINARY_NAME}',
+            '-DACCELERATE_NEW_LAPACK',
+            '-framework', 'Accelerate',
+        ]
     else:
-        flags = ['-shared', '-fPIC']
+        flags = [
+            '-shared',
+            '-fPIC',
+            f'-Wl,-soname,{BINARY_NAME}',
+            '-Wl,--build-id=none',
+        ]
     with tempfile.TemporaryDirectory(dir=target) as stage:
         staged_bin = Path(stage) / BINARY_NAME
         subprocess.run(
-            ['c++', '-std=c++17', '-O3', *flags, str(CPP_SOURCE), '-o', str(staged_bin)],
+            ['c++', '-std=c++17', '-O3', *flags, CPP_SOURCE.name, '-o', str(staged_bin)],
+            cwd=CPP_SOURCE.parent,
             check=True,
         )
         os.replace(staged_bin, binary)
     receipt = {
         'source_sha256': sha256(CPP_SOURCE.read_bytes()).hexdigest(),
         'binary_sha256': sha256(binary.read_bytes()).hexdigest(),
-        'accelerate': platform.system() == 'Darwin',
+        'accelerate': _probe_binary_accelerate(binary),
         'platform': platform.platform(),
     }
     with tempfile.NamedTemporaryFile('w', dir=target, delete=False) as tmp:
@@ -149,6 +190,13 @@ def build(target: Path = DEFAULT_BUILD) -> dict:
         tmp_path = Path(tmp.name)
     os.replace(tmp_path, receipt_path)
     return receipt
+
+
+def build(target: Path = DEFAULT_BUILD) -> dict:
+    """Compile goodsettler_accel.cpp into ``target`` and publish a reproducible, hash-pinned build receipt."""
+    target = Path(target)
+    with _build_lock(target):
+        return _build_unlocked(target)
 
 
 def verify(target: Path = DEFAULT_BUILD) -> tuple[Path, dict]:
@@ -163,14 +211,12 @@ def verify(target: Path = DEFAULT_BUILD) -> tuple[Path, dict]:
 
 
 def ensure_built(target: Path = DEFAULT_BUILD) -> tuple[Path, dict]:
-    """Return a verified binary in ``target``, building once if absent."""
+    """Return a verified binary in ``target``, serializing first-build across concurrent workers."""
     target = Path(target)
-    if not (target / 'build.json').exists():
-        try:
-            build(target)
-        except FileExistsError:
-            pass
-    return verify(target)
+    with _build_lock(target):
+        if not (target / 'build.json').exists():
+            _build_unlocked(target)
+        return verify(target)
 
 
 def load_accel_lib(target: Path = DEFAULT_BUILD) -> tuple[ctypes.CDLL, dict]:
@@ -536,7 +582,7 @@ class AccelRuntime:
             'engine_sha256': sha256(engine_so.read_bytes()).hexdigest(),
             'accel_source_sha256': self.policy.build_receipt['source_sha256'],
             'accel_binary_sha256': self.policy.build_receipt['binary_sha256'],
-            'accelerate': self.policy.build_receipt['accelerate'],
+            'accelerate': bool(self.policy.lib.gs_accel_has_accelerate()),
             'threads': 1,
         }
 
