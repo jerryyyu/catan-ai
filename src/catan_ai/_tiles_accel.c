@@ -412,6 +412,7 @@ static void run_standardized_f32(EngineF32 *e, const float *x_std, int B, float 
     const float inv_sqrt_hd = 1.0f / sqrtf((float)HD);
     for (int l = 0; l < LAYERS; ++l) {
         const int one_query = global_only == 2 && l == LAYERS - 1;
+        const int stride = (one_query ? 2 : 3) * D_MODEL;
         const int rows = one_query ? 1 : T_TOKENS;
         int total_scores = B * HEADS * rows * T_TOKENS;
         const LayerF32 *ly = &e->layers[l];
@@ -421,7 +422,7 @@ static void run_standardized_f32(EngineF32 *e, const float *x_std, int B, float 
              * token of each sample before reusing hn for the Q projection.
              * Padding keeps Accelerate off its small-matrix path. */
             gemm_f32(0, N, 2 * D_MODEL, D_MODEL, 1.0f, e->hn, D_MODEL,
-                     ly->qkv_wt + D_MODEL, 3 * D_MODEL, 0.0f, e->qkv + D_MODEL, 3 * D_MODEL);
+                     ly->qkv_wt + D_MODEL, 3 * D_MODEL, 0.0f, e->qkv, stride);
             int padded = ((B + 15) / 16) * 16;
             for (int b = 0; b < B; ++b) {
                 size_t src = ((size_t)b * T_TOKENS + T_TOKENS - 1) * D_MODEL;
@@ -431,10 +432,7 @@ static void run_standardized_f32(EngineF32 *e, const float *x_std, int B, float 
             gemm_f32(0, padded, D_MODEL, D_MODEL, 1.0f, e->attn_out, D_MODEL,
                      ly->qkv_wt, 3 * D_MODEL, 0.0f, e->hn, D_MODEL);
             add_bias_f32(e->hn, ly->qkv_b, B, D_MODEL);
-            for (int i = 0; i < N; ++i) {
-                float *kv = e->qkv + (size_t)i * 3 * D_MODEL + D_MODEL;
-                add_bias_f32(kv, ly->qkv_b + D_MODEL, 1, 2 * D_MODEL);
-            }
+            add_bias_f32(e->qkv, ly->qkv_b + D_MODEL, N, stride);
         } else {
             gemm_f32(0, N, 3 * D_MODEL, D_MODEL, 1.0f, e->hn, D_MODEL,
                      ly->qkv_wt, 3 * D_MODEL, 0.0f, e->qkv, 3 * D_MODEL);
@@ -442,7 +440,7 @@ static void run_standardized_f32(EngineF32 *e, const float *x_std, int B, float 
         }
 
         for (int b = 0; b < B; ++b) {
-            const float *base = e->qkv + (size_t)b * T_TOKENS * 3 * D_MODEL;
+            const float *base = e->qkv + (size_t)b * T_TOKENS * stride;
             for (int hd = 0; hd < HEADS; ++hd) {
                 float *sc = e->scores + ((size_t)b * HEADS + hd) * rows * T_TOKENS;
                 if (one_query) {
@@ -450,11 +448,16 @@ static void run_standardized_f32(EngineF32 *e, const float *x_std, int B, float 
                      * Silicon. Accumulate each score in increasing channel
                      * order with a single rounding per multiply-add. */
                     const float *q = e->hn + (size_t)b * D_MODEL + hd * HD;
-                    for (int j = 0; j < T_TOKENS; ++j) {
-                        const float *key = base + j * 3 * D_MODEL + D_MODEL + hd * HD;
-                        float dot = 0.0f;
-                        for (int z = 0; z < HD; ++z) dot = fmaf(q[z], key[z], dot);
-                        sc[j] = dot * inv_sqrt_hd;
+                    /* Eight independent accumulators hide the latency of
+                     * a dependent FMA chain. Never reorder within one key. */
+                    for (int j = 0; j < T_TOKENS; j += 8) {
+                        float dot[8] = {0};
+                        const float *keys = base + j * stride + hd * HD;
+                        for (int z = 0; z < HD; ++z) {
+                            for (int k = 0; k < 8; ++k)
+                                dot[k] = fmaf(q[z], keys[k * stride + z], dot[k]);
+                        }
+                        for (int k = 0; k < 8; ++k) sc[j+k] = dot[k] * inv_sqrt_hd;
                     }
                     continue;
                 }
@@ -495,13 +498,13 @@ static void run_standardized_f32(EngineF32 *e, const float *x_std, int B, float 
 #endif
         }
         for (int b = 0; b < B; ++b) {
-            const float *base = e->qkv + (size_t)b * T_TOKENS * 3 * D_MODEL;
+            const float *base = e->qkv + (size_t)b * T_TOKENS * stride;
             float *obase = e->attn_out + (size_t)b * T_TOKENS * D_MODEL;
             for (int hd = 0; hd < HEADS; ++hd) {
                 const float *sc = e->scores + ((size_t)b * HEADS + hd) * rows * T_TOKENS;
                 gemm_f32(0, rows, HD, T_TOKENS, 1.0f,
                          sc, T_TOKENS,
-                         base + 2 * D_MODEL + hd * HD, 3 * D_MODEL,
+                         base + (stride - D_MODEL) + hd * HD, stride,
                          0.0f, obase + (T_TOKENS - rows) * D_MODEL + hd * HD, D_MODEL);
             }
         }

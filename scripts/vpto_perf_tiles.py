@@ -48,14 +48,18 @@ def replay_batches(net, path):
     chunks = [x[i:i+128] for x in batches for i in range(0, len(x), 128)]
     functions = native.forward_global_f32, native.forward_query_f32
     results = [[np.empty(len(x), dtype=np.float32) for x in chunks] for _ in functions]
-    timings = np.empty((8, 2, 2), dtype=np.int64)
+    timings = np.zeros((8, 2, 2), dtype=np.int64)
+    # Pair adjacent chunks to reduce drift from P/E-core migration.
     for rep in range(-2, len(timings)):
-        for arm in (rep % 2, 1 - rep % 2):
-            wall, cpu = time.perf_counter_ns(), time.process_time_ns()
-            for x, out in zip(chunks, results[arm], strict=True):
+        for i, x in enumerate(chunks):
+            first = (i + rep) % 2
+            for arm in (first, 1 - first):
+                out = results[arm][i]
+                out.fill(np.nan)
+                wall, cpu = time.perf_counter_ns(), time.process_time_ns()
                 functions[arm](net._native_engine, x, out, True)
-            if rep >= 0:
-                timings[rep, arm] = (time.perf_counter_ns() - wall, time.process_time_ns() - cpu)
+                if rep >= 0:
+                    timings[rep, arm] += (time.perf_counter_ns() - wall, time.process_time_ns() - cpu)
         for a, b in zip(*results, strict=True):
             if not np.isfinite(a).all() or a.tobytes() != b.tobytes():
                 raise ValueError('setup logit mismatch')
