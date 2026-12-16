@@ -1,0 +1,156 @@
+{
+  "kind": "openhex-arena",
+  "name": "value-placement-r16-dev",
+  "role": "dev",
+  "status": "ready",
+  "status_note": "Declared for Codex review; Jerry's standing rule (2026-12-13) lets a declared screen start after Codex PASS. Not run.",
+  "stage": "DEV screen (paired OpenHex arena STRENGTH; control = the Release 16 candidate seat): Release 16 + value-net placement vs Release 16",
+  "declared": "2026-12-15, before any game of this declaration. Only unit/equivalence tests (tests/test_r16_vplace_seat.py: seeded native and arena games, not measurements), the latency smoke and the descriptive offline comparison (setup decisions only, no game outcomes) were run.",
+  "amendments": [],
+  "decision": "Jerry 2026-12-15: \"can we also test using value model to place rather than placement model? It's not only about pips but about the strategy for the game\". The value probe of the 40 R14 ladder games (VALUE-PROBE.md, Part B) found the opening the one class where the value side clearly errs: P1 gives up +1.59 pips per seat versus puffer [+0.93, +2.27], mostly at the 2nd settlement, trading wood/brick pips for ports and a wheat/ore lean; the dev-card and first-city gaps follow from the lower income.",
+  "hypothesis": "Choosing Release 16's setup settlements and roads by a t15c lookahead to the end of setup beats Release 16's P1 placement by at least +1.0 pp win rate against three catanrl-greedy seats.",
+  "arm": {
+    "spec": "plugin:scripts.value_swap_seat:make_r16_vplace_seat:checkpoints/value-t15c",
+    "base": "planner_hybrid_158k_d12_ta_value_vplace = the Release 16 planner (planner_hybrid_158k_d12_ta_value: Release 15 + TradeAnswerMixin TA=value, t15c actions-phase net) with scripts/value_placement.ValuePlacementMixin composed in front after it is built (value_swap_seat.VPLACE_BASES; same constructor, RNG draws and weights).",
+    "rule": "At each of our 2 setup_settlement and 2 setup_road decisions: candidates are the top K legal vertices by P1 afterstate logit (settlements) or every legal setup road; each candidate is applied and the rest of setup is played out N times in snake order to the first roll (opponent settlements sampled from softmax(P1 logit / TAU) over their M legal vertices with the most pips; our later settlement P1 argmax over all legal vertices; every rollout road the served pip rule); the end-of-setup position is encoded from our seat (encode_world) and scored by t15c; the candidate with the highest mean sigmoid(logit) is played (ties: P1 order / legal order). Sample n uses the same stream for every candidate (common random numbers), seeded by a digest of the public position. One exact rollout when no opponent settlement remains. Release 16's own choose runs first at every decision, so planner state and RNG evolve as in Release 16; every decision after setup is Release 16's.",
+    "constants": {
+      "K": 8,
+      "N": 6,
+      "TAU": 0.2,
+      "M": 12
+    },
+    "constants_source": "Fixed 2026-12-15 before any game. K/N/M are set by latency (Mini under load: first-settlement p50 ~1.0 s at K8 N6 M12; K8 N8 M16 measured ~1.7-1.9 s, too close to the 2 s p95 gate). TAU = 0.2: the maximum-likelihood softmax temperature of the P1 logits for the observed opponents' setup settlements in the 40 public R14 ladder replays (setup_rows.jsonl of the value probe: catanrl 0.17 (n=78, mean top-1 prob .54), puffer 0.23 (n=144), pooled 0.21 (n=222)); one scalar of the opponent model, fitted on placement choices only, never on outcomes. M = 12: at TAU .2, the 12 most-pip legal vertices hold 0.90 of the P1 softmax mass and contain the P1 argmax in 0.97 of those 320 states."
+  },
+  "control": "plugin:scripts.value_swap_seat:make_r15_ta_value_seat:checkpoints/value-t15c (the Release 16 candidate exactly as r16-heldout's candidate)",
+  "history": {
+    "placement-search (2026-11-07, branch claude/placement-search, receipts placement-search-screen-v1, placement-mix-screen-v1, placement-infer-screen-v1)": "Offline experts: the served bot's top-12 vertices x 24 full playouts (~30 s per placement), scored by game outcome under a playout opponent model. +.117 self / +.020 Tactical with served-only playouts; +.100 Tactical / +.044 self with a mixed pool; all FAIL the all-tables bar. Lesson: search gains follow the opponent model.",
+    "placement-model-v1": "a fast learned placement evaluator failed its offline gate (+.0069 [-.0103, +.0247]).",
+    "P1 (release row 10, experiments/placement-value.json)": "the placement net now served: one-step afterstate value of our own settlement, trained on setup rows; +4.79 pp self at release. It is what this arm replaces.",
+    "opening-search-oh (experiments/opening-search-oh.json, src/catan_ai/opening_search.py)": "T9 + P1 candidates + truncated no-trade playouts (horizon rounds of real play) scored by the T9 net; declared 2026-12-10, never run (awaiting the arena calibration).",
+    "how this arm differs": "(1) Value: t15c (trained on native + 200k catanrl-greedy games) instead of the 2026-11 value nets (pv2/tiles/T9); (2) base: Release 16 in the OpenHex arena against catanrl, not the internal served bot vs Tactical; (3) what is looked ahead: only the rest of SETUP (every remaining placement of every seat), not game playouts: no dice, no trades, no in-game policy, so it is servable (~1 s) and its only modelled opponent behaviour is placement, fitted to observed catanrl/puffer placements; (4) the end-of-setup position is valued by the actions-phase net directly, so resource mix vs the others', ports, expansion room and contention enter through t15c rather than through playout outcomes; (5) roads are chosen too (the served pip rule had never been searched)."
+  },
+  "value_distribution_note": "t15c's training rows are end_turn positions in the actions phase (direct_shards._walk point=end_turn, stride 3), never setup positions. The closest rows are first-round end_turns (turn 0-3: two settlements and two roads per seat, hands = setup grants plus one or two rolls). encode_world has no phase or current-player feature (turn, absolute seat, pieces, hands, bank), so the end-of-setup position (turn 0) encodes like a first-round row with a smaller hand: near the training distribution, not in it. Whether t15c ranks openings well there is exactly what this screen decides.",
+  "family": {
+    "multiplicity_note": "Family of one: F-crl is the only gate.",
+    "siblings": [
+      "value-placement-r16-dev"
+    ]
+  },
+  "multiplicity": 1,
+  "seeds": [
+    17700000,
+    7680
+  ],
+  "seed_check": "Batched scan after git fetch origin 2026-12-15 (git cat-file --batch over every refs/remotes/origin/*:experiments/*.json, one read per unique blob, parsed with check_seed_blocks.declared; each arena seeds block widened to 4 rotations): 412 remote refs, 448 unique blobs, 714 intervals, 0 overlaps with 17700000-17730727 (arena block 17700000+7680 x 4 rotations to 17730719, plus the tiles qualification block 17730720+8). Nearest declared: 17612551 (r16-models-dev, #467) below, 19810000 (goodsettler-legality-v2) above; #466 (17500000-17519479) and #467 (17600000-17612551) avoided. scripts/check_seed_blocks.py --tree confirms this tree. Rerun immediately before launch.",
+  "tiles_dtype": "float32",
+  "tiles_accel": true,
+  "tiles_qualification": {
+    "seed": 17730720,
+    "games": 8,
+    "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles, run by admission and --admit-only): both value-swap plugin seats (make_r16_vplace_seat and make_r15_ta_value_seat on checkpoints/value-t15c, routed by openhex_arena._swap_seats -> value_swap_seat.traces / make_planner with their FACTORY_BASES base) play 8 seeded native self-play games under float64 NumPy and float32 Accelerate; identical traces or admission refuses. Each is then built float32 and attested (t15c net and setup net) and sealed into admission.tiles. Seeds 17730720-17730727: adjacent to and disjoint from the arena block.",
+    "preflight": "--admit-only on the Mini 2026-12-15 (cython_run, CATAN_TILES_ACCEL=1, source d14e262 + this branch's seat, tests and declaration, rc 0): make_r15_ta_value_seat float64/float32 traces 1ee16a98... identical; make_r16_vplace_seat c53041a1... identical (differs from Release 16 as expected); both attest float32 Accelerate tiles and setup nets (binary 45b922f1...); power 0.9477 at 7,680 seeds. No game played."
+  },
+  "max_actions": 5000,
+  "ladder_config": {
+    "victory_points": 10,
+    "discard_limit": 7,
+    "num_players": 4,
+    "robber_mode": "normal",
+    "dice_mode": "random"
+  },
+  "fields": {
+    "F-crl": "3x catanrl-greedy: the qualified pinned public catanrl 4p release in its OpenHex v2 tight-batch seat (tools/openhex/catanrl.py). PRIMARY, gated."
+  },
+  "artifacts": {
+    "value": {
+      "stem": "checkpoints/value-t15c",
+      "npz_sha256": "e4781540472d6ea5e830e7102cd00ebe7688455c78af0157fd9269680ebee5a9",
+      "meta_sha256": "745958bcd440dd44420fc6a1c473c6c46c57ec639027918ef41413d1e0a77a96"
+    },
+    "r13": {
+      "stem": "checkpoints/u158",
+      "npz_sha256": "0f60c29f02fcf25a9c4444062bb6394ca7e14bf879ae4e3652a20c18e653c7b4",
+      "meta_sha256": "00453f286a71ed2fb2d01a4b2bac16487a4b6b763ea1414fc328ed5c0092181a"
+    }
+  },
+  "matchups": [
+    {
+      "name": "crl-vplace",
+      "candidate": "plugin:scripts.value_swap_seat:make_r16_vplace_seat:checkpoints/value-t15c",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+      ]
+    },
+    {
+      "name": "crl-ctl",
+      "candidate": "plugin:scripts.value_swap_seat:make_r15_ta_value_seat:checkpoints/value-t15c",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+      ]
+    }
+  ],
+  "analysis": {
+    "alpha": 0.05,
+    "variance_floor": 0.25
+  },
+  "pairing": "scripts/openhex_arena.py --verdict: seed-clustered paired normal (crl-vplace vs crl-ctl), one-sided alpha .05, SD floor .25, identical seeds, lineups, source and backend; clean tree required (gate_eligible)",
+  "gates": [
+    {
+      "field": "F-crl",
+      "candidate": "crl-vplace",
+      "control": "crl-ctl",
+      "min_lcb": 0.0,
+      "min_point": 0.01,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.015,
+      "planning_sigma": 0.27,
+      "meaning": "VALUE-PLACEMENT GATE in F-crl: paired point lift >= +1.0 pp and paired LCB > 0 at one-sided alpha .05, 0 rejected actions, per-decision p95 <= 2 s."
+    }
+  ],
+  "reported": [],
+  "gate_rule": "PASS only if the F-crl gate passes. Fixed now, never changed after any result. One run; no re-test without a new owner decision.",
+  "power": {
+    "power": 0.8,
+    "alternative_effect": 0.015,
+    "planning_sigma": 0.27,
+    "pass_probability_at_alternative": 0.9477,
+    "pass_probability_at_+0.0125": 0.7914,
+    "pass_probability_at_+0.02": 0.9994,
+    "pass_probability_at_bar_+0.01": 0.5,
+    "point_threshold_at_7680": 0.01,
+    "alternative_source": "+1.5 pp, the alternative of the last Release DEV screen with the same +1.0 pp bar (trade-answers-r15-dev); the +1.0 pp point bar binds at this size (LCB > 0 at alpha .05 needs about +0.51 pp at 7,680 seeds), so power is P(point >= +1.0 pp) at the alternative.",
+    "planning_sigma_source": "As r16-heldout / trade-answers-r15-dev: paired per-seed SD of the catanrl tight-batch field in completed two-field arena receipts 0.2106-0.2198; planned at 0.27, above every measured SD and the 0.25 floor.",
+    "sizing": "Sized by time, not by the 0.8 floor: 7,680 seeds is the multiple of 512 that fits ~2.5-3 h on ultra x 28 (see runtime); 0.8 at +1.5 pp needs only ~2,600 seeds.",
+    "method": "catan_ai.power.family_pass_probability, paired_normal, one gate, multiplicity 1 (alpha .05), gates {minimum_paired_win_lift 0.01, minimum_paired_lcb 0} at true lift 0.015, variance floor .25; enforced at admission by tools/openhex/arena.check_power"
+  },
+  "precision": "float32 on Apple Accelerate for the t15c value net and the P1 placement net in every seat (#323 default for new runs), including every rollout batch of the arm (the planner's own nets). Bound by this declaration (tiles_dtype/tiles_accel), qualified by the matched trace control for both plugin seats and attested in admission and each worker. The Release 13 joint policy prior (torch) is unchanged. Candidate and control share precision.",
+  "transfer_check": "Arena results are OpenHex-bridge results; no native transfer check is run by this declaration.",
+  "admission": {
+    "enforced_by": "scripts/openhex_arena.py -> bind_tiles then tools/openhex/arena.admit before any game (rc 2 on refusal)",
+    "admit_only": "CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_arena.py --admit-only experiments/value-placement-r16-dev.json",
+    "launch": "CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_arena.py --config experiments/value-placement-r16-dev.json --out runs/value-placement-r16-dev-v1 --workers 28",
+    "verdict": "python scripts/openhex_arena.py --verdict experiments/value-placement-r16-dev.json runs/value-placement-r16-dev-v1 --out runs/value-placement-r16-dev-v1/verdict.json",
+    "local_install": "the launching tree needs checkpoints/u158, value-t15c, value_tiles_va_t12s and value_tiles_va_p1 (npz + meta), the local OpenHex reference (runs/external/openhex) and the untracked catanrl install (runs/external/catanrl, runs/external/catanrl-openhex-v2, runs/catanrl-local-critics), or admission refuses."
+  },
+  "source": "Runs from a clean checkout of the commit carrying this declaration (gate_eligible requires a clean tree).",
+  "latency": {
+    "gate": "per-decision p95 <= 2000 ms for the gated candidate (arena.verdict)",
+    "measured": "Mini (M-series, loaded by a running screen; nice 19, float32 Accelerate, Cython), choose_setup only: 200 native seeds x 4 seat positions, settlements p50 276 ms, p95 1179, p99 1352, max 1587 ms (n=1600); roads p50 89, p95 441, p99 568, max 686 ms (n=1600); on the 320 ladder setup states p50 281, p95 1256, p99 1458, max 1718 ms. All under the 2 s gate; the slowest decision is seat 1's first settlement (7 later placements). Setup time added per arm game: mean 1.21 s, max 2.25 s. P1 + t15c rows dominate (K x (1 + N x later settlements) positions x up to M spots per batch)."
+  },
+  "cost": "2 matchups x 7680 seeds x 4 rotations = 61,440 games.",
+  "runtime": "Control games at the R16 rate: 457 games/min at 28 workers = 3.68 worker-s per game. Arm games add the measured 1.21 s of setup lookahead (Mini under load; Ultra per-core is no slower): 4.89 s. Mean 4.28 s per game -> ~392 games/min at 28 workers -> 61,440 games in ~157 min (~2.6 h). Read the first matchup's games_per_minute; if the arm runs slower than 300 games/min the run overruns ~3 h but the declaration does not change.",
+  "limitations": "The opponent model is P1 with one fitted temperature, not catanrl's placement policy; our later settlement in a rollout is P1's argmax, not this rule; rollout roads are the served pip rule for every seat. t15c is applied off its training phase (see value_distribution_note). Only the 4 setup decisions change.",
+  "consequence": "PASS: value placement becomes a candidate on top of Release 16 for a held-out confirmation (Jerry's call). FAIL: recorded as a result; Release 16's P1 placement stays; no re-test without a new owner decision.",
+  "note": "Predeclared 2026-12-15 before any game.",
+  "offline_comparison": {
+    "note": "Descriptive, not a gate (scripts kept out of the repo, tmp/vplace/compare.py, analyze.py; Mini, 1 process, nice 19, peak RSS 391 MB). Setup decisions only, no game outcomes.",
+    "ladder_80_R14_openings": "vplace vs P1 at our 80 setup states: flips 60% (1st) / 42% (2nd); pips +0.05 / +0.70 per settlement; gap to best-available pips 0.72 -> 0.68 (1st), 1.88 -> 1.18 (2nd); per decision dpips +0.38 [+0.11, +0.69], wood+brick +0.61 [-0.08, +1.33], wheat+ore -0.26 [-0.78, +0.26], port -0.06 [-0.13, 0].",
+    "agreement_with_strong_opponents": "At puffer and catanrl's own 222 setup states, vplace picks their spot 0.599 [0.536, 0.656] vs P1 0.500 [0.439, 0.560] (puffer 2nd settlement 0.43 -> 0.64).",
+    "native_200_seeds": "vplace in one seat (each of 4 positions), Release 16 elsewhere, vs all-Release-16 at the same seat: opening pips +0.235 [+0.124, +0.346] per seat; wool +0.70, wood+brick -0.35, wheat+ore -0.11, port -0.03; opponents' pips -0.07 [-0.12, -0.03]; t15c end-of-setup logit +0.179 [+0.160, +0.200] (self-referential); same opening as Release 16 in 35%; settlement flips vs P1 39% (n=1600)."
+  }
+}

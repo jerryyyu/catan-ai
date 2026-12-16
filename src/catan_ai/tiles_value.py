@@ -96,11 +96,30 @@ def tile_index(b=None):
 _NET_CACHE: dict[tuple[str, str, str, str, bool], 'TilesValueNet'] = {}
 VALID_DTYPES = ('float64', 'float32')
 _TILES_DTYPE: ContextVar[str] = ContextVar('catan_tiles_dtype', default='float64')
+_TILES_ACCEL_F64: ContextVar[bool] = ContextVar('catan_tiles_accel_f64', default=False)
 
 
 def current_tiles_dtype() -> str:
     """Return the active scoped precision for ``TilesValueNet`` (strictly ``float64`` by default)."""
     return _TILES_DTYPE.get()
+
+
+def current_tiles_accel_f64() -> bool:
+    """Return whether opt-in native float64 Accelerate (``EngineF64``) is active in this scope."""
+    return _TILES_ACCEL_F64.get()
+
+
+@contextmanager
+def use_tiles_accel_f64(enabled: bool = True):
+    """Explicitly opt into the fused C/Accelerate ``EngineF64`` kernel for ``float64`` nets.
+
+    Disabled by default so ``float64`` stays bit-exact NumPy even when ``CATAN_TILES_ACCEL=1``.
+    """
+    token = _TILES_ACCEL_F64.set(bool(enabled))
+    try:
+        yield _TILES_ACCEL_F64.get()
+    finally:
+        _TILES_ACCEL_F64.reset(token)
 
 
 def resolve_dtype_name(dtype=None) -> str:
@@ -134,8 +153,9 @@ def load_tiles_value_net(stem=TILES_V1, *, dtype=None):
     resolved = str(Path(stem).resolve())
     meta_bytes = Path(f'{resolved}.meta.json').read_bytes()
     npz_bytes = Path(f'{resolved}.npz').read_bytes()
+    accel_on = native_accel_requested() and (dtype_name == 'float32' or current_tiles_accel_f64())
     key = (resolved, dtype_name, hashlib.sha256(meta_bytes).hexdigest(), hashlib.sha256(npz_bytes).hexdigest(),
-           dtype_name == 'float32' and native_accel_requested())
+           accel_on)
     net = _NET_CACHE.get(key)
     if net is None:
         net = TilesValueNet(resolved, dtype=dtype_name, _meta_bytes=meta_bytes, _npz_bytes=npz_bytes)
@@ -227,7 +247,8 @@ class TilesValueNet:
     def _build_native_engine(self, mod=None):
         self._native_mod = None
         self._native_engine = None
-        if self.dtype_name != 'float32' or self.w['encoder.layers.0.linear1.weight'].shape != (256, D):
+        use_f64 = self.dtype_name == 'float64' and current_tiles_accel_f64()
+        if (self.dtype_name != 'float32' and not use_f64) or self.w['encoder.layers.0.linear1.weight'].shape != (256, D):
             return
         accel = _active_native_accel() if mod is None else mod
         if accel is None:
@@ -248,7 +269,8 @@ class TilesValueNet:
                 c(self.wt[f'{p}.linear1.weight']), c(self.w[f'{p}.linear1.bias']),
                 c(self.wt[f'{p}.linear2.weight']), c(self.w[f'{p}.linear2.bias']),
             ))
-        self._native_engine = accel.create_f32(
+        creator = accel.create_f64 if use_f64 else accel.create_f32
+        self._native_engine = creator(
             np.ascontiguousarray(self.tidx, dtype=np.int32),
             c(self.mean), c(self.sd), c(self.embed),
             c(self.wt['tile.weight']), c(self.w['tile.bias']),
@@ -350,11 +372,12 @@ class TilesValueNet:
     def _native_forward(self, rows, standardize):
         arr = self.np.ascontiguousarray(rows, dtype=self.dtype)
         out = self.np.empty(len(arr), dtype=self.dtype)
+        forward_fn = self._native_mod.forward_f64 if self.dtype_name == 'float64' else self._native_mod.forward_f32
         # Bound the reusable C workspace even when an offline caller passes a large batch.
         batch_size = 128
         for start in range(0, len(arr), batch_size):
             chunk = slice(start, start + batch_size)
-            self._native_mod.forward_f32(self._native_engine, arr[chunk], out[chunk], standardize)
+            forward_fn(self._native_engine, arr[chunk], out[chunk], standardize)
         return out
 
     def forward_standardized(self, x):

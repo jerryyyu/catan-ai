@@ -68,8 +68,19 @@ never committed) and runs float64 like Release 14. Its `meta.json` adds `value_n
 (`scripts/trade_answers_r15.py`, arm `value`). It is opt-in (no OpenHex upload), needs the same local weights as
 Release 15 and runs float64. Its `meta.json` `value_net` adds `trade_answers: value`.
 
+`--release r16vp` plays R16-VP, R16 + value-net placement (owner-promoted 2026-12-16; final release number is
+Jerry's call): the Release 16 seat with value-net placement
+(`scripts/value_placement.py`) in its four setup decisions. It is opt-in (no OpenHex upload), needs the same local
+weights as Release 16 and runs float64. Setup settlement decisions take up to about 2 s (inside the 60 s action
+deadline). Its `meta.json` `value_net` adds `placement: value`.
+
+`--release r18` plays Release 18, R16-VP + value-net trade offers (owner-approved 2026-12-16): the R16-VP seat with
+value-net trade offers (`scripts/value_heuristics_r16.py`, arm `to`) in its own offers. It is opt-in (no OpenHex
+upload), needs the same local weights as Release 16 and runs float64. Its `meta.json` `value_net` adds
+`trade_offers: value` and `placement: value`.
+
 Ladder bots (4p): `catanai-t9` (registered 2026-12-10, T9 then paused for Release 14) and `catanai-r14`
-(Release 14, owner-approved 2026-12-14). Releases 15 and 16 have no ladder bot yet. One daemon per bot, each with its own API key file (0600, passed as
+(Release 14, owner-approved 2026-12-14). Releases 15, 16, R16-VP and 18 have no ladder bot yet. One daemon per bot, each with its own API key file (0600, passed as
 `--api-key-file`, never in git, argv or logs) and its own `--records` directory. A bot plays only while its daemon is in the queue or in a
 game; pausing a bot is stopping its daemon (which leaves the queue). Never register or rename a bot without
 the owner's explicit approval for that bot.
