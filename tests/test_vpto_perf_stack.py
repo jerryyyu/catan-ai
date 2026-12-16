@@ -35,7 +35,7 @@ def test_comparator_does_not_gain_trade_offers():
     assert not issubclass(vp, OfferMixin)
     assert issubclass(vpto, OfferMixin)
     for cls in (vp, vpto):
-        assert cls.choose is ValuePlacementMixin.choose
+        assert cls.choose is stack.NativeSetup.choose
         assert cls._pick is DevCardMixin._pick
         assert cls.mro().index(DevCardMixin) < cls.mro().index(stack.LazyPicker) < cls.mro().index(stack.ServingPlanner)
     assert len({stack.spec(role, fast) for role in stack.FACTORIES for fast in (True, False)}) == 4
@@ -98,10 +98,10 @@ def test_reject_incomplete_and_divergent_screen(tmp_path):
 
     def report(role, fast):
         fn = 'forward_global_f32' if fast else 'forward_f32'
-        names = ['scripts.vpto_perf_picker.LazyPicker'] if fast else ['stock']
+        names = ['scripts.vpto_perf_stack.NativeSetup', 'scripts.vpto_perf_picker.LazyPicker'] if fast else ['stock']
         if fast and role == 'vpto':
             names.append('scripts.vpto_perf.OfferMixin')
-        return dict(role=role, mro=names, offline_stack=role + '-lazy-global-v1' if fast else None,
+        return dict(role=role, mro=names, offline_stack=role + '-lazy-global-native-setup-v2' if fast else None,
                     tiles_kernel='accelerate', setup_kernel='accelerate', tiles_dtype='float32',
                     setup_dtype='float32', setup=['p1', fn], value=['t15', fn])
 
@@ -200,3 +200,31 @@ def test_stock_game_factory_after_fast_preflight(monkeypatch):
     item = dict(games=[game_row] * 4, observed=[reports] * 4)
     with pytest.raises(ValueError, match='planner identity'):
         check_seats(item, True, {'fast': {'vpto': expected}})
+
+
+@pytest.mark.parametrize('role', ['vp', 'vpto'])
+def test_native_setup_both_rounds(role, monkeypatch):
+    """Each seat owns its cache. Compare both rounds, including consecutive snake picks."""
+    import os
+    from catan_ai.engine import Game
+    from catan_ai.observation import Observation
+
+    if os.getenv('CATAN_TILES_ACCEL') != '1' or not (stack.vs.ROOT / 'checkpoints/value-t15c.npz').exists():
+        pytest.skip('requires native stack and local weights')
+    monkeypatch.setenv('CATAN_ARENA_TILES_DTYPE', 'float32')
+    game = Game.new(list('abcd'), 173)
+    pairs = [[stack.planner(role, 173 + i, fast) for fast in (False, True)] for i in range(4)]
+    count = 0
+    while game.phase.startswith('setup'):
+        seat = game.current
+        stock, candidate = pairs[seat]
+        a = stock.choose(Observation.for_policy(game, seat, stock), seat)
+        b = candidate.choose(Observation.for_policy(game, seat, candidate), seat)
+        assert a == b and b in game.legal_actions(seat)
+        assert stock.vplace_stats == candidate.vplace_stats
+        assert stock.rng.getstate() == candidate.rng.getstate()
+        assert not hasattr(stock, '_offline_setup_cache')
+        game.apply(seat, a)
+        count += 1
+    assert count == 16
+    assert len({id(bot._offline_setup_cache) for _, bot in pairs}) == 4

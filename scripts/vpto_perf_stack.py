@@ -37,9 +37,30 @@ def compact(net):
     return result
 
 
+class NativeSetup:
+    """Keep the served action for RNG and flip accounting, as in ValuePlacementMixin."""
+
+    def choose(self, view, seat):
+        from scripts import value_placement as vp
+        if not self.VPLACE or view.phase not in vp.SETUP:
+            return super().choose(view, seat)
+        from tools.openhex.fast_encode import fast_choose_setup
+        served = super(vp.ValuePlacementMixin, self).choose(view, seat)
+        if not hasattr(self, '_offline_setup_cache'):
+            self._offline_setup_cache = {}
+        action, _ = fast_choose_setup(
+            self, view, seat, k_top=vp.K, n_rollouts=vp.N, tau=vp.TAU, m_support=vp.M,
+            persistent_cache=self._offline_setup_cache)
+        stats = self._vp_state()
+        kind = 'settlement' if view.phase == 'setup_settlement' else 'road'
+        stats[kind + 's'] += 1
+        stats[kind + '_flips'] += action != served
+        return action
+
+
 class StackIdentity:
     def admission_identity(self):
-        return {**super().admission_identity(), 'offline_stack': self.offline_role + '-lazy-global-v1'}
+        return {**super().admission_identity(), 'offline_stack': self.offline_role + '-lazy-global-native-setup-v2'}
 
 
 @lru_cache(maxsize=8)
@@ -47,8 +68,11 @@ def stack_class(base, role):
     if not issubclass(base, ServingPlanner):
         raise ValueError('unexpected planner')
     # VP keeps its own offer strategy. Only VP+TO gets the seat-specific offer encoder.
+    from scripts.value_placement import ValuePlacementMixin
+    if base.choose is not ValuePlacementMixin.choose:
+        raise ValueError('unexpected setup dispatcher')
     bases = (accelerated_class(base),) if role == 'vpto' else (base, LazyPicker)
-    return type('OfflineStack', (StackIdentity, *bases), {'offline_role': role})
+    return type('OfflineStack', (NativeSetup, StackIdentity, *bases), {'offline_role': role})
 
 
 def planner(role, seed, fast):

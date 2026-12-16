@@ -17,7 +17,8 @@ def check_seats(item, fast, bindings):
             names = report['mro']
             kernel = 'forward_global_f32' if fast else 'forward_f32'
             if (report != target or not names or report['offline_stack'] != (
-                    role + '-lazy-global-v1' if fast else None)
+                    role + '-lazy-global-native-setup-v2' if fast else None)
+                    or ('scripts.vpto_perf_stack.NativeSetup' in names) != fast
                     or ('scripts.vpto_perf_picker.LazyPicker' in names) != fast
                     or ('scripts.vpto_perf.OfferMixin' in names) != (fast and role == 'vpto')
                     or any(report[k][1] != kernel for k in ('setup', 'value'))

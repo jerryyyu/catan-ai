@@ -81,7 +81,9 @@ def main():
             or verify()['commit'] != cfg['openhex_commit'] or subprocess.check_output(['git', 'status', '--porcelain'])):
         raise ValueError('unexpected producer, declaration or resource limits')
     from catan_ai import _tiles_accel
-    record = dict(head=subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
+    from tools.openhex.fast_encode import load_library, verify_build
+    _, encoder = load_library()
+    record = dict(native_setup=encoder, head=subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
                   binary=hashlib.sha256(Path(_tiles_accel.__file__).read_bytes()).hexdigest(),
                   backend=engine.BACKEND, workers=1, threads=limits, torch=str(torch.__version__),
                   field=args.field, openhex=cfg['openhex_commit'],
@@ -123,6 +125,8 @@ def main():
             check_pair(pair, record['bindings'])
         if args.field == 'data' and (record['gs'] != op.goodsettler_identity() or record['crl'] != op.external_identity(cfg)):
             raise ValueError('external identity drift')
+        if verify_build() != encoder:
+            raise ValueError('setup encoder changed during benchmark')
         print(json.dumps(dict(matched=count)), file=log)
 
 
