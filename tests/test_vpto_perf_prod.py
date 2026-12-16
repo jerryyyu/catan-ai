@@ -4,6 +4,7 @@ from scripts.vpto_perf_prod import candidate, digest, summarize
 
 
 def test_preserve_serving_mixins():
+    pytest.importorskip('torch')
     from scripts.vpto_perf_picker import LazyPicker, ServingPlanner, OfferMixin
 
     class Dev(ServingPlanner):

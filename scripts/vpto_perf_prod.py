@@ -141,7 +141,7 @@ def main():
           openhex=verify()['commit'] if run is ladder else None)), flush=True)
     from catan_ai import api
     from scripts import openhex_daemon as daemon
-    from scripts.vpto_perf_picker import LazyPicker  # import before timing either arm
+    import scripts.vpto_perf_picker  # noqa: F401 - warm both arms before timing
     name = api.SERVED_POLICY if run is solo else daemon.LADDER_SEATS[daemon.LADDER_RELEASE][0]
     start = perf_counter()
     bot, info = seat(name, 0, False)
