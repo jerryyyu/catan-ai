@@ -1,7 +1,7 @@
 {
  "name": "p15r",
- "status": "predeclared",
- "status_note": "No training, gate or screen under this declaration yet (Jerry 2026-12-15: yes to queuing it). It trains after the p15 data roots exist on ultra and after the replay root is copied there and pinned (order step 1); it shares p15 roots unchanged.",
+ "status": "ready",
+ "status_note": "Ready 2026-12-15 ~22:00 ET after Codex PASS on 403a669 (https://github.com/jerryyyu/catan-ai/pull/471#issuecomment-7756859914); Jerry 2026-12-15: yes to queuing it. Training and P15's gate parts may run; the replay report (order step 4) still needs its own reviewed commit before it runs. It trains after the p15 data roots exist on ultra and after the replay root is copied there and pinned (order step 1); it shares p15 roots unchanged.",
  "stage": "offline gate (P1 setup/placement value net, P15's recipe exactly plus strong-bot OpenHex replay setup rows)",
  "decision": "Jerry 2026-12-15 approved the public OpenHex replays as training data (#468) and said yes to queuing P15r: P15 (experiments/p15.json, PR #448 Codex PASS at 91a148eb) plus the full replay root's setup rows of strong bots at a declared weight. The value probe (VALUE-PROBE.md, 40 R14 ladder games) found P1's openings the main measured gap vs strong bots: our seats give up 1.59 pips [+0.93, +2.27] more than puffer vs best-available, mostly at the second settlement (P1 argmax pip gap 1.63 at k=2 vs 0.79 at k=1), and P1 rates puffer's second spot below its own (median rank 2, logit deficit .315). P1 and P15 only ever see self-play outcomes; P15r adds outcomes of strong opponents' openings.",
  "evidence": {
@@ -221,7 +221,7 @@
      "pip shortfall: per strong-bot placement pips(arm argmax) - pips(logged vertex) and pips(arm argmax) - max legal pips, arm minus P1, by settlement round",
      "test AUC/log loss/ECE of P(placing seat wins) on the replay test rows (all bots and strong bots), arm vs P1"
     ],
-    "goodsettler": "Every game with a GoodSettler seat (30 test games, 26 of them in unused_73; this covers the 40 GS fidelity games) is reported separately and never counted toward an independent strength claim for a model derived from this data (Codex condition on #468)."
+    "goodsettler": "Every game with a GoodSettler seat (30 test games, 26 of them in unused_73). The GoodSettler fidelity set is all 241 games of #452 gs-fidelity8 (sorted-id digest c625c593c450013389254142df658a85beeea89764f567a9f94b68612cf7c4ec; 211 train, 30 test), not a separate set of 40; every one of them is a GS-seat game, so this rule excludes all 241 from independent claims. The 40 R14 probe games and the 40-game clean reporting subset are unrelated sets. is reported separately and never counted toward an independent strength claim for a model derived from this data (Codex condition on #468)."
    },
    "unused_73_idx": [
     9111920,
