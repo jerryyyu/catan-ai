@@ -263,7 +263,7 @@ static inline void bias_relu_f32(float *restrict x, const float *restrict b, int
     }
 }
 
-static void run_standardized_f32(EngineF32 *e, const float *x_std, int B, float *out) {
+static void run_standardized_f32(EngineF32 *e, const float *x_std, int B, float *out, int global_only) {
     const int W = e->width, TW = e->tile_w, PW = e->player_w, GW = e->global_w;
     int N = B * T_TOKENS;
     /* Tokenize: gather every token's columns into contiguous tile_in, player_in, glob_in. */
@@ -357,6 +357,20 @@ static void run_standardized_f32(EngineF32 *e, const float *x_std, int B, float 
                          0.0f, obase + hd * HD, D_MODEL);
             }
         }
+        /* As catan_ai._tiles_accel.forward_global_f32 (#489): the head reads only the global token (23). After
+         * the last attention mix, projection, residual, LayerNorm and FFN are independent by row, so keep the
+         * attention GEMM shapes unchanged and compact the global rows to the front. Ascending copies cannot
+         * overwrite a later source. Round up to a block of 16 initialized rows (always <= 24*B) to avoid the
+         * small-matrix path for a single game; padded outputs are ignored. */
+        if (global_only && l == LAYERS - 1) {
+            for (int b = 0; b < B; ++b) {
+                size_t src = ((size_t)b * T_TOKENS + T_TOKENS - 1) * D_MODEL;
+                size_t dst = (size_t)b * D_MODEL;
+                memcpy(e->h + dst, e->h + src, D_MODEL * sizeof(float));
+                memcpy(e->attn_out + dst, e->attn_out + src, D_MODEL * sizeof(float));
+            }
+            N = ((B + 15) / 16) * 16;
+        }
         add_bias_f32(e->h, ly->out_b, N, D_MODEL);
         gemm_f32(0, N, D_MODEL, D_MODEL, 1.0f, e->attn_out, D_MODEL, ly->out_wt, D_MODEL, 1.0f, e->h, D_MODEL);
 
@@ -368,7 +382,8 @@ static void run_standardized_f32(EngineF32 *e, const float *x_std, int B, float 
     }
 
     for (int b = 0; b < B; ++b) {
-        const float *g_tok = e->h + ((size_t)b * T_TOKENS + (T_TOKENS - 1)) * D_MODEL;
+        size_t row = global_only ? (size_t)b : (size_t)b * T_TOKENS + (T_TOKENS - 1);
+        const float *g_tok = e->h + row * D_MODEL;
         float normed[D_MODEL];
         ln_f32(g_tok, e->norm_w, e->norm_b, normed, 1);
         float acc = e->head_b;
@@ -468,7 +483,7 @@ static PyObject *py_create_f32(PyObject *self, PyObject *args) {
     return cap;
 }
 
-static PyObject *py_forward_f32(PyObject *self, PyObject *args) {
+static PyObject *forward_f32_impl(PyObject *args, int global_only) {
     PyObject *cap, *x_obj, *out_obj;
     int standardize = 1;
     if (!PyArg_ParseTuple(args, "OOO|p", &cap, &x_obj, &out_obj, &standardize)) return NULL;
@@ -511,14 +526,22 @@ static PyObject *py_forward_f32(PyObject *self, PyObject *args) {
                 float *yr = e->x_std + (size_t)b * W;
                 for (int j = 0; j < W; ++j) yr[j] = (xr[j] - e->mean[j]) / e->sd[j];
             }
-            run_standardized_f32(e, e->x_std, B, (float *)ov.buf);
+            run_standardized_f32(e, e->x_std, B, (float *)ov.buf, global_only);
         } else {
-            run_standardized_f32(e, xin, B, (float *)ov.buf);
+            run_standardized_f32(e, xin, B, (float *)ov.buf, global_only);
         }
     }
     PyBuffer_Release(&xv);
     PyBuffer_Release(&ov);
     Py_RETURN_NONE;
+}
+
+static PyObject *py_forward_f32(PyObject *self, PyObject *args) {
+    return forward_f32_impl(args, 0);
+}
+
+static PyObject *py_forward_global_f32(PyObject *self, PyObject *args) {
+    return forward_f32_impl(args, 1);
 }
 
 static PyObject *py_layout(PyObject *self, PyObject *args) {
@@ -532,6 +555,8 @@ static PyObject *py_layout(PyObject *self, PyObject *args) {
 static PyMethodDef methods[] = {
     {"create_f32", py_create_f32, METH_VARARGS, "Create a reusable float32 tiles engine for a gathered token layout."},
     {"forward_f32", py_forward_f32, METH_VARARGS, "Run the fused float32 forward pass on (B, width) rows."},
+    {"forward_global_f32", py_forward_global_f32, METH_VARARGS,
+     "forward_f32 with the last layer's projection and FFN on the global token only (byte-identical outputs)."},
     {"layout", py_layout, METH_VARARGS, "(width, tile_w, player_w, global_w) of an engine."},
     {NULL, NULL, 0, NULL}
 };
