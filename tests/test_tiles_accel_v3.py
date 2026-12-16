@@ -66,7 +66,8 @@ def _batches(px):
         yield np.tile(px, ((b + len(px) - 1) // len(px) or 1, 1))[:b]
 
 
-def test_v3_kernel_float32_matches_numpy_and_float64_stays_numpy_exact():
+def test_v3_kernel_float32_matches_numpy_and_float64_stays_numpy_exact(monkeypatch):
+    monkeypatch.delenv('CATAN_TILES_ACCEL', raising=False)     # the NumPy default holds even when the shell exports it
     kernel = _kernel('_tiles_accel_v3')
     w, mean, sd, px = _v3_net()
     ref64 = t3.TilesValueNetV3.from_arrays(w, mean, sd)
@@ -142,8 +143,9 @@ def test_kernel_refuses_bad_layouts_and_row_widths():
         bad._build_native_engine(kernel)
 
 
-def test_serving_net_reports_the_kernel_the_v3_net_runs():
+def test_serving_net_reports_the_kernel_the_v3_net_runs(monkeypatch):
     from catan_ai.arena_tiles import ACCEL_IDENTITY, identity
+    monkeypatch.delenv('CATAN_TILES_ACCEL', raising=False)     # the NumPy default holds even when the shell exports it
     kernel = _kernel('_tiles_accel_v3')
     w, mean, sd, _ = _v3_net()
     inner = t3.TilesValueNetV3.from_arrays(w, mean, sd, dtype='float32')

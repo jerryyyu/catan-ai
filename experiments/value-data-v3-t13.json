@@ -1,7 +1,7 @@
 {
  "name": "value-data-v3-t13",
- "status": "predeclared",
- "status_note": "Rows are produced only after Jerry flips status to ready (the producer refuses any other status). Codex review gates the launch.",
+ "status": "ready",
+ "status_note": "Flipped to ready on Jerry's approval, 2026-12-15 around 20:40 ET: \"Yea v3 data and train v3 is good\"; Codex PASS https://github.com/jerryyyu/catan-ai/pull/461#issuecomment-7751033869. The producer refuses any status other than ready and checks source.done_sha256 (re-read on Ultra 2026-12-15, matches) before writing rows.",
  "stage": "encoder-v3 re-encode of the t13 native root from its sealed move records (no policy decision)",
  "producer": "scripts/value_rows_v3.py",
  "mode": "records",
