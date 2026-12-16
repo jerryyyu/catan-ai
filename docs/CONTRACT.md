@@ -41,6 +41,20 @@ float64), but it is **not on the OpenHex ladder**: no bot is registered (Jerry: 
 ladder seat stays `--release r14`. Releases 15 and 16 are the opt-in seats; solo games stay on Release 13. See
 [release 16](AI_POLICIES.md#release-16).
 
+R16-VP (R16 + value-net placement; owner promotion 2026-12-16, approved in advance on a held-out PASS, #469) is Release 16 with only its four
+setup decisions changed: `scripts/value_placement.py` plays the rest of setup out from each candidate settlement or
+road and picks the best end-of-setup t15c value. The P1 placement net stays a frozen component (settlement shortlist
+and rollout opponent model). No new weights. Held-out vs Release 16 on 2,560 fresh seeds × 4 rotations: vs 3× catanrl
+(the gate) 26.18% vs 22.54%, **+3.64 pp, LB +2.69** (bar +1.0 pp, LB > 0); vs 3× Release 16 (reported) +1.65 pp, LB
++0.84; p95 52.2 ms; one retained catanrl `ReplayError` crash, 0 truncations and rejected actions (verdict sha256
+62936f94…). DEV first: +3.67 pp, LB +3.12. Setup settlement decisions take up to about 2 s, inside OpenHex's 60 s
+action deadline. It is served by `scripts/openhex_daemon.py --release r16vp` (opt-in, non-strict counted bridge,
+float64), but it is **not on the OpenHex ladder**: no bot is registered (no OpenHex upload) and the default ladder seat
+stays `--release r14`. Rollback is `--release r16`. Releases 15, 16 and R16-VP are the opt-in seats; solo games stay on Release
+13. It is named R16-VP, not Release 17, to stay distinct from the value-net trade offers candidate (#470/#473); final
+release numbering is Jerry's call once that held-out lands, and if trade offers confirm, the two need a stacking
+check. See [R16-VP](AI_POLICIES.md#r16-vp).
+
 ## Previous solo default
 
 - **Policy:** `planner_pv2_tiles_va_p1_oh_et_t12s` (P1+E+T+t12s) for new solo web and API games, promoted by the owner

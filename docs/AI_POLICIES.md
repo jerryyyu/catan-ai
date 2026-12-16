@@ -22,6 +22,7 @@ rollback or fallback event gets its own row. Detail per release: the ladder in [
 | # | served from | policy | what changed | evidence the release rests on | PR | trace |
 |---|---|---|---|---|---|---|
 | 12 | 2026-12-11 | `planner_pv2_tiles_va_p1_oh_et_t12s` | row 11 with only its actions-phase value net replaced by the T12 arm t12s (4-layer tiles net, experiments/value-t12.json), released as `value_tiles_va_t12s` (pt 570f2b3d…, npz ce4d40a8…, byte-identical to the DEV export; `RELEASE_NPZ['t12s']`). Setup net, E/T constants and trade table unchanged | **Owner promotion (Jerry 2026-12-11: "Yes let's mark as default based on the 2.7 lift") on a lift whose predeclared gate was missed, with no held-out confirmation.** OpenHex arena DEV vs three row-11 copies (experiments/openhex-p1et-t12-dev.json): 266/960 vs row 11's 240/960, **+2.71 pp** (one-sided LB +0.05 pp); the gate needed point ≥ +3 pp and LB > 0, so it **FAILED** on the point bar. 240 seeds × 4 rotations, 0 truncated, crashed, unhealthy or rejected games, p95 11.5 ms (Cython). T12 self screen before it: t12s on T9 vs 3×T9 +1.56 pp, LB +0.06 pp at alpha .05/3 (#122). Receipts (local `catan-receipts/openhex-p1et-t12-dev-v1/`): f1-p1et-t12 3044673a…, f1-p1et 0ad64e3c…, summary 380bdd25… | #120 (DEV), #122 (T12 arms), #125 (DEV launch + result), this PR (serving) | `8cbf601d…` |
+| 16-VP | promoted 2026-12-16 as R16-VP (final release number is Jerry's call); not yet on the ladder (no OpenHex upload: the default ladder seat stays row 14, solo default stays row 13) | `planner_hybrid_158k_d12` with the t15c value net, value-net trade answers and value-net placement behind the non-strict `openhex-card-counting-v2` bridge (`scripts/openhex_daemon.py --release r16vp`, opt-in) | row 16 with only its four setup decisions changed: `scripts/value_placement.ValuePlacementMixin` plays out the rest of setup from each candidate settlement or road (P1 shortlist K 8, N 6 rollouts, P1 opponent model at tau 0.2 over M 12) and picks the best end-of-setup t15c value; every decision after setup is row 16's. The P1 placement net is a frozen component (shortlist and rollout opponent model), unchanged | **Held-out PASS** (experiments/vplace-heldout-r16.json, #469; 2,560 fresh seeds 18100000+ × 4 rotations per matchup): vs 3× catanrl-greedy (the gate) **+3.64 pp** (26.18% vs 22.54%, LB +2.69; bar point ≥ +1.0, LB > 0); vs 3× Release 16 (reported) +1.65 pp (26.65% vs 25.00%, LB +0.84). DEV vs Release 16 first (experiments/value-placement-r16-dev.json, #469, +3.67 pp, LB +3.12). Owner promotion (Jerry: "If value net placement is good, I want to ship it"). See [R16-VP](#r16-vp) | #469, this PR | R16-VP `afee617c…` (8 native games, see below) |
 | 16 | promoted 2026-12-15; not yet on the ladder (no OpenHex upload: the default ladder seat stays row 14, solo default stays row 13) | `planner_hybrid_158k_d12` with the t15c value net and value-net trade answers behind the non-strict `openhex-card-counting-v2` bridge (`scripts/openhex_daemon.py --release r16`, opt-in) | row 15 with only its answers to opponents' trade offers changed: `scripts/trade_answers_r15.TradeAnswerMixin` (arm `value`) scores accept vs decline with t15c from our seat and the proposer's on the counted world; every other decision is row 15's | **Held-out PASS** (experiments/r16-heldout.json, #463; 2,112 fresh seeds 17400000+ × 4 rotations per matchup): vs 3× catanrl-greedy (the gate) **+1.72 pp** (23.91% vs 22.19%, LB +0.82; bar point ≥ +1.5, LB > 0); vs 3× Release 15 (reported) +2.94 pp (27.94% vs 25.00%, LB +2.04). The value arm passed DEV vs Release 15 first (#460, +1.27 pp, LB +0.54; the rule arm failed and is not carried). Owner promotion (Jerry approved promoting R16 if its held-out passed). See [Release 16](#release-16) | #460, #463, this PR | R16 `231a5a94…` (8 native games, see below) |
 | 15 | promoted 2026-12-14; not yet on the ladder (its OpenHex bot is pending Jerry's go-ahead; the default ladder seat stays row 14, solo default stays row 13) | `planner_hybrid_158k_d12` with the t15c value net behind the non-strict `openhex-card-counting-v2` bridge (`scripts/openhex_daemon.py --release r15`, opt-in) | row 14 with only its actions-phase tiles value net (T12s) replaced by the pinned local t15c export (`scripts/value_swap_seat.PINS`, npz e4781540…) | **Held-out PASS** (experiments/r15-heldout.json, #449; 2,112 fresh seeds 16500000+ × 4 rotations per matchup): vs 3× catanrl-greedy (the gate) **+3.82 pp** (22.46% vs 18.63%, LB +2.92); vs 3× Release 14 (reported) +2.76 pp (27.76% vs 25.00%, LB +1.86). t15c passed DEV alone on Release 13 first (#446, +1.88 pp, LB +0.60). Owner promotion (Jerry 2026-12-14: "Yes let's promote release 15"). See [Release 15](#release-15) | #446, #449, this PR | R15 `4916e6fd…` (8 native games, see below) |
 | 14 | 2026-12-14 (OpenHex ladder bot `catanai-r14`; solo default stays row 13) | `planner_hybrid_158k_d12` behind the non-strict `openhex-card-counting-v2` bridge (`scripts/openhex_daemon.py --release r14`) | row 13 (same u158 export, meta, picker and pins) plus D1+D2 development-card play (#335) and OpenHex card counting (#336) | **Held-out PASS** (experiments/r14-heldout.json, #444; 1,280 fresh seeds 16160000+ × 4 rotations per matchup): vs 3× Release 13 **+8.40 pp** (33.40% vs 25.00%, LB +7.03), vs 3× catanrl-greedy **+4.81 pp** (20.61% vs 15.80%, LB +3.42); each change passed DEV alone first. Owner promotion (Jerry 2026-12-14: "Yes promote it to prod"); no native transfer check (Jerry: the OpenHex ladder is enough). See [Release 14](#release-14) | #335, #336, #444, this PR | R14 `cd8fbe53…` (8 native games, see below) |
@@ -407,3 +408,81 @@ its game id and `--seed`; the arena seeded from the game seed. No native transfe
 
 **Rollback.** Stop the Release 16 daemon (it leaves the queue on exit) and run `--release r14`, the current
 default. `--release r15`, `--release r13` and `--release t9` stay available. No code change is needed.
+
+## R16-VP
+
+Jerry approved shipping value-net placement if its held-out confirmation passed ("If value net placement is good, I
+want to ship it"); it passed on December 16. R16-VP (R16 + value-net placement) is Release 16 with one change: its four setup decisions (two
+settlements, two roads). Every per-game policy is built by
+`scripts/value_swap_seat.make_planner(checkpoints/value-t15c, base=planner_hybrid_158k_d12_ta_value_vplace)`, the
+constructor the screened arena seat (`make_r16_vplace_seat`) used: the Release 16 planner (same constructor, RNG
+draws, u158 export, t15c value net, P1 setup net, trade answers and pins) with
+`scripts/value_placement.ValuePlacementMixin` composed in front of its class. Release 16's `choose` always runs first,
+so planner state and RNG evolve as in Release 16; only the returned action at a `setup_settlement` or `setup_road`
+decision can differ, and every decision after setup is Release 16's (tests/test_openhex_release_seat.py plays one full
+native game and checks it move for move). At each setup decision the mixin takes the candidates (settlements: the top
+K 8 legal vertices by P1 afterstate logit; roads: every legal setup road), plays the rest of setup out N 6 times per
+candidate in the real snake order (opponents' settlements sampled from softmax(P1 logit / tau 0.2) over their M 12
+highest-pip legal vertices, our own later settlement by P1 argmax, every rollout road by Release 16's pip rule; common
+random numbers seeded from the public position), and plays the candidate with the best mean end-of-setup P(win) under
+t15c. K, N, tau and M were declared before any DEV game. Setup has no hidden hands; tests/test_r16_vplace_seat.py
+redeals the deck and hands and checks the choice does not move.
+
+**P1 is a frozen component.** R16-VP still loads the P1 placement net (`value_tiles_va_p1`, the same local export
+as Releases 14–16) and uses it for the settlement shortlist, the opponent model inside rollouts and our own later
+rollout settlement; only the final pick moves to t15c. P1 is not retrained or re-pinned here. A later change to P1
+changes R16-VP's placement and needs its own screen. No release pin, pinned dependency, `hybrid_serving.PRIMARY`
+or solo default changes, and no new weights: R16-VP needs exactly Release 16's local exports.
+
+**Ladder status.** `scripts/openhex_daemon.py --release r16vp` plays it, but it is opt-in. The default ladder seat
+stays `--release r14` and `catanai-r14` keeps playing; no OpenHex bot is registered for Releases 15, 16 and R16-VP (no OpenHex
+upload). Each `--release r16vp` game's `meta.json` records `release: r16vp` and `value_net` (stem, arm `t15c`, npz
+sha256, `trade_answers: value`, `placement: value`).
+
+| screen | seeds | field | candidate vs control | lift | one-sided LB | verdict sha256 |
+|---|---|---|---|---:|---:|---|
+| #469 value-placement DEV (`value-placement-r16-dev`) | 17700000 + 7680 | F-crl (3× catanrl), the gate | R16 + value placement vs Release 16: 26.77% vs 23.10% | **+3.67 pp** | **+3.12 pp** | `065207c8…` |
+| #469 held-out (`vplace-heldout-r16`) | 18100000 + 2560 | F-crl (3× catanrl), the gate | R16-VP seat vs R16 seat: 26.18% vs 22.54% | **+3.64 pp** | **+2.69 pp** | `62936f94…` |
+| | | F-prod (3× R16), reported | 26.65% vs 25.00% | +1.65 pp | +0.84 pp | |
+
+The held-out gate was F-crl only (family of one, one-sided alpha .05): point ≥ +1.0 pp (the DEV's bar), LB > 0. It
+was powered at 0.80 for +1.5 pp (sigma .30 from the DEV's observed paired SD .293). It passed with p95 decision time
+52.2 ms. Each arm played 10,240 games per field; one catanrl `ReplayError` crash (the counted public dev-card class)
+in `crl-arm` was retained and the verdict computed; 0 rejected or truncated. The DEV result replicated (+3.67 →
++3.64). DEV: Ultra, source `64ccae7`, 61,440 games, 2026-12-15 19:16–22:20 ET, p95 53.9 ms, one retained
+`ReplayError`; receipts `summary.json` d59b545a759906e7…, `verdict.json` 065207c8c84e99d0…. Held-out: Ultra, source
+`4ca499e` (#469 with main `cd22f99` merged; neither seat's code changed from the DEV), Cython, float32, 28 workers,
+40,960 games, 2026-12-16 00:44–02:35 ET. Receipts on ultra, `screen-vplace/runs/vplace-heldout-r16-v1/` (sha256
+prefixes from the result comment on #469): `verdict.json` 62936f945d75404c…, `summary.json` ecc1177d8d9f21a1….
+
+The F-prod lift (+1.65 pp against three Release 16 copies) is smaller than the F-crl lift; it is reported only, and
+its lower bound is also above zero.
+
+**Latency.** Value placement is the slowest decision R16-VP makes. The arena p95 (52.2 ms) is over all decisions;
+the setup settlement decisions alone measured p99 about 1.4 s and max about 1.9 s on a loaded Mac mini. That is inside OpenHex's 60 s per-action deadline (server `ACTION_TIMEOUT_SECONDS`, three strikes) and
+the client's 30 s HTTP timeout, which bound only the request, not our think time. It is close to the solo contract's
+2 s per-decision budget (docs/CONTRACT.md), which does not apply: R16-VP is not a solo seat. The daemon's start-up
+`warm` decision is a setup settlement, so it now pays one value-placement lookahead.
+
+**Precision.** The held-out ran the tiles value nets (t15c in both seats, including the rollout scoring batch) and the
+P1 placement net in float32 on Apple Accelerate. Production serves float64, as Releases 14–16 do: the daemon binds no
+arena dtype, so `make_planner` builds float64. The matched qualification at admission (declaration preflight on the
+Mini, `--admit-only`, rc 0) found the float64 and float32 action traces identical on 8 native self-play games per seat
+(seeds 18110240–18110247): R16-VP seat (`make_r16_vplace_seat`) afee617c…, differing from Release 16 as expected;
+Release 16 seat (`make_r15_ta_value_seat`) 9baca0ca…. This is trace equality on 8 games, not a proof of identical
+play on every position; these hashes are the admission record and were not recomputed for this PR.
+
+**Differences from the screened seat.** As for Releases 14–16: the arena seat was strict; the ladder seat is
+non-strict and records `card_counting.fallback` (exception class only) when it plays the snapshot. Setup reads no
+hidden cards, so the placement choice does not depend on the counting path. The daemon seeds each game's policy from
+its game id and `--seed`; the arena seeded from the game seed (placement rollouts draw from a digest of the public
+position, not the policy seed). No native transfer check was run.
+
+**Naming and scope.** This release is named R16-VP (R16 + value-net placement), flag `--release r16vp`, to keep it
+distinct from the value-net trade offers candidate (PRs #470/#473), whose held-out declaration is named
+`r17-heldout` and tests R16 + trade offers. The final release numbering is Jerry's call once that held-out lands.
+This held-out confirmed value placement on Release 16 only; if the trade-offers candidate confirms, it needs a
+stacking check with this release, since neither screen measured the two changes together.
+
+**Rollback.** Stop the R16-VP daemon (it leaves the queue on exit) and run `--release r16`. `--release r14` (the
+current default), `--release r15`, `--release r13` and `--release t9` stay available. No code change is needed.
