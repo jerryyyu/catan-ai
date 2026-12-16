@@ -48,8 +48,16 @@ PINS = {
 # v3 rows: the seat keeps the base planner and maps each scored batch of its v2 afterstate rows to v3 with the
 # decision's public context (``tiles_value_v3.bind_planner``). Under a bound float32 arena dtype it runs on the native
 # v3 kernel (scripts/_tiles_accel_v3.c) and attests exactly as a v2 seat (``arena_tiles.attest``). Filled when the
-# export of experiments/value-t16v3.json exists (screen: experiments/value-swap-t16v3-r16-dev.json).
-PINS_V3: dict[str, tuple[str, str, str, str]] = {}
+# export of experiments/value-t16v3.json exists (screen: experiments/v3-on-vpto-dev.json; the R16-base screen
+# experiments/value-swap-t16v3-r16-dev.json is superseded, never run).
+PINS_V3: dict[str, tuple[str, str, str, str]] = {
+    # t16v3 (offline PASS #461; Ultra runs/value-t16v3-v1/t16v3.pt, gate t16v3-gate.json 284e56cc...). Export:
+    # uv run --with numpy --with torch==2.15.0 python scripts/tiles_v3.py export --pt t16v3.pt
+    #   --npz checkpoints/value-t16v3.npz --meta checkpoints/value-t16v3.meta.json --source-run 'runs/value-t16v3-v1 (ultra)'
+    'checkpoints/value-t16v3': ('t16v3', 'eaee89ebbf4c752d225b81736cd5b0549e16aaef57bfa03895d2b4d0b65f27be',
+                                'f702b8c4d0184396b6dc8226d50f354da46cd314cddb0d5d89633a0503bc8c2a',
+                                'bf71cb92dcb3243de31910923611738c7bdd4c84df573eb16a5d89e32e98f827'),
+}
 
 
 def verify(stem: str) -> str:
@@ -229,7 +237,8 @@ FACTORY_BASES = {'make': R13_BASE, 'make_r15_seat': R14_BASE, 'make_r15_ta_rule_
                  'make_r15_ta_value_seat': 'planner_hybrid_158k_d12_ta_value',
                  'make_r16_vplace_seat': 'planner_hybrid_158k_d12_ta_value_vplace',
                  **{f'make_r16_vh_{arm}_seat': base for base, arm in VH_BASES.items()},
-                 'make_r16_vp_to_seat': f'{R16_BASE}_vh_to_vplace'}
+                 'make_r16_vp_to_seat': f'{R16_BASE}_vh_to_vplace',
+                 'make_r16_vp_to_v3_seat': f'{R16_BASE}_vh_to_vplace'}
 
 
 def make_r15_seat(*, client, color, seed, arg, counting: bool = True, base: str = R14_BASE):
@@ -298,3 +307,17 @@ def make_r16_vp_to_seat(*, client, color, seed, arg, counting: bool = True):
     and value net."""
     return make_r15_seat(client=client, color=color, seed=seed, arg=arg, counting=counting,
                          base=FACTORY_BASES['make_r16_vp_to_seat'])
+
+
+def make_r16_vp_to_v3_seat(*, client, color, seed, arg, counting: bool = True):
+    """Arena plugin factory for the encoder-v3 swap on R16-VP + TO (experiments/v3-on-vpto-dev.json):
+    ``make_r16_vp_to_seat`` on an encoder-v3 export (``PINS_V3``; a v2 stem is refused). ``_build`` binds the v3 net
+    (``tiles_value_v3.bind_planner``), so every value-net use runs on it with the decision's public context: plan
+    scoring, the trade-answer value arm (proposer rows under ``seat_rows(proposer)``), the TO offer batches
+    (``value_heuristics_r16.probs``: each seat's rows under ``seat_rows(seat)``) and the vplace end-of-setup scores
+    (our rows, setup root context projected to an end_turn row). The P1 placement net (``setup_net``) is not a value
+    net and stays. Same counted bridge, seat seed, derived seeds and base as ``make_r16_vp_to_seat``."""
+    if arg not in PINS_V3:
+        raise ValueError(f'make_r16_vp_to_v3_seat serves an encoder-v3 export only, not {arg!r}')
+    return make_r15_seat(client=client, color=color, seed=seed, arg=arg, counting=counting,
+                         base=FACTORY_BASES['make_r16_vp_to_v3_seat'])
