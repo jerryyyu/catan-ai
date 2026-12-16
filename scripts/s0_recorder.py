@@ -142,7 +142,25 @@ def _first(seq):
 
 
 # ------------------------------------------------------------------------------------------------ planner
-def recording_class():
+def canonical_post_setup_graph(graph):
+    """Zero ``GLOBAL[11]`` (``setup_index/8``) on post-setup rows to match ``ServingPlanner.screened_context``."""
+    import numpy as np
+    from catan_ai.unified_graph_features import GLOBAL, PHASES
+
+    arr = np.array(graph, copy=True)
+    setup_cols = (PHASES.index('setup_settlement'), PHASES.index('setup_road'))
+    if arr.ndim == 2:
+        if arr[GLOBAL, setup_cols[0]] == 0.0 and arr[GLOBAL, setup_cols[1]] == 0.0:
+            arr[GLOBAL, 11] = 0.0
+    elif arr.ndim == 3:
+        in_setup = (arr[:, GLOBAL, setup_cols[0]] != 0.0) | (arr[:, GLOBAL, setup_cols[1]] != 0.0)
+        arr[~in_setup, GLOBAL, 11] = 0.0
+    else:
+        raise ValueError(f'expected 2-D or 3-D graph array, got shape {arr.shape}')
+    return arr
+
+
+def recording_class(*, capture_extra=False):
     """``ServingPlanner`` with read-only recording hooks (imports torch, so built lazily)."""
     from scripts.joint_rank import ServingPlanner, adjust
 
@@ -150,9 +168,18 @@ def recording_class():
         capture = None
 
         def choose(self, view, seat):
-            self.capture = {'argmax': [], 'picks': [], 'expansion': None}
+            self.capture = {'argmax': [], 'picks': [], 'expansion': None,
+                            'expansion_scored': None, 'setup_scores': None}
             try:
-                action = super().choose(view, seat)
+                if capture_extra and view.phase == 'setup_settlement' and hasattr(self, 'setup_net'):
+                    from catan_ai.value_arms_serving import setup_afterstates
+                    legal, rows = setup_afterstates(self, view, seat)
+                    logits = [float(v) for v in self.setup_net.logits(rows)]
+                    best = max(range(len(legal)), key=logits.__getitem__)
+                    self.capture['setup_scores'] = (tuple(legal), logits, best)
+                    action = legal[best]
+                else:
+                    action = super().choose(view, seat)
                 self.last_capture = self.capture
             finally:
                 self.capture = None
@@ -163,6 +190,12 @@ def recording_class():
             if self.capture is not None:
                 self.capture['expansion'] = forced
             return forced
+
+        def _score_sequences(self, view, seat, seqs, base_world=None):
+            scored = super()._score_sequences(view, seat, seqs, base_world)
+            if capture_extra and self.capture is not None and not self.capture['picks']:
+                self.capture['expansion_scored'] = [(seq, float(val)) for seq, val, _ in scored]
+            return scored
 
         def _pick(self, view, seat, fixed=True):
             pick = super()._pick(view, seat, fixed)
@@ -180,7 +213,7 @@ def recording_class():
     return RecordingPlanner
 
 
-def search_record(capture, view, action, cfg):
+def search_record(capture, view, action, cfg, *, capture_extra=False):
     """(kind, source, search) for one decision from a ``RecordingPlanner`` capture; fails closed."""
     picks, calls = capture['picks'], capture['argmax']
     menu = list(view.actions)
@@ -191,8 +224,27 @@ def search_record(capture, view, action, cfg):
             return 'forced', 'single_legal_action', unsearched()
         if view.phase == 'setup_settlement':
             source = 'setup_net'
+            if capture_extra and capture.get('setup_scores') is not None:
+                legal, logits, best = capture['setup_scores']
+                if list(legal) == menu and legal[best] == action:
+                    plans = [{'plan': [dict(a)], 'first_move': i, 'raw': _num(s), 'log_prior': 0.0,
+                              'road_bias': 0.0, 'penalty': 0.0, 'final': _num(s)}
+                             for i, (a, s) in enumerate(zip(legal, logits, strict=True))]
+                    return 'searched', source, {'plans': plans, 'first_moves': list(range(len(plans))),
+                                                'scores': [p['final'] for p in plans], 'chosen': best,
+                                                'overridden': False, 'override_reason': None}
         elif capture['expansion'] is not None and action == capture['expansion']:
             source = 'expansion'
+            if capture_extra and capture.get('expansion_scored'):
+                exp = capture['expansion_scored']
+                plans = [{'plan': [dict(a) for a in seq], 'first_move': menu.index(_first(seq)),
+                          'raw': _num(val), 'log_prior': 0.0, 'road_bias': 0.0, 'penalty': 0.0,
+                          'final': _num(val)} for seq, val in exp if _first(seq) in menu]
+                chosen = next((i for i, p in enumerate(plans) if menu[p['first_move']] == action), None)
+                if plans and chosen is not None:
+                    return 'searched', source, {'plans': plans, 'first_moves': [p['first_move'] for p in plans],
+                                                'scores': [p['final'] for p in plans], 'chosen': chosen,
+                                                'overridden': False, 'override_reason': None}
         else:
             source = 'served'
         return 'skipped', source, unsearched()
@@ -241,7 +293,7 @@ def bot_rng_seed(seed, seat):
     return seed * 17 + seat + 1  # trace_hash / direct_shards convention
 
 
-def make_bots(seed, *, record, tiles_dtype='float64'):
+def make_bots(seed, *, record, tiles_dtype='float64', capture_extra=False):
     """Four Release 13 bots; ``record`` swaps in the recording subclass on the same weights and rng."""
     from catan_ai.bots import make_policy
     from catan_ai.local_checkpoint import select_parameter_checkpoint
@@ -252,7 +304,7 @@ def make_bots(seed, *, record, tiles_dtype='float64'):
             return [make_policy(POLICY, bot_rng_seed(seed, i)) for i in range(4)]
         select_parameter_checkpoint()
         planner, model, digest = hs.resolve(POLICY)
-        cls = recording_class()
+        cls = recording_class(capture_extra=capture_extra)
         if not issubclass(cls, planner):
             raise ValueError('recorder does not wrap the served planner')
         bots = []
@@ -272,11 +324,11 @@ def bot_identity(bot):
     return out
 
 
-def play(seed, *, record=True, tiles_dtype='float64', max_turns=1000, rotation=0):
+def play(seed, *, record=True, tiles_dtype='float64', max_turns=1000, rotation=0, capture_extra=False):
     """One seeded game. Returns (move list, trace sha256, sidecar rows, game, bots)."""
     from catan_ai.engine import Game
     from catan_ai.observation import Observation
-    bots = make_bots(seed, record=record, tiles_dtype=tiles_dtype)
+    bots = make_bots(seed, record=record, tiles_dtype=tiles_dtype, capture_extra=capture_extra)
     players = [f'{POLICY}-{i}' for i in range(4)]
     game = Game.new(players, seed)
     trace, moves, rows = hashlib.sha256(), [], []
@@ -287,7 +339,9 @@ def play(seed, *, record=True, tiles_dtype='float64', max_turns=1000, rotation=0
         action = bots[seat].choose(view, seat)
         trace.update(json.dumps([seat, action], sort_keys=True).encode())
         if record:
-            kind, source, search = search_record(bots[seat].last_capture, view, action, bots[seat].cfg)
+            kind, source, search = search_record(
+                bots[seat].last_capture, view, action, bots[seat].cfg, capture_extra=capture_extra,
+            )
             menu = [dict(a) for a in view.actions]
             row = {'schema': SCHEMA, 'game_id': game_id, 'seed': seed, 'rotation': rotation,
                    'decision_index': len(moves), 'seat': seat, 'turn': game.turn, 'phase': game.phase,
