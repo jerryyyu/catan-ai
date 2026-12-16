@@ -13,7 +13,7 @@
     "value-heuristics-r16-dev (#466, 17510000+2368, declaration at a1b2605)": "TO arm PASS: Release 16 + TO vs Release 16 in F-crl +1.36 pp (LB +0.14 at one-sided alpha .05/3; Release 16 24.10%) against the +1.0 pp bar. RB and DC arms FAIL (not carried).",
     "r16-heldout (#463, 17400000+2112)": "the Release 16 held-out declaration whose design this copies (arms, fields, lineups, rotations, precision, admission); only the seat pair, seeds, bar and power differ.",
     "planning note (Codex, #466 comment 7751731965)": "the 2,368 paired TO - control seed differences of the DEV have SD 0.28023; planned at 0.29.",
-    "note": "The DEV point (+1.36 pp) sits just above this +1.0 pp bar but well below the +2 pp planning alternative; at a true +1.36 pp this screen passes with probability about 0.53 (power block). The DEV estimate is also winner-selected from three arms, so the true lift is more likely below +1.36 pp than above it."
+    "note": "The DEV point (+1.36 pp) sits above this +1.0 pp bar but below the +2 pp planning alternative; at a true +1.36 pp this screen passes with probability 0.7474 (power block). The DEV estimate is winner-selected from three arms, so the true lift is more likely below +1.36 pp than above it."
   },
   "hypothesis": "The Release 17 candidate (Release 16 + TO) beats Release 16 by at least +1.0 pp win rate against three catanrl-greedy seats.",
   "candidate": "plugin:scripts.value_swap_seat:make_r16_vh_to_seat:checkpoints/value-t15c = exactly the TO seat of value-heuristics-r16-dev (crl-to): the Release 16 seat (scripts/value_swap_seat.make_r15_ta_value_seat: Release 15 counted seat on planner_hybrid_158k_d12 with t15c as the actions-phase value net and trade_answers_r15.TradeAnswerMixin (TA=value) in front) with scripts/value_heuristics_r16.ValueHeuristicMixin arm 'to' in front of every per-game policy (base planner_hybrid_158k_d12_ta_value_vh_to). The robber (rb) and discard (dc) arms are off: the base attaches arm 'to' only. Every decision other than our own trade offers is Release 16's.",
@@ -28,16 +28,16 @@
   "multiplicity": 1,
   "seeds": [
     17900000,
-    1344
+    2880
   ],
-  "seed_check": "Batched scan after git fetch origin 2026-12-15 (git cat-file --batch over every refs/remotes/*:experiments/*.json, one read per unique blob, parsed with check_seed_blocks.declared; each openhex-arena seeds block also widened to 4 rotations): 697 remote refs, 461 unique blobs, 666 intervals, 0 overlaps with 17900000-17905383 (arena block 17900000+1344 x 4 rotations to 17905375, plus the tiles qualification block 17905376+8). Inside the range Codex found free (17900000-17909735, #466 comment 7751731965). Nearest declared: 17805127 (value-swap-t16v3-r16-dev) below, 19810000 (goodsettler-legality-v2) above. Rerun immediately before launch.",
+  "seed_check": "Batched scan after git fetch origin 2026-12-15 (git cat-file --batch over every refs/remotes/*:experiments/*.json, one read per unique blob, parsed with check_seed_blocks.declared; each openhex-arena seeds block also widened to 4 rotations): 698 remote refs, 462 unique blobs, 669 intervals, 0 overlaps with 17900000-17911527 (arena block 17900000+2880 x 4 rotations to 17911519, plus the tiles qualification block 17911520+8) other than this declaration's own earlier 1,344-seed version on claude/r17-candidate. Codex found 17900000-17909735 free (#466 comment 7751731965); the resized block runs past it to 17911527, and this scan finds that tail free too. Nearest declared: 17805127 (value-swap-t16v3-r16-dev) below, 19810000 (goodsettler-legality-v2) above. Rerun immediately before launch.",
   "tiles_dtype": "float32",
   "tiles_accel": true,
   "tiles_qualification": {
-    "seed": 17905376,
+    "seed": 17911520,
     "games": 8,
-    "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles, run by admission and --admit-only): the two value-swap plugin seats (make_r15_ta_value_seat and make_r16_vh_to_seat on checkpoints/value-t15c, routed by openhex_arena._swap_seats -> value_swap_seat.traces / make_planner with their FACTORY_BASES base, as value-heuristics-r16-dev) play 8 seeded native self-play games under float64 NumPy and float32 Accelerate; identical traces or admission refuses. Each is then built float32 and attested (t15c net and setup net) and sealed into admission.tiles; every worker builds both under use_tiles_dtype + attest. Seeds 17905376-17905383: adjacent to and disjoint from the arena block; free on all remote refs (seed_check).",
-    "preflight": "--admit-only on the Mini 2026-12-15 (cython_run, CATAN_TILES_ACCEL=1, source a1b2605 merged onto main cd22f99 + this declaration, rc 0): make_r15_ta_value_seat float64/float32 traces 8b332847... identical; make_r16_vh_to_seat a4123d16... identical (differs from Release 16 as expected); both attest float32 Accelerate tiles and setup nets (binary c7cd51c3...); power 0.8115 at 1,344 seeds (point threshold 0.01301). No game played."
+    "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles, run by admission and --admit-only): the two value-swap plugin seats (make_r15_ta_value_seat and make_r16_vh_to_seat on checkpoints/value-t15c, routed by openhex_arena._swap_seats -> value_swap_seat.traces / make_planner with their FACTORY_BASES base, as value-heuristics-r16-dev) play 8 seeded native self-play games under float64 NumPy and float32 Accelerate; identical traces or admission refuses. Each is then built float32 and attested (t15c net and setup net) and sealed into admission.tiles; every worker builds both under use_tiles_dtype + attest. Seeds 17911520-17911527: adjacent to and disjoint from the arena block; free on all remote refs (seed_check).",
+    "preflight": "--admit-only on the Mini 2026-12-15 (cython_run, CATAN_TILES_ACCEL=1, source a1b2605 merged onto main cd22f99 + this declaration at 2,880 seeds, rc 0): make_r15_ta_value_seat float64/float32 traces 4ad3b02b... identical; make_r16_vh_to_seat 2609741a... identical (differs from Release 16 as expected); both attest float32 Accelerate tiles and setup nets (binary c7cd51c3...); power 0.9679 at 2,880 seeds (point threshold 0.01). No game played."
   },
   "max_actions": 5000,
   "ladder_config": {
@@ -133,21 +133,20 @@
     "power": 0.8,
     "alternative_effect": 0.02,
     "planning_sigma": 0.29,
-    "pass_probability_at_alternative": 0.8115,
-    "pass_probability_at_dev_point_+0.0136": 0.5297,
-    "pass_probability_at_+0.015": 0.5992,
-    "pass_probability_at_+0.025": 0.9352,
-    "pass_probability_at_bar_+0.01": 0.3517,
-    "point_threshold_at_1344": 0.01301,
-    "point_threshold_note": "The one-sided LCB > 0 condition, not the +1.0 pp point bar, binds at 1,344 seeds: LCB > 0 at alpha .05 needs a point lift above 1.645 x SD / sqrt(1344). At the planning SD 0.29 that is +1.30 pp; at the DEV paired SD 0.28023 it is +1.26 pp; at the 0.25 SD floor +1.12 pp. The +1.0 pp point bar never binds here.",
+    "pass_probability_at_alternative": 0.9679,
+    "pass_probability_at_dev_point_+0.0136": 0.7474,
+    "pass_probability_at_+0.015": 0.8226,
+    "pass_probability_at_+0.025": 0.9972,
+    "pass_probability_at_bar_+0.01": 0.5,
+    "point_threshold_at_2880": 0.01,
+    "point_threshold_note": "At 2,880 seeds the +1.0 pp point bar binds, not the LCB: LCB > 0 at one-sided alpha .05 needs a point above 1.645 x SD / sqrt(2880), i.e. +0.89 pp at the planning SD 0.29, +0.86 pp at the DEV paired SD 0.28023, +0.77 pp at the 0.25 floor. The effective threshold is +1.0 pp.",
+    "sizing": "Size chosen before any game of this declaration to use the overnight Mini window (about 10 h at 8 workers): 2,880 seeds (45 x 64), 46,080 games. Power at the DEV point +1.36 pp is 0.7474 (0.8226 at +1.5 pp, 0.9679 at +2 pp). An earlier, unrun version of this declaration (same branch, 768307c) used 1,344 seeds, the minimum for 0.80 at +2 pp, which gave only 0.5297 at the DEV point; it was resized for that reason. No outcome of this run has been seen. Admission still checks the +2 pp / 0.8 convention (needs 1,300 seeds).",
     "required_seeds_for_0.8_at_alternative": 1300,
-    "pass_probability_at_1280": 0.7946,
     "seeds_for_0.8_at_+0.015": 2404,
     "seeds_for_0.8_at_dev_point_+0.0136": 4644,
-    "alternative_source": "Planned at +2 pp, the repo convention for held-out and DEV screens (r15-heldout, r16-heldout, value-heuristics-r16-dev). The DEV point of the TO arm in F-crl was +1.36 pp (LB +0.14 at .05/3); at a true +1.36 pp the pass probability here is 0.5297, and 0.80 at +1.36 pp would need about 4,644 seeds (about 15 h on the Mini).",
+    "alternative_source": "Planned at +2 pp, the repo convention for held-out and DEV screens (r15-heldout, r16-heldout, value-heuristics-r16-dev). The DEV point of the TO arm in F-crl was +1.36 pp (LB +0.14 at .05/3), winner-selected from three arms; at a true +1.36 pp the pass probability here is 0.7474.",
     "planning_sigma_source": "Codex planning note (#466 comment 7751731965): the 2,368 paired TO - control per-seed differences of value-heuristics-r16-dev have SD 0.28023; planned at 0.29, above it and the 0.25 floor (r16-heldout planned 0.27 from older receipts at 0.21-0.22).",
-    "method": "catan_ai.power.family_pass_probability, paired_normal, one gate, multiplicity 1 (alpha .05), gates {minimum_paired_win_lift 0.01, minimum_paired_lcb 0} at true lift 0.02, sigma 0.29, variance floor .25; enforced at admission by tools/openhex/arena.check_power (joint 0.8115 at 1,344 seeds)",
-    "note": "1,344 seeds: the smallest multiple of 64 above the 1,300 required (1,280 gives 0.7946, refused). Power 0.8115 at +2 pp, 0.5992 at +1.5 pp, 0.5297 at the DEV point +1.36 pp."
+    "method": "catan_ai.power.family_pass_probability, paired_normal, one gate, multiplicity 1 (alpha .05), gates {minimum_paired_win_lift 0.01, minimum_paired_lcb 0} at true lift 0.02, sigma 0.29, variance floor .25; enforced at admission by tools/openhex/arena.check_power (joint 0.9679 at 2,880 seeds)"
   },
   "precision": "float32 on Apple Accelerate for the t15c value net and the P1 placement net in every seat (#323 default for new runs; production stays float64), including the trade-answer and trade-offer value batches (the planner's own net). Bound only by this declaration (tiles_dtype/tiles_accel), qualified by the matched trace control for both plugin seats and attested in admission and each worker. The Release 13 joint policy prior (torch) is unchanged. Candidate and control share precision.",
   "transfer_check": "Arena results are OpenHex-bridge results; no native transfer check is run by this declaration. Whether one is needed is Jerry's call.",
@@ -158,15 +157,15 @@
     "launch": "CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_arena.py --config experiments/r17-heldout.json --out runs/r17-heldout-v1 --workers 8",
     "verdict": "python scripts/openhex_arena.py --verdict experiments/r17-heldout.json runs/r17-heldout-v1 --out runs/r17-heldout-v1/verdict.json",
     "local_install": "the launching tree needs checkpoints/u158, value-t15c, value_tiles_va_t12s, value_tiles_va_p1 and value_tiles_va_t9 (npz + meta; t9 for scripts/cython_run.py's parity bind), the local OpenHex reference (runs/external/openhex) and the untracked catanrl install (runs/external/catanrl, runs/external/catanrl-openhex-v2, runs/catanrl-local-critics), or admission refuses.",
-    "host": "Mini, 8 workers (ultra not used), overnight. Fallback if the Mini is unavailable: ultra x 30 (about 1.5 h), same declaration, worker count does not change seeds or games."
+    "host": "Mini, 8 workers (ultra not used), overnight (about 8.5-10.2 h). Fallback if the Mini is unavailable: ultra x 30 (about 3 h), same declaration; worker count does not change seeds or games."
   },
   "source": "Runs from a clean checkout of the commit carrying this declaration (gate_eligible requires a clean tree).",
   "latency": {
     "gate": "per-decision p95 <= 2000 ms for the gated candidate (arena.verdict)",
     "reference": "value-heuristics-r16-dev (#466): crl-to ran 75.6 games/min vs crl-ctl 89.8 at 8 workers on the Mini (the offer arm adds value batches at offer steps); the DEV gate p95 held."
   },
-  "cost": "4 matchups x 1344 seeds x 4 rotations = 21,504 games.",
-  "runtime": "Mini x 8: #466 ran 37,888 games in 7.6 h (about 83 games/min; crl-to 75.6, crl-ctl 89.8). Past Mini arena runs played F-prod (3 planner opponents) at about the F-crl rate (prior-cap-158k-dev: crl 85.4-85.7, prod 89.1-90.1 games/min at 7 workers). 21,504 games at 75-90 games/min is about 4.0-4.8 h; plan 5 h. Read the first matchup's games_per_minute before scheduling anything after it.",
+  "cost": "4 matchups x 2880 seeds x 4 rotations = 46,080 games.",
+  "runtime": "Mini x 8: #466 ran 37,888 games in 7.6 h (about 83 games/min; crl-to 75.6, crl-ctl 89.8). Past Mini arena runs played F-prod (3 planner opponents) at about the F-crl rate (prior-cap-158k-dev: crl 85.4-85.7, prod 89.1-90.1 games/min at 7 workers). 46,080 games at 75-90 games/min is about 8.5-10.2 h, sized to the overnight Mini window; a launch at about 20:30 ET ends by about 07:00 ET at the slow rate. Read the first matchup's games_per_minute before scheduling anything after it.",
   "limitations": "Counted history covers resources only (opponents' development cards stay placeholders, as native). strict=True in every counted seat: a counted history that disagrees with the view raises and counts as a bridge error. The TO arm values offers from our counted estimate of each recipient's hand with placeholder development cards; it changes only which offers we make.",
   "consequence": "PASS: supports promoting the Release 17 candidate (Jerry's call; see transfer_check). FAIL: Release 16 stays as is; recorded as a result; no re-test without a new owner decision.",
   "note": "Predeclared 2026-12-15 before any held-out game."

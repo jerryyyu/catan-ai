@@ -73,7 +73,7 @@ def test_r17_seeds_are_fresh_and_powered():
     cfg = _load('r17-heldout.json')
     first, n = cfg['seeds']
     qual = cfg['tiles_qualification']
-    assert (first, n) == (17900000, 1344) and qual['seed'] == first + 4 * n and qual['games'] == 8
+    assert (first, n) == (17900000, 2880) and qual['seed'] == first + 4 * n and qual['games'] == 8
     lo, hi = first, qual['seed'] + qual['games'] - 1
     _, hits = check_seed_blocks.overlaps(lo, hi, tree=ROOT, own=('r17-heldout.json',))
     assert hits == []
@@ -83,8 +83,8 @@ def test_r17_seeds_are_fresh_and_powered():
         assert a + 4 * m <= lo or a >= hi + 1, name
     power = check_power(cfg)
     assert power['joint'] == cfg['power']['pass_probability_at_alternative'] >= 0.8
-    assert power['gates']['F-crl']['point_threshold'] == cfg['power']['point_threshold_at_1344']
-    smaller = dict(cfg, seeds=[first, n - 64])
+    assert power['gates']['F-crl']['point_threshold'] == cfg['power']['point_threshold_at_2880']
+    smaller = dict(cfg, seeds=[first, 1280])   # below the 1,300 the +2 pp convention needs
     with pytest.raises(Exception, match='underpowered'):
         check_power(smaller)
 
