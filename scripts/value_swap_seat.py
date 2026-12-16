@@ -19,13 +19,23 @@ Under a declared arena dtype (``catan_ai.arena_tiles``) both the release build a
 ``use_tiles_dtype`` and the finished seat is ``attest``ed, so the swapped net (``net``) and the P1 net (``setup_net``)
 must run float32 on Accelerate or construction raises. ``scripts/openhex_arena.bind_tiles`` also qualifies this seat
 (float64 vs float32 self-play traces, ``traces``) and seals its identity before any game.
+
+The base constructors load two value nets this seat never scores with: T9 (``ValueArmPlanner.__init__``) and the
+released T12s (``OpenHexTunedP1T12sPlanner.__init__``), both replaced by the swapped net. ``_build`` therefore runs the
+base constructor under ``_legacy_nets_deferred``: those two stems resolve to a ``DeferredNet`` that carries only the
+committed ``.meta.json`` (so every pin check in the constructors, which reads ``meta``, runs unchanged) and raises on
+any other use. Their ``.npz`` files need not exist. The swapped net is loaded first, and the finished planner is checked
+to hold no deferred net. Constructor, RNG draws, P1 setup net and everything else are the base's own; no pinned file is
+touched.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 import json
 from pathlib import Path
 import random
+import threading
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -94,11 +104,51 @@ def _base(base: str, rng):
     raise ValueError(f'unknown value-swap base {base!r}')
 
 
+# The value nets the base constructors load and ``_build`` immediately replaces (module docstring).
+LEGACY_STEMS = frozenset(str((ROOT / 'checkpoints' / f'value_tiles_va_{arm}').resolve()) for arm in ('t9', 't12s'))
+_DEFER_LOCK = threading.Lock()
+
+
+class DeferredNet:
+    """Stand-in for a replaced legacy net: its committed metadata only; any scoring use raises."""
+
+    def __init__(self, stem):
+        self.stem = str(stem)
+        self.meta = json.loads(Path(f'{stem}.meta.json').read_text())
+
+    def __getattr__(self, name):
+        raise RuntimeError(f'{self.stem}: deferred legacy net used ({name}); the value-swap seat must replace it')
+
+
+@contextmanager
+def _legacy_nets_deferred():
+    """Resolve the LEGACY_STEMS to ``DeferredNet`` in ``catan_ai.tiles_value.load_tiles_value_net`` (the constructors
+    import it at call time); every other stem loads as before."""
+    from catan_ai import tiles_value
+    with _DEFER_LOCK:
+        real = tiles_value.load_tiles_value_net
+
+        def load(stem=tiles_value.TILES_V1, **kw):
+            if str(Path(stem).resolve()) in LEGACY_STEMS:
+                return DeferredNet(Path(stem).resolve())
+            return real(stem, **kw)
+
+        tiles_value.load_tiles_value_net = load
+        try:
+            yield
+        finally:
+            tiles_value.load_tiles_value_net = real
+
+
 def _build(stem: str, rng, dtype: str | None, base: str = R13_BASE):
     arm = verify(stem)   # fail closed before the release loads
-    bot = _base(base, rng)
-    bot.net = load_net(stem)
+    net = load_net(stem)
+    with _legacy_nets_deferred():
+        bot = _base(base, rng)
+    bot.net = net
     bot.VALUE_ARM = arm   # admission_identity reports the swapped arm and its npz
+    if any(isinstance(v, DeferredNet) for v in vars(bot).values()):
+        raise ValueError('a deferred legacy net survived the value swap')
     return bot
 
 
