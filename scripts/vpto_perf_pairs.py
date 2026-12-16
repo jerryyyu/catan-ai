@@ -1,4 +1,4 @@
-"""Offline #487 + #489 comparison. Integrate #486 for its eight scratch games only."""
+"""Offline #487 + #489 comparison. Use only the eight #486 scratch seeds."""
 import argparse
 import hashlib
 import json
@@ -12,7 +12,7 @@ import torch
 from catan_ai import engine
 from scripts import onpolicy_rows as op, vpto_perf_bench as bench, vpto_perf_stack as stack
 from scripts.openhex_build import verify
-from scripts.vpto_perf_identity import check_replays, check_seats, check_workload, outcomes
+from scripts.vpto_perf_identity import check_replays, check_seats, check_workload, outcomes, screen_slot
 from tools.openhex import catanrl
 
 
@@ -65,7 +65,11 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('field', choices=['screen', 'data'])
     parser.add_argument('out', type=Path)
+    parser.add_argument('--screen-seeds', type=int, choices=(1, 8),
+                        help='rotate one or all eight reserved smoke seeds through all four seats')
     args = parser.parse_args()
+    if args.field == 'data' and args.screen_seeds is not None:
+        parser.error('--screen-seeds applies only to screen probes')
     cfg = op.load_config('experiments/value-data-vpto-500k.json', smoke_seat='vpto')
     limits = {k: os.getenv(k) for k in ('OMP_NUM_THREADS', 'VECLIB_MAXIMUM_THREADS', 'MKL_NUM_THREADS',
                                         'OPENBLAS_NUM_THREADS')}
@@ -77,7 +81,9 @@ def main():
             or verify()['commit'] != cfg['openhex_commit'] or subprocess.check_output(['git', 'status', '--porcelain'])):
         raise ValueError('unexpected producer, declaration or resource limits')
     from catan_ai import _tiles_accel
-    record = dict(head=subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
+    from tools.openhex.fast_encode import load_library, verify_build
+    _, encoder = load_library()
+    record = dict(native_setup=encoder, head=subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
                   binary=hashlib.sha256(Path(_tiles_accel.__file__).read_bytes()).hexdigest(),
                   backend=engine.BACKEND, workers=1, threads=limits, torch=str(torch.__version__),
                   field=args.field, openhex=cfg['openhex_commit'],
@@ -88,6 +94,7 @@ def main():
         if record['crl'] != catanrl.runtime('openhex-v2-tight-batch').identity:
             raise ValueError('wrong Greedy identity')
     else:
+        record['screen_seeds'] = args.screen_seeds or 1
         source = json.loads(Path('experiments/vp-to-stack.json').read_text())
         matchup = next(m for m in source['matchups'] if m['name'] == 'prod-arm')
         if matchup['candidate'] != stack.spec('vpto', False) or matchup['opponents'] != [stack.spec('vp', False)] * 3:
@@ -95,23 +102,31 @@ def main():
     args.out.mkdir()
     with (args.out / 'pairs.jsonl').open('x') as log:
         print(json.dumps(record), file=log, flush=True)
-        count = 2 if args.field == 'data' else 4
+        count = 2 if args.field == 'data' else 4 * record['screen_seeds']
         for i in range(count):
             pair = {}
-            for fast in (bool(i % 2), not i % 2):
+            if args.field == 'screen':
+                seed, rotation, fast_first = screen_slot(i)
+            else:
+                fast_first = bool(i % 2)
+            for fast in (fast_first, not fast_first):
                 tag = 'fast' if fast else 'base'
                 if args.field == 'data':
                     pair[tag] = shard(cfg, i, fast, args.out / f'{tag}-{i}', record['gs'])
                 else:
-                    screen = dict(smoke=cfg['smoke'], seats={'ours': stack.spec('vpto', fast)},
+                    screen = dict(smoke={'seed': seed}, seats={'ours': stack.spec('vpto', fast)},
                                   seat_options={'vp': stack.spec('vp', fast)}, max_actions=source['max_actions'])
                     with stack.observe_game() as reports:
-                        pair[tag] = bench.screen(screen, i, False)
+                        pair[tag] = bench.screen(screen, rotation, False)
                     pair[tag]['observed'] = [reports]
+            if args.field == 'screen':
+                pair['order'] = list(pair)
             print(json.dumps(pair), file=log, flush=True)
             check_pair(pair, record['bindings'])
         if args.field == 'data' and (record['gs'] != op.goodsettler_identity() or record['crl'] != op.external_identity(cfg)):
             raise ValueError('external identity drift')
+        if verify_build() != encoder:
+            raise ValueError('setup encoder changed during benchmark')
         print(json.dumps(dict(matched=count)), file=log)
 
 
