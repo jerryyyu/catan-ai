@@ -2,7 +2,8 @@
 
 Run through scripts/cython_run.py -- python -m scripts.vpto_perf_prod solo|ladder
 in a fresh process per path. Use --board to isolate public geometry reuse on the ladder. Timings exclude HTTP and
-network I/O. Use whole seed pairs as replicates, never individual decisions.
+network I/O. Use --combined to compare stock with native lazy scoring plus ladder geometry reuse.
+Use whole seed pairs as replicates, never individual decisions.
 """
 import argparse
 from functools import lru_cache
@@ -179,6 +180,20 @@ def summarize(rows):
             for key, values in phases.items()}
 
 
+def comparison(path, *, native=False, board=False, combined=False):
+    if path not in ('solo', 'ladder') or sum((native, board, combined)) > 1:
+        raise ValueError('invalid comparison')
+    if board and path != 'ladder':
+        raise ValueError('--board requires ladder')
+    if combined:
+        return ('stock', 'native'), path == 'ladder'
+    if board:
+        return ('lazy', 'board'), True
+    if native:
+        return ('lazy', 'native'), False
+    return ('stock', 'lazy'), False
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('path', choices=['solo', 'ladder'])
@@ -186,15 +201,14 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--native', action='store_true', help='compare lazy vs lazy with #498 scores')
     mode.add_argument('--board', action='store_true', help='compare lazy vs lazy with public geometry reuse')
+    mode.add_argument('--combined', action='store_true', help='stock vs native lazy plus ladder geometry reuse')
     args = parser.parse_args()
-    variants = ('stock', 'lazy')
-    if args.native:
-        variants = ('lazy', 'native')
-    if args.board:
-        if args.path != 'ladder':
-            parser.error('--board requires ladder')
+    try:
+        variants, geometry = comparison(args.path, native=args.native, board=args.board, combined=args.combined)
+    except ValueError as exc:
+        parser.error(str(exc))
+    if geometry:
         from scripts.vpto_perf_prod_board import local_board
-        variants = ('lazy', 'board')
     from scripts.vpto_perf_prod_stats import paired_stats
     from catan_ai import engine
     from scripts.openhex_build import verify
@@ -206,7 +220,7 @@ def main():
         raise RuntimeError((engine.BACKEND, env, torch.get_num_threads()))
     run = solo if args.path == 'solo' else ladder
     source = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
-    print(json.dumps(dict(path=args.path, variants=variants, torch=torch.__version__,
+    print(json.dumps(dict(path=args.path, variants=variants, geometry=geometry, torch=torch.__version__,
           source=source, workers=1, threads=env, engine=engine.BACKEND,
           openhex=verify()['commit'] if run is ladder else None)), flush=True)
     from catan_ai import api
@@ -220,7 +234,7 @@ def main():
     bot.choose(api.Observation.for_policy(game, game.current, bot), game.current)
     warm_identity = info
     print(json.dumps(dict(first_load_s=loaded-start, setup_s=perf_counter()-loaded, identity=info)), flush=True)
-    if args.native:
+    if 'native' in variants:
         from tools.openhex import u158_accel
         # Build once outside measured pairs and separate native initialization from cold stock load.
         u158_accel.ensure_built()
@@ -239,9 +253,9 @@ def main():
         for variant in (variants[::-1] if i % 2 else variants):
             samples = []
             start = perf_counter()
-            if variant == 'board':
+            if geometry and variant == variants[1]:
                 with local_board() as cache:
-                    info, replay, reuse = run(seed, 'lazy', samples)
+                    info, replay, reuse = run(seed, 'lazy' if variant == 'board' else variant, samples)
                 if cache.misses != 1 or cache.hits != len(samples) - 1:
                     raise ValueError('board conversion did not cover the measured decisions')
                 reuse.update(board_hits=cache.hits, board_misses=cache.misses)
@@ -270,7 +284,7 @@ def main():
         overall[v] = dict(decisions=len(ms), decisions_s=1000*len(ms)/sum(ms),
                           ms=np.percentile(ms, [50, 95, 99]).tolist(),
                           games_s=len(rows[v])/sum(row['wall'] for row in rows[v]))
-    if args.native and u158_accel.verify_build() != build:
+    if 'native' in variants and u158_accel.verify_build() != build:
         raise ValueError('native binary changed')
     paired = paired_stats(*(rows[v] for v in variants))
     print(json.dumps(dict(overall=overall, paired=paired, **{v: summarize(rows[v]) for v in variants},

@@ -135,3 +135,16 @@ def test_native_private_redeal_and_backend(position, path):
         assert bot.native_calls > 0 and info['joint'] == bot.joint_native.digest
         with pytest.raises(ValueError, match='serving path'):
             actual_identity(bot, name, 'lazy')
+
+
+def test_combined_against_stock_and_existing_comparisons():
+    from scripts.vpto_perf_prod import comparison
+    for path in ('solo', 'ladder'):
+        assert comparison(path, combined=True) == (('stock', 'native'), path == 'ladder')
+        assert comparison(path, native=True) == (('lazy', 'native'), False)
+        assert comparison(path) == (('stock', 'lazy'), False)
+        with pytest.raises(ValueError):
+            comparison(path, combined=True, native=True)
+    assert comparison('ladder', board=True) == (('lazy', 'board'), True)
+    with pytest.raises(ValueError):
+        comparison('solo', board=True)
