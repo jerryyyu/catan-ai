@@ -59,7 +59,8 @@ def test_non_inferiority_gate_and_condition():
     assert [(r['candidate'], r['control']) for r in cfg['reported']] == [('crl-vpure', 'crl-r16'),
                                                                         ('crl-vplace', 'crl-r16')]
     assert cfg['status'] == 'ready' and 'vplace-heldout-r16' in cfg['launch_condition']
-    assert '#469' in cfg['status_note'] and len(cfg['amendments']) == 1 and 'conditional -> ready' in cfg['amendments'][0]
+    assert '#469' in cfg['status_note'] and len(cfg['amendments']) == 2 and 'conditional -> ready' in cfg['amendments'][0] \
+        and 'c6f68f7' in cfg['amendments'][1]
 
 
 def test_the_arena_refuses_a_conditional_copy(tmp_path, capsys):
