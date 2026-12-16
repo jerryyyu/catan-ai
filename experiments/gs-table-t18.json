@@ -65,6 +65,10 @@
     "goodsettler_determinism": "The GoodSettler seats are not tiles seats and are not qualified here: each arena worker process starts one GoodSettler worker (torch 2.5.1 CPU, float32, one math thread, OMP/MKL/OpenBLAS/vecLib threads 1, HF offline) that refuses a source other than 4242928e or weights other than 3750c35b..., and plays the argmax of its network (no sampling). Mini and Ultra agreed on the seed 42 self-play fixture and the Mini reproduced 2,793 archive predictions (tools/openhex/GOODSETTLER.md), so its actions are a function of the public state it sees. Paired arms see the same boards, dice and turn orders; GoodSettler's play differs between arms only through our seat's different actions.",
     "preflight": "--admit-only on the Mini 2026-12-16 (cython_run, CATAN_TILES_ACCEL=1, origin/claude/vp-to-stack 057b362 + this change, rc 0): make_r16_vp_to_seat float64/float32 traces identical on all three nets: t18 ffc0cbc4..., t17w 2af5745a..., t15c 254d9b7b... (the three differ, as expected); all attest float32 Accelerate tiles and setup nets; GoodSettler worker sealed (weights 3750c35b..., one thread, torch 2.5.1); power 0.9649 at 2,048 seeds (point threshold 0.01). No game played."
   },
+  "goodsettler_runtime": {
+    "torch": "2.5.1",
+    "rule": "Admission (scripts/openhex_arena.admit_goodsettler) requires the parent worker's identity to carry engine_sha256, torch, source and weights_sha256 and torch == 2.5.1 (tools/openhex/GOODSETTLER.md install); the identity is sealed per GoodSettler spec. Every receipt, before it is written and whenever it is read for pairing, merging or verdict (check_goodsettler_rows), must show at every GoodSettler position of every game (positions from the declared lineup and the row's rotation) a reported runtime equal to the seal; a missing or differing identity refuses (rc 2)."
+  },
   "max_actions": 5000,
   "ladder_config": {
     "victory_points": 10,

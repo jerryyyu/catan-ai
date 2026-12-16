@@ -104,7 +104,8 @@ def test_every_arm_routes_through_float32_qualification_on_the_stacked_base(monk
 
 # ------------------------------------------------------------------------------------------- GoodSettler admission
 class _Worker:
-    identity = {'source': '4242928e2deba104fbcba6a7f01c069d6bb9ec54', 'threads': 1,
+    identity = {'source': '4242928e2deba104fbcba6a7f01c069d6bb9ec54', 'threads': 1, 'torch': '2.5.1',
+                'numpy': '2.2.6', 'engine_sha256': 'e' * 64,
                 'weights_sha256': '3750c35be178cdac7cd15d375d4a4477984f6f597a85174d85b68bffc8e85c07'}
 
 
@@ -142,6 +143,104 @@ def test_goodsettler_admission_refuses_other_seats_and_failed_pins(monkeypatch):
     monkeypatch.setattr(goodsettler, 'runtime', refuse)
     with pytest.raises(AdmissionRefused, match='unexpected GoodSettler source'):
         cli.admit_goodsettler(cfg)
+
+
+def test_goodsettler_admission_requires_the_declared_torch(monkeypatch):
+    from tools.openhex import goodsettler
+    from tools.openhex.arena import AdmissionRefused
+    cfg = _cfg()
+    assert cfg['goodsettler_runtime']['torch'] == '2.5.1'
+    monkeypatch.setattr(goodsettler, 'runtime', lambda pid: type('W', (), {'identity': dict(_Worker.identity,
+                                                                                            torch='2.6.0')})())
+    with pytest.raises(AdmissionRefused, match='torch 2.6.0 is not the declared 2.5.1'):
+        cli.admit_goodsettler(cfg)
+    monkeypatch.setattr(goodsettler, 'runtime', lambda pid: type('W', (), {'identity': dict(_Worker.identity,
+                                                                                            engine_sha256=None)})())
+    with pytest.raises(AdmissionRefused, match='lacks'):
+        cli.admit_goodsettler(cfg)
+    monkeypatch.setattr(goodsettler, 'runtime', lambda pid: _Worker())
+    with pytest.raises(AdmissionRefused, match='goodsettler_runtime.torch'):
+        cli.admit_goodsettler({k: v for k, v in cfg.items() if k != 'goodsettler_runtime'})
+
+
+def _receipt(name, cfg=None, drift=None):
+    """A DEV receipt of ``name`` (4 rotations x 2 seeds) whose GoodSettler seats report the sealed runtime;
+    ``drift(row, position, runtime)`` edits one arm's rows."""
+    from tools.openhex.arena import seat_assignment
+    cfg = cfg or _cfg()
+    m = next(x for x in cfg['matchups'] if x['name'] == name)
+    specs = [m['candidate'], *m['opponents']]
+    rows = []
+    for seed in cfg['seeds'][0], cfg['seeds'][0] + 1:
+        for r in range(4):
+            seats = seat_assignment(specs, r)
+            diag = {str(p): {'runtime': dict(_Worker.identity), 'poll_ms': [1.0], 'upstream_ms': [1.0]}
+                    for p, spec in enumerate(seats) if spec == GS}
+            row = {'seed': seed, 'rotation': r, 'seats': seats, 'plugin_diagnostics': diag}
+            if drift is not None:
+                for p, d in list(diag.items()):
+                    drift(row, p, d['runtime'])
+            rows.append(row)
+    return {'config': cfg, 'matchup': {'name': name, 'candidate': m['candidate'], 'opponents': m['opponents']},
+            'admission': {'policies': {GS: {'goodsettler': dict(_Worker.identity)}}}, 'per_game': rows}
+
+
+def _engine(row, p, rt):
+    rt['engine_sha256'] = 'f' * 64
+
+
+def _torch(row, p, rt):
+    rt['torch'] = '2.6.0'
+
+
+def _missing(row, p, rt):
+    if row['rotation'] == 2:
+        del row['plugin_diagnostics'][p]
+
+
+DRIFTS = {'engine_sha256': _engine, 'torch': _torch, 'no runtime identity': _missing}
+
+
+@pytest.mark.parametrize('kind', DRIFTS)
+def test_goodsettler_runtime_drift_is_refused_in_a_receipt(kind):
+    from tools.openhex.arena import PairingRefused
+    cli.check_goodsettler_rows(_receipt('gs-t18'))   # the sealed runtime at every position passes
+    with pytest.raises(PairingRefused, match=kind):
+        cli.check_goodsettler_rows(_receipt('gs-t18', drift=DRIFTS[kind]))
+    unsealed = _receipt('gs-t18')
+    unsealed['admission'] = {'policies': {}}
+    with pytest.raises(PairingRefused, match='no sealed GoodSettler identity'):
+        cli.check_goodsettler_rows(unsealed)
+    reseated = _receipt('gs-t18')
+    reseated['per_game'][1]['seats'] = reseated['per_game'][0]['seats']
+    with pytest.raises(PairingRefused, match='seating differs'):
+        cli.check_goodsettler_rows(reseated)
+
+
+def _write_receipts(path, drift=None):
+    path.mkdir(parents=True, exist_ok=True)
+    for name in ('gs-t18', 'gs-ctl', 'gs-t17w'):
+        (path / f'{name}.json').write_text(json.dumps(_receipt(name, drift=drift if name == 'gs-t18' else None)))
+
+
+@pytest.mark.parametrize('kind', DRIFTS)
+def test_verdict_pair_and_merge_refuse_a_drifted_goodsettler(kind, tmp_path, monkeypatch, capsys):
+    """Codex HOLD on #479: one arm's GoodSettler runtime drifted; the (stubbed PASS) verdict, pairing and merge all
+    refuse (rc 2) instead of evaluating it."""
+    monkeypatch.setattr(cli, 'verdict', lambda config, receipts: {'verdict': 'PASS', 'n': len(receipts)})
+    monkeypatch.setattr(cli, 'pair', lambda a, b: {'paired': True})
+    monkeypatch.setattr(cli, 'merge', lambda rs: dict(rs[0], **{k: 0 for k in cli.SUMMARY_KEYS}))
+    clean, bad = tmp_path / 'clean', tmp_path / 'bad'
+    _write_receipts(clean)
+    _write_receipts(bad, DRIFTS[kind])
+    assert cli.main(['--verdict', str(CFG), str(clean)]) == 0
+    capsys.readouterr()
+    assert cli.main(['--verdict', str(CFG), str(bad)]) == 2
+    assert 'GoodSettler' in capsys.readouterr().err
+    assert cli.main(['--pair', str(clean / 'gs-t18.json'), str(clean / 'gs-ctl.json')]) == 0
+    assert cli.main(['--pair', str(bad / 'gs-t18.json'), str(bad / 'gs-ctl.json')]) == 2
+    assert cli.main(['--merge', str(tmp_path / 'merged'), str(bad)]) == 2
+    assert not (tmp_path / 'merged').exists()
 
 
 # ------------------------------------------------------------------------------------------- local weights

@@ -173,6 +173,7 @@ def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
 
 GOODSETTLER_SEAT = 'plugin:tools.openhex.goodsettler:make'
 GOODSETTLER_ARGS = ('uniform',)   # the seat that cleared the legality and fidelity gates (tools/openhex/GOODSETTLER.md)
+GOODSETTLER_IDENTITY = ('engine_sha256', 'torch', 'source', 'weights_sha256')   # required in every sealed identity
 
 
 def _goodsettler_seats(config: dict) -> list[str]:
@@ -197,14 +198,67 @@ def admit_goodsettler(config: dict) -> tuple[dict, dict]:
             raise AdmissionRefused(f'{spec}: only the validated GoodSettler seat {GOODSETTLER_ARGS} is admitted')
     if any(m['candidate'] in seats for m in config['matchups']):
         raise AdmissionRefused('a GoodSettler seat is admitted only as an opponent')
+    declared = (config.get('goodsettler_runtime') or {}).get('torch')
+    if not isinstance(declared, str) or not declared:
+        raise AdmissionRefused('a config with GoodSettler seats declares goodsettler_runtime.torch')
     from tools.openhex import goodsettler
     try:
         ident = goodsettler.runtime(os.getpid()).identity   # Worker() refuses other source, weights or threads
     except (OSError, ValueError, RuntimeError, TimeoutError) as exc:
         raise AdmissionRefused(f'{seats[0]}: {exc}') from exc
+    missing = [k for k in GOODSETTLER_IDENTITY if not ident.get(k)]
+    if missing:
+        raise AdmissionRefused(f'{seats[0]}: GoodSettler identity lacks {missing}')
+    if ident['torch'] != declared:
+        raise AdmissionRefused(f'{seats[0]}: GoodSettler torch {ident["torch"]} is not the declared {declared}')
     rest = dict(config, matchups=[dict(m, opponents=[o for o in m['opponents'] if o not in seats])
                                   for m in config['matchups']])
     return rest, {spec: {'goodsettler': dict(ident)} for spec in seats}
+
+
+def check_goodsettler_rows(receipt: dict) -> None:
+    """Refuse a receipt whose GoodSettler seats did not run the sealed GoodSettler runtime.
+
+    For a DEV receipt whose matchup seats a GoodSettler spec: the admission must seal that spec's identity, and in
+    every game row, at every turn-order position the declared lineup gives that spec under the row's rotation
+    (``arena.seat_assignment``), the seat's reported runtime (``plugin_diagnostics[position].runtime``: the pool
+    process's own worker) must be present and equal the sealed identity (engine sha256, torch, numpy, source, weights,
+    threads). Run before a receipt is written and on every receipt read for pairing, merging and verdict."""
+    from tools.openhex.arena import seat_assignment
+    matchup = receipt.get('matchup') or {}
+    specs = [matchup.get('candidate'), *(matchup.get('opponents') or [])]
+    gs = {s for s in specs if isinstance(s, str) and (s == GOODSETTLER_SEAT or s.startswith(GOODSETTLER_SEAT + ':'))}
+    if not gs or (receipt.get('config') or {}).get('role') != 'dev':
+        return
+    policies = (receipt.get('admission') or {}).get('policies') or {}
+    sealed = {s: (policies.get(s) or {}).get('goodsettler') for s in gs}
+    for spec, ident in sealed.items():
+        if not isinstance(ident, dict) or any(not ident.get(k) for k in GOODSETTLER_IDENTITY):
+            raise PairingRefused(f'{matchup.get("name")}: no sealed GoodSettler identity for {spec}')
+    for row in receipt.get('per_game') or []:
+        where = f'{matchup.get("name")} seed {row.get("seed")} rotation {row.get("rotation")}'
+        try:
+            seated = seat_assignment(specs, row['rotation'])
+        except (KeyError, ValueError) as exc:
+            raise PairingRefused(f'{where}: {exc}') from exc
+        if row.get('seats') != seated:
+            raise PairingRefused(f'{where}: seating differs from the declared lineup')
+        diagnostics = row.get('plugin_diagnostics') or {}
+        for position, spec in enumerate(seated):
+            if spec not in gs:
+                continue
+            runtime = (diagnostics.get(str(position)) or {}).get('runtime')
+            if runtime is None:
+                raise PairingRefused(f'{where}: GoodSettler position {position} reports no runtime identity')
+            if runtime != sealed[spec]:
+                differ = sorted(k for k in set(runtime) | set(sealed[spec]) if runtime.get(k) != sealed[spec].get(k))
+                raise PairingRefused(f'{where}: GoodSettler position {position} runtime differs from the seal '
+                                     f'({", ".join(differ)})')
+
+
+def _checked(receipt: dict) -> dict:
+    check_goodsettler_rows(receipt)
+    return receipt
 
 
 def admit_with_tiles(config: dict) -> dict | None:
@@ -246,6 +300,11 @@ def run(config_path: Path, out: Path, workers: int, shard: tuple[int, int], only
     healthy = True
     for matchup in selected:
         receipt = run_matchup(config, sha, matchup, workers=workers, shard=shard, log=log, admission=admission)
+        try:
+            check_goodsettler_rows(receipt)
+        except PairingRefused as exc:
+            print(f'refused: {exc}; the receipt is not written', file=sys.stderr)
+            return 2
         _write(out / f'{matchup["name"]}.json', receipt)
         summary['matchups'][matchup['name']] = {k: receipt[k] for k in SUMMARY_KEYS}
         summary['source'], summary['openhex'] = receipt['source'], receipt['openhex']
@@ -307,9 +366,9 @@ def _dispatch(parser, args) -> int:
         config, _ = load_config(args.verdict[0])
         names = {g[k] for g in [*(config.get('gates') or []), *(config.get('reported') or [])]
                  for k in ('candidate', 'control')}
-        receipts = {n: json.loads((args.verdict[1] / f'{n}.json').read_text())
-                    for n in sorted(names) if (args.verdict[1] / f'{n}.json').exists()}
         try:
+            receipts = {n: _checked(json.loads((args.verdict[1] / f'{n}.json').read_text()))
+                        for n in sorted(names) if (args.verdict[1] / f'{n}.json').exists()}
             result = verdict(config, receipts)
         except PairingRefused as exc:
             print(f'verdict refused: {exc}', file=sys.stderr)
@@ -322,7 +381,7 @@ def _dispatch(parser, args) -> int:
         if args.out:
             refuse_existing(args.out)
         try:
-            result = pair(*(json.loads(p.read_text()) for p in args.pair))
+            result = pair(*(_checked(json.loads(p.read_text())) for p in args.pair))
         except PairingRefused as exc:
             print(f'pairing refused: {exc}', file=sys.stderr)
             return 2
@@ -338,7 +397,8 @@ def _dispatch(parser, args) -> int:
         names = sorted({p.name for d in shards for p in d.glob('*.json') if p.name != 'summary.json'})
         refuse_existing(*(out / name for name in names))
         try:
-            merged_all = {name: merge([json.loads((d / name).read_text()) for d in shards]) for name in names}
+            merged_all = {name: _checked(merge([_checked(json.loads((d / name).read_text())) for d in shards]))
+                          for name in names}
         except PairingRefused as exc:
             print(f'merge refused: {exc}', file=sys.stderr)
             return 2
