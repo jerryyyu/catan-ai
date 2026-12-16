@@ -40,7 +40,8 @@ needs_openhex = pytest.mark.skipif(not (REFERENCE / 'openhex/engine.py').exists(
 
 # ------------------------------------------------------------------------------------------- no weights needed
 def test_vh_seats_route_to_their_bases(monkeypatch):
-    assert seat.VH_BASES == {BASES[a]: a for a in vh.ARMS} and set(seat.VH_BASES) <= set(seat.BASES)
+    stacked = {seat.FACTORY_BASES[f'make_r16_vh_{c}_seat']: c for c in vh.COMBOS}   # tests/test_r17_dc_seat.py
+    assert seat.VH_BASES == {**{BASES[a]: a for a in vh.ARMS}, **stacked} and set(seat.VH_BASES) <= set(seat.BASES)
     assert seat.R16_BASE == seat.FACTORY_BASES['make_r15_ta_value_seat'] and 'tp' in vh.DROPPED
     got, built = [], []
     monkeypatch.setattr(seat, 'traces', lambda stem, s, g, d, base=None: got.append((stem, base)) or ['t'])

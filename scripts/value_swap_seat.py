@@ -81,6 +81,8 @@ TA_BASES = {'planner_hybrid_158k_d12_ta_rule': 'rule', 'planner_hybrid_158k_d12_
 # the built Release 16 planner; one base per arm.
 R16_BASE = 'planner_hybrid_158k_d12_ta_value'
 VH_BASES = {f'{R16_BASE}_vh_{arm}': arm for arm in ('to', 'rb', 'dc')}
+# Release 17 candidate (R16 + to) + the discard arm dc stacked (experiments/r17-dc.json): one base, both arms.
+VH_BASES[f'{R16_BASE}_vh_to_dc'] = 'to_dc'
 BASES = (R13_BASE, R14_BASE, *TA_BASES, *VH_BASES)
 
 
@@ -223,3 +225,12 @@ def make_r16_vh_dc_seat(*, client, color, seed, arg, counting: bool = True):
     """As ``make_r16_vh_to_seat`` with arm 'dc' (discard on a 7)."""
     return make_r15_seat(client=client, color=color, seed=seed, arg=arg, counting=counting,
                          base=FACTORY_BASES['make_r16_vh_dc_seat'])
+
+
+def make_r16_vh_to_dc_seat(*, client, color, seed, arg, counting: bool = True):
+    """Arena plugin factory for ``R17 + DC`` (experiments/r17-dc.json): the Release 17 candidate seat
+    (``make_r16_vh_to_seat``) with the discard arm 'dc' stacked (``value_heuristics_r16.COMBOS['to_dc']``). It is the
+    'to' seat at every decision except our discards, which follow the 'dc' rule. Same counted bridge, seat seed,
+    derived seeds and value net as the Release 16 / 17 seats."""
+    return make_r15_seat(client=client, color=color, seed=seed, arg=arg, counting=counting,
+                         base=FACTORY_BASES['make_r16_vh_to_dc_seat'])

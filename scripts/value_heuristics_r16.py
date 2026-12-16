@@ -37,6 +37,9 @@ Declared 2026-12-15, before any game of experiments/value-heuristics-probe-r16-v
   P(win) (ties: enumeration order, lexicographic in ``RESOURCES``). Each step discards the first resource (``RESOURCES``
   order) still above the target. Because the encoder reads hands, not the discard debt, recomputing at a later step
   returns the same target; the per-turn cache only saves the work.
+* ``to_dc`` (stacked, declared 2026-12-15 for experiments/r17-dc.json before any game): arms ``to`` and ``dc`` together,
+  each exactly as above and nothing else. ``to`` lives in ``ranked_offers`` and ``dc`` only at our discard steps, so
+  at every decision other than a discard the seat is the ``to`` seat (Release 17 candidate) move for move.
 * ``tp`` (partner choice) is NOT implemented: the confirmation partner is chosen in the pinned OpenHex client
   (``tools/openhex/client.SeatDriver._offer``: the named recipient if it accepted, else the first accepting seat; a
   policy can only restrict the set through ``offer_partners``). Stopped per the task (no pinned edit).
@@ -50,12 +53,18 @@ import time
 TO_MARGIN = 0.0      # to: offer only if our_gain > TO_MARGIN and recipient_gain <= our_gain
 DC_CAP = 500         # dc: at most this many discard sets scored (best by the served fitted score when more)
 ARMS = ('to', 'rb', 'dc')
+COMBOS = {'to_dc': ('to', 'dc')}   # stacked arms (one base each); every component rule unchanged
 DROPPED = {'tp': 'partner choice lives in the pinned tools/openhex/client.py (SeatDriver._offer)'}
 RULES = {
     'to': f'offer iff our_gain>{TO_MARGIN} and recipient_gain<=our_gain; recipient argmax our_gain; rank by our_gain',
     'rb': 'argmax E[P_us] - max_opp E[P_opp] over tile x victim, steal expected over counted hand; D2 knights kept',
     'dc': f'argmax P_us over discard sets (cap {DC_CAP} by served fitted score); first resource above target',
 }
+
+
+def arms_of(vh: str | None) -> tuple:
+    """The single arms ``vh`` turns on: () when off, the components of a stacked combo, else (vh,)."""
+    return () if vh is None else COMBOS.get(vh, (vh,))
 
 
 def _sigmoid(x: float) -> float:
@@ -253,11 +262,14 @@ class ValueHeuristicMixin:
 
     def admission_identity(self):
         ident = super().admission_identity()
-        ident['value_heuristics'] = f'{self.VH}: {RULES[self.VH]}' if self.VH else 'off'
+        if self.VH in COMBOS:
+            ident['value_heuristics'] = f'{self.VH}: ' + ' | '.join(f'{a}: {RULES[a]}' for a in COMBOS[self.VH])
+        else:
+            ident['value_heuristics'] = f'{self.VH}: {RULES[self.VH]}' if self.VH else 'off'
         return ident
 
     def ranked_offers(self, view, seat):
-        if self.VH != 'to':
+        if 'to' not in arms_of(self.VH):
             return super().ranked_offers(view, seat)
         stats = self._vh_state()
         t0 = time.perf_counter()
@@ -270,17 +282,18 @@ class ValueHeuristicMixin:
         dev = getattr(self, 'dev_stats', None)
         followed = dev['d2_followed'] if dev else 0
         served = super().choose(view, seat)
-        if self.VH not in ('rb', 'dc'):
+        arms = arms_of(self.VH)
+        if 'rb' not in arms and 'dc' not in arms:
             return served
         stats = self._vh_state()
         kinds = {a['type'] for a in view.actions}
         t0 = time.perf_counter()
-        if self.VH == 'rb' and kinds & {'move_robber', 'steal'}:
+        if 'rb' in arms and kinds & {'move_robber', 'steal'}:
             if dev and dev['d2_followed'] != followed:
                 stats['d2_kept'] += 1
                 return served
             action = rb_choice(self, view, seat)
-        elif self.VH == 'dc' and 'discard' in kinds and view.discard_remaining.get(seat, 0) > 0:
+        elif 'dc' in arms and 'discard' in kinds and view.discard_remaining.get(seat, 0) > 0:
             cached = self._vh_discard
             if cached is None or cached[0] != (view.turn, seat) or not _reachable(view, seat, cached[1]):
                 self._vh_discard = cached = ((view.turn, seat), dc_target(self, view, seat)[0])
@@ -300,7 +313,7 @@ _CLASSES: dict = {}
 
 def vh_class(base, arm: str | None):
     """``base`` with ``ValueHeuristicMixin`` in front (cached per base and arm)."""
-    if arm is not None and arm not in ARMS:
+    if arm is not None and arm not in ARMS and arm not in COMBOS:
         raise ValueError(f'unknown value-heuristic arm {arm!r}')
     key = (base, arm)
     if key not in _CLASSES:
