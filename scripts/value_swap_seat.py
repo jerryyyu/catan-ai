@@ -89,10 +89,21 @@ VH_BASES = {f'{R16_BASE}_vh_{arm}': arm for arm in ('to', 'rb', 'dc')}
 # ValueHeuristicMixin arm 'to') with ValuePlacementMixin composed in front, exactly as VPLACE_BASES composes it on
 # Release 16. Kept apart from VPLACE_BASES, which openhex_daemon.value_net reads as a trade-answer release base.
 STACK_BASES = {f'{R16_BASE}_vh_to_vplace': f'{R16_BASE}_vh_to'}
-BASES = (R13_BASE, R14_BASE, *TA_BASES, *VPLACE_BASES, *VH_BASES, *STACK_BASES)
+# Release 16 + P1-free value placement (scripts/value_placement_pure.py, experiments/vplace-pure-dev.json): the Release
+# 16 base built without P1 (value_placement_pure.no_p1) with value_placement_pure.PureValuePlacementMixin in front; only
+# the four setup decisions change. Arm off (value_placement_pure.ENABLED False) builds Release 16 with P1.
+VPURE_BASES = {'planner_hybrid_158k_d12_ta_value_vpure': 'planner_hybrid_158k_d12_ta_value'}
+BASES = (R13_BASE, R14_BASE, *TA_BASES, *VPLACE_BASES, *VH_BASES, *STACK_BASES, *VPURE_BASES)
 
 
 def _base(base: str, rng):
+    if base in VPURE_BASES:
+        from scripts import value_placement_pure as vpp
+        if not vpp.ENABLED:
+            return vpp.attach(_base(VPURE_BASES[base], rng))
+        with vpp.no_p1():
+            bot = _base(VPURE_BASES[base], rng)
+        return vpp.attach(bot)
     if base in VPLACE_BASES or base in STACK_BASES:
         from scripts.value_placement import attach as attach_vplace
         return attach_vplace(_base(VPLACE_BASES.get(base) or STACK_BASES[base], rng))
@@ -137,6 +148,10 @@ def make_planner(stem: str, rng, dtype: str | None = None, base: str = R13_BASE)
     bound = bound_dtype()   # refuses a bad declaration before anything loads
     if bound is None:
         return _build(stem, rng, None, base)
+    if base in VPURE_BASES:
+        from scripts import value_placement_pure as vpp
+        if vpp.ENABLED:   # no P1 loaded: the value net alone must attest float32 Accelerate
+            attest = vpp.attest
     with use_tiles_dtype(bound):
         return attest(_build(stem, rng, bound, base))
 
@@ -186,7 +201,8 @@ FACTORY_BASES = {'make': R13_BASE, 'make_r15_seat': R14_BASE, 'make_r15_ta_rule_
                  'make_r15_ta_value_seat': 'planner_hybrid_158k_d12_ta_value',
                  'make_r16_vplace_seat': 'planner_hybrid_158k_d12_ta_value_vplace',
                  **{f'make_r16_vh_{arm}_seat': base for base, arm in VH_BASES.items()},
-                 'make_r16_vp_to_seat': f'{R16_BASE}_vh_to_vplace'}
+                 'make_r16_vp_to_seat': f'{R16_BASE}_vh_to_vplace',
+                 'make_r16_vpure_seat': 'planner_hybrid_158k_d12_ta_value_vpure'}
 
 
 def make_r15_seat(*, client, color, seed, arg, counting: bool = True, base: str = R14_BASE):
@@ -225,6 +241,14 @@ def make_r16_vplace_seat(*, client, color, seed, arg, counting: bool = True):
     setup settlements and roads change."""
     return make_r15_seat(client=client, color=color, seed=seed, arg=arg, counting=counting,
                          base=FACTORY_BASES['make_r16_vplace_seat'])
+
+
+def make_r16_vpure_seat(*, client, color, seed, arg, counting: bool = True):
+    """Arena plugin factory for the P1-free value-placement arm (experiments/vplace-pure-dev.json): the Release 16 seat
+    with every per-game policy built on the vpure base (Release 16 without P1 + ``value_placement_pure``). Same counted
+    bridge, seat seed, derived seeds and value net; only the setup settlements and roads change."""
+    return make_r15_seat(client=client, color=color, seed=seed, arg=arg, counting=counting,
+                         base=FACTORY_BASES['make_r16_vpure_seat'])
 
 
 def make_r16_vh_to_seat(*, client, color, seed, arg, counting: bool = True):
