@@ -23,7 +23,8 @@ removed and that shard is played again (every game is a function of its seed, so
 source head, OpenHex engine, tiles binding, catanrl identity and GoodSettler runtime probe of the first session (every
 GoodSettler seat of every game must report that probe before its shard is written); a later session refuses unless
 all of them are equal. ``--max-shards`` / ``--hours`` end a session cleanly after a shard; the same command resumes.
-``DONE.json`` is written once every declared shard is complete.
+``DONE.json`` and ``RUN.json`` are published atomically (temporary file + exclusive link); ``DONE.json`` is written
+once every declared shard is complete, and an existing one counts only if ``check_seal`` verifies it.
 
     CATAN_TILES_ACCEL=1 uv run --group native --with numpy python scripts/cython_run.py -- \\
         env CATAN_TILES_ACCEL=1 uv run --group native --with numpy python \\
@@ -401,19 +402,25 @@ def session_identity(cfg, config_path, *, smoke):
 def run(cfg, config_path, out, workers, *, max_shards=None, hours=None, smoke=False, log=print):
     from artifact_guard import producer_provenance
     out = Path(out)
-    if (out / 'DONE.json').exists():
-        raise Refused(f'{out} is sealed (DONE.json); completed results are preserved')
+    if (out / 'DONE.json').exists():   # a valid seal is final; a malformed one refuses (never treated as done)
+        done = check_seal(out)
+        return {'status': 'sealed', 'already': True, 'arrays_sha256': done['arrays_sha256']}
+    for stale in out.glob('.*.tmp') if out.is_dir() else ():   # a RUN/DONE publication interrupted before its link
+        stale.unlink()
     ident = session_identity(cfg, config_path, smoke=smoke)
     out.mkdir(parents=True, exist_ok=True)
     run_path = out / 'RUN.json'
     if run_path.exists():
-        first = json.loads(run_path.read_text())
+        try:
+            first = json.loads(run_path.read_text())
+            first['identity'].items()
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise Refused(f'{run_path}: malformed run record ({exc}); refusing to resume') from exc
         differ = [k for k in ident if first['identity'].get(k) != ident[k]]
         if differ:
             raise Refused(f'resume refused: this session differs from RUN.json on {differ}')
     else:
-        with run_path.open('x') as stream:
-            json.dump({'kind': DONE_KIND, 'identity': ident, 'declaration': cfg}, stream, indent=1)
+        publish_json(run_path, {'kind': DONE_KIND, 'identity': ident, 'declaration': cfg})
     plan = shards_of(cfg)
     for stale in (out / 'ok').glob('.*.tmp'):   # an ok record never linked into place: its shard is partial
         stale.unlink()
@@ -490,10 +497,31 @@ def seal(cfg, out, plan, recs, ident, provenance):
                                              .encode()).hexdigest(),
             'sessions': sessions, 'elapsed_s': round(sum(s['elapsed_s'] for s in sessions), 1),
             'provenance': provenance}
-    with (out / 'DONE.json').open('x') as stream:
-        json.dump(done, stream, indent=1)
+    publish_json(out / 'DONE.json', done)   # temporary file + exclusive link: never a torn seal
     return {'status': 'sealed', **{k: done[k] for k in ('rows', 'counts', 'arrays_sha256', 'replays_sha256',
                                                          'elapsed_s')}}
+
+
+def check_seal(out):
+    """The parsed DONE.json after every shard file matches it, else Refused (a malformed or broken seal is never
+    final; nothing is deleted)."""
+    path = Path(out) / 'DONE.json'
+    try:
+        done = json.loads(path.read_text())
+        shards, files = dict(done['shards']), dict(done['shard_files_sha256'])
+        ok = done['kind'] == DONE_KIND and set(shards) == set(files) and bool(shards)
+        digest = hashlib.sha256(''.join(shards[k] for k in sorted(shards)).encode()).hexdigest()
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise Refused(f'{path}: malformed seal ({exc})') from exc
+    if not ok or digest != done.get('arrays_sha256'):
+        raise Refused(f'{path}: the seal does not bind its shard inventory')
+    for stem, digests in files.items():
+        if digests.get('npz') != shards[stem]:
+            raise Refused(f'{path}: {stem} npz digest contradicts the seal')
+        for kind, p in shard_paths(Path(out) / stem).items():
+            if not p.is_file() or file_sha(p) != digests.get(kind):
+                raise Refused(f'{path}: sealed file {p.name} is missing or differs')
+    return done
 
 
 def main(argv=None):
@@ -505,7 +533,17 @@ def main(argv=None):
     parser.add_argument('--hours', type=float, default=None, help='start no new shard after H hours')
     parser.add_argument('--smoke-seat', default=None,
                         help='play only the declared smoke block with this seat_options key (no ready/selection)')
+    parser.add_argument('--check-seal', action='store_true',
+                        help='only verify an existing DONE.json against its shard files (rc 0 valid, 2 refused)')
     args = parser.parse_args(argv)
+    if args.check_seal:
+        try:
+            done = check_seal(args.out)
+        except (Refused, OSError) as exc:
+            print(f'refused: {exc}', file=sys.stderr)
+            return 2
+        print(json.dumps({'sealed': True, 'arrays_sha256': done['arrays_sha256']}))
+        return 0
     try:
         cfg = load_config(args.config, smoke_seat=args.smoke_seat)
         result = run(cfg, args.config, args.out, args.workers, max_shards=args.max_shards, hours=args.hours,

@@ -315,3 +315,84 @@ def test_identity_drift_refuses_and_a_restored_identity_does_not_auto_seal(tmp_p
     with pytest.raises(op.Refused, match='source'):
         op.run(cfg, DECL, out2, 2, smoke=True, log=quiet)
     assert not list((out2 / 'ok').glob('*.json')) and not list(out2.glob('*.npz'))
+
+
+def test_interrupted_seal_is_never_final_and_a_resume_seals_without_replay(tmp_path, monkeypatch):
+    """Codex HOLD on #486 @04e72c3: seal() wrote DONE.json in place; an interruption after its first byte left a
+    torn '{' that run() and the launcher treated as sealed. The seal must publish atomically, a resume must
+    finalize the intact shards without replaying any, and a malformed DONE.json must refuse."""
+    import concurrent.futures
+    import onpolicy_rows as op
+    pytest.importorskip('numpy')   # seal reads train_value_v2.DATA_KEYS
+    cfg = op.load_config(DECL, smoke_seat='vpto')
+    A = {'source': {'head': 'a' * 40, 'dirty': False}, 'catanrl': {'v': 'A'}, 'goodsettler': {'engine_sha256': 'g'}}
+    played = []
+
+    class Pool:
+        def __init__(self, *a, **k):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def map(self, fn, tasks, chunksize=1):
+            return [fn(t) for t in tasks]
+
+    def play(task):
+        played.append(task[0])
+        return {'index': task[0], 'skip': None, 'game': {'seed': task[0], 'seats': ['ours'] * 4, 'gs_runtimes': {},
+                                                          'lineup': 'self', 'play_s': 1.0}}
+
+    def write(out, split, number, seeds, results, session):
+        stem = op.stem_of(out, split, number)
+        for kind, path in op.shard_paths(stem).items():
+            path.write_bytes(f'{kind}{seeds[0]}'.encode())
+        rec = {'split': split, 'number': number, 'session': session, 'rows': 4, 'seeds': [seeds[0], seeds[-1]],
+               'counts': {'games': len(results), 'unhealthy': 0, 'truncated': 0}, 'lineups': {'self': len(results)},
+               'sha256': {k: op.file_sha(p) for k, p in op.shard_paths(stem).items()}}
+        op.publish_ok(stem, rec)
+        return rec
+
+    monkeypatch.setattr(concurrent.futures, 'ProcessPoolExecutor', Pool)
+    monkeypatch.setattr(op, 'play', play)
+    monkeypatch.setattr(op, 'write_complete_shard', write)
+    monkeypatch.setattr(op, 'session_identity', lambda cfg, path, smoke: dict(A))
+    monkeypatch.setattr(op, 'current_identity', lambda cfg: dict(A))
+    real_dump = json.dump
+
+    def torn_dump(obj, stream, *a, **k):   # the seal's write dies after its first byte
+        if isinstance(obj, dict) and obj.get('kind') == op.DONE_KIND and 'shards' in obj:
+            stream.write('{')
+            raise OSError('injected: interrupted while writing the seal')
+        return real_dump(obj, stream, *a, **k)
+
+    out = tmp_path / 'gen'
+    quiet = lambda *a, **k: None   # noqa: E731
+    monkeypatch.setattr(json, 'dump', torn_dump)
+    with pytest.raises(OSError, match='injected'):
+        op.run(cfg, DECL, out, 2, smoke=True, log=quiet)
+    monkeypatch.setattr(json, 'dump', real_dump)
+    assert len(played) == 8 and not (out / 'DONE.json').exists()   # an interrupted seal is no seal
+    assert op.main(['--check-seal', '--out', str(out)]) == 2
+
+    result = op.run(cfg, DECL, out, 2, smoke=True, log=quiet)       # resume: finalize, replay nothing
+    assert result['status'] == 'sealed' and len(played) == 8
+    assert not list(out.glob('.*.tmp')) and op.check_seal(out)['arrays_sha256'] == result['arrays_sha256']
+    assert op.main(['--check-seal', '--out', str(out)]) == 0
+    assert op.run(cfg, DECL, out, 2, smoke=True, log=quiet)['already'] and len(played) == 8
+
+    for broken in ('{', '{"kind": "x"}'):   # a malformed or unbinding seal refuses everywhere, nothing deleted
+        bad = tmp_path / f'bad{len(broken)}'
+        bad.mkdir()
+        (bad / 'DONE.json').write_text(broken)
+        with pytest.raises(op.Refused):
+            op.run(cfg, DECL, bad, 2, smoke=True, log=quiet)
+        assert op.main(['--check-seal', '--out', str(bad)]) == 2 and (bad / 'DONE.json').read_text() == broken
+    run_rec = tmp_path / 'badrun'
+    run_rec.mkdir()
+    (run_rec / 'RUN.json').write_text('{"kind"')
+    with pytest.raises(op.Refused, match='malformed run record'):
+        op.run(cfg, DECL, run_rec, 2, smoke=True, log=quiet)
