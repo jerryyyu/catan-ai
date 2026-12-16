@@ -1,0 +1,64 @@
+THIRD-PARTY NOTICES AND LICENSES
+
+This repository contains files derived from third-party open-source projects
+(`tools/openhex/goodsettler_accel.cpp` and `tools/openhex/goodsettler_accel.py`).
+The upstream notices and license texts are reproduced verbatim below.
+
+================================================================================
+1. Good Settler (Apache License, Version 2.0)
+   Source commit: 4242928e2deba104fbcba6a7f01c069d6bb9ec54
+   Used in: tools/openhex/goodsettler_accel.cpp, tools/openhex/goodsettler_accel.py
+   (C++17 / Apple Accelerate port of the model forward pass and 63-feature packing)
+================================================================================
+
+--- Verbatim upstream NOTICE (Apache License 2.0, Section 4(d)) ---
+
+Good Settler
+Copyright 2026 Good Start Labs
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE). The model weights released with it
+are under the same license.
+
+The game engine in csrc/core/ and the board tables in src/goodsettler/topology.py are derived from fastCatan,
+Copyright (c) 2026 s1nbo, used under the MIT License (see csrc/core/LICENSE). Those files keep that notice.
+
+--- End upstream NOTICE ---
+
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use
+the derived Good Settler code except in compliance with the License. You may
+obtain a copy of the License at:
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software distributed
+under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
+CONDITIONS OF ANY KIND, either express or implied. See the License for the
+specific language governing permissions and limitations under the License.
+
+================================================================================
+2. fastCatan (MIT License)
+   Used in: tools/openhex/goodsettler_accel.cpp, tools/openhex/goodsettler_accel.py
+   (Fixed base-game board topology tables: HEX_TO_NODE, EDGE_TO_NODE, PORT_TO_NODE)
+================================================================================
+
+MIT License
+
+Copyright (c) 2026 s1nbo
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
