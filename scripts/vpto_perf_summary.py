@@ -7,9 +7,9 @@ from pathlib import Path
 import sys
 
 if __package__:
-    from .vpto_perf_identity import check_seats, outcomes
+    from .vpto_perf_identity import check_replays, check_seats, check_workload, outcomes
 else:
-    from vpto_perf_identity import check_seats, outcomes
+    from vpto_perf_identity import check_replays, check_seats, check_workload, outcomes
 
 
 def summary(root):
@@ -41,8 +41,8 @@ def summary(root):
                     baseline = outcomes(decoded)
                 elif baseline != outcomes(decoded):
                     raise ValueError('per-game outcome parity failed')
-                if [g['seed'] for g in item['games']] != list(range(21500000 + 4*i, 21500004 + 4*i)):
-                    raise ValueError('unexpected seeds')
+                check_workload(decoded, i)
+                check_replays(directory / f'{stem}.replays.jsonl.gz', item['individual'])
                 if item['rows'] != receipt['rows'] or item['rows'] != sum(g['rows'] for g in item['games']):
                     raise ValueError('row count mismatch')
             elif (item['game']['seed'], item['game']['rotation']) != (21500000, i):

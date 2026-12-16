@@ -12,7 +12,7 @@ import torch
 from catan_ai import engine
 from scripts import onpolicy_rows as op, vpto_perf_bench as bench, vpto_perf_stack as stack
 from scripts.openhex_build import verify
-from scripts.vpto_perf_identity import check_seats, outcomes
+from scripts.vpto_perf_identity import check_replays, check_seats, check_workload, outcomes
 from tools.openhex import catanrl
 
 
@@ -28,17 +28,18 @@ def shard(cfg, number, fast, out, gs):
             results.append(op.play((seed, i, cfg)))
         observed.append(reports)
     op.check_goodsettler(results, gs)
-    for r in results:
-        game = r['game']
-        if r['skip'] or not game['healthy'] or any(game[k] for k in ('truncated', 'rejected', 'crash', 'plugin_errors')):
-            raise ValueError(game)
+    check_workload([r['game'] for r in results], number)
+    if any(r['skip'] for r in results):
+        raise ValueError('skipped smoke game')
     rec = op.write_complete_shard(out, 'smoke', number, seeds, results, 'offline-probe')
     elapsed, used = time.perf_counter() - wall, time.process_time() - cpu
     if op.complete(op.stem_of(out, 'smoke', number), 'smoke', number) != rec:
         raise ValueError('invalid shard')
+    individual = [[r['sha256'], bench.row_digest(r['rows'])] for r in results]
+    check_replays(out / f'smoke-{number:04d}.replays.jsonl.gz', individual)
     return dict(wall=elapsed, cpu=used, observed=observed, games=[r['game'] for r in results], rows=rec['rows'],
                 arrays=rec['sha256']['npz'], sidecar=rec['sha256']['json'], replay=rec['sha256']['replays.jsonl.gz'],
-                individual=[[r['sha256'], bench.row_digest(r['rows'])] for r in results])
+                individual=individual)
 
 
 def check_pair(pair, bindings):

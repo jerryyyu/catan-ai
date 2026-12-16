@@ -28,3 +28,29 @@ def check_seats(item, fast, bindings):
 
 def outcomes(games):
     return [{k: v for k, v in game.items() if k not in ('play_s', 'rows_s', 'total_s')} for game in games]
+
+
+def check_workload(games, number):
+    """Pin the #486 smoke cycle independently of both arms and their shared config."""
+    import random
+
+    cycle = [('self', 'ours'), ('self', 'ours'), ('gs3', 'gs'), ('crl3', 'catanrl')]
+    for offset, (game, (name, opponent)) in enumerate(zip(games, cycle, strict=True)):
+        seed = 21500000 + 4 * number + offset
+        rotation = random.Random(seed).randrange(4)
+        seats = [opponent] * 4
+        seats[rotation] = 'ours'
+        if (game['seed'], game['lineup'], game['rotation'], game['seats']) != (seed, name, rotation, seats):
+            raise ValueError('unexpected smoke lineup or rotation')
+        if not game['healthy'] or any(game[k] for k in ('truncated', 'rejected', 'crash', 'plugin_errors')):
+            raise ValueError('invalid smoke game')
+
+
+def check_replays(path, individual):
+    import gzip
+    import hashlib
+
+    with gzip.open(path, 'rb') as stream:
+        for line, (digest, _) in zip(stream, individual, strict=True):
+            if not line.endswith(b'\n') or hashlib.sha256(line[:-1]).hexdigest() != digest:
+                raise ValueError('individual replay mismatch')
