@@ -1,12 +1,12 @@
 """The t16v3-on-VP+TO screen declaration (experiments/v3-on-vpto-dev.json).
 
 * the candidate is ``value_swap_seat.make_r16_vp_to_v3_seat`` on t16v3 and the control is R16-VP + TO on t15c
-  (``make_r16_vp_to_seat``, the vp-to-stack candidate); the GoodSettler table is report-only;
+  (``make_r16_vp_to_seat``, the vp-to-stack candidate); the GoodSettler table is recorded as not declared (admission);
 * it mirrors vp-to-stack (lineups, precision, t15c and u158 artifacts) with the value-swap bar (point >= +1.0 pp,
   LB > 0 at one-sided alpha .05), and pins the t16v3 export it declares;
 * the base rule (if vp-to-stack fails, rebase onto R16-VP) is declared and its seats route;
 * the superseded R16-base declaration is marked and never ran;
-* its seeds are disjoint from every block of this tree and the avoided ranges, and power reaches 0.8 at +2.0 pp."""
+* its seeds are disjoint from every block of this tree and the avoided ranges, and power reaches 0.8 at +2.0 pp (the block stays below the latency probe's seeds)."""
 import json
 from pathlib import Path
 import sys
@@ -26,7 +26,6 @@ T15C, T16V3 = 'checkpoints/value-t15c', 'checkpoints/value-t16v3'
 V3 = f'{cli.SWAP_MODULE}make_r16_vp_to_v3_seat:{T16V3}'
 VPTO = f'{cli.SWAP_MODULE}make_r16_vp_to_seat:{T15C}'
 CRL = 'plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch'
-GS = 'plugin:tools.openhex.goodsettler:make:uniform'
 
 
 def _load(name):
@@ -40,8 +39,7 @@ def _matchups(cfg):
 def test_candidate_is_vpto_on_t16v3_and_control_is_vpto():
     cfg, stack = _load('v3-on-vpto-dev.json'), _load('vp-to-stack.json')
     assert _matchups(cfg) == {'crl-arm': (V3, [CRL] * 3), 'crl-ctl': (VPTO, [CRL] * 3),
-                              'prod-arm': (V3, [VPTO] * 3), 'prod-ctl': (VPTO, [VPTO] * 3),
-                              'gs-arm': (V3, [GS] * 3), 'gs-ctl': (VPTO, [GS] * 3)}
+                              'prod-arm': (V3, [VPTO] * 3), 'prod-ctl': (VPTO, [VPTO] * 3)}
     assert _matchups(stack)['crl-arm'][0] == VPTO
     assert cli._swap_seat(V3) == (T16V3, cli._swap_seat(VPTO)[1])
     assert cli._swap_seats(cfg) == sorted([V3, VPTO]) and cli._ours_policies(cfg) == []
@@ -62,8 +60,8 @@ def test_mirrors_vp_to_stack_with_the_value_swap_bar_and_pins_t16v3():
     assert (gate['field'], gate['candidate'], gate['control']) == ('F-crl', 'crl-arm', 'crl-ctl')
     assert (gate['min_point'], gate['min_lcb'], gate['max_p95_ms'], gate['max_rejected']) == (0.01, 0.0, 2000, 0)
     assert (gate['alternative'], gate['planning_sigma']) == (0.02, 0.3)
-    assert [(r['field'], r['candidate'], r['control']) for r in cfg['reported']] == [
-        ('F-prod', 'prod-arm', 'prod-ctl'), ('F-gs', 'gs-arm', 'gs-ctl')]
+    assert [(r['field'], r['candidate'], r['control']) for r in cfg['reported']] == [('F-prod', 'prod-arm', 'prod-ctl')]
+    assert 'goodsettler' in cfg['gs_table'] and cfg['gs_table'].startswith('Not declared')
     assert 'ECE' in cfg['offline_evidence']['calibration'] and 'before any game' in cfg['bar_justification']
 
 
@@ -85,14 +83,15 @@ def test_seeds_are_fresh_and_powered():
     cfg = _load('v3-on-vpto-dev.json')
     first, n = cfg['seeds']
     qual = cfg['tiles_qualification']
-    assert (first, n) == (18500000, 1664) and qual['seed'] == first + 4 * n and qual['games'] == 8
+    assert (first, n) == (18500000, 2240) and qual['seed'] == first + 4 * n and qual['games'] == 8
     lo, hi = first, qual['seed'] + qual['games'] - 1
     _, hits = check_seed_blocks.overlaps(lo, hi, tree=ROOT, own=('v3-on-vpto-dev.json',))
     assert hits == []
+    assert hi < 18509000
     for a, b in ((17500000, 18409223), (18200000, 18299999), (9100000, 9199999)):
         assert hi < a or lo > b
     power = check_power(cfg)
     assert power['joint'] == cfg['power']['pass_probability_at_alternative'] >= 0.8
-    assert power['gates']['F-crl']['point_threshold'] == cfg['power']['point_threshold_at_1664']
+    assert power['gates']['F-crl']['point_threshold'] == cfg['power']['point_threshold_at_2240']
     with pytest.raises(Exception, match='underpowered'):
-        check_power(dict(cfg, seeds=[first, 1280]))
+        check_power(dict(cfg, seeds=[first, 1024]))
