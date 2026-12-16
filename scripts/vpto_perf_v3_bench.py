@@ -9,7 +9,7 @@ fast seat (``vpto_perf_v3.make_r16_vp_to_v3_fast_seat``) in the candidate slots,
 candidate rotates through all four positions (rotation = index % 4). Fields: ``self`` (four candidate seats),
 ``vpto`` (candidate vs three R16-VP+TO t15c seats), ``catanrl`` (candidate vs three catanrl openhex-v2-tight-batch
 seats). Parity is the SHA-256 of the full OpenHex table log; any mismatch stops the run (rc 1). CPU and wall time are
-per game (one worker, seat construction included); the summary bootstraps the ratio of totals over seeds.
+per game (one worker, seat construction included, after one untimed warm-up pair); the summary bootstraps the ratio of totals over seeds.
 """
 import argparse
 import hashlib
@@ -83,6 +83,9 @@ def main():
                   start=args.start, games=args.games, max_actions=MAX_ACTIONS, threads=threads,
                   torch=str(torch.__version__), openhex=verify()['commit'], workers=1)
     args.out.parent.mkdir(parents=True, exist_ok=True)
+    # One untimed warm-up pair (imports, weights, kernel workspaces) on the seed before the block.
+    for fast in (False, True):
+        play(SEEDS[args.field] - 1, 0, args.field, fast)
     pairs = []
     started = time.perf_counter()
     with args.out.open('x') as log:
