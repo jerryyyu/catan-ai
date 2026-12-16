@@ -7,7 +7,7 @@ import pytest
 from catan_ai import tiles_value as tv
 
 
-@pytest.mark.parametrize('entry', ['forward_global_f32', 'forward_query_f32', 'forward_interleaved_f32'])
+@pytest.mark.parametrize('entry', ['forward_global_f32', 'forward_query_f32', 'forward_interleaved_f32', 'forward_packed_f32'])
 def test_compact_final_layer_byte_parity(monkeypatch, entry):
     native = pytest.importorskip('catan_ai._tiles_accel')
     if entry != 'forward_global_f32' and not (native.HAS_ACCELERATE and platform.machine() == 'arm64'):
@@ -37,6 +37,12 @@ def test_compact_final_layer_byte_parity(monkeypatch, entry):
     # Alternate sizes to catch stale padding and workspace reuse after a grow.
     for b in (0, 1, 16, 17, 15, 32, 33, 23, 24, 25, 129, 128, 127, 3):
         rows = rng.normal(size=(b, tv.WIDTH)).astype('float32')
+        if entry == 'forward_packed_f32' and b in (16, 17, 32, 33, 128):
+            rows[1:] = rows[0]
+            if b != 16:
+                rows[1::3, 0] += 1
+                rows[2::4, 500] -= 1
+                rows[:, -1] = np.arange(b)
         for standardize in (True, False):
             reference = np.empty(b, dtype='float32')
             result = np.full_like(reference, np.nan)
