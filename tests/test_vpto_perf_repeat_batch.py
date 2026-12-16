@@ -55,3 +55,32 @@ def test_input_mutation_and_returned_hits_are_isolated():
     assert stats['hits'] == 2
     with pytest.raises(ValueError, match='float32'):
         install(SimpleNamespace(net=SimpleNamespace(dtype_name='float64', logits=None)), stats)
+
+
+def test_flexible_budget_reuses_large_batches_and_evicts_by_bytes():
+    source = SimpleNamespace(dtype_name='float32', dtype=np.float32, np=np, _native_engine=object(),
+                             logits=lambda x: x[:, 0].copy())
+    bot = SimpleNamespace(net=source)
+    stats = Counter()
+    install(bot, stats, flexible=True)
+    predict = bot.net.logits
+    # 100 t15c rows (529,600 bytes) exceed the old per-entry bound.
+    rows = np.ones((100, 1324), dtype='f')
+    predict(rows)[:] = 0
+    assert predict(rows).all() and stats['hits'] == 1
+    predict(rows * 2)
+    predict(rows * 3)
+    assert len(predict.cache) == 3
+    # 256 rows need two evictions, leaving only the newest small entry.
+    predict(np.ones((256, 1324), dtype='f'))
+    assert len(predict.cache) == 2 and predict.retained == 356 * 1324 * 4
+    predict(rows * 3)
+    assert stats['hits'] == 2
+    predict(rows)
+    assert stats['hits'] == 2
+    for n in (512, 513):
+        full = np.ones((n, 1024), dtype='f')
+        predict(full)
+        predict(full)
+        assert predict.retained == 2 * 1024 * 1024 and len(predict.cache) == 1
+    assert stats['hits'] == 3
