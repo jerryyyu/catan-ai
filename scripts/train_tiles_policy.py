@@ -595,8 +595,10 @@ def trunk_features(torch, net, mean, sd, device, chunk=FILL_CHUNK):
     """``featurize`` for load_rank: the frozen trunk's pooled token (``value.norm`` output) per raw row, eval mode."""
     def featurize(rows):
         with torch.no_grad():
-            xb = (torch.as_tensor(np.asarray(rows, np.float32)) - mean) / sd
-            net.value(xb.to(device))   # the hook stores the pooled token on net._pooled
+            # rows move to ``device`` first, then standardize there: ``mean``/``sd`` are on ``device`` (as the trainer
+            # passes them), so every operand of the subtraction shares one device (Codex HOLD #485 on MPS)
+            xb = (torch.as_tensor(np.asarray(rows, np.float32)).to(device) - mean) / sd
+            net.value(xb)   # the hook stores the pooled token on net._pooled
             out = net._pooled.float().cpu().numpy()
             net._pooled = None
         return out

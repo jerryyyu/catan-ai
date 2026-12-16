@@ -130,6 +130,27 @@ def test_frozen_trainer_moves_only_the_head_and_keeps_value_bit_identical():
     assert tp.frozen_metrics(torch, head, rank, np.arange(3), torch.device('cpu'))['top1'] >= 0
 
 
+def test_trunk_features_on_mps_with_the_trainer_call_convention():
+    """train_frozen calls trunk_features(torch, net, mean.to(device), sd.to(device), device) with net on device."""
+    torch = pytest.importorskip('torch')
+    np = pytest.importorskip('numpy')
+    if not torch.backends.mps.is_available():
+        pytest.skip('MPS unavailable')
+    from scripts import train_tiles_policy as tp
+    torch.manual_seed(0)
+    device = torch.device('mps')
+    rows = np.random.default_rng(1).integers(0, 3, (5, tp.S0_WIDTH)).astype(np.float16)
+    mean, sd = torch.rand(tp.S0_WIDTH), torch.rand(tp.S0_WIDTH) + .5
+    cpu_net = tp.make_policy_net(torch).eval()
+    want = tp.trunk_features(torch, cpu_net, mean, sd, torch.device('cpu'))(rows)
+    net = tp.make_policy_net(torch)
+    net.load_state_dict(cpu_net.state_dict())
+    net = net.to(device).eval()
+    got = tp.trunk_features(torch, net, mean.to(device), sd.to(device), device)(rows)   # exactly as train_frozen
+    assert got.shape == (5, net.rank[0].in_features) and got.dtype == np.float32
+    assert np.allclose(got, want, atol=1e-4, rtol=1e-4)   # same features as the CPU path (MPS float32 rounding only)
+
+
 # ------------------------------------------------------------------------------------------- seat (local weights)
 def _local_weights():
     pytest.importorskip('numpy')
