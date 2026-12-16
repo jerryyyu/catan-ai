@@ -1,12 +1,18 @@
 """Offline final-token qualification against the unchanged native kernel."""
+import platform
+
 import numpy as np
 import pytest
 
 from catan_ai import tiles_value as tv
 
 
-def test_compact_final_layer_byte_parity(monkeypatch):
+@pytest.mark.parametrize('entry', ['forward_global_f32', 'forward_query_f32'])
+def test_compact_final_layer_byte_parity(monkeypatch, entry):
     native = pytest.importorskip('catan_ai._tiles_accel')
+    if entry == 'forward_query_f32' and not (native.HAS_ACCELERATE and platform.machine() == 'arm64'):
+        pytest.skip('query probe requires Apple Silicon')
+    forward = getattr(native, entry)
     monkeypatch.delenv('CATAN_TILES_ACCEL', raising=False)
     rng = np.random.default_rng(193)
     d, ffn = tv.D, 256
@@ -35,10 +41,10 @@ def test_compact_final_layer_byte_parity(monkeypatch):
             reference = np.empty(b, dtype='float32')
             result = np.full_like(reference, np.nan)
             native.forward_f32(engine, rows, reference, standardize)
-            native.forward_global_f32(engine, rows, result, standardize)
+            forward(engine, rows, result, standardize)
             assert np.isfinite(result).all()
             assert result.tobytes() == reference.tobytes(), (b, standardize)
             native.forward_f32(engine, rows, result, standardize)
             assert result.tobytes() == reference.tobytes()
     with pytest.raises(ValueError, match='out must'):
-        native.forward_global_f32(engine, rows, result[:-1])
+        forward(engine, rows, result[:-1])
