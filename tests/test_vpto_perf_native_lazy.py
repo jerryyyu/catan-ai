@@ -68,16 +68,18 @@ def test_lazy_native_seat_legality_and_privacy(role, monkeypatch):
 
 
 
-@pytest.mark.parametrize('extra', [[], ['--cache-roads']])
+@pytest.mark.parametrize('extra', [[], ['--cache-roads'], ['--reuse-setup-actions'],
+                                   ['--reuse-setup-actions', '--cache-roads']])
 def test_native_screen_main_uses_plugin_context(monkeypatch, tmp_path, extra):
     import runpy
     import sys
     from scripts import vpto_perf_native_screen as screen
     seen = []
-    monkeypatch.setattr(screen, 'run', lambda out, ref, cache_roads: seen.append((out, ref, cache_roads)))
+    monkeypatch.setattr(screen, 'run', lambda out, ref, **options: seen.append((out, ref, options)))
     monkeypatch.setattr(sys, 'argv', ['trial', str(tmp_path / 'run'), str(tmp_path / 'ref'), *extra])
     runpy.run_path(screen.__file__, run_name='__main__')
-    assert seen == [(tmp_path / 'run', tmp_path / 'ref', bool(extra))]
+    assert seen == [(tmp_path / 'run', tmp_path / 'ref', dict(
+        cache_roads='--cache-roads' in extra, reuse_actions='--reuse-setup-actions' in extra))]
 
 
 def test_native_screen_rejects_resealed_reference(tmp_path):

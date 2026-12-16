@@ -78,7 +78,7 @@ def reference(directory):
     return meta, games
 
 
-def check(row, index, baseline, bindings):
+def check(row, index, baseline, bindings, *, reuse_actions=False):
     seed, rotation, first = screen_slot(index)
     if set(row) != {'base', 'fast', 'order'} or row['order'] != (['fast', 'base'] if first else ['base', 'fast']):
         raise ValueError('arm order')
@@ -98,13 +98,16 @@ def check(row, index, baseline, bindings):
                 raise ValueError('seat identity')
         check_seats(item, tag == 'fast', bindings, reuse=tag == 'fast')
         if tag == 'fast':
+            if reuse_actions and item.get('setup_hits') != (16 if rotation else 0):
+                raise ValueError('incomplete setup action reuse')
             hits, rows = item['reuse']
             if (not 0 <= hits <= rows or not rows or (rotation == 0 and hits)
                     or set(item['calls']) != {'vp', 'vpto'} or min(item['calls'].values()) <= 0):
                 raise ValueError('missing native calls or wrong cache scope')
 
 
-def run(out, prior, *, cache_roads=False):
+def run(out, prior, *, cache_roads=False, reuse_actions=False):
+    from scripts.vpto_perf_setup_decision import Decisions
     from scripts.vpto_perf_road import cached_game
     from catan_ai import _tiles_accel
     from tools.openhex import fast_encode, u158_accel
@@ -133,6 +136,8 @@ def run(out, prior, *, cache_roads=False):
         raise ValueError('native acceleration missing')
     if cache_roads:
         meta["candidate_road_cache"] = "per-game-v1"
+    if reuse_actions:
+        meta["candidate_setup"] = "ordered-observer-v1"
     out.mkdir()
     results = []
     with (out / 'pairs.jsonl').open('x') as log:
@@ -149,9 +154,12 @@ def run(out, prior, *, cache_roads=False):
                 try:
                     if fast and rotation == 0:
                         cache = RotationCache(seed)
+                        if reuse_actions:
+                            decisions = Decisions()
                     if fast:
                         before = cache.hits, cache.rows
-                    with (cache.active(seed) if fast else nullcontext()), stack.observe_game() as reports:
+                    scope = decisions.active(rotation) if fast and reuse_actions else nullcontext()
+                    with (cache.active(seed) if fast else nullcontext()), scope, stack.observe_game() as reports:
                         if fast and cache_roads:
                             item, counts = cached_game(bench.screen, cfg, rotation, False)
                             item['road_cache'] = counts
@@ -159,6 +167,8 @@ def run(out, prior, *, cache_roads=False):
                             item = bench.screen(cfg, rotation, False)
                     if fast:
                         item['reuse'] = [cache.hits - before[0], cache.rows - before[1]]
+                        if reuse_actions:
+                            item["setup_hits"] = decisions.index if rotation else 0
                         if rotation == 3:
                             del cache
                     item.update(cpu=time.process_time() - cpu, wall=time.perf_counter() - start,
@@ -168,7 +178,7 @@ def run(out, prior, *, cache_roads=False):
                     _calls.reset(token)
             row['order'] = list(row)
             print(json.dumps(row), file=log, flush=True)
-            check(row, i, baseline, bindings)
+            check(row, i, baseline, bindings, reuse_actions=reuse_actions)
             results.append(row)
         if u158_accel.verify_build() != meta['u158'] or fast_encode.verify_build() != meta['native_setup']:
             raise ValueError('binary changed')
@@ -195,5 +205,7 @@ if __name__ == '__main__':
     parser.add_argument('out', type=Path)
     parser.add_argument('prior', type=Path)
     parser.add_argument('--cache-roads', action='store_true', help='isolate a road cache per candidate game')
+    parser.add_argument('--reuse-setup-actions', action='store_true', help='require exact ordered setup replay')
     args = parser.parse_args()
-    vpto_perf_native_screen.run(args.out, args.prior, cache_roads=args.cache_roads)
+    vpto_perf_native_screen.run(args.out, args.prior, cache_roads=args.cache_roads,
+                                  reuse_actions=args.reuse_setup_actions)
