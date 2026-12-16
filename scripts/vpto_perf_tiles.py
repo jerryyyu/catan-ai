@@ -38,10 +38,47 @@ def paired(net, x, funcs):
     return report
 
 
+def replay_batches(net, path):
+    """Preserve the original per-call 128-row partition and compare all logits."""
+    with np.load(path, allow_pickle=False) as saved:
+        batches = [saved[key] for key in saved.files]
+    if not batches or any(x.dtype != np.float32 or x.ndim != 2 or x.shape[1] != tv.WIDTH
+                          or not x.flags.c_contiguous or not len(x) for x in batches):
+        raise ValueError('expected contiguous float32 batches')
+    chunks = [x[i:i+128] for x in batches for i in range(0, len(x), 128)]
+    functions = native.forward_global_f32, native.forward_query_f32
+    results = [[np.empty(len(x), dtype=np.float32) for x in chunks] for _ in functions]
+    timings = np.empty((8, 2, 2), dtype=np.int64)
+    for rep in range(-2, len(timings)):
+        for arm in (rep % 2, 1 - rep % 2):
+            wall, cpu = time.perf_counter_ns(), time.process_time_ns()
+            for x, out in zip(chunks, results[arm], strict=True):
+                functions[arm](net._native_engine, x, out, True)
+            if rep >= 0:
+                timings[rep, arm] = (time.perf_counter_ns() - wall, time.process_time_ns() - cpu)
+        for a, b in zip(*results, strict=True):
+            if not np.isfinite(a).all() or a.tobytes() != b.tobytes():
+                raise ValueError('setup logit mismatch')
+    digest = hashlib.sha256(b''.join(x.tobytes() for x in results[0])).hexdigest()
+    samples = np.random.default_rng(173).integers(len(timings), size=(5000, len(timings)))
+    stats = dict(rows=sum(map(len, batches)), batches=len(batches), fixture=hashlib.sha256(path.read_bytes()).hexdigest(),
+                 paired_ns=timings.tolist(), logits=digest, functions=[fn.__name__ for fn in functions])
+    for k, name in enumerate(('wall', 'cpu')):
+        values = timings[:, :, k]
+        times = values.sum(axis=0)
+        base, fast = values[samples].sum(axis=1).T
+        stats[name] = dict(speedup=times[0]/times[1], ci95=np.quantile(base/fast, [.025, .975]).tolist(),
+                           rows_s=(len(timings)*stats['rows']*1e9/times).tolist())
+    return stats
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--query', action='store_true', help='compare compact projection against one final query')
+    parser.add_argument('--setup-fixtures', type=Path, help='recorded setup batches for --query')
     args = parser.parse_args()
+    if args.setup_fixtures and not args.query:
+        parser.error('setup fixture comparison requires --query')
     funcs = ((native.forward_global_f32, native.forward_query_f32) if args.query else
              (native.forward_f32, native.forward_global_f32))
     limits = {k: os.getenv(k) for k in ('VECLIB_MAXIMUM_THREADS', 'OMP_NUM_THREADS',
@@ -59,6 +96,11 @@ def main():
         net = tv.TilesValueNet(path, dtype='float32')
         if net._native_mod is not native or net.dtype_name != 'float32':
             raise RuntimeError(f'{stem} did not bind native float32')
+        if args.setup_fixtures:
+            file = 'p1.npz' if stem.endswith('p1') else 'value.npz'
+            record['models'][stem] = dict(dtype=net.dtype_name, weights=net.meta['npz_sha256'],
+                                           timing=replay_batches(net, args.setup_fixtures / file))
+            continue
         with np.load(path.with_suffix('.npz')) as data:
             fixture = np.ascontiguousarray(data['parity_x'], dtype='float32')
         rng = np.random.default_rng(record['seed'])
