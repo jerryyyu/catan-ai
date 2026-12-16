@@ -16,6 +16,26 @@ from time import perf_counter
 import numpy as np
 
 
+class OnlyEnd:
+    """Intercept the complete sequence menu before D2 splits off steals."""
+    skipped = 0
+
+    def _score_sequences(self, view, seat, seqs, base_world=None):
+        # Both plain and road-biased argmax discard the score. Never use
+        # this placeholder for diagnostics, pre-roll or expansion scoring.
+        if (seqs == [[]] and self.context is not None and view.phase == 'actions'
+                and view.seat == seat and base_world is not None
+                and getattr(self, 'probe', None) is None and self.prior is None):
+            self.skipped += 1
+            return [(seqs[0], 0.0, base_world)]
+        return super()._score_sequences(view, seat, seqs, base_world)
+
+
+@lru_cache
+def only_end_class(base):
+    return type('OnlyEndSeat', (OnlyEnd, base), {})
+
+
 @lru_cache
 def candidate(base):
     from scripts.vpto_perf_picker import LazyPicker, ServingPlanner
@@ -38,10 +58,12 @@ def adapt(bot, name, variant):
     if info != dict(tiles_dtype='float64', setup_dtype='float64',
                     tiles_kernel='numpy', setup_kernel='numpy') or not bot.enabled:
         raise ValueError(info)
-    if variant not in ('stock', 'lazy'):
+    if variant not in ('stock', 'lazy', 'only_end'):
         raise ValueError(variant)
     if variant != 'stock':
         bot.__class__ = candidate(type(bot))
+    if variant == 'only_end':
+        bot.__class__ = only_end_class(type(bot))
     return bot, actual_identity(bot, name, variant)
 
 
@@ -55,6 +77,7 @@ def actual_identity(bot, name, variant):
             or not isinstance(bot, ServingPlanner) or isinstance(bot, DevCardMixin) != d12
             or (d12 and not (bot.D1 and bot.D2))
             or not bot.enabled or not bot.ranking or bot.model.training
+            or isinstance(bot, OnlyEnd) != (variant == 'only_end')
             or isinstance(bot, LazyPicker) != (variant != 'stock')
             or next(bot.model.parameters()).device.type != 'cpu'
             or info != dict(tiles_dtype='float64', setup_dtype='float64',
@@ -80,7 +103,7 @@ def digest(data):
 
 def counters(bots):
     seats = list(bots)
-    counts = {}
+    counts = dict(skipped=sum(getattr(b, 'skipped', 0) for b in seats))
     counts['seats'] = [dict(planner=type(b).__name__, model=type(b.model).__name__,
                             d1=getattr(b, 'D1', False), d2=getattr(b, 'D2', False)) for b in seats]
     return counts
@@ -171,9 +194,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('path', choices=['solo', 'ladder'])
     parser.add_argument('--pairs', type=int, choices=range(1, 9), default=2)
-    parser.add_argument('--board', action='store_true', help='compare lazy vs lazy with public geometry reuse')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--only-end', action='store_true')
+    mode.add_argument('--board', action='store_true', help='compare lazy vs lazy with public geometry reuse')
     args = parser.parse_args()
-    variants = ('stock', 'lazy')
+    variants = ('lazy', 'only_end') if args.only_end else ('stock', 'lazy')
     if args.board:
         if args.path != 'ladder':
             parser.error('--board requires ladder')
