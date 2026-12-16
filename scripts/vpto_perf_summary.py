@@ -44,6 +44,25 @@ def lineup_times(pairs, tag):
     return result
 
 
+def check_runtime(meta):
+    """Both arms must use the declared weights, even if their warmups agree on a wrong release."""
+    limits = ('OMP_NUM_THREADS', 'VECLIB_MAXIMUM_THREADS', 'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS')
+    if (meta.get('backend') != 'cython' or meta.get('workers') != 1
+            or meta.get('threads') != dict.fromkeys(limits, '1')
+            or meta.get('native_setup', {}).get('schema') != 'fast-encode-build-v1'):
+        raise ValueError('unexpected runtime')
+    root = Path(__file__).resolve().parents[1] / 'checkpoints'
+    def pin(name):
+        return json.loads((root / f'{name}.meta.json').read_text())['npz_sha256']
+
+    expected = pin('u158'), pin('value-t15c'), pin('value_tiles_va_p1')
+    for tag in ('base', 'fast'):
+        for role in ('vp', 'vpto'):
+            rec = meta['bindings'][tag][role]
+            if (rec['joint'], rec['value'][0], rec['setup'][0]) != expected:
+                raise ValueError(f'wrong checkpoint for {tag} {role}')
+
+
 def summary(root):
     meta, *pairs, done = map(json.loads, (root / 'pairs.jsonl').read_text().splitlines())
     data = meta['field'] == 'data'
@@ -53,6 +72,7 @@ def summary(root):
     n = 2 if data else 4 * seeds
     if meta['field'] not in ('screen', 'data') or done != {'matched': n} or len(pairs) != n:
         raise ValueError('incomplete benchmark')
+    check_runtime(meta)
     for i, pair in enumerate(pairs):
         for tag in ('base', 'fast'):
             item = pair[tag]

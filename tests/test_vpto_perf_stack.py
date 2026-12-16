@@ -96,6 +96,9 @@ def test_reject_incomplete_and_divergent_screen(tmp_path):
     import json
     from scripts.vpto_perf_summary import summary
 
+    def pin(name):
+        return json.loads((stack.vs.ROOT / f'checkpoints/{name}.meta.json').read_text())['npz_sha256']
+
     def report(role, fast):
         fn = 'forward_global_f32' if fast else 'forward_f32'
         names = ['scripts.vpto_perf_stack.NativeSetup', 'scripts.vpto_perf_picker.LazyPicker'] if fast else ['stock']
@@ -103,11 +106,14 @@ def test_reject_incomplete_and_divergent_screen(tmp_path):
             names.append('scripts.vpto_perf.OfferMixin')
         return dict(role=role, mro=names, offline_stack=role + '-lazy-global-native-setup-v2' if fast else None,
                     tiles_kernel='accelerate', setup_kernel='accelerate', tiles_dtype='float32',
-                    setup_dtype='float32', setup=['p1', fn], value=['t15', fn])
+                    setup_dtype='float32', joint=pin('u158'), setup=[pin('value_tiles_va_p1'), fn],
+                    value=[pin('value-t15c'), fn])
 
     bindings = {tag: {role: report(role, tag == 'fast') for role in ('vp', 'vpto')}
                 for tag in ('base', 'fast')}
-    records = [{'field': 'screen', 'head': 'test', 'bindings': bindings}]
+    limits = ('OMP_NUM_THREADS', 'VECLIB_MAXIMUM_THREADS', 'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS')
+    records = [dict(field='screen', head='test', bindings=bindings, backend='cython', workers=1,
+                    threads=dict.fromkeys(limits, '1'), native_setup={'schema': 'fast-encode-build-v1'})]
     for i in range(4):
         game = dict(seed=21500000, rotation=i, healthy=True, rejected=[0]*4, bridge_errors=[0]*4)
         records.append({tag: dict(wall=seconds, game=game, replay='same',
@@ -121,6 +127,14 @@ def test_reject_incomplete_and_divergent_screen(tmp_path):
     with pytest.raises(ValueError, match='incomplete'):
         read()
     records.append({'matched': 4})
+    records[0]['workers'] = 2
+    with pytest.raises(ValueError, match='runtime'):
+        read()
+    records[0]['workers'] = 1
+    bindings['fast']['vp']['joint'] = 'different'
+    with pytest.raises(ValueError, match='wrong checkpoint'):
+        read()
+    bindings['fast']['vp']['joint'] = pin('u158')
     assert read()['speedup'] == 2.
     assert read()['paired_interval'] is None
     from copy import deepcopy
