@@ -54,8 +54,8 @@ OP_PROBE = 1
 OP_FORWARD = 2
 OP_SHUTDOWN = 3
 
-REQ_HDR = struct.Struct('<III')
-REP_HDR = struct.Struct('<II')
+REQ_HDR = struct.Struct('<IIII')
+REP_HDR = struct.Struct('<III')
 
 RES = ('brick', 'wood', 'sheep', 'wheat', 'ore')
 TERRAIN = {'hills': 0, 'forest': 1, 'pasture': 2, 'fields': 3, 'mountains': 4, 'desert': 5}
@@ -90,18 +90,46 @@ def _recv_exact(sock: socket.socket, n: int) -> bytes:
 class MPSBatchClient:
     """Persistent binary Unix-domain socket client for ``goodsettler_mps_server.py``."""
 
-    def __init__(self, sock_path: Path | str, timeout_s: float = 60.0):
-        self.sock_path = Path(sock_path)
+    def __init__(
+        self,
+        sock_path: Path | str | None,
+        timeout_s: float = 60.0,
+        *,
+        sock: socket.socket | None = None,
+    ):
+        self.sock_path = Path(sock_path) if sock_path is not None else None
         self.timeout_s = timeout_s
-        self._sock: socket.socket | None = None
-        self._connect()
+        self._sock: socket.socket | None = sock
+        self._next_req_id = 0
+        self._expected_identity: dict | None = None
+        if self._sock is None:
+            if self.sock_path is None:
+                raise ValueError('either sock_path or sock must be provided')
+            self._connect()
+        else:
+            self._sock.settimeout(self.timeout_s)
         atexit.register(self.close)
 
+    def _next_id(self) -> int:
+        req_id = (getattr(self, '_next_req_id', 0) + 1) & 0xFFFFFFFF
+        if req_id == 0:
+            req_id = 1
+        self._next_req_id = req_id
+        return req_id
+
     def _connect(self) -> None:
+        if self.sock_path is None:
+            raise ConnectionError('inference client stream invalidated and cannot reconnect')
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         sock.settimeout(self.timeout_s)
         sock.connect(str(self.sock_path))
         self._sock = sock
+        expected = getattr(self, '_expected_identity', None)
+        if expected is not None:
+            got = self._probe_on(sock)
+            if got != expected:
+                self.close()
+                raise RuntimeError('inference server identity changed across reconnect')
 
     def _ensure(self) -> socket.socket:
         if self._sock is None:
@@ -112,14 +140,31 @@ class MPSBatchClient:
     def initial(self) -> np.ndarray:
         return np.zeros((1, GRU_HIDDEN), dtype=np.float32)
 
+    def _probe_on(self, sock: socket.socket) -> dict:
+        req_id = self._next_id()
+        try:
+            sock.sendall(REQ_HDR.pack(OP_PROBE, 0, 0, req_id))
+            status, nbytes, rep_id = REP_HDR.unpack(_recv_exact(sock, REP_HDR.size))
+            if rep_id != req_id:
+                raise RuntimeError(f'server probe req_id mismatch: got {rep_id}, expected {req_id}')
+            payload = _recv_exact(sock, nbytes)
+            if status != 0:
+                raise RuntimeError(f'server probe failed: {payload.decode("utf-8", "replace")}')
+            return json.loads(payload.decode('utf-8'))
+        except BaseException:
+            self.close()
+            raise
+
     def probe(self) -> dict:
         sock = self._ensure()
-        sock.sendall(REQ_HDR.pack(OP_PROBE, 0, 0))
-        status, nbytes = REP_HDR.unpack(_recv_exact(sock, REP_HDR.size))
-        payload = _recv_exact(sock, nbytes)
-        if status != 0:
-            raise RuntimeError(f'server probe failed: {payload.decode("utf-8", "replace")}')
-        return json.loads(payload.decode('utf-8'))
+        ident = self._probe_on(sock)
+        expected = getattr(self, '_expected_identity', None)
+        if expected is None:
+            self._expected_identity = ident
+        elif ident != expected:
+            self.close()
+            raise RuntimeError('inference server identity changed')
+        return ident
 
     def forward_batch(
         self,
@@ -139,19 +184,26 @@ class MPSBatchClient:
             if m_c.ndim != 2 or m_c.shape != (b_sz, NUM_ACTIONS):
                 raise ValueError(f'bad legal_masks shape {m_c.shape}, expected ({b_sz}, {NUM_ACTIONS})')
         sock = self._ensure()
-        sock.sendall(REQ_HDR.pack(OP_FORWARD, b_sz, 0) + obs_c.tobytes() + h_c.tobytes())
-        status, out_val = REP_HDR.unpack(_recv_exact(sock, REP_HDR.size))
-        if status != 0:
-            msg = _recv_exact(sock, out_val).decode('utf-8', 'replace')
-            raise RuntimeError(f'server forward failed: {msg}')
-        if out_val != b_sz:
-            raise RuntimeError(f'server replied with batch size {out_val}, expected {b_sz}')
-        n_logits = b_sz * NUM_ACTIONS * 4
-        n_h = b_sz * GRU_HIDDEN * 4
-        raw = _recv_exact(sock, n_logits + n_h)
-        logits = np.frombuffer(raw, dtype=np.float32, count=b_sz * NUM_ACTIONS, offset=0).reshape(b_sz, NUM_ACTIONS).copy()
-        h_out = np.frombuffer(raw, dtype=np.float32, count=b_sz * GRU_HIDDEN, offset=n_logits).reshape(b_sz, GRU_HIDDEN).copy()
-        return logits, h_out
+        req_id = self._next_id()
+        try:
+            sock.sendall(REQ_HDR.pack(OP_FORWARD, b_sz, 0, req_id) + obs_c.tobytes() + h_c.tobytes())
+            status, out_val, rep_id = REP_HDR.unpack(_recv_exact(sock, REP_HDR.size))
+            if rep_id != req_id:
+                raise RuntimeError(f'server reply req_id mismatch: got {rep_id}, expected {req_id}')
+            if status != 0:
+                msg = _recv_exact(sock, out_val).decode('utf-8', 'replace')
+                raise RuntimeError(f'server forward failed: {msg}')
+            if out_val != b_sz:
+                raise RuntimeError(f'server replied with batch size {out_val}, expected {b_sz}')
+            n_logits = b_sz * NUM_ACTIONS * 4
+            n_h = b_sz * GRU_HIDDEN * 4
+            raw = _recv_exact(sock, n_logits + n_h)
+            logits = np.frombuffer(raw, dtype=np.float32, count=b_sz * NUM_ACTIONS, offset=0).reshape(b_sz, NUM_ACTIONS).copy()
+            h_out = np.frombuffer(raw, dtype=np.float32, count=b_sz * GRU_HIDDEN, offset=n_logits).reshape(b_sz, GRU_HIDDEN).copy()
+            return logits, h_out
+        except BaseException:
+            self.close()
+            raise
 
     def logits(
         self,
@@ -180,7 +232,8 @@ class MPSBatchClient:
         if self._sock is None:
             return
         try:
-            self._sock.sendall(REQ_HDR.pack(OP_SHUTDOWN, 0, 0))
+            req_id = self._next_id()
+            self._sock.sendall(REQ_HDR.pack(OP_SHUTDOWN, 0, 0, req_id))
             REP_HDR.unpack(_recv_exact(self._sock, REP_HDR.size))
         except OSError:
             pass
@@ -223,7 +276,10 @@ def start_server(
         sock_path = Path(tmp_dir.name) / 'gs.sock'
     else:
         sock_path = Path(sock_path)
+        if sock_path.exists() or sock_path.is_symlink():
+            raise FileExistsError(f'refusing to start over existing path {sock_path}')
 
+    instance_token = uuid.uuid4().hex
     env = dict(os.environ)
     env.update(
         HF_HUB_OFFLINE='1',
@@ -242,6 +298,7 @@ def start_server(
             '--dtype', dtype,
             '--max-batch', str(max_batch),
             '--coalesce-ms', str(coalesce_ms),
+            '--instance-token', instance_token,
         ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -250,6 +307,7 @@ def start_server(
     )
     deadline = time.perf_counter() + timeout_s
     identity = None
+    owned = False
     try:
         while time.perf_counter() < deadline:
             if proc.poll() is not None:
@@ -258,26 +316,37 @@ def start_server(
             if sock_path.exists():
                 try:
                     with MPSBatchClient(sock_path, timeout_s=10.0) as client:
-                        identity = client.probe()
-                    break
-                except OSError:
+                        cand = client.probe()
+                    if cand.get('pid') == proc.pid and cand.get('instance_token') == instance_token:
+                        identity = cand
+                        owned = True
+                        break
+                except (OSError, RuntimeError, EOFError):
                     pass
             time.sleep(0.05)
-        if identity is None:
+        if not owned or identity is None:
             proc.terminate()
             out, err = proc.communicate(timeout=5)
-            raise TimeoutError(f'goodsettler_mps_server did not become ready within {timeout_s}s: {err or out}')
+            raise TimeoutError(
+                f'goodsettler_mps_server (pid={proc.pid}) did not bind and pass ownership probe within {timeout_s}s: '
+                f'{err or out}'
+            )
         yield sock_path, identity
     finally:
         if proc.poll() is None:
-            try:
-                with MPSBatchClient(sock_path, timeout_s=5.0) as client:
-                    client.shutdown()
-            except OSError:
-                pass
-            try:
-                proc.wait(timeout=5.0)
-            except subprocess.TimeoutExpired:
+            if owned:
+                try:
+                    with MPSBatchClient(sock_path, timeout_s=5.0) as client:
+                        cand = client.probe()
+                        if cand.get('pid') == proc.pid and cand.get('instance_token') == instance_token:
+                            client.shutdown()
+                except (OSError, RuntimeError, EOFError):
+                    pass
+                try:
+                    proc.wait(timeout=5.0)
+                except subprocess.TimeoutExpired:
+                    pass
+            if proc.poll() is None:
                 proc.terminate()
                 try:
                     proc.wait(timeout=5.0)

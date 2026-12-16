@@ -6,18 +6,19 @@ upload (eliminating per-call CPU->MPS tensor copies in ``goodsettler.features``)
 precomputed once on device, and ``value_head`` is skipped.
 
 Binary framing (little-endian):
-  Request:  struct('<III', op, B, flags)
-            - op == 1 (PROBE):    no payload -> reply struct('<II', 0, len(json)) + utf8 json
+  Request:  struct('<IIII', op, B, flags, req_id)
+            - op == 1 (PROBE):    no payload -> reply struct('<III', 0, len(json), req_id) + utf8 json
             - op == 2 (FORWARD):  float32[B, 1084] obs + float32[B, 256] hidden
-                                  -> reply struct('<II', 0, B) + float32[B, 286] logits + float32[B, 256] h_out
-            - op == 3 (SHUTDOWN): no payload -> reply struct('<II', 0, 0) and exit
-  On error: reply struct('<II', 1, len(msg)) + utf8 error message.
+                                  -> reply struct('<III', 0, B, req_id) + float32[B, 286] logits + float32[B, 256] h_out
+            - op == 3 (SHUTDOWN): no payload -> reply struct('<III', 0, 0, req_id) and exit
+  On error: reply struct('<III', 1, len(msg), req_id) + utf8 error message.
 """
 from __future__ import annotations
 
 import argparse
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import selectors
 import signal
@@ -25,6 +26,7 @@ import socket
 import struct
 import subprocess
 import time
+import uuid
 
 import numpy as np
 import torch
@@ -47,8 +49,8 @@ SOURCE_COMMIT = '4242928e2deba104fbcba6a7f01c069d6bb9ec54'
 CONFIG_SHA256 = 'f1ebb4b77bf265d2b076b63fabc534e8421b8701242641ded4c5330a8bc9e220'
 WEIGHTS_SHA256 = '3750c35be178cdac7cd15d375d4a4477984f6f597a85174d85b68bffc8e85c07'
 
-REQ_HDR = struct.Struct('<III')
-REP_HDR = struct.Struct('<II')
+REQ_HDR = struct.Struct('<IIII')
+REP_HDR = struct.Struct('<III')
 
 
 def verify_pinned(home: Path) -> tuple[Path, dict]:
@@ -170,10 +172,37 @@ def _raise_eof(got: int, n: int):
     raise EOFError(f'truncated message: got {got}/{n} bytes')
 
 
-def serve(sock_path: Path, home: Path, device: str, dtype_name: str, max_batch: int, coalesce_ms: float) -> None:
+def _bind_exclusive_unix_socket(sock_path: Path) -> socket.socket:
+    """Bind ``sock_path`` exclusively without unlinking any pre-existing file or socket."""
+    if sock_path.exists() or sock_path.is_symlink():
+        raise FileExistsError(f'refusing to bind over existing path {sock_path}')
+    sock_path.parent.mkdir(parents=True, exist_ok=True)
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        srv.bind(str(sock_path))
+        srv.listen(128)
+        srv.setblocking(False)
+    except Exception:
+        srv.close()
+        raise
+    return srv
+
+
+def serve(
+    sock_path: Path,
+    home: Path,
+    device: str,
+    dtype_name: str,
+    max_batch: int,
+    coalesce_ms: float,
+    instance_token: str | None = None,
+) -> None:
+    if sock_path.exists() or sock_path.is_symlink():
+        raise FileExistsError(f'refusing to bind over existing path {sock_path}')
     torch.set_num_threads(1)
     weights, pin = verify_pinned(home)
     model = CleanGoodSettlerModel(weights, device=device, dtype_name=dtype_name)
+    token = instance_token or uuid.uuid4().hex
     identity = {
         **pin,
         'backend': f'batch-{model.device.type}-{dtype_name}',
@@ -182,16 +211,13 @@ def serve(sock_path: Path, home: Path, device: str, dtype_name: str, max_batch: 
         'max_batch': max_batch,
         'coalesce_ms': coalesce_ms,
         'threads': torch.get_num_threads(),
+        'pid': os.getpid(),
+        'instance_token': token,
     }
     identity_bytes = json.dumps(identity, separators=(',', ':')).encode('utf-8')
 
-    if sock_path.exists():
-        sock_path.unlink()
-    sock_path.parent.mkdir(parents=True, exist_ok=True)
-    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    srv.bind(str(sock_path))
-    srv.listen(128)
-    srv.setblocking(False)
+    srv = _bind_exclusive_unix_socket(sock_path)
+    bound = True
 
     sel = selectors.DefaultSelector()
     sel.register(srv, selectors.EVENT_READ, data=None)
@@ -224,16 +250,17 @@ def serve(sock_path: Path, home: Path, device: str, dtype_name: str, max_batch: 
                 client.setblocking(True)
                 sel.register(client, selectors.EVENT_READ, data='client')
                 continue
+            req_id = 0
             try:
                 hdr = _recv_exact(conn, REQ_HDR.size)
                 if hdr is None:
                     close_conn(conn)
                     continue
-                op, b_sz, _flags = REQ_HDR.unpack(hdr)
+                op, b_sz, _flags, req_id = REQ_HDR.unpack(hdr)
                 if op == OP_PROBE:
-                    conn.sendall(REP_HDR.pack(0, len(identity_bytes)) + identity_bytes)
+                    conn.sendall(REP_HDR.pack(0, len(identity_bytes), req_id) + identity_bytes)
                 elif op == OP_SHUTDOWN:
-                    conn.sendall(REP_HDR.pack(0, 0))
+                    conn.sendall(REP_HDR.pack(0, 0, req_id))
                     running = False
                     close_conn(conn)
                 elif op == OP_FORWARD:
@@ -247,7 +274,7 @@ def serve(sock_path: Path, home: Path, device: str, dtype_name: str, max_batch: 
                         continue
                     obs = np.frombuffer(raw, dtype=np.float32, count=b_sz * OBS_DIM, offset=0).reshape(b_sz, OBS_DIM)
                     hin = np.frombuffer(raw, dtype=np.float32, count=b_sz * GRU_HIDDEN, offset=n_obs).reshape(b_sz, GRU_HIDDEN)
-                    pending_fwd.append((conn, b_sz, obs, hin))
+                    pending_fwd.append((conn, b_sz, req_id, obs, hin))
                     total_b += b_sz
                     if deadline is None and coalesce_s > 0.0:
                         deadline = time.perf_counter() + coalesce_s
@@ -256,7 +283,7 @@ def serve(sock_path: Path, home: Path, device: str, dtype_name: str, max_batch: 
             except Exception as exc:  # noqa: BLE001
                 msg = f'{type(exc).__name__}: {exc}'.encode('utf-8')
                 try:
-                    conn.sendall(REP_HDR.pack(1, len(msg)) + msg)
+                    conn.sendall(REP_HDR.pack(1, len(msg), req_id) + msg)
                 except OSError:
                     pass
                 close_conn(conn)
@@ -280,11 +307,11 @@ def serve(sock_path: Path, home: Path, device: str, dtype_name: str, max_batch: 
 
             if pending_fwd:
                 if len(pending_fwd) == 1:
-                    obs_batch = np.array(pending_fwd[0][2], dtype=np.float32, copy=True)
-                    h_batch = np.array(pending_fwd[0][3], dtype=np.float32, copy=True)
+                    obs_batch = np.array(pending_fwd[0][3], dtype=np.float32, copy=True)
+                    h_batch = np.array(pending_fwd[0][4], dtype=np.float32, copy=True)
                 else:
-                    obs_batch = np.ascontiguousarray(np.concatenate([x[2] for x in pending_fwd], axis=0))
-                    h_batch = np.ascontiguousarray(np.concatenate([x[3] for x in pending_fwd], axis=0))
+                    obs_batch = np.ascontiguousarray(np.concatenate([x[3] for x in pending_fwd], axis=0))
+                    h_batch = np.ascontiguousarray(np.concatenate([x[4] for x in pending_fwd], axis=0))
                 try:
                     n_total = obs_batch.shape[0]
                     if n_total <= max_batch:
@@ -300,20 +327,20 @@ def serve(sock_path: Path, home: Path, device: str, dtype_name: str, max_batch: 
                         hout_all = np.concatenate(h_parts, axis=0)
                 except Exception as exc:  # noqa: BLE001
                     msg = f'{type(exc).__name__}: {exc}'.encode('utf-8')
-                    for conn, _, _, _ in pending_fwd:
+                    for conn, _, req_id, _, _ in pending_fwd:
                         try:
-                            conn.sendall(REP_HDR.pack(1, len(msg)) + msg)
+                            conn.sendall(REP_HDR.pack(1, len(msg), req_id) + msg)
                         except OSError:
                             pass
                         close_conn(conn)
                     continue
                 off = 0
-                for conn, b_sz, _, _ in pending_fwd:
+                for conn, b_sz, req_id, _, _ in pending_fwd:
                     l_slice = np.ascontiguousarray(logits_all[off:off + b_sz], dtype=np.float32)
                     h_slice = np.ascontiguousarray(hout_all[off:off + b_sz], dtype=np.float32)
                     off += b_sz
                     try:
-                        conn.sendall(REP_HDR.pack(0, b_sz) + l_slice.tobytes() + h_slice.tobytes())
+                        conn.sendall(REP_HDR.pack(0, b_sz, req_id) + l_slice.tobytes() + h_slice.tobytes())
                     except OSError:
                         close_conn(conn)
     finally:
@@ -323,7 +350,7 @@ def serve(sock_path: Path, home: Path, device: str, dtype_name: str, max_batch: 
             except OSError:
                 pass
         sel.close()
-        if sock_path.exists():
+        if bound and sock_path.exists():
             try:
                 sock_path.unlink()
             except OSError:
@@ -338,8 +365,9 @@ def main(argv=None) -> int:
     ap.add_argument('--dtype', choices=('fp32', 'fp16'), default='fp32')
     ap.add_argument('--max-batch', type=int, default=128)
     ap.add_argument('--coalesce-ms', type=float, default=0.5)
+    ap.add_argument('--instance-token', type=str, default=None)
     args = ap.parse_args(argv)
-    serve(args.sock, args.home, args.device, args.dtype, args.max_batch, args.coalesce_ms)
+    serve(args.sock, args.home, args.device, args.dtype, args.max_batch, args.coalesce_ms, args.instance_token)
     return 0
 
 
