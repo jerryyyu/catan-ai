@@ -1,7 +1,9 @@
 # Shared control bank for paired OpenHex screens
 
 Status: proposal plus implementation, 2026-12-16. Nothing has been run. Jerry approved the idea ("Yes", 2026-12-16).
-The rule changes in section 5 need Codex's and Jerry's approval before any banked screen is declared.
+Jerry approved the section 5 seed-policy change on 2026-12-16 ("we can always do a validation on fresh seeds").
+Codex has not approved it, nor any banked strength screen or launch (HOLD on #493 at 02bf4453). The pilot below is a
+replay only.
 
 ## 1. The problem
 
@@ -53,6 +55,11 @@ block after the one that produced it.
 - **Correlation across screens:** two screens sharing the bank share the control half of `d`. With seat outcomes
   exchangeable given the seed, `corr(dbar_1, dbar_2) = 1/2`, whatever the board effect. This is the same correlation
   the three value-heuristics-r16-dev arms already had against one control.
+  - **Caveat:** the 1/2 holds only under conditional exchangeability. Given the seed, the two candidates' games must
+    be exchangeable with each other and with the control's. A candidate that plays many games identical to the
+    control (rare-trigger arms) breaks this, and the true correlation can differ from 1/2 in either direction.
+  - **K is fixed in advance:** the figure describes a fixed K declared before any game. It does not justify adaptive
+    reuse, meaning extending K, or choosing whether to bank, after seeing results.
 - **What correlation does and does not do:** each screen still has false-pass probability alpha, and Bonferroni
   stays valid under any dependence, so expected false passes are unchanged. What changes is clustering: if the bank
   is unluckily low, every screen on it looks better together. At alpha .05 and rho .5, P(both of two null screens
@@ -64,11 +71,13 @@ block after the one that produced it.
 ### Design 2: rolling banks, each block reused by at most K screens (recommended, K = 3)
 
 - **Cost:** the same per banked screen as design 1 (about 51% of today's games for a screen with one gated control).
-  Over a block's life (one producing screen plus K banked), cost is (2n + K n) / (K + 1) per screen: 1.25n at K = 3,
-  37.5% below today. A block retires after K banked uses and the next screen plays its control fresh on new seeds,
+  Over a block's life (one producing screen plus K banked, each banked screen paying its canary c), cost is
+  (2n + K(n + c)) / (K + 1) per screen. At n = 2304, c = 32, K = 3 that is 2904 seed-blocks against 4608: about
+  37.0% below today. A block retires after K banked uses and the next screen plays its control fresh on new seeds,
   which seeds the next bank.
 - **Variance:** identical to today.
-- **Correlation:** 1/2 within a cluster of at most K + 1 = 4 screens, 0 across clusters. The worst-case clustering is
+- **Correlation:** about 1/2 (under the exchangeability caveat above) within a cluster of at most K + 1 = 4 screens,
+  0 across clusters. The worst-case clustering is
   the four-screen figure above. It is bounded, never compounding.
 - **Seeds:** candidate seeds stay unique to a cluster of at most 4 screens, not across all screens forever.
 
@@ -115,7 +124,7 @@ read the rows.
   play a fresh control on fresh seeds. A lucky bank can make several DEV screens pass together, but each must then
   pass on independent seeds before anything ships.
 
-## 5. Rule changes requested (Codex and Jerry approve; nothing is weakened silently)
+## 5. Rule changes requested (Jerry approved 2026-12-16; Codex review pending; nothing is weakened silently)
 
 1. **Fresh seeds (`check_seed_blocks`).** A banked DEV screen may declare a seed block that overlaps:
    - its bank's source declarations;
@@ -181,6 +190,8 @@ builder refuses:
   written as `<control>.canary.json`.
 - The verdict refuses unless every canary game equals its banked row on `OUTCOME_KEYS`: winner, VP, turns, actions,
   seats, turn order, health counters, decisions and the action-trace sha256.
+- The canary must replay the declared control matchup, with exactly one game of every (seed, rotation) in sample x 4.
+  A duplicated, missing or extra game refuses, in both the verdict and the pilot replay (Codex HOLD @02bf4453).
 - **Detection:** a code change that alters the control in a fraction f of games is detected with probability
   `1 - (1 - f)^128` for 32 seeds: 92% at f = 2%, 99.9% at f = 5%. An undetected change with f below 1% can move the
   control win share by at most f.
@@ -238,5 +249,8 @@ Design 2, with these limits:
 - held-out screens always fresh.
 
 It keeps today's paired estimator, power planning and floor unchanged. It saves about 49% of games on each banked
-screen with one gated control (37.5% averaged over a bank's life). It bounds cross-screen correlation to clusters of
-4 at rho 1/2. Banked screens start only after the pilot passes and Codex and Jerry approve the section 5 rules.
+screen with one gated control (about 37.0% averaged over a bank's life, canary included). It bounds cross-screen
+correlation to clusters of 4 at about rho 1/2, under conditional exchangeability, with K fixed in advance.
+
+Banked screens start only after the pilot passes and Codex approves the section 5 rules (Jerry approved them
+2026-12-16).

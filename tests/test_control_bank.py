@@ -93,13 +93,15 @@ def world(tmp_path):
 
 def _canary(world, config_sha, admission=SEAL, tamper=False):
     block, bank = world['screen']['control_bank'], world['bank']
+    control = next(m for m in world['screen']['matchups'] if m['name'] == 'f1-t9')
     first, count = world['screen']['seeds']
     seeds = cb.canary_seeds(config_sha, list(range(first, first + count)), block['canary_seeds'])
     rows = copy.deepcopy(cb.lookup(bank, seeds))
     if tamper:
         rows[5]['vp'] = [9, 10, 6, 5]
     return {'kind': cb.CANARY_KIND, 'config_sha256': config_sha, 'bank_sha256': block['sha256'],
-            'matchup': {'name': 'f1-t9'}, 'seeds': seeds, 'source': {'head': 'a' * 40, 'dirty': False},
+            'matchup': {'name': 'f1-t9', 'candidate': control['candidate'], 'opponents': list(control['opponents'])},
+            'seeds': seeds, 'source': {'head': 'a' * 40, 'dirty': False},
             'openhex': {'commit': 'o'}, 'engine_backend': 'cython', 'admission': copy.deepcopy(admission),
             'per_game': rows}
 
@@ -260,7 +262,8 @@ def test_a_banked_control_replays_bit_identically_and_pairs_like_a_fresh_one(tmp
     rows = [row for row, _ in arena.run_games([(s, r, [ctl['candidate'], *opponents], 5000)
                                                for s in (41, 42, 43) for r in range(4)], workers=1)]
     replayed = cb.compare_rows(cb.lookup(bank, [41, 42, 43]), rows)
-    assert replayed == {'identical': True, 'games': 12, 'differing': [], 'differing_games': 0}
+    assert replayed == {'identical': True, 'games': 12, 'differing': [], 'differing_games': 0, 'duplicated_games': 0,
+                        'missing_games': 0}
     fresh_ctl = arena.run_matchup(config, 's', ctl, workers=1)
     cand = arena.run_matchup(config, 's', cand_m, workers=1)
     banked_ctl = cb.banked_receipt(bank, {'sha256': 'x', 'path': 'p'}, cand, ctl)
@@ -278,3 +281,31 @@ def test_the_pilot_is_predeclared_and_refused_until_ready(tmp_path, capsys):
     assert cb.main(['replay', str(ROOT / 'experiments' / 'control-bank-pilot-r16.json'),
                     '--out', str(tmp_path / 'replay.json')]) == 2
     assert 'not a ready' in capsys.readouterr().err and not (tmp_path / 'replay.json').exists()
+
+
+def test_a_canary_must_replay_every_rotation_exactly_once(world, tmp_path):
+    """Codex HOLD #493 @02bf4453: rotation 0 repeated four times per seed must not pass for rotations 1-3."""
+    config_path = tmp_path / 'screen.json'
+    config_path.write_text(json.dumps(world['screen']))
+    config, sha = arena.load_config(config_path)
+    block, bank = cb.open_bank(config)
+    template = _receipt(config, 'f1-oh', _shares(range(9710000, 9710600), random.Random(4)))
+    good = _canary(world, sha)
+    assert cb.check_canary(bank, block, good, sha, template)['identical']
+    rot0 = [r for r in good['per_game'] if r['rotation'] == 0]
+    dup = dict(good, per_game=[copy.deepcopy(r) for r in rot0 for _ in range(4)])   # 128 rows, 32 seeds, only r0
+    assert len(dup['per_game']) == 128 and {r['seed'] for r in dup['per_game']} == set(good['seeds'])
+    with pytest.raises(cb.BankRefused, match='exactly one game of each'):
+        cb.check_canary(bank, block, dup, sha, template)
+    replay = cb.compare_rows(cb.lookup(bank, good['seeds']), dup['per_game'])   # the pilot's comparison too
+    assert not replay['identical'] and replay['duplicated_games'] == 32 and replay['missing_games'] == 96
+    short = cb.compare_rows(cb.lookup(bank, good['seeds']), good['per_game'][:-1])
+    assert not short['identical'] and short['missing_games'] == 1
+    other = copy.deepcopy(good)
+    other['matchup'] = dict(other['matchup'], name='f1-oh')
+    with pytest.raises(cb.BankRefused, match='not the declared control'):
+        cb.check_canary(bank, block, other, sha, template)
+    reseated = copy.deepcopy(good)
+    reseated['matchup']['opponents'] = ['native:random'] * 3
+    with pytest.raises(cb.BankRefused, match='not the declared control'):
+        cb.check_canary(bank, block, reseated, sha, template)

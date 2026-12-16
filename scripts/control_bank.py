@@ -248,8 +248,15 @@ def lookup(bank: dict, seeds: list[int]) -> list[dict]:
 
 
 def compare_rows(banked: list[dict], fresh: list[dict]) -> dict:
-    """{'identical', 'games', 'differing'}: fresh rows against banked rows of the same (seed, rotation)s."""
+    """{'identical', 'games', 'differing', ...}: fresh rows against the banked rows, game by game.
+
+    ``identical`` needs the fresh rows to hold exactly one row of every banked (seed, rotation) and nothing else: a
+    duplicated, missing or extra game is a difference (Codex HOLD #493 @02bf4453: rotation 0 repeated four times
+    must not stand in for rotations 1-3)."""
     by_key = {(r['seed'], r['rotation']): r for r in banked}
+    keys = [(row['seed'], row['rotation']) for row in fresh]
+    duplicated = sorted({k for k in keys if keys.count(k) > 1})
+    missing = sorted(set(by_key) - set(keys))
     differing = []
     for row in fresh:
         key = (row['seed'], row['rotation'])
@@ -260,8 +267,11 @@ def compare_rows(banked: list[dict], fresh: list[dict]) -> dict:
         fields = [k for k in OUTCOME_KEYS if old.get(k) != row.get(k)]
         if fields:
             differing.append({'game': list(key), 'fields': fields})
-    return {'identical': not differing and len(fresh) > 0, 'games': len(fresh), 'differing': differing[:20],
-            'differing_games': len(differing)}
+    differing += [{'game': list(k), 'fields': ['duplicated in the replay']} for k in duplicated]
+    differing += [{'game': list(k), 'fields': ['not replayed']} for k in missing]
+    return {'identical': not differing and len(fresh) > 0 and len(fresh) == len(by_key), 'games': len(fresh),
+            'differing': differing[:20], 'differing_games': len(differing), 'duplicated_games': len(duplicated),
+            'missing_games': len(missing)}
 
 
 def canary_seeds(config_sha256: str, seeds: list[int], count: int) -> list[int]:
@@ -338,7 +348,9 @@ def banked_receipt(bank: dict, block: dict, template: dict, control: dict) -> di
 
 
 def check_canary(bank: dict, block: dict, canary: dict, config_sha256: str, template: dict) -> dict:
-    """Refuse unless the screen's canary receipt replayed its declared sample identically under the screen's admission."""
+    """Refuse unless the screen's canary receipt replayed its declared sample identically under the screen's admission:
+    the declared control matchup, exactly one game of every (seed, rotation) in sample x 4, each equal to the bank."""
+    from tools.openhex.arena import seat_assignment
     if canary.get('kind') != CANARY_KIND or canary.get('config_sha256') != config_sha256:
         raise BankRefused('the canary receipt is not this declaration\'s')
     if canary.get('bank_sha256') != block['sha256']:
@@ -348,9 +360,17 @@ def check_canary(bank: dict, block: dict, canary: dict, config_sha256: str, temp
             raise BankRefused(f'the canary and the candidate receipts differ in {key}')
     first, count = template['config']['seeds']
     want = canary_seeds(config_sha256, list(range(first, first + count)), block['canary_seeds'])
+    control = next(m for m in template['config']['matchups'] if m['name'] == block['control'])
+    declared = {'name': control['name'], 'candidate': control['candidate'], 'opponents': list(control['opponents'])}
+    if canary.get('matchup') != declared:
+        raise BankRefused(f'the canary replayed {canary.get("matchup")}, not the declared control {declared}')
     rows = canary.get('per_game') or []
-    if sorted({r['seed'] for r in rows}) != want or len(rows) != 4 * len(want):
-        raise BankRefused('the canary did not play exactly its declared seed sample x 4 rotations')
+    keys = sorted((r['seed'], r['rotation']) for r in rows)
+    if keys != [(s, r) for s in want for r in range(4)]:
+        raise BankRefused('the canary did not play exactly one game of each declared seed x 4 rotations')
+    specs = [control['candidate'], *control['opponents']]
+    if any(r.get('seats') != seat_assignment(specs, r['rotation']) for r in rows):
+        raise BankRefused('a canary game was not seated as the declared control matchup')
     result = compare_rows(lookup(bank, want), rows)
     if not result['identical']:
         raise BankRefused(f'canary: {result["differing_games"]} of {result["games"]} replayed control games differ from '
