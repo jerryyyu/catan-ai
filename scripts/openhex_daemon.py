@@ -23,9 +23,11 @@ and its reply says so (``card_counting.fallback``, the exception class only). ``
 (docs/AI_POLICIES.md#release-15): the same non-strict counted Release 14 seat with only its actions-phase value net
 replaced by the pinned local t15c export (``LADDER_VALUE_SWAP``, ``scripts.value_swap_seat``). ``--release r16``
 plays Release 16 (docs/AI_POLICIES.md#release-16): the Release 15 seat with value-net trade answers
-(``scripts.trade_answers_r15``, arm ``value``; ``LADDER_SWAP_BASE``). Both are opt-in until their ladder bots are
-registered. ``--release r13`` / ``t9`` are the rollback seats (snapshot bridge). ``--policy NAME``
-instead plays any policy on the snapshot bridge, with ``--count-cards`` opting it into counting, as before.
+(``scripts.trade_answers_r15``, arm ``value``; ``LADDER_SWAP_BASE``). ``--release r16vp`` plays R16-VP
+(docs/AI_POLICIES.md#r16-vp): the Release 16 seat with value-net placement (``scripts.value_placement``) in its
+four setup decisions. All three are opt-in until their ladder bots are registered. ``--release r13`` / ``t9`` are
+the rollback seats (snapshot bridge). ``--policy NAME`` instead plays any policy on the snapshot bridge, with
+``--count-cards`` opting it into counting, as before.
 
 ``--replay runs/openhex/<game_id>`` re-runs the recorded decisions offline through the bridge (no
 network, no API key) and reports which replies differ.
@@ -54,6 +56,7 @@ MODES = {'1v1': 2, '3p': 3, '4p': 4}
 # for rollback. A release in LADDER_VALUE_SWAP builds its policy per game as that policy with only its actions-phase
 # value net replaced by the pinned local export (scripts/value_swap_seat.PINS; local, never committed).
 LADDER_SEATS = {
+    'r16vp': (R14_POLICY, True),              # R16-VP: Release 16 + value-net placement, non-strict counted
     'r16': (R14_POLICY, True),                # Release 16: Release 15 + value-net trade answers, non-strict counted
     'r15': (R14_POLICY, True),                # Release 15: Release 14 with the t15c value net, non-strict counted bridge
     'r14': (R14_POLICY, True),                # Release 14: Release 13 + D1+D2, non-strict counted bridge
@@ -61,16 +64,20 @@ LADDER_SEATS = {
     't9': (POLICY, False),                    # the seat of ladder bot catanai-t9 (from 2026-12-10)
 }
 LADDER_RELEASE = 'r14'
-LADDER_VALUE_SWAP = {'r15': 'checkpoints/value-t15c', 'r16': 'checkpoints/value-t15c'}
+LADDER_VALUE_SWAP = {'r15': 'checkpoints/value-t15c', 'r16': 'checkpoints/value-t15c',
+                     'r16vp': 'checkpoints/value-t15c'}
 # The value_swap_seat base a value-swap release builds on, when not R14_BASE: Release 16 is the Release 15 planner with
 # trade_answers_r15.TradeAnswerMixin (arm 'value') in front, the base of the screened seat make_r15_ta_value_seat.
-LADDER_SWAP_BASE = {'r16': 'planner_hybrid_158k_d12_ta_value'}
+# R16-VP is that Release 16 planner with value_placement.ValuePlacementMixin in front, the base of the screened seat
+# make_r16_vplace_seat.
+LADDER_SWAP_BASE = {'r16': 'planner_hybrid_158k_d12_ta_value', 'r16vp': 'planner_hybrid_158k_d12_ta_value_vplace'}
 
 
 def seat_factory(release: str | None):
     """The per-game policy factory of a value-swap release (None for every other seat): derived seed ->
     ``value_swap_seat.make_planner(stem, random.Random(seed), base=base)``, the construction the screened arena seat
-    used (``make_r15_seat`` for r15 on R14_BASE, ``make_r15_ta_value_seat`` for r16 on its trade-answer base). No
+    used (``make_r15_seat`` for r15 on R14_BASE, ``make_r15_ta_value_seat`` for r16 on its trade-answer base,
+    ``make_r16_vplace_seat`` for r16vp on its value-placement base). No
     arena dtype is bound on the ladder, so it builds float64 like ``make_policy``."""
     stem = LADDER_VALUE_SWAP.get(release)
     if stem is None:
@@ -90,15 +97,19 @@ def seat_factory(release: str | None):
 
 def value_net(release: str | None) -> dict | None:
     """The swapped value net a release records per game (stem, arm and pinned npz sha256, plus ``trade_answers`` for a
-    trade-answer base), or None."""
+    trade-answer base and ``placement`` for a value-placement base), or None."""
     stem = LADDER_VALUE_SWAP.get(release)
     if stem is None:
         return None
-    from scripts.value_swap_seat import PINS, TA_BASES
+    from scripts.value_swap_seat import PINS, TA_BASES, VPLACE_BASES
     arm, npz_sha256, _, _ = PINS[stem]
     out = {'stem': stem, 'value_arm': arm, 'npz_sha256': npz_sha256}
-    if release in LADDER_SWAP_BASE:
-        out['trade_answers'] = TA_BASES[LADDER_SWAP_BASE[release]]
+    base = LADDER_SWAP_BASE.get(release)
+    if base in VPLACE_BASES:
+        out['trade_answers'] = TA_BASES[VPLACE_BASES[base]]
+        out['placement'] = 'value'
+    elif base is not None:
+        out['trade_answers'] = TA_BASES[base]
     return out
 
 

@@ -1,0 +1,34 @@
+{
+  "kind": "value-heuristics-probe",
+  "name": "value-heuristics-probe-r16-v1",
+  "role": "diagnostic",
+  "status": "declared",
+  "declared": "2026-12-15, before any game of this declaration. Played so far: tests/test_r16_vh_seat.py (constructed positions with a scripted value function, seeded native self-play on seeds 173-174 and arena games on test boards 172 and 306; not measurements) and a native self-play smoke on seeds 173-174 (latency sanity only).",
+  "decision": "Jerry 2026-12-15: \"let's try it again now value is better\", \"can we run it on mini\". Four opt-in arms on Release 16 each replacing one hand-written heuristic with two-sided t15c scoring; the partner-choice arm (tp) is dropped because partner choice lives in the pinned OpenHex client. This probe is descriptive and sizes experiments/value-heuristics-r16-dev.json.",
+  "question": "How often does each value-heuristic arm (scripts/value_heuristics_r16.py: to, rb, dc) own a Release 16 decision against 3x catanrl, and how often would it decide differently (decisions and seat-games)?",
+  "candidate": "plugin:scripts.value_swap_seat:make_r15_ta_value_seat:checkpoints/value-t15c",
+  "opponents": [
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+  ],
+  "seeds": [
+    17500000,
+    16
+  ],
+  "seed_note": "16 boards x 4 rotations = 64 games (the candidate in every seat on every board). Reserved as an arena block widened to 4 rotations: 17500000-17500063.",
+  "max_actions": 5000,
+  "measures": {
+    "to": "Every ranked_offers call (the end-of-turn offer step): Release 16's next offer (its first ranked offer not yet made this turn, else ending the turn) vs the arm's (value_heuristics_r16.to_ranked); flip = they differ (offer shape or recipient, or offer vs none).",
+    "rb": "Every move_robber / steal decision: kept when Release 16 follows a D2 knight plan (the arm leaves those), else value_heuristics_r16.rb_choice vs Release 16's action.",
+    "dc": "Every discard step: value_heuristics_r16.dc_target and its step vs Release 16's card; per discard event the hand Release 16 kept vs the arm's target at the first step.",
+    "changed_games": "Seat-games with at least one flip, per arm (Wilson 95%).",
+    "latency": "Each arm's time per owned decision (to: also Release 16's ranked_offers time and the difference)."
+  },
+  "workers": 4,
+  "host": "Mini (ultra forbidden for this task); 4 workers (another Mini job may run)",
+  "run": "uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- uv run --group native --with numpy --with torch==2.15.0 python scripts/value_heuristics_probe.py --config experiments/value-heuristics-probe-r16-v1.json --out runs/value-heuristics-probe-r16-v1 --workers 4",
+  "receipt": "runs/value-heuristics-probe-r16-v1/receipt.json + games.jsonl (local; config sha, source revision, backend, per-game outcomes, truncations, elapsed)",
+  "note": "Descriptive only: no gate, no win-rate claim. The config is never edited after the run starts. Float64 NumPy (the probe binds no arena dtype), so arm latencies are upper bounds for the float32 screen.",
+  "seed_check": "Batched scan after git fetch origin 2026-12-15 (git cat-file --batch over every refs/remotes/*:experiments/*.json, parsed with check_seed_blocks.declared; openhex-arena 'seeds' blocks widened to 4 rotations): 691 remote refs, 453 unique blobs, 1195 intervals, 0 overlaps with 17500000-17699999 (this probe 17500000-17500063 and value-heuristics-r16-dev above it). Nearest declared below: 17408455 (r16-heldout tiles qualification); above: 19810000 (goodsettler-legality-v2)."
+}

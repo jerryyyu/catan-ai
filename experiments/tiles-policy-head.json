@@ -1,0 +1,197 @@
+{
+ "name": "tiles-policy-head",
+ "status": "predeclared",
+ "status_note": "Nothing trained or read under this declaration. The S0 bulk shards (experiments/s0-bulk.json, producer 15967f44) are on ultra; training waits for the sealed index and a Codex PASS on this head. The offline bar reads S0 DEV once per arm, after training. Amended 2026-12-14 before any training or DEV read: two arms (t12s, t15c), Bonferroni over the two arms, and one swap screen per passing arm on its own value net's release (screens).",
+ "storage": "compact-u8f16",
+ "storage_amendment": "Amended 2026-12-14 before any training or DEV read, after the first t12s attempt died of MPS OOM at 4c918db (no checkpoint, no result). A memory-layout change with identical math: the value rows (value_arms.load) and the S0 rank afterstate rows (train_tiles_policy.load_rank) are held as value_arms.CompactRows (#455): a column is uint8 only if every loaded value is a whole number in [0, 255] and not -0.0 (value rows: intersection over the three roots; rank rows: over every kept row of every TRAIN shard), all others float16; the fill re-checks every uint8 cell bit for bit and indexing returns the stored float16 rows, so every batch tensor, the loss history and the checkpoint are identical to the float16 path (tests/test_tiles_policy_head.py). The receipt (<arm>-train.json) records both column lists. Arms, seeds, recipe, lambda, batching, validation, epoch selection, bars and screens are unchanged. Projected peak with this layout and the MPS cache fix: see cost_estimate.per_arm_compact.",
+ "stage": "offline bar: a plan-ranking (policy) head on a production tiles value net, as the capped re-rank prior in place of the 158k unified policy; two arms: the t12s trunk (Release 14's value) and the t15c trunk (Release 15's)",
+ "decision": "Jerry 2026-12-13: \"Can we try adding another head to our value model for policy to see if it beats the unified transformer.\" Claude learning runs authorized; Codex reviews. Jerry 2026-12-14: \"Let's try policy head on our best value model.\" (t15c, the first value change to pass vs catanrl, #446) and \"We can screen more and also we can train policy on top of the prod release value models.\"",
+ "prior_slot": {
+  "where": "scripts/joint_rank.py RankedPlanner: _pick sets self.prior = (view.actions, _prior_scores(context, actions)); _argmax applies joint_rank.adjust: each plan loses min(max_penalty .15, prior_weight .05 * (peak - prior[first move])) with peak over the scored plans' first moves (hybrid_serving.PICKER). The 158k model also proposes beam continuations (_beam_scores); that call is NOT swapped.",
+  "swap": "scripts/tiles_prior_seat.py TilesPriorPlanner(ServingPlanner): _prior_scores returns a placeholder; the first ranked _argmax of a decision builds the prior from the scored plan worlds (the head needs afterstates). Same menu, beam, T12s, road bias, cap, weight and pins. No production default, release pin or pinned dependency changes; the seat is opt-in (plugin:scripts.tiles_prior_seat:make:<pinned path>)."
+ },
+ "reference": {
+  "pt": "value-t12-v1/t12s.pt",
+  "pt_sha256": "570f2b3db7d51c02ab67ecb16c890b06bd8507a0e1f186b05d332f42d89bbb6e",
+  "npz_sha256": "ce4d40a8f3fced3ef6fee01082f67c4a50dfc12e1e3374818588cbcad26a7b3e",
+  "note": "the served t12s (value_arms_serving.T12_ARMS['t12s']); the arm warm-starts from it (weights, size, standardization) and the value bar compares against it on the same rows"
+ },
+ "reference_t15c": {
+  "pt": "value-t15c-v1/t15c.pt",
+  "pt_sha256": "dce6ef54d6db923b0b4d42462347261780f0d99cad91f26e2eb754e3e84983aa",
+  "npz_sha256": "e4781540472d6ea5e830e7102cd00ebe7688455c78af0157fd9269680ebee5a9",
+  "meta": "checkpoints/value-t15c.meta.json",
+  "note": "t15c (experiments/value-t15c.json; ultra runs/value-t15c-v1/t15c.pt, epoch 11, 555,009 params, the t12s architecture: arch_bakeoff.make_net('tiles'), 24 tokens, 4 layers, d 128; same 1,324 encoder rows, its own standardization). Release 15 = Release 14 with t15c as value (#446 PASS vs catanrl, r15-heldout running). The t15c arm warm-starts from it and its value bar compares against it."
+ },
+ "out_dir": "tiles-policy-head-v1",
+ "roots": {
+  "original": {
+   "shards": "value-v2-100k-shards",
+   "declaration": "value-v2-100k.json"
+  },
+  "onpolicy": {
+   "shards": "value-v2-tiles-shards",
+   "declaration": "value-v2-tiles.json"
+  },
+  "t13": {
+   "shards": "value-data-t13-shards",
+   "declaration": "value-data-t13.json"
+  }
+ },
+ "selection": [
+  "original",
+  "onpolicy",
+  "t13"
+ ],
+ "common": {
+  "optimizer": "adamw",
+  "learning_rate": 0.0007,
+  "weight_decay": 0.05,
+  "schedule": "cosine",
+  "warmup_fraction": 0.03,
+  "augment": "one of the 12 hex symmetries per row per batch (value and rank rows alike)",
+  "epochs": 12,
+  "batch": 4096,
+  "validation_games": 5000,
+  "seed": 0
+ },
+ "arms": {
+  "t12s": {
+   "purpose": "t12s plus a plan-ranking head, fine-tuned jointly on t12s's own value rows and S0 search choices (t12a/t15a-style warm start); declared 2026-12-13 as 'tph'",
+   "data": [
+    "original",
+    "onpolicy",
+    "t13"
+   ],
+   "init_from": "reference",
+   "common": {
+    "learning_rate": 0.0002,
+    "epochs": 4
+   }
+  },
+  "t15c": {
+   "purpose": "t15c plus the same plan-ranking head, the same recipe: joint fine-tune (not frozen) on the same three value roots and S0 TRAIN rank decisions, same lr, epochs, lambda, batching, validation and epoch selection; only the trunk it starts from differs",
+   "data": [
+    "original",
+    "onpolicy",
+    "t13"
+   ],
+   "init_from": "reference_t15c",
+   "common": {
+    "learning_rate": 0.0002,
+    "epochs": 4
+   }
+  }
+ },
+ "arms_note": "The arms differ only in init_from. The S0 afterstates are raw encoder-v2 rows (scripts/s0_recorder.py RecordingPlanner._score_sequences keeps the rows passed to TilesValueNet.logits, which standardizes inside the net), so the same rows feed either trunk, each standardized by its own mean/sd. The trunk recipe stays as declared (joint fine-tune). The t15c arm keeps t12s's three value roots rather than t15c's seven: those are 31.6M rows (~84 GB peak, value-t15c.json memory_note) and do not fit beside the ~38 GB rank rows on ultra's 96 GiB. Caveat: fine-tuning t15c without its catanrl/t10/t14 rows may drift the value it learned there; the value-retention bar (vs t15c) reads only the three native test roots, and the gameplay screen on Release 15 is what answers whether the t15c arm helps.",
+ "network": {
+  "trunk": "the t12s tile-token transformer (arch_bakeoff.make_net('tiles'), d 128, 4 heads, mlp 256, 4 layers, dropout .1), same encoder rows (1,324 features) and the t12s standardization",
+  "value_head": "unchanged (LayerNorm, Linear(d, 1)); objective unchanged: BCE of P(acting seat wins) on end-of-turn rows",
+  "rank_head": "on the same pooled global token after the shared LayerNorm: Linear(d, d), GELU, Linear(d, 1) = one score per afterstate row",
+  "plan_score": "weighted mean of the rank score over the plan's rows (one row; a development purchase: one row per non-winning card, deck-prior weights, exactly the rows T12s scored)",
+  "first_move_logit": "logsumexp of the plan scores sharing a first move; softmax over the decision's distinct plan first moves (the prior slot ranks first moves)"
+ },
+ "rank": {
+  "label": "hard: the first move of the search's final choice (sidecar 'chosen', after road bias and the 158k penalty). No KL to the score distribution in this arm (S1 tests soft targets separately); scores are recorded, so a soft arm needs no new data.",
+  "decisions": "contested searched S0 TRAIN decisions (at least two distinct plan first moves); decisions whose choice wins at once are dropped",
+  "loss": "mean over decisions of -log softmax(first-move logits)[label]",
+  "lambda": 1.0,
+  "lambda_rationale": "fixed, no grid: both terms are per-example means in nats (value BCE ~0.55, rank CE ~1.0 over ~4.4 first moves), so 1.0 weighs them evenly per step; the value-retention bar guards against a lambda that hurts the value head, and a grid would triple Ultra MPS time",
+  "batching": "every value step (4,096 rows) also takes ceil(rank fit decisions / steps per epoch) rank decisions, so one pass over the rank decisions per value epoch",
+  "validation_games": 1024,
+  "validation_note": "rank validation = the last 1,024 S0 TRAIN games (31227408-31228431), value validation = the last 5,000 train games of each root; never S0 DEV",
+  "epoch_selection": "lowest val_bce + lambda * val_rank_ce on the validation rows above"
+ },
+ "data": {
+  "value": "t12s's three roots, all train rows, bounded loader (value_arms.load): 14,176,271 rows float16 (value-t15.json memory_note)",
+  "rank": "runs/s0-bulk/train/*/afterstates.npz + sidecar.jsonl (scripts/s0_recorder.py --afterstates)",
+  "s0_split": {
+   "train": [
+    31210000,
+    18432
+   ],
+   "dev": [
+    31230000,
+    2048
+   ]
+  },
+  "s0_shards": {
+   "train": 288,
+   "dev": 32
+  },
+  "seed_check": "python3 scripts/check_seed_blocks.py 31210000 31242047 after git fetch origin: only s0-bulk.json and this file declare the block"
+ },
+ "bar": {
+  "dev_reads": "S0 DEV once, after training; the production report once",
+  "search_agreement": {
+   "metric": "on contested S0 DEV decisions: top-1 first move of the head vs the search's final choice, minus the 158k prior's top-1 (its recorded log_prior) on the same first-move sets; ties take the first first-move in plan order for both",
+   "cluster": "game (each S0 game is its own board), percentile bootstrap 4,000 draws seed 17207, two-sided interval at bar.multiplicity.search_agreement_alpha",
+   "diff_lo_gt": 0.0,
+   "pass": "point >= 0 and lower bound > 0"
+  },
+  "value_retention": {
+   "metric": "AUC(head net value output) - AUC(the arm's init_from reference) on each standard tiles test root, value_arms_gate.paired_auc (game-clustered, 1,000 resamples, seed 31, lower bound at bar.multiplicity.value_retention_pct); BCE reported",
+   "tests": {
+    "original": -0.005,
+    "onpolicy": -0.005,
+    "t13": -0.005
+   },
+   "pass": "every lower bound > -0.005 (the T15 margin)"
+  },
+  "production_menus": "reported, not gated: scripts/tiles_policy_eval.py production on the #387 Release 13 vs catanrl internal DEV decisions (156,756 R13 decisions; prior_swap_filter replay, scripts/prior_swap_filter.py from #443 at 22b0ea8, carried on this branch): pick change rate vs R13, and top-1 / CE vs the played move over the scored plans' first moves for both priors",
+  "bootstrap": {
+   "draws": 4000,
+   "seed": 17207
+  },
+  "on_pass": "an arm passing search_agreement AND value_retention gets its swap screen (screens); not a promotion",
+  "on_fail": "recorded; no screen for that arm",
+  "caveat": "the search's choice is mostly the argmax of t12s's own value (median top-2 gap ~0.10 logit) plus the 158k penalty, so a head on t12s's trunk can agree with it by re-deriving the value; agreement is necessary, not sufficient. Only the gameplay screen answers whether it is a better prior.",
+  "multiplicity": {
+   "arms": [
+    "t12s",
+    "t15c"
+   ],
+   "method": "Bonferroni over the two arms; each arm is gated on its own, with alpha halved",
+   "search_agreement_alpha": 0.025,
+   "search_agreement_note": "two-sided percentile interval at 1 - .05/2: lower bound = 1.25th percentile of the 4,000 game-clustered draws (was 2.5th for one arm)",
+   "value_retention_pct": 0.005,
+   "value_retention_note": "value_arms_gate.paired_auc lower bound at the 0.5th percentile of 1,000 resamples (was the 1st for one arm); the reference is the arm's own trunk (t12s or t15c)"
+  }
+ },
+ "screens": {
+  "rule": "Each arm that passes its own offline bar gets one paired OpenHex swap screen on the release whose value net it was trained on, whatever the other arm's outcome, the order the bars are read in, or the Release 15 verdict. An arm that fails its bar gets no screen. Fixed 2026-12-14 before any training.",
+  "configs": {
+   "t12s": "experiments/tiles-head-t12s-r14-dev.json",
+   "t15c": "experiments/tiles-head-t15c-r15-dev.json"
+  },
+  "t12s": "candidate Release 14 + the t12s arm's head as prior vs control Release 14 (production, T12s value)",
+  "t15c": "candidate Release 15 + the t15c arm's head as prior vs control Release 15 (Release 14 with t15c value: value_swap_seat.make_r15_seat, claude/r15-candidate)",
+  "shared": "F-crl gated at point >= +1.5 pp and LCB > 0; F-prod reported; each has a power block; Bonferroni over the two screens (one-sided alpha .05/2); fresh seed blocks checked with check_seed_blocks over every remote ref; float32 Tiles qualification with the candidate routed through it (as #450)",
+  "status": "both configs predeclared; each is finalized (seat, pins, admission, status ready) only after its arm passes the offline bar and Codex reviews the seat"
+ },
+ "evaluation": {
+  "s0dev": ".venv/bin/python scripts/tiles_policy_eval.py s0dev --model runs/tiles-policy-head-v1/<arm>.pt --s0 runs/s0-bulk --out runs/tiles-policy-head-v1/<arm>-s0dev.json",
+  "value": ".venv/bin/python scripts/tiles_policy_eval.py value --model runs/tiles-policy-head-v1/<arm>.pt --runs runs --device mps --out runs/tiles-policy-head-v1/<arm>-value.json",
+  "production": ".venv/bin/python scripts/tiles_policy_eval.py production --model runs/tiles-policy-head-v1/<arm>.pt --pilot <#387 pilot dir> --out runs/tiles-policy-head-v1/<arm>-production.json",
+  "arms": "run once per arm, <arm> in t12s, t15c; s0dev and value read the arm (value_arm) and its reference from the checkpoint"
+ },
+ "training": {
+  "host": "ultra MPS (16 GB Mini cannot hold the rows)",
+  "command": ".venv/bin/python scripts/train_tiles_policy.py --config experiments/tiles-policy-head.json --arm <arm> --runs runs --s0 runs/s0-bulk --out runs/tiles-policy-head-v1 --device mps",
+  "outputs": "runs/tiles-policy-head-v1/<arm>.pt (value 'state' loads as a value_arms tiles checkpoint; 'rank_state' the head) + <arm>-train.json; weights stay local, only hashes are committed (tiles_prior_seat.PINS)",
+  "arms": "t12s first, then t15c, sequentially (one ~76 GB job at a time on ultra)",
+  "validate_first": ".venv/bin/python scripts/train_tiles_policy.py --s0 runs/s0-bulk --validate-only --write-index runs/s0-bulk/index.json (once, read-only on the shards); training and s0dev refuse an unsealed root and re-validate every shard against the index"
+ },
+ "cost_estimate": {
+  "s0_bulk": "see experiments/s0-bulk.json cost_estimate: 62-116 CPU-hours, ~2.1-3.9 h on 30 ultra workers",
+  "rank_rows": "smoke: ~73 contested decisions and ~774 afterstate rows per game (6.7 first moves per contested decision) -> TRAIN ~1.35M decisions, ~14.3M rows x 1,324 float16 = ~38 GB",
+  "ram": "value rows ~38 GB (t12s peak RSS 37.98 GB, bounded loader) + rank rows ~38 GB (one preallocated array) = ~76 GB peak on ultra's 96 GiB; the Mini (16 GB) cannot train it",
+  "mps_time": "t12a (4 epochs, 14.18M rows, ultra MPS) took 1,593 s; each step here adds ~4,100 rank rows to the 4,096 value rows, so ~2x: ~3,200 s plus ~10-15 min loading 288 sidecars -> ~1-1.2 h if MPS is free",
+  "eval": "s0dev on ~150k DEV decisions / ~1.6M rows: minutes on MPS; value bar as value_arms_gate (minutes); production replay as prior_swap_filter (head adds one tiles forward per decision)",
+  "per_arm": "identical per arm (same value roots, same trunk size): rank rows 16.18M x 1,324 float16 = ~42.8 GB (not ~38) + value rows ~38 GB = ~81 GB peak RSS; MPS ~3,400 s (t12a's 1,593 s x ~2.1 for the added rank rows) + ~20-25 min loading and hashing = ~1.3-1.5 h per arm if MPS is free; arms run sequentially, ~3 h",
+  "s0_measured": "ultra 2026-12-14, train_tiles_policy.py --validate-only at 300388c from a fresh clone (read-only; candidate index sha256 5a9d1122...): TRAIN 288 shards, 18,432 games, 7,812,494 sidecar rows, 2,406,780 searched decisions, 16,176,457 afterstate rows; DEV 32 shards, 2,048 games, 871,699 sidecar rows, 268,744 searched, 1,799,753 afterstate rows; 0 truncated; 54 GB on disk (train 48, dev 5.4)",
+  "per_arm_compact": "storage compact-u8f16 (amendment above), from measured per-row costs: value rows 14,176,271 x 1,430 B (#455's measured compact bytes/row, 106 fractional columns) = 20.3 GB + 0.45 GB other value arrays (t12s measured 37.98 GB peak - 37.53 GB x) ; rank rows <= 16,176,457 x 1,430 B = 23.1 GB (assumes the S0 afterstates, the same encoder rows, split like the value rows; all-float16 would be 42.8 GB) + 38.5 B/row index arrays = 0.6 GB; load_rank transient ~0.74 GB, flat from 8 to 24 shards (Mini; one reusable shard buffer); MPS working set ~9 GB per 4,096 + ~4,100-row step (Mini, flat after the cache fix; pool capped at 24 GiB) + ~1 GB Python/torch. Peak ~55 GB (load ~47 GB); ~71 GB if the MPS pool reached its cap; fits ~85 GB free with Darkbloom paused. The declared ~81 GB above omitted the MPS working set (~90+ GB real at float16)."
+ },
+ "note": "Predeclared 2026-12-13 before any S0 bulk game, training or DEV read.",
+ "smoke_receipt": "pipeline smoke (no claim): load_rank + tiles_policy_eval.s0dev on the 4 smoke games with a random-init head: 291 contested decisions; the 158k prior's top-1 agreement with the search is 0.75 there, and the 158k penalty itself changed the search's choice in 61 of 293 contested decisions (21%), so that control's agreement is partly built into the label"
+}

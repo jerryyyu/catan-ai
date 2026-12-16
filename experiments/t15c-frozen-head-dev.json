@@ -1,0 +1,160 @@
+{
+  "kind": "openhex-arena",
+  "name": "t15c-frozen-head-dev",
+  "role": "dev",
+  "role_note": "role 'dev' is the arena's mechanism for a gated, admitted, power-checked declaration (tools/openhex/arena.py refuses gates under any other role; scripts/openhex_arena.bind_tiles admits float32 only for it). The stage is a stacking check between two held-out PASSes: fresh seeds disjoint from every declared block, a fixed bar declared before any game, one run, no re-test without a new owner decision.",
+  "status": "ready",
+  "status_note": "Declared for Codex review. The candidate arm is PENDING (its head is not trained): the arena refuses a run or verdict until arms.A.checkpoint.sha256 and tiles_prior_seat.PINS are bound to the trained head after its offline gates pass (experiments/t15c-frozen-head.json); --admit-only admits the control seats only. Not run.",
+  "stage": "non-inferiority DEV screen (paired OpenHex arena STRENGTH check, F-crl): the current best base with u158 replaced in both roles by the frozen-trunk t15c head vs the same base with u158",
+  "declared": "2026-12-16, before any training or game of this declaration. Only unit tests (tests/test_t15c_frozen_head.py: seeded native games with a stand-in head, not measurements), the latency probe (latency block) and the control's admission trace qualification were played.",
+  "amendments": [],
+  "decision": "Jerry 2026-12-16: option A, so production depends on fewer models; 'yea i only want to screen A on mini'. The screen runs on the Mini only.",
+  "base_rule": {
+    "rule": "The base is R16+VP+TO (value_swap_seat.make_r16_vp_to_seat, claude/vp-to-stack 057b362) if its stacking check vp-to-stack (#476) PASSes, else R16-VP (make_r16_vplace_seat). Fixed now, before #476's verdict and before any game here.",
+    "as_declared": "R16+VP+TO: candidate make_r16_vp_to_fh_seat, control make_r16_vp_to_seat",
+    "if_476_fails": "before any game, a recorded amendment replaces every make_r16_vp_to_fh_seat with make_r16_vplace_fh_seat and every make_r16_vp_to_seat with make_r16_vplace_seat (same seeds, bar, power, workers); nothing else changes. The arena and tests are already wired for both (value_swap_seat.FH_BASES).",
+    "who": "applied by the launcher from #476's sealed verdict, never from any result of this screen"
+  },
+  "hypothesis": "Replacing u158 (beam proposals and the capped first-move nudge) with a plan-ranking head on the frozen t15c trunk costs less than 1.0 pp win rate against three catanrl-greedy seats (one-sided 95% LB > -1.0 pp).",
+  "candidate": "plugin:scripts.value_swap_seat:make_r16_vp_to_fh_seat:checkpoints/value-t15c = the base (R16+VP+TO) built WITHOUT u158 (frozen_head_seat.release14_without_u158: same class composition, picker and pinned-dependency checks, model None), with frozen_head_seat.HeadOnlyMixin + tiles_prior_seat.TilesPriorMixin in front: the 4-wide, 5-deep beam ranks each move by the head's score of its afterstate, and the capped prior (<= .15) is the head's first-move logits over the scored menu. Value net t15c (unchanged), TA=value, TO, VP as the control.",
+  "control": "plugin:scripts.value_swap_seat:make_r16_vp_to_seat:checkpoints/value-t15c (R16+VP+TO, unchanged from vp-to-stack: u158 proposes and nudges)",
+  "arms": {
+    "A": {
+      "label": "base with u158 replaced by the frozen-trunk t15c head (both roles)",
+      "matchups": [
+        "crl-arm"
+      ],
+      "gate": "F-crl",
+      "reported": "F-crl",
+      "reported_note": "F-prod is not run (Mini time: it would double the games); the arena's arm block needs a reported field, so it names the gate field.",
+      "checkpoint": {
+        "kind": "head",
+        "path": "runs/t15c-frozen-head-v1/t15c_frozen.pt",
+        "sha256": "pending: sha256 to be bound after the offline gate passes"
+      },
+      "offline_gate": "experiments/t15c-frozen-head.json: value identity (exact) AND search agreement vs u158 (point >= 0, LB > 0), read once from the sealed train and s0dev receipts. Either failing: the arm is recorded as dropped and this screen does not run."
+    }
+  },
+  "family": {
+    "multiplicity_note": "Family of one: F-crl is the only gate.",
+    "siblings": [
+      "t15c-frozen-head-dev"
+    ]
+  },
+  "multiplicity": 1,
+  "seeds": [
+    18700000,
+    5632
+  ],
+  "seed_check": "Batched remote scan after git fetch origin 2026-12-16 (git cat-file --batch over every refs/remotes/*:experiments/*.json, one read per unique blob, parsed with check_seed_blocks.declared; each openhex-arena seeds block widened to 4 rotations): 710 remote refs, 470 unique blobs, 753 intervals, 0 overlaps with 18700000-18722535 (arena block 18700000+5632 x 4 rotations to 18722527, plus the tiles qualification block 18722528+8). Avoided: 17500000-18609999, 9100000-9199999, and the 500k data generation (claude/gen-vpto-500k, local only: 21000000-21500107). Nearest declared: 18608199 (gs-table-t18) below, 19810000 (goodsettler-legality-v2) above. Rerun immediately before launch.",
+  "tiles_dtype": "float32",
+  "tiles_accel": true,
+  "tiles_qualification": {
+    "seed": 18722528,
+    "games": 8,
+    "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles, run by admission and --admit-only): every live value-swap plugin seat (routed by openhex_arena._swap_seats -> value_swap_seat.traces / make_planner with its FACTORY_BASES base) plays 8 seeded native self-play games under float64 NumPy and float32 Accelerate; identical traces or admission refuses. The candidate's head is a torch float32 CPU module (one thread) in both traces, so the qualification covers the whole seat, head included: its beam and prior read the head on the same afterstate rows whichever dtype the t15c value net runs at. Each live seat is then built float32 and attested (t15c net and setup net). While arm A is pending only the control is qualified. Seeds 18722528-18722535: adjacent to and disjoint from the arena block; free on all remote refs (seed_check)."
+  },
+  "max_actions": 5000,
+  "ladder_config": {
+    "victory_points": 10,
+    "discard_limit": 7,
+    "num_players": 4,
+    "robber_mode": "normal",
+    "dice_mode": "random"
+  },
+  "fields": {
+    "F-crl": "3x catanrl-greedy: the qualified pinned public catanrl 4p release in its OpenHex v2 tight-batch seat (tools/openhex/catanrl.py). PRIMARY, gated."
+  },
+  "artifacts": {
+    "value": {
+      "stem": "checkpoints/value-t15c",
+      "npz_sha256": "e4781540472d6ea5e830e7102cd00ebe7688455c78af0157fd9269680ebee5a9",
+      "meta_sha256": "745958bcd440dd44420fc6a1c473c6c46c57ec639027918ef41413d1e0a77a96"
+    },
+    "r13": {
+      "stem": "checkpoints/u158",
+      "npz_sha256": "0f60c29f02fcf25a9c4444062bb6394ca7e14bf879ae4e3652a20c18e653c7b4",
+      "meta_sha256": "00453f286a71ed2fb2d01a4b2bac16487a4b6b763ea1414fc328ed5c0092181a"
+    }
+  },
+  "artifacts_note": "value (t15c) is read by both seats; r13 (u158) is read by the control only: the candidate never loads it (tests/test_t15c_frozen_head.py). The head is the arm's checkpoint (tiles_prior_seat.PINS).",
+  "matchups": [
+    {
+      "name": "crl-arm",
+      "candidate": "plugin:scripts.value_swap_seat:make_r16_vp_to_fh_seat:checkpoints/value-t15c",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+      ]
+    },
+    {
+      "name": "crl-ctl",
+      "candidate": "plugin:scripts.value_swap_seat:make_r16_vp_to_seat:checkpoints/value-t15c",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+      ]
+    }
+  ],
+  "analysis": {
+    "alpha": 0.05,
+    "variance_floor": 0.25
+  },
+  "pairing": "scripts/openhex_arena.py --verdict: seed-clustered paired normal per field (<field>-arm vs <field>-ctl), one-sided alpha .05, SD floor .25, identical seeds, lineups, source and backend; clean tree required (gate_eligible)",
+  "gates": [
+    {
+      "field": "F-crl",
+      "candidate": "crl-arm",
+      "control": "crl-ctl",
+      "min_lcb": -0.01,
+      "min_point": -0.01,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.0,
+      "planning_sigma": 0.3,
+      "meaning": "NON-INFERIORITY GATE (head-only vs u158 on the same base) in F-crl: paired LCB > -1.0 pp at one-sided alpha .05 (family of one; the point bar is the same -1.0 pp and never binds above the LCB), 0 rejected actions, per-decision p95 <= 2 s. The point estimate is reported."
+    }
+  ],
+  "bar_justification": "Declared 2026-12-16 before any training or game. The question is replacement, not improvement: dropping u158 removes a 409k model and its pinned graph-transformer stack from production. A 1.0 pp margin is below the smallest lifts this project has shipped on held-outs (TO +1.29 pp, R16 +1.72 pp), so a pass means the replacement cannot have given back a release-sized gain; a tighter margin (0.5 pp) would need ~4x the seeds (about 22,500 seeds, ~40 Mini hours). #467 arm D (the joint head as nudge only, u158 still proposing) measured -0.45 pp (LB -1.46) vs R16, so a true small loss is plausible and the margin is the decision. Fixed now, never changed after any result.",
+  "reported": [],
+  "gate_rule": "PASS only if the F-crl gate passes (LCB > -1.0 pp). The point estimate and its two-sided 90% interval are reported. Fixed now, never changed after any result. One run; no re-test without a new owner decision.",
+  "power": {
+    "power": 0.8,
+    "alternative_effect": 0.0,
+    "planning_sigma": 0.3,
+    "pass_probability_at_alternative": 0.8042,
+    "pass_probability_at_+0.005": 0.9825,
+    "pass_probability_at_-0.005": 0.3468,
+    "pass_probability_at_margin_-0.01": 0.05,
+    "point_threshold_at_5632": -0.00342,
+    "point_threshold_note": "At 5,632 seeds the LB clears -1.0 pp when the paired point is above -1.0 + 1.645 x 0.30 / sqrt(5632) x 100 = -0.34 pp at the planning SD.",
+    "alternative_source": "A true difference of 0 (Jerry's planning point for a replacement).",
+    "planning_sigma_source": "Paired per-seed SD 0.28023 (TO DEV #466) and 0.29290 (VP DEV #469); planned at 0.30, above both and the 0.25 floor (as vp-to-stack).",
+    "sizing": "5,632 seeds (88 x 64) is the smallest multiple of 64 with power >= 0.8 at a true 0 (0.8042; 5,568 gives 0.8002 but 5,504 gives 0.7962). 45,056 games (F-crl only).",
+    "method": "catan_ai.power.family_pass_probability, paired_normal, one gate, multiplicity 1 (alpha .05), gates {minimum_paired_win_lift -0.01, minimum_paired_lcb -0.01} at true lift 0.0, sigma 0.30, variance floor .25; enforced at admission by tools/openhex/arena.check_power"
+  },
+  "precision": "float32 on Apple Accelerate for the t15c value net and the P1 placement net in both seats (as vp-to-stack); the candidate's head runs in torch float32 on CPU (one thread), the control's u158 in torch as before. Candidate and control share the value precision.",
+  "transfer_check": "Arena results are OpenHex-bridge results; no native transfer check is run by this declaration. Whether one is needed is Jerry's call.",
+  "admission": {
+    "enforced_by": "scripts/openhex_arena.py -> arm_scope, bind_tiles, then tools/openhex/arena.admit before any game (rc 2 on refusal)",
+    "checks": "arm_scope: a pending arm refuses a run or verdict; --admit-only with arm A pending admits the shared control (crl-ctl) only, keeping the declared gate for the power check. Once bound: the head's pin must equal tiles_prior_seat.PINS and the file's sha256; the candidate builds through value_swap_seat FH_BASES (load_head fails closed before anything loads; release14_without_u158 re-verifies hybrid_serving's pinned dependencies and torch without reading u158); the control builds through devcard_planner.make (hybrid_serving.resolve re-verifies u158); catanrl seats are verified by catanrl.identity; the seed count reaches power.power; bind_tiles qualifies and attests every live value-swap seat.",
+    "admit_only": "CATAN_TILES_ACCEL=1 nice -n 19 uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_arena.py --admit-only experiments/t15c-frozen-head-dev.json",
+    "launch": "(after binding) CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_arena.py --config experiments/t15c-frozen-head-dev.json --out runs/t15c-frozen-head-dev-v1 --workers 8",
+    "verdict": "python scripts/openhex_arena.py --verdict experiments/t15c-frozen-head-dev.json runs/t15c-frozen-head-dev-v1 --out runs/t15c-frozen-head-dev-v1/verdict.json",
+    "local_install": "the launching tree needs checkpoints/u158, value-t15c, value_tiles_va_t12s, value_tiles_va_p1 and value_tiles_va_t9 (npz + meta; t9 for scripts/cython_run.py's parity bind), runs/t15c-frozen-head-v1/t15c_frozen.pt (sha-pinned), the local OpenHex reference (runs/external/openhex) and the untracked catanrl install (runs/external/catanrl, runs/external/catanrl-openhex-v2, runs/catanrl-local-critics), or admission refuses.",
+    "host": "the Mini x 8 workers only (Jerry 2026-12-16). Worker count does not change seeds or games."
+  },
+  "source": "Runs from a clean checkout of the commit carrying this declaration (gate_eligible requires a clean tree).",
+  "latency": {
+    "gate": "per-decision p95 <= 2000 ms for the gated candidate (arena.verdict)",
+    "probe": "Mini 2026-12-16 10:33 ET (cython_run, CATAN_TILES_ACCEL=1, float32, nice 19, Mini loaded by another 8-worker screen): 3 native R16+VP+TO self-play games per seat on seeds 18722600-18722602 (a latency probe; not a measurement of strength), candidate with a random-init head of the declared architecture (same cost as the trained one). Control: 2,131 decisions, mean 22.4 ms, p95 81.6 ms, p99 269 ms, max 1,311 ms. Candidate (no u158; head beam + head prior): 2,104 decisions, mean 20.3 ms, p95 62.6 ms, p99 301 ms, max 1,489 ms. Total seat time ratio candidate/control 0.89: the head beam is not slower than u158's (one batched tiles forward per beam node vs one graph-transformer forward)."
+  },
+  "cost": "2 matchups x 5632 seeds x 4 rotations = 45,056 games.",
+  "runtime": "The Mini x 8 workers only. 45,056 games. Jerry's planning rate for these seats is ~75-90 games/min; the VP+TO control adds latency (vp-to-stack: vplace lookahead ~-14%, TO offers ~-16% on the Mini) and the candidate measured no slower than the control (latency.probe), so plan ~65-90 games/min: about 8.3-11.6 h, inside the ~12 h Mini budget. Read the first matchup's games_per_minute after an hour; if it is below 63 games/min the run exceeds 12 h, and that is reported, not cut (the seed count is fixed by the power).",
+  "limitations": "The head ranks afterstates; the beam's per-move scores are the head's score of each one-move afterstate (frozen_head_seat), a proxy for u158's per-move logits that the offline gate does not test (search agreement tests the nudge role only). Moves the beam cannot expand sort last under the head (u158 could spend beam slots on them). Counted history covers resources only; strict=True in every counted seat. The non-inferiority margin passes a true -0.5 pp about 35% of the time (power).",
+  "consequence": "PASS: supports serving the base without u158 (one fewer model in production; Jerry's call; a held-out would precede any release). FAIL: recorded as a result; u158 stays; no re-test without a new owner decision.",
+  "note": "Predeclared 2026-12-16 before any training or game.",
+  "tradeoff": "Power .80 at a true 0 needs 5,632 seeds (45,056 games). Under a hard 12 h cap at a worst-case 60 games/min (43,200 games) the largest multiple of 64 is 5,376 seeds, power 0.787; adding F-prod would double the games (~17-23 h) and is not run."
+}
