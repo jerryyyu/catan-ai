@@ -80,11 +80,20 @@ TA_BASES = {'planner_hybrid_158k_d12_ta_rule': 'rule', 'planner_hybrid_158k_d12_
 # base (TA=value) with value_placement.ValuePlacementMixin composed in front after it is built (same constructor, RNG
 # draws and weights); only the four setup decisions change.
 VPLACE_BASES = {'planner_hybrid_158k_d12_ta_value_vplace': 'planner_hybrid_158k_d12_ta_value'}
+# Release 16 (R15 + value-net trade answers, the TA_BASES 'value' base) + one value-net heuristic arm
+# (scripts/value_heuristics_r16.py, experiments/value-heuristics-r16-dev.json): ValueHeuristicMixin composed in front of
+# the built Release 16 planner; one base per arm.
+R16_BASE = 'planner_hybrid_158k_d12_ta_value'
+VH_BASES = {f'{R16_BASE}_vh_{arm}': arm for arm in ('to', 'rb', 'dc')}
+# Stacking check (experiments/vp-to-stack.json): R16-VP + value-net trade offers = the TO base (Release 16 +
+# ValueHeuristicMixin arm 'to') with ValuePlacementMixin composed in front, exactly as VPLACE_BASES composes it on
+# Release 16. Kept apart from VPLACE_BASES, which openhex_daemon.value_net reads as a trade-answer release base.
+STACK_BASES = {f'{R16_BASE}_vh_to_vplace': f'{R16_BASE}_vh_to'}
 # Release 16 + P1-free value placement (scripts/value_placement_pure.py, experiments/vplace-pure-dev.json): the Release
 # 16 base built without P1 (value_placement_pure.no_p1) with value_placement_pure.PureValuePlacementMixin in front; only
 # the four setup decisions change. Arm off (value_placement_pure.ENABLED False) builds Release 16 with P1.
 VPURE_BASES = {'planner_hybrid_158k_d12_ta_value_vpure': 'planner_hybrid_158k_d12_ta_value'}
-BASES = (R13_BASE, R14_BASE, *TA_BASES, *VPLACE_BASES, *VPURE_BASES)
+BASES = (R13_BASE, R14_BASE, *TA_BASES, *VPLACE_BASES, *VH_BASES, *STACK_BASES, *VPURE_BASES)
 
 
 def _base(base: str, rng):
@@ -95,19 +104,22 @@ def _base(base: str, rng):
         with vpp.no_p1():
             bot = _base(VPURE_BASES[base], rng)
         return vpp.attach(bot)
-    if base in VPLACE_BASES:
+    if base in VPLACE_BASES or base in STACK_BASES:
         from scripts.value_placement import attach as attach_vplace
-        return attach_vplace(_base(VPLACE_BASES[base], rng))
+        return attach_vplace(_base(VPLACE_BASES.get(base) or STACK_BASES[base], rng))
     if base == R13_BASE:
         from catan_ai.hybrid_serving import make_hybrid
         return make_hybrid(base, rng)
-    if base == R14_BASE or base in TA_BASES:
+    if base == R14_BASE or base in TA_BASES or base in VH_BASES:
         from catan_ai.bots import DEVCARD
         from catan_ai.devcard_planner import make as make_devcard
         bot = make_devcard(DEVCARD[R14_BASE], rng)
-        if base in TA_BASES:
+        if base in TA_BASES or base in VH_BASES:
             from scripts.trade_answers_r15 import attach
-            attach(bot, TA_BASES[base])
+            attach(bot, TA_BASES[R16_BASE if base in VH_BASES else base])
+        if base in VH_BASES:
+            from scripts.value_heuristics_r16 import attach as attach_vh
+            attach_vh(bot, VH_BASES[base])
         return bot
     raise ValueError(f'unknown value-swap base {base!r}')
 
@@ -188,6 +200,8 @@ def make(*, client, color, seed, arg):
 FACTORY_BASES = {'make': R13_BASE, 'make_r15_seat': R14_BASE, 'make_r15_ta_rule_seat': 'planner_hybrid_158k_d12_ta_rule',
                  'make_r15_ta_value_seat': 'planner_hybrid_158k_d12_ta_value',
                  'make_r16_vplace_seat': 'planner_hybrid_158k_d12_ta_value_vplace',
+                 **{f'make_r16_vh_{arm}_seat': base for base, arm in VH_BASES.items()},
+                 'make_r16_vp_to_seat': f'{R16_BASE}_vh_to_vplace',
                  'make_r16_vpure_seat': 'planner_hybrid_158k_d12_ta_value_vpure'}
 
 
@@ -235,3 +249,33 @@ def make_r16_vpure_seat(*, client, color, seed, arg, counting: bool = True):
     bridge, seat seed, derived seeds and value net; only the setup settlements and roads change."""
     return make_r15_seat(client=client, color=color, seed=seed, arg=arg, counting=counting,
                          base=FACTORY_BASES['make_r16_vpure_seat'])
+
+
+def make_r16_vh_to_seat(*, client, color, seed, arg, counting: bool = True):
+    """Arena plugin factory for the value-heuristic offer arm (experiments/value-heuristics-r16-dev.json): the Release 16
+    seat (``make_r15_ta_value_seat``) with ``value_heuristics_r16.ValueHeuristicMixin`` (arm 'to') in front of every
+    per-game policy. Same counted bridge, seat seed, derived seeds and value net as the Release 16 seat."""
+    return make_r15_seat(client=client, color=color, seed=seed, arg=arg, counting=counting,
+                         base=FACTORY_BASES['make_r16_vh_to_seat'])
+
+
+def make_r16_vh_rb_seat(*, client, color, seed, arg, counting: bool = True):
+    """As ``make_r16_vh_to_seat`` with arm 'rb' (robber move and steal)."""
+    return make_r15_seat(client=client, color=color, seed=seed, arg=arg, counting=counting,
+                         base=FACTORY_BASES['make_r16_vh_rb_seat'])
+
+
+def make_r16_vh_dc_seat(*, client, color, seed, arg, counting: bool = True):
+    """As ``make_r16_vh_to_seat`` with arm 'dc' (discard on a 7)."""
+    return make_r15_seat(client=client, color=color, seed=seed, arg=arg, counting=counting,
+                         base=FACTORY_BASES['make_r16_vh_dc_seat'])
+
+
+def make_r16_vp_to_seat(*, client, color, seed, arg, counting: bool = True):
+    """Arena plugin factory for the stacking check (experiments/vp-to-stack.json): R16-VP + value-net trade offers. The
+    Release 16 seat with ``value_heuristics_r16.ValueHeuristicMixin`` (arm 'to') and ``value_placement.ValuePlacementMixin``
+    in front of every per-game policy (base ``..._vh_to_vplace``: the TO planner with vplace placement). In setup it is
+    ``make_r16_vplace_seat``; after setup it is ``make_r16_vh_to_seat``. Same counted bridge, seat seed, derived seeds
+    and value net."""
+    return make_r15_seat(client=client, color=color, seed=seed, arg=arg, counting=counting,
+                         base=FACTORY_BASES['make_r16_vp_to_seat'])

@@ -1,0 +1,172 @@
+{
+  "kind": "openhex-arena",
+  "name": "vp-to-stack",
+  "role": "dev",
+  "role_note": "role 'dev' is the arena's mechanism for a gated, admitted, power-checked declaration (tools/openhex/arena.py refuses gates under any other role; scripts/openhex_arena.bind_tiles admits float32 only for it). The stage is a stacking check between two held-out PASSes: fresh seeds disjoint from every declared block, a fixed bar declared before any game, one run, no re-test without a new owner decision.",
+  "status": "ready",
+  "status_note": "Declared for Codex review; Jerry's standing rule (2026-12-13) lets a declared screen start after Codex PASS. The arena refuses any status but 'ready'. Not run.",
+  "stage": "stacking check (confirmatory, before a bundled release; paired OpenHex arena STRENGTH check; control = R16-VP): R16-VP + value-net trade offers (make_r16_vp_to_seat) vs R16-VP (make_r16_vplace_seat)",
+  "declared": "2026-12-16, before any game of this declaration. Only unit/equivalence tests (tests/test_r16_vp_to_seat.py, tests/test_vp_to_stack_declaration.py: seeded native and arena games, not measurements) and the admission trace qualification were played. The bar, power and seeds were fixed before any game.",
+  "amendments": [],
+  "decision": "Value-net placement (VP; held-out PASS #469 vplace-heldout-r16: F-crl +3.64 pp) and value-net trade offers (TO; held-out PASS #470 r17-heldout, R16 + TO vs R16: F-crl +1.29 pp, LB +0.44) each passed a held-out against Release 16. They change different decisions (VP: the four setup placements; TO: our own trade offers in the actions phase), so they should compose. This check confirms TO still adds, and does not hurt, on top of VP before the two ship as one release. Bundling is Jerry's call.",
+  "dev_evidence": {
+    "vplace-heldout-r16 (#469, 18100000+2560)": "PASS: Release 16 + value placement vs Release 16 in F-crl, +3.64 pp. The control of this check is that seat unchanged (make_r16_vplace_seat, release PR #475 claude/release-16vp f15469da).",
+    "r17-heldout (#470, 17900000+2880)": "PASS: Release 16 + TO vs Release 16 in F-crl, +1.29 pp, LB +0.44 at one-sided alpha .05 (Release 16 control). The TO arm of this check is that arm unchanged (value_heuristics_r16 arm to, code a1b2605 via claude/r17-candidate f1ac032).",
+    "value-heuristics-r16-dev (#466)": "TO DEV +1.36 pp (LB +0.14 at .05/3), paired per-seed SD 0.28023.",
+    "note": "Confirmed TO interval: point +1.29 pp, one-sided 95% LB +0.44 pp, so SE about (1.29 - 0.44) / 1.645 = 0.52 pp; a two-sided 90% interval of about +0.44 to +2.14 pp."
+  },
+  "hypothesis": "On top of R16-VP, value-net trade offers still add at least +0.5 pp win rate against three catanrl-greedy seats, and do not cost more than 0.5 pp (one-sided 95% LB > -0.5 pp).",
+  "candidate": "plugin:scripts.value_swap_seat:make_r16_vp_to_seat:checkpoints/value-t15c = R16-VP + TO: the Release 16 seat (make_r15_ta_value_seat: Release 15 counted seat on planner_hybrid_158k_d12, t15c as the actions-phase value net, trade_answers_r15.TradeAnswerMixin TA=value) with value_heuristics_r16.ValueHeuristicMixin arm 'to' and then value_placement.ValuePlacementMixin in front of every per-game policy (base planner_hybrid_158k_d12_ta_value_vh_to_vplace = value_placement.attach on the TO base planner_hybrid_158k_d12_ta_value_vh_to, value_swap_seat.STACK_BASES). In setup it is make_r16_vplace_seat; after setup it is make_r16_vh_to_seat (tests/test_r16_vp_to_seat.py). RB and DC are off.",
+  "control": "plugin:scripts.value_swap_seat:make_r16_vplace_seat:checkpoints/value-t15c (R16-VP, unchanged from vplace-heldout-r16 and release PR #475: base planner_hybrid_158k_d12_ta_value_vplace)",
+  "policy_identity_note": "Arena admission seals plugin seats by artifact pin; the factory name fixes the base (value_swap_seat.FACTORY_BASES: make_r16_vp_to_seat -> planner_hybrid_158k_d12_ta_value_vh_to_vplace, make_r16_vplace_seat -> planner_hybrid_158k_d12_ta_value_vplace) and value_swap_seat.PINS fixes the net. Code: origin/claude/release-16vp (f15469da) with origin/claude/r17-candidate (f1ac032) merged; the one conflict (scripts/value_swap_seat.py base tables and factories) was resolved by keeping both sides and adding STACK_BASES and make_r16_vp_to_seat. No existing seat's code changed.",
+  "family": {
+    "multiplicity_note": "Family of one: F-crl is the only gate; F-prod is reported only.",
+    "siblings": [
+      "vp-to-stack"
+    ]
+  },
+  "multiplicity": 1,
+  "seeds": [
+    18400000,
+    2304
+  ],
+  "seed_check": "Batched scan after git fetch origin 2026-12-16 (git cat-file --batch over every refs/remotes/*:experiments/*.json, one read per unique blob, parsed with check_seed_blocks.declared; each openhex-arena seeds block also widened to 4 rotations): 705 remote refs, 468 unique blobs, 747 intervals, 0 overlaps with 18400000-18409223 (arena block 18400000+2304 x 4 rotations to 18409215, plus the tiles qualification block 18409216+8). Avoided: 17500000-18323047, 18200000-18299999, 9100000-9199999. Nearest declared: 18323047 (vplace-pure-dev) below, 19810000 (goodsettler-legality-v2) above. Rerun immediately before launch.",
+  "tiles_dtype": "float32",
+  "tiles_accel": true,
+  "tiles_qualification": {
+    "seed": 18409216,
+    "games": 8,
+    "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles, run by admission and --admit-only): both value-swap plugin seats (make_r16_vp_to_seat and make_r16_vplace_seat on checkpoints/value-t15c, routed by openhex_arena._swap_seats -> value_swap_seat.traces / make_planner with their FACTORY_BASES base) play 8 seeded native self-play games under float64 NumPy and float32 Accelerate; identical traces or admission refuses. Each is then built float32 and attested (t15c net and setup net) and sealed into admission.tiles; every worker builds both under use_tiles_dtype + attest. Seeds 18409216-18409223: adjacent to and disjoint from the arena block; free on all remote refs (seed_check).",
+    "preflight": "--admit-only on the Mini 2026-12-16 (cython_run, CATAN_TILES_ACCEL=1, origin/claude/release-16vp f15469da + origin/claude/r17-candidate f1ac032 merged + make_r16_vp_to_seat + this declaration, rc 0): make_r16_vp_to_seat float64/float32 traces 9d2eeb3c... identical; make_r16_vplace_seat 7be6bd6b... identical (the two differ, as expected); both attest float32 Accelerate tiles and setup nets (binary a1e7a0e7...); power 0.8886 at 2,304 seeds (point threshold 0.00528). No game played."
+  },
+  "max_actions": 5000,
+  "ladder_config": {
+    "victory_points": 10,
+    "discard_limit": 7,
+    "num_players": 4,
+    "robber_mode": "normal",
+    "dice_mode": "random"
+  },
+  "fields": {
+    "F-crl": "3x catanrl-greedy: the qualified pinned public catanrl 4p release in its OpenHex v2 tight-batch seat (tools/openhex/catanrl.py). PRIMARY, gated.",
+    "F-prod": "3x R16-VP (make_r16_vplace_seat on t15c). Secondary, reported only (same bar style, never gates)."
+  },
+  "artifacts": {
+    "value": {
+      "stem": "checkpoints/value-t15c",
+      "npz_sha256": "e4781540472d6ea5e830e7102cd00ebe7688455c78af0157fd9269680ebee5a9",
+      "meta_sha256": "745958bcd440dd44420fc6a1c473c6c46c57ec639027918ef41413d1e0a77a96"
+    },
+    "r13": {
+      "stem": "checkpoints/u158",
+      "npz_sha256": "0f60c29f02fcf25a9c4444062bb6394ca7e14bf879ae4e3652a20c18e653c7b4",
+      "meta_sha256": "00453f286a71ed2fb2d01a4b2bac16487a4b6b763ea1414fc328ed5c0092181a"
+    }
+  },
+  "matchups": [
+    {
+      "name": "crl-arm",
+      "candidate": "plugin:scripts.value_swap_seat:make_r16_vp_to_seat:checkpoints/value-t15c",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+      ]
+    },
+    {
+      "name": "crl-ctl",
+      "candidate": "plugin:scripts.value_swap_seat:make_r16_vplace_seat:checkpoints/value-t15c",
+      "opponents": [
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+        "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+      ]
+    },
+    {
+      "name": "prod-arm",
+      "candidate": "plugin:scripts.value_swap_seat:make_r16_vp_to_seat:checkpoints/value-t15c",
+      "opponents": [
+        "plugin:scripts.value_swap_seat:make_r16_vplace_seat:checkpoints/value-t15c",
+        "plugin:scripts.value_swap_seat:make_r16_vplace_seat:checkpoints/value-t15c",
+        "plugin:scripts.value_swap_seat:make_r16_vplace_seat:checkpoints/value-t15c"
+      ]
+    },
+    {
+      "name": "prod-ctl",
+      "candidate": "plugin:scripts.value_swap_seat:make_r16_vplace_seat:checkpoints/value-t15c",
+      "opponents": [
+        "plugin:scripts.value_swap_seat:make_r16_vplace_seat:checkpoints/value-t15c",
+        "plugin:scripts.value_swap_seat:make_r16_vplace_seat:checkpoints/value-t15c",
+        "plugin:scripts.value_swap_seat:make_r16_vplace_seat:checkpoints/value-t15c"
+      ]
+    }
+  ],
+  "analysis": {
+    "alpha": 0.05,
+    "variance_floor": 0.25
+  },
+  "pairing": "scripts/openhex_arena.py --verdict: seed-clustered paired normal per field (<field>-arm vs <field>-ctl), one-sided alpha .05, SD floor .25, identical seeds, lineups, source and backend; clean tree required (gate_eligible)",
+  "gates": [
+    {
+      "field": "F-crl",
+      "candidate": "crl-arm",
+      "control": "crl-ctl",
+      "min_lcb": -0.005,
+      "min_point": 0.005,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.0129,
+      "planning_sigma": 0.3,
+      "meaning": "NON-NEGATIVE STACKING GATE (R16-VP + TO vs R16-VP) in F-crl: paired point lift >= +0.5 pp and paired LCB > -0.5 pp at one-sided alpha .05 (family of one), 0 rejected actions, per-decision p95 <= 2 s."
+    }
+  ],
+  "bar_justification": "Declared 2026-12-16 before any game of this declaration. This is a stacking check, not a fresh discovery: TO is already confirmed (+1.29 pp, LB +0.44 vs Release 16), so the question is whether its effect survives on top of VP, not whether it exists. (1) Point >= +0.5 pp: about 40% of the confirmed +1.29 pp and just above the confirmed one-sided LB (+0.44 pp), the smallest lift the held-out itself supports; a stacked point below it means most of TO's effect did not carry over. (2) LB > -0.5 pp at one-sided .05: a non-inferiority margin that rules out TO costing more than half a point on top of VP (a loss as large as the confirmed LB, mirrored); a strict LB > 0 would re-test TO's existence and need 3,344 seeds for 0.80 power at +1.29 pp and sigma .30 (about 2.0-2.7 h on Ultra x 28), past the time box. Both bars are fixed now and never changed after any result.",
+  "reported": [
+    {
+      "field": "F-prod",
+      "candidate": "prod-arm",
+      "control": "prod-ctl",
+      "bar": "read with the same bar (point >= +0.5 pp, LCB > -0.5 pp at one-sided .05); descriptive only"
+    }
+  ],
+  "gate_rule": "PASS only if the F-crl gate passes. F-prod is descriptive and never gates. Fixed now, never changed after any result. One run; no re-test without a new owner decision.",
+  "power": {
+    "power": 0.8,
+    "alternative_effect": 0.0129,
+    "planning_sigma": 0.3,
+    "pass_probability_at_alternative": 0.8886,
+    "pass_probability_at_+0.01": 0.7749,
+    "pass_probability_at_+0.0075": 0.6388,
+    "pass_probability_at_bar_+0.005": 0.4821,
+    "pass_probability_at_zero": 0.1991,
+    "point_threshold_at_2304": 0.00528,
+    "point_threshold_note": "At 2,304 seeds the LB binds, not the point bar: LCB > -0.5 pp at one-sided alpha .05 needs a point above -0.5 + 1.645 x 0.30 / sqrt(2304) x 100 = +0.53 pp at the planning SD.",
+    "alternative_source": "The confirmed TO lift on Release 16, +1.29 pp (r17-heldout, #470). It is the held-out estimate, not winner-selected, and the natural expectation if the two changes compose additively.",
+    "planning_sigma_source": "Paired per-seed SD 0.28023 (TO DEV #466) and 0.29290 (VP DEV #469); planned at 0.30, above both and the 0.25 floor.",
+    "false_pass_note": "At a true zero stacked effect the gate passes with probability about 0.20 (pass_probability_at_zero): the margin is a non-inferiority margin by design, and the check is read together with the confirmed TO held-out, not as standalone evidence that TO adds.",
+    "sizing": "Sized before any game to the 1.5-2 h Ultra x 28 window: 2,304 seeds (36 x 64), 36,864 games. 2,048 seeds give 0.854, 2,560 give 0.909 at +1.29 pp.",
+    "required_seeds_for_0.8_at_alternative": 1737,
+    "method": "catan_ai.power.family_pass_probability, paired_normal, one gate, multiplicity 1 (alpha .05), gates {minimum_paired_win_lift 0.005, minimum_paired_lcb -0.005} at true lift 0.0129, sigma 0.30, variance floor .25; enforced at admission by tools/openhex/arena.check_power"
+  },
+  "precision": "float32 on Apple Accelerate for the t15c value net and the P1 placement net in every seat (#323 default for new runs; production stays float64), including the vplace rollout batches and the trade-answer and trade-offer value batches (the planner's own nets). Bound by this declaration (tiles_dtype/tiles_accel), qualified by the matched trace control for both plugin seats and attested in admission and each worker. The Release 13 joint policy prior (torch) is unchanged. Candidate and control share precision.",
+  "transfer_check": "Arena results are OpenHex-bridge results; no native transfer check is run by this declaration. Whether one is needed is Jerry's call.",
+  "admission": {
+    "enforced_by": "scripts/openhex_arena.py -> bind_tiles then tools/openhex/arena.admit before any game (rc 2 on refusal)",
+    "checks": "artifacts.value matches checkpoints/value-t15c and artifacts.r13 matches checkpoints/u158; both plugin seats re-check value_swap_seat.PINS and build planner_hybrid_158k_d12 through devcard_planner.make (hybrid_serving.resolve re-verifies u158, the pinned dependencies and torch); both add trade_answers_r15.TradeAnswerMixin (TA=value) and value_placement.ValuePlacementMixin; the candidate adds value_heuristics_r16.ValueHeuristicMixin (arm to only) under the placement mixin; catanrl seats are verified by catanrl.identity; the seed count reaches power.power; bind_tiles qualifies and attests both value-swap seats.",
+    "admit_only": "CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_arena.py --admit-only experiments/vp-to-stack.json",
+    "launch": "CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_arena.py --config experiments/vp-to-stack.json --out runs/vp-to-stack-v1 --workers 28",
+    "verdict": "python scripts/openhex_arena.py --verdict experiments/vp-to-stack.json runs/vp-to-stack-v1 --out runs/vp-to-stack-v1/verdict.json",
+    "local_install": "the launching tree needs checkpoints/u158, value-t15c, value_tiles_va_t12s, value_tiles_va_p1 and value_tiles_va_t9 (npz + meta; t9 for scripts/cython_run.py's parity bind), the local OpenHex reference (runs/external/openhex) and the untracked catanrl install (runs/external/catanrl, runs/external/catanrl-openhex-v2, runs/catanrl-local-critics), or admission refuses.",
+    "host": "Ultra x 28 workers, after train8 finishes (about 09:00 ET 2026-12-16); not before. Worker count does not change seeds or games."
+  },
+  "source": "Runs from a clean checkout of the commit carrying this declaration (gate_eligible requires a clean tree).",
+  "latency": {
+    "gate": "per-decision p95 <= 2000 ms for the gated candidate (arena.verdict)",
+    "reference": "Both seats run the vplace setup lookahead (value-placement-r16-dev: settlements p95 1179 ms, roads p95 441 ms on the loaded Mini); the candidate adds the TO offer batches (r17-heldout passed the same 2 s p95 gate)."
+  },
+  "cost": "4 matchups x 2304 seeds x 4 rotations = 36,864 games.",
+  "runtime": "Runs on Ultra x 28 workers after train8 (about 09:00 ET 2026-12-16). Control games about 457 games/min at 28 workers; the vplace lookahead (~392 games/min in value-placement-r16-dev) and the TO offer batches (about -16% in #466 on the Mini) slow both arms, so plan for about 330-457 games/min: 36,864 games in about 1.35-1.9 h. Read the first matchup's games_per_minute before scheduling anything after it.",
+  "limitations": "Counted history covers resources only (opponents' development cards stay placeholders, as native). strict=True in every counted seat. The TO arm values offers from our counted estimate of each recipient's hand; the VP opponent model is P1 with one temperature. The non-inferiority margin passes a true-zero stacked effect about 20% of the time (power.false_pass_note).",
+  "consequence": "PASS: supports bundling VP + TO into one release (Jerry's call). FAIL: recorded as a result; VP and TO ship separately or TO is dropped on VP, by Jerry's call; no re-test without a new owner decision.",
+  "note": "Predeclared 2026-12-16 before any game."
+}
