@@ -3,7 +3,8 @@
 * the candidate is ``make_r16_vpure_seat``, the gated control is vplace (#469's ``make_r16_vplace_seat``) and the
   reported control is Release 16, all on t15c against three catanrl-greedy seats with identical lineups;
 * the gate is a non-inferiority test: paired LCB > -1.0 pp (no point bar), p95 <= 2 s, 0 rejected actions;
-* it is conditional on vplace's held-out (status 'conditional': the arena refuses to launch it until flipped);
+* it was conditional on vplace's held-out and is now 'ready' because that held-out PASSED (#469); the flip changed
+  no bar, power or seed, and the arena still refuses a 'conditional' copy;
 * its seeds are fresh (disjoint from this tree and from the blocks named in the brief) and its power reaches 0.8 at
   a true difference of 0, sigma .30."""
 import json
@@ -57,11 +58,14 @@ def test_non_inferiority_gate_and_condition():
     assert gate['alternative'] > gate['min_lcb']   # the alternative sits above the bar
     assert [(r['candidate'], r['control']) for r in cfg['reported']] == [('crl-vpure', 'crl-r16'),
                                                                         ('crl-vplace', 'crl-r16')]
-    assert cfg['status'] == 'conditional' and 'vplace-heldout-r16' in cfg['launch_condition']
+    assert cfg['status'] == 'ready' and 'vplace-heldout-r16' in cfg['launch_condition']
+    assert '#469' in cfg['status_note'] and len(cfg['amendments']) == 1 and 'conditional -> ready' in cfg['amendments'][0]
 
 
-def test_the_arena_refuses_to_launch_it_until_the_condition_is_met(tmp_path, capsys):
-    assert cli.run(EXP / NAME, tmp_path / 'out', 1, (0, 1), None, True) == 2
+def test_the_arena_refuses_a_conditional_copy(tmp_path, capsys):
+    path = tmp_path / NAME
+    path.write_text(json.dumps(dict(_load(NAME), status='conditional')))
+    assert cli.run(path, tmp_path / 'out', 1, (0, 1), None, True) == 2
     assert "status 'conditional'" in capsys.readouterr().err and not (tmp_path / 'out').exists()
 
 
@@ -81,3 +85,7 @@ def test_seeds_are_fresh_and_powered():
     with pytest.raises(Exception, match='underpowered'):
         check_power(dict(cfg, seeds=[first, 5120]))
     assert cfg['cost'].endswith('= 69,120 games.') and 3 * 4 * n == 69120
+    assert 0.8 <= check_power(dict(cfg, seeds=[first, 5568]))['joint'] < power['joint']   # 5,760 is a margin over 5,568
+    with pytest.raises(Exception, match='underpowered'):
+        check_power(dict(cfg, seeds=[first, 5504]))
+    assert '--matchup crl-vpure --matchup crl-vplace' in cfg['runtime'] and '--only' not in cfg['runtime']
