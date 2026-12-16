@@ -1,7 +1,7 @@
 {
  "name": "value-t18",
- "status": "predeclared",
- "status_note": "Declared 2026-12-15 before any t18 training, after t17w's offline gate PASS and the combined R16 screen (#467) FAIL of t16/t17/t17w. Every precondition exists (openhex-replay-full-value DONE sealed and pinned below, t15c.pt and t16.pt on ultra, t17w.pt on ultra); it becomes 'ready' after Codex review. Runs alone on ultra with Darkbloom paused (memory_note), after the launch copy of the replay root (launch).",
+ "status": "ready",
+ "status_note": "Declared 2026-12-15 before any t18 training, after t17w's offline gate PASS and the combined R16 screen (#467) FAIL of t16/t17/t17w. Every precondition exists (openhex-replay-full-value DONE sealed and pinned below, t15c.pt and t16.pt on ultra, t17w.pt on ultra); ready 2026-12-15 ~22:00 ET after Codex PASS on a0ec96b (https://github.com/jerryyyu/catan-ai/pull/472#issuecomment-7757387605); Jerry 2026-12-15: yes to queuing it. Runs alone on ultra with Darkbloom paused (memory_note), after the launch copy of the replay root (launch).",
  "stage": "offline gate (T18: t17w's warm start from the served t15c, one joint pass over the full t17 mix plus the OpenHex strong-table replay value rows at a modest declared weight)",
  "decision": "Jerry 2026-12-15: yes to queuing a t18 value arm, shengji-style warm start from t15c on the full t17 mix plus the OpenHex strong-table replay value rows (#468), with an explicit forgetting check.",
  "evidence": {
