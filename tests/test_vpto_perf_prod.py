@@ -40,7 +40,7 @@ def test_private_redeal_matches_stock_and_is_legal(position, path):
     game, actor, views = position
     name = api.SERVED_POLICY if path == 'solo' else daemon.LADDER_SEATS[daemon.LADDER_RELEASE][0]
     actions = [seat(name, 5, variant)[0].choose(view, actor)
-               for variant in ('stock', 'lazy') for view in views]
+               for variant in ('stock', 'lazy', 'only_end') for view in views]
     assert all(action == actions[0] for action in actions)
     assert actions[0] in game.legal_actions(actor)
 
@@ -108,3 +108,28 @@ def test_paired_stats_whole_game_resampling():
                     dict(wall=float('inf')), dict(samples=[('actions', -1.)])):
         with pytest.raises(ValueError):
             paired_stats(a, [dict(b[0], **changes), b[1]])
+
+
+def test_only_end_never_skips_a_competing_steal_or_probe():
+    from types import SimpleNamespace
+    from scripts.vpto_perf_prod import only_end_class
+
+    class Base:
+        prior = probe = None
+        context = object()
+
+        def _score_sequences(self, *args):
+            return 'full'
+
+    view = SimpleNamespace(phase='actions', seat=2)
+    bot = only_end_class(Base)()
+    root = object()
+    assert bot._score_sequences(view, 2, [[]], root) == [([], 0., root)]
+    assert bot._score_sequences(view, 2, [[], [{'type': 'steal'}]], root) == 'full'
+    assert bot._score_sequences(view, 2, [[]]) == 'full'
+    bot.probe = []
+    assert bot._score_sequences(view, 2, [[]], root) == 'full'
+    bot.probe = None
+    bot.context = None
+    assert bot._score_sequences(view, 2, [[]], root) == 'full'
+    assert bot.skipped == 1
