@@ -106,9 +106,7 @@ def check(row, index, baseline, bindings, *, reuse_actions=False):
                 raise ValueError('missing native calls or wrong cache scope')
 
 
-def run(out, prior, *, cache_roads=False, reuse_actions=False):
-    from scripts.vpto_perf_setup_decision import Decisions
-    from scripts.vpto_perf_road import cached_game
+def preflight(prior):
     from catan_ai import _tiles_accel
     from tools.openhex import fast_encode, u158_accel
     ref, games = reference(prior)
@@ -134,6 +132,15 @@ def run(out, prior, *, cache_roads=False, reuse_actions=False):
         raise ValueError('engine drift')
     if not meta['u158']['accelerate']:
         raise ValueError('native acceleration missing')
+    return meta, games, source
+
+
+def run(out, prior, *, cache_roads=False, reuse_actions=False):
+    from scripts.vpto_perf_setup_decision import Decisions
+    from scripts.vpto_perf_road import cached_game
+    from tools.openhex import fast_encode, u158_accel
+    meta, games, source = preflight(prior)
+    bindings = meta['bindings']
     if cache_roads:
         meta["candidate_road_cache"] = "per-game-v1"
     if reuse_actions:
