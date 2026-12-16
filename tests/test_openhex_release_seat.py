@@ -1,7 +1,7 @@
 """Release 14 is the default OpenHex ladder seat; Release 15 (Release 14 with the t15c value net), Release 16
-(Release 15 with value-net trade answers) and R16-VP (Release 16 with value-net placement) are the opt-in
-``--release r15`` / ``r16`` / ``r16vp`` seats pending their ladder bots; Release 14, 13 and T9 stay constructible for
-rollback."""
+(Release 15 with value-net trade answers), R16-VP (Release 16 with value-net placement) and Release 18 (R16-VP with
+value-net trade offers) are the opt-in ``--release r15`` / ``r16`` / ``r16vp`` / ``r18`` seats pending their ladder
+bots; Release 14, 13 and T9 stay constructible for rollback."""
 import json
 from pathlib import Path
 import sys
@@ -73,10 +73,8 @@ def test_r16vp_seat_is_release16_with_value_net_placement():
     from scripts import value_swap_seat as vs
     assert openhex_daemon.LADDER_RELEASE == 'r14'
     assert openhex_daemon.LADDER_SEATS['r16vp'] == openhex_daemon.LADDER_SEATS['r16'] == (dc.R14_POLICY, True)
-    assert openhex_daemon.LADDER_VALUE_SWAP == {'r15': 'checkpoints/value-t15c', 'r16': 'checkpoints/value-t15c',
-                                                'r16vp': 'checkpoints/value-t15c'}
-    assert openhex_daemon.LADDER_SWAP_BASE == {'r16': vs.FACTORY_BASES['make_r15_ta_value_seat'],
-                                               'r16vp': vs.FACTORY_BASES['make_r16_vplace_seat']}
+    assert openhex_daemon.LADDER_VALUE_SWAP['r16vp'] == 'checkpoints/value-t15c'
+    assert openhex_daemon.LADDER_SWAP_BASE['r16vp'] == vs.FACTORY_BASES['make_r16_vplace_seat']
     assert vs.VPLACE_BASES[openhex_daemon.LADDER_SWAP_BASE['r16vp']] == openhex_daemon.LADDER_SWAP_BASE['r16']
     assert openhex_daemon.value_net('r16vp') == {**openhex_daemon.value_net('r16'), 'placement': 'value'}
     heldout = json.loads((ROOT / 'experiments' / 'vplace-heldout-r16.json').read_text())
@@ -86,12 +84,36 @@ def test_r16vp_seat_is_release16_with_value_net_placement():
     assert heldout['artifacts']['value']['npz_sha256'] == vs.PINS['checkpoints/value-t15c'][1]
 
 
+def test_release18_seat_is_r16vp_with_value_net_trade_offers():
+    """``--release r18`` is the screened candidate of the stacking check (experiments/vp-to-stack.json,
+    make_r16_vp_to_seat): the R16-VP seat with value-net trade offers (value_heuristics_r16 arm 'to'). Its control there
+    was the R16-VP seat. The default stays Release 14, and every value-swap release shares the one t15c pin."""
+    from scripts import value_swap_seat as vs
+    assert openhex_daemon.LADDER_RELEASE == 'r14'
+    assert openhex_daemon.LADDER_SEATS['r18'] == openhex_daemon.LADDER_SEATS['r16vp'] == (dc.R14_POLICY, True)
+    assert openhex_daemon.LADDER_VALUE_SWAP == {'r15': 'checkpoints/value-t15c', 'r16': 'checkpoints/value-t15c',
+                                                'r16vp': 'checkpoints/value-t15c', 'r18': 'checkpoints/value-t15c'}
+    assert openhex_daemon.LADDER_SWAP_BASE == {'r16': vs.FACTORY_BASES['make_r15_ta_value_seat'],
+                                               'r16vp': vs.FACTORY_BASES['make_r16_vplace_seat'],
+                                               'r18': vs.FACTORY_BASES['make_r16_vp_to_seat']}
+    # the stacked base is vplace on the TO base, and the TO base is the R16 base with arm 'to'
+    to_base = vs.STACK_BASES[openhex_daemon.LADDER_SWAP_BASE['r18']]
+    assert to_base == vs.FACTORY_BASES['make_r16_vh_to_seat'] and vs.VH_BASES[to_base] == 'to'
+    assert to_base.startswith(openhex_daemon.LADDER_SWAP_BASE['r16'])
+    assert openhex_daemon.value_net('r18') == {**openhex_daemon.value_net('r16vp'), 'trade_offers': 'value'}
+    stack = json.loads((ROOT / 'experiments' / 'vp-to-stack.json').read_text())
+    assert stack['candidate'].split(' ')[0] == 'plugin:scripts.value_swap_seat:make_r16_vp_to_seat:checkpoints/value-t15c'
+    assert stack['control'].split(' ')[0] == 'plugin:scripts.value_swap_seat:make_r16_vplace_seat:checkpoints/value-t15c'
+    assert stack['artifacts']['value']['npz_sha256'] == vs.PINS['checkpoints/value-t15c'][1]
+
+
 def test_value_swap_factories_build_on_their_screened_bases(monkeypatch):
     from scripts import value_swap_seat as vs
     built = []
     monkeypatch.setattr(vs, 'make_planner', lambda stem, rng, dtype=None, base=None: built.append((stem, base)) or rng)
     for release, base in (('r15', vs.R14_BASE), ('r16', 'planner_hybrid_158k_d12_ta_value'),
-                          ('r16vp', 'planner_hybrid_158k_d12_ta_value_vplace')):
+                          ('r16vp', 'planner_hybrid_158k_d12_ta_value_vplace'),
+                          ('r18', 'planner_hybrid_158k_d12_ta_value_vh_to_vplace')):
         openhex_daemon.seat_factory(release)(11)
         assert built[-1] == ('checkpoints/value-t15c', base)
 
@@ -102,6 +124,7 @@ def test_value_swap_factories_build_on_their_screened_bases(monkeypatch):
     ('r15', None, False, False, ('r15', 'planner_hybrid_158k_d12', True)),
     ('r16', None, False, False, ('r16', 'planner_hybrid_158k_d12', True)),
     ('r16vp', None, False, False, ('r16vp', 'planner_hybrid_158k_d12', True)),
+    ('r18', None, False, False, ('r18', 'planner_hybrid_158k_d12', True)),
     ('r13', None, False, False, ('r13', 'planner_hybrid_158k', False)),
     ('t9', None, False, False, ('t9', POLICY, False)),
     (None, 'planner_hybrid_158k', False, False, (None, 'planner_hybrid_158k', False)),
@@ -138,7 +161,7 @@ def test_default_launch_is_the_non_strict_counted_release14_seat(monkeypatch):
     assert bridge.factory is None
 
 
-@pytest.mark.parametrize('release', ['r15', 'r16', 'r16vp'])
+@pytest.mark.parametrize('release', ['r15', 'r16', 'r16vp', 'r18'])
 def test_value_swap_launch_is_the_non_strict_counted_seat_with_the_swap_factory(monkeypatch, release):
     seen = _launch(monkeypatch, ['--release', release, '--mode', '4p', '--games', '1'])
     bridge = seen['bridge']
@@ -197,7 +220,7 @@ def test_ladder_counting_falls_back_with_a_sanitized_reason(exc):
     assert 'payload' not in json.dumps(policy.last)
 
 
-@pytest.mark.parametrize('release', ['r14', 'r15', 'r16', 'r16vp'])
+@pytest.mark.parametrize('release', ['r14', 'r15', 'r16', 'r16vp', 'r18'])
 def test_release_is_recorded_per_game(tmp_path, monkeypatch, release):
     """Each ladder game's meta.json names the release and the counting identity (verification reads these)."""
     class Client:
@@ -228,10 +251,11 @@ def test_release_is_recorded_per_game(tmp_path, monkeypatch, release):
     meta = json.loads((tmp_path / 'g1' / 'meta.json').read_text())
     assert meta['release'] == release and meta['policy'] == 'planner_hybrid_158k_d12'
     assert meta['card_counting'] == dc.IDENTITY
-    if release in ('r15', 'r16', 'r16vp'):
+    if release in ('r15', 'r16', 'r16vp', 'r18'):
         assert meta['value_net'] == openhex_daemon.value_net(release) and meta['value_net']['value_arm'] == 't15c'
         assert meta['value_net'].get('trade_answers') == (None if release == 'r15' else 'value')
-        assert meta['value_net'].get('placement') == ('value' if release == 'r16vp' else None)
+        assert meta['value_net'].get('placement') == ('value' if release in ('r16vp', 'r18') else None)
+        assert meta['value_net'].get('trade_offers') == ('value' if release == 'r18' else None)
     else:
         assert 'value_net' not in meta
 
@@ -365,4 +389,56 @@ def test_r16vp_seat_constructs_and_is_release16_after_setup():
     assert end[0] is not None
     assert sum(b.vplace_stats['settlement_flips'] + b.vplace_stats['road_flips'] for b in bots) > 0
     want, want_end, _ = play('r16', forced=got)
+    assert want == got and want_end == end
+
+
+def test_release18_seat_constructs_and_is_the_screened_stack():
+    """With local weights, the ``--release r18`` factory builds the Release 16 planner with ``ValueHeuristicMixin`` (arm
+    'to') and then ``ValuePlacementMixin`` in front, and nothing else changed: same config, joint export, RNG state, t15c
+    and setup nets as R16-VP. In one full native self-play game (which makes value-net offers), four R16 + TO seats
+    (``make_r16_vh_to_seat``'s base) given the same setup actions then choose every later action exactly as the four
+    Release 18 seats did: only setup is R16-VP's."""
+    pytest.importorskip('numpy')
+    pytest.importorskip('torch')
+    import random
+    from catan_ai.engine import Game
+    from catan_ai.observation import Observation
+    from scripts import value_heuristics_r16 as vh, value_placement as vp, value_swap_seat as vs
+    for name in ('u158', 'value_tiles_va_t12s', 'value_tiles_va_p1', 'value-t15c'):
+        if not (ROOT / 'checkpoints' / f'{name}.npz').exists():
+            pytest.skip(f'needs local {name}.npz')
+    r18 = openhex_daemon.seat_factory('r18')(7)
+    r16vp = openhex_daemon.seat_factory('r16vp')(7)
+    mro = type(r18).__mro__
+    # [vplace class, ValuePlacementMixin, TO class, ValueHeuristicMixin, then R16-VP's Release 16 planner classes]
+    assert mro[1] is vp.ValuePlacementMixin and mro[3] is vh.ValueHeuristicMixin
+    assert r18.VPLACE and r18.VH == 'to' and r18.TA == 'value'
+    assert [c.__name__ for c in mro[4:]] == [c.__name__ for c in type(r16vp).__mro__[2:]]
+    assert r18.cfg == r16vp.cfg and r18.joint_sha256 == r16vp.joint_sha256 and r18.rng.getstate() == r16vp.rng.getstate()
+    assert r18.net.meta['npz_sha256'] == r16vp.net.meta['npz_sha256'] == vs.PINS['checkpoints/value-t15c'][1]
+    assert r18.setup_net.meta['npz_sha256'] == r16vp.setup_net.meta['npz_sha256']
+    ident = r18.admission_identity()
+    assert ident['placement'].startswith('value lookahead: K=8 N=6') and ident['value_heuristics'].startswith('to:')
+    seed = 173
+
+    def play(make, forced=None):
+        game = Game.new([f'value-swap-{i}' for i in range(4)], seed)
+        bots = [make(seed * 17 + i + 1) for i in range(4)]
+        trace = []
+        while game.winner is None and game.turn < 1000:
+            p = game.current
+            if forced is not None and game.phase in vp.SETUP:
+                action = forced[len(trace)][1]
+            else:
+                action = bots[p].choose(Observation.for_policy(game, p, bots[p]), p)
+            trace.append((p, action))
+            game.apply(p, action)
+        return trace, (game.winner, game.turn), bots
+
+    to_base = vs.FACTORY_BASES['make_r16_vh_to_seat']
+    got, end, bots = play(openhex_daemon.seat_factory('r18'))
+    assert end[0] is not None
+    assert sum(b.vh_stats['offer_calls'] for b in bots) > 0
+    want, want_end, _ = play(lambda s: vs.make_planner('checkpoints/value-t15c', random.Random(s), base=to_base),
+                             forced=got)
     assert want == got and want_end == end
