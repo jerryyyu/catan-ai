@@ -18,3 +18,17 @@ def test_elapsed_includes_slowest_board():
         summarize(workers)
     with pytest.raises(ValueError, match='incomplete'):
         summarize(workers[:-1])
+
+
+def test_single_build_order_is_explicit():
+    from scripts.vpto_perf_pool_stats import SINGLE
+    workers = fixture()
+    for worker in workers:
+        for phase, arm in zip(worker, SINGLE, strict=True):
+            phase['arm'] = arm
+    with pytest.raises(ValueError, match='reordered'):
+        summarize(workers)
+    result = summarize(workers, SINGLE)
+    assert result['geometry_single']['rate_ratio'] == 1
+    assert result['stock_single']['paired_passes'] == [1, 1]
+    assert result['games_s']['single'] == 40

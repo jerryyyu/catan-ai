@@ -9,8 +9,13 @@ ORDER = ('stock', 'fast', 'geometry', 'geometry', 'fast', 'stock')
 REFERENCE = 'c9b9d86b24bd46b48df8545c748cba9cf58c5963f7e66e970d8fd02d3bd0e811'
 
 
-def summarize(workers):
-    if len(workers) != 8 or any(tuple(r['arm'] for r in w) != ORDER for w in workers):
+SINGLE = ('stock', 'geometry', 'single', 'single', 'geometry', 'stock')
+
+
+def summarize(workers, order=ORDER):
+    if order not in (ORDER, SINGLE):
+        raise ValueError('unknown experiment')
+    if len(workers) != 8 or any(tuple(r['arm'] for r in w) != order for w in workers):
         raise ValueError('incomplete or reordered passes')
     seconds = []
     last = 0
@@ -25,7 +30,7 @@ def summarize(workers):
         def totals(arm):
             return [sum(r['stop'] - r['start'] for r in w if r['arm'] == arm) for w in workers]
 
-        a, b = totals(ORDER[i]), totals(ORDER[j])
+        a, b = totals(order[i]), totals(order[j])
 
         def ratio(ids):
             return sum(a[k] for k in ids) / sum(b[k] for k in ids)
@@ -36,12 +41,12 @@ def summarize(workers):
                     paired_passes=[seconds[i]/seconds[j], seconds[5-i]/seconds[5-j]],
                     summed_worker_ratio=ratio(range(8)), worker_interval=[draws[250], draws[-251]])
 
-    return dict(order=list(ORDER), seconds=seconds,
-                games_s={arm: 64 / (seconds[i] + seconds[5-i]) for i, arm in enumerate(ORDER[:3])},
-                stock_fast=compare(0, 1), fast_geometry=compare(1, 2), stock_geometry=compare(0, 2))
+    return dict(order=list(order), seconds=seconds,
+                games_s={arm: 64 / (seconds[i] + seconds[5-i]) for i, arm in enumerate(order[:3])},
+                **{f'{order[i]}_{order[j]}': compare(i, j) for i, j in [(0, 1), (1, 2), (0, 2)]})
 
 
-def audit(folder, reference, producer):
+def audit(folder, reference, producer, order=ORDER):
     raw = reference.read_bytes()
     if hashlib.sha256(raw).hexdigest() != REFERENCE:
         raise ValueError('wrong Mini receipt')
@@ -69,7 +74,11 @@ def audit(folder, reference, producer):
                 if tag == 'fast' and (item['setup_hits'] != 16*int(r > 0) or item['reuse'] != other['reuse']
                                       or item['road_cache']['hits'] <= 0):
                     raise ValueError('missing reuse')
-                if phase['arm'] == 'geometry':
+                if order == SINGLE and tag == 'fast':
+                    expected = ['vp'] * 3 + ['vpto']
+                    if sorted(item['builds']) != sorted(expected * (1 if phase['arm'] == 'single' else 2)):
+                        raise ValueError('planner builds')
+                if phase['arm'] in ('geometry', 'single'):
                     h, m = item['geometry']
                     if h <= 0 or m != 1:
                         raise ValueError('geometry scope')
@@ -78,8 +87,10 @@ def audit(folder, reference, producer):
                 elif 'geometry' in item:
                     raise ValueError('geometry in control')
         workers.append(phases)
-    return dict(**summarize(workers), hits=hits, misses=misses, actions=actions)
+    return dict(**summarize(workers, order), hits=hits, misses=misses, actions=actions)
 
 
 if __name__ == '__main__':
-    print(json.dumps(audit(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]), indent=2))
+    order = SINGLE if sys.argv[1:2] == ['--single-build'] else ORDER
+    folder, reference, producer = sys.argv[2:] if order == SINGLE else sys.argv[1:]
+    print(json.dumps(audit(Path(folder), Path(reference), producer, order), indent=2))
