@@ -46,3 +46,30 @@ def test_refuses_drift_and_restores(monkeypatch):
     monkeypatch.setattr(fv, '_FILTER', 'changed')
     with pytest.raises(ValueError, match='drift'), fv.fresh_views():
         pytest.fail()
+
+
+def test_decks_and_events_remain_private():
+    config = {'dice_mode': 'balanced'}
+    ref = fv.client.LocalTable(32, config=config)
+    hidden = fv.client.hidden_info()
+    with fv.fresh_views():
+        fast = fv.client.LocalTable(32, config=config)
+        result = fast.view('blue')
+        assert result == ref.view('blue')
+        state = result['state']
+        assert state['balancedDice'] == {'remaining': len(fast.state.balanced_dice.deck)}
+        assert state['devCardDeck'] == {'remaining': sum(fast.state.dev_card_deck.values())}
+        assert fv.client.hidden_info() is hidden
+        event = dict(type='resourceStolen', player='red', target='orange', resource='ore')
+        assert 'resource' not in hidden.filter_event_for_player(event, 'blue')
+        assert hidden.filter_event_for_player(event, 'red') == event
+
+
+def test_serialized_tree_only_transfers_once():
+    with fv.fresh_views():
+        table = fv.client.LocalTable(15)
+        projection = table._to_json(table.state)
+        assert type(deepcopy(projection)) is dict
+        assert not projection
+        with pytest.raises(RuntimeError, match='invalid transfer'):
+            deepcopy(projection)
