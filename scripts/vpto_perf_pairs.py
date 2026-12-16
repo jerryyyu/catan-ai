@@ -1,0 +1,107 @@
+"""Offline #487 + #489 comparison. Integrate #486 for its eight scratch games only."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import time
+
+import torch
+
+from catan_ai import engine
+from scripts import onpolicy_rows as op, vpto_perf_bench as bench, vpto_perf_stack as stack
+from scripts.openhex_build import verify
+from tools.openhex import catanrl
+
+
+def shard(cfg, number, fast, out, gs):
+    cfg = dict(cfg, seats=dict(cfg['seats'], ours=stack.spec('vpto', fast)))
+    indices = range(4 * number, 4 * number + 4)
+    seeds = [cfg['smoke']['seed'] + i for i in indices]
+    out.mkdir()
+    wall, cpu = time.perf_counter(), time.process_time()
+    results = [op.play((seed, i, cfg)) for seed, i in zip(seeds, indices, strict=True)]
+    op.check_goodsettler(results, gs)
+    for r in results:
+        game = r['game']
+        if r['skip'] or not game['healthy'] or any(game[k] for k in ('truncated', 'rejected', 'crash', 'plugin_errors')):
+            raise ValueError(game)
+    rec = op.write_complete_shard(out, 'smoke', number, seeds, results, 'offline-probe')
+    elapsed, used = time.perf_counter() - wall, time.process_time() - cpu
+    if op.complete(op.stem_of(out, 'smoke', number), 'smoke', number) != rec:
+        raise ValueError('invalid shard')
+    return dict(wall=elapsed, cpu=used, games=[r['game'] for r in results], rows=rec['rows'],
+                arrays=rec['sha256']['npz'], sidecar=rec['sha256']['json'], replay=rec['sha256']['replays.jsonl.gz'],
+                individual=[[r['sha256'], bench.row_digest(r['rows'])] for r in results])
+
+
+def check_pair(pair):
+    a, b = pair['base'], pair['fast']
+    keys = ['replay', 'rows']
+    if 'games' in a:
+        keys.extend(('arrays', 'sidecar', 'individual'))
+    else:
+        keys.append('game')
+        for item in (a, b):
+            if any(item['game']['rejected']) or any(item['game']['bridge_errors']):
+                raise ValueError('invalid game')
+    for key in keys:
+        if a[key] != b[key]:
+            raise ValueError(f'{key} parity failed')
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('field', choices=['screen', 'data'])
+    parser.add_argument('out', type=Path)
+    args = parser.parse_args()
+    cfg = op.load_config('experiments/value-data-vpto-500k.json', smoke_seat='vpto')
+    limits = {k: os.getenv(k) for k in ('OMP_NUM_THREADS', 'VECLIB_MAXIMUM_THREADS', 'MKL_NUM_THREADS',
+                                        'OPENBLAS_NUM_THREADS')}
+    if (engine.BACKEND != 'cython' or torch.get_num_threads() != 1 or set(limits.values()) != {'1'}
+            or os.getenv('PYTHONHASHSEED') != '0' or os.getenv('CATAN_TILES_ACCEL') != '1'
+            or cfg['split'] != {'smoke': [21500000, 8]} or cfg['shard_games'] != 4
+            or cfg['seats']['ours'] != stack.spec('vpto', False)
+            or cfg['seat_options']['vp'] != stack.spec('vp', False)
+            or verify()['commit'] != cfg['openhex_commit'] or subprocess.check_output(['git', 'status', '--porcelain'])):
+        raise ValueError('unexpected producer, declaration or resource limits')
+    from catan_ai import _tiles_accel
+    record = dict(head=subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
+                  binary=hashlib.sha256(Path(_tiles_accel.__file__).read_bytes()).hexdigest(),
+                  backend=engine.BACKEND, workers=1, threads=limits, torch=str(torch.__version__),
+                  field=args.field, openhex=cfg['openhex_commit'],
+                  bindings={stack.spec(role, fast): stack.runtime(role, fast)
+                            for role in ('vp', 'vpto') for fast in (False, True)})
+    if args.field == 'data':
+        record.update(gs=op.goodsettler_identity(), crl=op.external_identity(cfg))
+        if record['crl'] != catanrl.runtime('openhex-v2-tight-batch').identity:
+            raise ValueError('wrong Greedy identity')
+    else:
+        source = json.loads(Path('experiments/vp-to-stack.json').read_text())
+        matchup = next(m for m in source['matchups'] if m['name'] == 'prod-arm')
+        if matchup['candidate'] != stack.spec('vpto', False) or matchup['opponents'] != [stack.spec('vp', False)] * 3:
+            raise ValueError('unexpected opponents')
+    args.out.mkdir()
+    with (args.out / 'pairs.jsonl').open('x') as log:
+        print(json.dumps(record), file=log, flush=True)
+        count = 2 if args.field == 'data' else 4
+        for i in range(count):
+            pair = {}
+            for fast in (bool(i % 2), not i % 2):
+                tag = 'fast' if fast else 'base'
+                if args.field == 'data':
+                    pair[tag] = shard(cfg, i, fast, args.out / f'{tag}-{i}', record['gs'])
+                else:
+                    screen = dict(smoke=cfg['smoke'], seats={'ours': stack.spec('vpto', fast)},
+                                  seat_options={'vp': stack.spec('vp', fast)}, max_actions=source['max_actions'])
+                    pair[tag] = bench.screen(screen, i, False)
+            print(json.dumps(pair), file=log, flush=True)
+            check_pair(pair)
+        if args.field == 'data' and (record['gs'] != op.goodsettler_identity() or record['crl'] != op.external_identity(cfg)):
+            raise ValueError('external identity drift')
+        print(json.dumps(dict(matched=count)), file=log)
+
+
+if __name__ == '__main__':
+    main()
