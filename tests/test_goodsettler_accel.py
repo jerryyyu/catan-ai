@@ -1,0 +1,209 @@
+"""Unit, build-receipt, numerical parity, and OpenHex arena parity tests for goodsettler_accel."""
+from __future__ import annotations
+
+import ctypes
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+import numpy as np
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from tools.openhex import goodsettler_accel as gsa  # noqa: E402
+from tools.openhex.client import REFERENCE  # noqa: E402
+
+
+def _make_synthetic_weights(seed: int = 0) -> list[np.ndarray]:
+    rng = np.random.default_rng(seed)
+    out = []
+    for name, shape in gsa.TENSOR_SPECS:
+        if name == 'logit_scale':
+            arr = np.array([4.5, 5.0, 5.5, 6.0], dtype=np.float32)
+        elif 'ln' in name and name.endswith('weight') or name in ('out_norm.weight', 'read_norm.weight'):
+            arr = np.ones(shape, dtype=np.float32)
+        elif name.endswith('bias'):
+            arr = rng.normal(0.0, 0.05, size=shape).astype(np.float32)
+        else:
+            arr = rng.normal(0.0, 0.05, size=shape).astype(np.float32)
+        out.append(np.ascontiguousarray(arr, dtype=np.float32))
+    return out
+
+
+def test_build_verify_and_tamper_detection(tmp_path):
+    target = tmp_path / 'accel-build'
+    receipt = gsa.build(target)
+    binary, verified = gsa.verify(target)
+    assert binary.is_file()
+    assert verified == receipt
+    assert receipt['source_sha256'] == hashlib.sha256(gsa.CPP_SOURCE.read_bytes()).hexdigest()
+
+    # Refuses rebuilding over an existing receipt.
+    with pytest.raises(FileExistsError):
+        gsa.build(target)
+
+    # Tampering with the compiled binary fails closed.
+    raw = binary.read_bytes()
+    binary.write_bytes(raw[:-1] + bytes([raw[-1] ^ 0xFF]))
+    with pytest.raises(ValueError, match='differs from its local build receipt'):
+        gsa.verify(target)
+
+
+def test_synthetic_masked_and_batched_parity(tmp_path):
+    target = tmp_path / 'accel-synth'
+    lib, _ = gsa.load_accel_lib(target)
+    weights = _make_synthetic_weights(7)
+    ptrs = (ctypes.c_void_p * len(weights))(*(w.ctypes.data for w in weights))
+    handle = lib.gs_accel_create(ptrs)
+    assert handle
+    try:
+        rng = np.random.default_rng(123)
+        B = 4
+        obs = np.ascontiguousarray(rng.uniform(0.0, 1.0, size=(B, gsa.OBS_SIZE)), dtype=np.float32)
+        h_in = np.ascontiguousarray(rng.normal(0.0, 0.5, size=(B, gsa.GRU_HIDDEN)), dtype=np.float32)
+
+        # Full unmasked batched forward
+        logits_full = np.empty((B, gsa.NUM_ACTIONS), dtype=np.float32)
+        h_full = np.empty((B, gsa.GRU_HIDDEN), dtype=np.float32)
+        lib.gs_accel_forward_batch(handle, B, obs.ctypes.data, h_in.ctypes.data,
+                                   None, logits_full.ctypes.data, h_full.ctypes.data)
+
+        # Batch-1 unmasked must match batched rows closely
+        for b in range(B):
+            o1 = np.ascontiguousarray(obs[b:b + 1])
+            h1 = np.ascontiguousarray(h_in[b:b + 1])
+            l1 = np.empty((1, gsa.NUM_ACTIONS), dtype=np.float32)
+            ho1 = np.empty((1, gsa.GRU_HIDDEN), dtype=np.float32)
+            lib.gs_accel_forward_batch(handle, 1, o1.ctypes.data, h1.ctypes.data,
+                                       None, l1.ctypes.data, ho1.ctypes.data)
+            assert np.max(np.abs(l1[0] - logits_full[b])) < 1e-4
+            assert np.max(np.abs(ho1[0] - h_full[b])) < 1e-4
+
+        # Mask-gated pruning: exact match on every legal action + exact GRU hidden state.
+        masks = np.zeros((B, gsa.NUM_ACTIONS), dtype=np.uint8)
+        masks[0, [180]] = 1                             # forced move (n_legal == 1)
+        masks[1, [181, 210, 235]] = 1                   # non-entity moves only
+        masks[2, [5, 12, 60, 115, 190, 181]] = 1        # all 4 entity families active
+        masks[3, [108, 120, 181]] = 1                   # roads + endTurn
+        logits_masked = np.empty((B, gsa.NUM_ACTIONS), dtype=np.float32)
+        h_masked = np.empty((B, gsa.GRU_HIDDEN), dtype=np.float32)
+        lib.gs_accel_forward_batch(handle, B, obs.ctypes.data, h_in.ctypes.data,
+                                   masks.ctypes.data, logits_masked.ctypes.data, h_masked.ctypes.data)
+
+        assert np.allclose(h_masked, h_full, atol=1e-5)
+        for b in range(1, B):
+            legal_idx = np.flatnonzero(masks[b])
+            assert np.max(np.abs(logits_masked[b, legal_idx] - logits_full[b, legal_idx])) < 1e-5
+            assert int(legal_idx[np.argmax(logits_masked[b, legal_idx])]) == int(
+                legal_idx[np.argmax(logits_full[b, legal_idx])]
+            )
+    finally:
+        lib.gs_accel_destroy(handle)
+
+
+def test_option_validation():
+    with pytest.raises(ValueError, match='unknown GoodSettler option'):
+        gsa.make(client=None, color='red', seed=0, arg='invalid')
+
+
+@pytest.mark.skipif(not (gsa.HOME / 'weights/model.safetensors').exists() or not (gsa.HOME / '.venv/bin/python').exists(),
+                    reason='requires local pinned GoodSettler weights and venv')
+def test_feature_and_model_parity_vs_pytorch(tmp_path):
+    # Generate 16 real game observations and PyTorch reference outputs inside the GS venv.
+    ref_out = tmp_path / 'pt_ref.npz'
+    subprocess.run([
+        str(gsa.HOME / '.venv/bin/python'), '-I', '-c', f"""
+import numpy as np, torch
+torch.set_num_threads(1)
+from goodsettler.engine import Game
+from goodsettler.features import augment_numpy
+from goodsettler.model import load_model
+net = load_model({str(gsa.HOME / 'weights')!r}, device='cpu').eval()
+g = Game(seed=42)
+obs_list, feat_list, hin_list, logits_list, hout_list, masks_list = [], [], [], [], [], []
+h = net.initial_hidden(1)
+with torch.inference_mode():
+    for step in range(24):
+        if g.done:
+            break
+        p = g.actor
+        mask = g.legal_mask()
+        obs = g.observation(p)
+        l, _, h_next = net(torch.as_tensor(obs, dtype=torch.float32)[None], h)
+        obs_list.append(obs)
+        feat_list.append(augment_numpy(obs))
+        hin_list.append(h[0].numpy())
+        logits_list.append(l[0].numpy())
+        hout_list.append(h_next[0].numpy())
+        masks_list.append(mask.astype(np.uint8))
+        idx = np.flatnonzero(mask)
+        g.step(int(idx[np.argmax(l[0].numpy()[idx])]))
+        h = h_next
+np.savez({str(ref_out)!r},
+         obs=np.stack(obs_list), feat=np.stack(feat_list), hin=np.stack(hin_list),
+         logits=np.stack(logits_list), hout=np.stack(hout_list), masks=np.stack(masks_list))
+"""], check=True, env={**os.environ, 'OMP_NUM_THREADS': '1', 'VECLIB_MAXIMUM_THREADS': '1'})
+
+    ref = np.load(ref_out)
+    pol = gsa.AccelPolicy(gsa.HOME / 'weights/model.safetensors', build_dir=tmp_path / 'build')
+    try:
+        feat_cpp = pol.pack_features(ref['obs'])
+        assert np.max(np.abs(feat_cpp - ref['feat'])) < 1e-5
+
+        logits_b, hout_b = pol.forward_batch(ref['obs'], ref['hin'], None)
+        assert np.max(np.abs(logits_b - ref['logits'])) < 3e-5
+        assert np.max(np.abs(hout_b - ref['hout'])) < 1e-5
+
+        # Masked evaluation must give 0 flips and match PyTorch GRU state.
+        logits_m, hout_m = pol.forward_batch(ref['obs'], ref['hin'], ref['masks'])
+        assert np.max(np.abs(hout_m - ref['hout'])) < 1e-5
+        for i in range(len(ref['obs'])):
+            idx = np.flatnonzero(ref['masks'][i])
+            if len(idx) > 1:
+                assert int(idx[np.argmax(logits_m[i, idx])]) == int(idx[np.argmax(ref['logits'][i, idx])])
+    finally:
+        pol.close()
+
+
+@pytest.mark.skipif(not REFERENCE.exists() or not (gsa.HOME / 'weights/model.safetensors').exists(),
+                    reason='requires local weights and OpenHex reference engine')
+def test_openhex_arena_exact_action_parity():
+    from tools.openhex.arena import play_game
+
+    def run_digest(spec, seed):
+        captured = {}
+
+        def capture(table):
+            captured['log'] = hashlib.sha256(
+                json.dumps(table.log, sort_keys=True, separators=(',', ':')).encode()
+            ).hexdigest()
+
+        row, _ = play_game(seed, 0, [spec] * 4, 5000, capture_replay=capture)
+        assert row['healthy'] and not row['truncated'] and not any(row['rejected'])
+        return row, captured['log']
+
+    for seed in (42, 18290000, 18290001):
+        ref_row, ref_hash = run_digest('plugin:tools.openhex.goodsettler:make:uniform', seed)
+        acc_row, acc_hash = run_digest('plugin:tools.openhex.goodsettler_accel:make:uniform', seed)
+        assert acc_hash == ref_hash
+        assert (acc_row['vp'], acc_row['actions'], acc_row['turns'], acc_row['winner_position']) == (
+            ref_row['vp'], ref_row['actions'], ref_row['turns'], ref_row['winner_position']
+        )
+
+    # Also verify GOODSETTLER_ACCEL=1 opt-in routes through AccelSeat with identical hash.
+    prev = os.environ.get('GOODSETTLER_ACCEL')
+    os.environ['GOODSETTLER_ACCEL'] = '1'
+    try:
+        opt_row, opt_hash = run_digest('plugin:tools.openhex.goodsettler:make:uniform', 42)
+    finally:
+        if prev is None:
+            os.environ.pop('GOODSETTLER_ACCEL', None)
+        else:
+            os.environ['GOODSETTLER_ACCEL'] = prev
+    assert opt_row['plugin_diagnostics']['0']['runtime']['backend'] == 'accel-fp32'
+    assert opt_hash == run_digest('plugin:tools.openhex.goodsettler_accel:make:uniform', 42)[1]
