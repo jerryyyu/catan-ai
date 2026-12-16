@@ -47,8 +47,9 @@ def test_build_verify_and_tamper_detection(tmp_path):
     with pytest.raises(FileExistsError):
         gsa.build(target)
 
-    # Tampering with the compiled binary fails closed.
+    # Tampering with the compiled binary fails closed (unlink first so an active inode is never mutated).
     raw = binary.read_bytes()
+    binary.unlink()
     binary.write_bytes(raw[:-1] + bytes([raw[-1] ^ 0xFF]))
     with pytest.raises(ValueError, match='differs from its local build receipt'):
         gsa.verify(target)
@@ -109,6 +110,146 @@ def test_synthetic_masked_and_batched_parity(tmp_path):
 def test_option_validation():
     with pytest.raises(ValueError, match='unknown GoodSettler option'):
         gsa.make(client=None, color='red', seed=0, arg='invalid')
+
+
+def test_policy_rejects_malformed_shapes_without_native_dispatch():
+    calls = []
+
+    class SpyLib:
+        def gs_accel_forward_batch(self, *args):
+            calls.append(('forward', args))
+
+        def gs_accel_pack_features(self, *args):
+            calls.append(('pack', args))
+
+    pol = gsa.AccelPolicy.__new__(gsa.AccelPolicy)
+    pol.lib = SpyLib()
+    pol._handle = 12345
+    pol._obs_buf = np.empty((1, gsa.OBS_SIZE), dtype=np.float32)
+    pol._logits_buf = np.empty((1, gsa.NUM_ACTIONS), dtype=np.float32)
+    pol._h_buf = np.empty((1, gsa.GRU_HIDDEN), dtype=np.float32)
+    pol._mask_buf = np.empty((1, gsa.NUM_ACTIONS), dtype=np.uint8)
+
+    ok_obs = np.zeros(gsa.OBS_SIZE, dtype=np.float32)
+    ok_h = np.zeros((1, gsa.GRU_HIDDEN), dtype=np.float32)
+    ok_mask = np.ones(gsa.NUM_ACTIONS, dtype=np.uint8)
+
+    # Batch-1 logits(): undersized hidden, broadcastable obs/mask, wrong ranks.
+    for bad_obs, bad_h, bad_mask in (
+        (ok_obs, np.zeros(1, dtype=np.float32), None),
+        (ok_obs, np.zeros((1, 1), dtype=np.float32), None),
+        (ok_obs, np.zeros((2, gsa.GRU_HIDDEN), dtype=np.float32), None),
+        (np.zeros(1, dtype=np.float32), ok_h, None),
+        (np.zeros((1, gsa.OBS_SIZE), dtype=np.float32), ok_h, None),
+        (np.zeros(gsa.OBS_SIZE - 1, dtype=np.float32), ok_h, None),
+        (ok_obs, ok_h, np.ones(1, dtype=np.uint8)),
+        (ok_obs, ok_h, np.ones((1, gsa.NUM_ACTIONS), dtype=np.uint8)),
+        (ok_obs, ok_h, np.ones(gsa.NUM_ACTIONS - 1, dtype=np.uint8)),
+    ):
+        with pytest.raises(ValueError):
+            pol.logits(bad_obs, bad_h, bad_mask)
+
+    # Batched forward_batch(): empty batch, mismatched batch/columns, bad mask.
+    for bad_obs, bad_h, bad_mask in (
+        (np.zeros((0, gsa.OBS_SIZE), dtype=np.float32), np.zeros((0, gsa.GRU_HIDDEN), dtype=np.float32), None),
+        (ok_obs, ok_h, None),
+        (np.zeros((2, gsa.OBS_SIZE), dtype=np.float32), ok_h, None),
+        (np.zeros((1, gsa.OBS_SIZE), dtype=np.float32), np.zeros((1, 1), dtype=np.float32), None),
+        (np.zeros((1, gsa.OBS_SIZE), dtype=np.float32), ok_h, np.ones((1, 1), dtype=np.uint8)),
+    ):
+        with pytest.raises(ValueError):
+            pol.forward_batch(bad_obs, bad_h, bad_mask)
+
+    # pack_features(): wrong feature dim / empty / 3D.
+    for bad_obs in (
+        np.zeros(1, dtype=np.float32),
+        np.zeros((0, gsa.OBS_SIZE), dtype=np.float32),
+        np.zeros((1, 1, gsa.OBS_SIZE), dtype=np.float32),
+    ):
+        with pytest.raises(ValueError):
+            pol.pack_features(bad_obs)
+
+    assert calls == []
+
+    # Valid shapes do dispatch cleanly.
+    pol.logits(ok_obs, ok_h, ok_mask)
+    pol.logits(ok_obs, np.zeros(gsa.GRU_HIDDEN, dtype=np.float32), None)
+    assert len(calls) == 2
+
+
+def test_accel_seat_sanitizes_view_at_decide_boundary():
+    seen = {}
+
+    class FakeClient:
+        def __init__(self):
+            self.submitted = []
+
+        def get_board(self, _gid):
+            return {'board': {'tiles': [], 'ports': []}}
+
+        def get_state(self, _gid):
+            return {
+                'game': {'status': 'active'},
+                'state': {
+                    'currentPlayer': 'red',
+                    'turnNumber': 5,
+                    'turnOrder': ['red', 'blue', 'white', 'orange'],
+                    'isSetupPhase': False,
+                    'playedDevCardThisTurn': False,
+                    'longestRoadPlayer': None,
+                    'largestArmyPlayer': None,
+                    'bank': {'wood': 19, 'brick': 19, 'sheep': 19, 'wheat': 19, 'ore': 19},
+                    'dice': {'die1': 3, 'die2': 4},
+                    'board': {'settlements': [], 'cities': [], 'roads': [], 'robberHex': {'x': 0, 'y': 0, 'z': 0}},
+                    'trades': [],
+                    'pendingAction': {'type': 'discardResources', 'players': {'red': 4}},
+                    'devCardDeck': {'remaining': 12, 'cards': ['knight', 'victoryPoint']},
+                    'private_marker': 42,
+                    'players': [
+                        {'color': 'red', 'hand': {'wood': 8}, 'handSize': 8, 'devCards': {'knight': 1}, 'devCardCount': 1},
+                        {'color': 'blue', 'hand': {'ore': 5}, 'handSize': 5, 'devCards': {'victoryPoint': 2}, 'devCardCount': 2},
+                    ],
+                },
+            }
+
+        def submit_action(self, _gid, action):
+            self.submitted.append(action)
+            return {'success': True}
+
+        def sleep(self, _s):
+            pass
+
+    class FakePolicy:
+        def initial(self):
+            return np.zeros((1, gsa.GRU_HIDDEN), dtype=np.float32)
+
+    class FakeRuntime:
+        identity = {'backend': 'accel-fp32'}
+        policy = FakePolicy()
+
+        def make_board_map(self, board):
+            return board
+
+        def make_game(self, bmap):
+            return bmap
+
+        def decide(self, _seat_state, view, mode, trade, me):
+            seen['view'] = view
+            seen['mode'] = mode
+            seen['trade'] = trade
+            seen['me'] = me
+            return {'type': 'discardResources', 'resources': {'wood': 4}}, 0, 0.5
+
+    client = FakeClient()
+    seat = gsa.AccelSeat(client, 'red', FakeRuntime(), online=None)
+    assert seat.step() == 'acted'
+    assert seen['mode'] == 'turn'
+    assert seen['me'] == 'red'
+    assert 'private_marker' not in seen['view']
+    assert seen['view']['devCardDeck'] == {'remaining': 12}
+    blue = next(p for p in seen['view']['players'] if p['color'] == 'blue')
+    assert 'hand' not in blue
+    assert 'devCards' not in blue
 
 
 @pytest.mark.skipif(not (gsa.HOME / 'weights/model.safetensors').exists() or not (gsa.HOME / '.venv/bin/python').exists(),

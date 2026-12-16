@@ -33,7 +33,8 @@ import uuid
 
 import numpy as np
 
-from .state import pending_decision, public_view
+from . import goodsettler as stock_goodsettler
+from .state import pending_decision
 
 ROOT = Path(__file__).resolve().parents[2]
 HOME = ROOT / 'runs/external/good-settler'
@@ -137,12 +138,10 @@ def build(target: Path = DEFAULT_BUILD) -> dict:
             check=True,
         )
         os.replace(staged_bin, binary)
-    lib = ctypes.CDLL(str(binary))
-    lib.gs_accel_has_accelerate.restype = ctypes.c_int
     receipt = {
         'source_sha256': sha256(CPP_SOURCE.read_bytes()).hexdigest(),
         'binary_sha256': sha256(binary.read_bytes()).hexdigest(),
-        'accelerate': bool(lib.gs_accel_has_accelerate()),
+        'accelerate': platform.system() == 'Darwin',
         'platform': platform.platform(),
     }
     with tempfile.NamedTemporaryFile('w', dir=target, delete=False) as tmp:
@@ -314,9 +313,17 @@ class AccelPolicy:
 
     def pack_features(self, obs: np.ndarray) -> np.ndarray:
         obs_c = np.ascontiguousarray(obs, dtype=np.float32)
-        single = obs_c.ndim == 1
-        if single:
+        if obs_c.ndim == 1:
+            if obs_c.shape != (OBS_SIZE,):
+                raise ValueError(f'bad obs shape {obs_c.shape}, expected ({OBS_SIZE},)')
             obs_c = obs_c[None, :]
+            single = True
+        elif obs_c.ndim == 2:
+            if obs_c.shape[0] < 1 or obs_c.shape[1] != OBS_SIZE:
+                raise ValueError(f'bad obs shape {obs_c.shape}, expected (B>=1, {OBS_SIZE})')
+            single = False
+        else:
+            raise ValueError(f'bad obs shape {obs_c.shape}')
         out = np.empty((obs_c.shape[0], 63), dtype=np.float32)
         self.lib.gs_accel_pack_features(obs_c.shape[0], obs_c.ctypes.data, out.ctypes.data)
         return out[0] if single else out
@@ -330,17 +337,19 @@ class AccelPolicy:
         """Run batched FP32 inference for ``B`` observations -> ``(logits[B, 286], h_out[B, 256])``."""
         obs_c = np.ascontiguousarray(obs, dtype=np.float32)
         h_c = np.ascontiguousarray(hidden, dtype=np.float32)
+        if obs_c.ndim != 2 or obs_c.shape[0] < 1 or obs_c.shape[1] != OBS_SIZE:
+            raise ValueError(f'bad batch obs shape {obs_c.shape}, expected (B>=1, {OBS_SIZE})')
         B = obs_c.shape[0]
-        if obs_c.shape != (B, OBS_SIZE) or h_c.shape != (B, GRU_HIDDEN):
-            raise ValueError(f'bad batch shapes obs={obs_c.shape} hidden={h_c.shape}')
-        logits_out = np.empty((B, NUM_ACTIONS), dtype=np.float32)
-        h_out = np.empty((B, GRU_HIDDEN), dtype=np.float32)
+        if h_c.ndim != 2 or h_c.shape != (B, GRU_HIDDEN):
+            raise ValueError(f'bad batch hidden shape {h_c.shape}, expected ({B}, {GRU_HIDDEN})')
         mask_ptr = None
         if legal_masks is not None:
             m_c = np.ascontiguousarray(legal_masks, dtype=np.uint8)
-            if m_c.shape != (B, NUM_ACTIONS):
-                raise ValueError(f'bad legal_masks shape {m_c.shape}')
+            if m_c.ndim != 2 or m_c.shape != (B, NUM_ACTIONS):
+                raise ValueError(f'bad legal_masks shape {m_c.shape}, expected ({B}, {NUM_ACTIONS})')
             mask_ptr = m_c.ctypes.data
+        logits_out = np.empty((B, NUM_ACTIONS), dtype=np.float32)
+        h_out = np.empty((B, GRU_HIDDEN), dtype=np.float32)
         self.lib.gs_accel_forward_batch(
             self._handle, B, obs_c.ctypes.data, h_c.ctypes.data,
             mask_ptr, logits_out.ctypes.data, h_out.ctypes.data,
@@ -354,12 +363,20 @@ class AccelPolicy:
         legal_mask: np.ndarray | None = None,
     ) -> tuple[np.ndarray, np.ndarray]:
         """Fast batch-1 path returning ``(logits[286] float32, h_next[1, 256] float32)``."""
-        self._obs_buf[0] = obs
+        obs_c = np.ascontiguousarray(obs, dtype=np.float32)
+        if obs_c.shape != (OBS_SIZE,):
+            raise ValueError(f'bad obs shape {obs_c.shape}, expected ({OBS_SIZE},)')
         h_c = np.ascontiguousarray(hidden, dtype=np.float32)
+        if h_c.shape not in ((1, GRU_HIDDEN), (GRU_HIDDEN,)):
+            raise ValueError(f'bad hidden shape {h_c.shape}, expected (1, {GRU_HIDDEN}) or ({GRU_HIDDEN},)')
         mask_ptr = None
         if legal_mask is not None:
-            self._mask_buf[0] = legal_mask
+            m_c = np.ascontiguousarray(legal_mask, dtype=np.uint8)
+            if m_c.shape != (NUM_ACTIONS,):
+                raise ValueError(f'bad legal_mask shape {m_c.shape}, expected ({NUM_ACTIONS},)')
+            self._mask_buf[0] = m_c
             mask_ptr = self._mask_buf.ctypes.data
+        self._obs_buf[0] = obs_c
         h_out = np.empty((1, GRU_HIDDEN), dtype=np.float32)
         self.lib.gs_accel_forward_batch(
             self._handle, 1, self._obs_buf.ctypes.data, h_c.ctypes.data,
@@ -985,7 +1002,10 @@ class AccelSeat:
                 mode = 'confirm'
         start = time.perf_counter()
         try:
-            view = public_view(state, self.color)
+            view = stock_goodsettler.request(
+                self.gid, self.color, state, self.board, mode,
+                offer['tradeId'] if offer else None,
+            )['view']
             trade = None
             if offer is not None:
                 tid = offer['tradeId']
