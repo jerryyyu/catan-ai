@@ -48,9 +48,10 @@ class NativeSetup:
         served = super(vp.ValuePlacementMixin, self).choose(view, seat)
         if not hasattr(self, '_offline_setup_cache'):
             self._offline_setup_cache = {}
-        action, _ = fast_choose_setup(
+        from scripts.vpto_perf_setup_decision import choose
+        action = choose(self, view, seat, (vp.K, vp.N, vp.TAU, vp.M), lambda: fast_choose_setup(
             self, view, seat, k_top=vp.K, n_rollouts=vp.N, tau=vp.TAU, m_support=vp.M,
-            persistent_cache=self._offline_setup_cache)
+            persistent_cache=self._offline_setup_cache)[0])
         stats = self._vp_state()
         kind = 'settlement' if view.phase == 'setup_settlement' else 'road'
         stats[kind + 's'] += 1
