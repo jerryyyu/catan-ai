@@ -72,13 +72,21 @@ def summary(root):
     n = 2 if data else 4 * seeds
     if meta['field'] not in ('screen', 'data') or done != {'matched': n} or len(pairs) != n:
         raise ValueError('incomplete benchmark')
+    reuse = meta.get('contrast') == '502-rotation'
+    if ('contrast' in meta and not reuse) or (reuse and (data or 'screen_seeds' not in meta)):
+        raise ValueError('unexpected contrast')
     check_runtime(meta)
     for i, pair in enumerate(pairs):
         for tag in ('base', 'fast'):
             item = pair[tag]
             if type(item['wall']) not in (float, int) or not math.isfinite(item['wall']) or item['wall'] <= 0:
                 raise ValueError('invalid elapsed time')
-            check_seats(item, tag == 'fast', meta['bindings'])
+            check_seats(item, tag == 'fast', meta['bindings'], reuse=reuse)
+            if reuse:
+                hits, requests = item['reuse']
+                if (type(hits) is not int or type(requests) is not int or not 0 <= hits <= requests
+                        or bool(requests) != (tag == 'fast') or (i % 4 == 0 and hits)):
+                    raise ValueError('invalid rotation counters')
             if data:
                 directory = root / f'{tag}-{i}'
                 stem = f'smoke-{i:04d}'
@@ -130,6 +138,9 @@ def summary(root):
     result.update(speedup=total(pairs, 'base') / total(pairs, 'fast'),
                   unit='shard' if data else 'board', units=2 if data else seeds,
                   paired_interval=interval(pairs, data))
+    if reuse:
+        hits, requests = map(sum, zip(*(p['fast']['reuse'] for p in pairs), strict=True))
+        result.update(reused_rows=hits, setup_rows=requests)
     return result
 
 

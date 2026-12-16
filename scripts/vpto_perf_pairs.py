@@ -42,9 +42,9 @@ def shard(cfg, number, fast, out, gs):
                 individual=individual)
 
 
-def check_pair(pair, bindings):
+def check_pair(pair, bindings, *, reuse=False):
     for tag in ('base', 'fast'):
-        check_seats(pair[tag], tag == 'fast', bindings)
+        check_seats(pair[tag], tag == 'fast', bindings, reuse=reuse)
     a, b = pair['base'], pair['fast']
     keys = ['replay', 'rows']
     if 'games' in a:
@@ -67,7 +67,15 @@ def main():
     parser.add_argument('out', type=Path)
     parser.add_argument('--screen-seeds', type=int, choices=(1, 8),
                         help='rotate one or all eight reserved smoke seeds through all four seats')
+    parser.add_argument('--reuse-setup', action='store_true',
+                        help='compare #502 to identical #502 with per-board setup batch reuse')
     args = parser.parse_args()
+    seats = stack
+    if args.reuse_setup:
+        if args.field != 'screen':
+            parser.error('reuse requires a rotated screen')
+        from scripts import vpto_perf_query as seats
+        cache = None
     if args.field == 'data' and args.screen_seeds is not None:
         parser.error('--screen-seeds applies only to screen probes')
     cfg = op.load_config('experiments/value-data-vpto-500k.json', smoke_seat='vpto')
@@ -87,13 +95,15 @@ def main():
                   binary=hashlib.sha256(Path(_tiles_accel.__file__).read_bytes()).hexdigest(),
                   backend=engine.BACKEND, workers=1, threads=limits, torch=str(torch.__version__),
                   field=args.field, openhex=cfg['openhex_commit'],
-                  bindings={tag: {role: stack.runtime(role, tag == 'fast') for role in ('vp', 'vpto')}
+                  bindings={tag: {role: seats.runtime(role, tag == 'fast') for role in ('vp', 'vpto')}
                             for tag in ('base', 'fast')})
     if args.field == 'data':
         record.update(gs=op.goodsettler_identity(), crl=op.external_identity(cfg))
         if record['crl'] != catanrl.runtime('openhex-v2-tight-batch').identity:
             raise ValueError('wrong Greedy identity')
     else:
+        if args.reuse_setup:
+            record['contrast'] = '502-rotation'
         record['screen_seeds'] = args.screen_seeds or 1
         source = json.loads(Path('experiments/vp-to-stack.json').read_text())
         matchup = next(m for m in source['matchups'] if m['name'] == 'prod-arm')
@@ -114,15 +124,18 @@ def main():
                 if args.field == 'data':
                     pair[tag] = shard(cfg, i, fast, args.out / f'{tag}-{i}', record['gs'])
                 else:
-                    screen = dict(smoke={'seed': seed}, seats={'ours': stack.spec('vpto', fast)},
-                                  seat_options={'vp': stack.spec('vp', fast)}, max_actions=source['max_actions'])
-                    with stack.observe_game() as reports:
-                        pair[tag] = bench.screen(screen, rotation, False)
-                    pair[tag]['observed'] = [reports]
+                    screen = dict(smoke={'seed': seed}, seats={'ours': seats.spec('vpto', fast)},
+                                  seat_options={'vp': seats.spec('vp', fast)}, max_actions=source['max_actions'])
+                    if args.reuse_setup:
+                        pair[tag], cache = seats.measure(screen, rotation, fast, cache)
+                    else:
+                        with stack.observe_game() as reports:
+                            pair[tag] = bench.screen(screen, rotation, False)
+                        pair[tag]['observed'] = [reports]
             if args.field == 'screen':
                 pair['order'] = list(pair)
             print(json.dumps(pair), file=log, flush=True)
-            check_pair(pair, record['bindings'])
+            check_pair(pair, record['bindings'], reuse=args.reuse_setup)
         if args.field == 'data' and (record['gs'] != op.goodsettler_identity() or record['crl'] != op.external_identity(cfg)):
             raise ValueError('external identity drift')
         if verify_build() != encoder:

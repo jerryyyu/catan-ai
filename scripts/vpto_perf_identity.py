@@ -2,7 +2,8 @@
 from collections import Counter
 
 
-def check_seats(item, fast, bindings):
+def check_seats(item, fast, bindings, *, reuse=False):
+    optimized = fast or reuse
     data = 'games' in item
     games = item['games'] if data else [item['game']]
     if len(games) != (4 if data else 1):
@@ -15,12 +16,14 @@ def check_seats(item, fast, bindings):
             role = report['role']
             target = bindings['fast' if fast else 'base'][role]
             names = report['mro']
-            kernel = 'forward_global_f32' if fast else 'forward_f32'
+            kernel = 'forward_query_f32' if reuse else ('forward_global_f32' if fast else 'forward_f32')
+            if ('scripts.vpto_perf_rotation.ReuseSetup' in names) != (reuse and fast):
+                raise ValueError('unexpected game planner identity')
             if (report != target or not names or report['offline_stack'] != (
-                    role + '-lazy-global-native-setup-v2' if fast else None)
-                    or ('scripts.vpto_perf_stack.NativeSetup' in names) != fast
-                    or ('scripts.vpto_perf_picker.LazyPicker' in names) != fast
-                    or ('scripts.vpto_perf.OfferMixin' in names) != (fast and role == 'vpto')
+                    role + '-lazy-global-native-setup-v2' if optimized else None)
+                    or ('scripts.vpto_perf_stack.NativeSetup' in names) != optimized
+                    or ('scripts.vpto_perf_picker.LazyPicker' in names) != optimized
+                    or ('scripts.vpto_perf.OfferMixin' in names) != (optimized and role == 'vpto')
                     or any(report[k][1] != kernel for k in ('setup', 'value'))
                     or any(report[k + '_dtype'] != 'float32' or report[k + '_kernel'] != 'accelerate'
                            for k in ('setup', 'tiles'))):
