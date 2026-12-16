@@ -9,11 +9,14 @@ so receipts and ``IDENTITY_KEYS`` keep this backend distinct from the pinned PyT
 Weights are mmap'd read-only directly from the pinned ``model.safetensors`` file so
 concurrent arena workers share one physical copy.
 
-Third-party notices / attribution:
-- Ported GoodSettler model forward pass and 63-feature packing
-  (commit ``4242928e2deba104fbcba6a7f01c069d6bb9ec54``), Apache License 2.0.
+Third-party notices / attribution (verbatim upstream NOTICE and full licenses in
+repo root ``THIRD_PARTY_NOTICES``):
+- Ported Good Settler model forward pass and 63-feature packing
+  (commit ``4242928e2deba104fbcba6a7f01c069d6bb9ec54``):
+  Copyright 2026 Good Start Labs — Apache License, Version 2.0.
 - Fixed base-game topology tables (``HEX_TO_NODE``, ``EDGE_TO_NODE``, ``PORT_TO_NODE``)
-  derived from fastCatan (bundled in GoodSettler), MIT License.
+  derived from fastCatan (bundled in Good Settler):
+  Copyright (c) 2026 s1nbo — MIT License (permission notice in ``THIRD_PARTY_NOTICES``).
 """
 from __future__ import annotations
 

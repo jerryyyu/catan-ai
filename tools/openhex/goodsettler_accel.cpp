@@ -6,13 +6,26 @@
 // across arena worker processes). Supports B=1 and batched B>1 evaluation, exact
 // 63-feature structural packing, and exact mask-gated head pruning.
 //
-// Third-party notices / attribution:
-// - Network forward pass and 63-feature structural packing port GoodSettler
-//   (commit 4242928e2deba104fbcba6a7f01c069d6bb9ec54), licensed under the
-//   Apache License, Version 2.0.
-// - Fixed base-game board topology tables (HEX_TO_NODE, EDGE_TO_NODE,
-//   PORT_TO_NODE) derive from fastCatan (bundled in GoodSettler), licensed
-//   under the MIT License.
+// Third-party notices / attribution (full upstream NOTICE and licenses in
+// repo root THIRD_PARTY_NOTICES):
+//
+// 1. Network forward pass and 63-feature structural packing port Good Settler
+//    (commit 4242928e2deba104fbcba6a7f01c069d6bb9ec54):
+//    Copyright 2026 Good Start Labs
+//    Licensed under the Apache License, Version 2.0 (see THIRD_PARTY_NOTICES).
+//
+// 2. Fixed base-game board topology tables (HEX_TO_NODE, EDGE_TO_NODE,
+//    PORT_TO_NODE) are derived from fastCatan (bundled in Good Settler):
+//    Copyright (c) 2026 s1nbo
+//    MIT License — Permission is hereby granted, free of charge, to any person
+//    obtaining a copy of this software and associated documentation files (the
+//    "Software"), to deal in the Software without restriction, including without
+//    limitation the rights to use, copy, modify, merge, publish, distribute,
+//    sublicense, and/or sell copies of the Software, and to permit persons to
+//    whom the Software is furnished to do so, subject to the following
+//    conditions: The above copyright notice and this permission notice shall be
+//    included in all copies or substantial portions of the Software.
+//    Full text in THIRD_PARTY_NOTICES.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
