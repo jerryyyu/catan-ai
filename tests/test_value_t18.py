@@ -131,24 +131,60 @@ def test_id_list_refuses_a_changed_list(tmp_path):
         g.id_list({**spec, 'count': 290})
 
 
-def test_subset_masks_follow_the_sidecar_game_ids(tmp_path):
+def _write_sidecars(tmp_path, ids, cut=200):
+    items = [(str(k), v) for k, v in ids.items()]
+    for n, part in enumerate((items[:cut], items[cut:])):
+        (tmp_path / f'test-{n:04d}.json').write_text(json.dumps({'game_ids': dict(part)}))
+
+
+def test_subset_masks_take_game_identity_from_the_pinned_declaration(tmp_path):
     import value_arms_gate as g
-    sub = _load('value-t18.json')['gate']['subsets']
-    consulted = sorted(g.id_list(sub['id_lists']['consulted']))
-    gs = sorted(g.id_list(sub['id_lists']['gs_fidelity']) - set(consulted))
-    probe = sorted(g.id_list(sub['id_lists']['probe']) - set(gs) - set(consulted))
-    ids = {100: consulted[0], 101: probe[0], 102: 'ffffffffffffffff', 103: consulted[1], 104: gs[0]}
-    (tmp_path / 'test-0000.json').write_text(json.dumps({'game_ids': {str(k): v for k, v in ids.items()}}))
-    games = np.array([100, 100, 101, 102, 102, 102, 104])
-    masks = g.subset_masks(sub, 'openhex', tmp_path, games)
+    t18 = _load('value-t18.json')
+    sub, root = t18['gate']['subsets'], t18['roots']['openhex']
+    ids = g.declared_test_ids(root)
+    assert len(ids) == 364 and min(ids) == 9111916 and list(ids.values()) == _load(
+        'openhex-replay-data.json')['roots']['full']['game_ids']['test']
+    by_id = {v: k for k, v in ids.items()}
+    consulted = g.id_list(sub['id_lists']['consulted'])
+    gs = sorted(g.id_list(sub['id_lists']['gs_fidelity']) & set(ids.values()) - consulted)
+    probe = sorted(g.id_list(sub['id_lists']['probe']) & set(ids.values()) - set(gs) - consulted)
+    clean = sorted(set(ids.values()) - consulted - set(gs) - set(probe))
+    pick = [by_id[sorted(consulted)[0]], by_id[probe[0]], by_id[clean[0]], by_id[gs[0]]]
+    games = np.array([pick[0], pick[0], pick[1], pick[2], pick[2], pick[3]])
+    _write_sidecars(tmp_path, ids)
+    masks = g.subset_masks(sub, 'openhex', tmp_path, games, root)
     assert {k: (m.tolist(), n) for k, (_, m, n) in masks.items()} == {
-        'all': ([True] * 7, 5),
-        'unconsulted': ([False, False, True, True, True, True, False], 2),
-        'unconsulted_no_probe': ([False, False, False, True, True, True, False], 1)}
+        'all': ([True] * 6, 364),
+        'unconsulted': ([False, False, True, True, True, False], 47),
+        'unconsulted_no_probe': ([False, False, False, True, True, False], 40)}
     assert 'reused DEV' in masks['all'][0]
-    assert g.subset_masks(sub, 'gs', tmp_path, games) == {}
-    with pytest.raises(ValueError, match='do not name'):
-        g.subset_masks(sub, 'openhex', tmp_path, np.array([100, 999]))
+    assert g.subset_masks(sub, 'gs', tmp_path, games, t18['roots']['gs']) == {}
+    with pytest.raises(ValueError, match='does not name'):
+        g.subset_masks(sub, 'openhex', tmp_path, np.array([pick[0], 999]), root)
+
+
+def test_swapped_or_duplicated_sidecar_ids_are_refused(tmp_path):
+    """Codex HOLD @953b477: swapping two sidecar ids (a clean game and a GoodSettler fidelity game) kept the counts
+    but moved the fidelity game's rows into the clean subset; identity now comes from the declaration."""
+    import value_arms_gate as g
+    t18 = _load('value-t18.json')
+    sub, root = t18['gate']['subsets'], t18['roots']['openhex']
+    ids = g.declared_test_ids(root)
+    a, b = 9111927, 9112068  # the pair Codex swapped
+    swapped = {**ids, a: ids[b], b: ids[a]}
+    _write_sidecars(tmp_path, swapped)
+    with pytest.raises(ValueError, match='differ from the pinned declaration'):
+        g.subset_masks(sub, 'openhex', tmp_path, np.array([a, b]), root)
+    for f in tmp_path.glob('test-*.json'):
+        f.unlink()
+    items = [(str(k), v) for k, v in ids.items()]
+    (tmp_path / 'test-0000.json').write_text(json.dumps({'game_ids': dict(items[:200])}))
+    (tmp_path / 'test-0001.json').write_text(json.dumps({'game_ids': dict(items[199:])}))  # index 199 twice
+    with pytest.raises(ValueError, match='more than one sidecar'):
+        g.subset_masks(sub, 'openhex', tmp_path, np.array([a]), root)
+    tampered = json.loads(json.dumps(root))
+    with pytest.raises(KeyError):
+        g.declared_test_ids({**tampered, 'declaration_root': 'nope'})
 
 
 def test_t18_gate_is_t17ws_plus_forgetting_vs_t15c():

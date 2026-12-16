@@ -156,25 +156,48 @@ def id_list(spec):
     return set(ids)
 
 
+def declared_test_ids(root):
+    """{game index: game id} of a ``declaration_root`` root's test split, from its pinned data declaration: the
+    declared test id list, in order, must hash to the block's ``test_ids_sha256`` (which check_roots binds to the
+    sealed DONE.json) and have exactly ``split.test[1]`` distinct ids; index ``split.test[0] + i`` is id ``i``."""
+    import hashlib
+    decl = json.loads((ROOT / 'experiments' / root['declaration']).read_text())
+    block = decl['roots'][root['declaration_root']]
+    ids = block['game_ids']['test']
+    lo, n = block['split']['test']
+    if (hashlib.sha256('\n'.join(ids).encode()).hexdigest() != block['test_ids_sha256'] or len(ids) != n
+            or len(set(ids)) != n):
+        raise ValueError(f'{root["declaration"]} {root["declaration_root"]}: test ids differ from test_ids_sha256 or split')
+    return {lo + i: g for i, g in enumerate(ids)}
+
+
 def sidecar_game_ids(path):
-    """{game index: game id} from the test sidecars of a shard root that records ``game_ids`` (OpenHex replay roots)."""
+    """{game index: game id} from the test sidecars of a shard root that records ``game_ids``; refuses an index that
+    two sidecars both name."""
     out = {}
     for meta in sorted(Path(path).glob('test-*.json')):
-        out.update({int(k): v for k, v in json.loads(meta.read_text())['game_ids'].items()})
+        for k, v in json.loads(meta.read_text())['game_ids'].items():
+            if int(k) in out:
+                raise ValueError(f'{path}: test game index {k} appears in more than one sidecar')
+            out[int(k)] = v
     if not out:
         raise ValueError(f'{path}: test sidecars record no game_ids')
     return out
 
 
-def subset_masks(subsets, root, path, games):
-    """{subset: (label, row mask, declared test games kept)} for one test root; a row's game must have an id."""
+def subset_masks(subsets, root, path, games, root_cfg):
+    """{subset: (label, row mask, declared test games kept)} for one test root. Game identity comes from the pinned
+    declaration (``declared_test_ids``), never from the sidecars alone: the sidecar index->id map must equal it
+    exactly (Codex HOLD @953b477: swapped sidecar ids moved a GoodSettler fidelity game into a clean subset)."""
     decl = (subsets or {}).get('roots', {}).get(root)
     if not decl:
         return {}
     lists = {name: id_list(spec) for name, spec in subsets['id_lists'].items()}
-    ids = sidecar_game_ids(path)
+    ids = declared_test_ids(root_cfg)
+    if sidecar_game_ids(path) != ids:
+        raise ValueError(f'{root}: test sidecar game ids differ from the pinned declaration')
     if not set(np.unique(games).tolist()) <= set(ids):
-        raise ValueError(f'{root}: test rows of games the sidecars do not name')
+        raise ValueError(f'{root}: test rows of games the declaration does not name')
     out = {}
     for name, spec in decl.items():
         drop = set().union(*(lists[e] for e in spec['exclude']))
@@ -289,7 +312,8 @@ def main(argv=None):
         if forgetting and label in forgetting_tests:
             forgetting_parts[label] = paired_auc(preds['new'], preds['forgetting'], test['y'].astype(np.float64),
                                                  test['game'])
-        for name, (text, mask, declared) in subset_masks(gate.get('subsets'), label, path, test['game']).items():
+        for name, (text, mask, declared) in subset_masks(gate.get('subsets'), label, path, test['game'],
+                                                                  cfg['roots'][label]).items():
             y_s, g_s = test['y'][mask].astype(np.float64), test['game'][mask]
             subset_parts.setdefault(label, {})[name] = {
                 'label': text, 'declared_games': declared,
