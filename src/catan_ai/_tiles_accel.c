@@ -416,8 +416,78 @@ static inline void bias_relu_f32(float *restrict x, const float *restrict b, int
     }
 }
 
-static void run_standardized_f32(EngineF32 *e, const float *x_std, int B, float *out, int global_only) {
-    int N = B * T_TOKENS;
+/* Each tile is independent until the first attention operation. Gather
+ * distinct standardized inputs before projection. Compare only within the
+ * same position (same embedding) and the same native call. Player and global
+ * tokens are always computed. Nothing is retained between batches. */
+static void packed_first(EngineF32 *e, const float *x, int B) {
+    const LayerF32 *ly = &e->layers[0];
+    int recent[N_TILES], index[128 * N_TILES], source[128 * T_TOKENS];
+    int used = 0;
+    const size_t bytes = TOKEN_W * sizeof(float);
+    for (int b = 0; b < B; ++b) {
+        const float *row = x + b * WIDTH;
+        for (int t = 0; t < N_TILES; ++t) {
+            float *dst = e->tile_in + used * TOKEN_W;
+            const int32_t *idx = e->tidx + t * TOKEN_W;
+            for (int j = 0; j < TOKEN_W; ++j) dst[j] = row[idx[j]];
+            int pos = used;
+            if (b && !memcmp(dst, e->tile_in + recent[t] * TOKEN_W, bytes))
+                pos = recent[t];
+            else if (b && recent[t] != t && !memcmp(dst, e->tile_in + t * TOKEN_W, bytes))
+                pos = t;
+            if (pos == used) recent[t] = used++;
+            index[b * N_TILES + t] = pos;
+        }
+        memcpy(e->player_in + b * N_PLAYERS * PLAYER_W, row + P0, N_PLAYERS * PLAYER_W * sizeof(float));
+        memcpy(e->glob_in + b * GLOBAL_W, row + G0, GLOBAL_W * sizeof(float));
+    }
+
+    gemm_f32(0, used, D_MODEL, TOKEN_W, 1, e->tile_in, TOKEN_W, e->tile_wt, D_MODEL, 0, e->tile_proj, D_MODEL);
+    add_bias_f32(e->tile_proj, e->tile_b, used, D_MODEL);
+    gemm_f32(0, B * N_PLAYERS, D_MODEL, PLAYER_W, 1, e->player_in, PLAYER_W,
+             e->player_wt, D_MODEL, 0, e->player_proj, D_MODEL);
+    add_bias_f32(e->player_proj, e->player_b, B * N_PLAYERS, D_MODEL);
+    gemm_f32(0, B, D_MODEL, GLOBAL_W, 1, e->glob_in, GLOBAL_W, e->glob_wt, D_MODEL, 0, e->glob_proj, D_MODEL);
+    add_bias_f32(e->glob_proj, e->glob_b, B, D_MODEL);
+
+    int packed[128 * N_TILES], count = 0, next = 0;
+    for (int b = 0; b < B; ++b) {
+        for (int t = 0; t < T_TOKENS; ++t) {
+            int i = b * T_TOKENS + t;
+            const float *proj;
+            if (t < N_TILES) {
+                int k = index[b * N_TILES + t];
+                if (k < next) {
+                    source[i] = packed[k];
+                    continue;
+                }
+                packed[next++] = count;
+                proj = e->tile_proj + k * D_MODEL;
+            } else if (t < T_TOKENS - 1) {
+                proj = e->player_proj + (b * N_PLAYERS + t - N_TILES) * D_MODEL;
+            } else {
+                proj = e->glob_proj + b * D_MODEL;
+            }
+            for (int j = 0; j < D_MODEL; ++j)
+                e->h[count * D_MODEL + j] = proj[j] + e->embed[t * D_MODEL + j];
+            source[i] = count++;
+        }
+    }
+    ln_interleaved(e->h, ly->ln1_w, ly->ln1_b, e->hn, count);
+    const int width = 3 * D_MODEL;
+    gemm_f32(0, count, width, D_MODEL, 1, e->hn, D_MODEL, ly->qkv_wt, width, 0, e->qkv, width);
+    add_bias_f32(e->qkv, ly->qkv_b, count, width);
+    /* First occurrence order guarantees source[i] <= i. Expand backwards
+     * before attention so every residual and QKV block has its original index. */
+    for (int i = B * T_TOKENS - 1; i >= 0; --i) {
+        if (source[i] == i) continue;
+        memcpy(e->h + i * D_MODEL, e->h + source[i] * D_MODEL, D_MODEL * sizeof(float));
+        memcpy(e->qkv + i * width, e->qkv + source[i] * width, width * sizeof(float));
+    }
+}
+
+static void project_f32(EngineF32 *e, const float *x_std, int B) {
     /* Tokenize into contiguous tile_in, player_in, glob_in */
     for (int b = 0; b < B; ++b) {
         const float *xb = x_std + (size_t)b * WIDTH;
@@ -450,6 +520,13 @@ static void run_standardized_f32(EngineF32 *e, const float *x_std, int B, float 
         for (int j = 0; j < T_TOKENS * D_MODEL; ++j) hb[j] += e->embed[j];
 #endif
     }
+}
+
+static void run_standardized_f32(EngineF32 *e, const float *x_std, int B, float *out, int global_only) {
+    int N = B * T_TOKENS;
+    int packed = global_only == 4 && B >= 16 && B <= 128;
+    if (packed) packed_first(e, x_std, B);
+    else project_f32(e, x_std, B);
 
     const float inv_sqrt_hd = 1.0f / sqrtf((float)HD);
     for (int l = 0; l < LAYERS; ++l) {
@@ -458,7 +535,8 @@ static void run_standardized_f32(EngineF32 *e, const float *x_std, int B, float 
         const int rows = one_query ? 1 : T_TOKENS;
         int total_scores = B * HEADS * rows * T_TOKENS;
         const LayerF32 *ly = &e->layers[l];
-        (global_only == 3 ? ln_interleaved : ln_f32)(e->h, ly->ln1_w, ly->ln1_b, e->hn, N);
+        if (!packed || l)
+            (global_only >= 3 ? ln_interleaved : ln_f32)(e->h, ly->ln1_w, ly->ln1_b, e->hn, N);
         if (one_query) {
             /* K and V still cover all tokens. Gather the last normalized
              * token of each sample before reusing hn for the Q projection.
@@ -475,7 +553,7 @@ static void run_standardized_f32(EngineF32 *e, const float *x_std, int B, float 
                      ly->qkv_wt, 3 * D_MODEL, 0.0f, e->hn, D_MODEL);
             add_bias_f32(e->hn, ly->qkv_b, B, D_MODEL);
             add_bias_f32(e->qkv, ly->qkv_b + D_MODEL, N, stride);
-        } else {
+        } else if (!packed || l) {
             gemm_f32(0, N, 3 * D_MODEL, D_MODEL, 1.0f, e->hn, D_MODEL,
                      ly->qkv_wt, 3 * D_MODEL, 0.0f, e->qkv, 3 * D_MODEL);
             add_bias_f32(e->qkv, ly->qkv_b, N, 3 * D_MODEL);
@@ -568,7 +646,7 @@ static void run_standardized_f32(EngineF32 *e, const float *x_std, int B, float 
         add_bias_f32(e->h, ly->out_b, N, D_MODEL);
         gemm_f32(0, N, D_MODEL, D_MODEL, 1.0f, e->attn_out, D_MODEL, ly->out_wt, D_MODEL, 1.0f, e->h, D_MODEL);
 
-        (global_only == 3 ? ln_interleaved : ln_f32)(e->h, ly->ln2_w, ly->ln2_b, e->hn, N);
+        (global_only >= 3 ? ln_interleaved : ln_f32)(e->h, ly->ln2_w, ly->ln2_b, e->hn, N);
         gemm_f32(0, N, FFN_W, D_MODEL, 1.0f, e->hn, D_MODEL, ly->f1_wt, FFN_W, 0.0f, e->ffn, FFN_W);
         bias_relu_f32(e->ffn, ly->f1_b, N, FFN_W);
         add_bias_f32(e->h, ly->f2_b, N, D_MODEL);
@@ -923,6 +1001,15 @@ static PyObject *py_forward_interleaved_f32(PyObject *self, PyObject *args) {
 #endif
 }
 
+static PyObject *py_forward_packed_f32(PyObject *self, PyObject *args) {
+#if HAS_ACCELERATE && HAS_NEON
+    return forward_f32_impl(args, 4);
+#else
+    PyErr_SetString(PyExc_RuntimeError, "global query probe requires Apple Silicon Accelerate");
+    return NULL;
+#endif
+}
+
 static PyObject *py_forward_f64(PyObject *self, PyObject *args) {
     PyObject *cap, *x_obj, *out_obj;
     int standardize = 1;
@@ -980,6 +1067,7 @@ static PyMethodDef methods[] = {
     {"create_f64", py_create_f64, METH_VARARGS, "Create reusable float64 tiles transformer engine."},
     {"forward_f32", py_forward_f32, METH_VARARGS, "Run fused float32 forward pass on (B, 1324) rows."},
     {"forward_interleaved_f32", py_forward_interleaved_f32, METH_VARARGS, "Offline four-row LayerNorm probe."},
+    {"forward_packed_f32", py_forward_packed_f32, METH_VARARGS, "Offline first-layer tile reuse probe."},
     {"forward_query_f32", py_forward_query_f32, METH_VARARGS, "Offline float32 probe with one final query."},
     {"forward_global_f32", py_forward_global_f32, METH_VARARGS, "Offline float32 probe with compact final projection."},
     {"forward_f64", py_forward_f64, METH_VARARGS, "Run fused float64 forward pass on (B, 1324) rows."},

@@ -38,7 +38,7 @@ def paired(net, x, funcs):
     return report
 
 
-def replay_batches(net, path):
+def replay_batches(net, path, functions):
     """Preserve the original per-call 128-row partition and compare all logits."""
     with np.load(path, allow_pickle=False) as saved:
         batches = [saved[key] for key in saved.files]
@@ -46,7 +46,6 @@ def replay_batches(net, path):
                           or not x.flags.c_contiguous or not len(x) for x in batches):
         raise ValueError('expected contiguous float32 batches')
     chunks = [x[i:i+128] for x in batches for i in range(0, len(x), 128)]
-    functions = native.forward_global_f32, native.forward_query_f32
     results = [[np.empty(len(x), dtype=np.float32) for x in chunks] for _ in functions]
     timings = np.zeros((8, 2, 2), dtype=np.int64)
     # Pair adjacent chunks to reduce drift from P/E-core migration.
@@ -81,15 +80,20 @@ def main():
     parser.add_argument('--query', action='store_true', help='compare compact projection against one final query')
     parser.add_argument('--setup-fixtures', type=Path, help='recorded setup batches for --query')
     parser.add_argument('--interleaved', action='store_true', help='compare query vs four-row LayerNorm')
+    parser.add_argument('--packed', action='store_true', help='compare interleaved vs first-layer tile reuse')
     args = parser.parse_args()
+    if args.packed and (args.query or args.interleaved):
+        parser.error('use --packed alone or with --setup-fixtures')
     if args.interleaved and (args.query or args.setup_fixtures):
         parser.error('use --interleaved alone')
-    if args.setup_fixtures and not args.query:
-        parser.error('setup fixture comparison requires --query')
+    if args.setup_fixtures and not (args.query or args.packed):
+        parser.error('setup fixture comparison requires --query or --packed')
     funcs = ((native.forward_global_f32, native.forward_query_f32) if args.query else
              (native.forward_f32, native.forward_global_f32))
     if args.interleaved:
         funcs = native.forward_query_f32, native.forward_interleaved_f32
+    if args.packed:
+        funcs = native.forward_interleaved_f32, native.forward_packed_f32
     limits = {k: os.getenv(k) for k in ('VECLIB_MAXIMUM_THREADS', 'OMP_NUM_THREADS',
                                          'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS')}
     if (engine.BACKEND != 'cython' or not native.HAS_ACCELERATE or set(limits.values()) != {'1'}
@@ -108,7 +112,7 @@ def main():
         if args.setup_fixtures:
             file = 'p1.npz' if stem.endswith('p1') else 'value.npz'
             record['models'][stem] = dict(dtype=net.dtype_name, weights=net.meta['npz_sha256'],
-                                           timing=replay_batches(net, args.setup_fixtures / file))
+                                           timing=replay_batches(net, args.setup_fixtures / file, funcs))
             continue
         with np.load(path.with_suffix('.npz')) as data:
             fixture = np.ascontiguousarray(data['parity_x'], dtype='float32')
