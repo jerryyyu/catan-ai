@@ -30,6 +30,17 @@ class Batch:
 
 
 def install(bot, counts):
+    """Install last, after choosing and verifying the weights, engine and forward kernel.
+
+    Each cache belongs to one seat in one game. Batch calls the original net
+    on misses and keys only on input shape and bytes. Replacing dispatch on
+    the shallow copy can therefore be ignored, and changing the original or
+    its shared native module can mix old hits with new outputs.
+
+    Keep both nets and the module (including forward_f32) immutable while
+    this seat is in use. For another kernel or checkpoint, construct a fresh
+    seat with its final dispatch and install a new cache before the first call.
+    """
     net = copy(bot.net)
     if net is bot.net or isinstance(net.logits, Batch):
         raise ValueError('expected a fresh private dispatch')

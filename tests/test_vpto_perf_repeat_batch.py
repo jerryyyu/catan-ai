@@ -55,3 +55,24 @@ def test_input_mutation_and_returned_hits_are_isolated():
     assert stats['hits'] == 2
     with pytest.raises(ValueError, match='float32'):
         install(SimpleNamespace(net=SimpleNamespace(dtype_name='float64', logits=None)), stats)
+
+
+def test_fresh_dispatch_gets_a_fresh_cache_for_identical_inputs():
+    counts = Counter()
+    x = np.array([[1., 2.]], dtype='f')
+
+    def seat(offset):
+        net = SimpleNamespace(dtype_name='float32', dtype=np.float32, np=np, _native_engine=object(),
+                              logits=lambda rows: rows[:, 0] + offset)
+        bot = SimpleNamespace(net=net)
+        install(bot, counts)
+        return bot
+
+    first = seat(0)
+    assert first.net.logits(x)[0] == 1
+    second = seat(10)
+    assert second.net.logits(x)[0] == 11
+    assert not counts['hits']
+    assert first.net.logits(x)[0] == 1
+    assert second.net.logits(x)[0] == 11
+    assert counts['hits'] == 2
