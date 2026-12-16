@@ -127,7 +127,7 @@ def test_reject_incomplete_and_divergent_screen(tmp_path):
     original = deepcopy(records)
     records[0]['screen_seeds'] = 8
     records.pop()
-    for board in range(1, 8):
+    for _board in range(1, 8):
         records.extend(deepcopy(original[1:5]))
     for i, pair in enumerate(records[1:]):
         board, rotation = divmod(i, 4)
