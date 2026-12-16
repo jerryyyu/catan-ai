@@ -410,24 +410,61 @@ static void run_standardized_f32(EngineF32 *e, const float *x_std, int B, float 
     }
 
     const float inv_sqrt_hd = 1.0f / sqrtf((float)HD);
-    int total_scores = B * HEADS * T_TOKENS * T_TOKENS;
     for (int l = 0; l < LAYERS; ++l) {
+        const int one_query = global_only == 2 && l == LAYERS - 1;
+        const int rows = one_query ? 1 : T_TOKENS;
+        int total_scores = B * HEADS * rows * T_TOKENS;
         const LayerF32 *ly = &e->layers[l];
         ln_f32(e->h, ly->ln1_w, ly->ln1_b, e->hn, N);
-        gemm_f32(0, N, 3 * D_MODEL, D_MODEL, 1.0f, e->hn, D_MODEL, ly->qkv_wt, 3 * D_MODEL, 0.0f, e->qkv, 3 * D_MODEL);
-        add_bias_f32(e->qkv, ly->qkv_b, N, 3 * D_MODEL);
+        if (one_query) {
+            /* K and V still cover all tokens. Gather the last normalized
+             * token of each sample before reusing hn for the Q projection.
+             * Padding keeps Accelerate off its small-matrix path. */
+            gemm_f32(0, N, 2 * D_MODEL, D_MODEL, 1.0f, e->hn, D_MODEL,
+                     ly->qkv_wt + D_MODEL, 3 * D_MODEL, 0.0f, e->qkv + D_MODEL, 3 * D_MODEL);
+            int padded = ((B + 15) / 16) * 16;
+            for (int b = 0; b < B; ++b) {
+                size_t src = ((size_t)b * T_TOKENS + T_TOKENS - 1) * D_MODEL;
+                memcpy(e->attn_out + (size_t)b * D_MODEL, e->hn + src, D_MODEL * sizeof(float));
+            }
+            memset(e->attn_out + (size_t)B * D_MODEL, 0, (size_t)(padded - B) * D_MODEL * sizeof(float));
+            gemm_f32(0, padded, D_MODEL, D_MODEL, 1.0f, e->attn_out, D_MODEL,
+                     ly->qkv_wt, 3 * D_MODEL, 0.0f, e->hn, D_MODEL);
+            add_bias_f32(e->hn, ly->qkv_b, B, D_MODEL);
+            for (int i = 0; i < N; ++i) {
+                float *kv = e->qkv + (size_t)i * 3 * D_MODEL + D_MODEL;
+                add_bias_f32(kv, ly->qkv_b + D_MODEL, 1, 2 * D_MODEL);
+            }
+        } else {
+            gemm_f32(0, N, 3 * D_MODEL, D_MODEL, 1.0f, e->hn, D_MODEL,
+                     ly->qkv_wt, 3 * D_MODEL, 0.0f, e->qkv, 3 * D_MODEL);
+            add_bias_f32(e->qkv, ly->qkv_b, N, 3 * D_MODEL);
+        }
 
         for (int b = 0; b < B; ++b) {
             const float *base = e->qkv + (size_t)b * T_TOKENS * 3 * D_MODEL;
             for (int hd = 0; hd < HEADS; ++hd) {
-                float *sc = e->scores + ((size_t)b * HEADS + hd) * T_TOKENS * T_TOKENS;
+                float *sc = e->scores + ((size_t)b * HEADS + hd) * rows * T_TOKENS;
+                if (one_query) {
+                    /* A one-row SGEMM changes the reduction order on Apple
+                     * Silicon. Accumulate each score in increasing channel
+                     * order with a single rounding per multiply-add. */
+                    const float *q = e->hn + (size_t)b * D_MODEL + hd * HD;
+                    for (int j = 0; j < T_TOKENS; ++j) {
+                        const float *key = base + j * 3 * D_MODEL + D_MODEL + hd * HD;
+                        float dot = 0.0f;
+                        for (int z = 0; z < HD; ++z) dot = fmaf(q[z], key[z], dot);
+                        sc[j] = dot * inv_sqrt_hd;
+                    }
+                    continue;
+                }
                 gemm_f32(1, T_TOKENS, T_TOKENS, HD, inv_sqrt_hd,
                          base + hd * HD, 3 * D_MODEL,
                          base + D_MODEL + hd * HD, 3 * D_MODEL,
                          0.0f, sc, T_TOKENS);
             }
         }
-        for (int r = 0; r < B * HEADS * T_TOKENS; ++r) {
+        for (int r = 0; r < B * HEADS * rows; ++r) {
             float *sr = e->scores + (size_t)r * T_TOKENS;
             float mx = sr[0];
             for (int j = 1; j < T_TOKENS; ++j) if (sr[j] > mx) mx = sr[j];
@@ -443,7 +480,7 @@ static void run_standardized_f32(EngineF32 *e, const float *x_std, int B, float 
 #else
         for (int i = 0; i < total_scores; ++i) e->scores[i] = expf(e->scores[i]);
 #endif
-        for (int r = 0; r < B * HEADS * T_TOKENS; ++r) {
+        for (int r = 0; r < B * HEADS * rows; ++r) {
             float *sr = e->scores + (size_t)r * T_TOKENS;
 #if HAS_NEON
             float32x4_t sv = vdupq_n_f32(0.0f);
@@ -461,16 +498,16 @@ static void run_standardized_f32(EngineF32 *e, const float *x_std, int B, float 
             const float *base = e->qkv + (size_t)b * T_TOKENS * 3 * D_MODEL;
             float *obase = e->attn_out + (size_t)b * T_TOKENS * D_MODEL;
             for (int hd = 0; hd < HEADS; ++hd) {
-                const float *sc = e->scores + ((size_t)b * HEADS + hd) * T_TOKENS * T_TOKENS;
-                gemm_f32(0, T_TOKENS, HD, T_TOKENS, 1.0f,
+                const float *sc = e->scores + ((size_t)b * HEADS + hd) * rows * T_TOKENS;
+                gemm_f32(0, rows, HD, T_TOKENS, 1.0f,
                          sc, T_TOKENS,
                          base + 2 * D_MODEL + hd * HD, 3 * D_MODEL,
-                         0.0f, obase + hd * HD, D_MODEL);
+                         0.0f, obase + (T_TOKENS - rows) * D_MODEL + hd * HD, D_MODEL);
             }
         }
         /* The head reads only token 23. After the last attention mix,
          * projection, residual, LayerNorm and FFN are independent by row.
-         * Keep the attention GEMM shapes unchanged for float32 parity.
+         * Only the separate query probe changes the attention shapes.
          * Ascending copies cannot overwrite a later source. Round up to
          * a block of 16 initialized rows (always <= 24*B) to avoid the
          * small-matrix path for a single game. Ignore padded outputs. */
@@ -823,6 +860,15 @@ static PyObject *py_forward_global_f32(PyObject *self, PyObject *args) {
     return forward_f32_impl(args, 1);
 }
 
+static PyObject *py_forward_query_f32(PyObject *self, PyObject *args) {
+#if HAS_ACCELERATE && HAS_NEON
+    return forward_f32_impl(args, 2);
+#else
+    PyErr_SetString(PyExc_RuntimeError, "global query probe requires Apple Silicon Accelerate");
+    return NULL;
+#endif
+}
+
 static PyObject *py_forward_f64(PyObject *self, PyObject *args) {
     PyObject *cap, *x_obj, *out_obj;
     int standardize = 1;
@@ -879,6 +925,7 @@ static PyMethodDef methods[] = {
     {"create_f32", py_create_f32, METH_VARARGS, "Create reusable float32 tiles transformer engine."},
     {"create_f64", py_create_f64, METH_VARARGS, "Create reusable float64 tiles transformer engine."},
     {"forward_f32", py_forward_f32, METH_VARARGS, "Run fused float32 forward pass on (B, 1324) rows."},
+    {"forward_query_f32", py_forward_query_f32, METH_VARARGS, "Offline float32 probe with one final query."},
     {"forward_global_f32", py_forward_global_f32, METH_VARARGS, "Offline float32 probe with compact final projection."},
     {"forward_f64", py_forward_f64, METH_VARARGS, "Run fused float64 forward pass on (B, 1324) rows."},
     {NULL, NULL, 0, NULL}

@@ -1,4 +1,5 @@
 """Offline kernel diagnostic. Invoke with scripts/cython_run.py -- python -m scripts.vpto_perf_tiles."""
+import argparse
 import hashlib
 import json
 import os
@@ -12,9 +13,8 @@ import numpy as np
 from catan_ai import _tiles_accel as native, engine, tiles_value as tv
 
 
-def paired(net, x):
+def paired(net, x, funcs):
     """Alternate kernel order. The interval describes timing noise on this fixed input."""
-    funcs = (native.forward_f32, native.forward_global_f32)
     results = [np.empty(len(x), dtype='float32') for _ in funcs]
     timings = np.empty((12, 2, 2))
     calls = max(2, 96 // len(x))
@@ -39,6 +39,11 @@ def paired(net, x):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--query', action='store_true', help='compare compact projection against one final query')
+    args = parser.parse_args()
+    funcs = ((native.forward_global_f32, native.forward_query_f32) if args.query else
+             (native.forward_f32, native.forward_global_f32))
     limits = {k: os.getenv(k) for k in ('VECLIB_MAXIMUM_THREADS', 'OMP_NUM_THREADS',
                                          'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS')}
     if (engine.BACKEND != 'cython' or not native.HAS_ACCELERATE or set(limits.values()) != {'1'}
@@ -46,7 +51,8 @@ def main():
         raise RuntimeError('expected a clean Cython build with single-thread Accelerate')
     record = dict(head=subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
                   binary=hashlib.sha256(Path(native.__file__).read_bytes()).hexdigest(), backend=engine.BACKEND,
-                  kernel='accelerate', workers=1, limits=limits, platform=platform.platform(),
+                  kernel='accelerate', functions=[f.__name__ for f in funcs], workers=1, limits=limits,
+                  platform=platform.platform(),
                   python=platform.python_version(), numpy=np.__version__, seed=172, models={})
     for stem in ('value-t15c', 'value_tiles_va_p1'):
         path = Path('checkpoints') / stem
@@ -63,13 +69,13 @@ def main():
                     (size, tv.WIDTH), dtype=np.float32)
                 a = net._native_forward(x, raw)
                 b = np.full_like(a, np.nan)
-                native.forward_global_f32(net._native_engine, x, b, raw)
+                funcs[1](net._native_engine, x, b, raw)
                 if not np.isfinite(b).all() or a.tobytes() != b.tobytes():
                     raise ValueError(f'{stem} mismatch at {size=} {raw=}')
                 digest.update(b.tobytes())
         record['models'][stem] = dict(dtype=net.dtype_name, weights=net.meta['npz_sha256'],
                                       parity_sha256=digest.hexdigest(), export_error=net.parity_max_abs_diff,
-                                      timings=[paired(net, fixture[np.arange(n) % len(fixture)])
+                                      timings=[paired(net, fixture[np.arange(n) % len(fixture)], funcs)
                                                for n in (1, 4, 8, 16, 24, 64, 128)])
     print(json.dumps(record, allow_nan=False))
 
