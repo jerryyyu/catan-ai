@@ -9,6 +9,9 @@ Protocol: one JSON request per stdin line, one JSON reply per stdout line (``{"r
   copy of the GRU, then the GRU advanced along the logged action (teacher forcing). Fidelity only.
 * ``{"op": "close", "id"}`` forgets a game.
 
+``board`` is required on a game's first request only (the worker keeps the board map per ``id``); the seat sends it
+once. Speed changes are decision-identical: tests/test_openhex_gs_speed.py pins pre-change action-log hashes.
+
 The view is the seat's filtered ``GET /state`` (``filter_state_for_player``) and the board the static
 ``GET /board``; nothing else is read. The view is mirrored into GoodSettler's own engine state (its C++ ``GameState``
 through ``goodsettler.engine.Game.from_bytes``), so the legal mask and the 1084-float observation come from
@@ -23,6 +26,7 @@ import copy
 import hashlib
 import json
 import math
+import os
 import sys
 from pathlib import Path
 from time import perf_counter
@@ -310,13 +314,43 @@ def refresh_mask(g):
 
 # ------------------------------------------------------------------------------------------------ policy
 class Policy:
-    def __init__(self, weights: Path):
+    """The pinned network. By default its batch-1 forward runs as a TorchScript trace of the same module: the same
+    aten kernels in the same order without per-module Python dispatch. The forward has no data-dependent control
+    flow (its branches read only shapes and the fixed config), and start-up refuses a trace whose outputs differ
+    bitwise from eager on seeded probe inputs carried through the GRU. ``GOODSETTLER_TRACE=0`` runs eager."""
+
+    def __init__(self, weights: Path, traced: bool | None = None):
         self.net = load_model(str(weights)).eval()
+        self.forward = self.net
+        if traced is None:
+            traced = os.environ.get('GOODSETTLER_TRACE', '1') != '0'
+        self.traced = False
+        if traced:
+            self.forward = self._trace()
+            self.traced = True
+
+    @torch.inference_mode()
+    def _trace(self):
+        import warnings
+        h0 = self.net.initial_hidden(1)
+        gen = torch.Generator().manual_seed(20261216)
+        probes = [torch.rand(1, 1084, generator=gen) * 2 for _ in range(16)]
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            traced = torch.jit.trace(self.net, (probes[0], h0), check_trace=False)
+        for _ in range(2):          # past the profiling executor's warm-up runs
+            he = ht = h0
+            for x in probes:
+                le, ve, he = self.net(x, he)
+                lt, vt, ht = traced(x, ht)
+                if not (torch.equal(le, lt) and torch.equal(ve, vt) and torch.equal(he, ht)):
+                    raise RuntimeError('traced GoodSettler forward differs from eager')
+        return traced
 
     @torch.inference_mode()
     def logits(self, obs, hidden):
         x = torch.as_tensor(obs, dtype=torch.float32)[None]
-        logits, _, h = self.net(x, hidden)
+        logits, _, h = self.forward(x, hidden)
         return logits[0].numpy().astype(np.float64), h
 
     def initial(self):
@@ -659,12 +693,14 @@ class Service:
     def game(self, gid, board):
         g = self.games.get(gid)
         if g is None:
+            if board is None:
+                raise ValueError(f'game {gid}: the first request must carry the board')
             g = self.games[gid] = {'map': BoardMap(board), 'hidden': self.policy.initial(), 'turn': None,
                                    'compose': 0}
         return g
 
     def _setup(self, req):
-        st = self.game(req['id'], req['board'])
+        st = self.game(req['id'], req.get('board'))
         if req.get('online') and 'rules' not in st:
             st['rules'] = OnlineRules()
             st['rules'].variant = req['online']
@@ -739,7 +775,7 @@ class Service:
     def handle(self, req):
         op = req['op']
         if op == 'probe':
-            return {'weights_sha256': self.sha, 'threads': torch.get_num_threads(),
+            return {'weights_sha256': self.sha, 'threads': torch.get_num_threads(), 'traced': self.policy.traced,
                     'torch': torch.__version__, 'numpy': np.__version__,
                     'engine_sha256': hashlib.sha256(Path(_library_path()).read_bytes()).hexdigest()}
         if op == 'decide':

@@ -25,6 +25,9 @@ is confirmed; with none the offer is cancelled. Offers made to us
 """
 from __future__ import annotations
 
+import copy
+import functools
+import hashlib
 import importlib.util
 import json
 import math
@@ -63,6 +66,54 @@ def hidden_info():
         spec.loader.exec_module(module)
         sys.modules[name] = module
     return sys.modules[name]
+
+
+# The pinned ``filter_state_for_player`` source. ``filtered_view`` repeats its steps exactly with a JSON-tree copy in
+# place of ``copy.deepcopy`` (the projection is plain JSON); any other source falls back to the pinned function.
+FILTER_SOURCE_SHA256 = '7b1ee62a49a68c0cffd1b67db1c25b46d96646137f638af1d73e88f6245eab95'
+
+
+def _json_copy(value):
+    """Deep copy of a JSON tree (dict / list / scalars); equal to ``copy.deepcopy`` for such a tree."""
+    if isinstance(value, dict):
+        return {k: _json_copy(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_json_copy(v) for v in value]
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    return copy.deepcopy(value)
+
+
+@functools.cache
+def _filter_pinned() -> bool:
+    import inspect
+    source = inspect.getsource(hidden_info().filter_state_for_player)
+    return hashlib.sha256(source.encode()).hexdigest() == FILTER_SOURCE_SHA256
+
+
+def filtered_view(state_json: dict, player_color: str) -> dict:
+    """``hidden_info.filter_state_for_player(state_json, player_color)``, faster when the pinned source matches."""
+    if not _filter_pinned():
+        return hidden_info().filter_state_for_player(state_json, player_color)
+    filtered = _json_copy(state_json)
+    for p in filtered.get("players", []):
+        if p.get("color") != player_color:
+            hand = p.get("hand", {})
+            dev_cards = p.get("devCards", {})
+            hand_size = sum(hand.values())
+            dev_card_count = sum(dev_cards.values())
+            p["hand"] = {}
+            p["handSize"] = hand_size
+            p["devCards"] = {}
+            p["devCardCount"] = dev_card_count
+            p["devCardsBoughtThisTurn"] = {}
+    deck = filtered.get("devCardDeck", {})
+    total = sum(deck.values())
+    filtered["devCardDeck"] = {"remaining": total}
+    if "balancedDice" in filtered:
+        bd = filtered["balancedDice"]
+        filtered["balancedDice"] = {"remaining": len(bd.get("deck", []))}
+    return filtered
 
 
 # ---------------------------------------------------------------------------------------------
@@ -563,6 +614,7 @@ class LocalTable:
         self.log: list[dict] = []
         self._events: list[dict] | None = None
         self._responding = False
+        self._json: tuple | None = None
 
     @property
     def colors(self) -> list[str]:
@@ -573,10 +625,12 @@ class LocalTable:
 
     # -- server views ---------------------------------------------------------------------------
     def view(self, color: str) -> dict:
-        state_json = self._to_json(self.state)
-        # Remove static geometry before the server privacy filter copies the projection.
-        self._strip(state_json)
-        filtered = hidden_info().filter_state_for_player(state_json, color)
+        if self._json is None or self._json[0] is not self.state:
+            state_json = self._to_json(self.state)
+            # Remove static geometry before the server privacy filter copies the projection.
+            self._strip(state_json)
+            self._json = (self.state, state_json)   # one projection per state; the filter never mutates it
+        filtered = filtered_view(self._json[1], color)
         self._rename(filtered)
         winner = self.state.winner.value if self.state.winner else None
         game = {'status': 'completed' if winner else 'active', 'current_player_color': self.state.current_player.value,
