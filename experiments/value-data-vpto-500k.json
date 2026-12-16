@@ -1,0 +1,95 @@
+{
+ "name": "value-data-vpto-500k",
+ "stage": "data generation (on-policy, shengji RT recipe: self-play from the served stack plus strong outside tables; value rows and full game records written during play)",
+ "status": "predeclared",
+ "status_note": "scripts/onpolicy_rows.py refuses any status but 'ready' and a null selected_seat. The launch commit sets selected_seat by selection_rule (citing the #476 receipt) and status 'ready' after Codex review; no other field changes. Until then no game under this declaration exists or may be produced.",
+ "producer": "scripts/onpolicy_rows.py",
+ "decision": "Jerry 2026-12-16: 'the shengji recipe for data gen sounds good - lets aim for 500k rounds so we have a significant group to learn from'.",
+ "recipe": "shengji RT2 -> RT4 -> RT5 (~/Projects/shengji AI_POLICIES.md lines ~290-302): each generation self-plays from the SERVED model; the next net warm-starts from the served net with one joint pass over the full old mix plus every new row (full replay prevents forgetting). Catan's own t17w (#465): a 1-epoch warm start from t15c matched the from-scratch t17 at about 1/8 the training cost. The consumer is experiments/value-t19.json.",
+ "seat_options": {
+  "vpto": "plugin:scripts.value_swap_seat:make_r16_vp_to_seat:checkpoints/value-t15c",
+  "vp": "plugin:scripts.value_swap_seat:make_r16_vplace_seat:checkpoints/value-t15c"
+ },
+ "selected_seat": null,
+ "selection_rule": "Predeclared 2026-12-16 before #476 (experiments/vp-to-stack.json) has a result. If its predeclared F-crl gate PASSes (R16-VP + TO vs R16-VP: paired point >= +0.5 pp, LCB > -0.5 pp, 0 rejected, p95 <= 2 s), selected_seat = seat_options.vpto (R16 + value placement + value-net trade offers, make_r16_vp_to_seat, branch claude/vp-to-stack 057b362). Otherwise (FAIL, or no sealed receipt at launch) selected_seat = seat_options.vp (R16-VP, make_r16_vplace_seat, release PR #475 claude/release-16vp f15469da). Both use the served t15c value net everywhere (value_swap_seat.PINS). The launch commit sets only selected_seat and status, citing the #476 receipt; the producer refuses while selected_seat is null. A seat that is neither option is a new declaration.",
+ "seats": {
+  "gs": "plugin:tools.openhex.goodsettler:make:uniform",
+  "catanrl": "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+ },
+ "seats_note": "ours = the selected generator seat (above). gs = the validated GoodSettler-approx seat on main's bridge (tools/openhex/goodsettler.py; the unreviewed claude/gs-speed branch edits a pinned file and is NOT used). catanrl = the qualified tight-batch seat of every F-crl field. Every seat is wrapped by arena_value_rows.seat only to switch the reference event stream on.",
+ "lineup_cycle": 4,
+ "lineups": {
+  "self": {
+   "share": 2,
+   "seats": [
+    "ours",
+    "ours",
+    "ours",
+    "ours"
+   ],
+   "note": "50%: four generator seats (on-policy self-play, the shengji recipe's core)"
+  },
+  "gs3": {
+   "share": 1,
+   "seats": [
+    "ours",
+    "gs",
+    "gs",
+    "gs"
+   ],
+   "note": "25%: one generator seat vs three GoodSettler seats (the F-gs table)"
+  },
+  "crl3": {
+   "share": 1,
+   "seats": [
+    "ours",
+    "catanrl",
+    "catanrl",
+    "catanrl"
+   ],
+   "note": "25%: one generator seat vs three catanrl seats (the gated F-crl table)"
+  }
+ },
+ "lineup_note": "Lineup by block position (index % 4: positions 0-1 self, 2 gs3, 3 crl3), so every 4-game block and every shard holds 2/1/1 exactly; our turn-order rotation is random.Random(seed).randrange(4). Why 50/25/25: self-play is the recipe's on-policy core and the only lineup where every row is the generator's own play (4 generator seats per game); the strongest value gain so far came from rows of games against a strong outside opponent (t15c/t16 catanrl rows: +3.82 pp vs catanrl, r15-heldout #449), and the two outside tables are exactly the fields the release is judged on (F-crl gated, F-gs reported), so each gets a quarter. Generator seats per game average 2.5 (62.5% of seats); outside seats are 37.5%.",
+ "point": "end_turn",
+ "stride": 4,
+ "stride_note": "Every seat at its first native end_turn per (turn, seat) when the counter k % 4 == seed % 4 (catanrl_value_rows.game_rows, the gs root's selection). Stride 4 (not the gs/catanrl roots' 3) is the row budget (row_budget): ~16.5 rows/game projected.",
+ "rows_from": "every seat (the convention of the catanrl and gs roots t15c/t16/t17 trained on); the shard's bot array (BOT_CODES ours 0, gs 1, catanrl 2) and seat/turn arrays let a consumer filter to generator seats without new data.",
+ "setup_rows": "none. The placement-model direction is closed (value placement replaced the P1/P15 setup nets in R16-VP). The replays keep every setup placement, so a setup arm could still read them later under its own declaration.",
+ "world_policy": "planner_pv2_tiles_p1et_t12dev_explore",
+ "rows": "Mirrors the gs root (value-data-gs.json) exactly: catanrl_value_rows.game_rows on the finished game's reference event log, native lockstep replay (every hand, piece, development card, award, robber hex, deck and winner agree after every OpenHex action, or the whole run refuses), features encode(Observation.for_policy(game, seat, policy), world) with the declared world policy's UnifiedPlanner._world (encoder v2), float16, label = that seat won, leaf/shared NaN.",
+ "records": "Per shard, <split>-NNNN.replays.jsonl.gz: one full OpenHex replay per healthy game (config, board, seed, turn order, players by label, events and action log; gzip mtime 0; sha256 per game in the sidecar, per file in ok/<stem>.json and DONE.json), the same shape catanrl_value_rows.native_replay and encoder v3's value_rows_v3.py catanrl mode read; and <split>-NNNN.games.jsonl.gz: per game seed, lineup, rotation, seats, turns, actions, winner, health, timing and replay sha256. v2 and v3 rows (or any later encoder) are rebuilt from these with no policy decision (no-replay rule #88).",
+ "hidden_information": "None beyond the native rows: Observation.for_policy is the actor-filtered view (as the T14 native and catanrl/gs rows). The native Game holds every hand only for the lockstep check and the label.",
+ "max_turns": null,
+ "max_actions": 5000,
+ "max_unhealthy_fraction": 0.01,
+ "openhex_commit": "77febb9ff7c16335ec4e2d79009129a834ca400d",
+ "split": {
+  "train": [
+   21000000,
+   475000
+  ],
+  "test": [
+   21475000,
+   25000
+  ]
+ },
+ "split_note": "Train/test by seed block: 475,000 train games (value_arms holds the last 5,000 out of the fit as validation rows) and 25,000 test games (never trained on; reported by the t19 gate). One seed = one game = one rotation (data, not a paired comparison).",
+ "shard_games": 5000,
+ "smoke": {
+  "seed": 21500000,
+  "games": 8,
+  "shard_games": 4,
+  "note": "Scratch block for --smoke-seat (2 shards of 4 games: positions 0-3 and 4-7, so 4 self, 2 gs3, 2 crl3). Never trained on."
+ },
+ "tiles_dtype": "float32",
+ "tiles_accel": true,
+ "tiles_qualification": {
+  "seed": 21500100,
+  "games": 8,
+  "rule": "As every R16 arena run: scripts/openhex_arena.bind_tiles (via onpolicy_rows.bind_ours_tiles) qualifies the selected seat float64 NumPy vs float32 Accelerate on 8 seeded self-play traces (seeds 21500100-21500107) before any game of every session, else refuses; every worker then builds the seat float32 and attests it. The rows evaluate no network."
+ },
+ "workers": 30,
+ "note": "Predeclared 2026-12-16 before any game. Declaration and code only: nothing generated or trained. A changed lineup, seat, stride, world policy or budget is a new declaration. Weights stay local.",
+ "resume": "scripts/onpolicy_rows.py is resumable shard by shard: a shard counts only when ok/<stem>.json (written after its npz, sidecar, games and replays) matches every file's sha256; any other shard file is removed at session start and the shard is played again from its seeds (games are functions of their seeds, so the replayed shard is byte-identical; the smoke proves this). RUN.json pins the first session's config sha256, seats, split, shard size, source head (clean), OpenHex engine, tiles binding and catanrl identity; a later session refuses unless all are equal. --hours / --max-shards end a session after a shard; DONE.json is written once all 100 shards are complete and records every session."
+}
