@@ -8,7 +8,6 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 import time
 
 import torch
@@ -105,7 +104,8 @@ def check(row, index, baseline, bindings):
                 raise ValueError('missing native calls or wrong cache scope')
 
 
-def run(out, prior):
+def run(out, prior, *, cache_roads=False):
+    from scripts.vpto_perf_road import cached_game
     from catan_ai import _tiles_accel
     from tools.openhex import fast_encode, u158_accel
     ref, games = reference(prior)
@@ -131,6 +131,8 @@ def run(out, prior):
         raise ValueError('engine drift')
     if not meta['u158']['accelerate']:
         raise ValueError('native acceleration missing')
+    if cache_roads:
+        meta["candidate_road_cache"] = "per-game-v1"
     out.mkdir()
     results = []
     with (out / 'pairs.jsonl').open('x') as log:
@@ -150,7 +152,11 @@ def run(out, prior):
                     if fast:
                         before = cache.hits, cache.rows
                     with (cache.active(seed) if fast else nullcontext()), stack.observe_game() as reports:
-                        item = bench.screen(cfg, rotation, False)
+                        if fast and cache_roads:
+                            item, counts = cached_game(bench.screen, cfg, rotation, False)
+                            item['road_cache'] = counts
+                        else:
+                            item = bench.screen(cfg, rotation, False)
                     if fast:
                         item['reuse'] = [cache.hits - before[0], cache.rows - before[1]]
                         if rotation == 3:
@@ -184,4 +190,10 @@ def summarize(results):
 if __name__ == '__main__':
     # The arena imports its plugin by module name. Use that same ContextVar instance under -m.
     from scripts import vpto_perf_native_screen
-    vpto_perf_native_screen.run(Path(sys.argv[1]), Path(sys.argv[2]))
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument('out', type=Path)
+    parser.add_argument('prior', type=Path)
+    parser.add_argument('--cache-roads', action='store_true', help='isolate a road cache per candidate game')
+    args = parser.parse_args()
+    vpto_perf_native_screen.run(args.out, args.prior, cache_roads=args.cache_roads)
