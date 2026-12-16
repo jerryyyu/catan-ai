@@ -1,9 +1,15 @@
 """Verify paired scratch records and resample whole matched units (four rotations or two shards)."""
+import gzip
 import hashlib
 import itertools
 import json
 from pathlib import Path
 import sys
+
+if __package__:
+    from .vpto_perf_identity import check_seats, outcomes
+else:
+    from vpto_perf_identity import check_seats, outcomes
 
 
 def summary(root):
@@ -15,6 +21,7 @@ def summary(root):
     for i, pair in enumerate(pairs):
         for tag in ('base', 'fast'):
             item = pair[tag]
+            check_seats(item, tag == 'fast', meta['bindings'])
             if data:
                 directory = root / f'{tag}-{i}'
                 stem = f'smoke-{i:04d}'
@@ -24,6 +31,16 @@ def summary(root):
                     digest = hashlib.sha256((directory / f'{stem}.{ext}').read_bytes()).hexdigest()
                     if receipt['sha256'][ext] != digest or (field and item[field] != digest):
                         raise ValueError(f'bad {tag} shard {i} {ext}')
+                with gzip.open(directory / f'{stem}.games.jsonl.gz', 'rt') as stream:
+                    decoded = [json.loads(line) for line in stream]
+                expected = [dict(game, replay_sha256=individual[0], skip=None)
+                            for game, individual in zip(item['games'], item['individual'], strict=True)]
+                if outcomes(decoded) != outcomes(expected):
+                    raise ValueError('shard outcomes disagree with benchmark')
+                if tag == 'base':
+                    baseline = outcomes(decoded)
+                elif baseline != outcomes(decoded):
+                    raise ValueError('per-game outcome parity failed')
                 if [g['seed'] for g in item['games']] != list(range(21500000 + 4*i, 21500004 + 4*i)):
                     raise ValueError('unexpected seeds')
                 if item['rows'] != receipt['rows'] or item['rows'] != sum(g['rows'] for g in item['games']):

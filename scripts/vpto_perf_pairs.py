@@ -12,6 +12,7 @@ import torch
 from catan_ai import engine
 from scripts import onpolicy_rows as op, vpto_perf_bench as bench, vpto_perf_stack as stack
 from scripts.openhex_build import verify
+from scripts.vpto_perf_identity import check_seats, outcomes
 from tools.openhex import catanrl
 
 
@@ -21,7 +22,11 @@ def shard(cfg, number, fast, out, gs):
     seeds = [cfg['smoke']['seed'] + i for i in indices]
     out.mkdir()
     wall, cpu = time.perf_counter(), time.process_time()
-    results = [op.play((seed, i, cfg)) for seed, i in zip(seeds, indices, strict=True)]
+    results, observed = [], []
+    for seed, i in zip(seeds, indices, strict=True):
+        with stack.observe_game() as reports:
+            results.append(op.play((seed, i, cfg)))
+        observed.append(reports)
     op.check_goodsettler(results, gs)
     for r in results:
         game = r['game']
@@ -31,15 +36,19 @@ def shard(cfg, number, fast, out, gs):
     elapsed, used = time.perf_counter() - wall, time.process_time() - cpu
     if op.complete(op.stem_of(out, 'smoke', number), 'smoke', number) != rec:
         raise ValueError('invalid shard')
-    return dict(wall=elapsed, cpu=used, games=[r['game'] for r in results], rows=rec['rows'],
+    return dict(wall=elapsed, cpu=used, observed=observed, games=[r['game'] for r in results], rows=rec['rows'],
                 arrays=rec['sha256']['npz'], sidecar=rec['sha256']['json'], replay=rec['sha256']['replays.jsonl.gz'],
                 individual=[[r['sha256'], bench.row_digest(r['rows'])] for r in results])
 
 
-def check_pair(pair):
+def check_pair(pair, bindings):
+    for tag in ('base', 'fast'):
+        check_seats(pair[tag], tag == 'fast', bindings)
     a, b = pair['base'], pair['fast']
     keys = ['replay', 'rows']
     if 'games' in a:
+        if outcomes(a['games']) != outcomes(b['games']):
+            raise ValueError('per-game outcome parity failed')
         keys.extend(('arrays', 'sidecar', 'individual'))
     else:
         keys.append('game')
@@ -71,8 +80,8 @@ def main():
                   binary=hashlib.sha256(Path(_tiles_accel.__file__).read_bytes()).hexdigest(),
                   backend=engine.BACKEND, workers=1, threads=limits, torch=str(torch.__version__),
                   field=args.field, openhex=cfg['openhex_commit'],
-                  bindings={stack.spec(role, fast): stack.runtime(role, fast)
-                            for role in ('vp', 'vpto') for fast in (False, True)})
+                  bindings={tag: {role: stack.runtime(role, tag == 'fast') for role in ('vp', 'vpto')}
+                            for tag in ('base', 'fast')})
     if args.field == 'data':
         record.update(gs=op.goodsettler_identity(), crl=op.external_identity(cfg))
         if record['crl'] != catanrl.runtime('openhex-v2-tight-batch').identity:
@@ -95,9 +104,11 @@ def main():
                 else:
                     screen = dict(smoke=cfg['smoke'], seats={'ours': stack.spec('vpto', fast)},
                                   seat_options={'vp': stack.spec('vp', fast)}, max_actions=source['max_actions'])
-                    pair[tag] = bench.screen(screen, i, False)
+                    with stack.observe_game() as reports:
+                        pair[tag] = bench.screen(screen, i, False)
+                    pair[tag]['observed'] = [reports]
             print(json.dumps(pair), file=log, flush=True)
-            check_pair(pair)
+            check_pair(pair, record['bindings'])
         if args.field == 'data' and (record['gs'] != op.goodsettler_identity() or record['crl'] != op.external_identity(cfg)):
             raise ValueError('external identity drift')
         print(json.dumps(dict(matched=count)), file=log)

@@ -1,0 +1,30 @@
+"""Validate observations from actual counted game seats without loading models."""
+from collections import Counter
+
+
+def check_seats(item, fast, bindings):
+    data = 'games' in item
+    games = item['games'] if data else [item['game']]
+    if len(games) != (4 if data else 1):
+        raise ValueError('incorrect game count')
+    for game, observed in zip(games, item['observed'], strict=True):
+        expected = Counter(vpto=game['seats'].count('ours')) if data else Counter(vp=3, vpto=1)
+        if not expected['vpto'] or Counter(o['role'] for o in observed) != expected:
+            raise ValueError('missing or unexpected game seats')
+        for report in observed:
+            role = report['role']
+            target = bindings['fast' if fast else 'base'][role]
+            names = report['mro']
+            kernel = 'forward_global_f32' if fast else 'forward_f32'
+            if (report != target or not names or report['offline_stack'] != (
+                    role + '-lazy-global-v1' if fast else None)
+                    or ('scripts.vpto_perf_picker.LazyPicker' in names) != fast
+                    or ('scripts.vpto_perf.OfferMixin' in names) != (fast and role == 'vpto')
+                    or any(report[k][1] != kernel for k in ('setup', 'value'))
+                    or any(report[k + '_dtype'] != 'float32' or report[k + '_kernel'] != 'accelerate'
+                           for k in ('setup', 'tiles'))):
+                raise ValueError('unexpected game planner identity')
+
+
+def outcomes(games):
+    return [{k: v for k, v in game.items() if k not in ('play_s', 'rows_s', 'total_s')} for game in games]

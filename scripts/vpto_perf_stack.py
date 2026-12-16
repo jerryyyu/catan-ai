@@ -1,4 +1,6 @@
 """Isolated comparator identities for the all-seat throughput qualification."""
+from contextlib import contextmanager
+from unittest.mock import patch
 from copy import copy
 from functools import lru_cache
 import random
@@ -62,12 +64,18 @@ def planner(role, seed, fast):
 
 
 def runtime(role, fast):
-    bot = planner(role, 0, fast)
-    result = identity(bot)
+    return observed_identity(planner(role, 0, fast))
+
+
+def observed_identity(bot):
+    if not bot.VPLACE or getattr(bot, 'VH', None) not in (None, '', 'to', False):
+        raise ValueError('unexpected placement or trade policy')
+    role = 'vpto' if getattr(bot, 'VH', None) == 'to' else 'vp'
+    result = dict(identity(bot), role=role, joint=bot.joint_sha256,
+                  mro=[cls.__module__ + '.' + cls.__qualname__ for cls in type(bot).__mro__],
+                  offline_stack=bot.admission_identity().get('offline_stack'))
     for name, net in [('value', bot.net), ('setup', bot.setup_net)]:
         fn = net._native_mod.forward_f32.__name__
-        if fn != ('forward_global_f32' if fast else 'forward_f32'):
-            raise ValueError('unexpected Tiles dispatch')
         result[name] = [net.meta['npz_sha256'], fn]
     return result
 
@@ -87,3 +95,22 @@ def vp(**kwargs):
 
 def vpto(**kwargs):
     return seat('vpto', **kwargs)
+
+
+@contextmanager
+def observe_game():
+    """Serial benchmark worker only. Observe actual choose calls, never factory warmups."""
+    from tools.openhex.decide_counted import CountedPolicy
+    choose = CountedPolicy.choose
+    seen = {}
+    reports = []
+
+    def measured(wrapper, view, seat):
+        bot = wrapper.inner
+        if id(bot) not in seen:
+            seen[id(bot)] = bot
+            reports.append(observed_identity(bot))
+        return choose(wrapper, view, seat)
+
+    with patch.object(CountedPolicy, 'choose', measured):
+        yield reports
