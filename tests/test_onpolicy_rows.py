@@ -215,3 +215,22 @@ def test_t19_is_t17w_plus_the_vpto_root_warm_from_t15c():
     decl = json.loads(DECL.read_text())
     from train_value_v2 import DATA_KEYS
     assert all(k in decl or k == 'roots' for k in DATA_KEYS)
+
+
+def test_replays_are_written_at_level_6_with_arena_value_rows_content(tmp_path):
+    import gzip
+    import arena_value_rows as avr
+    import onpolicy_rows as op
+    results = [{'game': {'seed': s}, 'sha256': f'h{s}', 'skip': None, 'replay': json.dumps({'s': s} | {
+        'pad': list(range(300))}).encode()} for s in range(5)] + [{'game': {'seed': 9}, 'sha256': None,
+                                                                     'skip': 'unhealthy', 'replay': None}]
+    (tmp_path / 'a').mkdir()
+    (tmp_path / 'b').mkdir()
+    op.write_games(tmp_path / 'a', 'train', 0, results)
+    avr.write_games(tmp_path / 'b', 'train', 0, results)
+    for name in ('train-0000.games.jsonl.gz', 'train-0000.replays.jsonl.gz'):
+        a, b = (gzip.decompress((tmp_path / d / name).read_bytes()) for d in 'ab')
+        assert a == b
+    raw = (tmp_path / 'a' / 'train-0000.replays.jsonl.gz').read_bytes()
+    assert raw[8] == 0 and op.REPLAY_GZIP_LEVEL == 6   # XFL 0: neither the level-9 (2) nor level-1 (4) flag
+    assert raw != (tmp_path / 'b' / 'train-0000.replays.jsonl.gz').read_bytes() or len(raw) < 64

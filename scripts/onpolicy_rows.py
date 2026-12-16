@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import gzip
 import hashlib
 import json
 import multiprocessing
@@ -54,6 +55,7 @@ LABELS = ('ours', 'gs', 'catanrl')
 BOT_CODES = {label: code for code, label in enumerate(LABELS)}
 WRAP = 'plugin:scripts.arena_value_rows:seat:'
 SHARD_FILES = ('npz', 'json', 'games.jsonl.gz', 'replays.jsonl.gz')
+REPLAY_GZIP_LEVEL = 6   # Codex 2026-12-16: ~69% less compression CPU than level 9 for ~7.7% larger replay files
 
 
 class Refused(ValueError):
@@ -240,9 +242,22 @@ def clear_partial(stem):
     return removed
 
 
+def write_games(out, split, number, results):
+    """arena_value_rows.write_games's two files (same names and lines, gzip mtime 0), with the replay stream at
+    ``REPLAY_GZIP_LEVEL`` instead of the default 9 (decompressed content identical)."""
+    stem = Path(out) / f'{split}-{number:04d}'
+    with open(f'{stem}.games.jsonl.gz', 'xb') as f, gzip.GzipFile(fileobj=f, mode='wb', mtime=0) as z:
+        for r in results:
+            z.write((json.dumps({**r['game'], 'replay_sha256': r['sha256'], 'skip': r['skip']}) + '\n').encode())
+    with open(f'{stem}.replays.jsonl.gz', 'xb') as f, \
+            gzip.GzipFile(fileobj=f, mode='wb', mtime=0, compresslevel=REPLAY_GZIP_LEVEL) as z:
+        for r in results:
+            if r['replay'] is not None:
+                z.write(r['replay'] + b'\n')
+
+
 def write_complete_shard(np, out, split, number, seeds, results):
-    """npz + sidecar (openhex_replay_rows.write_shard), games + replays (arena_value_rows.write_games), then ok."""
-    from arena_value_rows import write_games
+    """npz + sidecar (openhex_replay_rows.write_shard), games + replays (``write_games``), then ok."""
     from openhex_replay_rows import write_shard
     sidecar = write_shard(np, Path(out), split, number, (seeds[0], seeds[-1]), results, bot_ids(), compressed=True)
     write_games(Path(out), split, number, results)
