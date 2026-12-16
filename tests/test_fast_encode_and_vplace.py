@@ -291,6 +291,70 @@ def test_malformed_inputs_rejected_before_native_dispatch(tmp_path: Path):
         table._lib = saved_lib
 
 
+def test_fast_setup_rollouts_cache_scoping_perspectives_support_net_and_board(tmp_path: Path):
+    build_dir = tmp_path / 'cache_scope'
+
+    class LinearSetupNet:
+        dtype = np.float64
+
+        def __init__(self, seed: int, sha: str | None = None):
+            self.w = np.random.default_rng(seed).normal(0.0, 0.25, size=fe.TOTAL_SIZE).astype(np.float64)
+            self.meta = {'npz_sha256': sha} if sha is not None else {}
+
+        def logits(self, rows):
+            return np.asarray(rows, dtype=np.float64) @ self.w
+
+    class Planner:
+        def __init__(self, net):
+            self.setup_net = net
+
+    game_a = Game.new(['a', 'b', 'c', 'd'], 42)
+    game_b = Game.new(['a', 'b', 'c', 'd'], 99)
+    net1 = LinearSetupNet(1)
+    net2 = LinearSetupNet(2)
+    p1 = Planner(net1)
+    p2 = Planner(net2)
+
+    # Uncached references for game_a (acting seat 0 -> 54 moves; opponent perspective -> top-M moves).
+    ref_s0_legal, ref_s0_logits = fe.FastSetupRollouts(p1, seat=0, m_support=12, build_dir=build_dir)._settle([game_a])[0]
+    ref_opp12_legal, ref_opp12_logits = fe.FastSetupRollouts(p1, seat=1, m_support=12, build_dir=build_dir)._settle([game_a])[0]
+    ref_opp6_legal, ref_opp6_logits = fe.FastSetupRollouts(p1, seat=1, m_support=6, build_dir=build_dir)._settle([game_a])[0]
+    ref_net2_legal, ref_net2_logits = fe.FastSetupRollouts(p2, seat=0, m_support=12, build_dir=build_dir)._settle([game_a])[0]
+    ref_gb_legal, ref_gb_logits = fe.FastSetupRollouts(p1, seat=0, m_support=12, build_dir=build_dir)._settle([game_b])[0]
+    assert len(ref_s0_legal) == 54
+    assert len(ref_opp12_legal) == 12
+    assert len(ref_opp6_legal) == 6
+
+    # Order 1: opponent (seat=1, m=12) populates shared cache first, then acting seat (seat=0) queries same game.
+    shared1: dict = {}
+    got_opp12 = fe.FastSetupRollouts(p1, seat=1, m_support=12, persistent_cache=shared1, build_dir=build_dir)._settle([game_a])[0]
+    got_s0 = fe.FastSetupRollouts(p1, seat=0, m_support=12, persistent_cache=shared1, build_dir=build_dir)._settle([game_a])[0]
+    assert got_opp12 == (ref_opp12_legal, ref_opp12_logits)
+    assert got_s0 == (ref_s0_legal, ref_s0_logits)
+    assert len(got_s0[0]) == 54
+
+    # Support change (m_support=6) on same shared cache must return 6 moves, not 12 or 54.
+    got_opp6 = fe.FastSetupRollouts(p1, seat=1, m_support=6, persistent_cache=shared1, build_dir=build_dir)._settle([game_a])[0]
+    assert got_opp6 == (ref_opp6_legal, ref_opp6_logits)
+
+    # Order 2: acting seat (seat=0) populates shared cache first, then opponent (seat=1) queries same game.
+    shared2: dict = {}
+    got_s0_b = fe.FastSetupRollouts(p1, seat=0, m_support=12, persistent_cache=shared2, build_dir=build_dir)._settle([game_a])[0]
+    got_opp12_b = fe.FastSetupRollouts(p1, seat=1, m_support=12, persistent_cache=shared2, build_dir=build_dir)._settle([game_a])[0]
+    assert got_s0_b == (ref_s0_legal, ref_s0_logits)
+    assert got_opp12_b == (ref_opp12_legal, ref_opp12_logits)
+
+    # Different setup_net on same shared cache must not reuse net1's logits.
+    got_net2 = fe.FastSetupRollouts(p2, seat=0, m_support=12, persistent_cache=shared1, build_dir=build_dir)._settle([game_a])[0]
+    assert got_net2 == (ref_net2_legal, ref_net2_logits)
+    assert got_net2[1] != ref_s0_logits
+
+    # Different board content on same shared cache must not collide.
+    got_gb = fe.FastSetupRollouts(p1, seat=0, m_support=12, persistent_cache=shared1, build_dir=build_dir)._settle([game_b])[0]
+    assert got_gb == (ref_gb_legal, ref_gb_logits)
+    assert got_gb[1] != ref_s0_logits
+
+
 @pytest.mark.skipif(
     not (CHECKPOINTS / 'value_tiles_va_p1.npz').exists() or not (CHECKPOINTS / 'value-t15c.npz').exists(),
     reason='local P1 or t15c checkpoints not present',

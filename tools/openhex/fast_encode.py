@@ -344,6 +344,10 @@ class BoardTable:
         self.edge_idx = edge_idx
         self.adj_mask_py = tuple(int(x) for x in adj_mask)
         self.vertex_pips = tuple(vertex_pips)
+        self.signature = (
+            tuple((str(t.resource), t.number) for t in board.tiles),
+            tuple((tuple(vs), str(kind)) for vs, kind in board.ports),
+        )
         self._vtile_py = tuple(
             tuple((int(vtile_id[v, c]), int(vtile_res[v, c]), int(vtile_pips[v, c]))
                   for c in range(int(vtile_cnt[v])))
@@ -805,6 +809,14 @@ def _road_rule(game, seat: int, legal: list[dict]) -> dict:
     return max(legal, key=lambda a: HeuristicBot._road_score(game, seat, a['edge']))
 
 
+def _net_cache_key(net, dtype: np.dtype) -> tuple:
+    meta = getattr(net, 'meta', None)
+    sha = meta.get('npz_sha256') if isinstance(meta, dict) else None
+    if isinstance(sha, str) and sha:
+        return (type(net).__qualname__, 'sha256', sha, str(dtype))
+    return (type(net).__qualname__, 'id', id(net), str(dtype))
+
+
 class FastSetupRollouts:
     """Exact lockstep setup playouts using ``game.clone()``, O(1) vertex pips, C++ ``encode_setup_spots``,
     and optional per-game persistent P1 cache (eliminates ~42% duplicate P1 queries across setup turns)."""
@@ -820,19 +832,26 @@ class FastSetupRollouts:
         self.p1_rows = 0
 
     def _settle(self, games):
-        p1_dt = _net_dtype(self.planner.setup_net)
+        setup_net = self.planner.setup_net
+        p1_dt = _net_dtype(setup_net)
+        net_key = _net_cache_key(setup_net, p1_dt)
         need: dict = {}
         out_keys = []
         blocks: list[np.ndarray] = []
         counts: list[int] = []
         for g in games:
-            key = (id(g.board), _setup_state_key(g))
-            out_keys.append(key)
-            if key in self.cache or key in need:
-                continue
             s = g.current
-            legal = g.legal_actions(s)
             table = board_table(g.board, build_dir=self.build_dir)
+            # Scope by stable board content, setup state, acting vs opponent support, and net identity.
+            menu_scope = None if s == self.seat else self.m_support
+            key = (table.signature, _setup_state_key(g), menu_scope, net_key)
+            out_keys.append(key)
+            cached = self.cache.get(key)
+            if cached is not None and (net_key[1] == 'sha256' or cached[2] is setup_net):
+                continue
+            if key in need:
+                continue
+            legal = g.legal_actions(s)
             if s != self.seat:
                 vpips = table.vertex_pips
                 legal = sorted(legal, key=lambda a: -vpips[a['vertex']])[:self.m_support]
@@ -844,12 +863,13 @@ class FastSetupRollouts:
         if need:
             batch = blocks[0] if len(blocks) == 1 else np.concatenate(blocks, axis=0)
             self.p1_rows += int(batch.shape[0])
-            logits = [float(v) for v in self.planner.setup_net.logits(batch)]
+            logits = [float(v) for v in setup_net.logits(batch)]
             offset = 0
             for (key, legal), cnt in zip(need.items(), counts):
-                self.cache[key] = (legal, logits[offset:offset + cnt])
+                # Retain setup_net ref when keyed by id so object id reuse cannot collide.
+                self.cache[key] = (legal, logits[offset:offset + cnt], setup_net)
                 offset += cnt
-        return [self.cache[k] for k in out_keys]
+        return [(self.cache[k][0], self.cache[k][1]) for k in out_keys]
 
     def finish(self, games, rngs):
         live = list(range(len(games)))
