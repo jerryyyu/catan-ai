@@ -111,8 +111,13 @@ def test_replay_split_is_by_game():
     assert va.declared_root(decl, 'full')['split'] == full['split']
     sub = _load('value-t18.json')['gate']['subsets']
     import value_arms_gate as g
-    consulted, probe = (g.id_list(sub['id_lists'][k]) for k in ('consulted', 'probe'))
-    assert consulted <= test and len(test - consulted) == 73 and len(test - consulted - probe) == 65
+    consulted, probe, gs = (g.id_list(sub['id_lists'][k]) for k in ('consulted', 'probe', 'gs_fidelity'))
+    assert consulted <= test and len(test - consulted) == 73 and len(test - consulted - gs) == 47
+    assert len(test - consulted - gs - probe) == 40
+    # every GoodSettler fidelity game (#452) is in this root: 211 train, 30 test (pilot: 36 train, 4 test)
+    assert len(gs) == 241 and len(gs & train) == 211 and len(gs & test) == 30 and len(gs & test - consulted) == 26
+    pilot = decl['roots']['pilot']['game_ids']
+    assert (len(gs & set(pilot['train'])), len(gs & set(pilot['test']))) == (36, 4)
     assert not consulted & train and len(probe & test) == 8 and len(probe & train) == 32  # probe games train; never claimed
 
 
@@ -130,15 +135,16 @@ def test_subset_masks_follow_the_sidecar_game_ids(tmp_path):
     import value_arms_gate as g
     sub = _load('value-t18.json')['gate']['subsets']
     consulted = sorted(g.id_list(sub['id_lists']['consulted']))
-    probe = sorted(g.id_list(sub['id_lists']['probe']))
-    ids = {100: consulted[0], 101: probe[0], 102: 'ffffffffffffffff', 103: consulted[1]}
+    gs = sorted(g.id_list(sub['id_lists']['gs_fidelity']) - set(consulted))
+    probe = sorted(g.id_list(sub['id_lists']['probe']) - set(gs) - set(consulted))
+    ids = {100: consulted[0], 101: probe[0], 102: 'ffffffffffffffff', 103: consulted[1], 104: gs[0]}
     (tmp_path / 'test-0000.json').write_text(json.dumps({'game_ids': {str(k): v for k, v in ids.items()}}))
-    games = np.array([100, 100, 101, 102, 102, 102])
+    games = np.array([100, 100, 101, 102, 102, 102, 104])
     masks = g.subset_masks(sub, 'openhex', tmp_path, games)
     assert {k: (m.tolist(), n) for k, (_, m, n) in masks.items()} == {
-        'all': ([True] * 6, 4),
-        'unconsulted': ([False, False, True, True, True, True], 2),
-        'unconsulted_no_probe': ([False, False, False, True, True, True], 1)}
+        'all': ([True] * 7, 5),
+        'unconsulted': ([False, False, True, True, True, True, False], 2),
+        'unconsulted_no_probe': ([False, False, False, True, True, True, False], 1)}
     assert 'reused DEV' in masks['all'][0]
     assert g.subset_masks(sub, 'gs', tmp_path, games) == {}
     with pytest.raises(ValueError, match='do not name'):
