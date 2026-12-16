@@ -29,8 +29,15 @@ import random
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# A pin whose checkpoint does not exist yet (its offline bar has not passed); never a sha256.
+PENDING = 'pending: sha256 to be bound after the offline gate passes'
+
 # checkpoint path (relative to the checkout) -> sha256. Filled after the declared training run, before any screen.
-PINS: dict[str, str] = {}
+PINS: dict[str, str] = {
+    # experiments/r16-models-dev.json arm D (Release 16 + this head): the t15c arm of experiments/tiles-policy-head.json
+    # (Ultra ~/catan-rank/runs/tiles-policy-head-v1/t15c.pt; kept by Jerry's amendment despite its value-retention FAIL).
+    'runs/tiles-policy-head-v1/t15c.pt': 'fed93b266ff51bba0889a892fb8f144530c96ae62a4b498edac4fbcbcbc0e41d',
+}
 
 
 class RankHead:
@@ -57,11 +64,15 @@ class RankHead:
 def load_head(path: str) -> RankHead:
     if path not in PINS:
         raise ValueError(f'unpinned tiles prior checkpoint {path!r}')
+    if PINS[path].startswith('pending'):
+        raise ValueError(f'{path}: {PENDING}')
     full = ROOT / path
     if PINS[path] != hashlib.sha256(full.read_bytes()).hexdigest():
         raise ValueError(f'unpinned or mismatched tiles prior checkpoint {path!r}')
     import torch
-    return RankHead(torch.load(full, weights_only=False, map_location='cpu'))
+    head = RankHead(torch.load(full, weights_only=False, map_location='cpu'))
+    head.sha256 = PINS[path]
+    return head
 
 
 def plan_rows(view, seat, scored):
@@ -108,38 +119,66 @@ def head_prior(head, view, seat, scored, moves):
     return out
 
 
+class TilesPriorMixin:
+    """In front of a ``joint_rank.RankedPlanner`` subclass: the capped re-rank prior comes from ``tiles_head`` over the
+    scored plan afterstates instead of the 158k model (menu, beam, value net and cap unchanged)."""
+
+    tiles_head = None
+    tiles_head_sha256 = None
+    _decision = None
+
+    def admission_identity(self):
+        ident = super().admission_identity()
+        ident['tiles_prior_sha256'] = self.tiles_head_sha256
+        return ident
+
+    def _prior_scores(self, context, moves):
+        return None  # placeholder: built from the scored worlds at the first ranked argmax
+
+    def _pick(self, view, seat, fixed=True):
+        self._decision = (view, seat, None)
+        try:
+            return super()._pick(view, seat, fixed)
+        finally:
+            self._decision = None
+
+    def _argmax(self, scored):
+        if self.prior is not None and self._decision is not None:
+            view, seat, cached = self._decision
+            moves = self.prior[0]
+            if cached is None:  # the raw and road-biased calls share worlds and first moves
+                cached = head_prior(self.tiles_head, view, seat, scored, list(moves))
+                self._decision = (view, seat, cached)
+            self.prior = (moves, cached)
+        return super()._argmax(scored)
+
+
 def planner_class(head=None):
     """``ServingPlanner`` whose re-rank prior is ``head`` (None: the unchanged Release 13 path)."""
     from scripts.joint_rank import ServingPlanner
 
     if head is None:
         return ServingPlanner
+    return type('TilesPriorPlanner', (TilesPriorMixin, ServingPlanner), {'tiles_head': head})
 
-    class TilesPriorPlanner(ServingPlanner):
-        tiles_head = head
-        _decision = None
 
-        def _prior_scores(self, context, moves):
-            return None  # placeholder: built from the scored worlds at the first ranked argmax
+_HEAD_CLASSES: dict = {}
 
-        def _pick(self, view, seat, fixed=True):
-            self._decision = (view, seat, None)
-            try:
-                return super()._pick(view, seat, fixed)
-            finally:
-                self._decision = None
 
-        def _argmax(self, scored):
-            if self.prior is not None and self._decision is not None:
-                view, seat, cached = self._decision
-                moves = self.prior[0]
-                if cached is None:  # the raw and road-biased calls share worlds and first moves
-                    cached = head_prior(self.tiles_head, view, seat, scored, list(moves))
-                    self._decision = (view, seat, cached)
-                self.prior = (moves, cached)
-            return super()._argmax(scored)
-
-    return TilesPriorPlanner
+def attach_head(bot, head):
+    """Recompose a built planner (Release 16: the Release 15 planner with ``TradeAnswerMixin``) in place with
+    ``TilesPriorMixin`` in front: constructor, RNG draws, value net and trade answers untouched; only the re-rank prior
+    changes. The head is per instance (``bot.tiles_head``)."""
+    from scripts.joint_rank import RankedPlanner
+    base = type(bot)
+    if not issubclass(base, RankedPlanner):
+        raise ValueError('the tiles prior needs a ranked (joint_rank) planner')
+    if base not in _HEAD_CLASSES:
+        _HEAD_CLASSES[base] = type(f'TilesPrior_{base.__name__}', (TilesPriorMixin, base), {})
+    bot.__class__ = _HEAD_CLASSES[base]
+    bot.tiles_head = head
+    bot.tiles_head_sha256 = getattr(head, 'sha256', None)
+    return bot
 
 
 def make_planner(path: str | None, rng, model=None):
