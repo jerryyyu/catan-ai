@@ -242,11 +242,39 @@ def test_shard_range_keeps_the_fixture_form_and_short_last_shard():
 
 
 def test_bulk_pins_dtype_kernel_and_truncation():
-    assert BULK['status'] == 'predeclared' and BULK['tiles_dtypes'] == ['float32']
+    assert BULK['status'] == 'ready' and BULK['tiles_dtypes'] == ['float32']
     assert BULK['tiles_accel'] is True and BULK['fail_on_truncation'] is True and BULK['rotation'] == 0
-    s0.check_pins(BULK, 'float32', {'CATAN_TILES_ACCEL': '1'})
+    assert BULK['afterstates'] is True and '--afterstates' in BULK['launch']['command']
+    s0.check_pins(BULK, 'float32', {'CATAN_TILES_ACCEL': '1'}, afterstates=True)
     for dtype, env in (('float64', {'CATAN_TILES_ACCEL': '1'}), ('float32', {}), ('float32', {'CATAN_TILES_ACCEL': '0'})):
         with pytest.raises(ValueError):
-            s0.check_pins(BULK, dtype, env)
+            s0.check_pins(BULK, dtype, env, afterstates=True)
+    with pytest.raises(ValueError):
+        s0.check_pins(BULK, 'float32', {'CATAN_TILES_ACCEL': '1'})  # bulk pins the afterstate capture
     fixture = json.loads((ROOT / 'experiments' / 's0-recorder-fixture.json').read_text())
-    s0.check_pins(fixture, 'float64', {})  # the fixture pins no kernel
+    s0.check_pins(fixture, 'float64', {})  # the fixture pins no kernel and no afterstates
+    with pytest.raises(ValueError):
+        s0.check_pins(fixture, 'float64', {}, afterstates=True)
+
+
+def test_afterstates_change_no_trace_and_tile_every_contested_plan():
+    _release13()
+    import numpy as np
+    seed = SEEDS[0]
+    moves, trace, rows, _ = _recorded(seed)
+    kept = []
+    moves2, trace2, rows2, _game, bots = s0.play(seed, record=True, afterstates=kept)
+    assert (moves2, trace2, rows2) == (moves, trace, rows)
+    by = {}
+    for g, d, plan, w, x in kept:
+        assert g == seed and len(x) == 1324
+        by.setdefault((d, plan), []).append(w)
+    contested = [r for r in rows if r['kind'] == 'searched' and len(set(r['first_moves'])) > 1]
+    assert contested and {d for d, _ in by} == {r['decision_index'] for r in contested}
+    for r in contested:
+        for i, p in enumerate(r['plans']):
+            w = by.get((r['decision_index'], i), [])
+            assert (not w) == (p['raw'] == 'inf') and (not w or 0 < sum(w) <= 1 + 1e-9)
+            if w == [1.0]:  # a plain plan: its row reproduces the recorded T12s logit
+                x = next(x for g, d, q, _, x in kept if (d, q) == (r['decision_index'], i))
+                assert bots[0]._logits([np.asarray(x)])[0] == pytest.approx(p['raw'], abs=1e-9)
