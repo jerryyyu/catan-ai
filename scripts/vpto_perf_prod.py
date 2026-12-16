@@ -1,7 +1,7 @@
 """Offline latency probe for the default solo and ladder policies. No service writes.
 
 Run through scripts/cython_run.py -- python -m scripts.vpto_perf_prod solo|ladder
-in a fresh process per path. Only the picker changes. Timings exclude HTTP and
+in a fresh process per path. Use --board to isolate public geometry reuse on the ladder. Timings exclude HTTP and
 network I/O. Use whole seed pairs as replicates, never individual decisions.
 """
 import argparse
@@ -26,34 +26,71 @@ def candidate(base):
     return type('LazyServingSeat', (base, LazyPicker), {})
 
 
-def seat(name, seed, fast):
+def seat(name, seed, variant):
     from catan_ai.bots import make_policy
     bot = make_policy(name, seed)
-    return adapt(bot, name, fast)
+    return adapt(bot, name, variant)
 
 
-def adapt(bot, name, fast):
+def adapt(bot, name, variant):
     from catan_ai.arena_tiles import identity
     info = identity(bot)
     if info != dict(tiles_dtype='float64', setup_dtype='float64',
                     tiles_kernel='numpy', setup_kernel='numpy') or not bot.enabled:
         raise ValueError(info)
-    if fast:
+    if variant not in ('stock', 'lazy'):
+        raise ValueError(variant)
+    if variant != 'stock':
         bot.__class__ = candidate(type(bot))
-    return bot, dict(info, policy=name, joint=bot.joint_sha256,
-                     value=bot.net.meta['npz_sha256'], setup=bot.setup_net.meta['npz_sha256'])
+    return bot, actual_identity(bot, name, variant)
+
+
+def actual_identity(bot, name, variant):
+    from catan_ai.arena_tiles import identity
+    from scripts.vpto_perf_picker import LazyPicker, ServingPlanner
+    from catan_ai.devcard_planner import DevCardMixin
+    info = identity(bot)
+    d12 = name == 'planner_hybrid_158k_d12'
+    if (name not in ('planner_hybrid_158k', 'planner_hybrid_158k_d12')
+            or not isinstance(bot, ServingPlanner) or isinstance(bot, DevCardMixin) != d12
+            or (d12 and not (bot.D1 and bot.D2))
+            or not bot.enabled or not bot.ranking or bot.model.training
+            or isinstance(bot, LazyPicker) != (variant != 'stock')
+            or next(bot.model.parameters()).device.type != 'cpu'
+            or info != dict(tiles_dtype='float64', setup_dtype='float64',
+                            tiles_kernel='numpy', setup_kernel='numpy')):
+        raise ValueError('unexpected serving path')
+    return dict(info, policy=name, joint=bot.joint_sha256,
+                value=bot.net.meta['npz_sha256'], setup=bot.setup_net.meta['npz_sha256'])
+
+
+def verify_seats(expected, active, name, variant):
+    if len({id(bot) for bot in active}) != len(expected) or not expected:
+        raise ValueError('missing or duplicate serving seat')
+    for (bot, identity), current in zip(expected, active, strict=True):
+        if (bot is not current or identity != expected[0][1]
+                or actual_identity(current, name, variant) != identity):
+            raise ValueError('serving seat changed')
+    return expected[0][1]
 
 
 def digest(data):
     return hashlib.sha256(json.dumps(data, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
-def solo(seed, fast, samples):
+def counters(bots):
+    seats = list(bots)
+    counts = {}
+    counts['seats'] = [dict(planner=type(b).__name__, model=type(b.model).__name__,
+                            d1=getattr(b, 'D1', False), d2=getattr(b, 'D2', False)) for b in seats]
+    return counts
+
+
+def solo(seed, variant, samples):
     from catan_ai import api
     game = api.Game.new(['You', 'Ada', 'Mina', 'Lin'], seed)
-    bots = {}
-    for i in range(1, 4):
-        bots[i], info = seat(api.SERVED_POLICY, seed * 31 + i, fast)
+    expected = [seat(api.SERVED_POLICY, seed * 31 + i, variant) for i in range(1, 4)]
+    bots = {i: bot for i, (bot, _) in enumerate(expected, 1)}
     human = api.make_policy('tactical', seed * 31)
     actions = []
 
@@ -75,10 +112,13 @@ def solo(seed, fast, samples):
             actions.append((0, action))
         session.trace.phase = game.phase
         api.advance_bots(session)
-    return info, digest([actions, game.winner])
+    if {i for i, _ in actions} != {0, 1, 2, 3}:
+        raise ValueError('missing participant')
+    info = verify_seats(expected, [session.bots[i] for i in range(1, 4)], api.SERVED_POLICY, variant)
+    return info, digest([actions, game.winner]), counters(bots.values())
 
 
-def ladder(seed, fast, samples):
+def ladder(seed, variant, samples):
     from scripts import openhex_daemon as daemon
     from tools.openhex.client import LocalTable, SeatDriver
     from tools.openhex.decide_counted import CountedBridge, local_events
@@ -94,13 +134,14 @@ def ladder(seed, fast, samples):
             return reply
 
     table = LocalTable(seed)
+    expected = []
     game_id = f'latency-{seed}'
     for i, color in enumerate(table.colors):
         client = table.client(color)
         bridge = Bridge(policy, seed=seed * 31 + i, events_for=local_events(client), strict=False)
         wrapped = bridge.policy_for(game_id)
         # Preload outside decide like a warm daemon. Keep the counting wrapper.
-        _, info = adapt(wrapped.inner, policy, fast)
+        expected.append(adapt(wrapped.inner, policy, variant))
         table.seats[color] = SeatDriver(client, bridge, game_id)
     result = table.play()
     diagnostics = []
@@ -112,7 +153,9 @@ def ladder(seed, fast, samples):
         diagnostics.append(b.diagnostics)
     if not result['winner']:
         raise ValueError('truncated')
-    return info, digest([table.log, result, diagnostics])
+    bots = [table.seats[c].bridge.policies[game_id].inner for c in table.colors]
+    info = verify_seats(expected, bots, policy, variant)
+    return info, digest([table.log, result, diagnostics]), counters(bots)
 
 
 def summarize(rows):
@@ -128,40 +171,61 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('path', choices=['solo', 'ladder'])
     parser.add_argument('--pairs', type=int, choices=range(1, 9), default=2)
+    parser.add_argument('--board', action='store_true', help='compare lazy vs lazy with public geometry reuse')
     args = parser.parse_args()
+    variants = ('stock', 'lazy')
+    if args.board:
+        if args.path != 'ladder':
+            parser.error('--board requires ladder')
+        from scripts.vpto_perf_prod_board import local_board
+        variants = ('lazy', 'board')
+    from scripts.vpto_perf_prod_stats import paired_stats
     from catan_ai import engine
     from scripts.openhex_build import verify
     import torch
-    env = {k: os.getenv(k) for k in ('VECLIB_MAXIMUM_THREADS', 'OPENBLAS_NUM_THREADS', 'OMP_NUM_THREADS')}
-    if engine.BACKEND != 'cython' or set(env.values()) != {'1'} or torch.get_num_threads() != 1:
+    env = {k: os.getenv(k) for k in ('VECLIB_MAXIMUM_THREADS', 'OPENBLAS_NUM_THREADS', 'OMP_NUM_THREADS', 'MKL_NUM_THREADS')}
+    if (engine.BACKEND != 'cython' or set(env.values()) != {'1'} or torch.get_num_threads() != 1
+            or os.getenv('PYTHONHASHSEED') != '0' or os.getenv('CATAN_TILES_ACCEL')
+            or os.getenv('CATAN_ARENA_TILES_DTYPE') or subprocess.check_output(['git', 'status', '--porcelain'])):
         raise RuntimeError((engine.BACKEND, env, torch.get_num_threads()))
     run = solo if args.path == 'solo' else ladder
-    print(json.dumps(dict(path=args.path, source=subprocess.check_output(['git', 'rev-parse', 'HEAD'],
-          text=True).strip(), workers=1, threads=env, engine=engine.BACKEND,
+    source = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+    print(json.dumps(dict(path=args.path, variants=variants, torch=torch.__version__,
+          source=source, workers=1, threads=env, engine=engine.BACKEND,
           openhex=verify()['commit'] if run is ladder else None)), flush=True)
     from catan_ai import api
     from scripts import openhex_daemon as daemon
     import scripts.vpto_perf_picker  # noqa: F401 - warm both arms before timing
     name = api.SERVED_POLICY if run is solo else daemon.LADDER_SEATS[daemon.LADDER_RELEASE][0]
     start = perf_counter()
-    bot, info = seat(name, 0, False)
+    bot, info = seat(name, 0, 'stock')
     loaded = perf_counter()
     game = api.Game.new(['You', 'Ada', 'Mina', 'Lin'], daemon.WARM_GAME_SEED)
     bot.choose(api.Observation.for_policy(game, game.current, bot), game.current)
+    warm_identity = info
     print(json.dumps(dict(first_load_s=loaded-start, setup_s=perf_counter()-loaded, identity=info)), flush=True)
-    rows = {False: [], True: []}
+    rows = {v: [] for v in variants}
     ratios = []
     for i in range(args.pairs):
         seed = 21500000 + i
-        for fast in (bool(i % 2), not bool(i % 2)):
+        for variant in (variants[::-1] if i % 2 else variants):
             samples = []
             start = perf_counter()
-            info, replay = run(seed, fast, samples)
-            row = dict(seed=seed, lazy=fast, identity=info, replay=replay, samples=samples,
+            if variant == 'board':
+                with local_board() as cache:
+                    info, replay, reuse = run(seed, 'lazy', samples)
+                if cache.misses != 1 or cache.hits != len(samples) - 1:
+                    raise ValueError('board conversion did not cover the measured decisions')
+                reuse.update(board_hits=cache.hits, board_misses=cache.misses)
+            else:
+                info, replay, reuse = run(seed, variant, samples)
+            if info != warm_identity:
+                raise ValueError('warm identity mismatch')
+            row = dict(seed=seed, variant=variant, identity=info, replay=replay, samples=samples, reuse=reuse,
                        wall=perf_counter() - start)
-            rows[fast].append(row)
+            rows[variant].append(row)
             print(json.dumps(row), flush=True)
-        a, b = rows[False][-1], rows[True][-1]
+        a, b = (rows[v][-1] for v in variants)
         if any(a[k] != b[k] for k in ('identity', 'replay')) or (
                 [p for p, _ in a['samples']] != [p for p, _ in b['samples']]):
             raise ValueError('parity failed')
@@ -169,7 +233,14 @@ def main():
     rng = random.Random(0)
     ci = None if len(ratios) < 2 else np.percentile(
         [np.mean(rng.choices(ratios, k=len(ratios))) for _ in range(2000)], [2.5, 97.5]).tolist()
-    print(json.dumps(dict(stock=summarize(rows[False]), lazy=summarize(rows[True]),
+    overall = {}
+    for v in variants:
+        ms = [t for row in rows[v] for _, t in row['samples']]
+        overall[v] = dict(decisions=len(ms), decisions_s=1000*len(ms)/sum(ms),
+                          ms=np.percentile(ms, [50, 95, 99]).tolist(),
+                          games_s=len(rows[v])/sum(row['wall'] for row in rows[v]))
+    paired = paired_stats(*(rows[v] for v in variants))
+    print(json.dumps(dict(overall=overall, paired=paired, **{v: summarize(rows[v]) for v in variants},
                           decision_speedups=ratios, mean_ci95=ci)))
 
 
