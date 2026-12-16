@@ -1,0 +1,39 @@
+{
+ "name": "openhex-replay-full-setup",
+ "kind": "data-root declaration (consumer side)",
+ "status": "ready",
+ "source_declaration": "experiments/openhex-replay-data.json roots.full (branch claude/openhex-replay-data, head 7c224ef0af53f248b361ec86fd047f3b95cb582c, Codex PASS on PR #468); producer scripts/openhex_replay_native_rows.py",
+ "done_sha256": "16db0b1969917737c00ecb81e4a200df9e5faa07e7f9638f968a40654727a368",
+ "arrays_sha256": "32aa0b414339714e700e2b2f7c38837b51c7371c67ad2b3ac8066e2a8b01487e",
+ "rows": {
+  "train": 15160,
+  "test": 2872
+ },
+ "games": 2280,
+ "games_with_rows": 2254,
+ "note": "The sealed setup root of the full public OpenHex strong-table harvest, declared here so value_arms.check_roots can bind it: the data keys below are copied from its DONE.json config. P15 setup format (direct_shards point=setup, encoder v2, label = placing seat won) plus per-row setup_round, vertex, bot, seat and turn. The 26 skipped games keep their indices and have no rows. Third-party data: shards stay local, never committed.",
+ "roots": [
+  {
+   "games": 2280,
+   "game_ids_sha256": "1162d32ae079ee424a40cf5cfca144410bc8553fc70bfc16f9b9efc9a7e0ef01",
+   "test_ids_sha256": "4dec02d18c406b114864b4981f8dccaafcb250775ca0dda464349f2c78d4602b",
+   "index_offset": 9110000,
+   "manifest_sha256": "2344d0b43b0236ce06dbc2136447e4077a6dcf5194481f855264b697fd2b07f1",
+   "replays_sha256": "7fb8a426aa8ebe6ce25c0f09df28a6c09b88fbc5a14d4dcc3c0499f4a1f3e3dc"
+  }
+ ],
+ "point": "setup",
+ "stride": 1,
+ "max_turns": null,
+ "shard_games": 100,
+ "split": {
+  "train": [
+   9110000,
+   1916
+  ],
+  "test": [
+   9111916,
+   364
+  ]
+ }
+}

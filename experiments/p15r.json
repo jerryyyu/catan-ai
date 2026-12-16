@@ -1,0 +1,477 @@
+{
+ "name": "p15r",
+ "status": "predeclared",
+ "status_note": "No training, gate or screen under this declaration yet (Jerry 2026-12-15: yes to queuing it). It trains after the p15 data roots exist on ultra and after the replay root is copied there and pinned (order step 1); it shares p15 roots unchanged.",
+ "stage": "offline gate (P1 setup/placement value net, P15's recipe exactly plus strong-bot OpenHex replay setup rows)",
+ "decision": "Jerry 2026-12-15 approved the public OpenHex replays as training data (#468) and said yes to queuing P15r: P15 (experiments/p15.json, PR #448 Codex PASS at 91a148eb) plus the full replay root's setup rows of strong bots at a declared weight. The value probe (VALUE-PROBE.md, 40 R14 ladder games) found P1's openings the main measured gap vs strong bots: our seats give up 1.59 pips [+0.93, +2.27] more than puffer vs best-available, mostly at the second settlement (P1 argmax pip gap 1.63 at k=2 vs 0.79 at k=1), and P1 rates puffer's second spot below its own (median rank 2, logit deficit .315). P1 and P15 only ever see self-play outcomes; P15r adds outcomes of strong opponents' openings.",
+ "evidence": {
+  "for_placement_headroom": "P1 itself passed its gate with pick-minus-served +.0375 (lcb5 +.020) on placement-test-served and an oracle-minus-served of .21: the best of 16 candidates wins ~21pp more than the served choice, so the setup decision is far from saturated.",
+  "against_a_placement_deficit": "#438 (step 2): R13 and catanrl choose different setup settlements 59.7% of the time, but the per-fork win delta is +0.11pp [-1.01, +1.26]: no evidence that R13 places worse than catanrl. #252 learned openings: -2.1, FAIL.",
+  "for_the_recipe": "The T15 recipe extension worked for the actions value net: t15c (+catanrl rows) +1.88pp vs catanrl (#446 lineage). P15 asks the same question for the setup net with P1's recipe unchanged.",
+  "for_strong_openings": "Seat win rates on these tables (train split): daddy-o-0.5/0.6/0.8/0.9 45-49%, 2s-NN-Tiny-Greedy 38%, Quo 37%, HexN 34%, puffer v1n/v4s/v5s 31%, GoodSettler 31%; catanrl 20%; our catanai-r14 6% (32 seats). Strong bots pick openings P1 ranks below its own and still win at 1.2-2x the 25% par.",
+  "against": "Small: 4,894 rows on 1,582 boards vs 8.36M self-play setup rows. One outcome per seat-game is a noisy label and is confounded with the bot's later play (a strong bot wins from a mediocre opening). OH1/OH2 (value fine-tunes on OpenHex rows) passed offline and failed in arena (#139) or by forgetting."
+ },
+ "reference": {
+  "label": "p1",
+  "pt": "placement-value-v1/p1.pt",
+  "pt_sha256": "95571cf567db6cc74a13fe790bd7372e748fa3b8e4f76fc8181a8368d4ecc4b0",
+  "note": "P1 as trained (runs/placement-value-v1/p1-train.json model_sha256; served as checkpoints/value_tiles_va_p1.npz, meta pt 95571cf5...). p15w warm-starts from it; every arm is gated against it on the same rows."
+ },
+ "base": {
+  "config": "experiments/p15.json",
+  "arm": "p15",
+  "note": "p15r = the p15 arm (data, weights, common, epochs, seed, epoch selection) plus one root, replay_setup, at weight 16 per kept row. No other change; a changed root, weight or bar is a new declaration."
+ },
+ "out_dir": "p15-v1",
+ "roots": {
+  "original": {
+   "shards": "value-v2-100k-shards",
+   "declaration": "value-v2-100k.json"
+  },
+  "onpolicy": {
+   "shards": "value-v2-tiles-shards",
+   "declaration": "value-v2-tiles.json"
+  },
+  "setup_original": {
+   "shards": "setup-v2-100k-shards",
+   "declaration": "setup-v2-100k.json"
+  },
+  "setup_onpolicy": {
+   "shards": "setup-v2-tiles-shards",
+   "declaration": "setup-v2-tiles.json"
+  },
+  "setupfork": {
+   "shards": "setupfork-v1-shards",
+   "declaration": "setupfork-v1.json"
+  },
+  "setup_t13": {
+   "shards": "setup-t13-shards",
+   "declaration": "setup-t13.json"
+  },
+  "setup_t14a": {
+   "shards": "setup-t14a-shards",
+   "declaration": "setup-t14a.json"
+  },
+  "setup_t14b": {
+   "shards": "setup-t14b-shards",
+   "declaration": "setup-t14b.json"
+  },
+  "replay_setup": {
+   "shards": "openhex-replay-full-setup",
+   "declaration": "openhex-replay-full-setup.json",
+   "validation_games": 0,
+   "pin": {
+    "done_sha256": "16db0b1969917737c00ecb81e4a200df9e5faa07e7f9638f968a40654727a368",
+    "openhex_commit": "77febb9ff7c16335ec4e2d79009129a834ca400d"
+   },
+   "rows": {
+    "note": "Strong bots only: the 11 bots with >= 100 train-split seats and a train-split seat win rate >= .30 (computed on the 1,916 train games only, never the test split; catanai-* never qualify), each at multiplier 1; every other bot is dropped. The 40 probe/parity games (the R14 ladder games of VALUE-PROBE.md, 32 of them in the train split) are excluded so the audit on our 80 ladder openings is out of sample. Kept: 4,894 rows of 1,582 games (2,447 seat-games, 2 setup rows each), mean label .398.",
+    "bot_weight": {
+     "daddy-o-0.5": 1.0,
+     "daddy-o-0.6": 1.0,
+     "daddy-o-0.8": 1.0,
+     "daddy-o-0.9": 1.0,
+     "2s-NN-Tiny-Greedy": 1.0,
+     "Quo": 1.0,
+     "HexN": 1.0,
+     "puffer-4p-v4s": 1.0,
+     "puffer-4p-v5s": 1.0,
+     "GoodSettler": 1.0,
+     "puffer-4p-v1n": 1.0
+    },
+    "exclude_games": [
+     9110012,
+     9110038,
+     9110108,
+     9110246,
+     9110261,
+     9110285,
+     9110378,
+     9110421,
+     9110472,
+     9110495,
+     9110557,
+     9110576,
+     9110595,
+     9110701,
+     9110702,
+     9110938,
+     9111039,
+     9111118,
+     9111214,
+     9111241,
+     9111307,
+     9111331,
+     9111381,
+     9111398,
+     9111457,
+     9111478,
+     9111487,
+     9111510,
+     9111754,
+     9111828,
+     9111848,
+     9111871,
+     9111936,
+     9111947,
+     9112073,
+     9112095,
+     9112096,
+     9112098,
+     9112164,
+     9112273
+    ]
+   }
+  }
+ },
+ "selection": [
+  "original",
+  "onpolicy"
+ ],
+ "common": {
+  "optimizer": "adamw",
+  "learning_rate": 0.0007,
+  "weight_decay": 0.05,
+  "schedule": "cosine",
+  "warmup_fraction": 0.03,
+  "augment": "one of the 12 hex symmetries per row per batch (encoder-v2 permutation applied before any structuring)",
+  "epochs": 12,
+  "batch": 4096,
+  "validation_games": 5000,
+  "seed": 0,
+  "epoch_selection": "lowest validation BCE of P(I win) on the last 5,000 train games; never test"
+ },
+ "arms": {
+  "p15r": {
+   "purpose": "p15 exactly plus replay_setup: strong-bot OpenHex setup rows (strong = train-split rule, see roots.replay_setup.rows) at 16 per row (64x a self-play setup row's .25)",
+   "data": [
+    "original",
+    "onpolicy",
+    "setup_original",
+    "setup_onpolicy",
+    "setupfork",
+    "setup_t13",
+    "setup_t14a",
+    "setup_t14b",
+    "replay_setup"
+   ],
+   "weight": {
+    "setup_original": 0.25,
+    "setup_onpolicy": 0.25,
+    "setupfork": 4.0,
+    "setup_t13": 0.25,
+    "setup_t14a": 0.25,
+    "setup_t14b": 0.25,
+    "replay_setup": 16.0
+   }
+  }
+ },
+ "design": {
+  "base": "P15's recipe exactly, trained from scratch (not a warm-start fine-tune): every root, weight, optimizer, schedule, epoch count and epoch selection of the p15 arm, so P15r vs p15 isolates the replay rows and there is no fine-tune forgetting mechanism (OH1b's and P1OH's risk).",
+  "rows": "Strong bots only, not all bots under a strength weight. The label is the game outcome and the net has no bot input, so every row says 'this afterstate leads to a win at rate y' for whoever plays it. Weak and mid bots (catanrl 20%, daddy-o-lite 9%, Rehex 17%: 3,390 seat-games, more than the strong set) would label their openings as losses mostly because of their later play, pulling down whatever their openings share with good ones; a per-bot weight only rescales that bias. Restricting to bots that win 31-49% keeps the rows whose openings are worth imitating and whose outcome variation is less dominated by weak midgames. The rule (>= 100 train seats, train seat win rate >= .30) is fixed here from the train split; near misses (puffer-4p-v3n .282 at 220 seats, Quid .377 at 61 seats) stay out. Multiplier 1 within the set.",
+  "weight": "replay_setup 16 per row: 4,894 x 16 = 78.3k loss mass, ~1.1% of the ~7.19M total (4.72M end-of-turn, 2.09M self-play setup at .25, 0.38M forks at 4) and ~3.7% of the setup mass. At P15's setup weight (.25) the rows would carry 1.2k (0.02%) and could not move a ranking; at the fork weight (4) 19.6k (0.3%). 16 = 4x the fork weight: enough mass to shift the ranking of strong-bot opening patterns, small enough that the gated end-of-turn and T14b tests guard against distortion. Fixed now; not tuned after any result.",
+  "label_base_rate": "Kept rows win .398 vs ~.25 for self-play rows. A constant shift does not change the ranking of candidates on one board; calibration on the setup roots is reported (ECE) and the gated AUC tests are rank metrics.",
+  "policy_target": "None. value_arms.py trains only BCE on y with per-row weights; the rows' vertex column is a policy target that would need a new head and loss. Agreement with the strong bots' vertices is reported instead.",
+  "split": "By game: train rows come only from train games 9110000..9111915, test games 9111916..9112279 are another seed block (iter_shards refuses overlapping splits; load refuses rows outside the train block). validation_games 0: no replay rows are held out of fitting, epoch selection stays on the original/on-policy end-of-turn validation games as in P1/P15.",
+  "probe_games": "40 probe/parity games (the R14 ladder games VALUE-PROBE.md audited) are excluded from training (exclude_games: 32 in train, 8 in test) so the 80-opening audit below is out of sample for P15r."
+ },
+ "gate": {
+  "lower_percentile": 0.01,
+  "placement": "primary, P1's own bar on P1's own test: experiments/placement-test-served.json (400 decisions, 50 games, 16 candidates x 8 playouts): the arm's top candidate's playout win rate minus the served economic choice's, mean over decisions, lower bound > 0; eligible only with the complete inventory and zero truncated playouts (else null). P1 scored +.0375 (lcb5 +.020) here.",
+  "noninferior_roots": [
+   "original",
+   "onpolicy"
+  ],
+  "noninferior_note": "vs P1 on the end-of-turn test rows P1 was gated on: test AUC difference lower bound > -0.005 each (P1's margin).",
+  "gain_roots": [
+   "setup_t14b"
+  ],
+  "gain_lcb_gt": 0.0,
+  "gain_note": "the newest test split: setup rows of T14b's 25,000 test games (5575000+25000, never trained on; 200,000 rows), played by the served P1+E+T+t12s, whose setup choices P1 made. Test AUC of P(placing seat wins) vs P1, lower bound > 0.",
+  "reported": [
+   "placement_vs_reference: per decision rate(arm pick) - rate(P1 pick) with its bound and top-1 agreement with P1 (reported, not gated: 400 decisions cannot resolve a difference between two nets that agree on most picks)",
+   "the placement metric for P1 and the legacy placement-data-v1 test (censoring unknown)",
+   "setupfork test (true counterfactual labels, 5,000 forks), P1's setup test splits and T13's setup test (160,000 rows): AUC, log loss, ECE vs P1",
+   "params, chosen epoch, train seconds, peak RSS"
+  ],
+  "on_fail": "recorded; no screen for p15r. P1 stays the setup net.",
+  "on_pass": "not a promotion. Next: a separately predeclared setup-net swap screen of the passing arm vs catanrl, the #446 pattern (value_swap_seat can swap setup_net: the served seat with only setup_net replaced, actions value net unchanged, so a lift is attributable to placement), with its own power block sized from #438's fork-delta variance; then the swap vs the served seat if it passes.",
+  "script": "scripts/placement_value_gate.py --config experiments/p15r.json --arm p15r --placetest runs/placement-test-served-v1 --legacy-test runs/placement-data-v1",
+  "lower_percentile_note": "P15's gate unchanged: 1st-percentile bounds (P15 sized it for three arms; with p15r as a fourth arm of the family, .01 is still below Bonferroni .05/4 = .0125). Game-clustered bootstrap, 1,000 resamples, seed 37.",
+  "reported_roots": [
+   "setupfork",
+   "setup_original",
+   "setup_onpolicy",
+   "setup_t13",
+   "replay_setup"
+  ],
+  "pass": "P15's gate exactly: placement primary lower bound > 0, noninferior original/onpolicy test AUC bounds > -0.005, setup_t14b gain bound > 0; any missing part leaves pass null. The replay reports below decide nothing alone.",
+  "replay_reported": {
+   "status": "reported, not gated; fixed before training so they cannot be retuned. Computed for p15r, P1 and (if trained) p15 on the same states.",
+   "script": "scripts/p15r_replay_report.py, a separate reviewed commit before the gate runs (launch step 4). Its correctness check: on the 40 probe games with P1 it must reproduce setup_audit.py (tmp/valueprobe, sha256 82c679d7df193cf1933a65d0450d2e292ce22064212a10abcad82185fd28c9a5): 80/80 of our logged placements equal P1 argmax and P1 argmax pip gap 1.21 over 320 placements.",
+   "ladder_openings": "Our 80 ladder openings (40 probe games, R14 seats): at each logged pre-placement state, pips(arm argmax) - max legal pips, summed per seat over its two settlements (P1: 2.6 per seat vs puffer's realised 1.01); per settlement round; and the arm's rank and logit deficit of puffer's chosen spot (P1: median rank 2, logit deficit .315 at k=2). The probe's suggested bar, recorded as a reference not a gate: per-seat give-up <= 1.6 pips and puffer's 2nd-settlement rank better than P1's. DEV: these games shaped the hypothesis.",
+   "replay_test": {
+    "sets": {
+     "unused_73": "the 73 replay test games no OH1/OH2/P1OH gate consulted (ids hashed below; 72 have rows)",
+     "clean_40": "unused_73 minus the 8 probe games and minus every game with a GoodSettler seat: 40 games (39 with rows, 148 strong-bot placements). The headline replay set.",
+     "reused_dev_291": "the consulted test games: reported, labelled reused DEV evidence (Codex condition on #468)"
+    },
+    "metrics": [
+     "agreement with strong bots: on each strong-bot (bot_weight set) setup placement, top-1 agreement of the arm's argmax over legal vertices with the logged vertex, and the arm's rank of that vertex; arm minus P1, game-clustered bootstrap (1,000, seed 37), 5th-percentile bounds",
+     "pip shortfall: per strong-bot placement pips(arm argmax) - pips(logged vertex) and pips(arm argmax) - max legal pips, arm minus P1, by settlement round",
+     "test AUC/log loss/ECE of P(placing seat wins) on the replay test rows (all bots and strong bots), arm vs P1"
+    ],
+    "goodsettler": "Every game with a GoodSettler seat (30 test games, 26 of them in unused_73; this covers the 40 GS fidelity games) is reported separately and never counted toward an independent strength claim for a model derived from this data (Codex condition on #468)."
+   },
+   "unused_73_idx": [
+    9111920,
+    9111925,
+    9111927,
+    9111930,
+    9111936,
+    9111941,
+    9111942,
+    9111947,
+    9111949,
+    9111951,
+    9111958,
+    9111960,
+    9111964,
+    9111966,
+    9111978,
+    9111986,
+    9111987,
+    9111988,
+    9111989,
+    9111992,
+    9111996,
+    9112001,
+    9112003,
+    9112024,
+    9112026,
+    9112031,
+    9112033,
+    9112039,
+    9112040,
+    9112049,
+    9112053,
+    9112054,
+    9112056,
+    9112068,
+    9112073,
+    9112077,
+    9112080,
+    9112081,
+    9112086,
+    9112087,
+    9112095,
+    9112096,
+    9112098,
+    9112105,
+    9112106,
+    9112109,
+    9112127,
+    9112129,
+    9112130,
+    9112139,
+    9112158,
+    9112161,
+    9112164,
+    9112167,
+    9112170,
+    9112174,
+    9112179,
+    9112206,
+    9112213,
+    9112219,
+    9112221,
+    9112223,
+    9112227,
+    9112231,
+    9112235,
+    9112236,
+    9112238,
+    9112249,
+    9112250,
+    9112265,
+    9112273,
+    9112274,
+    9112278
+   ],
+   "unused_73_ids_sha256": "1ba2e196a665a13b1cc665df4f1a1cd71e8caeebffd055e474362db96bcd5c66",
+   "clean_40_idx": [
+    9111920,
+    9111925,
+    9111930,
+    9111941,
+    9111942,
+    9111951,
+    9111958,
+    9111960,
+    9111964,
+    9111966,
+    9111986,
+    9111987,
+    9111988,
+    9111992,
+    9112024,
+    9112031,
+    9112039,
+    9112040,
+    9112049,
+    9112054,
+    9112056,
+    9112068,
+    9112077,
+    9112081,
+    9112086,
+    9112087,
+    9112109,
+    9112127,
+    9112129,
+    9112139,
+    9112161,
+    9112179,
+    9112213,
+    9112231,
+    9112235,
+    9112236,
+    9112238,
+    9112249,
+    9112250,
+    9112274
+   ],
+   "goodsettler_test_idx": [
+    9111927,
+    9111949,
+    9111978,
+    9111989,
+    9111996,
+    9112001,
+    9112003,
+    9112008,
+    9112026,
+    9112033,
+    9112053,
+    9112073,
+    9112076,
+    9112080,
+    9112105,
+    9112106,
+    9112130,
+    9112138,
+    9112158,
+    9112159,
+    9112167,
+    9112170,
+    9112174,
+    9112206,
+    9112219,
+    9112221,
+    9112223,
+    9112227,
+    9112265,
+    9112278
+   ],
+   "consulted_test_ids_sha256": "cd274431838ac436b71977c23b0d33094fe8133ff4e75d0af120c6ebafe9e348"
+  },
+  "selection": "single arm; a PASS makes p15r eligible for the swap screen below."
+ },
+ "strong_bots_train_split": {
+  "daddy-o-0.5": {
+   "train_seats": 315,
+   "train_wins": 155,
+   "train_win_rate": 0.4921
+  },
+  "daddy-o-0.6": {
+   "train_seats": 107,
+   "train_wins": 51,
+   "train_win_rate": 0.4766
+  },
+  "daddy-o-0.8": {
+   "train_seats": 212,
+   "train_wins": 97,
+   "train_win_rate": 0.4575
+  },
+  "daddy-o-0.9": {
+   "train_seats": 513,
+   "train_wins": 229,
+   "train_win_rate": 0.4464
+  },
+  "2s-NN-Tiny-Greedy": {
+   "train_seats": 405,
+   "train_wins": 155,
+   "train_win_rate": 0.3827
+  },
+  "Quo": {
+   "train_seats": 169,
+   "train_wins": 62,
+   "train_win_rate": 0.3669
+  },
+  "HexN": {
+   "train_seats": 212,
+   "train_wins": 72,
+   "train_win_rate": 0.3396
+  },
+  "puffer-4p-v4s": {
+   "train_seats": 118,
+   "train_wins": 37,
+   "train_win_rate": 0.3136
+  },
+  "puffer-4p-v5s": {
+   "train_seats": 131,
+   "train_wins": 41,
+   "train_win_rate": 0.313
+  },
+  "GoodSettler": {
+   "train_seats": 202,
+   "train_wins": 62,
+   "train_win_rate": 0.3069
+  },
+  "puffer-4p-v1n": {
+   "train_seats": 101,
+   "train_wins": 31,
+   "train_win_rate": 0.3069
+  }
+ },
+ "screen_sketch": {
+  "status": "sketch only; a separate predeclared DEV config with its own power block after a gate PASS, on fresh seeds drawn after training (scripts/check_seed_blocks.py, no overlap)",
+  "candidate": "Release 16 (planner_hybrid_158k_d12_ta_value: R15 + value-net trade answers) with only setup_net swapped to p15r (value_swap_seat setup_net swap; actions value net t15c unchanged), so any lift is attributable to placement",
+  "control": "Release 16 exactly",
+  "field": "F-crl (catanrl tight-batch field), candidate rotated through all seats on the same seed block",
+  "shared_control": "Can share the R16 control with a plain-p15 swap arm and the value-placement arm on one seed block: three candidates, one control, multiplicity 3 (Bonferroni alpha .05/3).",
+  "power_sketch": "paired per-seed SD planned at .27 (F-crl receipts .21-.22). Alone (alpha .05, one-sided LCB > 0, power .8 at +2 pp): n ~ ((1.645 + 0.84) x .27 / .02)^2 ~ 1,125 -> 1,152 seeds x 4 rotations = 9,216 games per matchup. Shared, multiplicity 3: z 2.13 -> ~1,608 -> 1,664 seeds (13,312 games per matchup). The final block comes from catan_ai.power.family_pass_probability at declaration and is enforced at admission."
+ },
+ "rows": {
+  "p15": "p15 / p15w ~13.09M rows (P1 roots 6.25M + new setup 6.84M)",
+  "replay_setup": "15,160 train rows in the root; 4,894 kept (11 strong bots, probe games excluded); test 2,872 rows of 359 games (never trained)",
+  "total": "~13.09M rows (+0.04%)"
+ },
+ "cost": {
+  "data": "None to produce (the root is sealed, #468). Launch step 1 copies ~3.5 MB to ultra. row_weights reads the root once more (seconds).",
+  "ram": "As p15: ~40 GB peak on ultra (4,894 more rows add ~15 MB). Ultra only.",
+  "mps": "As p15: ~2,900 s (~48 min) for 12 epochs + ~5-10 min loading; the 4.9k rows add ~0.04%.",
+  "gate": "minutes (P15's gate), plus the replay report ~2-3 min on one core (setup_audit.py ran ~10 s per net per 40 games; ~113 games x 3 nets).",
+  "total": "~1 h of ultra MPS and minutes of CPU; no game is played until the screen."
+ },
+ "order": [
+  "1. copy the replay root to ultra (launch step, not done at declaration): rsync -a <mini>/catan-ai-replays/runs/openhex-replay-full-setup/ ultra:~/catan-rank/runs/openhex-replay-full-setup/; then on ultra shasum -a 256 DONE.json must print the pinned done_sha256 and value_arms.check_roots(cfg, runs, ['replay_setup']) must pass (else stop)",
+  "2. the p15 roots setup-t13/t14a/t14b present and sealed (p15's own step 1)",
+  "3. train: value_arms.py --config experiments/p15r.json --arm p15r --runs runs --out runs/p15-v1 --device mps (after p15/p15w, never alongside an evaluator reading src/)",
+  "4. commit and review scripts/p15r_replay_report.py (its probe-parity check must pass with P1), then run P15's gate and the replay report",
+  "5. on PASS: predeclare the screen from screen_sketch with its own power block; on FAIL: record"
+ ],
+ "placement_oh_comparison": {
+  "placement_oh": "experiments/placement-oh.json (#130, merged 2026-12-11, Codex PASS @1e4c95c): P1 warm-start fine-tunes (lr 1e-4, batch 512) on the setup settlements of all 4p archive tables (openhex-rows-v1 games, no strong filter, bridge-reconstructed openhex-setup-rows-v1), with (p1oh_a) or without (p1oh_b) an equal on-policy sample; gated on held-out OpenHex setup AUC vs P1. Never ran: 2026-12-15 no openhex-setup-rows-v1 or placement-oh-v1 exists on the Mini or ultra and no receipt is in docs/results. (openhex-replay-data.json counts P1OH among the gates that consulted the 291 reused test games; that is conservative, the label stays.)",
+  "oh1_oh2": "value (actions-phase) net fine-tunes on all-table end-of-turn OpenHex rows: oh1a passed offline and failed in arena (#139), oh1b failed by forgetting; OH2 repeated on t12s/t12b.",
+  "how_p15r_differs": [
+   "from-scratch retrain on the full P15 corpus (13.1M rows), not a fine-tune: the replay rows are 0.04% of rows and 1.1% of loss mass, so there is no forgetting mechanism, and the end-of-turn non-inferiority and T14b gain gates still bind",
+   "strong bots only (train-split rule) instead of every seat of every table: the labels are outcomes of openings by bots that win 31-49%",
+   "native lockstep rows in the exact P15 setup format (Codex-reviewed #468), not the T9-era bridge reconstruct",
+   "aimed at the measured gap: the reports are the probe's 2nd-settlement pip give-up and agreement with strong bots, on games P15r never trained on",
+   "the strength test is a setup_net-only swap under R16 in F-crl on fresh seeds, so a lift is attributable to placement"
+  ]
+ },
+ "power_note": "An offline gate, not a game screen: no power block (as value-t15.json). The swap screen that follows declares one.",
+ "note": "Predeclared 2026-12-15 before any P15r training or gate and before any replay test row was scored by any setup net. Strong-bot rule and the bot list come from the train split only. Replay shards and weights stay local (third-party data, no committed weights)."
+}

@@ -18,6 +18,11 @@ as its declaration says:
 
 A root may declare its own ``validation_games`` (default ``common``'s), for roots with few games (OpenHex).
 
+A root may declare ``rows`` (P15r: OpenHex replay setup rows): ``bot_weight`` maps bot names of the root's sealed
+DONE.json ``bots`` list to a per-row weight multiplier (bots not named weigh 0 and are dropped) and
+``exclude_games`` lists train game indices whose rows are dropped. Bot indices only mean something under one
+DONE.json, so such a root must pin ``done_sha256``; see ``row_weights``.
+
 Validation rows are each root's last ``validation_games`` train games; the epoch is chosen on the validation
 rows of the ``selection`` roots only (end-of-turn rows of the original and on-policy data).
 
@@ -119,8 +124,11 @@ def check_roots(cfg, runs, names):
         pin = root.get('pin')
         if pin:  # Codex HOLD @66e1289: the declared dataset digest and its producing engine bind admission
             sealed = json.loads(done.read_text())
-            if 'arrays_sha256' not in pin and not {'game_ids_sha256', 'test_ids_sha256'} <= set(pin):
-                raise ValueError(f'{name}: a pin binds the arrays digest or the game and test id digests')
+            if 'arrays_sha256' not in pin and 'done_sha256' not in pin and \
+                    not {'game_ids_sha256', 'test_ids_sha256'} <= set(pin):
+                raise ValueError(f'{name}: a pin binds the DONE or arrays digest or the game and test id digests')
+            if 'done_sha256' in pin and sha256(done) != pin['done_sha256']:
+                raise ValueError(f'{name}: DONE.json differs from the pinned done_sha256')
             if 'arrays_sha256' in pin and sealed.get('arrays_sha256') != pin['arrays_sha256']:
                 raise ValueError(f'{name}: shard arrays differ from the pinned dataset digest')
             # a root predeclared before conversion (placement-oh) pins its game set instead of its unknown digest
@@ -129,7 +137,40 @@ def check_roots(cfg, runs, names):
                     raise ValueError(f'{name}: sealed {key} differs from the pin')
             if 'openhex_commit' in pin and (sealed.get('openhex') or {}).get('commit') != pin['openhex_commit']:
                 raise ValueError(f'{name}: shards were not produced on the pinned OpenHex engine')
+        if root.get('rows') and 'done_sha256' not in (pin or {}):
+            raise ValueError(f'{name}: per-row bot weights need a done_sha256 pin (bot indices are per DONE.json)')
         out[name] = (Path(runs) / root['shards'], decl['split'])
+    return out
+
+
+def row_weights(cfg, name, path):
+    """Per train row weight multiplier of a root that declares ``rows`` (None when it declares none).
+
+    ``bot_weight`` {bot name: multiplier} is resolved through the sealed DONE.json ``bots`` list (each name must be
+    listed exactly once); a row whose bot is not named, or whose game is in ``exclude_games``, gets 0 (dropped)."""
+    rows = cfg['roots'][name].get('rows')
+    if not rows:
+        return None
+    unknown = set(rows) - {'bot_weight', 'exclude_games', 'note'}
+    if unknown:
+        raise ValueError(f'{name}: undeclared rows keys {sorted(unknown)}')
+    names = [b['name'] for b in json.loads((Path(path) / 'DONE.json').read_text())['bots']]
+    table = np.zeros(len(names), np.float32)
+    for bot, w in rows['bot_weight'].items():
+        if names.count(bot) != 1:
+            raise ValueError(f'{name}: bot {bot!r} is not listed exactly once in DONE.json bots')
+        if not float(w) > 0:
+            raise ValueError(f'{name}: bot {bot!r} weight must be positive (leave a bot out to drop it)')
+        table[names.index(bot)] = float(w)
+    bot, game = [], []
+    for arrays in iter_shards(path, 'train', {}, ('bot',)):
+        bot.append(arrays['bot'])
+        game.append(arrays['game'])
+    bot, game = np.concatenate(bot).astype(np.int64), np.concatenate(game)
+    if len(bot) and (bot.min() < 0 or bot.max() >= len(names)):
+        raise ValueError(f'{name}: a row names a bot outside DONE.json bots')
+    out = table[bot]
+    out[np.isin(game, np.asarray(rows.get('exclude_games', []), game.dtype))] = 0.
     return out
 
 
@@ -144,7 +185,12 @@ def load(cfg, spec, roots, max_rows, seed):
     parts, ident = [], {}
     for name in spec['data']:
         path, split = roots[name]
-        d = ab.subsample(shards(path, 'train'), max_rows, seed)
+        d = shards(path, 'train')
+        scale = row_weights(cfg, name, path)
+        if scale is not None:
+            keep = np.flatnonzero(scale > 0)
+            d = {**{k: (v[keep] if isinstance(v, np.ndarray) else v) for k, v in d.items()}, 'scale': scale[keep]}
+        d = ab.subsample(d, max_rows, seed)
         if name in spec.get('sample', {}):
             d = ab.subsample(d, int(spec['sample'][name]), seed)
         lo, n = split['train']
@@ -153,7 +199,7 @@ def load(cfg, spec, roots, max_rows, seed):
         val = d['game'] >= lo + n - cfg['roots'][name].get('validation_games', cfg['common']['validation_games'])
         k = len(d['y'])
         parts.append((d['x'], d['y'], np.full(k, spec.get('phase', {}).get(name, 0), np.float32),
-                      np.full(k, spec.get('weight', {}).get(name, 1.0), np.float32), val,
+                      np.full(k, spec.get('weight', {}).get(name, 1.0), np.float32) * d.get('scale', 1.0), val,
                       np.full(k, name in cfg['selection'], bool)))
         ident[name] = {'identity': d['identity'], 'arrays_sha256': d['arrays_sha256'],
                        'done_sha256': sha256(Path(path) / 'DONE.json')}
@@ -166,6 +212,19 @@ def load_bounded(cfg, spec, roots, seed):
     # A sampled root keeps exactly the rows ab.subsample would (same generator, same draw over the root's rows).
     keeps = {name: np.sort(np.random.default_rng(seed).choice(sizes[name], int(k), replace=False))
              for name, k in spec.get('sample', {}).items() if int(k) < sizes[name]}
+    scales = {}
+    for name in spec['data']:
+        scale = row_weights(cfg, name, roots[name][0])
+        if scale is None:
+            continue
+        if name in spec.get('sample', {}):
+            raise ValueError(f'{name}: a root with per-row weights cannot also be sampled')
+        if len(scale) != sizes[name]:
+            raise ValueError(f'{name}: row weights cover {len(scale)} rows, sidecars declare {sizes[name]}')
+        keeps[name] = np.flatnonzero(scale > 0)
+        if not len(keeps[name]):
+            raise ValueError(f'{name}: per-row weights drop every row')
+        scales[name] = scale[keeps[name]]
     total = sum(len(keeps[name]) if name in keeps else sizes[name] for name in spec['data'])
     x = y = game = None
     phase, weight = np.empty(total, np.float32), np.empty(total, np.float32)
@@ -196,11 +255,13 @@ def load_bounded(cfg, spec, roots, seed):
         if g.min() < lo or g.max() >= lo + n:
             raise ValueError(f'{name}: train rows outside the declared split')
         phase[start:at] = spec.get('phase', {}).get(name, 0)
-        weight[start:at] = spec.get('weight', {}).get(name, 1.0)
+        weight[start:at] = spec.get('weight', {}).get(name, 1.0) * scales.get(name, 1.0)
         val[start:at] = g >= lo + n - cfg['roots'][name].get('validation_games', cfg['common']['validation_games'])
         select[start:at] = name in cfg['selection']
         ident[name] = {'identity': info['identity'], 'arrays_sha256': info['arrays_sha256'],
                        'done_sha256': sha256(Path(path) / 'DONE.json')}
+        if name in scales:
+            ident[name]['rows_kept'] = int(at - start)
     return [x, y, phase, weight, val, select], ident
 
 
