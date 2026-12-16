@@ -17,9 +17,14 @@ Writes one receipt per matchup (``<out>/<matchup>.json``) and ``<out>/summary.js
 ``tools/openhex/arena.py`` for seat specs, rotation, health and the paired analysis. Exit status 1 when
 any game is unhealthy (a rejected action, bridge error, crash or failed audit), 2 on a refused pairing, merge,
 verdict or DEV admission (``tools.openhex.arena.admit``: pinned artifacts, every seat loads, declared
-power), 3 when an output path already exists (checked before any game; every receipt, merge and pairing is
+power; a ``control_bank`` declaration also refuses on a bank miss, see ``scripts/control_bank.py``), 3 when an output path already exists (checked before any game; every receipt, merge and pairing is
 published exclusively through ``scripts/artifact_guard.publish``, so a retry never replaces a completed one).
 A config whose ``status`` is not ``ready`` is refused (declarations such as the calibration run).
+
+A DEV declaration with ``control_bank: {path, sha256, control, canary_seeds, max_screens, use}`` never plays its
+banked control matchup: the run plays the other matchups plus a canary replay of ``canary_seeds`` control seeds
+(``<control>.canary.json``, by shard 0), and ``--verdict`` pairs the candidates against the bank's games of the
+same seeds (``docs/CONTROL_BANK.md``).
 """
 from __future__ import annotations
 
@@ -189,16 +194,59 @@ def _write(path: Path, data: dict) -> None:
     publish(path, lambda tmp: Path(tmp).write_text(text))
 
 
+def _open_bank(config: dict):
+    """(plan, bank) of a declaration with ``control_bank`` (scripts/control_bank.py), else None; refuses on any
+    pin, K, seed-coverage or seat mismatch."""
+    from scripts.control_bank import open_bank
+    return open_bank(config, ROOT)
+
+
+def _play_canary(config: dict, sha: str, block: dict, bank: dict, admission: dict | None, workers: int) -> dict:
+    """Replay the declaration's canary sample of the banked control fresh, under this run's admission."""
+    from catan_ai.engine import BACKEND
+    from scripts.control_bank import CANARY_KIND, canary_seeds, compare_rows, lookup
+    from scripts.openhex_build import verify
+    from tools.openhex.arena import run_games, source_revision
+    control = next(m for m in config['matchups'] if m['name'] == block['control'])
+    first, count = config['seeds']
+    seeds = canary_seeds(sha, list(range(first, first + count)), block['canary_seeds'])
+    specs = [control['candidate'], *control['opponents']]
+    max_actions = int(config.get('max_actions', 5000))
+    rows = [row for row, _ in run_games([(s, r, specs, max_actions) for s in seeds for r in range(4)], workers)]
+    return {'kind': CANARY_KIND, 'config_sha256': sha, 'bank_sha256': block['sha256'], 'bank': bank['name'],
+            'matchup': {'name': control['name'], 'candidate': control['candidate'],
+                        'opponents': list(control['opponents'])},
+            'seeds': seeds, 'source': source_revision(), 'openhex': verify(), 'engine_backend': BACKEND,
+            'admission': admission, 'comparison': compare_rows(lookup(bank, seeds), rows), 'per_game': rows}
+
+
 def run(config_path: Path, out: Path, workers: int, shard: tuple[int, int], only: list[str] | None, quiet: bool) -> int:
+    from scripts.control_bank import BankRefused, check_identity, control_identity, pre_game_stand_in
     config, sha = load_config(config_path)
     if config.get('status', 'ready') != 'ready':
         print(f'refused: {config_path} has status {config["status"]!r} (declaration only)', file=sys.stderr)
         return 2
-    selected = [m for m in config['matchups'] if not only or m['name'] in only]
-    refuse_existing(out / 'summary.json', *(out / f'{m["name"]}.json' for m in selected))
+    try:
+        banked = _open_bank(config)
+    except BankRefused as exc:
+        print(f'refused: {config_path}: {exc}', file=sys.stderr)
+        return 2
+    skip = banked[0]['control'] if banked else None
+    if skip and only and skip in only:
+        print(f'refused: {skip} is served from the control bank; it is never played in this declaration',
+              file=sys.stderr)
+        return 2
+    selected = [m for m in config['matchups'] if (not only or m['name'] in only) and m['name'] != skip]
+    canary_path = out / f'{skip}.canary.json' if skip and shard[0] == 0 else None
+    refuse_existing(out / 'summary.json', *(out / f'{m["name"]}.json' for m in selected),
+                    *([canary_path] if canary_path else []))
     try:
         admission = admit_with_tiles(config)   # DEV declarations only: pinned artifacts, policy identities, power
-    except AdmissionRefused as exc:
+        if banked:   # a bank miss refuses before any game (the catanrl probe is compared again in the verdict)
+            control = next(m for m in config['matchups'] if m['name'] == skip)
+            check_identity(banked[1], control_identity(pre_game_stand_in(control, admission, config)),
+                           ignore=('catanrl',))
+    except (AdmissionRefused, BankRefused) as exc:
         print(f'refused: {config_path}: {exc}', file=sys.stderr)
         return 2
     log = None if quiet else (lambda msg: print(msg, file=sys.stderr, flush=True))
@@ -212,9 +260,43 @@ def run(config_path: Path, out: Path, workers: int, shard: tuple[int, int], only
         summary['source'], summary['openhex'] = receipt['source'], receipt['openhex']
         summary['engine_backend'] = receipt['engine_backend']
         healthy &= receipt['unhealthy'] == 0
+    if canary_path:   # shard 0 (or the unsharded run) replays the whole canary sample once
+        canary = _play_canary(config, sha, banked[0], banked[1], admission, workers)
+        _write(canary_path, canary)
+        summary['canary'] = {k: v for k, v in canary['comparison'].items() if k != 'differing'}
+        healthy &= canary['comparison']['identical']
     _write(out / 'summary.json', summary)
     print(json.dumps(summary, indent=2))
     return 0 if healthy else 1
+
+
+def banked_verdict(config: dict, config_sha: str, receipt_dir: Path, receipts: dict[str, dict]) -> dict:
+    """``verdict`` of a banked declaration: the banked control receipt is rebuilt from the bank and the screen's own
+    candidate receipt (``control_bank.banked_receipt``) once the bank pin, the control identity (catanrl included)
+    and the canary replay all check out. Refuses (PairingRefused) on a fresh control receipt next to a bank, a
+    missing canary, any identity mismatch, any missing seed or any canary game that differs."""
+    from scripts.control_bank import BankRefused, banked_receipt, check_canary
+    try:
+        block, bank = _open_bank(config)
+        name = block['control']
+        if name in receipts:
+            raise BankRefused(f'{name} is served from the bank, but a played {name}.json is in {receipt_dir}')
+        gate = next(g for g in config['gates'] if g['control'] == name)
+        if gate['candidate'] not in receipts:
+            raise BankRefused(f'receipt {gate["candidate"]!r} missing')
+        template = receipts[gate['candidate']]
+        canary_path = receipt_dir / f'{name}.canary.json'
+        if not canary_path.exists():
+            raise BankRefused(f'the canary receipt {canary_path} is missing')
+        canary = check_canary(bank, block, json.loads(canary_path.read_text()), config_sha, template)
+        control = next(m for m in config['matchups'] if m['name'] == name)
+        receipts = {**receipts, name: banked_receipt(bank, block, template, control)}
+    except BankRefused as exc:
+        raise PairingRefused(str(exc)) from exc
+    result = verdict(config, receipts)
+    result['control_bank'] = {'name': bank['name'], 'sha256': block['sha256'], 'control': name, 'use': block['use'],
+                              'max_screens': block['max_screens'], 'canary': canary}
+    return result
 
 
 def main(argv=None) -> int:
@@ -265,13 +347,14 @@ def _dispatch(parser, args) -> int:
     if args.verdict:
         if args.out:
             refuse_existing(args.out)
-        config, _ = load_config(args.verdict[0])
+        config, config_sha = load_config(args.verdict[0])
         names = {g[k] for g in [*(config.get('gates') or []), *(config.get('reported') or [])]
                  for k in ('candidate', 'control')}
         receipts = {n: json.loads((args.verdict[1] / f'{n}.json').read_text())
                     for n in sorted(names) if (args.verdict[1] / f'{n}.json').exists()}
         try:
-            result = verdict(config, receipts)
+            result = (banked_verdict(config, config_sha, args.verdict[1], receipts) if 'control_bank' in config
+                      else verdict(config, receipts))
         except PairingRefused as exc:
             print(f'verdict refused: {exc}', file=sys.stderr)
             return 2
@@ -296,14 +379,23 @@ def _dispatch(parser, args) -> int:
         out, shards = args.merge[0], args.merge[1:]
         if not shards:
             parser.error('--merge OUT SHARD_DIR [SHARD_DIR ...]')
-        names = sorted({p.name for d in shards for p in d.glob('*.json') if p.name != 'summary.json'})
-        refuse_existing(*(out / name for name in names))
+        names = sorted({p.name for d in shards for p in d.glob('*.json')
+                        if p.name != 'summary.json' and not p.name.endswith('.canary.json')})
+        canaries = sorted(p for d in shards for p in d.glob('*.canary.json'))
+        refuse_existing(*(out / name for name in names), *(out / p.name for p in canaries))
+        if len({p.name for p in canaries}) != len(canaries):
+            print('merge refused: a canary receipt in more than one shard', file=sys.stderr)
+            return 2
         try:
             merged_all = {name: merge([json.loads((d / name).read_text()) for d in shards]) for name in names}
         except PairingRefused as exc:
             print(f'merge refused: {exc}', file=sys.stderr)
             return 2
         healthy = True
+        for path in canaries:   # played once, by shard 0; copied unchanged
+            canary = json.loads(path.read_text())
+            _write(out / path.name, canary)
+            healthy &= canary['comparison']['identical']
         for name, merged in merged_all.items():
             _write(out / name, merged)
             healthy &= merged['unhealthy'] == 0

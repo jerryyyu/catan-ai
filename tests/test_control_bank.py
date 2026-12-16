@@ -1,0 +1,280 @@
+"""Shared control bank (scripts/control_bank.py, scripts/openhex_arena.py ``control_bank``): an identity mismatch, a
+missing seed, a tampered bank and a differing canary all refuse; a verdict against banked controls equals the verdict
+against the same controls played fresh; and a banked control replays bit-identically from real arena games.
+
+Synthetic receipts need no engine; the replay test plays the pinned reference engine with cheap seats
+(``ours:heuristic``, ``ours:random``, native random bots) and skips when ``runs/external/openhex`` is absent.
+"""
+import copy
+import hashlib
+import json
+import random
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / 'scripts'))
+
+from scripts import control_bank as cb  # noqa: E402
+from scripts import openhex_arena  # noqa: E402
+from tools.openhex import arena  # noqa: E402
+from tools.openhex.client import REFERENCE  # noqa: E402
+
+needs_reference = pytest.mark.skipif(not (REFERENCE / 'openhex' / 'engine.py').exists(),
+                                     reason='runs/external/openhex absent (scripts/openhex_build.py)')
+
+DEV = ROOT / 'experiments' / 'openhex-tuned-dev.json'
+SEAL = {'artifacts': {'clone': {'stem': 'runs/clone', 'npz_sha256': 'n', 'meta_sha256': 'm'}},
+        'economic': {'backend': 'cython', 'model_hash': 'e' * 64},
+        'policies': {'ours:planner_pv2_tiles_va_t9': {'policy': 'planner_pv2_tiles_va_t9', 'model_hash': 'e' * 64}},
+        'power': {'seeds': 600}}
+
+
+def _rows(specs, shares, seed_salt=0):
+    rows = []
+    for seed, share in shares.items():
+        wins = round(4 * share)
+        for r in range(4):
+            won = r < wins
+            rows.append({'seed': seed, 'rotation': r, 'candidate_position': r, 'candidate_won': won, 'healthy': True,
+                         'truncated': False, 'crash': None, 'winner_position': r if won else (r + 1) % 4,
+                         'turns': 80 + (seed + seed_salt) % 7, 'actions': 500, 'vp': [10, 7, 6, 5],
+                         'turn_order': ['blue', 'red', 'orange', 'white'], 'seats': arena.seat_assignment(specs, r),
+                         'winner_spec': None, 'rejected': [0] * 4, 'bridge_errors': [0] * 4, 'fallbacks': [0] * 4,
+                         'defaults': [0] * 4, 'audit_failures': 0, 'decisions_ours': 100, 'reply_fallbacks': [0] * 4,
+                         'action_trace_sha256': hashlib.sha256(f'{seed}-{r}-{seed_salt}'.encode()).hexdigest(),
+                         'seconds': 1.0, 'diagnostics': [[], [], [], []]})
+    return rows
+
+
+def _receipt(config, name, shares, seal=SEAL, p95=40.0, salt=0):
+    """A synthetic sealed DEV receipt of the declared matchup ``name``, shaped as run_matchup writes it."""
+    m = next(m for m in config['matchups'] if m['name'] == name)
+    rows = _rows([m['candidate'], *m['opponents']], shares, salt)
+    r = {'kind': 'openhex-arena', 'schema': arena.SCHEMA, 'config': config, 'config_sha256': 'c' * 64,
+         'matchup': {'name': name, 'candidate': m['candidate'], 'opponents': list(m['opponents'])},
+         'seeds': config['seeds'], 'shard': [0, 1], 'source': {'head': 'a' * 40, 'dirty': False},
+         'engine_backend': 'cython', 'openhex': {'commit': 'o'}, 'state_copy': 'typed-v1', 'python_hash_seed': '0',
+         'ladder_config': {'victory_points': 10}, 'max_actions': 5000, 'admission': copy.deepcopy(seal),
+         'think_ms_ours': {'n': 10, 'p50': 1.0, 'p95': p95, 'max': p95}, 'per_game': rows}
+    r.update(arena.summarize(rows))
+    return r
+
+
+def _config(first, count, name='screen'):
+    config, _ = arena.load_config(DEV)
+    return dict(config, name=name, seeds=[first, count], reported=[])
+
+
+def _shares(seeds, rng):
+    return {s: rng.choice([0, .25, .5]) for s in seeds}
+
+
+@pytest.fixture
+def world(tmp_path):
+    """A sealed bank of the f1-t9 control over 900 seeds (from a past screen), and a 600-seed banked screen on its head."""
+    rng = random.Random(11)
+    past = _config(9710000, 900, name='past-screen')
+    ctrl = _shares(range(9710000, 9710900), rng)
+    source = _receipt(past, 'f1-t9', ctrl)
+    raw = json.dumps(source).encode()
+    bank = cb.build([('runs/past/f1-t9.json', source, hashlib.sha256(raw).hexdigest())], 'test-bank', max_screens=3)
+    path = tmp_path / 'bank.json'
+    path.write_text(json.dumps(bank))
+    sha = hashlib.sha256(path.read_bytes()).hexdigest()
+    screen = _config(9710000, 600)
+    screen['control_bank'] = {'path': str(path), 'sha256': sha, 'control': 'f1-t9', 'canary_seeds': 32,
+                              'max_screens': 3, 'use': 1}
+    return {'bank': bank, 'path': path, 'sha': sha, 'screen': screen, 'ctrl': ctrl, 'past': past}
+
+
+def _canary(world, config_sha, admission=SEAL, tamper=False):
+    block, bank = world['screen']['control_bank'], world['bank']
+    first, count = world['screen']['seeds']
+    seeds = cb.canary_seeds(config_sha, list(range(first, first + count)), block['canary_seeds'])
+    rows = copy.deepcopy(cb.lookup(bank, seeds))
+    if tamper:
+        rows[5]['vp'] = [9, 10, 6, 5]
+    return {'kind': cb.CANARY_KIND, 'config_sha256': config_sha, 'bank_sha256': block['sha256'],
+            'matchup': {'name': 'f1-t9'}, 'seeds': seeds, 'source': {'head': 'a' * 40, 'dirty': False},
+            'openhex': {'commit': 'o'}, 'engine_backend': 'cython', 'admission': copy.deepcopy(admission),
+            'per_game': rows}
+
+
+# ------------------------------------------------------------------------------------------------- refusals
+def test_an_identity_mismatch_is_a_bank_miss(world):
+    block, bank = cb.open_bank(world['screen'])
+    control = next(m for m in world['screen']['matchups'] if m['name'] == 'f1-t9')
+    cand = _receipt(world['screen'], 'f1-oh', _shares(range(9710000, 9710600), random.Random(2)))
+    assert cb.banked_receipt(bank, block, cand, control)['games'] == 2400
+    changes = {
+        'economic': lambda r: r['admission']['economic'].update(model_hash='f' * 64),
+        'seats': lambda r: r['admission']['policies']['ours:planner_pv2_tiles_va_t9'].update(value_npz_sha256='v'),
+        'artifacts[runs/clone]': lambda r: r['admission']['artifacts']['clone'].update(npz_sha256='other'),
+        'tiles': lambda r: r['admission'].update(tiles={'tiles_dtype': 'float32', 'tiles_accel': True,
+                                                        'tiles_binary_sha256': 'b', 'identities': {}}),
+        'engine_backend': lambda r: r.update(engine_backend='python'),
+        'max_actions': lambda r: r.update(max_actions=4000),
+        'openhex': lambda r: r.update(openhex={'commit': 'other'}),
+    }
+    for field, change in changes.items():
+        other = copy.deepcopy(cand)
+        change(other)
+        with pytest.raises(cb.BankRefused, match=rf'bank miss.*{field.split("[")[0]}'):
+            cb.banked_receipt(bank, block, other, control)
+    # A screen may declare more artifacts (its candidate's), never fewer or different banked ones.
+    more = copy.deepcopy(cand)
+    more['admission']['artifacts']['cand'] = {'stem': 'runs/cand', 'npz_sha256': 'x', 'meta_sha256': 'y'}
+    assert cb.banked_receipt(bank, block, more, control)['games'] == 2400
+    # Other control seats than the bank's refuse when the bank is opened, before any game.
+    swapped = copy.deepcopy(world['screen'])
+    swapped['matchups'] = [dict(m, opponents=['native:random'] * 3) if m['name'] == 'f1-t9' else m
+                           for m in swapped['matchups']]
+    with pytest.raises(cb.BankRefused, match='bank miss'):
+        cb.open_bank(swapped)
+
+
+def test_missing_seeds_refuse(world):
+    with pytest.raises(cb.BankRefused, match='lacks 1 of 2 seeds'):
+        cb.lookup(world['bank'], [9710899, 9710900])
+    beyond = dict(world['screen'], seeds=[9710000, 1000])   # 100 seeds past the bank
+    with pytest.raises(cb.BankRefused, match='lacks 100 of 1000 seeds'):
+        cb.open_bank(beyond)
+    inside = dict(world['screen'], seeds=[9710100, 600])    # held, but not the bank's head: a chosen sub-block
+    with pytest.raises(cb.BankRefused, match='starts at the bank'):
+        cb.open_bank(inside)
+
+
+def test_a_tampered_bank_refuses(world):
+    path, sha = world['path'], world['sha']
+    assert cb.load(path, sha)['name'] == 'test-bank'
+    bank = json.loads(path.read_text())
+    bank['rows'][0]['candidate_won'] = not bank['rows'][0]['candidate_won']
+    path.write_text(json.dumps(bank))
+    with pytest.raises(cb.BankRefused, match='not the pinned'):
+        cb.load(path, sha)
+    # Re-pinning the edited file does not help: the content no longer matches its seal.
+    with pytest.raises(cb.BankRefused, match='does not match its seal'):
+        cb.load(path, hashlib.sha256(path.read_bytes()).hexdigest())
+    unsealed = dict(json.loads(path.read_text()), status='RUNNING')
+    path.write_text(json.dumps(unsealed))
+    with pytest.raises(cb.BankRefused, match='not a sealed'):
+        cb.load(path, hashlib.sha256(path.read_bytes()).hexdigest())
+    with pytest.raises(cb.BankRefused, match='missing'):
+        cb.load(path.with_name('absent.json'), sha)
+
+
+def test_build_refuses_differing_identities_and_nondeterministic_duplicates():
+    rng = random.Random(3)
+    past = _config(9710000, 200)
+    a = _receipt(past, 'f1-t9', _shares(range(9710000, 9710200), rng))
+    other_seal = copy.deepcopy(SEAL)
+    other_seal['economic']['model_hash'] = 'f' * 64
+    b = _receipt(past, 'f1-t9', _shares(range(9710000, 9710200), rng), seal=other_seal)
+    with pytest.raises(cb.BankRefused, match='identity differs'):
+        cb.build([('a', a, 'x'), ('b', b, 'y')], 'bad')
+    same_games = _receipt(past, 'f1-t9', {s: .25 for s in range(9710000, 9710200)})
+    changed = _receipt(past, 'f1-t9', {s: .25 for s in range(9710000, 9710200)}, salt=1)   # other trace hashes
+    with pytest.raises(cb.BankRefused, match='not deterministic'):
+        cb.build([('a', same_games, 'x'), ('b', changed, 'y')], 'bad')
+    assert cb.build([('a', same_games, 'x'), ('b', copy.deepcopy(same_games), 'y')], 'ok')['games'] == 800
+    dirty = copy.deepcopy(a)
+    dirty['source']['dirty'] = True
+    with pytest.raises(cb.BankRefused, match='dirty'):
+        cb.build([('d', dirty, 'x')], 'bad')
+
+
+def test_the_plan_is_validated(world):
+    base = world['screen']
+    for change, match in ((dict(canary_seeds=8), 'canary_seeds'), (dict(use=4), 'outside 1..max_screens'),
+                          (dict(control='f1-oh'), 'never the candidate'), (dict(control='nope'), 'not a declared')):
+        with pytest.raises(cb.BankRefused, match=match):
+            cb.plan(dict(base, control_bank=dict(base['control_bank'], **change)))
+    with pytest.raises(cb.BankRefused, match='max_screens 2'):
+        cb.open_bank(dict(base, control_bank=dict(base['control_bank'], max_screens=2, use=1)))
+    with pytest.raises(cb.BankRefused, match='DEV declarations only'):
+        cb.plan(dict(base, role='report'))
+
+
+# ------------------------------------------------------------------------------------------------- banked == fresh
+def test_banked_verdict_equals_the_fresh_verdict(world, tmp_path):
+    screen = world['screen']
+    seeds = range(9710000, 9710600)
+    ctrl = {s: world['ctrl'][s] for s in seeds}
+    cand = {s: min(1.0, v + (.25 if i % 4 == 0 else 0)) for i, (s, v) in enumerate(ctrl.items())}
+    # The control shares are the bank's source screen's; the candidate adds +6.25 pp.
+    fresh_config = {k: v for k, v in screen.items() if k != 'control_bank'}
+    fresh = arena.verdict(fresh_config, {'f1-oh': _receipt(fresh_config, 'f1-oh', cand),
+                                         'f1-t9': _receipt(fresh_config, 'f1-t9', ctrl)})
+    config_path = tmp_path / 'screen.json'
+    config_path.write_text(json.dumps(screen))
+    config, sha = arena.load_config(config_path)
+    out = tmp_path / 'receipts'
+    out.mkdir()
+    (out / 'f1-oh.json').write_text(json.dumps(_receipt(config, 'f1-oh', cand)))
+    (out / 'f1-t9.canary.json').write_text(json.dumps(_canary(world, sha)))
+    assert openhex_arena.main(['--verdict', str(config_path), str(out), '--out', str(tmp_path / 'v.json')]) == 0
+    banked = json.loads((tmp_path / 'v.json').read_text())
+    assert banked['verdict'] == fresh['verdict'] == 'PASS'
+    assert banked['gates'] == fresh['gates']
+    assert banked['control_bank']['canary']['identical'] and banked['control_bank']['canary']['games'] == 128
+    # The same receipts with a canary that differs from the bank, or without a canary, refuse.
+    (out / 'f1-t9.canary.json').unlink()
+    assert openhex_arena.main(['--verdict', str(config_path), str(out)]) == 2
+    (out / 'f1-t9.canary.json').write_text(json.dumps(_canary(world, sha, tamper=True)))
+    assert openhex_arena.main(['--verdict', str(config_path), str(out)]) == 2
+    # A played control next to a bank is ambiguous and refuses.
+    (out / 'f1-t9.canary.json').write_text(json.dumps(_canary(world, sha)))
+    (out / 'f1-t9.json').write_text(json.dumps(_receipt(config, 'f1-t9', ctrl)))
+    assert openhex_arena.main(['--verdict', str(config_path), str(out)]) == 2
+
+
+def test_the_runner_refuses_a_bank_miss_before_any_game(world, tmp_path, monkeypatch):
+    screen = dict(world['screen'], control_bank=dict(world['screen']['control_bank'], sha256='0' * 64))
+    path = tmp_path / 'screen.json'
+    path.write_text(json.dumps(screen))
+    monkeypatch.setattr(openhex_arena, 'admit_with_tiles', lambda c: pytest.fail('admitted past a bad bank pin'))
+    monkeypatch.setattr(openhex_arena, 'run_matchup', lambda *a, **k: pytest.fail('played past a bad bank pin'))
+    assert openhex_arena.main(['--config', str(path), '--out', str(tmp_path / 'o'), '--quiet']) == 2
+    good = tmp_path / 'good.json'
+    good.write_text(json.dumps(world['screen']))
+    assert openhex_arena.main(['--config', str(good), '--out', str(tmp_path / 'o'), '--matchup', 'f1-t9',
+                               '--quiet']) == 2
+
+
+@needs_reference
+def test_a_banked_control_replays_bit_identically_and_pairs_like_a_fresh_one(tmp_path):
+    """Real games: bank a control receipt, replay its seeds fresh, and pair a candidate against both."""
+    opponents = ['native:random', 'ours:random', 'native:random']
+    config = {'kind': 'openhex-arena', 'name': 'bank-replay', 'status': 'ready', 'seeds': [41, 3], 'max_actions': 5000,
+              'matchups': [{'name': 'cand', 'candidate': 'ours:random', 'opponents': opponents},
+                           {'name': 'ctl', 'candidate': 'ours:heuristic', 'opponents': opponents}],
+              'analysis': {'alpha': .05, 'variance_floor': .25}}
+    ctl, cand_m = config['matchups'][1], config['matchups'][0]
+    source = arena.run_matchup(config, 's', ctl, workers=2)
+    source['source'] = {**source['source'], 'dirty': False}   # the builder banks only clean-tree receipts
+    bank = cb.build([('ctl.json', source, 'x')], 'replay-bank', max_screens=1)
+    rows = [row for row, _ in arena.run_games([(s, r, [ctl['candidate'], *opponents], 5000)
+                                               for s in (41, 42, 43) for r in range(4)], workers=1)]
+    replayed = cb.compare_rows(cb.lookup(bank, [41, 42, 43]), rows)
+    assert replayed == {'identical': True, 'games': 12, 'differing': [], 'differing_games': 0}
+    fresh_ctl = arena.run_matchup(config, 's', ctl, workers=1)
+    cand = arena.run_matchup(config, 's', cand_m, workers=1)
+    banked_ctl = cb.banked_receipt(bank, {'sha256': 'x', 'path': 'p'}, cand, ctl)
+    assert [cb.outcome(r) for r in banked_ctl['per_game']] == [cb.outcome(r) for r in fresh_ctl['per_game']]
+    assert arena.pair(cand, banked_ctl)['paired'] == arena.pair(cand, fresh_ctl)['paired']
+    other = dict(ctl, opponents=['native:random'] * 3)
+    with pytest.raises(cb.BankRefused, match='bank miss'):
+        cb.banked_receipt(bank, {'sha256': 'x', 'path': 'p'}, cand, other)
+
+
+def test_the_pilot_is_predeclared_and_refused_until_ready(tmp_path, capsys):
+    pilot = json.loads((ROOT / 'experiments' / 'control-bank-pilot-r16.json').read_text())
+    assert pilot['status'] == 'predeclared' and pilot['seeds'] == [17900000, 256]
+    assert set(pilot['bar']) == {'PASS', 'FAIL', 'MISS'} and len(pilot['control_bank']['sha256']) == 64
+    assert cb.main(['replay', str(ROOT / 'experiments' / 'control-bank-pilot-r16.json'),
+                    '--out', str(tmp_path / 'replay.json')]) == 2
+    assert 'not a ready' in capsys.readouterr().err and not (tmp_path / 'replay.json').exists()
