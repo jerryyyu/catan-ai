@@ -38,10 +38,13 @@ def adapt(bot, name, variant):
     if info != dict(tiles_dtype='float64', setup_dtype='float64',
                     tiles_kernel='numpy', setup_kernel='numpy') or not bot.enabled:
         raise ValueError(info)
-    if variant not in ('stock', 'lazy'):
+    if variant not in ('stock', 'lazy', 'native'):
         raise ValueError(variant)
     if variant != 'stock':
         bot.__class__ = candidate(type(bot))
+    if variant == 'native':
+        from scripts.vpto_perf_prod_native import attach
+        attach(bot)
     return bot, actual_identity(bot, name, variant)
 
 
@@ -49,6 +52,7 @@ def actual_identity(bot, name, variant):
     from catan_ai.arena_tiles import identity
     from scripts.vpto_perf_picker import LazyPicker, ServingPlanner
     from catan_ai.devcard_planner import DevCardMixin
+    from scripts.vpto_perf_prod_native import NativeScoring
     info = identity(bot)
     d12 = name == 'planner_hybrid_158k_d12'
     if (name not in ('planner_hybrid_158k', 'planner_hybrid_158k_d12')
@@ -56,6 +60,9 @@ def actual_identity(bot, name, variant):
             or (d12 and not (bot.D1 and bot.D2))
             or not bot.enabled or not bot.ranking or bot.model.training
             or isinstance(bot, LazyPicker) != (variant != 'stock')
+            or isinstance(bot, NativeScoring) != (variant == 'native')
+            or (variant == 'native' and (bot.joint_native.digest != bot.joint_sha256
+                                         or not bot.joint_native.has_accelerate))
             or next(bot.model.parameters()).device.type != 'cpu'
             or info != dict(tiles_dtype='float64', setup_dtype='float64',
                             tiles_kernel='numpy', setup_kernel='numpy')):
@@ -81,6 +88,11 @@ def digest(data):
 def counters(bots):
     seats = list(bots)
     counts = {}
+    if any(hasattr(b, 'joint_native') for b in seats):
+        counts['native_calls'] = [b.native_calls for b in seats]
+        counts['binaries'] = [b.joint_native.receipt['binary_sha256'] for b in seats]
+        if len({id(b.joint_native) for b in seats}) != len(seats):
+            raise ValueError('shared native model')
     counts['seats'] = [dict(planner=type(b).__name__, model=type(b.model).__name__,
                             d1=getattr(b, 'D1', False), d2=getattr(b, 'D2', False)) for b in seats]
     return counts
@@ -171,9 +183,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('path', choices=['solo', 'ladder'])
     parser.add_argument('--pairs', type=int, choices=range(1, 9), default=2)
-    parser.add_argument('--board', action='store_true', help='compare lazy vs lazy with public geometry reuse')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--native', action='store_true', help='compare lazy vs lazy with #498 scores')
+    mode.add_argument('--board', action='store_true', help='compare lazy vs lazy with public geometry reuse')
     args = parser.parse_args()
     variants = ('stock', 'lazy')
+    if args.native:
+        variants = ('lazy', 'native')
     if args.board:
         if args.path != 'ladder':
             parser.error('--board requires ladder')
@@ -204,6 +220,18 @@ def main():
     bot.choose(api.Observation.for_policy(game, game.current, bot), game.current)
     warm_identity = info
     print(json.dumps(dict(first_load_s=loaded-start, setup_s=perf_counter()-loaded, identity=info)), flush=True)
+    if args.native:
+        from tools.openhex import u158_accel
+        # Build once outside measured pairs and separate native initialization from cold stock load.
+        u158_accel.ensure_built()
+        t = perf_counter()
+        probe, pin = seat(name, 0, 'native')
+        elapsed = perf_counter() - t
+        build = u158_accel.verify_build()
+        if pin != warm_identity or probe.joint_native.receipt != build:
+            raise ValueError('native probe mismatch')
+        print(json.dumps(dict(native_init_s=elapsed, build=build)), flush=True)
+        del probe
     rows = {v: [] for v in variants}
     ratios = []
     for i in range(args.pairs):
@@ -219,6 +247,9 @@ def main():
                 reuse.update(board_hits=cache.hits, board_misses=cache.misses)
             else:
                 info, replay, reuse = run(seed, variant, samples)
+            if variant == 'native' and (min(reuse['native_calls']) < 1
+                                        or set(reuse['binaries']) != {build['binary_sha256']}):
+                raise ValueError('inactive or wrong native backend')
             if info != warm_identity:
                 raise ValueError('warm identity mismatch')
             row = dict(seed=seed, variant=variant, identity=info, replay=replay, samples=samples, reuse=reuse,
@@ -239,6 +270,8 @@ def main():
         overall[v] = dict(decisions=len(ms), decisions_s=1000*len(ms)/sum(ms),
                           ms=np.percentile(ms, [50, 95, 99]).tolist(),
                           games_s=len(rows[v])/sum(row['wall'] for row in rows[v]))
+    if args.native and u158_accel.verify_build() != build:
+        raise ValueError('native binary changed')
     paired = paired_stats(*(rows[v] for v in variants))
     print(json.dumps(dict(overall=overall, paired=paired, **{v: summarize(rows[v]) for v in variants},
                           decision_speedups=ratios, mean_ci95=ci)))

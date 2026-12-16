@@ -45,22 +45,29 @@ def test_private_redeal_matches_stock_and_is_legal(position, path):
     assert actions[0] in game.legal_actions(actor)
 
 
-@pytest.mark.parametrize('variant', ['lazy'])
+@pytest.mark.parametrize('variant', ['lazy', 'native'])
 def test_inference_fault_restores_solo_state(position, monkeypatch, variant):
     from catan_ai import api
     from scripts.vpto_perf_prod import seat
     game, actor, views = position
+    if variant == 'native':
+        backend = pytest.importorskip('tools.openhex.u158_accel')
+        if not backend.ensure_built()['accelerate']:
+            pytest.skip('requires Accelerate')
     bot, _ = seat(api.SERVED_POLICY, 5, variant)
     control = api.make_policy(api.T12S_POLICY, 5)
     expected = control.choose(views[0], actor)
     calls = []
 
-    def fail(*args):
+    def fail(*args, **kwargs):
         calls.append(True)
         bot.rng.random()
         raise RuntimeError('injected joint inference failure')
 
-    monkeypatch.setattr(bot.model, 'encode', fail)
+    if variant == 'native':
+        monkeypatch.setattr(backend, 'model_scores', fail)
+    else:
+        monkeypatch.setattr(bot.model, 'encode', fail)
     session = api.Session(game, (actor + 1) % 4, {actor: bot}, metadata={'opponent': api.SERVED_POLICY})
     with pytest.raises(RuntimeError, match='decision cap'):
         api.advance_bots(session, decision_cap=1)
@@ -108,3 +115,23 @@ def test_paired_stats_whole_game_resampling():
                     dict(wall=float('inf')), dict(samples=[('actions', -1.)])):
         with pytest.raises(ValueError):
             paired_stats(a, [dict(b[0], **changes), b[1]])
+
+
+@pytest.mark.parametrize('path', ['solo', 'ladder'])
+def test_native_private_redeal_and_backend(position, path):
+    from catan_ai import api
+    from scripts import openhex_daemon as daemon
+    from scripts.vpto_perf_prod import seat, actual_identity
+    backend = pytest.importorskip('tools.openhex.u158_accel')
+    if not backend.ensure_built()['accelerate']:
+        pytest.skip('requires Accelerate')
+    game, actor, views = position
+    name = api.SERVED_POLICY if path == 'solo' else daemon.LADDER_SEATS[daemon.LADDER_RELEASE][0]
+    expected = seat(name, 5, 'stock')[0].choose(views[0], actor)
+    for view in views:
+        bot, info = seat(name, 5, 'native')
+        assert bot.choose(view, actor) == expected
+        assert expected in game.legal_actions(actor)
+        assert bot.native_calls > 0 and info['joint'] == bot.joint_native.digest
+        with pytest.raises(ValueError, match='serving path'):
+            actual_identity(bot, name, 'lazy')
