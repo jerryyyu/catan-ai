@@ -42,6 +42,7 @@ import multiprocessing
 import os
 from pathlib import Path
 import random
+import re
 import sys
 import time
 import uuid
@@ -402,11 +403,9 @@ def session_identity(cfg, config_path, *, smoke):
 def run(cfg, config_path, out, workers, *, max_shards=None, hours=None, smoke=False, log=print):
     from artifact_guard import producer_provenance
     out = Path(out)
-    if (out / 'DONE.json').exists():   # a valid seal is final; a malformed one refuses (never treated as done)
-        done = check_seal(out)
+    if (out / 'DONE.json').exists():   # final only if valid AND the seal of this very workload
+        done = check_seal(out, cfg, config_path)
         return {'status': 'sealed', 'already': True, 'arrays_sha256': done['arrays_sha256']}
-    for stale in out.glob('.*.tmp') if out.is_dir() else ():   # a RUN/DONE publication interrupted before its link
-        stale.unlink()
     ident = session_identity(cfg, config_path, smoke=smoke)
     out.mkdir(parents=True, exist_ok=True)
     run_path = out / 'RUN.json'
@@ -422,8 +421,8 @@ def run(cfg, config_path, out, workers, *, max_shards=None, hours=None, smoke=Fa
     else:
         publish_json(run_path, {'kind': DONE_KIND, 'identity': ident, 'declaration': cfg})
     plan = shards_of(cfg)
-    for stale in (out / 'ok').glob('.*.tmp'):   # an ok record never linked into place: its shard is partial
-        stale.unlink()
+    # Only now (identity checked, RUN.json ours): remove this producer's own interrupted publications, by exact name
+    remove_own_temporaries(out, plan)
     sid = f'{time.strftime("%Y%m%dT%H%M%S")}-{os.getpid()}-{uuid.uuid4().hex[:12]}'   # unique per session
     invalid = invalid_sessions(out)
     recs, todo = {}, []
@@ -502,9 +501,29 @@ def seal(cfg, out, plan, recs, ident, provenance):
                                                          'elapsed_s')}}
 
 
-def check_seal(out):
+def own_temporaries(out, plan):
+    """The temporary files ``publish_json`` leaves when interrupted before its link, for this run's RUN/DONE records
+    and the ok records of ``plan``'s shards: ``.<name>.<pid>.tmp``. Any other file is never touched."""
+    names = [(Path(out), 'RUN.json'), (Path(out), 'DONE.json')]
+    names += [(Path(out) / 'ok', f'{split}-{number:04d}.json') for split, number, *_ in plan]
+    found = []
+    for folder, name in names:
+        pattern = re.compile(rf'^\.{re.escape(name)}\.[0-9]+\.tmp$')
+        if folder.is_dir():
+            found += [p for p in folder.iterdir() if pattern.match(p.name) and p.is_file()]
+    return found
+
+
+def remove_own_temporaries(out, plan):
+    for path in own_temporaries(out, plan):
+        path.unlink()
+
+
+def check_seal(out, cfg=None, config_path=None):
     """The parsed DONE.json after every shard file matches it, else Refused (a malformed or broken seal is never
-    final; nothing is deleted)."""
+    final; nothing is deleted). With ``cfg`` (and its ``config_path``), the seal must also be this exact workload:
+    the same effective declaration (split, shard size, selected seat, lineups ...), exactly ``shards_of(cfg)``'s
+    shard names and the same declaration file digest. Without ``cfg`` it verifies a seal standalone (e.g. a smoke)."""
     path = Path(out) / 'DONE.json'
     try:
         done = json.loads(path.read_text())
@@ -521,12 +540,26 @@ def check_seal(out):
         for kind, p in shard_paths(Path(out) / stem).items():
             if not p.is_file() or file_sha(p) != digests.get(kind):
                 raise Refused(f'{path}: sealed file {p.name} is missing or differs')
+    if cfg is not None:
+        expected = {f'{split}-{number:04d}' for split, number, *_ in shards_of(cfg)}
+        sealed = done.get('declaration') or {}
+        if set(shards) != expected:
+            raise Refused(f'{path}: sealed shards are not this workload\'s {len(expected)} shards')
+        if sealed != json.loads(json.dumps(cfg)):
+            differ = sorted(k for k in set(sealed) | set(cfg) if sealed.get(k) != json.loads(json.dumps(cfg.get(k))))
+            raise Refused(f'{path}: sealed under another declaration (differs on {differ})')
+        if (sealed.get('seats') or {}).get('ours') != cfg['seats']['ours']:
+            raise Refused(f'{path}: sealed with another generator seat')
+        if config_path is not None and (done.get('identity') or {}).get('config_sha256') != file_sha(config_path):
+            raise Refused(f'{path}: sealed under another declaration file')
     return done
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    parser.add_argument('--config', type=Path, default=ROOT / 'experiments' / 'value-data-vpto-500k.json')
+    parser.add_argument('--config', type=Path, default=None,
+                        help='the declaration (default experiments/value-data-vpto-500k.json); with --check-seal, '
+                             'also require the seal to be this workload (omit it to verify a seal standalone)')
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--workers', type=int, default=4)
     parser.add_argument('--max-shards', type=int, default=None, help='end this session after N new shards')
@@ -538,12 +571,17 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.check_seal:
         try:
-            done = check_seal(args.out)
+            if args.config is None:
+                done = check_seal(args.out)
+            else:
+                done = check_seal(args.out, load_config(args.config, smoke_seat=args.smoke_seat), args.config)
         except (Refused, OSError) as exc:
             print(f'refused: {exc}', file=sys.stderr)
             return 2
         print(json.dumps({'sealed': True, 'arrays_sha256': done['arrays_sha256']}))
         return 0
+    if args.config is None:
+        args.config = ROOT / 'experiments' / 'value-data-vpto-500k.json'
     try:
         cfg = load_config(args.config, smoke_seat=args.smoke_seat)
         result = run(cfg, args.config, args.out, args.workers, max_shards=args.max_shards, hours=args.hours,

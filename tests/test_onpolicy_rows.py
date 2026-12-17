@@ -278,7 +278,7 @@ def test_identity_drift_refuses_and_a_restored_identity_does_not_auto_seal(tmp_p
     monkeypatch.setattr(concurrent.futures, 'ProcessPoolExecutor', Pool)
     monkeypatch.setattr(op, 'play', play)
     monkeypatch.setattr(op, 'write_complete_shard', write)
-    monkeypatch.setattr(op, 'session_identity', lambda cfg, path, smoke: dict(A))
+    monkeypatch.setattr(op, 'session_identity', lambda cfg, path, smoke: {**A, 'config_sha256': op.file_sha(path)})
     monkeypatch.setattr(op, 'current_identity', lambda cfg: now['identity'])
     monkeypatch.setattr(op, 'seal', lambda cfg, out, plan, recs, ident, prov: {
         'status': 'sealed', 'sessions': [r['session'] for r in recs.values()]})
@@ -359,7 +359,7 @@ def test_interrupted_seal_is_never_final_and_a_resume_seals_without_replay(tmp_p
     monkeypatch.setattr(concurrent.futures, 'ProcessPoolExecutor', Pool)
     monkeypatch.setattr(op, 'play', play)
     monkeypatch.setattr(op, 'write_complete_shard', write)
-    monkeypatch.setattr(op, 'session_identity', lambda cfg, path, smoke: dict(A))
+    monkeypatch.setattr(op, 'session_identity', lambda cfg, path, smoke: {**A, 'config_sha256': op.file_sha(path)})
     monkeypatch.setattr(op, 'current_identity', lambda cfg: dict(A))
     real_dump = json.dump
 
@@ -396,3 +396,99 @@ def test_interrupted_seal_is_never_final_and_a_resume_seals_without_replay(tmp_p
     (run_rec / 'RUN.json').write_text('{"kind"')
     with pytest.raises(op.Refused, match='malformed run record'):
         op.run(cfg, DECL, run_rec, 2, smoke=True, log=quiet)
+
+
+def _mock_producer(monkeypatch, refuse_identity=False):
+    """run() with in-process fake games and shard files (as the drift and seal tests); returns the played seeds."""
+    import concurrent.futures
+    import onpolicy_rows as op
+    A = {'source': {'head': 'a' * 40, 'dirty': False}, 'catanrl': {'v': 'A'}, 'goodsettler': {'engine_sha256': 'g'}}
+    played = []
+
+    class Pool:
+        def __init__(self, *a, **k):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def map(self, fn, tasks, chunksize=1):
+            return [fn(t) for t in tasks]
+
+    def play(task):
+        played.append(task[0])
+        return {'index': task[0], 'skip': None, 'game': {'seed': task[0], 'seats': ['ours'] * 4, 'gs_runtimes': {},
+                                                          'lineup': 'self', 'play_s': 1.0}}
+
+    def write(out, split, number, seeds, results, session):
+        stem = op.stem_of(out, split, number)
+        for kind, path in op.shard_paths(stem).items():
+            path.write_bytes(f'{kind}{seeds[0]}'.encode())
+        rec = {'split': split, 'number': number, 'session': session, 'rows': 4, 'seeds': [seeds[0], seeds[-1]],
+               'counts': {'games': len(results), 'unhealthy': 0, 'truncated': 0}, 'lineups': {'self': len(results)},
+               'sha256': {k: op.file_sha(p) for k, p in op.shard_paths(stem).items()}}
+        op.publish_ok(stem, rec)
+        return rec
+
+    def identity(cfg, path, smoke):
+        if refuse_identity:
+            raise op.Refused('injected: identity refused')
+        return {**A, 'config_sha256': op.file_sha(path)}
+
+    monkeypatch.setattr(concurrent.futures, 'ProcessPoolExecutor', Pool)
+    monkeypatch.setattr(op, 'play', play)
+    monkeypatch.setattr(op, 'write_complete_shard', write)
+    monkeypatch.setattr(op, 'session_identity', identity)
+    monkeypatch.setattr(op, 'current_identity', lambda cfg: dict(A))
+    return played
+
+
+def test_a_smoke_seal_never_satisfies_the_500k_workload(tmp_path, monkeypatch):
+    """Codex HOLD on #486 @9b583b9: run() and the launcher's --check-seal accepted a sealed 8-game smoke directory
+    as the ready 475k + 25k VP+TO run. A seal is final only for its own workload; standalone checks still work."""
+    import onpolicy_rows as op
+    pytest.importorskip('numpy')   # seal reads train_value_v2.DATA_KEYS
+    played = _mock_producer(monkeypatch)
+    quiet = lambda *a, **k: None   # noqa: E731
+    out = tmp_path / 'gen'
+    assert op.run(op.load_config(DECL, smoke_seat='vpto'), DECL, out, 2, smoke=True, log=quiet)['status'] == 'sealed'
+    assert len(played) == 8
+    raw = json.loads(DECL.read_text())
+    for seat in ('vpto', 'vp'):
+        ready = _ready(tmp_path, selected_seat=raw['seat_options'][seat])
+        with pytest.raises(op.Refused, match='not this workload|another'):
+            op.run(op.load_config(ready), ready, out, 2, log=quiet)
+        assert op.main(['--check-seal', '--config', str(ready), '--out', str(out)]) == 2
+    with pytest.raises(op.Refused, match='another'):   # the other smoke seat is another workload too
+        op.check_seal(out, op.load_config(DECL, smoke_seat='vp'), DECL)
+    assert op.main(['--check-seal', '--out', str(out)]) == 0                                     # standalone
+    assert op.main(['--check-seal', '--config', str(DECL), '--smoke-seat', 'vpto', '--out', str(out)]) == 0
+    assert op.run(op.load_config(DECL, smoke_seat='vpto'), DECL, out, 2, smoke=True, log=quiet)['already']
+    assert len(played) == 8
+    launcher = (ROOT / 'scripts' / 'launch_gen500k.sh').read_text()
+    assert 'onpolicy_rows.py --check-seal --config "$CONFIG" --out "$OUT"' in launcher
+
+
+def test_unrelated_temporaries_survive_and_only_own_publications_are_cleared(tmp_path, monkeypatch):
+    """Codex HOLD on #486 @9b583b9: run() deleted every hidden *.tmp in the output root, before session_identity,
+    even when it refused. Only this producer's interrupted RUN/DONE/ok publications go, after the identity check."""
+    import onpolicy_rows as op
+    cfg = op.load_config(DECL, smoke_seat='vpto')
+    quiet = lambda *a, **k: None   # noqa: E731
+    out = tmp_path / 'gen'
+    (out / 'ok').mkdir(parents=True)
+    keep = [out / '.unrelated.tmp', out / '.RUN.json.tmp', out / '.DONE.json.x1.tmp', out / 'ok' / '.notes.tmp',
+            out / 'ok' / '.train-0000.json.7.tmp']
+    own = [out / '.RUN.json.4242.tmp', out / '.DONE.json.17.tmp', out / 'ok' / '.smoke-0001.json.99.tmp']
+    for p in keep + own:
+        p.write_text('x')
+    _mock_producer(monkeypatch, refuse_identity=True)
+    with pytest.raises(op.Refused, match='injected'):
+        op.run(cfg, DECL, out, 2, smoke=True, log=quiet, max_shards=0)
+    assert all(p.exists() for p in keep + own)   # a refused session touches nothing
+    _mock_producer(monkeypatch)
+    assert op.run(cfg, DECL, out, 2, smoke=True, log=quiet, max_shards=0)['status'] == 'partial'
+    assert all(p.exists() for p in keep) and not any(p.exists() for p in own)

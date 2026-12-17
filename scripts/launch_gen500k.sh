@@ -9,7 +9,8 @@
 #      head in RUN.json; a later session at another head is refused by the producer);
 #   2. no other producer, arena, screen or training process RUNNING on this host (stopped ones, ps stat T, do not
 #      count: data generation pauses for screens by literal-PID SIGSTOP, never the other way round);
-#   3. a sealed output is final only if onpolicy_rows.py --check-seal verifies DONE.json against every shard file:
+#   3. a sealed output is final only if onpolicy_rows.py --check-seal --config verifies DONE.json against every shard
+#      file AND this declaration's workload (split, exact shard names, selected seat, declaration digest):
 #      then exit 0 without playing; a malformed or broken seal refuses (exit 2, nothing deleted);
 #   4. the pinned weights the generator loads match their pins (value_swap_seat.verify, u158 meta);
 #   5. the producer through scripts/cython_run.py with CATAN_TILES_ACCEL=1 (bind_tiles qualifies float32 first).
@@ -32,7 +33,7 @@ cd "$REPO"
 [[ -z $(git status --porcelain -- src tools scripts experiments) ]] || { log "refusing: dirty tree"; exit 2; }
 PYRUN=(uv run -q --group native --with numpy --with torch==2.15.0 python)
 if [[ -e $OUT/DONE.json ]]; then   # final only if it parses and every shard file matches it
-  if "${PYRUN[@]}" scripts/onpolicy_rows.py --check-seal --out "$OUT"; then
+  if "${PYRUN[@]}" scripts/onpolicy_rows.py --check-seal --config "$CONFIG" --out "$OUT"; then
     log "sealed already: $OUT/DONE.json verified (nothing to do)"; exit 0
   fi
   log "refusing: $OUT/DONE.json exists but does not verify (malformed or broken seal; nothing deleted)"; exit 2
