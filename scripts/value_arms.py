@@ -8,7 +8,10 @@ as its declaration says:
 * ``size``: tiles {d, heads, mlp, layers, dropout} (T7);
 * ``init_from: reference`` warm-starts from the declared reference checkpoint (the served T9 for T8/T12/OH1; a T12
   arm for OH2) at that checkpoint's own size and keeps its standardization;
-* ``grow``: with ``init_from``, appends that many encoder layers whose attention output projection and second
+* ``init_from: init`` warm-starts from the declaration's top-level ``init`` block {``arm``, ``declaration``, ``pt``,
+  ``pt_sha256``} (T17w: the served t15c): a full, non-smoke checkpoint of that arm trained under that declaration,
+  refused unless its sha256 equals the pin; loaded at its own size with its standardization, as ``reference``;
+* ``grow``: with ``init_from: reference``, appends that many encoder layers whose attention output projection and second
   feed-forward linear start at zero, so the grown net computes exactly the reference at step 0 (pre-norm
   residual blocks; issue #92, the zero-init expansion borrowed from Qatan's method);
 * ``phase``: per-root 0/1 flag added to the global token through a learned vector (S1); served rows are phase 0;
@@ -20,6 +23,11 @@ A declaration may set top-level ``storage: compact-u8f16`` (T16): the loaded ``x
 column that is a whole number in [0, 255] in every loaded row of every root as uint8 and the rest as float16. Row
 indexing decodes the stored float16 rows bit for bit, so standardization, the symmetry gather and every batch tensor
 are identical to the float16 path; only resident memory changes. Without ``storage`` the path is unchanged.
+
+An arm may set ``encoder: v3`` (experiments/value-t16v3.json): its roots must be encoder-v3 shards (their DONE.json
+config records ``encoder: v3``), the net is ``tiles_v3.make_net_v3`` (the tiles recipe with v3 token routing) and the
+symmetry gather is ``tiles_v3.symmetry_index_v3``; it takes no ``init_from``, ``grow`` or ``phase``. Without
+``encoder`` (or with ``v2``) every path is unchanged.
 
 A root may declare its own ``validation_games`` (default ``common``'s), for roots with few games (OpenHex).
 
@@ -102,6 +110,16 @@ class CompactRows:
         self.u8 = np.empty((n, len(self.int_cols)), np.uint8)
         self.f16 = np.empty((n, len(self.frac_cols)), np.float16)
         self.shape, self.dtype, self.split = (n, len(integer)), np.dtype(np.float16), {}
+        # Decode plan: maximal runs of same-kind columns as (integer?, output slice, source slice). Slice copies beat
+        # the two fancy-index scatters (Codex perf lead, runs/perf-offer-20261216-0725: 7.69 -> 3.00 ms per 4,096
+        # T16r rows, 60 runs over 1,324 columns) and cast uint8 -> float16 the same way, so the bits are identical.
+        edges = [0, *(np.flatnonzero(integer[1:] != integer[:-1]) + 1).tolist(), len(integer)]
+        self.runs, at = [], [0, 0]
+        for lo, hi in zip(edges, edges[1:]):
+            if hi > lo:
+                kind = bool(integer[lo])
+                self.runs.append((kind, slice(lo, hi), slice(at[kind], at[kind] + hi - lo)))
+                at[kind] += hi - lo
 
     @classmethod
     def from_array(cls, x, integer):
@@ -130,10 +148,10 @@ class CompactRows:
             self.f16[at + lo:at + lo + len(part)] = part[:, self.frac_cols]
 
     def __getitem__(self, rows):
-        u8, f16 = self.u8[rows], self.f16[rows]
-        out = np.empty((len(u8), self.shape[1]), np.float16)
-        out[:, self.int_cols] = u8
-        out[:, self.frac_cols] = f16
+        src = (self.f16[rows], self.u8[rows])
+        out = np.empty((len(src[0]), self.shape[1]), np.float16)
+        for kind, dst, cols in self.runs:
+            out[:, dst] = src[kind][:, cols]
         return out
 
 
@@ -166,16 +184,39 @@ def arm_spec(cfg, name):
     if name not in cfg['arms']:
         raise ValueError(f'arm {name} is not declared')
     spec = cfg['arms'][name]
-    unknown = set(spec) - {'purpose', 'data', 'size', 'init_from', 'phase', 'weight', 'common', 'grow', 'sample'}
+    unknown = set(spec) - {'purpose', 'data', 'size', 'init_from', 'phase', 'weight', 'common', 'grow', 'sample',
+                           'encoder'}
     if unknown:
         raise ValueError(f'{name}: undeclared keys {sorted(unknown)}')
     if any(r not in cfg['roots'] for r in spec['data']):
         raise ValueError(f'{name}: data root not declared')
+    if spec.get('init_from') not in (None, 'reference', 'init'):
+        raise ValueError(f'{name}: init_from must be reference or init')
+    if spec.get('init_from') == 'init' and (spec.get('size') or not all(
+            (cfg.get('init') or {}).get(k) for k in ('arm', 'declaration', 'pt', 'pt_sha256'))):
+        raise ValueError(f'{name}: init_from init needs a pinned init block (arm, declaration, pt, pt_sha256) and no size')
     if spec.get('grow') and (spec.get('init_from') != 'reference' or spec.get('size')):
         raise ValueError(f'{name}: grow needs init_from reference and no size override')
     if any(r not in spec['data'] or int(n) <= 0 for r, n in spec.get('sample', {}).items()):
         raise ValueError(f'{name}: sample names a root it does not train on, or a non-positive count')
+    if encoder_of(spec) not in ('v2', 'v3'):
+        raise ValueError(f'{name}: unknown encoder {spec["encoder"]!r}')
+    if encoder_of(spec) == 'v3' and (spec.get('init_from') or spec.get('grow') or spec.get('phase')):
+        raise ValueError(f'{name}: an encoder-v3 arm takes no init_from, grow or phase')
     return {**cfg['common'], **spec.get('common', {})}, spec
+
+
+def encoder_of(spec):
+    return spec.get('encoder', 'v2')
+
+
+def check_encoder(roots, spec):
+    """Every root of an arm holds rows of the arm's encoder (a v2 root records no encoder)."""
+    want = encoder_of(spec)
+    for name, (path, _) in roots.items():
+        made = json.loads((Path(path) / 'DONE.json').read_text())['config'].get('encoder', 'v2')
+        if made != want:
+            raise ValueError(f'{name}: {made} rows, the arm trains encoder {want}')
 
 
 def grow_from(torch, net, state, base_layers):
@@ -214,6 +255,8 @@ def check_roots(cfg, runs, names):
                 raise ValueError(f'{name}: a pin binds the arrays digest or the game and test id digests')
             if 'arrays_sha256' in pin and sealed.get('arrays_sha256') != pin['arrays_sha256']:
                 raise ValueError(f'{name}: shard arrays differ from the pinned dataset digest')
+            if 'done_sha256' in pin and sha256(done) != pin['done_sha256']:
+                raise ValueError(f'{name}: {done} differs from the pinned DONE.json digest')
             # a root predeclared before conversion (placement-oh) pins its game set instead of its unknown digest
             for key in ('game_ids_sha256', 'test_ids_sha256'):
                 if key in pin and sealed.get(key) != pin[key]:
@@ -346,6 +389,26 @@ def step0_parity(torch, cfg, reference, net, runs, device):
     return out
 
 
+def init_sha256(cfg, spec):
+    """The pinned sha256 of the checkpoint an arm starts from, or None for a scratch arm."""
+    return {'reference': (cfg.get('reference') or {}).get('pt_sha256'),
+            'init': (cfg.get('init') or {}).get('pt_sha256')}.get(spec.get('init_from'))
+
+
+def load_init(torch, cfg, runs):
+    """The declared ``init`` checkpoint: refused unless its sha256 equals the pin and it is a full, non-smoke
+    checkpoint of the named arm trained under the named declaration (byte-equal config)."""
+    init = cfg['init']
+    path = Path(runs) / init['pt']
+    if sha256(path) != init['pt_sha256']:
+        raise ValueError(f'{path} differs from the pinned init checkpoint (init.pt_sha256)')
+    saved = torch.load(path, weights_only=False, map_location='cpu')
+    decl = json.loads((ROOT / 'experiments' / init['declaration']).read_text())
+    if saved.get('value_arm') != init['arm'] or saved.get('config') != decl or saved.get('smoke'):
+        raise ValueError(f'{path} is not a full {init["arm"]} checkpoint trained under {init["declaration"]}')
+    return saved
+
+
 def init_net(torch, cfg, spec, runs, board, use_phase=False):
     """(net, reference checkpoint or None, size) for one arm, on the CPU, before any optimizer step.
 
@@ -353,7 +416,10 @@ def init_net(torch, cfg, spec, runs, board, use_phase=False):
     the reference's own saved size, so a deeper reference (OH2: t12b, 6 layers after its T12 growth) loads exactly
     as saved, with no re-growth; with ``grow`` it appends zero-initialized layers to the reference's depth."""
     size, reference = spec.get('size'), None
-    if spec.get('init_from') == 'reference':
+    if spec.get('init_from') == 'init':
+        reference = load_init(torch, cfg, runs)
+        size = reference.get('size')
+    elif spec.get('init_from') == 'reference':
         ref_path = Path(runs) / cfg['reference']['pt']
         if sha256(ref_path) != cfg['reference']['pt_sha256']:
             raise ValueError('reference checkpoint differs from the declared served checkpoint')
@@ -363,6 +429,9 @@ def init_net(torch, cfg, spec, runs, board, use_phase=False):
             size = {**(reference.get('size') or {}), 'layers': base_layers + int(spec['grow'])}
         elif size is None:
             size = reference.get('size')
+    if encoder_of(spec) == 'v3':
+        import tiles_v3
+        return tiles_v3.make_net_v3(torch, size=size), None, size
     net = ab.make_net(torch, 'tiles', board, size=size, phase=use_phase)
     if reference is not None:
         if spec.get('grow'):
@@ -380,12 +449,17 @@ def train(args, cfg):
     device = ab.device_of(torch, args.device)
     board = ab.layout()
     roots = check_roots(cfg, args.runs, spec['data'])
+    check_encoder(roots, spec)
     (x, y, phase, weight, val, select), ident = load(cfg, spec, roots, args.max_rows, common['seed'])
     storage = {'storage': x.split} if isinstance(x, CompactRows) else {}  # absent on the default float16 path
     fit_rows, val_rows = np.flatnonzero(~val), np.flatnonzero(val & select)
     if not len(fit_rows) or not len(val_rows):
         raise ValueError('empty fit or selection-validation rows')
-    perms_cpu = symmetry_index(torch)
+    if encoder_of(spec) == 'v3':
+        import tiles_v3
+        perms_cpu = tiles_v3.symmetry_index_v3(torch)
+    else:
+        perms_cpu = symmetry_index(torch)
     use_phase = bool(spec.get('phase'))
     net, reference, size = init_net(torch, cfg, spec, args.runs, board, use_phase)
     if reference is not None:
@@ -436,9 +510,10 @@ def train(args, cfg):
     smoke = bool(args.max_rows or args.epochs)
     path = args.out / f'{args.arm}.pt'
     publish(path, lambda tmp: torch.save({
-        'arm': 'tiles', 'value_arm': args.arm, 'state': best[2], 'mean': mean, 'sd': sd, 'size': size,
+        'arm': 'tiles', 'value_arm': args.arm, **({'encoder': 'v3'} if encoder_of(spec) == 'v3' else {}),
+        'state': best[2], 'mean': mean, 'sd': sd, 'size': size,
         'epoch': best[1], 'val_bce': best[0], 'config': cfg, 'train': ident, 'params': params, 'smoke': smoke,
-        'init_from_sha256': cfg['reference']['pt_sha256'] if reference is not None else None,
+        'init_from_sha256': init_sha256(cfg, spec) if reference is not None else None,
         'step0_parity': parity, 'peak_rss_bytes': peak_rss(),
         'provenance': provenance(), **storage}, tmp))
     return {'arm': args.arm, 'fit_rows': len(fit_rows), 'selection_val_rows': len(val_rows), 'chosen_epoch': best[1],

@@ -1,0 +1,4 @@
+{
+  "note": "Accel GoodSettler builds (tools/openhex/goodsettler_accel.py) admitted as arena opponents outside their own qualification. A record is added only by a PR that cites a PASS verdict of experiments/gs-accel-qualification.json for that exact binary_sha256 (scripts/gs_accel_qualify.py verdict); scripts/openhex_arena.admit_goodsettler_accel refuses every other binary. Empty until the qualification runs and passes.",
+  "qualified": []
+}

@@ -124,10 +124,13 @@ def test_seat_builds_without_t9_or_t12s(tmp_path, monkeypatch, base):
 
 
 def _legacy_build(stem, rng, dtype, base=vs.R13_BASE):
-    """The pre-change ``_build``: base constructor with T9 and T12s loaded, then swapped."""
+    """The pre-change ``_build`` (main @a542fc2): base constructor with T9 and T12s loaded, then swapped."""
     arm = vs.verify(stem)
     bot = vs._base(base, rng)
-    bot.net = vs.load_net(stem)
+    if stem in vs.PINS_V3:
+        vs._v3().bind_planner(bot, vs.load_net_v3(stem))
+    else:
+        bot.net = vs.load_net(stem)
     bot.VALUE_ARM = arm
     return bot
 
@@ -141,3 +144,35 @@ def test_r16_plays_move_for_move_as_before(monkeypatch):
     monkeypatch.setattr(vs, '_build', _legacy_build)
     assert vs.traces(T15C, 5200001, 1, 'float64', R16) == lean
     assert vs.make_planner(T15C, random.Random(3), base=R16).admission_identity() == lean_ident
+
+
+V3 = 'checkpoints/value-t16v3'
+V3_BASE = vs.FACTORY_BASES['make_r16_vp_to_v3_seat']
+
+
+def _v3_or_skip():
+    _weights_or_skip()
+    if not (ROOT / f'{V3}.npz').exists():
+        pytest.skip('needs the local t16v3 export')
+
+
+def test_v3_seat_builds_without_t9_or_t12s(tmp_path, monkeypatch):
+    """``make_r16_vp_to_v3_seat``'s per-game policy (R16-VP+TO base, encoder-v3 t16v3 net)."""
+    _v3_or_skip()
+    _no_legacy_files(tmp_path, monkeypatch)
+    bot = vs.make_planner(V3, random.Random(3), base=V3_BASE)
+    assert not any(isinstance(v, vs.DeferredNet) for v in vars(bot).values())
+    assert bot.net.meta['npz_sha256'] == vs.PINS_V3[V3][1]
+    ident = bot.admission_identity()
+    assert ident['value_arm'] == 't16v3' and ident['value_npz_sha256'] == vs.PINS_V3[V3][1]
+
+
+def test_v3_seat_plays_move_for_move_as_before(monkeypatch):
+    _v3_or_skip()
+    if not all((ROOT / f'checkpoints/value_tiles_va_{a}.npz').exists() for a in ('t9', 't12s')):
+        pytest.skip('needs local T9/T12s weights for the legacy control')
+    lean = vs.traces(V3, 5200001, 1, 'float64', V3_BASE)
+    lean_ident = vs.make_planner(V3, random.Random(3), base=V3_BASE).admission_identity()
+    monkeypatch.setattr(vs, '_build', _legacy_build)
+    assert vs.traces(V3, 5200001, 1, 'float64', V3_BASE) == lean
+    assert vs.make_planner(V3, random.Random(3), base=V3_BASE).admission_identity() == lean_ident

@@ -1,0 +1,128 @@
+{
+  "kind": "openhex-arena",
+  "name": "gs-accel-equivalence",
+  "role": "dev",
+  "role_note": "role 'dev' is the arena's mechanism for an admitted, power-checked, sealed declaration. This is part (b) of experiments/gs-accel-qualification.json, a strength-equivalence check, not a screen of our seat.",
+  "status": "ready",
+  "status_note": "Declared for Codex review with experiments/gs-accel-qualification.json. Not run.",
+  "declared": "2026-12-16, before any game of this declaration.",
+  "stage": "Qualification part (b): Release 18 + 3x accel GoodSettler vs Release 18 + 3x PyTorch GoodSettler, TOST +-1 pp.",
+  "candidate": "plugin:scripts.value_swap_seat:make_r16_vp_to_seat:checkpoints/value-t15c = Release 18 (docs/AI_POLICIES.md#release-18), the screened arena seat of vp-to-stack (#476).",
+  "family": {
+    "multiplicity_note": "Family of one: the two gates are the two halves of one TOST (intersection-union test), each at one-sided alpha .05 with no correction.",
+    "siblings": [
+      "gs-accel-equivalence"
+    ]
+  },
+  "multiplicity": 1,
+  "seeds": [
+    18904096,
+    1024
+  ],
+  "seed_check": "Batched scan 2026-12-16 after git fetch origin: scripts/check_seed_blocks.remote_configs over every refs/remotes/* :experiments/*.json (one read per unique blob, parsed with check_seed_blocks.declared), every openhex-arena seeds block also widened to 4 rotations: 699 intervals, 0 overlaps with 18900000-18908299. Nearest declared: 18811015 (v3-heldout-r18) below, 19810000 (goodsettler-legality-v2) above. 18700000+ is taken (t15c-frozen-head-dev). Rerun immediately before launch.",
+  "tiles_dtype": "float32",
+  "tiles_accel": true,
+  "tiles_qualification": {
+    "seed": 18908192,
+    "games": 8,
+    "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles): make_r16_vp_to_seat on checkpoints/value-t15c plays 8 seeded native self-play games under float64 NumPy and float32 Accelerate; identical traces or admission refuses; then built float32, attested and sealed into admission.tiles. Seeds 18908192-18908199: adjacent to and disjoint from the arena block."
+  },
+  "goodsettler_runtime": {
+    "torch": "2.5.1",
+    "rule": "as gs-table-t18: the PyTorch seat is admitted by scripts/openhex_arena.admit_goodsettler and its runtime is sealed and checked per game (check_goodsettler_rows)."
+  },
+  "goodsettler_accel_runtime": {
+    "binary_sha256": "7602641203b7fe9ce372a3a79c40401eb80a80ae5f6a3f2b1f49024cb6692981",
+    "source_sha256": "1aa679051fced52b59e7b12f898f4224fca43d9b57acc29b896fc991a691b5a8",
+    "purpose": "qualification",
+    "qualification": "experiments/gs-accel-qualification.json",
+    "rule": "scripts/openhex_arena.admit_goodsettler_accel: argument 'uniform' only, opponents only; this process's accel runtime must report backend accel-fp32, one thread, Accelerate linked, the declared binary and source sha256 and the pinned GoodSettler source, weights and config, or admission refuses. purpose 'qualification' is accepted only for the equivalence config the qualification names; every other config needs a PASS record for the binary in tools/openhex/goodsettler_accel_qualified.json. The identity is sealed as admission.policies[<spec>].goodsettler_accel and checked at every accel position of every game (check_goodsettler_rows)."
+  },
+  "max_actions": 5000,
+  "ladder_config": {
+    "victory_points": 10,
+    "discard_limit": 7,
+    "num_players": 4,
+    "robber_mode": "normal",
+    "dice_mode": "random"
+  },
+  "artifacts": {
+    "value": {
+      "stem": "checkpoints/value-t15c",
+      "npz_sha256": "e4781540472d6ea5e830e7102cd00ebe7688455c78af0157fd9269680ebee5a9",
+      "meta_sha256": "745958bcd440dd44420fc6a1c473c6c46c57ec639027918ef41413d1e0a77a96"
+    },
+    "r13": {
+      "stem": "checkpoints/u158",
+      "npz_sha256": "0f60c29f02fcf25a9c4444062bb6394ca7e14bf879ae4e3652a20c18e653c7b4",
+      "meta_sha256": "00453f286a71ed2fb2d01a4b2bac16487a4b6b763ea1414fc328ed5c0092181a"
+    }
+  },
+  "matchups": [
+    {
+      "name": "gsq-accel",
+      "candidate": "plugin:scripts.value_swap_seat:make_r16_vp_to_seat:checkpoints/value-t15c",
+      "opponents": [
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform"
+      ]
+    },
+    {
+      "name": "gsq-stock",
+      "candidate": "plugin:scripts.value_swap_seat:make_r16_vp_to_seat:checkpoints/value-t15c",
+      "opponents": [
+        "plugin:tools.openhex.goodsettler:make:uniform",
+        "plugin:tools.openhex.goodsettler:make:uniform",
+        "plugin:tools.openhex.goodsettler:make:uniform"
+      ]
+    }
+  ],
+  "analysis": {
+    "alpha": 0.05,
+    "variance_floor": 0.1
+  },
+  "pairing": "Not scripts/openhex_arena.py --verdict: tools/openhex/arena.pair refuses receipts whose opponents differ, which is this check's design (rc 2, fail-closed). The verdict is scripts/gs_accel_qualify.py verdict (experiments/gs-accel-qualification.json equivalence.bar_rule), which re-checks each receipt's declaration, seals, identity keys and GoodSettler rows and computes the paired TOST itself.",
+  "gates": [
+    {
+      "field": "F-eq-lower",
+      "candidate": "gsq-accel",
+      "control": "gsq-stock",
+      "min_lcb": -0.01,
+      "min_point": null,
+      "alternative": 0.0,
+      "planning_sigma": 0.1,
+      "max_rejected": 0,
+      "meaning": "TOST lower half: accel minus PyTorch, one-sided 95% lower bound > -1.0 pp. Declared as an arena gate so admission (check_power) plans it; evaluated by gs_accel_qualify.py verdict."
+    },
+    {
+      "field": "F-eq-upper",
+      "candidate": "gsq-stock",
+      "control": "gsq-accel",
+      "min_lcb": -0.01,
+      "min_point": null,
+      "alternative": 0.0,
+      "planning_sigma": 0.1,
+      "max_rejected": 0,
+      "meaning": "TOST upper half: PyTorch minus accel, one-sided 95% lower bound > -1.0 pp (accel minus PyTorch upper bound < +1.0 pp)."
+    }
+  ],
+  "gate_rule": "PASS only if both halves pass (experiments/gs-accel-qualification.json equivalence.bar_rule). Fixed now.",
+  "power": {
+    "power": 0.8,
+    "alternative_effect": 0.0,
+    "planning_sigma": 0.1,
+    "pass_probability_at_alternative": 0.8801,
+    "arena_check_power_joint": 0.8837,
+    "note": "See experiments/gs-accel-qualification.json equivalence.power (planning sigma source, sensitivity)."
+  },
+  "admission": {
+    "enforced_by": "scripts/openhex_arena.py -> bind_tiles, admit_goodsettler, admit_goodsettler_accel, then tools/openhex/arena.admit on the lineups without GoodSettler opponents (rc 2 on refusal)",
+    "admit_only": "CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_arena.py --admit-only experiments/gs-accel-equivalence.json",
+    "launch": "CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_arena.py --config experiments/gs-accel-equivalence.json --out runs/gs-accel-qual-v1/equivalence --workers 28",
+    "local_install": "checkpoints/u158, value-t15c, value_tiles_va_t12s, value_tiles_va_p1, value_tiles_va_t9 (npz + meta), runs/external/openhex, runs/external/good-settler (src 4242928e, .venv with torch 2.5.1, weights) and the accel build (runs/goodsettler-accel-v1, built on first use from tools/openhex/goodsettler_accel.cpp; its sha must be binary_sha256)."
+  },
+  "source": "Runs from a clean checkout of the commit carrying this declaration.",
+  "cost": "2 matchups x 1024 seeds x 4 rotations = 8,192 games.",
+  "note": "Predeclared 2026-12-16 before any game."
+}

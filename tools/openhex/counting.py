@@ -185,25 +185,71 @@ class CountedHistory(PublicHistory):
             self._annotate(entry, self._deltas({}), SETUP_PHASES.get(kind, 'openhex'))
         self._annotate(last, self._deltas(changes), SETUP_PHASES.get(kind, 'openhex'))
 
+    def _sync_frozen(self) -> tuple[list, tuple, dict[str, int]]:
+        """Sync read-only event copies, cached tuple, and incremental own-hand totals."""
+        d = self.__dict__
+        frozen = d.get('_frozen')
+        hand = d.get('_frozen_hand')
+        events = self.events
+        me = self.me
+        dirty = False
+        if frozen is None or hand is None or len(events) < len(frozen):
+            frozen = [freeze(event) for event in events]
+            hand = {r.value: 0 for r in RESOURCES}
+            for ev in frozen:
+                deltas = ev.get('resource_deltas')
+                if deltas:
+                    for key, n in deltas[me].items():
+                        hand[key] += n
+            d['_frozen'] = frozen
+            d['_frozen_hand'] = hand
+            dirty = True
+        else:
+            if frozen and frozen[-1] != events[len(frozen) - 1]:
+                old_deltas = frozen[-1].get('resource_deltas')
+                if old_deltas:
+                    for key, n in old_deltas[me].items():
+                        hand[key] -= n
+                updated = freeze(events[len(frozen) - 1])
+                frozen[-1] = updated
+                new_deltas = updated.get('resource_deltas')
+                if new_deltas:
+                    for key, n in new_deltas[me].items():
+                        hand[key] += n
+                dirty = True
+            if len(events) > len(frozen):
+                for event in events[len(frozen):]:
+                    fe = freeze(event)
+                    frozen.append(fe)
+                    deltas = fe.get('resource_deltas')
+                    if deltas:
+                        for key, n in deltas[me].items():
+                            hand[key] += n
+                dirty = True
+        cached_tuple = d.get('_frozen_tuple')
+        if dirty or cached_tuple is None:
+            cached_tuple = tuple(frozen)
+            d['_frozen_tuple'] = cached_tuple
+        return frozen, cached_tuple, hand
+
     def frozen_events(self) -> list:
         """Read-only copies of ``events``, each made once and reused while its event is unchanged.
 
         Only the last event can still change (``_add_to_last`` amends it; ``consume`` annotates only the
         events it appends), so every copy but the last is final; the last is compared and refrozen if amended.
         """
-        frozen, events = self.__dict__.setdefault('_frozen', []), self.events
-        if frozen and frozen[-1] != events[len(frozen) - 1]:
-            frozen[-1] = freeze(events[len(frozen) - 1])
-        frozen.extend(freeze(event) for event in events[len(frozen):])
+        frozen, _, _ = self._sync_frozen()
         return list(frozen)
+
+    def frozen_tuple(self) -> tuple:
+        """Cached immutable tuple of read-only event copies (reused across identical views)."""
+        _, cached_tuple, _ = self._sync_frozen()
+        return cached_tuple
 
     # -- checks -----------------------------------------------------------------------------------
     def own_hand(self) -> dict[str, int]:
-        hand = {r.value: 0 for r in RESOURCES}
-        for event in self.events:
-            for key, n in (event.get('resource_deltas') or [{}] * 4)[self.me].items():
-                hand[key] += n
-        return hand
+        _, _, hand = self._sync_frozen()
+        return dict(hand)
 
 
 def reader(fetch, order, board, me: str):
@@ -247,12 +293,21 @@ def _pending_own_discards(history: CountedHistory, view, counts: list[int]) -> l
 def counted_events(history: CountedHistory, view) -> tuple[dict, ...]:
     """The counted history for ``view`` (the reconstructed observation), verified against it."""
     sizes = [p.resource_count for p in view.players]
+    mine = {r.value: view.players[history.me].resources[r] for r in RESOURCES}
+    if view.phase != 'discard':
+        events_tuple = history.frozen_tuple()
+        counts = events_tuple[-1]['counts'] if events_tuple else [0] * 4
+        if list(counts) != sizes:
+            raise CountingError(f'counted hand sizes {counts} differ from the view {sizes}')
+        hand = history._frozen_hand
+        if hand != mine:
+            raise CountingError(f'counted own hand {hand} differs from the view {mine}')
+        return events_tuple
     events = history.frozen_events()
-    if view.phase == 'discard':
-        # Another debtor's discard the state predates (module docstring): the history at the state ends before it
-        while (events and events[-1]['seat'] != history.me and events[-1]['action']['type'] == 'discard'
-               and events[-1]['counts'][events[-1]['seat']] < sizes[events[-1]['seat']]):
-            events.pop()
+    # Another debtor's discard the state predates (module docstring): the history at the state ends before it
+    while (events and events[-1]['seat'] != history.me and events[-1]['action']['type'] == 'discard'
+           and events[-1]['counts'][events[-1]['seat']] < sizes[events[-1]['seat']]):
+        events.pop()
     base = events[-1]['counts'] if events else [0] * 4
     events += _pending_own_discards(history, view, base)
     counts = events[-1]['counts'] if events else [0] * 4
@@ -262,7 +317,6 @@ def counted_events(history: CountedHistory, view) -> tuple[dict, ...]:
     for event in events:
         for key, n in (event.get('resource_deltas') or [{}] * 4)[history.me].items():
             hand[key] += n
-    mine = {r.value: view.players[history.me].resources[r] for r in RESOURCES}
     if hand != mine:
         raise CountingError(f'counted own hand {hand} differs from the view {mine}')
     return tuple(events)
