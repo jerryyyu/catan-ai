@@ -13,8 +13,12 @@ from catan_ai.tiles_value import D, HEADS, LAYERS, TilesValueNet, tokenize
 from scripts.value_swap_seat import _v3
 
 
-def dense_value(net, *, verify=True):
-    """Default to byte checks on every call. Disable only for matched timings."""
+def dense_value(net, *, verify=True, compact=False):
+    """Default to byte checks on every call. Disable only for matched timings.
+
+    compact keeps eight aligned final attention queries but projects only
+    the global result per example for multi-row batches.
+    """
     if (type(net) is not _v3().TilesValueNetV3 or net.dtype_name != 'float64'
             or net._native_engine is not None
             or any(k in vars(net) for k in ('logits', '_numpy_forward_standardized', '_lin', '_ln', '_attention'))):
@@ -22,7 +26,7 @@ def dense_value(net, *, verify=True):
     local = copy(net)
 
     def forward(self, x):
-        y = _dense(self, x)
+        y = _dense(self, x, compact=True) if compact else _dense(self, x)
         if verify:
             ref = net._numpy_forward_standardized(x)
             if y.shape != ref.shape or y.dtype != ref.dtype or y.tobytes() != ref.tobytes():
@@ -40,15 +44,15 @@ def _project(net, x, key, sep='.'):
     return result.reshape(*x.shape[:2], result.shape[-1])
 
 
-def _dense(net, x):
+def _dense(net, x, *, compact=False):
     h = np.concatenate([net._lin(x[:, net.tidx], 'tile'), net._lin(x[:, net.pidx], 'player'),
                         net._lin(x[:, net.gidx], 'glob')[:, None]], axis=1)
     h += net.embed
-    last = _encode(net, h)
+    last = _encode(net, h, compact=compact)
     return net._lin(net._ln(last, 'norm'), 'head')[:, 0]
 
 
-def _encode(net, h):
+def _encode(net, h, *, compact=False):
     n, tokens, _ = h.shape
     for i in range(LAYERS):
         p = f'encoder.layers.{i}'
@@ -62,6 +66,11 @@ def _encode(net, h):
         np.exp(s, out=s)
         s /= s.sum(-1, keepdims=True)
         a = (s @ v).transpose(0, 2, 1, 3).reshape(n, width, D)
+        if compact and i == LAYERS - 1 and n > 1:
+            # The head sees only this token. Group global rows across the
+            # original batch to stay on GEMM. A singleton would use GEMV.
+            a = a[:, -1:]
+            width = 1
         h = h[:, -width:] + _project(net, a, p + '.self_attn.out_proj')
         f = _project(net, net._ln(h, p + '.norm2'), p + '.linear1')
         np.maximum(f, net._zero, out=f)

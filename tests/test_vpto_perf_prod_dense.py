@@ -15,9 +15,11 @@ def model(monkeypatch):
     return t3.TilesValueNetV3.from_arrays(w, mean, sd), rows
 
 
-def test_order_input_ownership_and_backend_drift(model):
+@pytest.mark.parametrize('compact', [False, True])
+def test_order_input_ownership_and_backend_drift(model, compact):
     net, rows = model
-    checked, timed = dense.dense_value(net), dense.dense_value(net, verify=False)
+    checked = dense.dense_value(net, compact=compact)
+    timed = dense.dense_value(net, verify=False, compact=compact)
     rows.flags.writeable = False
     for x in (rows[:0], rows[:1], rows[::9], rows[::-1], rows[[1, 0, 1, 2, 2]]):
         ref = net.logits(x)
@@ -59,10 +61,14 @@ def test_local_r19_exact():
         pytest.skip('local R19 checkpoint required')
     model = t3.TilesValueNetV3(stem, dtype='float64')
     probe = dense.dense_value(model)
+    compact = dense.dense_value(model, compact=True)
     with np.load(stem + '.npz') as data:
         x = data['parity_x']
     for n in (1, 2, 3, 7, 8, 17, 31, 32, 63, 64, 127, 128, 129, 257):
-        probe.logits(x[np.arange(n) % len(x)])
+        rows = x[np.arange(n) % len(x)]
+        probe.logits(rows)
+        compact.logits(rows)
+
 
 
 def test_placement_blocks_and_guard(monkeypatch, model):
@@ -103,3 +109,20 @@ def test_local_placement_exact():
         x = data['parity_x']
     for n in (12, 65, 144, 257, 512):
         probe.logits(x[np.arange(n) % len(x)])
+
+
+def test_only_compact_batch_shrinks_last_projection(model, monkeypatch):
+    net, rows = model
+    widths = []
+    project = dense._project
+
+    def capture(net, x, key, sep='.'):
+        if key.endswith('self_attn.out_proj'):
+            widths.append(x.shape[1])
+        return project(net, x, key, sep)
+
+    monkeypatch.setattr(dense, '_project', capture)
+    for compact, n, expected in ((False, 3, 8), (True, 1, 8), (True, 3, 1)):
+        widths.clear()
+        dense.dense_value(net, verify=False, compact=compact).logits(rows[:n])
+        assert widths == [24] * (dense.LAYERS - 1) + [expected]
