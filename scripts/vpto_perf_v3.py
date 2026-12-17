@@ -4,7 +4,7 @@
 encoder v3:
 
 * the lazy picker (``vpto_perf_picker.LazyPicker``): it only touches the joint prior (u158), never the value net, so
-  it is encoder-agnostic and composes unchanged (``accelerated_class``);
+  use LazyPicker directly here. The v2 accelerated_class also installs the wrong offer scorer for v3.
 * TO offer rows without cloning games (``offer_batches``). The v3 extension (``encoding_v3.extend``) reads only the
   board blocks (vertex 152:908, edge 908:1196), each player's knights (+7) and development count (+8) and our own
   development cards (1304:1309). A trade moves resource cards only, so it changes exactly the v2 columns #487 patches
@@ -130,6 +130,8 @@ def ranked(planner, view, seat):
 
 
 class OfferMixinV3:
+    offer_identity = 'lazy-offer-v3-global-v1'
+
     def ranked_offers(self, view, seat):
         import time
 
@@ -143,7 +145,7 @@ class OfferMixinV3:
         return offers
 
     def admission_identity(self):
-        return {**super().admission_identity(), 'offline_vpto': 'lazy-offer-v3-global-v1'}
+        return {**super().admission_identity(), 'offline_vpto': self.offer_identity}
 
 
 def global_forward(inner):
@@ -167,16 +169,23 @@ def global_forward(inner):
 
 
 @lru_cache(maxsize=8)
-def fast_class(base):
+def fast_class(base, *, record_eager=False):
     from scripts.vpto_perf_picker import LazyPicker
     from scripts.joint_rank import ServingPlanner
     if not issubclass(base, ServingPlanner):
         raise TypeError('unexpected planner')
+    if record_eager:
+        if issubclass(base, LazyPicker):
+            raise TypeError('recording needs the original eager planner')
+        return type('RecordedVPTOv3', (OfferMixinV3, base), {'offer_identity': 'eager-offer-v3-global-v1'})
     return type('OfflineVPTOv3', (OfferMixinV3, base, LazyPicker), {})
 
 
-def make_fast_planner(arg, rng, dtype=None, *, global_kernel=True):
+def make_fast_planner(arg, rng, dtype=None, *, global_kernel=True, record_eager=False):
     """The stock v3 VP+TO planner (``make_planner`` on ``make_r16_vp_to_v3_seat``'s base), recomposed in place.
+
+    Set record_eager only for an eager recording control. Lazy scoring can preserve decisions while
+    omitting priors and changing final score labels. Keep the original Torch scorer for exact records.
 
     ``dtype`` None (a seat) needs the declared float32 arena dtype: built and attested by ``make_planner``, then the
     value net is bound to ``forward_global_f32`` and attested again. An explicit ``dtype`` (the float64 / float32
@@ -192,7 +201,9 @@ def make_fast_planner(arg, rng, dtype=None, *, global_kernel=True):
     bot = make_planner(arg, rng, dtype, base=FACTORY_BASES['make_r16_vp_to_v3_seat'])
     if bot.VH != 'to' or bot.read_history is not None or not hasattr(bot.net, 'seat_rows'):
         raise ValueError('expected the counted VP+TO factory on a v3 net with observation history')
-    bot.__class__ = fast_class(type(bot))
+    if record_eager and (not global_kernel or (dtype or bound_dtype()) != 'float32'):
+        raise ValueError('eager recording requires the float32 global kernel')
+    bot.__class__ = fast_class(type(bot), record_eager=record_eager)
     if global_kernel and (dtype or bound_dtype()) == 'float32':
         global_forward(bot.net.inner)
         if dtype is None:
