@@ -163,6 +163,47 @@ def test_trade_completions_respect_the_bank():
     assert any(k == 'city_traded' for k, _ in hz.build_options(game, s))
 
 
+def test_offer_actor_world_is_the_full_trade(monkeypatch):
+    """Codex HOLD #572 @c340a95b repro, through offer generation: our 2 grain + 2 ore + 4 wool, opponents hold the other
+    17 grain, seat 1 holds one ore; we offer one grain for one ore. The actor world scored for that offer must be the
+    full trade (the recipient debited the ore and credited the grain): 0 bank grain, 0 legal grain trades, no
+    ``city_traded``, and the same build options as that reference world after every sampled round of the decision."""
+    from types import SimpleNamespace
+    from catan_ai.engine import RESOURCES, Resource
+    from catan_ai.openhex_tuned import OpenHexTunedPlanner
+    game, s = _bank_case((0, 0, 4, 2, 2), 17)
+    rec = next(o for o in range(4) if o != s)
+    game.players[rec].resources[Resource.ORE] += 1
+    view = SimpleNamespace(turn=game.turn, phase='actions', events=(), players=game.players)
+    planner = SimpleNamespace(_world=lambda v: game.clone(), _gives=OpenHexTunedPlanner._gives, net=None,
+                              _logits=lambda rows: [0.0] * len(rows))
+    seen = []
+    add = hz.TwoTurn.add
+
+    def spy(self, world):
+        if self.seat == s:
+            seen.append(world)
+        return add(self, world)
+    monkeypatch.setattr(hz.TwoTurn, 'add', spy)
+    hz.to_ranked_h2(planner, view, s)
+    want = dict(zip(RESOURCES, (0, 0, 4, 1, 3)))
+    actor = [w for w in seen if w.players[s].resources == want]
+    assert actor, 'the grain-for-ore offer was not scored'
+    ref = game.clone()
+    ref.players[s].resources = dict(want)
+    ref.players[rec].resources[Resource.ORE] -= 1
+    ref.players[rec].resources[Resource.GRAIN] += 1
+    for w in actor:
+        assert [p.resources for p in w.players] == [p.resources for p in ref.players]
+        assert w.bank[Resource.GRAIN] == 0 and _grain_trades(w, s) == []
+        assert not any(k == 'city_traded' for k, _ in hz.build_options(w, s))
+        for rolls in hz.sample_rounds(hz.decision_seed(view, s)):
+            a, b = w.clone(), ref.clone()
+            hz.roll_round(a, s, rolls)
+            hz.roll_round(b, s, rolls)
+            assert [k for k, _ in hz.build_options(a, s)] == [k for k, _ in hz.build_options(b, s)], rolls
+
+
 def test_completions_and_build_options():
     from catan_ai.engine import COSTS, RESOURCES, Resource
     game, s = _bank_case((1, 1, 5, 0, 0), 0)   # brick, lumber, wool x5, no grain: one exchange completes a settlement

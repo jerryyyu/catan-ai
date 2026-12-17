@@ -197,7 +197,7 @@ def test_session_identity_pins_the_goodsettler_probe():
     import inspect
     import onpolicy_rows as op
     src = inspect.getsource(op.session_identity) + inspect.getsource(op.run)
-    assert "'goodsettler': goodsettler_identity()" in src
+    assert "'goodsettler': goodsettler_identity(cfg)" in src
     assert "check_goodsettler(results, ident['goodsettler'])" in src
 
 

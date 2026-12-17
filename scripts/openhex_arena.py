@@ -83,22 +83,32 @@ FAST_V3_FACTORY = 'make_r16_vp_to_v3_fast_seat'
 # ... and the same fast seat with the two-turn horizon (scripts/horizon_h2.py, vpto_perf_v3.FAST_FACTORIES): qualified
 # on its own traces and attested on its own build like the fast seat.
 FAST_V3_H2_FACTORY = 'make_r19_h2_fast_seat'
+# The fast seat with #571's record planner (scripts/vpto_perf_record_priors.py): the same moves, the full u158 prior
+# on every pick so search labels equal the stock seat's. Admitted exactly as the fast seat, on its own traces.
+RECORD_V3_MODULE = 'plugin:scripts.vpto_perf_record_priors:'
+RECORD_V3_FACTORY = 'make_r16_vp_to_v3_record_seat'
+FAST_SEATS = {FAST_V3_MODULE: (FAST_V3_FACTORY, FAST_V3_H2_FACTORY), RECORD_V3_MODULE: (RECORD_V3_FACTORY,)}
 
 
 def _fast_v3(spec: str) -> bool:
-    return spec.startswith(FAST_V3_MODULE)
+    return any(spec.startswith(module) for module in FAST_SEATS)
+
+
+def _record_v3(spec: str) -> bool:
+    return spec.startswith(RECORD_V3_MODULE)
 
 
 def _fast_v3_horizon(spec: str) -> bool:
-    return spec[len(FAST_V3_MODULE):].partition(':')[0] == FAST_V3_H2_FACTORY
+    return spec.startswith(FAST_V3_MODULE) and spec[len(FAST_V3_MODULE):].partition(':')[0] == FAST_V3_H2_FACTORY
 
 
 def _swap_seat(spec: str) -> tuple[str, str] | None:
     """(value stem, base policy) of a value-swap (or fast v3) plugin seat spec; None for any other spec."""
     if _fast_v3(spec):
         from scripts.value_swap_seat import FACTORY_BASES, PINS_V3
-        factory, _, stem = spec[len(FAST_V3_MODULE):].partition(':')
-        if factory not in (FAST_V3_FACTORY, FAST_V3_H2_FACTORY) or stem not in PINS_V3:
+        module = next(m for m in FAST_SEATS if spec.startswith(m))
+        factory, _, stem = spec[len(module):].partition(':')
+        if factory not in FAST_SEATS[module] or stem not in PINS_V3:
             raise AdmissionRefused(f'{spec}: unknown fast v3 seat')
         return stem, FACTORY_BASES['make_r19_h2_seat' if factory == FAST_V3_H2_FACTORY else 'make_r16_vp_to_v3_seat']
     if not spec.startswith(SWAP_MODULE):
@@ -119,6 +129,10 @@ def _attested(policy: str):
     """The float32-attested seat of ``policy`` (an ``ours`` policy name or a value-swap seat spec)."""
     from catan_ai.arena_tiles import attest
     swap = _swap_seat(policy)
+    if swap and _record_v3(policy):
+        import random
+        from scripts.vpto_perf_record_priors import make_record_planner
+        return make_record_planner(swap[0], random.Random(0))   # the fast planner's attestation, then the record class
     if swap and _fast_v3(policy):
         import random
         from scripts.vpto_perf_v3 import make_fast_planner
@@ -136,6 +150,9 @@ def _attested(policy: str):
 
 def _traces(policy: str, seed: int, games: int, dtype: str) -> list[str]:
     swap = _swap_seat(policy)
+    if swap and _record_v3(policy):
+        from scripts.vpto_perf_record_priors import traces as record_traces
+        return record_traces(swap[0], seed, games, dtype)
     if swap and _fast_v3(policy):
         from scripts.vpto_perf_v3 import traces as fast_traces
         extra = {'horizon': True} if _fast_v3_horizon(policy) else {}

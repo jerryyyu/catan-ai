@@ -61,6 +61,8 @@ WRAP = 'plugin:scripts.arena_value_rows:seat:'
 SHARD_FILES = ('npz', 'json', 'games.jsonl.gz', 'replays.jsonl.gz')
 SEARCH_FILES = ('search.npz', 'search.jsonl.gz')   # with a declared ``search_record`` block (scripts/search_record.py)
 RECORD_WRAP = 'plugin:scripts.search_record:seat:'
+GS_ACCEL = 'tools.openhex.goodsettler_accel'
+GS_BACKENDS = ('tools.openhex.goodsettler', GS_ACCEL)
 SEARCH_KEYS = {'prior_fill', 'contested_only', 'root_row', 'offers', 'teacher', 'compresslevel'}
 REPLAY_GZIP_LEVEL = 6   # Codex 2026-12-16: ~69% less compression CPU than level 9 for ~7.7% larger replay files
 
@@ -107,6 +109,9 @@ def load_config(path, *, smoke_seat=None, host=None):
             cfg['split'] = cfg['hosts'][host]['split']
     elif host is not None:
         raise Refused('this declaration has no hosts block; --host is not allowed')
+    from tools.openhex.arena import parse_seat
+    if parse_seat(cfg['seats']['gs'])['module'] == GS_ACCEL:
+        accel_pins(cfg)   # a declared accel GoodSettler is a qualified build, or nothing loads
     rec = cfg.get('search_record')
     if rec is not None:
         if set(rec) != SEARCH_KEYS:
@@ -537,16 +542,47 @@ def external_identity(cfg):
     return probed
 
 
-def goodsettler_identity():
-    """This process's GoodSettler worker probe (``goodsettler.Worker`` refuses other source, weights or threads)."""
-    from tools.openhex import goodsettler
-    return dict(goodsettler.runtime(os.getpid()).identity)
+def accel_pins(cfg):
+    """(binary sha256, C++ source sha256) of the declared accel GoodSettler build (``goodsettler_accel_runtime``),
+    refused unless both are declared and a committed PASS record in tools/openhex/goodsettler_accel_qualified.json
+    names exactly that binary with that source (``openhex_arena.qualified_accel_binaries``)."""
+    from scripts.openhex_arena import qualified_accel_binaries
+    block = cfg.get('goodsettler_accel_runtime') or {}
+    pins = (block.get('binary_sha256'), block.get('source_sha256'))
+    if not all(isinstance(v, str) and len(v) == 64 for v in pins):
+        raise Refused('accel GoodSettler seats need goodsettler_accel_runtime.binary_sha256 and source_sha256')
+    record = qualified_accel_binaries().get(pins[0])
+    if record is None or record.get('accel_source_sha256') != pins[1]:
+        raise Refused(f'accel GoodSettler binary {pins[0][:12]} / source {pins[1][:12]} has no PASS qualification')
+    return pins
+
+
+def goodsettler_identity(cfg=None):
+    """This process's GoodSettler runtime probe from the backend the declaration seats (``seats.gs``'s module:
+    ``tools.openhex.goodsettler``, the pinned PyTorch worker, which refuses other source, weights or threads; or
+    ``tools.openhex.goodsettler_accel``, the qualified in-process Accelerate engine, #564). Every GoodSettler seat of
+    every game must report exactly this identity. An accel probe must also be the declared, qualified build
+    (``accel_pins``: binary and C++ source sha256, Accelerate linked); it runs at every session start (resume
+    included) and before every shard's publication (``verify_session``), so an unqualified rebuild never plays."""
+    import importlib
+    from tools.openhex.arena import parse_seat
+    module = parse_seat(cfg['seats']['gs'])['module'] if cfg else 'tools.openhex.goodsettler'
+    if module not in GS_BACKENDS:
+        raise Refused(f'unknown GoodSettler backend {module}')
+    ident = dict(importlib.import_module(module).runtime(os.getpid()).identity)
+    if module == GS_ACCEL:
+        binary, source = accel_pins(cfg)
+        if (ident.get('accel_binary_sha256'), ident.get('accel_source_sha256')) != (binary, source) \
+                or ident.get('accelerate') is not True or ident.get('backend') != 'accel-fp32':
+            raise Refused(f'accel GoodSettler runtime {str(ident.get("accel_binary_sha256"))[:12]} is not the declared '
+                          f'qualified build {binary[:12]}')
+    return ident
 
 
 def current_identity(cfg):
     """The identities a session must keep from start to its last published shard."""
     from tools.openhex.arena import source_revision
-    return {'source': source_revision(), 'catanrl': external_identity(cfg), 'goodsettler': goodsettler_identity()}
+    return {'source': source_revision(), 'catanrl': external_identity(cfg), 'goodsettler': goodsettler_identity(cfg)}
 
 
 def verify_session(cfg, ident, out, sid):
@@ -578,7 +614,7 @@ def session_identity(cfg, config_path, *, smoke):
     return {'config_sha256': file_sha(config_path), 'seats': cfg['seats'], 'split': cfg['split'],
             'shard_games': cfg['shard_games'], 'source': source, 'openhex': engine,
             'host': cfg.get('host'), 'hostname': platform.node(), 'weights': weights_identity(cfg),
-            'tiles': bind_ours_tiles(cfg), 'catanrl': external_identity(cfg), 'goodsettler': goodsettler_identity()}
+            'tiles': bind_ours_tiles(cfg), 'catanrl': external_identity(cfg), 'goodsettler': goodsettler_identity(cfg)}
 
 
 def run(cfg, config_path, out, workers, *, max_shards=None, hours=None, smoke=False, log=print):

@@ -456,10 +456,17 @@ def replay(pilot_path: Path, out: Path, workers: int) -> int:
         block = pilot['control_bank']
         path = Path(block['path'])
         bank = load(path if path.is_absolute() else ROOT / path, block['sha256'])
-        count = pilot['replay_bank_head']   # the first N seeds the bank holds: no new seed block is declared
-        if not (isinstance(count, int) and not isinstance(count, bool) and 1 <= count <= len(bank['seeds'])):
-            raise BankRefused(f'replay_bank_head must be an integer in 1..{len(bank["seeds"])}')
-        seeds = bank['seeds'][:count]
+        block_seeds = pilot.get('seeds')
+        if not (isinstance(block_seeds, list) and len(block_seeds) == 2
+                and all(isinstance(x, int) and not isinstance(x, bool) for x in block_seeds)
+                and block_seeds[0] >= 0 and 1 <= block_seeds[1] <= len(bank['seeds'])):
+            raise BankRefused(f'pilot seeds must be [first, count] with 1 <= count <= {len(bank["seeds"])}')
+        first, count = block_seeds
+        seeds = list(range(first, first + count))
+        from scripts.check_seed_blocks import replay_source
+        reuse = pilot.get('seed_reuse') or {}
+        if replay_source(pilot) is None or reuse.get('bank_sha256') != block['sha256']:
+            raise BankRefused('a replay pilot carries a seed_reuse marker naming its source and this bank\'s sha256')
         banked = lookup(bank, seeds)
         ident = bank['identity']
         control = {'name': 'banked-control', 'candidate': ident['candidate'], 'opponents': ident['opponents']}
@@ -476,7 +483,7 @@ def replay(pilot_path: Path, out: Path, workers: int) -> int:
     result = compare_rows(banked, rows)
     receipt = {'kind': 'openhex-control-bank-replay', 'pilot': str(pilot_path),
                'pilot_sha256': hashlib.sha256(raw).hexdigest(), 'bank': {**block, 'name': bank['name']},
-               'seeds': seeds, 'source': source_revision(), 'admission': admission,
+               'seeds': pilot['seeds'], 'source': source_revision(), 'admission': admission,
                'identity': control_identity(stand_in), 'comparison': result, 'per_game': rows}
     out.parent.mkdir(parents=True, exist_ok=True)
     publish(out, lambda tmp: Path(tmp).write_text(json.dumps(receipt, indent=2) + '\n'))

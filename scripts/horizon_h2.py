@@ -36,12 +36,12 @@ Decisions with H2 (all others are Release 19's, unchanged):
   mixture and becomes ``V1 + logit(p2(W)) - V(W)`` (the next-turn change of the world it leaves). Immediate wins
   stay +inf. Everything downstream (Release 19's road race bias, the joint-policy prior penalty, the argmax) is
   unchanged and sees the same units. The E settlement override and the pre-roll knight test stay one-step.
-* TO offers (``ranked_offers``): our gain of a shape is ``p2(after) - p2(before)`` with the trade applied to our hand
-  (shared by every recipient of the shape); the recipient's gain is ``p2(after) - p2(before)`` from its seat on the
-  full trade, with Release 19's rule unchanged (our gain > 0, recipient gain <= our gain; recipient: the lowest
-  qualifying seat; shapes ranked by our gain). The recipient's two-turn gain is computed best pair first until
-  ``OFFERS_PER_TURN`` shapes qualify (the only ones ``_end_of_turn_offer`` can reach); the list is the full ranking's
-  prefix.
+* TO offers (``ranked_offers``): each (shape, recipient) is the fully transferred child world (our give to the
+  recipient, its card to us; the bank unchanged); our gain and the recipient's are ``p2(after) - p2(before)`` from
+  each seat on that child, with Release 19's rule unchanged (our gain > 0, recipient gain <= our gain; recipient
+  argmax our gain, ties lower seat; shapes ranked by our gain). The recipient's two-turn gain is computed best pair
+  first until ``OFFERS_PER_TURN`` shapes qualify (the only ones ``_end_of_turn_offer`` can reach); the list is the
+  full ranking's prefix.
 
 Information: every world is the seat's card-counted world (``self._world(view)``: public board, our exact hand,
 opponents' hands as public-history estimates, opponents' development cards as placeholders, no deck); dice and
@@ -57,7 +57,8 @@ import math
 import random
 import time
 
-VERSION = 'h2-v2'   # v2: trade completions by engine legality, bank re-projected per exchange (Codex HOLD #572);
+VERSION = 'h2-v3'   # v3: offers scored on the fully transferred child for both sides (Codex HOLD #572 @c340a95b);
+#                     v2: trade completions by engine legality, bank re-projected per exchange (Codex HOLD #572);
 #                     plans without a card mixture valued exactly logit(p2) (float32 ties, admission qualification)
 # Declared 2026-12-17 before any game of experiments/r19-h2-gs-dev.json.
 ROLLS = 4          # dice rolls between the end of this turn and our next build: three opponents' and ours
@@ -453,22 +454,13 @@ def to_ranked_h2(planner, view, seat):
         keys.append(key)
         if key not in order:
             order.append(key)
-    # Our two-turn gain depends on our post-trade hand only (one world per shape: the trade applied to our hand,
-    # every other hand as counted), so every recipient of a shape shares it.
+    # Our two-turn gain on each fully transferred candidate (both hands moved, so the bank, which roll_round and the
+    # engine's trade legality derive from every hand, is unchanged by the player trade), one world per recipient.
     ours = TwoTurn(planner, view, seat, seat, rounds)
     base_i = ours.add(game)
-    shape_i = {}
-    for (give, get, _, _), key in zip(cands, keys):
-        if key in shape_i:
-            continue
-        mine = game.clone()
-        me = mine.players[seat].resources
-        for r, k in give.items():
-            me[r] -= k
-        me[get] += 1
-        shape_i[key] = ours.add(mine)
+    idx = [ours.add(child) for _, _, _, child in cands]
     p_ours = ours.solve()
-    gains = [p_ours[shape_i[k]] - p_ours[base_i] for k in keys]
+    gains = [p_ours[i] - p_ours[base_i] for i in idx]
     # Recipient gains, best pair first, until OFFERS_PER_TURN shapes qualify; each recipient's base once.
     best, base_rec = {}, {}
     ranked = sorted((i for i in range(len(cands)) if gains[i] > 0), key=lambda i: (-gains[i], i))
