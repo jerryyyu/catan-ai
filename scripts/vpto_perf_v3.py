@@ -175,23 +175,53 @@ def fast_class(base):
     return type('OfflineVPTOv3', (OfferMixinV3, base, LazyPicker), {})
 
 
-def make_fast_planner(arg, rng, *, global_kernel=True):
-    """The stock v3 VP+TO planner (``make_planner`` on ``make_r16_vp_to_v3_seat``'s base), recomposed in place."""
+def make_fast_planner(arg, rng, dtype=None, *, global_kernel=True):
+    """The stock v3 VP+TO planner (``make_planner`` on ``make_r16_vp_to_v3_seat``'s base), recomposed in place.
+
+    ``dtype`` None (a seat) needs the declared float32 arena dtype: built and attested by ``make_planner``, then the
+    value net is bound to ``forward_global_f32`` and attested again. An explicit ``dtype`` (the float64 / float32
+    qualification traces, ``traces``) builds at that dtype without attesting; float32 binds the global kernel and
+    fails closed without the native v3 kernel, float64 runs NumPy (patched offers and lazy picker only)."""
     from catan_ai.arena_tiles import attest, bound_dtype
     from scripts.value_swap_seat import FACTORY_BASES, PINS_V3, make_planner
 
     if arg not in PINS_V3:
         raise ValueError(f'the fast v3 seat serves an encoder-v3 export only, not {arg!r}')
-    bot = make_planner(arg, rng, base=FACTORY_BASES['make_r16_vp_to_v3_seat'])
+    if dtype is None and global_kernel and bound_dtype() != 'float32':
+        raise ValueError('the fast v3 seat requires a declared float32 arena dtype')
+    bot = make_planner(arg, rng, dtype, base=FACTORY_BASES['make_r16_vp_to_v3_seat'])
     if bot.VH != 'to' or bot.read_history is not None or not hasattr(bot.net, 'seat_rows'):
         raise ValueError('expected the counted VP+TO factory on a v3 net with observation history')
     bot.__class__ = fast_class(type(bot))
-    if global_kernel:
-        if bound_dtype() != 'float32':
-            raise ValueError('the fast v3 seat requires a declared float32 arena dtype')
+    if global_kernel and (dtype or bound_dtype()) == 'float32':
         global_forward(bot.net.inner)
-        attest(bot)
+        if dtype is None:
+            attest(bot)
     return bot
+
+
+def traces(stem: str, seed: int, games: int, dtype: str) -> list[str]:
+    """``value_swap_seat.traces`` for the fast seat itself: per-game action-trace sha256 of seeded self-play of four
+    fast planners built at ``dtype`` (``openhex_arena.bind_tiles`` qualification; never the stock seat's traces)."""
+    import hashlib
+    import json
+    import random
+
+    from catan_ai.engine import Game
+    from catan_ai.observation import Observation
+    out = []
+    for s in range(seed, seed + games):
+        game = Game.new([f'value-swap-{i}' for i in range(4)], s)
+        bots = [make_fast_planner(stem, random.Random(s * 17 + i + 1), dtype) for i in range(4)]
+        digest = hashlib.sha256()
+        while game.winner is None and game.turn < 1000:
+            seat = game.current
+            action = bots[seat].choose(Observation.for_policy(game, seat, bots[seat]), seat)
+            digest.update(json.dumps([seat, action], sort_keys=True).encode())
+            game.apply(seat, action)
+        digest.update(json.dumps([game.winner, game.turn]).encode())
+        out.append(digest.hexdigest())
+    return out
 
 
 def make_r16_vp_to_v3_fast_seat(*, client, color, seed, arg, counting: bool = True):

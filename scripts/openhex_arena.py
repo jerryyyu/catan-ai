@@ -69,10 +69,25 @@ def _ours_policies(config: dict) -> list[str]:
 # ``make`` is Release 13, ``make_r15_seat`` the Release 15 candidate on the Release 14 policy, FACTORY_BASES).
 SWAP_MODULE = 'plugin:scripts.value_swap_seat:'
 SWAP_PREFIX = SWAP_MODULE + 'make:'
+# The fast encoder-v3 VP+TO seat (scripts/vpto_perf_v3.py, #517): ``make_r16_vp_to_v3_seat``'s base and pinned v3
+# stem, recomposed with the lazy picker, patched offer rows and ``forward_global_f32``. Admitted like a value-swap
+# seat, but qualified on its own float64/float32 traces and attested on its own build (never the stock seat's).
+FAST_V3_MODULE = 'plugin:scripts.vpto_perf_v3:'
+FAST_V3_FACTORY = 'make_r16_vp_to_v3_fast_seat'
+
+
+def _fast_v3(spec: str) -> bool:
+    return spec.startswith(FAST_V3_MODULE)
 
 
 def _swap_seat(spec: str) -> tuple[str, str] | None:
-    """(value stem, base policy) of a value-swap plugin seat spec; None for any other spec."""
+    """(value stem, base policy) of a value-swap (or fast v3) plugin seat spec; None for any other spec."""
+    if _fast_v3(spec):
+        from scripts.value_swap_seat import FACTORY_BASES, PINS_V3
+        factory, _, stem = spec[len(FAST_V3_MODULE):].partition(':')
+        if factory != FAST_V3_FACTORY or stem not in PINS_V3:
+            raise AdmissionRefused(f'{spec}: unknown fast v3 seat')
+        return stem, FACTORY_BASES['make_r16_vp_to_v3_seat']
     if not spec.startswith(SWAP_MODULE):
         return None
     from scripts.value_swap_seat import FACTORY_BASES
@@ -91,6 +106,10 @@ def _attested(policy: str):
     """The float32-attested seat of ``policy`` (an ``ours`` policy name or a value-swap seat spec)."""
     from catan_ai.arena_tiles import attest
     swap = _swap_seat(policy)
+    if swap and _fast_v3(policy):
+        import random
+        from scripts.vpto_perf_v3 import make_fast_planner
+        return make_fast_planner(swap[0], random.Random(0))   # attests under the bound dtype, global kernel bound
     if swap:
         import random
         from scripts.value_swap_seat import make_planner
@@ -101,6 +120,9 @@ def _attested(policy: str):
 
 def _traces(policy: str, seed: int, games: int, dtype: str) -> list[str]:
     swap = _swap_seat(policy)
+    if swap and _fast_v3(policy):
+        from scripts.vpto_perf_v3 import traces as fast_traces
+        return fast_traces(swap[0], seed, games, dtype)
     if swap:
         from scripts.value_swap_seat import traces as seat_traces
         return seat_traces(swap[0], seed, games, dtype, base=swap[1])
@@ -142,8 +164,8 @@ def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
     ``games`` seeded self-play action traces (scripts/t14_preflight.traces) float64 NumPy vs float32 Accelerate must be
     identical. Then ``ENV`` is set, so ``catan_ai.bots.make_policy`` builds each seat float32 and refuses unless the
     T12s and P1 nets attest float32 + Accelerate (in admission and in each worker). The record is sealed into every
-    receipt as ``admission.tiles``. Value-swap plugin seats (``SWAP_MODULE``) are qualified and attested the same way,
-    keyed by their seat spec."""
+    receipt as ``admission.tiles``. Value-swap plugin seats (``SWAP_MODULE``) and the fast v3 seat (``FAST_V3_MODULE``)
+    are qualified and attested the same way, keyed by their seat spec."""
     from catan_ai.arena_tiles import ENV, identity
     environ.pop(ENV, None)
     declared = [k for k in TILES_FIELDS if k in config]
@@ -179,7 +201,7 @@ def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
             identities[policy] = identity(_attested(policy))
         except ValueError as exc:
             environ.pop(ENV, None)
-            raise AdmissionRefused(f'{policy if policy.startswith(SWAP_MODULE) else "ours:" + policy}: {exc}') from exc
+            raise AdmissionRefused(f'{policy if _swap_seat(policy) else "ours:" + policy}: {exc}') from exc
     return {'tiles_dtype': 'float32', 'tiles_accel': True, **binary, 'identities': identities,
             'qualification': qualification}
 
