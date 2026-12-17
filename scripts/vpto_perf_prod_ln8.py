@@ -60,8 +60,11 @@ def source():
     return result
 
 
-@lru_cache(maxsize=1)
-def kernel():
+# Qualified Mini build only. A different toolchain needs separate parity evidence.
+PREBUILT = '276e182b4a36c3f5cecec7599055a983aac4d79caf3b9306e3c93a6718ad3356'
+
+
+def build_bytes():
     if platform.system() != 'Darwin' or platform.machine() != 'arm64':
         raise RuntimeError('requires Apple Silicon')
     with tempfile.TemporaryDirectory() as tmp:
@@ -71,6 +74,16 @@ def kernel():
         subprocess.run(['clang', '-O3', '-DNDEBUG', '-bundle', '-undefined', 'dynamic_lookup',
                         '-I' + sysconfig.get_path('include'), str(src), '-framework', 'Accelerate',
                         '-o', str(lib)], check=True)
+        return lib.read_bytes()
+
+
+@lru_cache(maxsize=2)
+def _load(artifact):
+    if platform.system() != 'Darwin' or platform.machine() != 'arm64':
+        raise RuntimeError('requires Apple Silicon')
+    with tempfile.TemporaryDirectory() as tmp:
+        lib = Path(tmp) / '_ln8.so'
+        lib.write_bytes(build_bytes() if artifact is None else artifact)
         spec = importlib.util.spec_from_file_location('_ln8', lib)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
@@ -80,9 +93,20 @@ def kernel():
         return mod
 
 
-def compact_ln8(net):
+def kernel(*, prebuilt=None):
+    """Use the exact offline artifact if requested. Never compile on a bad pin."""
+    if prebuilt is None:
+        return _load(None)
+    raw = Path(prebuilt).read_bytes()
+    if sha256(raw).hexdigest() != PREBUILT:
+        raise ValueError('unqualified prebuilt ln8 binary')
+    # Load only verified bytes, never reopen the caller's path in the loader.
+    return _load(raw)
+
+
+def compact_ln8(net, *, prebuilt=None):
     local = compact(net, query_block=True)
-    mod = kernel()
+    mod = kernel(prebuilt=prebuilt)
     local._build_native_engine(mod)
     if local._native_mod is not mod or local._native_engine is None:
         raise RuntimeError('requires the float64 Accelerate integration and active f64 scope')
