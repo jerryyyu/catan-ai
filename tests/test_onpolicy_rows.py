@@ -13,6 +13,13 @@ EXP = ROOT / 'experiments'
 DECL = EXP / 'value-data-vpto-500k.json'
 
 
+def _done(value):
+    import concurrent.futures
+    fut = concurrent.futures.Future()
+    fut.set_result(value)
+    return fut
+
+
 def _ready(tmp_path, **changes):
     cfg = {**json.loads(DECL.read_text()), 'status': 'ready', **changes}
     path = tmp_path / 'decl.json'
@@ -259,13 +266,16 @@ def test_identity_drift_refuses_and_a_restored_identity_does_not_auto_seal(tmp_p
         def map(self, fn, tasks, chunksize=1):
             return [fn(t) for t in tasks]
 
+        def submit(self, fn, task):
+            return _done(fn(task))
+
     def play(task):
         seed = task[0]
         played.append(seed)
         return {'index': seed, 'skip': None, 'game': {'seed': seed, 'seats': ['ours'] * 4, 'gs_runtimes': {},
                                                        'lineup': 'self', 'play_s': 1.0}}
 
-    def write(out, split, number, seeds, results, session):
+    def write(out, split, number, seeds, results, session, cfg=None):
         stem = op.stem_of(out, split, number)
         for kind, path in op.shard_paths(stem).items():
             path.write_bytes(f'{kind}{seeds[0]}'.encode())
@@ -341,12 +351,15 @@ def test_interrupted_seal_is_never_final_and_a_resume_seals_without_replay(tmp_p
         def map(self, fn, tasks, chunksize=1):
             return [fn(t) for t in tasks]
 
+        def submit(self, fn, task):
+            return _done(fn(task))
+
     def play(task):
         played.append(task[0])
         return {'index': task[0], 'skip': None, 'game': {'seed': task[0], 'seats': ['ours'] * 4, 'gs_runtimes': {},
                                                           'lineup': 'self', 'play_s': 1.0}}
 
-    def write(out, split, number, seeds, results, session):
+    def write(out, split, number, seeds, results, session, cfg=None):
         stem = op.stem_of(out, split, number)
         for kind, path in op.shard_paths(stem).items():
             path.write_bytes(f'{kind}{seeds[0]}'.encode())
@@ -418,12 +431,15 @@ def _mock_producer(monkeypatch, refuse_identity=False):
         def map(self, fn, tasks, chunksize=1):
             return [fn(t) for t in tasks]
 
+        def submit(self, fn, task):
+            return _done(fn(task))
+
     def play(task):
         played.append(task[0])
         return {'index': task[0], 'skip': None, 'game': {'seed': task[0], 'seats': ['ours'] * 4, 'gs_runtimes': {},
                                                           'lineup': 'self', 'play_s': 1.0}}
 
-    def write(out, split, number, seeds, results, session):
+    def write(out, split, number, seeds, results, session, cfg=None):
         stem = op.stem_of(out, split, number)
         for kind, path in op.shard_paths(stem).items():
             path.write_bytes(f'{kind}{seeds[0]}'.encode())
@@ -469,7 +485,7 @@ def test_a_smoke_seal_never_satisfies_the_500k_workload(tmp_path, monkeypatch):
     assert op.run(op.load_config(DECL, smoke_seat='vpto'), DECL, out, 2, smoke=True, log=quiet)['already']
     assert len(played) == 8
     launcher = (ROOT / 'scripts' / 'launch_gen500k.sh').read_text()
-    assert 'onpolicy_rows.py --check-seal --config "$CONFIG" --out "$OUT"' in launcher
+    assert 'onpolicy_rows.py --check-seal --config "$CONFIG" ${HOSTARG[@]+"${HOSTARG[@]}"} --out "$OUT"' in launcher
 
 
 def test_unrelated_temporaries_survive_and_only_own_publications_are_cleared(tmp_path, monkeypatch):

@@ -41,6 +41,7 @@ import json
 import multiprocessing
 import os
 from pathlib import Path
+import platform
 import random
 import re
 import sys
@@ -58,6 +59,9 @@ LABELS = ('ours', 'gs', 'catanrl')
 BOT_CODES = {label: code for code, label in enumerate(LABELS)}
 WRAP = 'plugin:scripts.arena_value_rows:seat:'
 SHARD_FILES = ('npz', 'json', 'games.jsonl.gz', 'replays.jsonl.gz')
+SEARCH_FILES = ('search.npz', 'search.jsonl.gz')   # with a declared ``search_record`` block (scripts/search_record.py)
+RECORD_WRAP = 'plugin:scripts.search_record:seat:'
+SEARCH_KEYS = {'prior_fill', 'contested_only', 'root_row', 'offers', 'teacher', 'compresslevel'}
 REPLAY_GZIP_LEVEL = 6   # Codex 2026-12-16: ~69% less compression CPU than level 9 for ~7.7% larger replay files
 
 
@@ -66,7 +70,7 @@ class Refused(ValueError):
 
 
 # ------------------------------------------------------------------------------------------------- declaration
-def load_config(path, *, smoke_seat=None):
+def load_config(path, *, smoke_seat=None, host=None):
     """The declaration with ``seats.ours`` resolved to the selected generator seat.
 
     Production refuses unless ``status`` is ``ready`` and ``selected_seat`` names one of ``seat_options`` (the launch
@@ -92,6 +96,23 @@ def load_config(path, *, smoke_seat=None):
         if cfg.get('status') != 'ready':
             raise Refused(f'status is {cfg.get("status")!r}, not ready; no game may be produced yet')
     cfg = {**cfg, 'seats': {'ours': selected, **cfg['seats']}}
+    if 'hosts' in cfg:   # every host has its own seed blocks and its own root (no shared filesystem, no merge)
+        if host not in cfg['hosts']:
+            raise Refused(f'--host must be one of {sorted(cfg["hosts"])} for this declaration')
+        every = [(h, lo, n) for h, x in cfg['hosts'].items() for lo, n in x['split'].values()]
+        if any(a[1] < b[1] + b[2] and b[1] < a[1] + a[2] for i, a in enumerate(every) for b in every[i + 1:]):
+            raise Refused('host seed blocks overlap')
+        cfg = {**cfg, 'host': host}
+        if smoke_seat is None:
+            cfg['split'] = cfg['hosts'][host]['split']
+    elif host is not None:
+        raise Refused('this declaration has no hosts block; --host is not allowed')
+    rec = cfg.get('search_record')
+    if rec is not None:
+        if set(rec) != SEARCH_KEYS:
+            raise Refused(f'search_record declares exactly {sorted(SEARCH_KEYS)}')
+        if rec['teacher'] is not None and rec['teacher'].get('kind') != 'wide_beam':
+            raise Refused(f'teacher {rec["teacher"].get("kind")!r} is not available on this tree (wide_beam only)')
     lineups = cfg['lineups']
     if sum(x['share'] for x in lineups.values()) != cfg['lineup_cycle']:
         raise Refused('lineup shares must sum to the cycle')
@@ -142,6 +163,52 @@ def shards_of(cfg):
     return out
 
 
+def shard_kinds(cfg):
+    """The files of one shard under ``cfg``: the value-row files, plus the search recording when declared."""
+    return SHARD_FILES + (SEARCH_FILES if cfg.get('search_record') else ())
+
+
+# ------------------------------------------------------------------------------------------------- row columns
+DEV_CARDS = ('victory_point', 'knight', 'monopoly', 'year_of_plenty', 'road_building')   # encoder-v2 own-card order
+HISTORY_CARDS = ('monopoly', 'year_of_plenty', 'road_building')
+CTX_COLUMNS = (*(f'played_r{r}_{c}' for r in range(4) for c in HISTORY_CARDS), *(f'bought_{c}' for c in DEV_CARDS),
+               'played_development', 'free_roads')
+EXTRA_COLUMNS = ('ctx', 'final_vp', 'rank', 'turns_total', 'lineup', 'leaf')
+
+
+def public_context(view):
+    """The 19 small public integers that, with the encoder-v2 row, give the encoder-v3 row of an end-of-turn view
+    (``encoding_v3.context``: development cards each seat has played, seat-relative; own cards bought this turn;
+    played_development; free roads). Phase is ``actions`` and rolled is true at every end_turn handoff."""
+    seat = view.seat
+    played = [[0, 0, 0] for _ in range(4)]
+    for event in view.events:
+        action = event.get('action') or {}
+        if action.get('type') == 'play_development' and action.get('card') in HISTORY_CARDS:
+            played[(event['seat'] - seat) & 3][HISTORY_CARDS.index(action['card'])] += 1
+    me = view.players[seat]
+    bought = [0] * 5
+    for card, turn in zip(me.development or (), me.development_turns or ()):
+        if turn == view.turn:
+            bought[DEV_CARDS.index(card)] += 1
+    return [*(n for p in played for n in p), *bought, int(bool(view.played_development)), int(view.free_roads)]
+
+
+def row_columns(cfg, name, rows, stats, leaf_of):
+    """Per-row ``EXTRA_COLUMNS``: public context (uint8[19]), final points seat-relative (uint8[4]), rank (1 = most
+    points), game length, lineup code (declaration order) and ``leaf`` (the search's raw value logit of the chosen
+    plan at that seat's last recorded decision of that turn; NaN where none, e.g. outside seats)."""
+    import numpy as np
+    final = stats['final_points']
+    rel = [[final[(seat + k) & 3] for k in range(4)] for _turn, seat, *_ in rows]
+    return {'ctx': np.asarray(stats['extras'], np.uint8).reshape(len(rows), len(CTX_COLUMNS)),
+            'final_vp': np.asarray(rel, np.uint8).reshape(len(rows), 4),
+            'rank': np.asarray([1 + sum(v > r[0] for v in r) for r in rel], np.uint8),
+            'turns_total': np.full(len(rows), stats['turns'], np.int16),
+            'lineup': np.full(len(rows), list(cfg['lineups']).index(name), np.uint8),
+            'leaf': np.asarray([leaf_of.get((turn, seat), np.nan) for turn, seat, *_ in rows], np.float32)}
+
+
 # ------------------------------------------------------------------------------------------------- one game
 _WORLD = {}
 
@@ -156,12 +223,22 @@ def play(task):
         _WORLD['w'] = policy_world(cfg['world_policy'])
     world_of, stub = _WORLD['w']
     name, labels, rotation = lineup(cfg, seed, index)
-    specs = [WRAP + cfg['seats'][label] for label in labels]
+    recording = cfg.get('search_record')
+    specs = [WRAP + (RECORD_WRAP if recording and label == 'ours' else '') + cfg['seats'][label] for label in labels]
     by_position = [labels[(p - rotation) % 4] for p in range(4)]
     captured = {}
     started = time.perf_counter()
-    row, _ = play_game(seed, rotation, specs, cfg['max_actions'],
-                       capture_replay=lambda table: captured.update(r=replay_from_table(table, seed, by_position)))
+    if recording:
+        from scripts import search_record   # the module the seat plugin (RECORD_WRAP) imports: one SINK
+        search_record.OPTIONS.update({k: v for k, v in recording.items() if k != 'compresslevel'})
+        sink = search_record.SINK = search_record.GameSink(seed)
+    try:
+        row, _ = play_game(seed, rotation, specs, cfg['max_actions'],
+                           capture_replay=lambda table: captured.update(r=replay_from_table(table, seed, by_position)))
+    finally:
+        if recording:
+            search_record.SINK = None
+    search = search_record.pack(sink.payload(), recording['compresslevel']) if recording else None
     game = {'seed': seed, 'lineup': name, 'rotation': rotation, 'seats': by_position, 'turns': row['turns'],
             'actions': row['actions'], 'winner_position': row['winner_position'], 'healthy': row['healthy'],
             'truncated': row['truncated'], 'crash': row['crash'], 'play_s': row['seconds'],
@@ -171,14 +248,23 @@ def play(task):
     if 'r' not in captured:
         skip = 'truncated' if row['truncated'] else 'unhealthy'
         return {'index': seed, 'id': f'onpolicy-{seed}', 'sha256': None, 'skip': skip, 'rows': [], 'game': game,
-                'replay': None}
+                'replay': None, 'search': None}
     replay = captured['r']
     raw = json.dumps(replay, sort_keys=True, separators=(',', ':')).encode()
-    rows, stats = game_rows(replay, cfg['stride'], world_of, stub, select=row_selector(seed, cfg['stride']))
+    rows, stats = game_rows(replay, cfg['stride'], world_of, stub, select=row_selector(seed, cfg['stride']),
+                            extra=public_context)
+    leaf_of = {}
+    for rec in (sink.records if recording else ()):
+        if rec.get('kind') == 'plan' and rec['chosen'] is not None:
+            leaf_of[(rec['turn'], rec['seat'])] = search_record._f(rec['plans'][rec['chosen']]['raw'])
+    columns = row_columns(cfg, name, rows, stats, leaf_of)
     game.update(rows=stats['rows'], end_turns=stats['end_turns'], rows_s=round(stats['seconds'], 3),
                 total_s=round(time.perf_counter() - started, 3))
+    game.update(final_points=stats['final_points'], leaf_rows=int((columns['leaf'] == columns['leaf']).sum()))
+    if search is not None:
+        game.update(search_decisions=search['decisions'], search_rows=search['rows'])
     return {'index': seed, 'id': f'onpolicy-{seed}', 'sha256': hashlib.sha256(raw).hexdigest(), 'skip': None,
-            'rows': rows, 'game': game, 'replay': raw}
+            'rows': rows, 'game': game, 'replay': raw, 'search': search, 'columns': columns}
 
 
 # ------------------------------------------------------------------------------------------------- shards
@@ -190,8 +276,12 @@ def stem_of(out, split, number):
     return Path(out) / f'{split}-{number:04d}'
 
 
-def shard_paths(stem):
-    return {kind: Path(f'{stem}.{kind}') for kind in SHARD_FILES}
+def shard_paths(stem, kinds=SHARD_FILES):
+    """Value-row files beside the stem; search files under ``search/`` (``search/<stem>.npz`` and ``.jsonl.gz``), where
+    the ``<split>-*.npz`` inventory of train_value_v2.iter_shards never sees them."""
+    stem = Path(stem)
+    return {kind: (stem.parent / 'search' / f'{stem.name}.{kind[len("search."):]}' if kind.startswith('search.')
+                   else Path(f'{stem}.{kind}')) for kind in kinds}
 
 
 def ok_path(stem):
@@ -199,7 +289,7 @@ def ok_path(stem):
     return Path(stem).parent / 'ok' / f'{Path(stem).name}.json'
 
 
-def complete(stem, split=None, number=None):
+def complete(stem, split=None, number=None, kinds=SHARD_FILES):
     """The shard's ok record, or None when it has none (a partial shard). A malformed record, one for another shard,
     or a sealed shard whose files no longer match it refuses (fail closed; nothing sealed is deleted)."""
     ok = ok_path(stem)
@@ -207,12 +297,14 @@ def complete(stem, split=None, number=None):
         return None
     try:
         rec = json.loads(ok.read_text())
-        digests = {k: rec['sha256'][k] for k in SHARD_FILES}
+        digests = {k: rec['sha256'][k] for k in kinds}
+        if set(rec['sha256']) != set(kinds):
+            raise KeyError(f'files {sorted(rec["sha256"])}')
     except (ValueError, KeyError, TypeError) as exc:
         raise Refused(f'{ok}: malformed ok record ({exc}); refusing to resume') from exc
     if (split, number) != (None, None) and (rec.get('split'), rec.get('number')) != (split, number):
         raise Refused(f'{ok}: the ok record names another shard')
-    for k, p in shard_paths(stem).items():
+    for k, p in shard_paths(stem, kinds).items():
         if not p.is_file() or file_sha(p) != digests[k]:
             raise Refused(f'{ok}: sealed shard file {p.name} is missing or differs from its ok record')
     return rec
@@ -247,7 +339,7 @@ def quarantine(out, stem, sid):
     dest = Path(out) / 'quarantine' / sid
     (dest / 'ok').mkdir(parents=True, exist_ok=True)
     moved = []
-    for p in [*shard_paths(stem).values(), ok_path(stem)]:
+    for p in [*shard_paths(stem, SHARD_FILES + SEARCH_FILES).values(), ok_path(stem)]:
         if p.exists():
             target = dest / p.relative_to(Path(out))
             if target.exists():
@@ -272,7 +364,7 @@ def clear_partial(stem):
     removed = []
     if ok_path(stem).exists():
         raise Refused(f'{ok_path(stem)} exists; a sealed shard is never cleared')
-    for p in shard_paths(stem).values():
+    for p in shard_paths(stem, SHARD_FILES + SEARCH_FILES).values():
         if p.exists():
             p.unlink()
             removed.append(p.name)
@@ -293,12 +385,89 @@ def write_games(out, split, number, results):
                 z.write(r['replay'] + b'\n')
 
 
-def write_complete_shard(out, split, number, seeds, results, session):
-    """npz + sidecar (openhex_replay_rows.write_shard), games + replays (``write_games``), then ok."""
+def write_search(out, split, number, results, level):
+    """``<stem>.search.jsonl.gz`` (one record per searched decision, game order) and ``<stem>.search.npz`` (the S0
+    afterstate arrays x/game/decision/plan/weight, deflated at ``level``, fixed timestamps: deterministic). Games
+    arrive packed (``search_record.pack``) and are inflated one at a time into the streams."""
+    import zipfile
+    import zlib
+    import numpy as np
+    paths = shard_paths(Path(out) / f'{split}-{number:04d}', SEARCH_FILES)
+    paths['search.npz'].parent.mkdir(exist_ok=True)
+    packs = [r['search'] for r in results if r['search'] is not None]
+    with open(paths['search.jsonl.gz'], 'xb') as f, \
+            gzip.GzipFile(fileobj=f, mode='wb', mtime=0, compresslevel=level) as z:
+        for p in packs:
+            z.write(zlib.decompress(p['lines_z']))
+    widths = {p['width'] for p in packs if p['rows']}
+    if len(widths) > 1:
+        raise Refused(f'afterstate widths differ within a shard: {sorted(widths)}')
+    width, n = (widths.pop() if widths else 0), sum(p['rows'] for p in packs)
+    from scripts.search_record import PLAN_ARRAYS, PLAN_DTYPES
+    kinds = (('decision', 'int32'), ('game', 'int64'), ('plan', 'int16'), ('weight', 'float32'),
+             *((f'p_{a}', dt) for a, dt in zip(PLAN_ARRAYS, PLAN_DTYPES, strict=True)))
+    small = {k: np.concatenate([p[k] for p in packs]).astype(dt) if packs else np.zeros(0, dt) for k, dt in kinds}
+    with open(paths['search.npz'], 'xb') as f, zipfile.ZipFile(f, 'w', zipfile.ZIP_DEFLATED, compresslevel=level) as z:
+        for key in sorted([*small, 'x']):
+            info = zipfile.ZipInfo(f'{key}.npy', date_time=(1980, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            with z.open(info, 'w', force_zip64=True) as member:
+                if key == 'x':
+                    header = {'descr': np.lib.format.dtype_to_descr(np.dtype(np.float16)), 'fortran_order': False,
+                              'shape': (n, width)}
+                    np.lib.format.write_array_header_1_0(member, header)
+                    for p in packs:
+                        if p['rows']:
+                            member.write(zlib.decompress(p['x_z']))
+                else:
+                    np.lib.format.write_array(member, np.ascontiguousarray(small[key]), allow_pickle=False)
+    return {'decisions': sum(p['decisions'] for p in packs), 'rows': n, 'width': width}
+
+
+def write_value_shard(np, out, split, number, block, results, extra):
+    """``openhex_replay_rows.write_shard`` (compressed, same arrays, same sidecar; that file is a hash-pinned serving
+    dependency and stays untouched) with the ``EXTRA_COLUMNS`` merged in (``leaf`` replaces the NaN column)."""
+    from train_value_v2 import file_sha256, shard_stats
+    rows = [(r['index'], row) for r in results for row in r['rows']]
+    ids = bot_ids()
+    arrays = {'x': np.asarray([row[3] for _, row in rows], dtype=np.float16).reshape(len(rows), -1),
+              'y': np.asarray([row[4] for _, row in rows], dtype=np.uint8),
+              'game': np.asarray([g for g, _ in rows], dtype=np.int32),
+              'leaf': np.full(len(rows), np.nan, dtype=np.float32),
+              'shared': np.full(len(rows), np.nan, dtype=np.float32),
+              'seat': np.asarray([row[1] for _, row in rows], dtype=np.int8),
+              'turn': np.asarray([row[0] for _, row in rows], dtype=np.int16),
+              'bot': np.asarray([ids[row[2]] for _, row in rows], dtype=np.int16)}
+    if any(len(v) != len(rows) for v in extra.values()):
+        raise Refused('extra columns do not match the rows')
+    arrays.update(extra)
+    name = out / f'{split}-{number:04d}.npz'
+    with name.open('xb') as stream:
+        np.savez_compressed(stream, **arrays)
+    sidecar = {'split': split, 'seeds': list(block), **shard_stats(arrays), 'npz_sha256': file_sha256(name),
+               'source_sha256': {str(r['index']): r['sha256'] for r in results},
+               'game_ids': {str(r['index']): r['id'] for r in results},
+               'skipped_games': {str(r['index']): r['skip'] for r in results if r['skip']}}
+    with name.with_suffix('.json').open('x') as stream:
+        json.dump(sidecar, stream)
+    return sidecar
+
+
+def write_complete_shard(out, split, number, seeds, results, session, cfg=None):
+    """npz + sidecar (openhex_replay_rows.write_shard), games + replays (``write_games``), the search recording
+    when declared (``write_search``), then ok."""
     import numpy as np
     from openhex_replay_rows import write_shard
-    sidecar = write_shard(np, Path(out), split, number, (seeds[0], seeds[-1]), results, bot_ids(), compressed=True)
+    cfg = cfg or {}
+    with_cols = [r['columns'] for r in results if r.get('columns') is not None and r['rows']]
+    extra = ({k: np.concatenate([c[k] for c in with_cols]) for k in EXTRA_COLUMNS} if with_cols else None)
+    if extra is None:
+        sidecar = write_shard(np, Path(out), split, number, (seeds[0], seeds[-1]), results, bot_ids(), compressed=True)
+    else:
+        sidecar = write_value_shard(np, Path(out), split, number, (seeds[0], seeds[-1]), results, extra)
     write_games(Path(out), split, number, results)
+    search = (write_search(out, split, number, results, cfg['search_record']['compresslevel'])
+              if cfg.get('search_record') else None)
     stem = stem_of(out, split, number)
     counts = {'games': len(results), 'unhealthy': sum(r['skip'] == 'unhealthy' for r in results),
               'truncated': sum(r['skip'] == 'truncated' for r in results)}
@@ -309,7 +478,11 @@ def write_complete_shard(out, split, number, seeds, results, session):
     rec = {'split': split, 'number': number, 'session': session, 'seeds': [seeds[0], seeds[-1]],
            'rows': sidecar['rows'],
            'counts': counts, 'lineups': lineups, 'play_s': {k: round(v, 3) for k, v in play_s.items()},
-           'sha256': {k: file_sha(p) for k, p in shard_paths(stem).items()}}
+           'sha256': {k: file_sha(p) for k, p in shard_paths(stem, shard_kinds(cfg)).items()}}
+    if search is not None:
+        rec['search'] = search
+    if cfg.get('host') is not None:
+        rec['host'] = cfg['host']
     publish_ok(stem, rec)
     return rec
 
@@ -385,6 +558,13 @@ def verify_session(cfg, ident, out, sid):
         raise Refused(f'{differ} changed during session {sid}; its shards are quarantined and will be played again')
 
 
+def weights_identity(cfg):
+    """sha256 of the generator seat's value export (npz + meta) and the u158 prior it loads."""
+    from tools.openhex.arena import parse_seat
+    stem = parse_seat(cfg['seats']['ours'])['arg']
+    return {p: file_sha(ROOT / p) for p in (f'{stem}.npz', f'{stem}.meta.json', 'checkpoints/u158.npz')}
+
+
 def session_identity(cfg, config_path, *, smoke):
     from catan_ai.engine import BACKEND
     from scripts.openhex_build import verify
@@ -397,6 +577,7 @@ def session_identity(cfg, config_path, *, smoke):
         raise Refused('reference engine differs from the declared OpenHex commit')
     return {'config_sha256': file_sha(config_path), 'seats': cfg['seats'], 'split': cfg['split'],
             'shard_games': cfg['shard_games'], 'source': source, 'openhex': engine,
+            'host': cfg.get('host'), 'hostname': platform.node(), 'weights': weights_identity(cfg),
             'tiles': bind_ours_tiles(cfg), 'catanrl': external_identity(cfg), 'goodsettler': goodsettler_identity()}
 
 
@@ -421,6 +602,7 @@ def run(cfg, config_path, out, workers, *, max_shards=None, hours=None, smoke=Fa
     else:
         publish_json(run_path, {'kind': DONE_KIND, 'identity': ident, 'declaration': cfg})
     plan = shards_of(cfg)
+    kinds = shard_kinds(cfg)
     # Only now (identity checked, RUN.json ours): remove this producer's own interrupted publications, by exact name
     remove_own_temporaries(out, plan)
     sid = f'{time.strftime("%Y%m%dT%H%M%S")}-{os.getpid()}-{uuid.uuid4().hex[:12]}'   # unique per session
@@ -428,7 +610,7 @@ def run(cfg, config_path, out, workers, *, max_shards=None, hours=None, smoke=Fa
     recs, todo = {}, []
     for split, number, first, offset in plan:
         stem = stem_of(out, split, number)
-        rec = complete(stem, split, number)
+        rec = complete(stem, split, number, kinds)
         if rec is not None and rec.get('session') in invalid:   # an invalidation interrupted before its moves
             log(json.dumps({'quarantined': quarantine(out, stem, rec['session'])}))
             rec = None
@@ -440,7 +622,7 @@ def run(cfg, config_path, out, workers, *, max_shards=None, hours=None, smoke=Fa
         else:
             recs[stem.name] = rec
     check_health(cfg, totals(recs.values())[0])
-    started, written = time.monotonic(), 0
+    started, written, held = time.monotonic(), 0, None
     previous = os.environ.get('PYTHONHASHSEED')
     os.environ['PYTHONHASHSEED'] = '0'   # as arena.run_games: read by each spawned interpreter
     from scripts._worker_env import single_thread_blas
@@ -453,13 +635,20 @@ def run(cfg, config_path, out, workers, *, max_shards=None, hours=None, smoke=Fa
                     break
                 if hours is not None and time.monotonic() - started >= hours * 3600:
                     break
+                if hold_state(out) is not None:
+                    held = hold_state(out)
+                    break
                 lo = cfg['split'][split][0]
                 seeds = list(range(first, first + cfg['shard_games']))
                 t0 = time.monotonic()
-                results = list(pool.map(play, [(s, s - lo, cfg) for s in seeds], chunksize=1))
+                results = play_shard(pool, [(s, s - lo, cfg) for s in seeds], out)
+                if results is None:   # HOLD 'now': the in-flight shard is discarded, nothing of it is written
+                    held = 'now'
+                    log(json.dumps({'held': 'now', 'discarded_shard': f'{split}-{number:04d}'}), flush=True)
+                    break
                 check_goodsettler(results, ident['goodsettler'])
                 verify_session(cfg, ident, out, sid)   # before this shard's ok: drift publishes nothing
-                rec = write_complete_shard(out, split, number, seeds, results, sid)
+                rec = write_complete_shard(out, split, number, seeds, results, sid, cfg)
                 recs[stem_of(out, split, number).name] = rec
                 written += 1
                 check_health(cfg, totals(recs.values())[0])
@@ -473,12 +662,54 @@ def run(cfg, config_path, out, workers, *, max_shards=None, hours=None, smoke=Fa
             os.environ['PYTHONHASHSEED'] = previous
     verify_session(cfg, ident, out, sid)
     session = {'session': sid, 'shards_written': written, 'elapsed_s': round(time.monotonic() - started, 1), 'workers': workers,
-               'ended': time.strftime('%Y-%m-%dT%H:%M:%S%z')}
+               'ended': time.strftime('%Y-%m-%dT%H:%M:%S%z'), **({'held': held} if held else {}),
+               **({'host': cfg['host']} if cfg.get('host') else {})}
     with (out / 'SESSIONS.jsonl').open('a') as stream:
         stream.write(json.dumps(session) + '\n')
     if len(recs) < len(plan):
-        return {'status': 'partial', 'complete': len(recs), 'of': len(plan), **session}
+        return {'status': 'held' if held else 'partial', 'complete': len(recs), 'of': len(plan), **session}
     return seal(cfg, out, plan, recs, ident, producer_provenance())
+
+
+def hold_state(out):
+    """``<out>/HOLD``: None (absent), ``'now'`` (its text is ``now``: abort the in-flight shard, discarding it) or
+    ``'shard'`` (any other content: stop after the shard in flight)."""
+    path = Path(out) / 'HOLD'
+    try:
+        return 'now' if path.read_text().strip() == 'now' else 'shard'
+    except FileNotFoundError:
+        return None
+
+
+def play_shard(pool, tasks, out, poll=2.0):
+    """The shard's results in seed order, or None when ``HOLD`` says ``now`` at any point before the shard is
+    accepted: before each submission, while games run (every ``poll`` seconds) and once more after the last game has
+    returned. Pending games are cancelled and running ones finish into nothing (no file of the shard is written before
+    this returns results, so a held shard never counts and is played again on resume). A worker failure propagates
+    (``result()`` is called outside the polling wait, so a game that raised, ``TimeoutError`` included, is never
+    mistaken for a game still running)."""
+    futures = []
+
+    def held():
+        if hold_state(out) != 'now':
+            return False
+        for f in futures:
+            f.cancel()
+        return True
+
+    for task in tasks:
+        if held():
+            return None
+        futures.append(pool.submit(play, task))
+    pending = set(futures)
+    while pending:
+        _done, pending = concurrent.futures.wait(pending, timeout=poll)
+        if held():
+            return None
+    results = [f.result() for f in futures]   # every future is done: a worker exception is raised here
+    if held():
+        return None
+    return results
 
 
 def seal(cfg, out, plan, recs, ident, provenance):
@@ -489,6 +720,9 @@ def seal(cfg, out, plan, recs, ident, provenance):
     sessions = [json.loads(line) for line in (out / 'SESSIONS.jsonl').read_text().splitlines()]
     keys = (*DATA_KEYS, 'max_actions', 'lineups', 'lineup_cycle', 'seats', 'world_policy')
     done = {'kind': DONE_KIND, 'config': {k: cfg.get(k) for k in keys}, 'declaration': cfg, 'identity': ident,
+            'host': cfg.get('host'),
+            'search': ({'decisions': sum(r['search']['decisions'] for r in ordered),
+                        'rows': sum(r['search']['rows'] for r in ordered)} if cfg.get('search_record') else None),
             'shards': written, 'shard_files_sha256': {f'{r["split"]}-{r["number"]:04d}': r['sha256'] for r in ordered},
             'rows': rows, 'counts': counts, 'lineups': lineups, 'native_replay_failures': 0,
             'arrays_sha256': hashlib.sha256(''.join(written[k] for k in sorted(written)).encode()).hexdigest(),
@@ -529,6 +763,8 @@ def check_seal(out, cfg=None, config_path=None):
         done = json.loads(path.read_text())
         shards, files = dict(done['shards']), dict(done['shard_files_sha256'])
         ok = done['kind'] == DONE_KIND and set(shards) == set(files) and bool(shards)
+        kinds = SHARD_FILES + (SEARCH_FILES if (done.get('declaration') or {}).get('search_record') else ())
+        ok = ok and all(set(d) == set(kinds) for d in files.values())
         digest = hashlib.sha256(''.join(shards[k] for k in sorted(shards)).encode()).hexdigest()
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         raise Refused(f'{path}: malformed seal ({exc})') from exc
@@ -537,7 +773,7 @@ def check_seal(out, cfg=None, config_path=None):
     for stem, digests in files.items():
         if digests.get('npz') != shards[stem]:
             raise Refused(f'{path}: {stem} npz digest contradicts the seal')
-        for kind, p in shard_paths(Path(out) / stem).items():
+        for kind, p in shard_paths(Path(out) / stem, kinds).items():
             if not p.is_file() or file_sha(p) != digests.get(kind):
                 raise Refused(f'{path}: sealed file {p.name} is missing or differs')
     if cfg is not None:
@@ -566,6 +802,7 @@ def main(argv=None):
     parser.add_argument('--hours', type=float, default=None, help='start no new shard after H hours')
     parser.add_argument('--smoke-seat', default=None,
                         help='play only the declared smoke block with this seat_options key (no ready/selection)')
+    parser.add_argument('--host', default=None, help='this session\'s host (declarations with a hosts block)')
     parser.add_argument('--check-seal', action='store_true',
                         help='only verify an existing DONE.json against its shard files (rc 0 valid, 2 refused)')
     args = parser.parse_args(argv)
@@ -574,7 +811,8 @@ def main(argv=None):
             if args.config is None:
                 done = check_seal(args.out)
             else:
-                done = check_seal(args.out, load_config(args.config, smoke_seat=args.smoke_seat), args.config)
+                done = check_seal(args.out, load_config(args.config, smoke_seat=args.smoke_seat, host=args.host),
+                                  args.config)
         except (Refused, OSError) as exc:
             print(f'refused: {exc}', file=sys.stderr)
             return 2
@@ -583,7 +821,7 @@ def main(argv=None):
     if args.config is None:
         args.config = ROOT / 'experiments' / 'value-data-vpto-500k.json'
     try:
-        cfg = load_config(args.config, smoke_seat=args.smoke_seat)
+        cfg = load_config(args.config, smoke_seat=args.smoke_seat, host=args.host)
         result = run(cfg, args.config, args.out, args.workers, max_shards=args.max_shards, hours=args.hours,
                      smoke=args.smoke_seat is not None)
     except Refused as exc:
