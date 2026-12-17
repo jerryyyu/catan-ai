@@ -15,9 +15,16 @@ def test_private_source():
 
 
 @pytest.mark.skipif(platform.system() != 'Darwin' or platform.machine() != 'arm64', reason='Apple Silicon')
-def test_order_and_isolation(monkeypatch):
+@pytest.mark.parametrize('prebuilt', [False, True])
+def test_order_and_isolation(monkeypatch, tmp_path, prebuilt):
     mod = ln.kernel()
-    fast = probe.kernel()
+    lib = None
+    if prebuilt:
+        lib = tmp_path / 'qualified.so'
+        lib.write_bytes(probe.build_bytes())
+        if probe.sha256(lib.read_bytes()).hexdigest() != probe.PREBUILT:
+            pytest.skip('unqualified toolchain')
+    fast = probe.kernel(prebuilt=lib)
     rng = np.random.default_rng(523)
     d, f = tv.D, 256
 
@@ -87,3 +94,28 @@ def test_mixed_dispatch(monkeypatch):
             assert local._native_forward(rows, standardize=flag) is rows
             assert calls.pop() == ('ln8' if size == 1 else 'qkv', size, flag)
     assert not calls
+
+
+def test_bad_artifact_never_compiles(tmp_path, monkeypatch):
+    monkeypatch.setattr(probe, 'build_bytes', lambda: pytest.fail('unexpected compilation'))
+    lib = tmp_path / 'probe.so'
+    with pytest.raises(FileNotFoundError):
+        probe.kernel(prebuilt=lib)
+    lib.write_bytes(b'wrong build')
+    with pytest.raises(ValueError, match='unqualified'):
+        probe.kernel(prebuilt=lib)
+
+
+@pytest.mark.skipif(platform.system() != 'Darwin' or platform.machine() != 'arm64', reason='Apple Silicon')
+def test_prebuilt_rechecks_path(tmp_path, monkeypatch):
+    lib = tmp_path / 'probe.so'
+    lib.write_bytes(probe.build_bytes())
+    if probe.sha256(lib.read_bytes()).hexdigest() != probe.PREBUILT:
+        pytest.skip('unqualified toolchain')
+    monkeypatch.setattr(probe, 'build_bytes', lambda: pytest.fail('unexpected compilation'))
+    loaded = probe.kernel(prebuilt=lib)
+    assert loaded.binary_sha256 == probe.PREBUILT
+    assert loaded is probe.kernel(prebuilt=lib)
+    lib.write_bytes(b'changed')
+    with pytest.raises(ValueError, match='unqualified'):
+        probe.kernel(prebuilt=lib)
