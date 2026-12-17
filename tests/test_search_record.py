@@ -20,15 +20,15 @@ quiet = lambda *a, **k: None   # noqa: E731
 def test_r19_declaration_is_predeclared_stride_1_recorded_and_two_host():
     import onpolicy_rows as op
     raw = json.loads(DECL.read_text())
-    assert raw['status'] == 'predeclared' and raw['stride'] == 1 and raw['shard_games'] == 1000
-    assert raw['selected_seat'] == raw['seat_options']['r19'] == \
-        'plugin:scripts.value_swap_seat:make_r16_vp_to_v3_seat:checkpoints/value-t16v3'
+    assert raw['status'] == 'ready' and raw['stride'] == 1 and raw['shard_games'] == 1000
+    assert raw['seat_options']['r19'] == 'plugin:scripts.value_swap_seat:make_r16_vp_to_v3_seat:checkpoints/value-t16v3'
+    assert raw['selected_seat'] == raw['seat_options']['r19_fast'] == \
+        'plugin:scripts.vpto_perf_v3:make_r16_vp_to_v3_fast_seat:checkpoints/value-t16v3'   # #517, every optimization
+    assert op.load_config(DECL, host='ultra')['seats']['ours'] == raw['seat_options']['r19_fast']
     assert {k: (v['share'], v['seats']) for k, v in raw['lineups'].items()} == {
         'self': (5, ['ours'] * 4), 'gs3': (3, ['ours', 'gs', 'gs', 'gs']),
         'mix_gs2': (1, ['ours', 'gs', 'gs', 'catanrl']), 'mix_crl2': (1, ['ours', 'gs', 'catanrl', 'catanrl'])}
     assert set(raw['search_record']) == op.SEARCH_KEYS and raw['search_record']['teacher']['kind'] == 'wide_beam'
-    with pytest.raises(op.Refused, match='not ready'):
-        op.load_config(DECL, host='ultra')
     with pytest.raises(op.Refused, match='--host'):
         op.load_config(DECL, smoke_seat='smoke_v2')
     cfg = op.load_config(DECL, smoke_seat='smoke_v2', host='mini')
@@ -539,3 +539,69 @@ def test_real_v3_seat_records_rows_that_rebuild_exactly_what_its_value_net_score
         assert v3.tobytes() in seen
         checked += 1
     assert checked > 100
+
+
+QUALIFIED_BIN = '7602641203b7fe9ce372a3a79c40401eb80a80ae5f6a3f2b1f49024cb6692981'
+QUALIFIED_SRC = '1aa679051fced52b59e7b12f898f4224fca43d9b57acc29b896fc991a691b5a8'
+
+
+def _accel_identity(**changes):
+    return {'backend': 'accel-fp32', 'source': '4242928e2deba104fbcba6a7f01c069d6bb9ec54',
+            'weights_sha256': '3750c35be178cdac7cd15d375d4a4477984f6f597a85174d85b68bffc8e85c07',
+            'config_sha256': 'f1ebb4b77bf265d2b076b63fabc534e8421b8701242641ded4c5330a8bc9e220',
+            'engine_sha256': '118115ac991610cb783a57c4f091dcd630e8e00c7c0be96caa7a0abbba001366',
+            'accel_source_sha256': QUALIFIED_SRC, 'accel_binary_sha256': QUALIFIED_BIN, 'accelerate': True,
+            'threads': 1, **changes}
+
+
+def _fake_accel(monkeypatch, ident):
+    import types
+    fake = types.SimpleNamespace(runtime=lambda pid: types.SimpleNamespace(identity=dict(ident)))
+    monkeypatch.setitem(sys.modules, 'tools.openhex.goodsettler_accel', fake)
+
+
+def test_goodsettler_probe_follows_the_declared_backend_and_the_qualified_pins(monkeypatch):
+    """The session probe comes from the module the declaration seats (accel since #564), and an accel probe must be the
+    declared build with a committed PASS record; the PyTorch backend keeps working unpinned."""
+    import onpolicy_rows as op
+    raw = json.loads(DECL.read_text())
+    assert raw['seats']['gs'] == 'plugin:tools.openhex.goodsettler_accel:make:uniform'
+    assert raw['goodsettler_accel_runtime'] == {'binary_sha256': QUALIFIED_BIN, 'source_sha256': QUALIFIED_SRC}
+    assert op.accel_pins(raw) == (QUALIFIED_BIN, QUALIFIED_SRC)
+    _fake_accel(monkeypatch, _accel_identity())
+    assert op.goodsettler_identity(raw)['accel_binary_sha256'] == QUALIFIED_BIN
+    with pytest.raises(op.Refused, match='unknown GoodSettler backend'):
+        op.goodsettler_identity({'seats': {'gs': 'plugin:tools.openhex.other:make:uniform'}})
+    torch_seats = {'seats': {**raw['seats'], 'gs': 'plugin:tools.openhex.goodsettler:make:uniform'}}
+    import types
+    monkeypatch.setitem(sys.modules, 'tools.openhex.goodsettler', types.SimpleNamespace(
+        runtime=lambda pid: types.SimpleNamespace(identity={'engine_sha256': 'g', 'torch': '2.5.1'})))
+    assert op.goodsettler_identity(torch_seats) == {'engine_sha256': 'g', 'torch': '2.5.1'}   # stock: no accel pins
+
+
+def test_an_unqualified_accel_binary_every_seat_agrees_on_is_refused(monkeypatch, tmp_path):
+    """Codex HOLD on #570 @a79f62ee: a rebuilt accel library with its own consistent receipt (binary sha 64 zeros)
+    reported identically by every GoodSettler seat must refuse before any generation, fresh or resumed."""
+    import onpolicy_rows as op
+    raw = json.loads(DECL.read_text())
+    zeros = _accel_identity(accel_binary_sha256='0' * 64)
+    _fake_accel(monkeypatch, zeros)
+    with pytest.raises(op.Refused, match='not the declared qualified build'):
+        op.goodsettler_identity(raw)
+    _fake_accel(monkeypatch, _accel_identity(accel_source_sha256='1' * 64))
+    with pytest.raises(op.Refused, match='not the declared qualified build'):
+        op.goodsettler_identity(raw)
+    _fake_accel(monkeypatch, _accel_identity(accelerate=False))
+    with pytest.raises(op.Refused, match='not the declared qualified build'):
+        op.goodsettler_identity(raw)
+    for block in ({}, {'binary_sha256': '0' * 64, 'source_sha256': QUALIFIED_SRC},
+                  {'binary_sha256': QUALIFIED_BIN, 'source_sha256': '0' * 64}):   # missing or unqualified pins
+        bad = {**raw, 'goodsettler_accel_runtime': block}
+        with pytest.raises(op.Refused, match='goodsettler_accel_runtime|no PASS qualification'):
+            op.accel_pins(bad)
+        path = tmp_path / 'bad.json'
+        path.write_text(json.dumps(bad))
+        with pytest.raises(op.Refused, match='goodsettler_accel_runtime|no PASS qualification'):
+            op.load_config(path, smoke_seat='r19_fast', host='ultra')
+    src = (ROOT / 'scripts' / 'onpolicy_rows.py').read_text()
+    assert "'goodsettler': goodsettler_identity(cfg)" in src   # session start (resume included) and every shard
