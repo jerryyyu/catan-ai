@@ -70,12 +70,18 @@ class SearchRoot:
         self.done = [json.loads((d / 'DONE.json').read_text()) for d in self.dirs]
 
     def shards(self, split):
-        out = []
+        out, stems, digests = [], {}, {}
         for i, done in enumerate(self.done):
             files = done.get('shard_files_sha256') or {}
             for stem in sorted(s for s in (done.get('shards') or {}) if s.startswith(f'{split}-')):
                 if not {'search.npz', 'search.jsonl.gz'} <= set(files.get(stem) or {}):
                     raise ValueError(f'{self.dirs[i]}: {stem} has no sealed search recording (not a search root)')
+                if stem in stems:
+                    raise ValueError(f'{self.dirs[i]}: shard {stem} is also in slice {self.dirs[stems[stem]]}')
+                d = files[stem]['search.npz']
+                if d in digests:
+                    raise ValueError(f'{self.dirs[i]}/{stem}: same search digest as {digests[d]}')
+                stems[stem], digests[d] = i, f'{self.dirs[i]}/{stem}'
                 out.append((i, stem))
         return sorted(out, key=lambda k: (k[1], k[0]))
 
@@ -460,6 +466,26 @@ def recipe_of(cfg, arm, args):
     return r
 
 
+def check_disjoint(roots, splits=('train', 'test')):
+    """Refuse data that would count twice: a search digest repeated across roots, or two shards (any root, any
+    slice, any split) whose seed blocks overlap (a decision is identified by its game seed and ordinal)."""
+    blocks, digests = [], {}
+    for rt in roots:
+        for split in splits:
+            for key in rt.shards(split):
+                d = rt.done[key[0]]['shard_files_sha256'][key[1]]['search.npz']
+                label = f'{rt.dirs[key[0]]}/{key[1]}'
+                if d in digests:
+                    raise ValueError(f'{label}: same search digest as {digests[d]}')
+                digests[d] = label
+                lo, hi = rt.seeds(key, split)
+                blocks.append((lo, hi, label))
+    blocks.sort()
+    for (_, hi, a), (lo, _, b) in zip(blocks, blocks[1:]):
+        if lo <= hi:
+            raise ValueError(f'{b}: games overlap {a} (decisions would count twice)')
+
+
 def shard_inputs(roots, split, max_shards=None):
     keys = [(ri, key) for ri, r in enumerate(roots) for key in r.shards(split)[:max_shards or None]]
     if not keys:
@@ -512,6 +538,7 @@ def train(args, cfg):
     torch.manual_seed(r['seed'])
     device = torch.device(args.device if args.device != 'auto' else ('mps' if torch.backends.mps.is_available() else 'cpu'))
     roots = [SearchRoot([Path(q) for q in p.split(',')] if ',' in p else Path(p)) for p in args.search_records]
+    check_disjoint(roots)
     trunk = Trunk(torch, args.trunk_run, device)
     keys = shard_inputs(roots, 'train', args.max_shards)
     lo, n = roots[0].train_range()
@@ -603,7 +630,7 @@ def train(args, cfg):
         np.array_equal(probe_before, probe_after)
     if not identical:
         raise ValueError('frozen trunk: parameters or probe logits changed')
-    smoke = bool(args.epochs or args.max_shards)
+    smoke = bool(args.epochs or args.max_shards or trunk.saved.get('smoke'))   # a smoke trunk makes a smoke head
     out = args.out
     out.mkdir(parents=True, exist_ok=True)
     blob = {'kind': 'search-head', 'arm': args.arm, 'head_state': best[2], 'd': trunk.d, 'epoch': best[1],
@@ -694,7 +721,7 @@ def gate(args, cfg):
     blob = torch.load(pt, weights_only=False, map_location='cpu')
     if blob.get('kind') != 'search-head' or blob.get('arm') != args.arm or blob.get('config') != cfg:
         raise ValueError(f'{pt} is not a {args.arm} head trained under this declaration')
-    smoke = bool(blob.get('smoke'))
+    smoke = bool(blob.get('smoke') or (blob.get('trunk') or {}).get('smoke', True))
     device = torch.device(args.device if args.device != 'auto' else ('mps' if torch.backends.mps.is_available() else 'cpu'))
     trunk = Trunk(torch, blob['trunk']['run'], device, blob['trunk']['arm'])
     roots = [SearchRoot([Path(p) for p in s['path']] if isinstance(s['path'], list) else Path(s['path']))
@@ -702,6 +729,8 @@ def gate(args, cfg):
     for rt, s in zip(roots, blob['search_roots']):
         if rt.seal != s['seal_sha256']:
             raise ValueError(f'{rt.dirs[0]}: search root seal changed since training')
+    check_disjoint(roots)
+    smoke = smoke or bool(trunk.saved.get('smoke'))
     first = read_search_shard(roots[0], roots[0].shards('train')[0], 'train', with_lines=trunk.encoder == 'v3')
     probe = np.asarray(trunk.rows(first)[:blob['probe_rows']])
     logits = trunk.logits(probe)

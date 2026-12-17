@@ -176,3 +176,51 @@ def test_loop_entry_points_expose_the_required_flags():
         out = subprocess.run([sys.executable, str(ROOT / 'scripts' / script), '--help'], capture_output=True,
                              text=True, check=True).stdout
         assert all(f in out for f in flags), script
+
+
+def test_a_smoke_trunk_makes_a_smoke_head_and_gate(tmp_path):
+    """Codex HOLD @e33d015 item 1: a smoke value run (--epochs) must not yield a full head or an eligible gate."""
+    pytest.importorskip('torch')
+    import search_head as sh
+    import value_arms as va
+    dirs, decl = _roots(tmp_path)
+    cfg = json.loads(json.dumps(DECL))
+    cfg['roots'] = {'gen': {'shards': [str(d) for d in dirs], 'declaration': str(decl)}}
+    cfg['selection'] = ['gen']
+    cfg['common'].update(validation_games=3, batch=16, epochs=1)
+    cfg['arms'] = {'v': {'data': ['gen']}}
+    (tmp_path / 'v.json').write_text(json.dumps(cfg))
+    base = ['--config', str(tmp_path / 'v.json'), '--arm', 'v', '--runs', '/', '--device', 'cpu', '--stream']
+    va.main([*base, '--out', str(tmp_path / 'smoke'), '--epochs', '1'])           # CLI override: smoke trunk
+    va.main([*base, '--out', str(tmp_path / 'full')])
+    (tmp_path / 'h.json').write_text(json.dumps({'arms': {'h': {'trunk': 'frozen', 'recipe': {
+        'epochs': 1, 'validation_games': 3, 'decisions_per_step': 8}}}}))
+    records = ','.join(str(d) for d in dirs)
+    head = ['--config', str(tmp_path / 'h.json'), '--arm', 'h', '--search-records', records, '--device', 'cpu']
+    cases = {'smoke-trunk': ['--trunk-run', str(tmp_path / 'smoke')],
+             'smoke-head': ['--trunk-run', str(tmp_path / 'full'), '--epochs', '1'],     # CLI override: smoke head
+             'full': ['--trunk-run', str(tmp_path / 'full')]}
+    for name, extra in cases.items():
+        out = sh.main([*head, *extra, '--out', str(tmp_path / f'head-{name}')])
+        g = sh.main(['--config', str(tmp_path / 'h.json'), '--arm', 'h', '--gate', '--run', str(tmp_path / f'head-{name}'),
+                     '--out', str(tmp_path / f'{name}.json'), '--device', 'cpu'])
+        assert out['smoke'] == g['smoke'] == (name != 'full'), name
+        assert (g['pass'] is None) == (name != 'full'), name
+
+
+def test_a_duplicated_host_directory_or_overlapping_roots_refuse(tmp_path):
+    """Codex HOLD @e33d015 item 3: a copy of a host slice under another path must not count twice."""
+    import shutil
+    import search_head as sh
+    dirs, _ = _roots(tmp_path)
+    copy = tmp_path / 'runs' / 'gen-ultra-copy'
+    shutil.copytree(dirs[0], copy)
+    assert len(sh.SearchRoot(list(dirs)).shards('train')) == 4                  # the legitimate host split
+    with pytest.raises(ValueError, match='also in slice'):
+        sh.SearchRoot([*dirs, copy]).shards('train')                           # would be six shards
+    sh.check_disjoint([sh.SearchRoot(list(dirs))])
+    with pytest.raises(ValueError, match='same search digest|overlap'):
+        sh.check_disjoint([sh.SearchRoot(list(dirs)), sh.SearchRoot(copy)])
+    with pytest.raises(ValueError, match='same search digest|overlap'):
+        sh.check_disjoint([sh.SearchRoot(dirs[1]), sh.SearchRoot(dirs[0]), sh.SearchRoot(copy)])
+    sh.check_disjoint([sh.SearchRoot(dirs[0]), sh.SearchRoot(dirs[1])])          # hosts as two roots: fine

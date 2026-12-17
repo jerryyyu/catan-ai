@@ -89,14 +89,19 @@ def root_slices(path):
     merged = path / 'MERGED.json'
     if merged.exists():
         doc = json.loads(merged.read_text())
-        slices = doc.get('slices')
-        if not isinstance(slices, list) or not slices:
+        slices, sealed = doc.get('slices'), doc.get('done_sha256')
+        if not isinstance(slices, list) or not slices or not all(isinstance(x, str) for x in slices):
             raise ValueError(f'{merged}: no slices listed')
-        dirs = [path / s if not Path(s).is_absolute() else Path(s) for s in slices]
-        sealed = doc.get('done_sha256') or {}
-        for s, d in zip(slices, dirs):
-            if s in sealed and sha256_file(d / 'DONE.json') != sealed[s]:
-                raise ValueError(f'{d}: DONE.json differs from the digest MERGED.json binds')
+        if len(set(slices)) != len(slices):
+            raise ValueError(f'{merged}: a slice is listed twice')
+        if not isinstance(sealed, dict) or set(sealed) != set(slices):
+            raise ValueError(f'{merged}: done_sha256 must bind exactly every listed slice')
+        dirs = [path / x if not Path(x).is_absolute() else Path(x) for x in slices]
+        if len({str(d.resolve()) for d in dirs}) != len(dirs):
+            raise ValueError(f'{merged}: two slice names point at one directory')
+        for x, d in zip(slices, dirs):
+            if not (d / 'DONE.json').is_file() or sha256_file(d / 'DONE.json') != sealed[x]:
+                raise ValueError(f'{d}: DONE.json missing or differs from the digest MERGED.json binds')
         return dirs, sha256_file(merged), 'MERGED.json'
     raise ValueError(f'{path}: no DONE.json or MERGED.json (not a sealed root)')
 

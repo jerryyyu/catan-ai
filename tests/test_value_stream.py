@@ -254,3 +254,32 @@ def test_candidate_run_gate_streams_test_rows_against_the_init_net(tmp_path):
     with pytest.raises(ValueError, match='pin-root'):
         gate.main(['--config', str(cpath), '--runs', '/', '--candidate-run', str(tmp_path / 'run'),
                    '--out', str(tmp_path / 'g2.json'), '--device', 'cpu', '--max-shards', '9'])
+
+
+def test_merged_json_must_bind_every_slice_digest(tmp_path):
+    """Codex HOLD @e33d015 item 2: MERGED.json binds complete, verified per-slice DONE digests; no aliases."""
+    import row_stream as rs
+    cfg, _ = _synth_cfg(tmp_path, roots=(('a', ('ultra', 'mini')),))
+    dirs = [Path(p) for p in cfg['roots']['a']['shards']]
+    top = dirs[0].parent
+    merged = top / 'MERGED.json'
+    good = {'slices': [d.name for d in dirs], 'done_sha256': {d.name: rs.sha256_file(d / 'DONE.json') for d in dirs}}
+    merged.write_text(json.dumps(good))
+    got, seal, kind = rs.root_slices(top)
+    assert [d.name for d in got] == [d.name for d in dirs] and kind == 'MERGED.json'
+    bad = [{'slices': good['slices']},                                                         # no digests
+           {**good, 'done_sha256': {dirs[0].name: good['done_sha256'][dirs[0].name]}},          # partial
+           {**good, 'done_sha256': {**good['done_sha256'], 'extra': '0' * 64}},                 # extra entry
+           {'slices': [*good['slices'], f'./{dirs[0].name}'],                                    # alias
+            'done_sha256': {**good['done_sha256'], f'./{dirs[0].name}': good['done_sha256'][dirs[0].name]}},
+           {**good, 'slices': [good['slices'][0]] * 2}]                                          # listed twice
+    for doc in bad:
+        merged.write_text(json.dumps(doc))
+        with pytest.raises(ValueError, match='MERGED|slice'):
+            rs.root_slices(top)
+    merged.write_text(json.dumps(good))
+    done = json.loads((dirs[1] / 'DONE.json').read_text())
+    del done['shards']['train-0001']                                                             # inventory edited
+    (dirs[1] / 'DONE.json').write_text(json.dumps(done))
+    with pytest.raises(ValueError, match='differs'):
+        rs.root_slices(top)
