@@ -1,6 +1,7 @@
 """Opt-in OpenHex research picker. Use only in separately qualified screen plugins."""
 from dataclasses import replace
 from functools import lru_cache
+import math
 
 import torch
 
@@ -12,11 +13,21 @@ from scripts.vpto_perf import OfferMixin
 
 
 def decisive(scored, cap):
-    """Only a different first action can change the result. Defer to the model on an exact cap tie."""
+    """Skip the prior only if both the first action and its followed continuation are stable."""
     if not scored:
         return True
     best, peak, _ = max(scored, key=lambda row: row[1])
-    return all(first(path) == first(best) or value < peak - cap for path, value, _ in scored)
+    # A shared penalty can round an earlier, slightly worse continuation up to a tie.
+    # Each subtraction rounds by at most half an ulp at the larger endpoint magnitude.
+    margin = math.ulp(abs(peak) + cap)
+    move = first(best)
+    for path, value, _ in scored:
+        if first(path) != move:
+            if not value < peak - cap:
+                return False
+        elif value != peak and not value < peak - margin:
+            return False
+    return True
 
 
 class LazyPicker(ServingPlanner):
