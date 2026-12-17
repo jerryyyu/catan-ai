@@ -542,8 +542,13 @@ static void run_standardized_f64(EngineF64 *e, const double *x_std, int B, doubl
     }
 
     const double inv_sqrt_hd = 1.0 / sqrt((double)HD);
-    int total_scores = B * HEADS * T_TOKENS * T_TOKENS;
     for (int l = 0; l < LAYERS; ++l) {
+        /* Only the last query feeds the global head. Keep its aligned
+         * eight-row block to preserve the Accelerate DGEMM row shape.
+         * All 24 keys and values still participate in every dot product. */
+        const int queries = global_only == 2 && l == LAYERS - 1 ? 8 : T_TOKENS;
+        const int first_query = T_TOKENS - queries;
+        int total_scores = B * HEADS * queries * T_TOKENS;
         const LayerF64 *ly = &e->layers[l];
         ln_f64(e->h, ly->ln1_w, ly->ln1_b, e->hn, N);
         gemm_f64(0, N, 3 * D_MODEL, D_MODEL, 1.0, e->hn, D_MODEL, ly->qkv_wt, 3 * D_MODEL, 0.0, e->qkv, 3 * D_MODEL);
@@ -555,14 +560,14 @@ static void run_standardized_f64(EngineF64 *e, const double *x_std, int B, doubl
         for (int b = 0; b < B; ++b) {
             const double *base = e->qkv + (size_t)b * T_TOKENS * 3 * D_MODEL;
             for (int hd = 0; hd < HEADS; ++hd) {
-                double *sc = e->scores + ((size_t)b * HEADS + hd) * T_TOKENS * T_TOKENS;
-                gemm_f64(1, T_TOKENS, T_TOKENS, HD, inv_sqrt_hd,
-                         base + hd * HD, 3 * D_MODEL,
+                double *sc = e->scores + ((size_t)b * HEADS + hd) * queries * T_TOKENS;
+                gemm_f64(1, queries, T_TOKENS, HD, inv_sqrt_hd,
+                         base + first_query * 3 * D_MODEL + hd * HD, 3 * D_MODEL,
                          base + D_MODEL + hd * HD, 3 * D_MODEL,
                          0.0, sc, T_TOKENS);
             }
         }
-        for (int r = 0; r < B * HEADS * T_TOKENS; ++r) {
+        for (int r = 0; r < B * HEADS * queries; ++r) {
             double *sr = e->scores + (size_t)r * T_TOKENS;
             double mx = sr[0];
             for (int j = 1; j < T_TOKENS; ++j) if (sr[j] > mx) mx = sr[j];
@@ -573,7 +578,7 @@ static void run_standardized_f64(EngineF64 *e, const double *x_std, int B, doubl
 #else
         for (int i = 0; i < total_scores; ++i) e->scores[i] = exp(e->scores[i]);
 #endif
-        for (int r = 0; r < B * HEADS * T_TOKENS; ++r) {
+        for (int r = 0; r < B * HEADS * queries; ++r) {
             double *sr = e->scores + (size_t)r * T_TOKENS;
             double s = 0.0;
             for (int j = 0; j < T_TOKENS; ++j) s += sr[j];
@@ -584,15 +589,13 @@ static void run_standardized_f64(EngineF64 *e, const double *x_std, int B, doubl
             const double *base = e->qkv + (size_t)b * T_TOKENS * 3 * D_MODEL;
             double *obase = e->attn_out + (size_t)b * T_TOKENS * D_MODEL;
             for (int hd = 0; hd < HEADS; ++hd) {
-                const double *sc = e->scores + ((size_t)b * HEADS + hd) * T_TOKENS * T_TOKENS;
-                gemm_f64(0, T_TOKENS, HD, T_TOKENS, 1.0,
+                const double *sc = e->scores + ((size_t)b * HEADS + hd) * queries * T_TOKENS;
+                gemm_f64(0, queries, HD, T_TOKENS, 1.0,
                          sc, T_TOKENS,
                          base + 2 * D_MODEL + hd * HD, 3 * D_MODEL,
-                         0.0, obase + hd * HD, D_MODEL);
+                         0.0, obase + first_query * D_MODEL + hd * HD, D_MODEL);
             }
         }
-        /* As in the float32 probe, keep full attention and compact only the
-         * last layer's row-local work. Padding reads initialized rows. */
         if (global_only && l == LAYERS - 1) {
             for (int b = 0; b < B; ++b) {
                 size_t src = ((size_t)b * T_TOKENS + T_TOKENS - 1) * D_MODEL;
@@ -895,11 +898,16 @@ static PyObject *py_forward_global_f64(PyObject *self, PyObject *args) {
     return forward_f64_impl(args, 1);
 }
 
+static PyObject *py_forward_query_f64(PyObject *self, PyObject *args) {
+    return forward_f64_impl(args, 2);
+}
+
 static PyMethodDef methods[] = {
     {"create_f32", py_create_f32, METH_VARARGS, "Create reusable float32 tiles transformer engine."},
     {"create_f64", py_create_f64, METH_VARARGS, "Create reusable float64 tiles transformer engine."},
     {"forward_f32", py_forward_f32, METH_VARARGS, "Run fused float32 forward pass on (B, 1324) rows."},
     {"forward_global_f32", py_forward_global_f32, METH_VARARGS, "Offline float32 probe with compact final projection."},
+    {"forward_query_f64", py_forward_query_f64, METH_VARARGS, "Offline float64 final-query block."},
     {"forward_global_f64", py_forward_global_f64, METH_VARARGS, "Offline float64 compact final projection."},
     {"forward_f64", py_forward_f64, METH_VARARGS, "Run fused float64 forward pass on (B, 1324) rows."},
     {NULL, NULL, 0, NULL}

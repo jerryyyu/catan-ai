@@ -28,6 +28,9 @@ def test_compact_f64_workspace_and_bytes():
             mod.forward_f64(engine, x, expected, raw)
             mod.forward_global_f64(engine, x, got, raw)
             assert np.isfinite(got).all()
+            assert got.tobytes() == expected.tobytes()
+            got.fill(np.nan)
+            mod.forward_query_f64(engine, x, got, raw)
             assert got.tobytes() == expected.tobytes(), (size, raw)
             mod.forward_f64(engine, x, got, raw)
             assert got.tobytes() == expected.tobytes()
@@ -57,6 +60,20 @@ def test_compact_only_changes_local_copy():
     assert '_native_forward' not in vars(net)
     with pytest.raises(ValueError):
         compact(local)
+    with pytest.raises(ValueError):
+        compact(net, query_block=True)
+
+    def query(engine, rows, out, raw):
+        forward(engine, rows, out, raw)
+        out[:] += 1.
+
+    net._native_mod.forward_query_f64 = query
+    calls.clear()
+    narrowed = compact(net, query_block=True)
+    assert np.array_equal(narrowed._native_forward(x, True), x[:, 0] + 1.)
+    assert calls == [(128, True), (128, True), (1, True)]
+    assert np.array_equal(local._native_forward(x, False), x[:, 0])
+    assert '_final_query_block' not in vars(net)
     net.dtype_name = 'float32'
     with pytest.raises(ValueError):
         compact(net)
