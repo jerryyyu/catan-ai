@@ -68,8 +68,28 @@ def _expand(x, ids, contexts, build_dir, chunk):
     return out
 
 
-def search_features(arrays, row_x, trunk, *, context_type, build_dir=native.DEFAULT_BUILD):
-    """Pool used v3 search rows in the original Trunk.features batch order.
+def _pool_unique(trunk, rows):
+    # Key on the complete expanded input, including context and signed zeros.
+    # Opaque fixed-width records avoid hash collisions and numeric coercions.
+    records = rows.view(np.dtype((np.void, rows.strides[0]))).reshape(-1)
+    _, first, inverse = np.unique(records, return_index=True, return_inverse=True)
+    if len(first) == len(rows):
+        return trunk.features(rows)
+    order = np.argsort(first)
+    pooled = trunk.features(rows[first[order]])
+    if pooled.shape != (len(first), trunk.d) or pooled.dtype != np.float16:
+        raise ValueError('unexpected pooled features')
+    return pooled[np.argsort(order)[inverse.reshape(-1)]]
+
+
+def search_features(arrays, row_x, trunk, *, context_type, build_dir=native.DEFAULT_BUILD,
+                    reuse_identical=False):
+    """Pool used v3 search rows in bounded batches.
+
+    reuse_identical evaluates each byte-identical expanded input once per
+    batch, in first-occurrence order. Use only after qualifying dense output
+    parity for the target checkpoint, device and batch shapes. Reduced batch
+    sizes can change floating-point rounding. Keep cache identities separate.
 
     For verified v2 shards with full contexts and a frozen v3 trunk only.
     Preserve the dense float16 cache layout including zero rows for unused
@@ -85,12 +105,11 @@ def search_features(arrays, row_x, trunk, *, context_type, build_dir=native.DEFA
     if len(used) and (used[0] < 0 or used[-1] >= len(x)):
         raise ValueError('row index outside the shard')
     features = np.zeros((len(x), trunk.d), np.float16)
-    # Match the default trunk batch size exactly, including the tail. Changing
-    # the batch shape can change rounded features even for identical inputs.
+    # Preserve original batch boundaries and, by default, exact batch shapes.
     for start in range(0, len(used), 8192):
         ix = used[start:start + 8192]
         rows = _expand(x[ix], ids[ix], contexts, build_dir, 1024)
-        pooled = trunk.features(rows)
+        pooled = _pool_unique(trunk, rows) if reuse_identical else trunk.features(rows)
         if pooled.shape != (len(ix), trunk.d) or pooled.dtype != np.float16:
             raise ValueError('unexpected pooled features')
         features[ix] = pooled

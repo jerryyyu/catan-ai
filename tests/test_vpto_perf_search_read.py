@@ -79,3 +79,32 @@ def test_feature_batches_match_sorted_gather(monkeypatch):
     a['decision'][0] = 2  # A missing context must fail even on an unused row.
     with pytest.raises(ValueError, match='missing'):
         reader.search_features(a, ix, Trunk(), context_type=Context)
+
+
+def test_reuse_expanded_inputs_preserves_context_and_signed_zero(monkeypatch):
+    seen = []
+
+    class Trunk:
+        encoder = 'v3'
+        d = 2
+
+        def features(self, x):
+            seen.append(x[:, [0, -1]].copy())
+            return seen[-1]
+
+    def expand(x, ctx, **kwargs):
+        out = np.zeros((len(x), reader.native.WIDTH))
+        out[:, 0] = x[:, 0]
+        out[:, -1] = ctx.root_own[0]
+        return out
+
+    monkeypatch.setattr(reader.native, 'extend_v3', expand)
+    a = fixture()
+    a['x'].fill(0)
+    a['x'][2, 0] = -0.
+    args = a, [3, 2, 0, 1, 3], Trunk()
+    baseline = reader.search_features(*args, context_type=Context)
+    actual = reader.search_features(*args, context_type=Context, reuse_identical=True)
+    assert actual.tobytes() == baseline.tobytes()
+    assert seen[1].tobytes() == seen[0][:3].tobytes()
+    assert np.signbit(actual[2, 0]) and not actual[4].any()
