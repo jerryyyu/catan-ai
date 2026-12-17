@@ -1,0 +1,111 @@
+{
+ "status": "template",
+ "status_rendered": "{{derived.status}}",
+ "template_note": "Per-cycle held-out screen on fresh seeds at the GoodSettler table (paired OpenHex arena, F-gs gate). Structure from experiments/gs-table-t18.json (the first GS-table screen); the cycle supplies the candidate pins, the control seat (best seat), seeds from the seed plan and the backend. Rendered at the pin-fill commit; never hand-edited.",
+ "kind": "openhex-arena",
+ "name": "{{derived.tag}}-heldout",
+ "role": "dev",
+ "role_note": "role 'dev' is the arena's mechanism for a gated, admitted, power-checked declaration (tools/openhex/arena.py refuses gates under any other role). The stage is named by 'stage'.",
+ "status_note": "Rendered from experiments/loop/templates/heldout.template.json and experiments/loop/cycles/{{derived.cc}}.params.json. The Codex PASS on the pin-fill PR head is the launch approval; launch is automatic when the previous stage seals (docs/LEARNING_LOOP.md).",
+ "stage": "loop cycle {{cycle}} held-out screen on fresh seeds: the cycle's candidate (best seat with this cycle's value net, and head when composed) vs the best seat, each against three GoodSettler seats",
+ "hypothesis": "Swapping in cycle {{cycle}}'s learned components raises the win rate against three GoodSettler seats (one-sided 95% LB > 0, point >= bar).",
+ "arm_seats": {
+  "candidate": {
+   "seat": "{{derived.candidate_seat_plugin}}",
+   "pins": "{{pins}}"
+  },
+  "control": {
+   "seat": "{{derived.best_seat_plugin}}",
+   "spec": "{{best.seat}}"
+  }
+ },
+ "candidate": "{{derived.candidate_seat_plugin}}",
+ "control": "{{derived.best_seat_plugin}}",
+ "goodsettler_backend": "{{screens.gs_backend}}",
+ "goodsettler_backend_note": "pytorch = plugin:tools.openhex.goodsettler:make:uniform; accel = the C++ backend, refused by render unless tools/openhex/goodsettler_accel_qualified.json lists a qualified binary (docs/SCREEN_LAUNCH.md section 4). One backend for both arms.",
+ "family": {
+  "multiplicity_note": "Family of one per screen: the F-gs gate is the only gate.",
+  "siblings": [
+   "{{derived.tag}}-heldout"
+  ]
+ },
+ "multiplicity": 1,
+ "seeds": "{{seeds.heldout_seeds}}",
+ "fields": {
+  "F-gs": "3x GoodSettler ({{derived.gs_seat}}). PRIMARY, gated; our seat rotates through all four turn-order positions on every seed."
+ },
+ "artifacts": "{{pins.artifacts}}",
+ "matchups": [
+  {
+   "name": "gs-cand",
+   "candidate": "{{derived.candidate_seat_plugin}}",
+   "opponents": [
+    "{{derived.gs_seat}}",
+    "{{derived.gs_seat}}",
+    "{{derived.gs_seat}}"
+   ]
+  },
+  {
+   "name": "gs-ctl",
+   "candidate": "{{derived.best_seat_plugin}}",
+   "opponents": [
+    "{{derived.gs_seat}}",
+    "{{derived.gs_seat}}",
+    "{{derived.gs_seat}}"
+   ]
+  }
+ ],
+ "gates": [
+  {
+   "field": "F-gs",
+   "candidate": "gs-cand",
+   "control": "gs-ctl",
+   "min_lcb": 0.0,
+   "min_point": 0.01,
+   "max_p95_ms": 2000,
+   "max_rejected": 0,
+   "alternative": 0.015,
+   "planning_sigma": 0.236,
+   "meaning": "paired point lift >= bar and paired LCB > 0 at one-sided alpha .05 (family of one), 0 rejected actions, per-decision p95 <= 2 s"
+  }
+ ],
+ "gate_rule": "PASS only if the F-gs gate passes. Fixed in the template before any loop game; never changed after any result. One run; a second attempt only when no verdict was computed.",
+ "power": {
+  "power": 0.8,
+  "alternative_effect": 0.015,
+  "planning_sigma": 0.236,
+  "multiplicity": 1,
+  "planning_sigma_note": "0.236 = the per-seed SD measured at the GS table (R18 red team, gs-table-t18 control arm, n=8,192). The LCB margin uses max(0.25 floor, sigma); render computes check below and refuses an underpowered seed count."
+ },
+ "tiles_qualification": {
+  "seed": "{{seeds.heldout_qual_seed}}",
+  "games": 8,
+  "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles, run by admission and --admit-only): each plugin seat plays 8 seeded native self-play games under float64 NumPy and float32 Accelerate; identical traces or admission refuses."
+ },
+ "tiles_dtype": "float32",
+ "tiles_accel": true,
+ "goodsettler_runtime": {
+  "torch": "2.5.1",
+  "rule": "Admission (scripts/openhex_arena.admit_goodsettler) requires the parent worker's identity to carry engine_sha256, torch, source and weights_sha256 and torch == 2.5.1 (tools/openhex/GOODSETTLER.md install); the identity is sealed per GoodSettler spec. Every receipt, before it is written and whenever it is read for pairing, merging or verdict (check_goodsettler_rows), must show at every GoodSettler position of every game (positions from the declared lineup and the row's rotation) a reported runtime equal to the seal; a missing or differing identity refuses (rc 2)."
+ },
+ "max_actions": 5000,
+ "ladder_config": {
+  "victory_points": 10,
+  "discard_limit": 7,
+  "num_players": 4,
+  "robber_mode": "normal",
+  "dice_mode": "random"
+ },
+ "analysis": {
+  "alpha": 0.05,
+  "variance_floor": 0.25
+ },
+ "pairing": "scripts/openhex_arena.py --verdict: seed-clustered paired normal per field (<field>-arm vs <field>-ctl), one-sided alpha .05, SD floor .25, identical seeds, lineups, source and backend; clean tree required (gate_eligible)",
+ "transfer_check": "Arena results are OpenHex-bridge results against the offline GoodSettler approximation; no native or live-bot transfer check is run by this declaration. Whether one is needed is Jerry's call.",
+ "source": "Runs from a clean checkout of the commit carrying this declaration (gate_eligible requires a clean tree).",
+ "control_bank": null,
+ "control_bank_note": "Held-out never uses a bank: fresh control, fresh seeds (CONTROL_BANK.md section 4).",
+ "cost": "2 matchups x seeds x 4 rotations",
+ "consequence": "PASS: the candidate is the cycle's release candidate and the next cycle's generator (promotion is Jerry's call). FAIL: the cycle closes FAIL; its data carries.",
+ "note": "Rendered per cycle."
+}

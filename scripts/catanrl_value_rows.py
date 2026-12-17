@@ -358,12 +358,21 @@ def native_replay(replay, on_end_turn=None, on_compared=None):
     return table.game, table.seats
 
 
-def game_rows(replay, stride, world_of, policy_stub):
-    """(rows, stats): rows (turn, seat, botId, features, won) at the strided native end_turn handoffs."""
+def game_rows(replay, stride, world_of, policy_stub, select=None, extra=None):
+    """(rows, stats): rows (turn, seat, botId, features, won) at the strided native end_turn handoffs.
+
+    ``extra(view)`` (optional) is called on each sampled row's view; its results are ``stats['extras']`` (row order),
+    and ``stats['final_points']`` holds every seat's final points.
+
+    ``select(k)`` (optional) decides whether the k-th first-per-(turn, seat) handoff is sampled; the default keeps
+    every root's selection, ``k % stride == seed % stride``."""
     from catan_ai.encoding import encode
     from catan_ai.observation import Observation
     offset = replay['seed'] % stride
-    seen, raw = set(), []
+    if select is None:
+        def select(k):
+            return k % stride == offset
+    seen, raw, extras = set(), [], []
     k = 0
 
     def on_end_turn(game, seat):
@@ -371,9 +380,11 @@ def game_rows(replay, stride, world_of, policy_stub):
         if game.phase != 'actions' or (game.turn, seat) in seen:
             return
         seen.add((game.turn, seat))
-        if k % stride == offset:
+        if select(k):
             view = Observation.for_policy(game, seat, policy_stub)
             raw.append((game.turn, seat, np.asarray(encode(view, world_of(view)), dtype=np.float16)))
+            if extra is not None:
+                extras.append(extra(view))
         k += 1
 
     started = time.perf_counter()
@@ -382,8 +393,11 @@ def game_rows(replay, stride, world_of, policy_stub):
     if bots[seats.color(game.winner)] != replay['winnerBotId']:
         raise NativeReplayError('native winner is not the logged winner bot')
     rows = [(turn, seat, bots[seats.color(seat)], x, int(seat == game.winner)) for turn, seat, x in raw]
-    return rows, {'end_turns': k, 'rows': len(rows), 'turns': game.turn, 'winner': game.winner,
-                  'seconds': time.perf_counter() - started}
+    stats = {'end_turns': k, 'rows': len(rows), 'turns': game.turn, 'winner': game.winner,
+             'seconds': time.perf_counter() - started}
+    if extra is not None:
+        stats.update(extras=extras, final_points=[p.points for p in game.players])
+    return rows, stats
 
 
 # ------------------------------------------------------------------------------------------------- producer

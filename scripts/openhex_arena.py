@@ -17,9 +17,14 @@ Writes one receipt per matchup (``<out>/<matchup>.json``) and ``<out>/summary.js
 ``tools/openhex/arena.py`` for seat specs, rotation, health and the paired analysis. Exit status 1 when
 any game is unhealthy (a rejected action, bridge error, crash or failed audit), 2 on a refused pairing, merge,
 verdict or DEV admission (``tools.openhex.arena.admit``: pinned artifacts, every seat loads, declared
-power), 3 when an output path already exists (checked before any game; every receipt, merge and pairing is
+power; a ``control_bank`` declaration also refuses on a bank miss, see ``scripts/control_bank.py``), 3 when an output path already exists (checked before any game; every receipt, merge and pairing is
 published exclusively through ``scripts/artifact_guard.publish``, so a retry never replaces a completed one).
 A config whose ``status`` is not ``ready`` is refused (declarations such as the calibration run).
+
+A DEV declaration with ``control_bank: {path, sha256, control, canary_seeds, max_screens, use}`` never plays its
+banked control matchup: the run plays the other matchups plus a canary replay of ``canary_seeds`` control seeds
+(``<control>.canary.json``, by shard 0), and ``--verdict`` pairs the candidates against the bank's games of the
+same seeds (``docs/CONTROL_BANK.md``).
 """
 from __future__ import annotations
 
@@ -27,6 +32,7 @@ import argparse
 import hashlib
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -168,6 +174,11 @@ def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
     are qualified and attested the same way, keyed by their seat spec."""
     from catan_ai.arena_tiles import ENV, identity
     environ.pop(ENV, None)
+    # Direct timing probes have their own paired replay checks. They cannot stand in for a qualified screen.
+    for matchup in config.get('matchups', ()):
+        for spec in [matchup.get('candidate'), *matchup.get('opponents', ())]:
+            if isinstance(spec, str) and spec.split(':', 3)[:3] == ['plugin', 'scripts.vpto_perf', 'make']:
+                raise AdmissionRefused(f'{spec}: benchmark-only seat, no arena Tiles qualification')
     declared = [k for k in TILES_FIELDS if k in config]
     if not declared:
         return None
@@ -206,10 +217,217 @@ def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
             'qualification': qualification}
 
 
+GOODSETTLER_SEAT = 'plugin:tools.openhex.goodsettler:make'
+GOODSETTLER_ARGS = ('uniform',)   # the seat that cleared the legality and fidelity gates (tools/openhex/GOODSETTLER.md)
+GOODSETTLER_IDENTITY = ('engine_sha256', 'torch', 'source', 'weights_sha256')   # required in every sealed identity
+
+
+def _goodsettler_seats(config: dict) -> list[str]:
+    specs = {spec for m in config['matchups'] for spec in [m['candidate'], *m['opponents']]}
+    return sorted(spec for spec in specs if spec == GOODSETTLER_SEAT or spec.startswith(GOODSETTLER_SEAT + ':'))
+
+
+def admit_goodsettler(config: dict) -> tuple[dict, dict]:
+    """(the config ``arena.admit`` sees, {spec: sealed policy}) for a DEV config with GoodSettler opponents.
+
+    ``arena.admit`` admits a plugin seat only by a declared artifact stem (and the pinned catanrl seat); its source is
+    a pinned Release 13 dependency (``hybrid_serving.DEPENDENCIES``), so the GoodSettler seat is admitted here: only
+    the validated argument (``GOODSETTLER_ARGS``), only as an opponent, and only after this process's GoodSettler
+    worker has verified its pinned source and weights (``goodsettler.runtime``), whose identity is sealed per spec. Every other
+    seat, the artifacts and the power go through ``arena.admit`` unchanged on the config without the GoodSettler
+    opponents; the games still play the full declared lineups."""
+    seats = _goodsettler_seats(config)
+    if not seats or config.get('role') != 'dev':
+        return config, {}
+    for spec in seats:
+        if spec[len(GOODSETTLER_SEAT) + 1:] not in GOODSETTLER_ARGS:
+            raise AdmissionRefused(f'{spec}: only the validated GoodSettler seat {GOODSETTLER_ARGS} is admitted')
+    if any(m['candidate'] in seats for m in config['matchups']):
+        raise AdmissionRefused('a GoodSettler seat is admitted only as an opponent')
+    ident = probe_goodsettler((config.get('goodsettler_runtime') or {}).get('torch'), seats[0])
+    rest = dict(config, matchups=[dict(m, opponents=[o for o in m['opponents'] if o not in seats])
+                                  for m in config['matchups']])
+    return rest, {spec: {'goodsettler': dict(ident)} for spec in seats}
+
+
+def probe_goodsettler(declared, where: str) -> dict:
+    """This process's pinned PyTorch GoodSettler worker identity, refused unless complete and on the declared torch."""
+    if not isinstance(declared, str) or not declared:
+        raise AdmissionRefused('a config with GoodSettler seats declares goodsettler_runtime.torch')
+    from tools.openhex import goodsettler
+    try:
+        ident = goodsettler.runtime(os.getpid()).identity   # Worker() refuses other source, weights or threads
+    except (OSError, ValueError, RuntimeError, TimeoutError) as exc:
+        raise AdmissionRefused(f'{where}: {exc}') from exc
+    missing = [k for k in GOODSETTLER_IDENTITY if not ident.get(k)]
+    if missing:
+        raise AdmissionRefused(f'{where}: GoodSettler identity lacks {missing}')
+    if ident['torch'] != declared:
+        raise AdmissionRefused(f'{where}: GoodSettler torch {ident["torch"]} is not the declared {declared}')
+    return dict(ident)
+
+
+# The C++/Accelerate FP32 GoodSettler backend (#481, tools/openhex/goodsettler_accel.py) is a separately qualified
+# opponent, never an alias of the pinned PyTorch seat: its own spec, its own sealed identity (backend, binary and
+# source sha256 of the compiled library, Accelerate linked, pinned GoodSettler source/weights/engine) and its own
+# admission. A screen may seat it only once the qualification (experiments/gs-accel-qualification.json: parity
+# sample and strength equivalence vs the PyTorch seat) has passed for that exact binary, recorded in
+# GOODSETTLER_ACCEL_QUALIFIED; the qualification's own equivalence config is the one exception
+# (goodsettler_accel_runtime.purpose == 'qualification'). See docs/SCREEN_LAUNCH.md.
+GOODSETTLER_ACCEL_SEAT = 'plugin:tools.openhex.goodsettler_accel:make'
+GOODSETTLER_ACCEL_ARGS = ('uniform',)   # the stock seat's validated argument; the qualification measures only it
+GOODSETTLER_ACCEL_IDENTITY = ('backend', 'source', 'weights_sha256', 'config_sha256', 'engine_sha256',
+                              'accel_source_sha256', 'accel_binary_sha256')
+GOODSETTLER_ACCEL_QUALIFIED = ROOT / 'tools/openhex/goodsettler_accel_qualified.json'
+GOODSETTLER_ACCEL_QUALIFICATION = 'experiments/gs-accel-qualification.json'
+
+
+def _goodsettler_accel_seats(config: dict) -> list[str]:
+    specs = {spec for m in config['matchups'] for spec in [m['candidate'], *m['opponents']]}
+    return sorted(s for s in specs if s == GOODSETTLER_ACCEL_SEAT or s.startswith(GOODSETTLER_ACCEL_SEAT + ':'))
+
+
+def qualified_accel_binaries(path: Path = GOODSETTLER_ACCEL_QUALIFIED) -> dict:
+    """{binary sha256: record} of accel builds whose qualification verdict is PASS (committed records only)."""
+    records = (json.loads(path.read_text()).get('qualified') or []) if path.exists() else []
+    return {r['binary_sha256']: r for r in records if r.get('verdict') == 'PASS' and r.get('binary_sha256')}
+
+
+def probe_goodsettler_accel(block: dict, where: str) -> dict:
+    """This process's accel GoodSettler identity, refused unless complete, Accelerate-linked and the declared build.
+
+    ``block`` is the config's ``goodsettler_accel_runtime``: ``binary_sha256`` and ``source_sha256`` of the build
+    (``goodsettler_accel.verify``: the local binary and receipt match the C++ source). Pinned GoodSettler source,
+    weights and engine are verified by ``AccelRuntime`` itself (``_verify_goodsettler_home``)."""
+    declared = {k: block.get(k) for k in ('binary_sha256', 'source_sha256')}
+    if not all(isinstance(v, str) and len(v) == 64 for v in declared.values()):
+        raise AdmissionRefused('a config with accel GoodSettler seats declares goodsettler_accel_runtime.binary_sha256 '
+                               'and source_sha256')
+    from tools.openhex import goodsettler_accel
+    try:
+        ident = dict(goodsettler_accel.runtime(os.getpid()).identity)
+    except (OSError, ValueError, RuntimeError, KeyError, subprocess.CalledProcessError) as exc:
+        raise AdmissionRefused(f'{where}: {exc}') from exc
+    missing = [k for k in GOODSETTLER_ACCEL_IDENTITY if not ident.get(k)]
+    if missing:
+        raise AdmissionRefused(f'{where}: accel GoodSettler identity lacks {missing}')
+    if ident.get('accelerate') is not True:
+        raise AdmissionRefused(f'{where}: accel GoodSettler binary is not linked against Accelerate')
+    if ident['backend'] != 'accel-fp32' or ident.get('threads') != 1:
+        raise AdmissionRefused(f'{where}: accel GoodSettler backend {ident["backend"]!r} threads {ident.get("threads")}')
+    pins = {'source': goodsettler_accel.SOURCE_COMMIT, 'weights_sha256': goodsettler_accel.WEIGHTS_SHA256,
+            'config_sha256': goodsettler_accel.CONFIG_SHA256}
+    for key, pin in pins.items():
+        if ident[key] != pin:
+            raise AdmissionRefused(f'{where}: accel GoodSettler {key} {ident[key]} is not the pinned {pin}')
+    for key, got in (('binary_sha256', ident['accel_binary_sha256']), ('source_sha256', ident['accel_source_sha256'])):
+        if got != declared[key]:
+            raise AdmissionRefused(f'{where}: accel GoodSettler {key} {got} is not the declared {declared[key]}')
+    return ident
+
+
+def admit_goodsettler_accel(config: dict, qualified=qualified_accel_binaries) -> tuple[dict, dict]:
+    """(the config without the accel GoodSettler opponents, {spec: sealed policy}) for a DEV config seating them.
+
+    Mirrors ``admit_goodsettler``: only ``GOODSETTLER_ACCEL_ARGS``, only as an opponent, only after this process's
+    accel runtime reports the declared, Accelerate-linked build on the pinned source and weights; and only for a
+    binary whose qualification passed (``qualified``) unless this is the qualification's own equivalence run."""
+    seats = _goodsettler_accel_seats(config)
+    if not seats or config.get('role') != 'dev':
+        return config, {}
+    for spec in seats:
+        if spec[len(GOODSETTLER_ACCEL_SEAT) + 1:] not in GOODSETTLER_ACCEL_ARGS:
+            raise AdmissionRefused(f'{spec}: only the validated accel GoodSettler seat {GOODSETTLER_ACCEL_ARGS} '
+                                   'is admitted')
+    if any(m['candidate'] in seats for m in config['matchups']):
+        raise AdmissionRefused('an accel GoodSettler seat is admitted only as an opponent')
+    block = config.get('goodsettler_accel_runtime') or {}
+    ident = probe_goodsettler_accel(block, seats[0])
+    if block.get('purpose') == 'qualification':
+        if block.get('qualification') != GOODSETTLER_ACCEL_QUALIFICATION:
+            raise AdmissionRefused(f'a qualification run names {GOODSETTLER_ACCEL_QUALIFICATION}')
+        qual = json.loads((ROOT / GOODSETTLER_ACCEL_QUALIFICATION).read_text())
+        canonical = (qual.get('equivalence') or {}).get('config')
+        if not canonical or config != json.loads((ROOT / canonical).read_text()):
+            # Codex HOLD on #520 @8485a64: a name and purpose are not enough; only the full canonical declaration
+            # (seeds, lineups, runtime, every field) is exempt, so an altered copy is refused.
+            raise AdmissionRefused(f'{config.get("name")} is not the qualification\'s canonical equivalence '
+                                   f'declaration ({canonical})')
+        status = 'qualifying'
+    else:
+        record = qualified().get(ident['accel_binary_sha256'])
+        if record is None:
+            raise AdmissionRefused(f'{seats[0]}: accel binary {ident["accel_binary_sha256"][:12]} has no PASS '
+                                   f'qualification ({GOODSETTLER_ACCEL_QUALIFICATION}); use the PyTorch seat')
+        status = f'qualified ({record.get("verdict_sha256", "?")[:12]})'
+    rest = dict(config, matchups=[dict(m, opponents=[o for o in m['opponents'] if o not in seats])
+                                  for m in config['matchups']])
+    return rest, {spec: {'goodsettler_accel': ident, 'variant': spec[len(GOODSETTLER_ACCEL_SEAT) + 1:],
+                         'qualification': status} for spec in seats}
+
+
+def check_goodsettler_rows(receipt: dict) -> None:
+    """Refuse a receipt whose GoodSettler seats did not run the sealed GoodSettler runtime.
+
+    For a DEV receipt whose matchup seats a GoodSettler spec: the admission must seal that spec's identity, and in
+    every game row, at every turn-order position the declared lineup gives that spec under the row's rotation
+    (``arena.seat_assignment``), the seat's reported runtime (``plugin_diagnostics[position].runtime``: the pool
+    process's own worker) must be present and equal the sealed identity (engine sha256, torch, numpy, source, weights,
+    threads). Run before a receipt is written and on every receipt read for pairing, merging and verdict."""
+    from tools.openhex.arena import seat_assignment
+    matchup = receipt.get('matchup') or {}
+    specs = [matchup.get('candidate'), *(matchup.get('opponents') or [])]
+    kinds = {}   # spec -> (sealed policy key, required identity keys); the accel backend is sealed separately
+    for s in specs:
+        if isinstance(s, str) and (s == GOODSETTLER_SEAT or s.startswith(GOODSETTLER_SEAT + ':')):
+            kinds[s] = ('goodsettler', GOODSETTLER_IDENTITY)
+        elif isinstance(s, str) and (s == GOODSETTLER_ACCEL_SEAT or s.startswith(GOODSETTLER_ACCEL_SEAT + ':')):
+            kinds[s] = ('goodsettler_accel', GOODSETTLER_ACCEL_IDENTITY)
+    gs = set(kinds)
+    if not gs or (receipt.get('config') or {}).get('role') != 'dev':
+        return
+    policies = (receipt.get('admission') or {}).get('policies') or {}
+    sealed = {s: (policies.get(s) or {}).get(kinds[s][0]) for s in gs}
+    for spec, ident in sealed.items():
+        if not isinstance(ident, dict) or any(not ident.get(k) for k in kinds[spec][1]):
+            raise PairingRefused(f'{matchup.get("name")}: no sealed GoodSettler identity for {spec}')
+        if kinds[spec][0] == 'goodsettler_accel' and ident.get('accelerate') is not True:
+            raise PairingRefused(f'{matchup.get("name")}: sealed accel GoodSettler identity lacks Accelerate')
+    for row in receipt.get('per_game') or []:
+        where = f'{matchup.get("name")} seed {row.get("seed")} rotation {row.get("rotation")}'
+        try:
+            seated = seat_assignment(specs, row['rotation'])
+        except (KeyError, ValueError) as exc:
+            raise PairingRefused(f'{where}: {exc}') from exc
+        if row.get('seats') != seated:
+            raise PairingRefused(f'{where}: seating differs from the declared lineup')
+        diagnostics = row.get('plugin_diagnostics') or {}
+        for position, spec in enumerate(seated):
+            if spec not in gs:
+                continue
+            runtime = (diagnostics.get(str(position)) or {}).get('runtime')
+            if runtime is None:
+                raise PairingRefused(f'{where}: GoodSettler position {position} reports no runtime identity')
+            if runtime != sealed[spec]:
+                differ = sorted(k for k in set(runtime) | set(sealed[spec]) if runtime.get(k) != sealed[spec].get(k))
+                raise PairingRefused(f'{where}: GoodSettler position {position} runtime differs from the seal '
+                                     f'({", ".join(differ)})')
+
+
+def _checked(receipt: dict) -> dict:
+    check_goodsettler_rows(receipt)
+    return receipt
+
+
 def admit_with_tiles(config: dict) -> dict | None:
-    """``admit`` after ``bind_tiles``; a declaring config's record carries ``tiles``."""
+    """``admit`` after ``bind_tiles``; a declaring config's record carries ``tiles`` (and its GoodSettler seats)."""
     tiles = bind_tiles(config)
-    record = admit(config)
+    rest, accel = admit_goodsettler_accel(config)   # first: it compares the unstripped declaration
+    rest, goodsettler = admit_goodsettler(rest)
+    goodsettler.update(accel)
+    record = admit(rest)
+    if record is not None and goodsettler:
+        record['policies'].update(goodsettler)
     if tiles is not None:
         if record is None:
             raise AdmissionRefused('a tiles declaration must be a DEV config')
@@ -224,16 +442,59 @@ def _write(path: Path, data: dict) -> None:
     publish(path, lambda tmp: Path(tmp).write_text(text))
 
 
+def _open_bank(config: dict):
+    """(plan, bank) of a declaration with ``control_bank`` (scripts/control_bank.py), else None; refuses on any
+    pin, K, seed-coverage or seat mismatch."""
+    from scripts.control_bank import open_bank
+    return open_bank(config, ROOT)
+
+
+def _play_canary(config: dict, sha: str, block: dict, bank: dict, admission: dict | None, workers: int) -> dict:
+    """Replay the declaration's canary sample of the banked control fresh, under this run's admission."""
+    from catan_ai.engine import BACKEND
+    from scripts.control_bank import CANARY_KIND, canary_seeds, compare_rows, lookup
+    from scripts.openhex_build import verify
+    from tools.openhex.arena import run_games, source_revision
+    control = next(m for m in config['matchups'] if m['name'] == block['control'])
+    first, count = config['seeds']
+    seeds = canary_seeds(sha, list(range(first, first + count)), block['canary_seeds'])
+    specs = [control['candidate'], *control['opponents']]
+    max_actions = int(config.get('max_actions', 5000))
+    rows = [row for row, _ in run_games([(s, r, specs, max_actions) for s in seeds for r in range(4)], workers)]
+    return {'kind': CANARY_KIND, 'config_sha256': sha, 'bank_sha256': block['sha256'], 'bank': bank['name'],
+            'matchup': {'name': control['name'], 'candidate': control['candidate'],
+                        'opponents': list(control['opponents'])},
+            'seeds': seeds, 'source': source_revision(), 'openhex': verify(), 'engine_backend': BACKEND,
+            'admission': admission, 'comparison': compare_rows(lookup(bank, seeds), rows), 'per_game': rows}
+
+
 def run(config_path: Path, out: Path, workers: int, shard: tuple[int, int], only: list[str] | None, quiet: bool) -> int:
+    from scripts.control_bank import BankRefused, check_identity, control_identity, pre_game_stand_in
     config, sha = load_config(config_path)
     if config.get('status', 'ready') != 'ready':
         print(f'refused: {config_path} has status {config["status"]!r} (declaration only)', file=sys.stderr)
         return 2
-    selected = [m for m in config['matchups'] if not only or m['name'] in only]
-    refuse_existing(out / 'summary.json', *(out / f'{m["name"]}.json' for m in selected))
+    try:
+        banked = _open_bank(config)
+    except BankRefused as exc:
+        print(f'refused: {config_path}: {exc}', file=sys.stderr)
+        return 2
+    skip = banked[0]['control'] if banked else None
+    if skip and only and skip in only:
+        print(f'refused: {skip} is served from the control bank; it is never played in this declaration',
+              file=sys.stderr)
+        return 2
+    selected = [m for m in config['matchups'] if (not only or m['name'] in only) and m['name'] != skip]
+    canary_path = out / f'{skip}.canary.json' if skip and shard[0] == 0 else None
+    refuse_existing(out / 'summary.json', *(out / f'{m["name"]}.json' for m in selected),
+                    *([canary_path] if canary_path else []))
     try:
         admission = admit_with_tiles(config)   # DEV declarations only: pinned artifacts, policy identities, power
-    except AdmissionRefused as exc:
+        if banked:   # a bank miss refuses before any game (the catanrl probe is compared again in the verdict)
+            control = next(m for m in config['matchups'] if m['name'] == skip)
+            check_identity(banked[1], control_identity(pre_game_stand_in(control, admission, config)),
+                           ignore=('catanrl',))
+    except (AdmissionRefused, BankRefused) as exc:
         print(f'refused: {config_path}: {exc}', file=sys.stderr)
         return 2
     log = None if quiet else (lambda msg: print(msg, file=sys.stderr, flush=True))
@@ -242,14 +503,53 @@ def run(config_path: Path, out: Path, workers: int, shard: tuple[int, int], only
     healthy = True
     for matchup in selected:
         receipt = run_matchup(config, sha, matchup, workers=workers, shard=shard, log=log, admission=admission)
+        try:
+            check_goodsettler_rows(receipt)
+        except PairingRefused as exc:
+            print(f'refused: {exc}; the receipt is not written', file=sys.stderr)
+            return 2
         _write(out / f'{matchup["name"]}.json', receipt)
         summary['matchups'][matchup['name']] = {k: receipt[k] for k in SUMMARY_KEYS}
         summary['source'], summary['openhex'] = receipt['source'], receipt['openhex']
         summary['engine_backend'] = receipt['engine_backend']
         healthy &= receipt['unhealthy'] == 0
+    if canary_path:   # shard 0 (or the unsharded run) replays the whole canary sample once
+        canary = _play_canary(config, sha, banked[0], banked[1], admission, workers)
+        _write(canary_path, canary)
+        summary['canary'] = {k: v for k, v in canary['comparison'].items() if k != 'differing'}
+        healthy &= canary['comparison']['identical']
     _write(out / 'summary.json', summary)
     print(json.dumps(summary, indent=2))
     return 0 if healthy else 1
+
+
+def banked_verdict(config: dict, config_sha: str, receipt_dir: Path, receipts: dict[str, dict]) -> dict:
+    """``verdict`` of a banked declaration: the banked control receipt is rebuilt from the bank and the screen's own
+    candidate receipt (``control_bank.banked_receipt``) once the bank pin, the control identity (catanrl included)
+    and the canary replay all check out. Refuses (PairingRefused) on a fresh control receipt next to a bank, a
+    missing canary, any identity mismatch, any missing seed or any canary game that differs."""
+    from scripts.control_bank import BankRefused, banked_receipt, check_canary
+    try:
+        block, bank = _open_bank(config)
+        name = block['control']
+        if name in receipts:
+            raise BankRefused(f'{name} is served from the bank, but a played {name}.json is in {receipt_dir}')
+        gate = next(g for g in config['gates'] if g['control'] == name)
+        if gate['candidate'] not in receipts:
+            raise BankRefused(f'receipt {gate["candidate"]!r} missing')
+        template = receipts[gate['candidate']]
+        canary_path = receipt_dir / f'{name}.canary.json'
+        if not canary_path.exists():
+            raise BankRefused(f'the canary receipt {canary_path} is missing')
+        canary = check_canary(bank, block, json.loads(canary_path.read_text()), config_sha, template)
+        control = next(m for m in config['matchups'] if m['name'] == name)
+        receipts = {**receipts, name: banked_receipt(bank, block, template, control)}
+    except BankRefused as exc:
+        raise PairingRefused(str(exc)) from exc
+    result = verdict(config, receipts)
+    result['control_bank'] = {'name': bank['name'], 'sha256': block['sha256'], 'control': name, 'use': block['use'],
+                              'max_screens': block['max_screens'], 'canary': canary}
+    return result
 
 
 def main(argv=None) -> int:
@@ -300,13 +600,14 @@ def _dispatch(parser, args) -> int:
     if args.verdict:
         if args.out:
             refuse_existing(args.out)
-        config, _ = load_config(args.verdict[0])
+        config, config_sha = load_config(args.verdict[0])
         names = {g[k] for g in [*(config.get('gates') or []), *(config.get('reported') or [])]
                  for k in ('candidate', 'control')}
-        receipts = {n: json.loads((args.verdict[1] / f'{n}.json').read_text())
-                    for n in sorted(names) if (args.verdict[1] / f'{n}.json').exists()}
         try:
-            result = verdict(config, receipts)
+            receipts = {n: _checked(json.loads((args.verdict[1] / f'{n}.json').read_text()))
+                        for n in sorted(names) if (args.verdict[1] / f'{n}.json').exists()}
+            result = (banked_verdict(config, config_sha, args.verdict[1], receipts) if 'control_bank' in config
+                      else verdict(config, receipts))
         except PairingRefused as exc:
             print(f'verdict refused: {exc}', file=sys.stderr)
             return 2
@@ -318,7 +619,7 @@ def _dispatch(parser, args) -> int:
         if args.out:
             refuse_existing(args.out)
         try:
-            result = pair(*(json.loads(p.read_text()) for p in args.pair))
+            result = pair(*(_checked(json.loads(p.read_text())) for p in args.pair))
         except PairingRefused as exc:
             print(f'pairing refused: {exc}', file=sys.stderr)
             return 2
@@ -331,14 +632,24 @@ def _dispatch(parser, args) -> int:
         out, shards = args.merge[0], args.merge[1:]
         if not shards:
             parser.error('--merge OUT SHARD_DIR [SHARD_DIR ...]')
-        names = sorted({p.name for d in shards for p in d.glob('*.json') if p.name != 'summary.json'})
-        refuse_existing(*(out / name for name in names))
+        names = sorted({p.name for d in shards for p in d.glob('*.json')
+                        if p.name != 'summary.json' and not p.name.endswith('.canary.json')})
+        canaries = sorted(p for d in shards for p in d.glob('*.canary.json'))
+        refuse_existing(*(out / name for name in names), *(out / p.name for p in canaries))
+        if len({p.name for p in canaries}) != len(canaries):
+            print('merge refused: a canary receipt in more than one shard', file=sys.stderr)
+            return 2
         try:
-            merged_all = {name: merge([json.loads((d / name).read_text()) for d in shards]) for name in names}
+            merged_all = {name: _checked(merge([_checked(json.loads((d / name).read_text())) for d in shards]))
+                          for name in names}
         except PairingRefused as exc:
             print(f'merge refused: {exc}', file=sys.stderr)
             return 2
         healthy = True
+        for path in canaries:   # played once, by shard 0; copied unchanged
+            canary = json.loads(path.read_text())
+            _write(out / path.name, canary)
+            healthy &= canary['comparison']['identical']
         for name, merged in merged_all.items():
             _write(out / name, merged)
             healthy &= merged['unhealthy'] == 0

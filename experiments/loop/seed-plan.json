@@ -1,0 +1,21 @@
+{
+ "name": "loop-seed-plan",
+ "status": "plan",
+ "note": "Reviewed once. Reserves seeds 40,000,000-49,999,999 for the learning loop (docs/LEARNING_LOOP.md section 5): 25 cycles of 400,000 seeds. Cycle k owns [40,000,000 + 400,000 (k - 1), 40,000,000 + 400,000 k - 1]; each stage owns the fixed offsets below. Field names deliberately avoid the ones scripts/check_seed_blocks.py reads (seeds, split, seed, base_seed, fresh_seeds, seed_set), so the reservation never collides with the cycle declarations rendered from it; scripts/loop guards it instead (seedplan.intrusions before every launch). Remote scan 2026-12-17 (check_seed_blocks 40000000 49999999 after git fetch): 619 declared intervals, 0 overlaps.",
+ "range_first": 40000000,
+ "range_last": 49999999,
+ "cycle_stride": 400000,
+ "max_cycles": 25,
+ "offsets": {
+  "datagen_train": [0, 285000],
+  "datagen_test": [285000, 15000],
+  "datagen_smoke": [300000, 8],
+  "datagen_qual": [300016, 8],
+  "dev_qual": [300100, 8],
+  "heldout_qual": [300200, 8],
+  "dev": [310000, 32768],
+  "heldout": [350000, 40960],
+  "spare": [391000, 9000]
+ },
+ "offsets_note": "[start, capacity in seed slots] inside the cycle block. Arena blocks count 4 slots per seed (all seat rotations): dev holds up to 8,192 seeds, heldout up to 10,240. Data generation holds up to 285,000 train and 15,000 test games per cycle. spare is for a control-bank canary or a diagnostic under its own declaration."
+}

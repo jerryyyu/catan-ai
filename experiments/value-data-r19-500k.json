@@ -1,0 +1,139 @@
+{
+ "name": "value-data-r19-500k",
+ "stage": "data generation (on-policy, as value-data-vpto-500k) from Release 19 (R16-VP + TO on the encoder-v3 t16v3 value net), with the search's decisions recorded for policy-head training, on two hosts (Ultra + Mini)",
+ "status": "predeclared",
+ "status_note": "Depends on the Release 19 PR (claude/release-19: value_swap_seat.make_r16_vp_to_v3_seat, PINS_V3, encoding_v3, tiles_value_v3) merging, and on the fast v3 seat (#517/#522) if it is to be the generator. scripts/onpolicy_rows.py refuses any status but 'ready'. The launch commit sets status 'ready' after Codex review (and, if #517/#522 have merged and qualified, adds their seat as a seat option and selects it, citing the parity receipt); no other field changes. Until then no game under this declaration exists or may be produced.",
+ "producer": "scripts/onpolicy_rows.py",
+ "decision": "Jerry 2026-12-17 ~00:30 ET: 'lets add search recording to 500k ... lets do the 500k first'; 00:55 ET: 'For data gen, can we use mini compute too'; 'Make ultra resumable too.' 2026-12-17 (after the data-gen audit): mix 50% self / 30% R19 + 3 GS / 20% mixed tables; one generation (all 500k on Release 19); keep the 25k test block; the policy head aims at a stronger policy than u158, so the recorder carries a deeper-search teacher hook.",
+ "recipe": "shengji RT2 -> RT4 -> RT5 (~/Projects/shengji AI_POLICIES.md lines ~290-302): each generation self-plays from the SERVED model; the next net warm-starts from the served net with one joint pass over the full old mix plus every new row (full replay prevents forgetting). Catan's own t17w (#465): a 1-epoch warm start from t15c matched the from-scratch t17 at about 1/8 the training cost. The consumer is experiments/value-t19.json.",
+ "seat_options": {
+  "r19": "plugin:scripts.value_swap_seat:make_r16_vp_to_v3_seat:checkpoints/value-t16v3",
+  "smoke_v2": "plugin:scripts.value_swap_seat:make_r16_vp_to_seat:checkpoints/value-t15c"
+ },
+ "seat_options_note": "r19 is Release 19 (t16v3 sha256 eaee89eb..., PINS_V3 on claude/release-19). smoke_v2 exists only so the recorder's smoke runs on main before Release 19 merges (--smoke-seat smoke_v2); it is never selected for production.",
+ "selected_seat": "plugin:scripts.value_swap_seat:make_r16_vp_to_v3_seat:checkpoints/value-t16v3",
+ "seats": {
+  "gs": "plugin:tools.openhex.goodsettler:make:uniform",
+  "catanrl": "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+ },
+ "seats_note": "ours = the selected generator seat (above). gs = the validated GoodSettler-approx seat on main's bridge (tools/openhex/goodsettler.py; the unreviewed claude/gs-speed branch edits a pinned file and is NOT used). catanrl = the qualified tight-batch seat of every F-crl field. Every seat is wrapped by arena_value_rows.seat only to switch the reference event stream on.",
+ "lineup_cycle": 10,
+ "lineups": {
+  "self": {
+   "share": 5,
+   "seats": [
+    "ours",
+    "ours",
+    "ours",
+    "ours"
+   ],
+   "note": "50%: four Release 19 seats (on-policy self-play)"
+  },
+  "gs3": {
+   "share": 3,
+   "seats": [
+    "ours",
+    "gs",
+    "gs",
+    "gs"
+   ],
+   "note": "30%: one Release 19 seat vs three GoodSettler seats"
+  },
+  "mix_gs2": {
+   "share": 1,
+   "seats": [
+    "ours",
+    "gs",
+    "gs",
+    "catanrl"
+   ],
+   "note": "10%: mixed table, R19 + 2 GoodSettler + 1 catanrl"
+  },
+  "mix_crl2": {
+   "share": 1,
+   "seats": [
+    "ours",
+    "gs",
+    "catanrl",
+    "catanrl"
+   ],
+   "note": "10%: mixed table, R19 + 1 GoodSettler + 2 catanrl"
+  }
+ },
+ "lineup_note": "Exact lineup set (Jerry 2026-12-17): by block position index % 10: 0-4 self, 5-7 gs3, 8 mix_gs2, 9 mix_crl2, so every 10-game block and every 1,000-game shard holds 5/3/1/1 exactly. Our turn-order position is random.Random(seed).randrange(4); the opponents keep their listed order relative to it. Every value row carries its lineup code (the 'lineup' column, declaration order: self 0, gs3 1, mix_gs2 2, mix_crl2 3) and its seat's bot code. Generator seats per game average 2.5 (self 4, others 1).",
+ "point": "end_turn",
+ "stride": 1,
+ "stride_note": "Every row (Jerry 2026-12-17): one row per first-per-(turn, seat) native end_turn handoff, every seat. onpolicy_rows.row_selector(seed, 1) selects every k (base = hash mod 1 = 0, so the #486 rotation is a no-op; tests/test_search_record.py). Games are the expensive part; rows are cheap to write and can be subsampled at training time, but never recovered later. The stride stays a declared field.",
+ "rows_from": "every seat (the convention of the catanrl and gs roots t15c/t16/t17 trained on); the shard's bot array (BOT_CODES ours 0, gs 1, catanrl 2) and seat/turn arrays let a consumer filter to generator seats without new data.",
+ "setup_rows": "none. The placement-model direction is closed (value placement replaced the P1/P15 setup nets in R16-VP). The replays keep every setup placement, so a setup arm could still read them later under its own declaration.",
+ "world_policy": "planner_pv2_tiles_p1et_t12dev_explore",
+ "rows": "Mirrors the gs root (value-data-gs.json) except the row selector (stride_note): catanrl_value_rows.game_rows with select=onpolicy_rows.row_selector(seed, 4) on the finished game's reference event log, native lockstep replay (every hand, piece, development card, award, robber hex, deck and winner agree after every OpenHex action, or the whole run refuses), features encode(Observation.for_policy(game, seat, policy), world) with the declared world policy's UnifiedPlanner._world (encoder v2), float16, label = that seat won.",
+ "search_record": {
+  "prior_fill": 0.1,
+  "contested_only": true,
+  "root_row": true,
+  "offers": true,
+  "teacher": {
+   "kind": "wide_beam",
+   "fraction": 0.05,
+   "width": 12,
+   "depth": 5,
+   "full_menu": true
+  },
+  "compresslevel": 6
+ },
+ "search_record_note": "scripts/search_record.py on every generator seat. Per ranked plan pick (actions phase): every candidate plan's afterstate rows (encoder-v2 as the value net received them; a v3 seat's encoding_v3.Context is in the record) plus the decision's root row (plan -1), raw value logit (the training target: 'scores' = raw, never the u158-penalised final), road bias, u158 log prior, penalty and final per plan, chosen plan, submitted action, phase/turn/seat/legal count; the TO offers ranked at that choose with their value gains (kind 'offer' when no pick ran). prior_fill 0.1: the lazy picker's skipped u158 priors are filled for the record on a seeded 10% (prior_source says which; mask the rest). teacher: on a seeded 5% of picks, off-path (bot RNG swapped for a copy, RNG-isolated world, play unchanged) the candidate set rebuilt at width 12 x depth 5 plus every legal first move (full_menu), the new plans scored by the same value net and recorded as 'teacher' plans with rows; kind 'kworld' (claude/test-time-scaling) is a declared slot that this tree refuses until that code is on main. Files: search/<stem>.npz (x, game, decision, plan, weight; per-plan arrays p_game, p_decision, p_plan, p_first_move, p_raw, p_road_bias, p_log_prior, p_final, p_chosen, p_teacher; deflate 6) and search/<stem>.jsonl.gz (audit trail). Not recorded yet: setup placements, trade answers, discards, robber (one schema with 'kind'; later amendments).",
+ "hidden_information": "None beyond the native rows: Observation.for_policy is the actor-filtered view (as the T14 native and catanrl/gs rows). The native Game holds every hand only for the lockstep check and the label. Search records: computed only from the deciding seat's observation and the planner's own card-counted world (tests/test_search_record.py swaps opponents' hidden hands and requires identical records).",
+ "max_turns": null,
+ "max_actions": 5000,
+ "max_unhealthy_fraction": 0.01,
+ "openhex_commit": "77febb9ff7c16335ec4e2d79009129a834ca400d",
+ "shard_games": 1000,
+ "hosts": {
+  "ultra": {
+   "split": {
+    "train": [
+     22000000,
+     418000
+    ],
+    "test": [
+     22418000,
+     22000
+    ]
+   },
+   "workers": 28
+  },
+  "mini": {
+   "split": {
+    "train": [
+     22440000,
+     57000
+    ],
+    "test": [
+     22497000,
+     3000
+    ]
+   },
+   "workers": 4
+  }
+ },
+ "hosts_note": "Seed plan (parameters; one generation, 500,000 games, 475,000 train + 25,000 test as declared): each host has its own seed blocks and writes its own root with its own RUN.json/DONE.json (host and hostname in the identity). No merge step: value_arms trains on several roots, so the two roots are two pinned roots of the consumer (Fable data-gen audit R7). Ultra 440,000 games (88%), the Mini 60,000 (12%): the Mini's RAM allows ~4 workers (smoke: ~1.3-1.6 GB per arena worker plus ~0.5 GB per GoodSettler worker; 16 GB shared with agents and reviews), so 28:4 workers sets the shares and both slices finish together (~37 h each at the Ultra rate below; the Mini's per-game time is ~1.5x Ultra's). Fresh seeds 22,000,000-22,500,000, disjoint from value-data-vpto-500k (21,000,000-21,500,000). Float32 Accelerate results may differ between chips, so a shard is reproducible on its own host; the host is recorded per root. If a host lags, its unplayed blocks are re-declared to the other host in a new declaration (never silently).",
+ "smoke": {
+  "seed": 22500000,
+  "games": 20,
+  "shard_games": 10,
+  "note": "Scratch block for --smoke-seat smoke_v2 --host <host> (2 shards of 10 games: 10 self, 6 gs3, 2 mix_gs2, 2 mix_crl2). Never trained on."
+ },
+ "tiles_dtype": "float32",
+ "tiles_accel": true,
+ "tiles_qualification": {
+  "seed": 22500100,
+  "games": 8,
+  "rule": "As every R16 arena run: scripts/openhex_arena.bind_tiles (via onpolicy_rows.bind_ours_tiles) qualifies the selected seat float64 NumPy vs float32 Accelerate on 8 seeded self-play traces (seeds 21500100-21500107) before any game of every session, else refuses; every worker then builds the seat float32 and attests it. The rows evaluate no network."
+ },
+ "workers": 28,
+ "pause_resume": "Both hosts: echo shard > <out>/HOLD stops after the shard in flight (nothing lost); echo now > <out>/HOLD aborts the in-flight shard (its games are discarded; no file of it is written before all its games return, so it never counts and is replayed on resume). rm <out>/HOLD and rerun the same command to resume: the same identity checks (RUN.json) apply and only the host's unsealed shards are played. --hours ends a session after a shard.",
+ "note": "Predeclared 2026-12-17 before any game. Declaration and code only.",
+ "row_columns": "Beside x/y/game/seat/turn/bot, every value row has: ctx uint8[19] (onpolicy_rows.CTX_COLUMNS: development cards each seat played, seat-relative; own cards bought this turn; played_development; free_roads) so encoding_v3.extend(x, ctx) gives the encoder-v3 row with no replay (one shard serves v2 and v3; value_rows_v3.py's replay path is not used: its row selection differs); final_vp uint8[4] seat-relative; rank (1 = most points); turns_total; lineup; leaf = the search's raw value logit of the chosen plan at that seat's last recorded decision of that turn (generator seats; NaN otherwise); shared stays NaN.",
+ "projection": "Measured on the smoke (20 games at the declared mix, Mini, 3 workers, v2 smoke seat; v3 adds its own cost): value rows 65.6/game at stride 1 (stride 4 gave 17.5) -> ~32.8M rows for 500k games (x3.75 the 8.75M of value-data-vpto-500k); value npz 8.7 KB/game -> 4.3 GB; replays 8.5 KB/game -> 4.2 GB; search records 178/game (1,916 plan picks + 1,643 offer-only per 20 games), 1,351 afterstate rows/game (incl. root rows; ~676M rows in all), search npz 65 KB/game -> 32.7 GB, search jsonl 34 KB/game -> 17 GB. Total ~58 GB: Ultra's 88% ~51 GB of 199 GiB free, the Mini's 12% ~7 GB of 64 GiB free. Producer RAM per 1,000-game shard: ~0.17 GB of float16 value rows + ~0.1 GB of packed search records in the parent. Training RAM is the consumer's problem: 32.8M v3 rows at 2,160 B/row compact is ~71 GB, so the v3 consumer needs the streaming loader (Fable audit R3) before it can take every row. Time: recording adds ~2% per game (python-engine probe, all four seats recorded, identical trace) and the 5% wide-beam teacher adds the per-fraction cost in the PR; Ultra at the v2 rates (self 12.3 s, gs3 5.0 s, mixed ~5.3 s per game-worker) is ~8.7 s/game -> 440,000 x 8.7 / 28 = ~38 h before the v3 seat's cost (#517/#522 fast seat). The first 1,000-game shard of each host is the pilot."
+}

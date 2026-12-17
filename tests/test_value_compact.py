@@ -191,3 +191,37 @@ def test_memory_accounting():
     assert record['fractional_columns'] == n_frac and len(record['integer_columns']) == width - n_frac
     assert record['per_root']['r']['integer_columns'] == width - n_frac
     assert 1 - record['x_bytes'] / record['float16_bytes'] > 0.45   # the ~46% cut at the measured 106 columns
+
+
+def _scatter_decode(cx, rows):
+    """``CompactRows.__getitem__`` before the column-run decode (cd22f99): two fancy-index scatters."""
+    u8, f16 = cx.u8[rows], cx.f16[rows]
+    out = np.empty((len(u8), cx.shape[1]), np.float16)
+    out[:, cx.int_cols] = u8
+    out[:, cx.frac_cols] = f16
+    return out
+
+
+@pytest.mark.parametrize('pattern', ['random', 'all_int', 'all_frac', 'alternate', 'edges', 'empty'])
+def test_column_run_decode_is_the_scatter_decode_bit_for_bit(pattern):
+    """(e) The contiguous-column-run decode (Codex perf lead, runs/perf-offer-20261216-0725) returns exactly the
+    two-scatter decode's bits for index arrays, slices and empty selections, on any integer/fractional mask, with
+    -0.0, NaN, inf and subnormals in the float16 columns."""
+    import value_arms as va
+    rng = np.random.default_rng(476)
+    width = 0 if pattern == 'empty' else 97
+    mask = {'random': rng.random(width) < .8, 'all_int': np.ones(width, bool), 'all_frac': np.zeros(width, bool),
+            'alternate': np.arange(width) % 2 == 0, 'edges': np.r_[False, np.ones(max(width - 2, 0), bool), False],
+            'empty': np.zeros(0, bool)}[pattern]
+    cx = va.CompactRows(300, mask)
+    cx.u8[:] = rng.integers(0, 256, cx.u8.shape, dtype=np.uint8)
+    cx.f16[:] = rng.standard_normal(cx.f16.shape).astype(np.float16)
+    if cx.f16.size:
+        cx.f16.flat[:4] = [-0.0, np.nan, np.inf, 6e-8]
+    assert sum(d.stop - d.start for _, d, _ in cx.runs) == width
+    assert len(cx.runs) == (0 if width == 0 else 1 + int((mask[1:] != mask[:-1]).sum()))
+    for rows in (np.arange(300), np.sort(rng.choice(300, 64, replace=False)), rng.choice(300, 40),
+                 slice(5, 200, 3), slice(0, 0), np.array([], int)):
+        got, want = cx[rows], _scatter_decode(cx, rows)
+        assert got.dtype == np.float16 and got.flags.c_contiguous and got.shape == want.shape
+        assert np.array_equal(_bits(got), _bits(want))

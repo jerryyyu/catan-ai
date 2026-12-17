@@ -1,0 +1,19 @@
+{
+ "status": "template",
+ "template_note": "Per-cycle policy (plan-ranking) head on the FROZEN trunk of this cycle's value net (option A, #485, retargeted to encoder v3), trained on the search records the cycle's data generation wrote (soft search scores, every contested decision of every generator seat). Rendered per cycle; never hand-edited.",
+ "name": "{{derived.tag}}-head",
+ "status_rendered": "{{derived.status}}",
+ "stage": "loop cycle {{cycle}} policy head on the frozen trunk and its predeclared offline gate",
+ "producer": "scripts/train_tiles_policy.py --search-records --trunk-run (prerequisite: v3 frozen trunk + onpolicy search-record loader, docs/LEARNING_LOOP.md section 7)",
+ "enabled": "{{train.head}}",
+ "screened": "{{train.head_screen}}",
+ "screened_note": "When false the head trains and is gated offline (evidence), but the candidate seat never carries it: no reviewed seat factory serves a prior yet (plan template seat_factories). The state machine's composition rule reads the same flag.",
+ "arms": {"{{train.head_arm}}": {"trunk": "frozen", "trunk_from": "{{train.value_arm}} of this cycle", "data": "{{derived.tag}}-datagen search records (train split)", "recipe": "{{train.head_recipe}}"}},
+ "gate": {
+  "value_identity": {"metric": "every value parameter torch.equal to the trunk and probe logits bit-identical", "pass": "parameters_equal and probe_logits_equal"},
+  "search_agreement": {"metric": "top-1 first move of the head vs the search's final choice on contested test-split decisions, minus the current prior's top-1 on the same sets", "cluster": "game, percentile bootstrap 4,000 draws seed 17207", "pass": "point >= 0 and two-sided 95% lower bound > 0"},
+  "rule": "PASS only if both pass. Fixed now, never changed after any result.",
+  "on_fail": "the cycle's candidate is the value net alone (composition); recorded as a result"
+ },
+ "note": "Weights stay local; only metadata and sha256 are committed."
+}

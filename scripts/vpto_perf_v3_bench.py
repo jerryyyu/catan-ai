@@ -8,7 +8,7 @@ Each seed is played twice on a fresh table, once with the stock seat (``make_r16
 fast seat (``vpto_perf_v3.make_r16_vp_to_v3_fast_seat``) in the candidate slots, the order alternating by seed. The
 candidate rotates through all four positions (rotation = index % 4). Fields: ``self`` (four candidate seats),
 ``vpto`` (candidate vs three R16-VP+TO t15c seats), ``catanrl`` (candidate vs three catanrl openhex-v2-tight-batch
-seats). Parity is the SHA-256 of the full OpenHex table log; any mismatch stops the run (rc 1). CPU and wall time are
+seats), ``gs`` (candidate vs three GoodSettler ``uniform`` seats). Parity is the SHA-256 of the full OpenHex table log; any mismatch stops the run (rc 1). CPU and wall time are
 per game (one worker, seat construction included, after one untimed warm-up pair); the summary bootstraps the ratio of totals over seeds.
 """
 import argparse
@@ -24,8 +24,9 @@ FAST = 'plugin:scripts.vpto_perf_v3:make_r16_vp_to_v3_fast_seat:checkpoints/valu
 OPPONENTS = {
     'vpto': 'plugin:scripts.value_swap_seat:make_r16_vp_to_seat:checkpoints/value-t15c',
     'catanrl': 'plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch',
+    'gs': 'plugin:tools.openhex.goodsettler:make:uniform',
 }
-SEEDS = {'self': 31700000, 'vpto': 31710000, 'catanrl': 31720000}
+SEEDS = {'self': 31700000, 'vpto': 31710000, 'catanrl': 31720000, 'gs': 31730000}
 MAX_ACTIONS = 5000
 THREADS = ('OMP_NUM_THREADS', 'VECLIB_MAXIMUM_THREADS', 'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS')
 
@@ -63,7 +64,7 @@ def summary(pairs, reps=5000, seed=172):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--field', choices=('self', 'vpto', 'catanrl'), required=True)
+    parser.add_argument('--field', choices=('self', 'vpto', 'catanrl', 'gs'), required=True)
     parser.add_argument('--games', type=int, default=50)
     parser.add_argument('--start', type=int, default=0)
     parser.add_argument('--out', type=Path, required=True)

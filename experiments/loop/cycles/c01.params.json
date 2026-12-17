@@ -1,0 +1,177 @@
+{
+ "name": "loop-c01",
+ "cycle": 1,
+ "status": "template",
+ "template_lock": 1,
+ "note": "First cycle, templated (status 'template': render --draft only; nothing launches). It becomes 'declared' in its cycle-open PR once its prerequisites have merged (docs/LEARNING_LOOP.md section 7): Release 19 (#529) for the v3 generator seat, the search-recording two-host producer (claude/gen500k-search-rec), the streaming v3 trainer and the loop gate flags. null marks a value that commit fills; everything else is the proposed cycle-1 setting.",
+ "hosts": {
+  "runner": "mini",
+  "ultra": {
+   "ssh": "ultra",
+   "tmux": "/opt/homebrew/bin/tmux",
+   "home": "/Users/jeryyu",
+   "source_repo": "/Users/jeryyu/Projects/catan-ai",
+   "clone_root": "/Users/jeryyu/Projects",
+   "artifact_source": null,
+   "rank": "/Users/jeryyu/catan-rank/runs",
+   "uv_python": [
+    "/opt/homebrew/bin/uv",
+    "run",
+    "-q",
+    "--group",
+    "native",
+    "--with",
+    "numpy",
+    "--with",
+    "torch==2.15.0",
+    "python"
+   ]
+  },
+  "mini": {
+   "ssh": null,
+   "tmux": "tmux",
+   "home": "/Users/jerryyu",
+   "source_repo": "/Users/jerryyu/Projects/catan-ai",
+   "clone_root": "/Users/jerryyu/Projects",
+   "artifact_source": null,
+   "rank": "/Users/jerryyu/catan-rank/runs",
+   "push_alias": "ultra",
+   "uv_python": [
+    "uv",
+    "run",
+    "-q",
+    "--group",
+    "native",
+    "--with",
+    "numpy",
+    "--with",
+    "torch==2.15.0",
+    "python"
+   ]
+  }
+ },
+ "best": {
+  "arm": "t16v3",
+  "seat": {
+   "factory": "make_r16_vp_to_v3_seat",
+   "value_stem": "checkpoints/value-t16v3",
+   "prior_stem": null,
+   "search": {
+    "kind": "default"
+   }
+  },
+  "source": "Release 19 candidate (R18 on t16v3): v3 held-out #518 PASS +2.67 pp F-crl; Jerry approved the release 2026-12-16 ~23:40 ET (#529, opt-in). GS-table baseline: Release 18 15.04% vs 3x GS (gs-table-t18 control, n=8,192)."
+ },
+ "datagen": {
+  "train_games": 95000,
+  "test_games": 5000,
+  "shard_games": 5000,
+  "stride": 1,
+  "lineup_shares": {
+   "self": 5,
+   "gs3": 3,
+   "mix_gs2": 1,
+   "mix_crl2": 1
+  },
+  "search": {
+   "kind": "default"
+  },
+  "session_hours": 10,
+  "host_cycle": 9,
+  "hosts": {
+   "ultra": {
+    "slots": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6
+    ],
+    "workers": 28
+   },
+   "mini": {
+    "slots": [
+     7,
+     8
+    ],
+    "workers": 6
+   }
+  }
+ },
+ "train": {
+  "value_arm": "loop_c01_value",
+  "head_arm": "loop_c01_head",
+  "head": true,
+  "head_screen": false,
+  "seed": 0,
+  "stream_window_rows": 4000000,
+  "init": {
+   "arm": "t16v3",
+   "declaration": "value-t16v3.json",
+   "pt": "value-t16v3-v1/t16v3.pt",
+   "pt_sha256": null
+  },
+  "roots": {
+   "t13_v3": {
+    "shards": "value-data-v3-t13-shards",
+    "declaration": "value-data-v3-t13.json"
+   },
+   "t14a_v3": {
+    "shards": "value-data-v3-t14a-shards",
+    "declaration": "value-data-v3-t14a.json"
+   },
+   "t14b_v3": {
+    "shards": "value-data-v3-t14b-shards",
+    "declaration": "value-data-v3-t14b.json"
+   },
+   "catanrl_v3": {
+    "shards": "value-data-v3-catanrl-tiles",
+    "declaration": "value-data-v3-catanrl-tiles.json"
+   },
+   "catanrl_all_v3": {
+    "shards": "value-data-v3-catanrl-tiles-all",
+    "declaration": "value-data-v3-catanrl-tiles-all.json",
+    "validation_games": 0
+   },
+   "r19_500k": {
+    "shards": "value-data-r19-500k",
+    "declaration": "value-data-r19-500k.json",
+    "pin": null
+   }
+  },
+  "gate_fixed_roots": [
+   "t13_v3",
+   "t14b_v3"
+  ],
+  "recipe": {
+   "optimizer": "adamw",
+   "learning_rate": 0.0003,
+   "weight_decay": 0.05,
+   "schedule": "cosine",
+   "warmup_fraction": 0.03,
+   "epochs": 1,
+   "batch": 4096,
+   "augment": "one of the 12 hex symmetries per row per batch (encoding_v3.symmetry_permutations)",
+   "validation_games": 5000,
+   "epoch_selection": "single joint pass (t17w: 1 epoch warm at lr 3e-4 matched scratch at 1/8 the cost)"
+  },
+  "head_recipe": {
+   "optimizer": "adamw",
+   "learning_rate": 0.001,
+   "epochs": 4,
+   "target": "soft search scores (temperature 1) over the recorded candidate plans",
+   "epoch_selection": "lowest validation CE on the last 5,000 train games"
+  },
+  "memory_note": "Streaming: resident memory bounded by the shuffle window and the model, not the corpus (t16v3 in memory peaked ~66.5 GB on 28M rows)."
+ },
+ "screens": {
+  "dev_seeds": 1024,
+  "heldout_seeds": 2048,
+  "workers": 28,
+  "gs_backend": "pytorch",
+  "control_bank": null
+ },
+ "pins": null
+}

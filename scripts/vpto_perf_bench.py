@@ -1,6 +1,7 @@
 """Paired smoke probe, never a shard producer or a strength screen.
 
 For data fields, integrate the matching #486 generator in an isolated checkout.
+CPU uses process_time, excluding out-of-process opponents such as CatanRL. Compare wall time for the full table.
 For a screen, use the #476 production matchup on the first #486 scratch seed,
 rotating the candidate through all seats. Run under scripts/cython_run.py.
 """
@@ -77,6 +78,8 @@ def main():
                    seat_options={'vp': arm['opponents'][0]}, max_actions=source['max_actions'],
                    openhex_commit=OPENHEX_COMMIT)
     else:
+        if not all(Path(f).is_file() for f in ('scripts/onpolicy_rows.py', 'experiments/value-data-vpto-500k.json')):
+            parser.error('data fields require #486 (f0b3c40c54fe2b1db7177847b1d160a5d3ad79c3) in an isolated checkout')
         from scripts import onpolicy_rows as op
         cfg = op.load_config('experiments/value-data-vpto-500k.json', smoke_seat='vpto')
     if cfg['seats']['ours'] != 'plugin:scripts.value_swap_seat:make_r16_vp_to_seat:checkpoints/value-t15c':

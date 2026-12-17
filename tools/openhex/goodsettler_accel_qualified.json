@@ -1,0 +1,20 @@
+{
+  "note": "Accel GoodSettler builds (tools/openhex/goodsettler_accel.py) admitted as arena opponents outside their own qualification. A record is added only by a PR that cites a PASS verdict of experiments/gs-accel-qualification.json for that exact binary_sha256 (scripts/gs_accel_qualify.py verdict); scripts/openhex_arena.admit_goodsettler_accel refuses every other binary. Each record is the verdict's own 'record' block plus the sha256 of the verdict and its receipts.",
+  "qualified": [
+    {
+      "binary_sha256": "7602641203b7fe9ce372a3a79c40401eb80a80ae5f6a3f2b1f49024cb6692981",
+      "verdict": "PASS",
+      "accel_source_sha256": "1aa679051fced52b59e7b12f898f4224fca43d9b57acc29b896fc991a691b5a8",
+      "parity_config_sha256": "95a8f707d9892133875c3c04b06ce58f4091ff32b84040e5f2b9f22726abf7e2",
+      "verdict_sha256": "278a1ce39fc1bcc8a09aaf2c0bf5980cdf1fbd829e26cee2a80c503047817f7b",
+      "receipts": {
+        "parity/parity.json": "ca143f35424352aff76ddf7d2d9fc6630ed972d1046467b9816b8b517fe4fd54",
+        "equivalence/summary.json": "8beaa274bc0f115f39a85ca4bffbc598246c3feda2bcb81a39ce9af2c8836f59",
+        "equivalence/gsq-accel.json": "e63e9ae63171e0cd24221a6c53ba426fcf7281463b8df483a19a04ea960b9d41",
+        "equivalence/gsq-stock.json": "8e11e12d1a2d3fafea7fdd1783562ba21216f549efcc4d070f0053764d7af348"
+      },
+      "run": "runs/gs-accel-qual-v1 on Ultra (chain-overnight stage 1), source main af36e6d0f7e8a8fd341a1fb6667f3b65d21dc84c, verdict 2026-12-17 03:39 ET",
+      "result": "parity 0/1024 divergent, 0 unhealthy, replay identical; equivalence +0.00 pp, TOST 90% CI [-0.51, +0.51] pp within +-1 pp; win share accel 0.1543 = stock 0.1543 over 4096 games"
+    }
+  ]
+}

@@ -30,7 +30,6 @@ hidden information.
 """
 from __future__ import annotations
 
-import json
 import math
 
 from .encoding import encode_world
@@ -54,8 +53,38 @@ FOLLOW_PHASES = ('robber', 'steal', 'free_roads')
 FOLLOWED = ('knight', 'road_building')
 
 
+def _val_key(value):
+    t = type(value)
+    if t is dict:
+        return tuple(sorted((k, _val_key(v)) for k, v in value.items()))
+    if t is list or t is tuple:
+        return tuple(_val_key(v) for v in value)
+    return value
+
+
+def _action_key(action):
+    kind = action['type']
+    if kind == 'build_road':
+        e = action['edge']
+        return (kind, e[0], e[1])
+    if kind in ('build_settlement', 'build_city'):
+        return (kind, action['vertex'])
+    if kind == 'bank_trade':
+        return (kind, action['give'], action['receive'])
+    if kind == 'buy_development' or kind == 'end_turn':
+        return (kind,)
+    if kind == 'move_robber':
+        return (kind, action['tile'])
+    if kind == 'steal':
+        return (kind, action['victim'])
+    if kind == 'play_development':
+        res = action.get('resources')
+        return (kind, action['card'], action.get('resource'), tuple(res) if res is not None else None)
+    return tuple(sorted((k, _val_key(v)) for k, v in action.items()))
+
+
 def _key(seq):
-    return json.dumps(seq, sort_keys=True)
+    return tuple(_action_key(a) for a in seq)
 
 
 def _deck_left(view):

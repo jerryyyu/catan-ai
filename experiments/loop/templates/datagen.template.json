@@ -1,0 +1,125 @@
+{
+ "status": "template",
+ "status_rendered": "{{derived.status}}",
+ "template_note": "Per-cycle on-policy data generation (stage a). Derived from experiments/value-data-r19-500k.json (claude/gen500k-search-rec: search recording, every row, two hosts, HOLD pause/resume) with the cycle-dependent fields as parameters. Rendered once per cycle by scripts/loop/render.py; never hand-edited. If that declaration changes before it merges, this template is re-derived under a new TEMPLATE_LOCK version.",
+ "name": "{{derived.tag}}-datagen",
+ "stage": "loop cycle {{cycle}} data generation (stage a): on-policy games of the best seat (self-play) plus GoodSettler and mixed tables, every end_turn row of every seat, the search's decisions recorded on every generator seat, full replays, two hosts",
+ "status_note": "Rendered from experiments/loop/templates/datagen.template.json and experiments/loop/cycles/{{derived.cc}}.params.json. The Codex PASS on the cycle-open PR head is the launch approval (docs/LEARNING_LOOP.md section 4); the producer refuses any status but 'ready'.",
+ "decision": "Jerry 2026-12-17: 'let's make loop continuous', 'point everything to good settler'. The loop's data generation follows the shengji RT recipe (each generation self-plays from the best model; the next net warm-starts and replays the full old mix plus every new row).",
+ "producer": "scripts/onpolicy_rows.py",
+ "recipe": "shengji RT2 -> RT4 -> RT5 (~/Projects/shengji AI_POLICIES.md lines ~290-302): each generation self-plays from the SERVED model; the next net warm-starts from the served net with one joint pass over the full old mix plus every new row (full replay prevents forgetting). Catan's own t17w (#465): a 1-epoch warm start from t15c matched the from-scratch t17 at about 1/8 the training cost. The consumer is experiments/value-t19.json.",
+ "seats": {
+  "gs": "plugin:tools.openhex.goodsettler:make:uniform",
+  "catanrl": "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+ },
+ "seats_note": "ours = the selected generator seat (above). gs = the validated GoodSettler-approx seat on main's bridge (tools/openhex/goodsettler.py; the unreviewed claude/gs-speed branch edits a pinned file and is NOT used). catanrl = the qualified tight-batch seat of every F-crl field. Every seat is wrapped by arena_value_rows.seat only to switch the reference event stream on.",
+ "point": "end_turn",
+ "stride_note": "Every row (Jerry 2026-12-17): one row per first-per-(turn, seat) native end_turn handoff, every seat. onpolicy_rows.row_selector(seed, 1) selects every k (base = hash mod 1 = 0, so the #486 rotation is a no-op; tests/test_search_record.py). Games are the expensive part; rows are cheap to write and can be subsampled at training time, but never recovered later. The stride stays a declared field.",
+ "rows_from": "every seat (the convention of the catanrl and gs roots t15c/t16/t17 trained on); the shard's bot array (BOT_CODES ours 0, gs 1, catanrl 2) and seat/turn arrays let a consumer filter to generator seats without new data.",
+ "setup_rows": "none. The placement-model direction is closed (value placement replaced the P1/P15 setup nets in R16-VP). The replays keep every setup placement, so a setup arm could still read them later under its own declaration.",
+ "world_policy": "planner_pv2_tiles_p1et_t12dev_explore",
+ "rows": "Mirrors the gs root (value-data-gs.json) except the row selector (stride_note): catanrl_value_rows.game_rows with select=onpolicy_rows.row_selector(seed, 4) on the finished game's reference event log, native lockstep replay (every hand, piece, development card, award, robber hex, deck and winner agree after every OpenHex action, or the whole run refuses), features encode(Observation.for_policy(game, seat, policy), world) with the declared world policy's UnifiedPlanner._world (encoder v2), float16, label = that seat won.",
+ "search_record": {
+  "prior_fill": 0.1,
+  "contested_only": true,
+  "root_row": true,
+  "offers": true,
+  "teacher": {
+   "kind": "wide_beam",
+   "fraction": 0.05,
+   "width": 12,
+   "depth": 5,
+   "full_menu": true
+  },
+  "compresslevel": 6
+ },
+ "search_record_note": "scripts/search_record.py on every generator seat. Per ranked plan pick (actions phase): every candidate plan's afterstate rows (encoder-v2 as the value net received them; a v3 seat's encoding_v3.Context is in the record) plus the decision's root row (plan -1), raw value logit (the training target: 'scores' = raw, never the u158-penalised final), road bias, u158 log prior, penalty and final per plan, chosen plan, submitted action, phase/turn/seat/legal count; the TO offers ranked at that choose with their value gains (kind 'offer' when no pick ran). prior_fill 0.1: the lazy picker's skipped u158 priors are filled for the record on a seeded 10% (prior_source says which; mask the rest). teacher: on a seeded 5% of picks, off-path (bot RNG swapped for a copy, RNG-isolated world, play unchanged) the candidate set rebuilt at width 12 x depth 5 plus every legal first move (full_menu), the new plans scored by the same value net and recorded as 'teacher' plans with rows; kind 'kworld' (claude/test-time-scaling) is a declared slot that this tree refuses until that code is on main. Files: search/<stem>.npz (x, game, decision, plan, weight; per-plan arrays p_game, p_decision, p_plan, p_first_move, p_raw, p_road_bias, p_log_prior, p_final, p_chosen, p_teacher; deflate 6) and search/<stem>.jsonl.gz (audit trail). Not recorded yet: setup placements, trade answers, discards, robber (one schema with 'kind'; later amendments).",
+ "hidden_information": "None beyond the native rows: Observation.for_policy is the actor-filtered view (as the T14 native and catanrl/gs rows). The native Game holds every hand only for the lockstep check and the label. Search records: computed only from the deciding seat's observation and the planner's own card-counted world (tests/test_search_record.py swaps opponents' hidden hands and requires identical records).",
+ "max_turns": null,
+ "max_actions": 5000,
+ "max_unhealthy_fraction": 0.01,
+ "openhex_commit": "77febb9ff7c16335ec4e2d79009129a834ca400d",
+ "tiles_dtype": "float32",
+ "tiles_accel": true,
+ "pause_resume": "Both hosts: echo shard > <out>/HOLD stops after the shard in flight (nothing lost); echo now > <out>/HOLD aborts the in-flight shard (its games are discarded; no file of it is written before all its games return, so it never counts and is replayed on resume). rm <out>/HOLD and rerun the same command to resume: the same identity checks (RUN.json) apply and only the host's unsealed shards are played. --hours ends a session after a shard.",
+ "row_columns": "Beside x/y/game/seat/turn/bot, every value row has: ctx uint8[19] (onpolicy_rows.CTX_COLUMNS: development cards each seat played, seat-relative; own cards bought this turn; played_development; free_roads) so encoding_v3.extend(x, ctx) gives the encoder-v3 row with no replay (one shard serves v2 and v3; value_rows_v3.py's replay path is not used: its row selection differs); final_vp uint8[4] seat-relative; rank (1 = most points); turns_total; lineup; leaf = the search's raw value logit of the chosen plan at that seat's last recorded decision of that turn (generator seats; NaN otherwise); shared stays NaN.",
+ "seat_options": {
+  "loop": "{{derived.datagen_seat_plugin}}"
+ },
+ "seat_options_note": "The generator is the loop's best seat at cycle open (params best.seat: the last cycle's passing candidate, else the incumbent), with the data-generation search setting (params datagen.search) in place of the serving one.",
+ "selected_seat": "{{derived.datagen_seat_plugin}}",
+ "generator_seat_spec": "{{best.seat}}",
+ "generator_arm": "{{best.arm}}",
+ "generator_search": "{{datagen.search}}",
+ "lineup_cycle": "{{derived.lineup_cycle}}",
+ "lineups": {
+  "self": {
+   "share": "{{datagen.lineup_shares.self}}",
+   "seats": [
+    "ours",
+    "ours",
+    "ours",
+    "ours"
+   ]
+  },
+  "gs3": {
+   "share": "{{datagen.lineup_shares.gs3}}",
+   "seats": [
+    "ours",
+    "gs",
+    "gs",
+    "gs"
+   ]
+  },
+  "mix_gs2": {
+   "share": "{{datagen.lineup_shares.mix_gs2}}",
+   "seats": [
+    "ours",
+    "gs",
+    "gs",
+    "catanrl"
+   ]
+  },
+  "mix_crl2": {
+   "share": "{{datagen.lineup_shares.mix_crl2}}",
+   "seats": [
+    "ours",
+    "gs",
+    "catanrl",
+    "catanrl"
+   ]
+  }
+ },
+ "lineup_note": "Lineups as value-data-r19-500k (self, gs3, mixed tables); the shares are a cycle parameter, and render refuses a gs3 share under 25% of games (Jerry 2026-12-17: point everything to GoodSettler).",
+ "stride": "{{datagen.stride}}",
+ "split": "{{seeds.datagen_split}}",
+ "split_note": "From experiments/loop/seed-plan.json (cycle block, datagen_train / datagen_test offsets): never reused by another cycle, disjoint from every other declaration (loop intrusion guard).",
+ "shard_games": "{{datagen.shard_games}}",
+ "hosts": {
+  "ultra": {
+   "cycle": "{{datagen.host_cycle}}",
+   "slots": "{{datagen.hosts.ultra.slots}}",
+   "workers": "{{datagen.hosts.ultra.workers}}"
+  },
+  "mini": {
+   "cycle": "{{datagen.host_cycle}}",
+   "slots": "{{datagen.hosts.mini.slots}}",
+   "workers": "{{datagen.hosts.mini.workers}}"
+  }
+ },
+ "hosts_note": "Seed plan (parameters; one generation, 500,000 games, 475,000 train + 25,000 test as declared): each host has its own seed blocks and writes its own root with its own RUN.json/DONE.json (host and hostname in the identity). No merge step: value_arms trains on several roots, so the two roots are two pinned roots of the consumer (Fable data-gen audit R7). Ultra 400,000 games (80%), the Mini 100,000 (20%), close to 28 vs 6 workers. Fresh seeds 22,000,000-22,500,000, disjoint from value-data-vpto-500k (21,000,000-21,500,000). Float32 Accelerate results may differ between chips, so a shard is reproducible on its own host; the host is recorded per root. If a host lags, its unplayed blocks are re-declared to the other host in a new declaration (never silently).",
+ "session_hours": "{{datagen.session_hours}}",
+ "smoke": {
+  "seed": "{{seeds.datagen_smoke_seed}}",
+  "games": 8,
+  "shard_games": 4,
+  "note": "Scratch block for --smoke-seat; never trained on."
+ },
+ "tiles_qualification": {
+  "seed": "{{seeds.datagen_qual_seed}}",
+  "games": 8,
+  "rule": "As every R16+ arena run and value-data-r19-500k: scripts/openhex_arena.bind_tiles (via onpolicy_rows.bind_ours_tiles) qualifies the selected seat float64 NumPy vs float32 Accelerate on 8 seeded self-play traces starting at this block's seed before any game of every session, else refuses; every worker then builds the seat float32 and attests it. The rows evaluate no network."
+ },
+ "workers": "{{datagen.hosts.ultra.workers}}",
+ "note": "Rendered per cycle; nothing generated by the template itself. Weights stay local."
+}
