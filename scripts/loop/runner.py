@@ -174,6 +174,10 @@ class TmuxExecutor:
                              f'{result.stderr.strip()[-200:]}')
         return result.stdout
 
+    def run_check(self, host, cwd, argv) -> tuple[int, str]:
+        result = self.sh(host, f'cd {shlex.quote(cwd)} && {shlex.join(argv)}', check=False)
+        return result.returncode, (result.stdout + result.stderr).strip()
+
     def verify_root(self, host, cwd, root) -> dict:
         """Run main's ``row_stream.root_slices`` on the artifact host itself (resolved paths, symlink aliases,
         exact slice binding, each DONE.json re-hashed), so the loop seals only a root the trainer can read."""
@@ -515,19 +519,28 @@ class Runner:
         self.guards(state, stage)
         return self.write_merged(step)
 
-    def write_merged(self, step) -> str:
-        """Bind the hosts' producer-sealed slices into one MERGED.json (row_stream.root_slices form), written once.
+    def expected_merged(self, step) -> str:
+        """The exact MERGED.json the locked merge step implies, recomputed from the hosts' sealed evidence.
 
-        Each slice's DONE.json is read on the artifact host and must be the producer's seal; a slice that is a
-        mirror must be byte-identical to its origin's DONE.json on the origin host. An existing MERGED.json is
-        accepted only if it is byte-identical to what would be written (resume); anything else is Ambiguous.
+        For every slice, in the step's order: the producer's own seal checker (``onpolicy_rows.py --check-seal``
+        against this cycle's declaration and that slice's host, run on the artifact host) must pass, so a mirror
+        missing a shard behind an unchanged DONE.json never merges; the DONE.json must be the producer's seal; a
+        mirror must be byte-identical to its origin's DONE.json on the origin host.
         """
-        host, out = step['host'], step['out']
+        host = step['host']
         slices, bound = [], {}
         for sl in step['slices']:
             path = sl['path'].rstrip('/')
             if not path.startswith('/'):
                 raise LoopError(f'merge slice {path} must be absolute')
+            if path in bound:
+                raise Ambiguous(f'merge slice {path} listed twice in the locked step')
+            check = sl.get('check')
+            if not check:
+                raise Ambiguous(f'merge slice {path}: the locked step names no producer seal check')
+            rc, out = self.executor.run_check(host, check['cwd'], flatten(check['argv']))
+            if rc != 0:
+                raise Ambiguous(f'{host}:{path}: the producer seal check refuses the slice (rc {rc}): {out[-200:]}')
             text = self.executor.read(host, f'{path}/DONE.json')
             if text is None:
                 raise Ambiguous(f'{host}:{path}/DONE.json missing: the slice is not sealed')
@@ -540,20 +553,34 @@ class Runner:
             origin = sl.get('origin') or {'host': host, 'path': path}
             if (origin['host'], origin['path'].rstrip('/')) != (host, path):
                 original = self.executor.read(origin['host'], f'{origin["path"].rstrip("/")}/DONE.json')
-                if original is None or sha256_bytes(original.encode()) != sha256_bytes(text.encode()):
+                if original is None or original != text:
                     raise Ambiguous(f'{host}:{path}/DONE.json differs from its origin {origin["host"]}:{origin["path"]}')
-            if path in bound:
-                raise Ambiguous(f'merge slice {path} listed twice')
             slices.append(path)
             bound[path] = sha256_bytes(text.encode())
         merged = {'kind': MERGED_KIND, 'cycle': self.cycle, 'slices': slices, 'done_sha256': bound}
-        text = json.dumps(merged, indent=1) + '\n'
+        return json.dumps(merged, indent=1) + '\n'
+
+    def write_merged(self, step) -> str:
+        """Publish the expected MERGED.json once (noclobber). An existing file is accepted only if byte-identical."""
+        host, out = step['host'], step['out']
+        text = self.expected_merged(step)
         if not self.executor.write_new(host, out, text):
             if self.executor.read(host, out) != text:
                 raise Ambiguous(f'{host}:{out} exists and differs from the merge of the sealed slices')
-        self.log(f'NOTE {self.tag}-datagen: MERGED.json binds {len(slices)} slices '
+        bound = json.loads(text)['done_sha256']
+        self.log(f'NOTE {self.tag}-datagen: MERGED.json binds {len(bound)} slices '
                  f'({", ".join(v[:12] for v in bound.values())})')
         return 'written'
+
+    def merge_step(self, state=None):
+        """The locked (reviewed, sealed) plan's merge step; refuses when there is none."""
+        path = self.dir / 'plan.json'
+        if not path.exists():
+            raise Ambiguous('no sealed plan: the expected merge cannot be recomputed')
+        for step in read_json(path)['stages']['datagen']['steps']:
+            if step.get('internal') == 'write_merged':
+                return step
+        raise Ambiguous('the sealed plan has no merge step')
 
     def start_job(self, state, stage, entry, key, job_raw, rec, meta):
         """Every new session (first or a producer's next) re-checks hold, review, head and seeds, and reads main and
@@ -721,6 +748,12 @@ class Runner:
                 text = self.executor.read(loc['host'], done)
                 if text is None or sha256_bytes(text.encode()) != bound[name]:
                     raise Ambiguous(f'{path}: slice {name} DONE.json missing or differs from its bound sha256')
+            # the exact ordered slices, origins and digests the locked step implies (normal and recovery path)
+            step = self.merge_step(state)
+            if step['out'] != path or step['host'] != loc['host']:
+                raise Ambiguous(f'{path}: not the locked merge step\'s output {step["host"]}:{step["out"]}')
+            if raw != self.expected_merged(step).encode():
+                raise Ambiguous(f'{path}: differs from the merge the locked step implies (slices, order or digests)')
             if not loc.get('cwd'):
                 raise Ambiguous(f'{path}: the plan names no clone to verify the root from')
             checked = self.executor.verify_root(loc['host'], loc['cwd'], base)

@@ -126,10 +126,14 @@ None of it trains, generates or evaluates anything.
     its verdict.
   - **Seals are validated as their artifact, not as "some bytes".**
     - `datagen`: the runner itself writes `MERGED.json` (`kind: loop-merged-hosts`, this cycle), after the
-      producer's own `--check-seal` on each host. It reads each slice's producer `DONE.json` on Ultra and
+      producer's own `--check-seal` on each host and again, on Ultra, for every slice it binds (the Mini mirror
+      included, against this cycle's declaration and that slice's host, so a mirror missing a shard behind an
+      unchanged `DONE.json` never merges). It reads each slice's producer `DONE.json` on Ultra and
       requires the Mini mirror to be byte-identical to the Mini original. It writes the file once (noclobber); a
       different existing file is `Ambiguous`. No producer merge flag is needed (#534 stays as is).
-      The result is a `MERGED.json` in `row_stream.root_slices` form. It needs a non-empty list of distinct
+      The result is a `MERGED.json` in `row_stream.root_slices` form. Every later check, including recovery,
+      recomputes that exact file from the locked plan step and requires the bytes to match, so a one-slice,
+      reordered or re-bound `MERGED.json` never seals. It needs a non-empty list of distinct
       `slices` and a `done_sha256` binding every slice. Each slice's `DONE.json` is re-hashed against its bound
       digest. Main's `row_stream.root_slices` then runs on the artifact host from the reviewed clone. It checks
       resolved, alias-free slices, including symlinks and `./a`, so the loop seals only a root the trainer can

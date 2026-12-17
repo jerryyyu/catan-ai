@@ -207,6 +207,20 @@
        "origin": {
         "host": "ultra",
         "path": "{{hosts.ultra.rank}}/{{derived.tag}}-datagen-ultra"
+       },
+       "check": {
+        "cwd": "{{hosts.ultra.clone_root}}/{{derived.tag}}-open",
+        "argv": [
+         "{{hosts.ultra.uv_python}}",
+         "scripts/onpolicy_rows.py",
+         "--check-seal",
+         "--config",
+         "experiments/loop/{{derived.cc}}/{{derived.tag}}-datagen.json",
+         "--host",
+         "ultra",
+         "--out",
+         "{{hosts.ultra.rank}}/{{derived.tag}}-datagen-ultra"
+        ]
        }
       },
       {
@@ -214,10 +228,24 @@
        "origin": {
         "host": "mini",
         "path": "{{hosts.mini.rank}}/{{derived.tag}}-datagen-mini"
+       },
+       "check": {
+        "cwd": "{{hosts.ultra.clone_root}}/{{derived.tag}}-open",
+        "argv": [
+         "{{hosts.ultra.uv_python}}",
+         "scripts/onpolicy_rows.py",
+         "--check-seal",
+         "--config",
+         "experiments/loop/{{derived.cc}}/{{derived.tag}}-datagen.json",
+         "--host",
+         "mini",
+         "--out",
+         "{{hosts.ultra.rank}}/{{derived.tag}}-datagen-mini"
+        ]
        }
       }
      ],
-     "note": "Runner-internal (no tool): reads each slice's producer-sealed DONE.json on Ultra, requires the Mini mirror's bytes to equal the Mini original's, and writes MERGED.json once (noclobber) in row_stream.root_slices form: absolute slices plus done_sha256 binding each. The seal check then runs row_stream itself on Ultra."
+     "note": "Runner-internal (no tool). For each slice in this order, on Ultra: the producer's own --check-seal against this cycle's declaration and that slice's host must pass (shards, inventory, workload), the DONE.json must be the producer's seal, and the Mini mirror's DONE.json must equal the Mini original's byte for byte. Then MERGED.json is written once (noclobber) in row_stream.root_slices form. Every later seal check recomputes this exact file from the locked step (ordered slices, origins, digests) and runs main's row_stream on Ultra."
     }
    ],
    "seal": {

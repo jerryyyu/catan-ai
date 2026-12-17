@@ -569,13 +569,19 @@ def test_malformed_merged_seals_are_ambiguous(tmp_path, merged, slices):
 
 
 def test_wellformed_merged_seal_is_accepted(tmp_path):
-    import hashlib
     run, state = seal_runner(tmp_path)
     loc = {'host': 'ultra', 'path': '/r/loop-c01-datagen/MERGED.json', 'cwd': '/clone'}
-    put(run, '/r/loop-c01-datagen/a/DONE.json', '{"kind": "done"}')
-    put(run, loc['path'], {'kind': 'loop-merged-hosts', 'cycle': 1, 'slices': ['a'],
-                           'done_sha256': {'a': hashlib.sha256(b'{"kind": "done"}').hexdigest()}})
+    put(run, '/r/loop-c01-datagen-ultra/DONE.json', {'kind': runner.PRODUCER_DONE_KIND})
+    step = {'name': 'merge', 'internal': 'write_merged', 'host': 'ultra', 'out': loc['path'],
+            'slices': [{'path': '/r/loop-c01-datagen-ultra', 'check': {'cwd': '/clone', 'argv': ['check']}}]}
+    lock_plan(run, step)
+    put(run, loc['path'], run.expected_merged(step))
     assert run.result_at('seal', loc, stage='datagen', state=state)[0] == 'DONE'
+
+
+def lock_plan(run, step):
+    run.dir.mkdir(parents=True, exist_ok=True)
+    (run.dir / 'plan.json').write_text(json.dumps({'stages': {'datagen': {'steps': [step]}}}))
 
 
 GOOD_DONE = {'kind': 'value-stream-done', 'arm': 'loop_c01_value', 'model_sha256': '5' * 64,
@@ -733,9 +739,11 @@ def two_host_slices(tmp_path):
                               for h in ('ultra', 'mini')}, 'mini')
     run = runner.Runner(tmp_path / 'loop', 1, executor=ex, log=EventLog(tmp_path / 'loop' / 'loop.log', echo=False))
     out = tmp_path / 'ultra' / 'loop-c01-datagen' / 'MERGED.json'
+    ok = {'cwd': str(tmp_path), 'argv': [sys.executable, '-c', 'pass']}  # stands in for a passing producer check
     step = {'name': 'merge', 'internal': 'write_merged', 'host': 'ultra', 'out': str(out),
-            'slices': [{'path': str(ultra), 'origin': {'host': 'ultra', 'path': str(ultra)}},
-                       {'path': str(mirror), 'origin': {'host': 'mini', 'path': str(mini_origin)}}]}
+            'slices': [{'path': str(ultra), 'origin': {'host': 'ultra', 'path': str(ultra)}, 'check': ok},
+                       {'path': str(mirror), 'origin': {'host': 'mini', 'path': str(mini_origin)}, 'check': ok}]}
+    lock_plan(run, step)
     return run, step, out, mirror
 
 
@@ -781,3 +789,55 @@ def test_unsealed_or_foreign_slice_refuses_the_merge(tmp_path):
         (d / 'DONE.json').write_text('{"kind": "something-else"}')
     with pytest.raises(runner.Ambiguous, match='producer seal'):
         run.write_merged(step)
+
+
+
+# ------------------------------------------------------------- Codex HOLD @ff57beba regressions
+
+def test_mirror_missing_a_shard_behind_an_unchanged_done_never_merges(tmp_path):
+    run, step, out, mirror = two_host_slices(tmp_path)
+    # the real producer seal checker: the fixture's DONE.json names no sealed shards, as a mirror that lost one
+    step['slices'][1]['check'] = {'cwd': str(ROOT), 'argv': [sys.executable, 'scripts/onpolicy_rows.py',
+                                                             '--check-seal', '--out', str(mirror)]}
+    lock_plan(run, step)
+    with pytest.raises(runner.Ambiguous, match='producer seal check refuses'):
+        run.write_merged(step)
+    assert not out.exists()
+
+
+def test_one_slice_merged_is_refused_for_a_two_host_plan_in_recovery(tmp_path):
+    import hashlib
+    run, step, out, mirror = two_host_slices(tmp_path)
+    ultra = step['slices'][0]['path']
+    done = (Path(ultra) / 'DONE.json').read_bytes()
+    out.parent.mkdir(parents=True)
+    out.write_text(json.dumps({'kind': runner.MERGED_KIND, 'cycle': 1, 'slices': [ultra],
+                               'done_sha256': {ultra: hashlib.sha256(done).hexdigest()}}, indent=1) + '\n')
+    loc = {'host': 'ultra', 'path': str(out), 'cwd': str(ROOT)}
+    with pytest.raises(runner.Ambiguous, match='locked step implies'):
+        run.result_at('seal', loc, stage='datagen', state={})
+    with pytest.raises(runner.Ambiguous):  # and the write path never replaces it
+        run.write_merged(step)
+
+
+def test_reordered_slices_are_refused(tmp_path):
+    run, step, out, mirror = two_host_slices(tmp_path)
+    expected = json.loads(run.expected_merged(step))
+    expected['slices'].reverse()
+    out.parent.mkdir(parents=True)
+    out.write_text(json.dumps(expected, indent=1) + '\n')
+    loc = {'host': 'ultra', 'path': str(out), 'cwd': str(ROOT)}
+    with pytest.raises(runner.Ambiguous):
+        run.result_at('seal', loc, stage='datagen', state={})
+
+
+def test_recovery_recomputes_the_merge_before_sealing_datagen(tmp_path):
+    scenario = fake.Scenario()
+    run = make_runner(tmp_path, scenario)
+    rank = fake.fake_params(ROOT, 1, None)['hosts']['ultra']['rank']
+    scenario.bad_slices.add(f'{rank}/loop-c01-datagen-mini')
+    run.bind('open', 101)
+    assert run.run() == 'stopped'
+    assert run.load()['stages']['datagen']['status'] == 'refused'
+    assert ('ultra', f'{rank}/loop-c01-datagen/MERGED.json') not in run.executor.files
+    assert not any(s['stage'] == 'train_value' for s in run.executor.started)

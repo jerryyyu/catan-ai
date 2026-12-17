@@ -29,7 +29,8 @@ class Scenario:
     lost: set = field(default_factory=set)              # (stage, step): the session ends without an rc file
     corrupt: set = field(default_factory=set)           # (stage, step): the result file is written unreadable
     unsealed_sessions: dict = field(default_factory=dict)
-    unreadable: set = field(default_factory=set)        # (host, path): exists but cannot be read  # (stage, step): producer sessions ending before the seal
+    unreadable: set = field(default_factory=set)        # (host, path): exists but cannot be read
+    bad_slices: set = field(default_factory=set)        # slice paths whose producer --check-seal refuses  # (stage, step): producer sessions ending before the seal
 
 
 class FakeExecutor:
@@ -115,6 +116,10 @@ class FakeExecutor:
         if (host, path) in self.scenario.unreadable:
             raise ReadFailed(f'{host}:{path} exists but cannot be read (fake)')
         return self.files.get((host, path))
+
+    def run_check(self, host, cwd, argv):
+        out = argv[argv.index('--out') + 1] if '--out' in argv else None
+        return (1, 'fake: seal refuses') if out in self.scenario.bad_slices else (0, 'ok')
 
     def verify_root(self, host, cwd, root):
         """row_stream.root_slices' rules on the fake filesystem (normalized paths stand in for resolve())."""
