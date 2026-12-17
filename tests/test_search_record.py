@@ -539,3 +539,16 @@ def test_real_v3_seat_records_rows_that_rebuild_exactly_what_its_value_net_score
         assert v3.tobytes() in seen
         checked += 1
     assert checked > 100
+
+
+def test_goodsettler_probe_follows_the_declared_backend(monkeypatch):
+    """The session probe comes from the module the declaration seats (accel since #564); unknown backends refuse."""
+    import types
+    import onpolicy_rows as op
+    raw = json.loads(DECL.read_text())
+    assert raw['seats']['gs'] == 'plugin:tools.openhex.goodsettler_accel:make:uniform'
+    fake = types.SimpleNamespace(runtime=lambda pid: types.SimpleNamespace(identity={'backend': 'accel-fp32'}))
+    monkeypatch.setitem(sys.modules, 'tools.openhex.goodsettler_accel', fake)
+    assert op.goodsettler_identity({'seats': raw['seats']}) == {'backend': 'accel-fp32'}
+    with pytest.raises(op.Refused, match='unknown GoodSettler backend'):
+        op.goodsettler_identity({'seats': {'gs': 'plugin:tools.openhex.other:make:uniform'}})

@@ -61,6 +61,7 @@ WRAP = 'plugin:scripts.arena_value_rows:seat:'
 SHARD_FILES = ('npz', 'json', 'games.jsonl.gz', 'replays.jsonl.gz')
 SEARCH_FILES = ('search.npz', 'search.jsonl.gz')   # with a declared ``search_record`` block (scripts/search_record.py)
 RECORD_WRAP = 'plugin:scripts.search_record:seat:'
+GS_BACKENDS = ('tools.openhex.goodsettler', 'tools.openhex.goodsettler_accel')
 SEARCH_KEYS = {'prior_fill', 'contested_only', 'root_row', 'offers', 'teacher', 'compresslevel'}
 REPLAY_GZIP_LEVEL = 6   # Codex 2026-12-16: ~69% less compression CPU than level 9 for ~7.7% larger replay files
 
@@ -537,16 +538,23 @@ def external_identity(cfg):
     return probed
 
 
-def goodsettler_identity():
-    """This process's GoodSettler worker probe (``goodsettler.Worker`` refuses other source, weights or threads)."""
-    from tools.openhex import goodsettler
-    return dict(goodsettler.runtime(os.getpid()).identity)
+def goodsettler_identity(cfg=None):
+    """This process's GoodSettler runtime probe from the backend the declaration seats (``seats.gs``'s module:
+    ``tools.openhex.goodsettler``, the pinned PyTorch worker, which refuses other source, weights or threads; or
+    ``tools.openhex.goodsettler_accel``, the qualified in-process Accelerate engine, #564). Every GoodSettler seat of
+    every game must report exactly this identity."""
+    import importlib
+    from tools.openhex.arena import parse_seat
+    module = parse_seat(cfg['seats']['gs'])['module'] if cfg else 'tools.openhex.goodsettler'
+    if module not in GS_BACKENDS:
+        raise Refused(f'unknown GoodSettler backend {module}')
+    return dict(importlib.import_module(module).runtime(os.getpid()).identity)
 
 
 def current_identity(cfg):
     """The identities a session must keep from start to its last published shard."""
     from tools.openhex.arena import source_revision
-    return {'source': source_revision(), 'catanrl': external_identity(cfg), 'goodsettler': goodsettler_identity()}
+    return {'source': source_revision(), 'catanrl': external_identity(cfg), 'goodsettler': goodsettler_identity(cfg)}
 
 
 def verify_session(cfg, ident, out, sid):
@@ -578,7 +586,7 @@ def session_identity(cfg, config_path, *, smoke):
     return {'config_sha256': file_sha(config_path), 'seats': cfg['seats'], 'split': cfg['split'],
             'shard_games': cfg['shard_games'], 'source': source, 'openhex': engine,
             'host': cfg.get('host'), 'hostname': platform.node(), 'weights': weights_identity(cfg),
-            'tiles': bind_ours_tiles(cfg), 'catanrl': external_identity(cfg), 'goodsettler': goodsettler_identity()}
+            'tiles': bind_ours_tiles(cfg), 'catanrl': external_identity(cfg), 'goodsettler': goodsettler_identity(cfg)}
 
 
 def run(cfg, config_path, out, workers, *, max_shards=None, hours=None, smoke=False, log=print):

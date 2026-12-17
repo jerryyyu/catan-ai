@@ -13,10 +13,10 @@
  "seat_options_note": "r19 is Release 19 (t16v3 sha256 eaee89eb..., PINS_V3 on claude/release-19). smoke_v2 exists only so the recorder's smoke runs on main before Release 19 merges (--smoke-seat smoke_v2); it is never selected for production.",
  "selected_seat": "plugin:scripts.value_swap_seat:make_r16_vp_to_v3_seat:checkpoints/value-t16v3",
  "seats": {
-  "gs": "plugin:tools.openhex.goodsettler:make:uniform",
+  "gs": "plugin:tools.openhex.goodsettler_accel:make:uniform",
   "catanrl": "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
  },
- "seats_note": "ours = the selected generator seat (above). gs = the validated GoodSettler-approx seat on main's bridge (tools/openhex/goodsettler.py; the unreviewed claude/gs-speed branch edits a pinned file and is NOT used). catanrl = the qualified tight-batch seat of every F-crl field. Every seat is wrapped by arena_value_rows.seat only to switch the reference event stream on.",
+ "seats_note": "ours = the selected generator seat. gs = the in-process Accelerate FP32 GoodSettler engine (tools/openhex/goodsettler_accel.py), qualified on main by #564 (gs-accel-qualification PASS, binary 7602641203b7fe9c): identical play to the pinned PyTorch worker, ~4.5x faster, no torch subprocess per arena worker. Every GoodSettler seat must report the session's accel runtime identity (backend accel-fp32, source, weights, config, engine, accel source and binary sha256, threads 1; onpolicy_rows.goodsettler_identity follows the seats.gs module). catanrl = the qualified tight-batch seat of every F-crl field. Every seat is wrapped by arena_value_rows.seat to switch the reference event stream on.",
  "lineup_cycle": 10,
  "lineups": {
   "self": {
