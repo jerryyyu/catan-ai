@@ -1,0 +1,23 @@
+{
+ "name": "loop-c01-render_open",
+ "cycle": 1,
+ "phase": "open",
+ "draft": true,
+ "template_lock_version": 1,
+ "template_sha256": {
+  "templates/plan.template.json": "bc7a83e1036b99325ea1ee26a1b2233dbf461c36acb9fe224c8f69a7dbefd732",
+  "templates/datagen.template.json": "6e69ea05bb6afb494dc6e222a633674c7727cde113c8ca0430a33b7ddd5ff592",
+  "templates/value.template.json": "1973f9d139492e1018fef33eb3d6622236354361ed1c29f8f560ba87fcdadebc",
+  "templates/head.template.json": "76a014f311a34dcbaeb3132091c0de82937f1f7b080707822439ed63b9b95663",
+  "templates/dev.template.json": "5e8336b7c6acfe8bca70f65245459ec806d11e7d01f1ff1340571c8af3d972fa",
+  "templates/heldout.template.json": "b56b20c16e473af45745b9a12d859fe76c6a445da64757294af1e772409848e0",
+  "seed-plan.json": "e5fc73b3776082bb24dac0ba1d828c9c96dba631fbb77837ffea72e2d4ae4265"
+ },
+ "params_sha256": "5747bdff938d425f8f8c0f1542b9bf3bc0b8e6bd6a68720aa445dff44f96b7ba",
+ "outputs_sha256": {
+  "experiments/loop/c01/loop-c01-plan.json": "cade2010649e860021a43c5a1bacbbbd0db834230cdc4e25979754b256256406",
+  "experiments/loop/c01/loop-c01-datagen.json": "eded67ca793e0e891732b8043df6f33f4e29049b83666b22f51cca232870263c",
+  "experiments/loop/c01/loop-c01-value.json": "4980a2a63fd90466e246c6bc482cb2823d91311c4277d5240fec4a4614f136a2",
+  "experiments/loop/c01/loop-c01-head.json": "1cf961445dcb403c9e2f372ecf32bfcb252c389a2fc1f924eed1363125e9a10e"
+ }
+}

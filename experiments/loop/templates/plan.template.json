@@ -1,0 +1,485 @@
+{
+ "status": "template",
+ "template_note": "Stage plan of one loop cycle (docs/LEARNING_LOOP.md section 3). The runner (scripts/loop/runner.py) executes exactly these rendered argv lists and nothing else: steps run in order, the jobs of one step run in parallel (one tmux session per job on its host, rc written to a file so a restarted runner re-attaches). {{run.*}} values are filled at launch by the runner: run.head and run.pr (the reviewed declaration PR covering the stage), run.main and run.contract (origin main and docs/CONTRACT.md sha256[:16] read fresh at launch), run.attempt (1, or 2 after an operational stop with no sealed output), run.datagen_pin (sha256 of this cycle's sealed MERGED.json), run.events and run.log_dir.",
+ "kind": "loop-plan",
+ "cycle": "{{cycle}}",
+ "hosts": "{{hosts}}",
+ "hosts_note": "Where each job runs, as seen from the runner's host (params.hosts.runner): ssh null = local. Every job runs in its own tmux session on its host and writes its rc to a file, so the runner can stop and resume without killing work.",
+ "best": "{{best}}",
+ "status_rendered": "{{derived.status}}",
+ "seat_factories": {
+  "make_r16_vp_to_v3_seat": {
+   "plugin": "plugin:scripts.value_swap_seat:make_r16_vp_to_v3_seat:{value_stem}",
+   "search_kinds": [
+    "default"
+   ],
+   "prior": false,
+   "source": "Release 19 (claude/release-19, #529): R16-VP + TO on an encoder-v3 value net; the stem must be a value_swap_seat.PINS_V3 key"
+  },
+  "make_r16_vp_to_seat": {
+   "plugin": "plugin:scripts.value_swap_seat:make_r16_vp_to_seat:{value_stem}",
+   "search_kinds": [
+    "default"
+   ],
+   "prior": false,
+   "source": "Release 18 (main): R16-VP + TO on an encoder-v2 value net; the stem must be a value_swap_seat.PINS key"
+  }
+ },
+ "seat_factories_note": "The seat spec interface (cycle params best.seat and datagen.search): {factory, value_stem, prior_stem, search: {kind, ...}}. A factory entry lists the search kinds it serves; the K-world test-time-scaling seat (claude/test-time-scaling) joins as a new entry, e.g. search_kinds ['default', 'kworld'] with plugin '...:{value_stem}:k={search_k}', through one template review. Serve-time compute is then a per-cycle parameter (best.seat.search for screens, datagen.search for a lighter generator) and never a template edit.",
+ "seeds": "{{seeds}}",
+ "stages": {
+  "review_open": {
+   "kind": "review",
+   "gate": "open",
+   "covers": [
+    "datagen",
+    "train_value",
+    "gate_value",
+    "train_head",
+    "gate_head"
+   ],
+   "delta_allow": [
+    "experiments/loop/cycles/{{derived.cc}}.params.json",
+    "experiments/loop/{{derived.cc}}/"
+   ]
+  },
+  "datagen": {
+   "kind": "seal",
+   "review": "open",
+   "steps": [
+    {
+     "name": "prepare",
+     "jobs": [
+      {
+       "host": "ultra",
+       "cwd": "{{hosts.ultra.home}}",
+       "argv": [
+        "{{hosts.ultra.uv_python}}",
+        "{{hosts.ultra.source_repo}}/scripts/prepare_screen_clone.py",
+        "{{hosts.ultra.clone_root}}/{{derived.tag}}-open",
+        "--from",
+        "{{hosts.ultra.artifact_source}}",
+        "--config",
+        "experiments/loop/{{derived.cc}}/{{derived.tag}}-datagen.json",
+        "--ref",
+        "{{run.head}}"
+       ]
+      },
+      {
+       "host": "mini",
+       "cwd": "{{hosts.mini.home}}",
+       "argv": [
+        "{{hosts.mini.uv_python}}",
+        "{{hosts.mini.source_repo}}/scripts/prepare_screen_clone.py",
+        "{{hosts.mini.clone_root}}/{{derived.tag}}-open",
+        "--from",
+        "{{hosts.mini.artifact_source}}",
+        "--config",
+        "experiments/loop/{{derived.cc}}/{{derived.tag}}-datagen.json",
+        "--ref",
+        "{{run.head}}"
+       ]
+      }
+     ]
+    },
+    {
+     "name": "generate",
+     "jobs": [
+      {
+       "host": "ultra",
+       "cwd": "{{hosts.ultra.clone_root}}/{{derived.tag}}-open",
+       "session_seal": "{{hosts.ultra.rank}}/{{derived.tag}}-datagen-ultra/DONE.json",
+       "max_sessions": 8,
+       "hold_file": "{{hosts.ultra.rank}}/{{derived.tag}}-datagen-ultra/HOLD",
+       "argv": [
+        "env",
+        "GEN_CONFIG=experiments/loop/{{derived.cc}}/{{derived.tag}}-datagen.json",
+        "GEN_HOST=ultra",
+        "GEN_WORKERS={{datagen.hosts.ultra.workers}}",
+        "GEN_HOURS={{datagen.session_hours}}",
+        "GEN_OUT={{hosts.ultra.rank}}/{{derived.tag}}-datagen-ultra",
+        "GEN_STEM={{best.seat.value_stem}}",
+        "GEN_ARM={{best.arm}}",
+        "scripts/launch_gen500k.sh",
+        "{{run.head}}"
+       ]
+      },
+      {
+       "host": "mini",
+       "cwd": "{{hosts.mini.clone_root}}/{{derived.tag}}-open",
+       "session_seal": "{{hosts.mini.rank}}/{{derived.tag}}-datagen-mini/DONE.json",
+       "max_sessions": 8,
+       "hold_file": "{{hosts.mini.rank}}/{{derived.tag}}-datagen-mini/HOLD",
+       "nice": 19,
+       "argv": [
+        "env",
+        "GEN_CONFIG=experiments/loop/{{derived.cc}}/{{derived.tag}}-datagen.json",
+        "GEN_HOST=mini",
+        "GEN_WORKERS={{datagen.hosts.mini.workers}}",
+        "GEN_HOURS={{datagen.session_hours}}",
+        "GEN_OUT={{hosts.mini.rank}}/{{derived.tag}}-datagen-mini",
+        "GEN_STEM={{best.seat.value_stem}}",
+        "GEN_ARM={{best.arm}}",
+        "scripts/launch_gen500k.sh",
+        "{{run.head}}"
+       ]
+      }
+     ]
+    },
+    {
+     "name": "sync",
+     "jobs": [
+      {
+       "host": "mini",
+       "cwd": "{{hosts.mini.home}}",
+       "argv": [
+        "rsync",
+        "-a",
+        "--checksum",
+        "{{hosts.mini.rank}}/{{derived.tag}}-datagen-mini/",
+        "{{hosts.mini.push_alias}}:{{hosts.ultra.rank}}/{{derived.tag}}-datagen-mini/"
+       ]
+      }
+     ]
+    },
+    {
+     "name": "merge",
+     "jobs": [
+      {
+       "host": "ultra",
+       "cwd": "{{hosts.ultra.clone_root}}/{{derived.tag}}-open",
+       "argv": [
+        "{{hosts.ultra.uv_python}}",
+        "scripts/onpolicy_rows.py",
+        "--config",
+        "experiments/loop/{{derived.cc}}/{{derived.tag}}-datagen.json",
+        "--out",
+        "{{hosts.ultra.rank}}/{{derived.tag}}-datagen",
+        "--merge-hosts",
+        "{{hosts.ultra.rank}}/{{derived.tag}}-datagen-ultra",
+        "{{hosts.ultra.rank}}/{{derived.tag}}-datagen-mini"
+       ],
+       "requires_flags": [
+        "--merge-hosts"
+       ],
+       "help_argv": [
+        "{{hosts.ultra.uv_python}}",
+        "scripts/onpolicy_rows.py",
+        "--help"
+       ]
+      }
+     ]
+    }
+   ],
+   "seal": {
+    "host": "ultra",
+    "path": "{{hosts.ultra.rank}}/{{derived.tag}}-datagen/MERGED.json"
+   },
+   "pause": "a loop hold writes 'shard' into each generate job's hold_file (the producer stops after the shard in flight, nothing lost); resume removes them and relaunches the same command (only unsealed shards play)."
+  },
+  "train_value": {
+   "kind": "seal",
+   "review": "open",
+   "steps": [
+    {
+     "name": "train",
+     "jobs": [
+      {
+       "host": "ultra",
+       "cwd": "{{hosts.ultra.clone_root}}/{{derived.tag}}-open",
+       "argv": [
+        "{{hosts.ultra.uv_python}}",
+        "scripts/cython_run.py",
+        "--",
+        "{{hosts.ultra.uv_python}}",
+        "scripts/value_arms.py",
+        "--config",
+        "experiments/loop/{{derived.cc}}/{{derived.tag}}-value.json",
+        "--arm",
+        "{{train.value_arm}}",
+        "--runs",
+        "{{hosts.ultra.rank}}",
+        "--out",
+        "{{hosts.ultra.rank}}/{{derived.tag}}-value-a{{run.attempt}}",
+        "--device",
+        "mps",
+        "--stream",
+        "--pin-root",
+        "{{derived.tag}}={{run.datagen_pin}}"
+       ],
+       "requires_flags": [
+        "--stream",
+        "--pin-root"
+       ],
+       "help_argv": [
+        "{{hosts.ultra.uv_python}}",
+        "scripts/value_arms.py",
+        "--help"
+       ]
+      }
+     ]
+    }
+   ],
+   "seal": {
+    "host": "ultra",
+    "path": "{{hosts.ultra.rank}}/{{derived.tag}}-value-a{{run.attempt}}/DONE.json"
+   }
+  },
+  "gate_value": {
+   "kind": "gate",
+   "review": "open",
+   "steps": [
+    {
+     "name": "gate",
+     "jobs": [
+      {
+       "host": "ultra",
+       "cwd": "{{hosts.ultra.clone_root}}/{{derived.tag}}-open",
+       "argv": [
+        "{{hosts.ultra.uv_python}}",
+        "scripts/value_v3_gate.py",
+        "--config",
+        "experiments/loop/{{derived.cc}}/{{derived.tag}}-value.json",
+        "--runs",
+        "{{hosts.ultra.rank}}",
+        "--candidate-run",
+        "{{hosts.ultra.rank}}/{{derived.tag}}-value-a{{run.train_value_attempt}}",
+        "--out",
+        "{{hosts.ultra.rank}}/{{derived.tag}}-value-a{{run.train_value_attempt}}/gate-a{{run.attempt}}.json"
+       ],
+       "requires_flags": [
+        "--candidate-run"
+       ],
+       "help_argv": [
+        "{{hosts.ultra.uv_python}}",
+        "scripts/value_v3_gate.py",
+        "--help"
+       ]
+      }
+     ]
+    }
+   ],
+   "verdict": {
+    "host": "ultra",
+    "path": "{{hosts.ultra.rank}}/{{derived.tag}}-value-a{{run.train_value_attempt}}/gate-a{{run.attempt}}.json",
+    "rule": "gate"
+   }
+  },
+  "train_head": {
+   "kind": "seal",
+   "review": "open",
+   "steps": [
+    {
+     "name": "train",
+     "jobs": [
+      {
+       "host": "ultra",
+       "cwd": "{{hosts.ultra.clone_root}}/{{derived.tag}}-open",
+       "argv": [
+        "{{hosts.ultra.uv_python}}",
+        "scripts/train_tiles_policy.py",
+        "--config",
+        "experiments/loop/{{derived.cc}}/{{derived.tag}}-head.json",
+        "--arm",
+        "{{train.head_arm}}",
+        "--runs",
+        "{{hosts.ultra.rank}}",
+        "--search-records",
+        "{{hosts.ultra.rank}}/{{derived.tag}}-datagen",
+        "--trunk-run",
+        "{{hosts.ultra.rank}}/{{derived.tag}}-value-a{{run.train_value_attempt}}",
+        "--out",
+        "{{hosts.ultra.rank}}/{{derived.tag}}-head-a{{run.attempt}}",
+        "--device",
+        "mps"
+       ],
+       "requires_flags": [
+        "--search-records",
+        "--trunk-run"
+       ],
+       "help_argv": [
+        "{{hosts.ultra.uv_python}}",
+        "scripts/train_tiles_policy.py",
+        "--help"
+       ]
+      }
+     ]
+    }
+   ],
+   "seal": {
+    "host": "ultra",
+    "path": "{{hosts.ultra.rank}}/{{derived.tag}}-head-a{{run.attempt}}/DONE.json"
+   }
+  },
+  "gate_head": {
+   "kind": "gate",
+   "review": "open",
+   "steps": [
+    {
+     "name": "gate",
+     "jobs": [
+      {
+       "host": "ultra",
+       "cwd": "{{hosts.ultra.clone_root}}/{{derived.tag}}-open",
+       "argv": [
+        "{{hosts.ultra.uv_python}}",
+        "scripts/train_tiles_policy.py",
+        "--config",
+        "experiments/loop/{{derived.cc}}/{{derived.tag}}-head.json",
+        "--arm",
+        "{{train.head_arm}}",
+        "--gate",
+        "--run",
+        "{{hosts.ultra.rank}}/{{derived.tag}}-head-a{{run.train_head_attempt}}",
+        "--out",
+        "{{hosts.ultra.rank}}/{{derived.tag}}-head-a{{run.train_head_attempt}}/gate-a{{run.attempt}}.json"
+       ],
+       "requires_flags": [
+        "--gate"
+       ],
+       "help_argv": [
+        "{{hosts.ultra.uv_python}}",
+        "scripts/train_tiles_policy.py",
+        "--help"
+       ]
+      }
+     ]
+    }
+   ],
+   "verdict": {
+    "host": "ultra",
+    "path": "{{hosts.ultra.rank}}/{{derived.tag}}-head-a{{run.train_head_attempt}}/gate-a{{run.attempt}}.json",
+    "rule": "gate"
+   }
+  },
+  "review_pins": {
+   "kind": "review",
+   "gate": "pins",
+   "covers": [
+    "dev",
+    "heldout"
+   ],
+   "delta_allow": [
+    "experiments/loop/cycles/{{derived.cc}}.params.json",
+    "experiments/loop/{{derived.cc}}/",
+    "checkpoints/{{derived.tag}}-",
+    "scripts/value_swap_seat.py"
+   ],
+   "pin_check": "the pin-fill commit adds checkpoints/{{derived.tag}}-value.meta.json (and -head when composed), the value_swap_seat PINS/PINS_V3 entry for that stem, and params.pins; the runner refuses unless each sha256 equals the sealed train receipt and the exported npz it records"
+  },
+  "dev": {
+   "kind": "screen",
+   "review": "pins",
+   "steps": [
+    {
+     "name": "prepare",
+     "jobs": [
+      {
+       "host": "ultra",
+       "cwd": "{{hosts.ultra.home}}",
+       "argv": [
+        "{{hosts.ultra.uv_python}}",
+        "{{hosts.ultra.source_repo}}/scripts/prepare_screen_clone.py",
+        "{{hosts.ultra.clone_root}}/{{derived.tag}}-pins",
+        "--from",
+        "{{hosts.ultra.clone_root}}/{{derived.tag}}-open",
+        "--config",
+        "experiments/loop/{{derived.cc}}/{{derived.tag}}-dev.json",
+        "--ref",
+        "{{run.head}}"
+       ]
+      }
+     ]
+    },
+    {
+     "name": "screen",
+     "jobs": [
+      {
+       "host": "ultra",
+       "cwd": "{{hosts.ultra.clone_root}}/{{derived.tag}}-pins",
+       "argv": [
+        "{{hosts.ultra.uv_python}}",
+        "scripts/screen_launch.py",
+        "run",
+        "--pr",
+        "{{run.pr}}",
+        "--head",
+        "{{run.head}}",
+        "--config",
+        "experiments/loop/{{derived.cc}}/{{derived.tag}}-dev.json",
+        "--out",
+        "runs/{{derived.tag}}-dev-a{{run.attempt}}",
+        "--workers",
+        "{{screens.workers}}",
+        "--main",
+        "{{run.main}}",
+        "--contract",
+        "{{run.contract}}",
+        "--name",
+        "{{derived.tag}}-dev",
+        "--log-dir",
+        "{{run.log_dir}}/{{derived.tag}}-dev-a{{run.attempt}}"
+       ]
+      }
+     ]
+    }
+   ],
+   "verdict": {
+    "host": "ultra",
+    "path": "{{hosts.ultra.clone_root}}/{{derived.tag}}-pins/runs/{{derived.tag}}-dev-a{{run.attempt}}/verdict.json",
+    "rule": "screen",
+    "gate": "F-gs"
+   },
+   "attempts_note": "A second attempt only when the first computed no verdict (screen_launch STOP before or during the arena). A computed FAIL is final: one run, no re-test."
+  },
+  "heldout": {
+   "kind": "screen",
+   "review": "pins",
+   "steps": [
+    {
+     "name": "screen",
+     "jobs": [
+      {
+       "host": "ultra",
+       "cwd": "{{hosts.ultra.clone_root}}/{{derived.tag}}-pins",
+       "argv": [
+        "{{hosts.ultra.uv_python}}",
+        "scripts/screen_launch.py",
+        "run",
+        "--pr",
+        "{{run.pr}}",
+        "--head",
+        "{{run.head}}",
+        "--config",
+        "experiments/loop/{{derived.cc}}/{{derived.tag}}-heldout.json",
+        "--out",
+        "runs/{{derived.tag}}-heldout-a{{run.attempt}}",
+        "--workers",
+        "{{screens.workers}}",
+        "--main",
+        "{{run.main}}",
+        "--contract",
+        "{{run.contract}}",
+        "--name",
+        "{{derived.tag}}-heldout",
+        "--log-dir",
+        "{{run.log_dir}}/{{derived.tag}}-heldout-a{{run.attempt}}"
+       ]
+      }
+     ]
+    }
+   ],
+   "verdict": {
+    "host": "ultra",
+    "path": "{{hosts.ultra.clone_root}}/{{derived.tag}}-pins/runs/{{derived.tag}}-heldout-a{{run.attempt}}/verdict.json",
+    "rule": "screen",
+    "gate": "F-gs"
+   }
+  },
+  "release": {
+   "kind": "record",
+   "review": "pins",
+   "record": "release-candidate.json in the loop root: the candidate seat spec, pins, DEV and held-out verdict sha256s. The release PR and any promotion are Jerry's call; the loop never merges, promotes, uploads or changes the OpenHex ladder bot. The next cycle's generator is this candidate (best passing seat) whether or not it is promoted."
+  }
+ }
+}

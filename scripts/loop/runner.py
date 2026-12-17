@@ -1,0 +1,643 @@
+"""Run one loop cycle: guards, stage execution in tmux on each host, sealed receipts, automatic transitions.
+
+The runner holds no training or generation logic. Each compute stage is the rendered plan's argv lists
+(experiments/loop/cKK/loop-cKK-plan.json, read from the reviewed head), started one tmux session per job on its
+host with the exit code written to a file. A restarted runner re-attaches to live sessions, so stopping the runner
+never stops work, and every stage resumes:
+
+* a sealed stage (receipt in ``<root>/cycles/cKK/<stage>.json``) is never run again;
+* an operational stop (guard refusal, non-zero rc, lost session, missing seal or verdict) leaves the stage
+  unsealed; the next run retries it as attempt 2 (fresh output directory where the tool needs one; data
+  generation resumes shard by shard in place) and refuses after ``MAX_ATTEMPTS``; a guard refusal before any job
+  started does not use an attempt;
+* a computed verdict (PASS or FAIL) is final: one run, no re-test.
+
+Review gates (``review_open``, ``review_pins``) seal only when the bound PR's latest Codex verdict is a PASS naming
+its current head, the PR's diff stays inside the gate's ``delta_allow`` paths, and the committed declarations
+re-render byte for byte from the locked templates. Every compute stage re-checks the PASS and the PR head right
+before it starts.
+"""
+from __future__ import annotations
+
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import tempfile
+import time
+
+from . import machine, propose, render, seedplan
+from .common import EventLog, LoopError, canonical, now_et, read_json, sha256_bytes, write_new, write_replace
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import screen_launch  # noqa: E402
+
+MAX_ATTEMPTS = 2
+REPO = 'jerryyyu/catan-ai'
+
+
+def flatten(argv) -> list[str]:
+    out = []
+    for item in argv:
+        if isinstance(item, list):
+            out.extend(flatten(item))
+        elif isinstance(item, (str, int, float)) and not isinstance(item, bool):
+            out.append(str(item))
+        else:
+            raise LoopError(f'argv element {item!r} is not a string')
+    if any('{{' in a for a in out):
+        raise LoopError(f'unresolved placeholder in argv: {[a for a in out if "{{" in a]}')
+    return out
+
+
+def fill_run(obj, run: dict):
+    """Substitute the launch-time ``{{run.*}}`` values (the only placeholders a rendered plan may still hold)."""
+    if isinstance(obj, dict):
+        return {k: fill_run(v, run) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [fill_run(v, run) for v in obj]
+    if isinstance(obj, str) and '{{run.' in obj:
+        def one(match):
+            name = match.group(1)
+            if not name.startswith('run.') or name[4:] not in run or run[name[4:]] is None:
+                raise LoopError(f'launch value {{{{{name}}}}} is not available for this stage')
+            return str(run[name[4:]])
+        return render.PLACEHOLDER.sub(one, obj)
+    return obj
+
+
+# ============================================================================================ executors
+
+class TmuxExecutor:
+    """Jobs as tmux sessions on local or ssh hosts; rc and log files under ``<home>/.cache/catan-loop``."""
+
+    def __init__(self, hosts: dict, runner_host: str):
+        self.hosts, self.runner_host = hosts, runner_host
+
+    def set_hosts(self, hosts: dict):
+        self.hosts = hosts
+
+    def _host(self, name):
+        if name not in self.hosts or not isinstance(self.hosts[name], dict):
+            raise LoopError(f'host {name!r} is not declared in the plan')
+        return self.hosts[name]
+
+    def sh(self, host: str, command: str, check=True) -> subprocess.CompletedProcess:
+        h = self._host(host)
+        argv = ['ssh', '-o', 'BatchMode=yes', h['ssh'], command] if h.get('ssh') else ['sh', '-c', command]
+        result = subprocess.run(argv, capture_output=True, text=True)
+        if h.get('ssh') and result.returncode == 255:  # ssh itself failed: never read as a lost or failed job
+            raise LoopError(f'{host} unreachable over ssh ({h["ssh"]}): {result.stderr.strip()[-200:]}')
+        if check and result.returncode:
+            raise LoopError(f'{host}: {command[:120]!r} failed rc {result.returncode}: {result.stderr.strip()[-200:]}')
+        return result
+
+    def files(self, host, session):
+        base = f'{self._host(host)["home"]}/.cache/catan-loop'
+        return base, f'{base}/{session}.log', f'{base}/{session}.rc'
+
+    def start(self, host, session, cwd, argv, nice=None, meta=None) -> dict:
+        tmux = self._host(host).get('tmux', 'tmux')
+        base, log, rc = self.files(host, session)
+        if self.sh(host, f'{tmux} has-session -t {shlex.quote("=" + session)}', check=False).returncode == 0:
+            raise LoopError(f'{host}: tmux session {session} already exists')
+        prefix = f'nice -n {int(nice)} ' if nice else ''
+        inner = f'cd {shlex.quote(cwd)} && {prefix}{shlex.join(argv)} > {shlex.quote(log)} 2>&1; echo $? > {shlex.quote(rc)}'
+        self.sh(host, f'mkdir -p {shlex.quote(base)} && rm -f {shlex.quote(rc)} && '
+                      f'{tmux} new-session -d -s {shlex.quote(session)} {shlex.quote("sh -c " + shlex.quote(inner))}')
+        return {'host': host, 'session': session, 'rc_file': rc, 'log': log}
+
+    def poll(self, handle):
+        """rc (int) when finished, None while running, 'lost' when the session ended without an rc."""
+        text = self.read(handle['host'], handle['rc_file'])
+        if text is not None:
+            try:
+                return int(text.strip())
+            except ValueError:
+                return 'lost'
+        tmux = self._host(handle['host']).get('tmux', 'tmux')
+        alive = self.sh(handle['host'], f'{tmux} has-session -t {shlex.quote("=" + handle["session"])}',
+                        check=False).returncode == 0
+        return None if alive else 'lost'
+
+    def read(self, host, path) -> str | None:
+        result = self.sh(host, f'cat {shlex.quote(path)}', check=False)
+        return result.stdout if result.returncode == 0 else None
+
+    def write_marker(self, host, path, text) -> bool:
+        """Create ``path`` with ``text`` only if absent (noclobber); True if this call created it."""
+        return self.sh(host, f'set -C; printf %s {shlex.quote(text)} > {shlex.quote(path)}', check=False).returncode == 0
+
+    def remove_marker(self, host, path, text) -> bool:
+        """Remove ``path`` only if it still holds exactly ``text`` (never someone else's hold)."""
+        current = self.read(host, path)
+        if current != text:
+            return False
+        self.sh(host, f'rm -f {shlex.quote(path)}')
+        return True
+
+    def output(self, host, cwd, argv) -> str:
+        return self.sh(host, f'cd {shlex.quote(cwd)} && {shlex.join(argv)}').stdout
+
+
+# ========================================================================================= review / tree
+
+class GitHubReview:
+    """PR head and comment bodies through ``gh``."""
+
+    def pr_head(self, pr: int) -> str:
+        out = subprocess.run(['gh', 'pr', 'view', str(pr), '--repo', REPO, '--json', 'headRefOid'],
+                             capture_output=True, text=True)
+        if out.returncode:
+            raise LoopError(f'gh pr view {pr}: {out.stderr.strip()[-200:]}')
+        return json.loads(out.stdout)['headRefOid']
+
+    def comments(self, pr: int) -> list[str]:
+        """Issue-comment bodies in API order (each JSON-encoded by --jq, so multi-line bodies stay whole)."""
+        out = subprocess.run(['gh', 'api', '--paginate', f'repos/{REPO}/issues/{pr}/comments', '--jq', '.[].body | @json'],
+                             capture_output=True, text=True)
+        if out.returncode:
+            raise LoopError(f'gh api comments {pr}: {out.stderr.strip()[-200:]}')
+        return [json.loads(line) for line in out.stdout.splitlines() if line.strip()]
+
+
+class GitTree:
+    """The repo the runner lives in: fetch a PR head, list its changed paths, check it out read-only."""
+
+    def __init__(self, repo: Path):
+        self.repo = Path(repo)
+
+    def git(self, *args) -> str:
+        out = subprocess.run(['git', '-C', str(self.repo), *args], capture_output=True, text=True)
+        if out.returncode:
+            raise LoopError(f'git {" ".join(args)}: {out.stderr.strip()[-200:]}')
+        return out.stdout.strip()
+
+    def fetch(self, pr: int, head: str) -> None:
+        self.git('fetch', '-q', 'origin', 'main', f'pull/{pr}/head')
+        if self.git('rev-parse', 'FETCH_HEAD') != head:
+            raise LoopError(f'fetched PR #{pr} head differs from {head}')
+
+    def changed(self, head: str) -> list[str]:
+        base = self.git('merge-base', 'origin/main', head)
+        return [p for p in self.git('diff', '--name-only', base, head).splitlines() if p]
+
+    def main_pin(self) -> tuple[str, str]:
+        self.git('fetch', '-q', 'origin', 'main')
+        main = self.git('rev-parse', 'origin/main')
+        return main, screen_launch.contract_digest(self.git('show', f'{main}:docs/CONTRACT.md'))
+
+    @contextmanager
+    def at(self, head: str):
+        tmp = Path(tempfile.mkdtemp(prefix='loop-review-'))
+        path = tmp / 'tree'
+        self.git('worktree', 'add', '-q', '--detach', str(path), head)
+        try:
+            yield path
+        finally:
+            self.git('worktree', 'remove', '--force', str(path))
+            tmp.rmdir()
+
+    def remote_intervals(self):
+        import check_seed_blocks
+        return check_seed_blocks.intervals()
+
+
+# ================================================================================================ runner
+
+class Runner:
+    def __init__(self, root: Path, cycle: int, *, executor=None, review=None, tree=None, log: EventLog | None = None,
+                 poll_s: float = 120.0, sleep=time.sleep, clock=now_et):
+        self.root, self.cycle = Path(root), cycle
+        self.tag = f'loop-c{cycle:02d}'
+        self.dir = self.root / 'cycles' / f'c{cycle:02d}'
+        self.review, self.tree, self.executor = review, tree, executor
+        self.log = log or EventLog(self.root / 'loop.log', events=None)
+        self.poll_s, self.sleep, self.clock = poll_s, sleep, clock
+
+    # ---------------------------------------------------------------------------------------- state
+    def state_path(self):
+        return self.dir / 'state.json'
+
+    def load(self) -> dict:
+        path = self.state_path()
+        if path.exists():
+            return read_json(path)
+        return {'cycle': self.cycle, 'reviews': {}, 'stages': {}, 'closed': None}
+
+    def save(self, state):
+        write_replace(self.state_path(), state)
+        write_replace(self.root / 'status.json', {
+            'cycle': self.cycle, 'heartbeat': self.clock().isoformat(timespec='seconds'), 'pid': os.getpid(),
+            'stage': state.get('current'), 'stages': {k: v.get('status') for k, v in state['stages'].items()},
+            'closed': (state.get('closed') or {}).get('outcome')})
+
+    def outcomes(self, state) -> dict:
+        return {k: v['outcome'] for k, v in state['stages'].items() if v.get('status') == 'sealed'}
+
+    def loop_state(self) -> dict:
+        path = self.root / 'loop.json'
+        return read_json(path) if path.exists() else {'best': None, 'data_roots': [], 'closed': []}
+
+    def held(self) -> str | None:
+        path = self.root / 'hold'
+        return path.read_text().strip() or 'shard' if path.exists() else None
+
+    # ---------------------------------------------------------------------------------------- plan
+    def plan(self, state) -> dict:
+        path = self.dir / 'plan.json'
+        if not path.exists():
+            raise LoopError('no sealed plan: review_open has not passed')
+        return read_json(path)
+
+    def head_enabled(self, state) -> bool:
+        return bool(state.get('head_enabled'))
+
+    # ---------------------------------------------------------------------------------------- review
+    def bind(self, gate: str, pr: int):
+        state = self.load()
+        if gate in state['reviews'] and state['reviews'][gate].get('sealed'):
+            raise LoopError(f'review {gate} already sealed for {self.tag}')
+        state['reviews'][gate] = {'pr': int(pr)}
+        self.save(state)
+
+    def check_review(self, state, gate: str) -> dict:
+        bound = state['reviews'].get(gate)
+        if not bound:
+            raise AwaitReview(f'no PR bound (loop.py bind --cycle {self.cycle} --gate {gate} --pr N)')
+        pr = bound['pr']
+        head = self.review.pr_head(pr)
+        ok, line = screen_launch.verdict_ok(self.review.comments(pr), head)
+        if not ok:
+            raise AwaitReview(f'#{pr} @{head[:12]}: {line}')
+        return {'pr': pr, 'head': head, 'verdict_line': line}
+
+    def seal_review(self, state, stage: str):
+        gate = 'open' if stage == 'review_open' else 'pins'
+        info = self.check_review(state, gate)
+        self.tree.fetch(info['pr'], info['head'])
+        changed = self.tree.changed(info['head'])
+        with self.tree.at(info['head']) as tree:
+            manifest = render.check(tree, self.cycle, gate)
+            plan_rel = render.out_name(self.cycle, 'plan')
+            plan = read_json(tree / plan_rel)
+            params = read_json(tree / render.params_path(self.cycle))
+        if manifest.get('draft'):
+            raise LoopError(f'{render.params_path(self.cycle)} is still a template at #{info["pr"]}')
+        allow = plan['stages'][stage]['delta_allow']
+        outside = [p for p in changed if not any(p == a or (a.endswith(('/', '-')) and p.startswith(a)) for a in allow)]
+        if outside:
+            raise LoopError(f'#{info["pr"]} changes paths outside the {gate} delta {allow}: {outside}')
+        if gate == 'open':
+            write_new(self.dir / 'plan.json', plan)
+            if hasattr(self.executor, 'set_hosts'):
+                self.executor.set_hosts(plan['hosts'])
+            state['head_enabled'] = bool(params['train']['head'])
+            state['head_screen'] = bool(params['train']['head_screen'])
+            state['params_open_sha256'] = manifest['params_sha256']
+            state['best'] = {'arm': params['best']['arm'], 'seat': params['best']['seat'],
+                             'init': params['train']['init']}
+            state['params_open'] = params
+        else:
+            sealed_open = self.plan(state)
+            if canonical(sealed_open) != canonical(plan):
+                raise LoopError('the pin-fill head renders a different plan than the reviewed cycle-open head')
+            self.check_pins(state, params)
+            pins = params['pins']
+            state['candidate'] = {'cycle': self.cycle, 'arm': params['train']['value_arm'],
+                                  'seat': render.candidate_seat(params['best']['seat'], pins),
+                                  'init': {'arm': params['train']['value_arm'], 'declaration': f'loop/c{self.cycle:02d}/{self.tag}-value.json',
+                                           'pt': pins['value'].get('pt'), 'pt_sha256': pins['value'].get('pt_sha256')}}
+        receipt = {**info, 'gate': gate, 'changed_paths': changed, 'render_manifest': manifest,
+                   'sealed_at': self.clock().isoformat(timespec='seconds')}
+        sha = write_new(self.dir / f'{stage}.json', receipt)
+        state['reviews'][gate].update(info, sealed=True)
+        return 'PASS', sha
+
+    def check_pins(self, state, params):
+        """The pin-fill must name this cycle's sealed value (and head) artifacts and the gated composition."""
+        pins = params.get('pins') or {}
+        comp = machine.composition(self.outcomes(state), self.head_enabled(state), state.get('head_screen', False))
+        if (pins.get('composition') or {}) != comp:
+            raise LoopError(f'pins.composition {pins.get("composition")} differs from the gated composition {comp}')
+        for part in ('value', 'head') if comp['head'] else ('value',):
+            receipt = read_json(self.dir / f'train_{part}.json')
+            want = receipt.get('seal_sha256')
+            if (pins.get(part) or {}).get('train_seal_sha256') != want:
+                raise LoopError(f'pins.{part}.train_seal_sha256 does not name the sealed train_{part} receipt {want}')
+
+    # ---------------------------------------------------------------------------------------- guards
+    def guards(self, state, stage):
+        if self.held():
+            raise Held(f'hold file {self.root / "hold"}')
+        gate = machine.REVIEW_OF[stage]
+        bound = state['reviews'].get(gate) or {}
+        info = self.check_review(state, gate)
+        if info['head'] != bound.get('head'):
+            raise LoopError(f'#{info["pr"]} head moved {bound.get("head", "")[:12]} -> {info["head"][:12]} after its '
+                            'review sealed (a pushed commit needs a new review and a new cycle declaration)')
+        bad = seedplan.intrusions(self.seed_plan(), self.tree.remote_intervals())
+        if bad:
+            raise LoopError(f'seed reservation intruded: {bad[:3]}')
+        return info
+
+    def seed_plan(self):
+        return seedplan.load_plan(Path(__file__).resolve().parents[2] / render.LOOP_DIR / 'seed-plan.json')
+
+    # ---------------------------------------------------------------------------------------- stages
+    def run_values(self, state, stage, info, attempt) -> dict:
+        main, contract = self.tree.main_pin()
+        run = {'head': info['head'], 'pr': info['pr'], 'main': main, 'contract': contract, 'attempt': attempt,
+               'log_dir': str(Path.home() / '.cache' / 'catan-loop' / self.tag), 'events': str(self.log.path)}
+        for prior in ('datagen', 'train_value', 'train_head'):
+            s = state['stages'].get(prior) or {}
+            if s.get('status') == 'sealed':
+                run[f'{prior}_attempt'] = s['attempt']
+                if prior == 'datagen':
+                    run['datagen_pin'] = s['seal_sha256']
+        return run
+
+    def run_stage(self, state, stage) -> str:
+        spec = self.plan(state)['stages'][stage]
+        entry = state['stages'].setdefault(stage, {'status': 'pending', 'attempt': 0})
+        if entry.get('status') == 'stopped':
+            if entry['attempt'] >= MAX_ATTEMPTS:
+                raise LoopError(f'{stage}: {MAX_ATTEMPTS} attempts used without a sealed result; '
+                                'a further run needs a new cycle declaration')
+        info = self.guards(state, stage)
+        if entry.get('status') != 'running':
+            entry.update(status='running', attempt=entry['attempt'] + 1, started=self.clock().isoformat(timespec='seconds'),
+                         started_any=False)
+            entry.setdefault('jobs', {})
+        attempt = entry['attempt']
+        run = self.run_values(state, stage, info, attempt)
+        spec = fill_run(spec, run)
+        state['current'] = stage
+        self.save(state)
+        self.log(f'START {self.tag}-{stage}: attempt {attempt} #{info["pr"]} @{info["head"][:12]} main {run["main"][:12]}')
+        t0 = time.monotonic()
+        rcs = {}
+        if spec['kind'] == 'record':
+            return self.seal_release(state, stage, entry, info)
+        result = spec.get('seal') or spec.get('verdict')
+        for i, step in enumerate(spec['steps']):
+            last = i == len(spec['steps']) - 1
+            rcs[step['name']] = self.run_step(state, stage, entry, step, result=result if last else None)
+        outcome, path, data = self.read_result(spec)
+        entry.update(status='sealed', outcome=outcome, seal_sha256=sha256_bytes(data),
+                     ended=self.clock().isoformat(timespec='seconds'))
+        receipt = {'stage': stage, 'cycle': self.cycle, 'outcome': outcome, 'attempt': attempt,
+                   'started': entry['started'], 'ended': entry['ended'],
+                   'elapsed_s_this_session': round(time.monotonic() - t0, 1),
+                   'review': info, 'run': run, 'steps': spec['steps'], 'rcs': rcs,
+                   'result_path': path, 'seal_sha256': entry['seal_sha256'],
+                   'params_open_sha256': state.get('params_open_sha256')}
+        if spec['kind'] in ('gate', 'screen'):
+            receipt['verdict'] = json.loads(data)
+        write_new(self.dir / f'{stage}.json', receipt)
+        state['current'] = None
+        self.save(state)
+        self.log(f'END {self.tag}-{stage}: {outcome} ({path}, sha {entry["seal_sha256"][:16]})')
+        return outcome
+
+    def run_step(self, state, stage, entry, step, result=None) -> dict:
+        jobs = {f'{step["name"]}-{j["host"]}': j for j in step['jobs']}
+        for key, job in jobs.items():
+            if job.get('requires_flags'):
+                if not job.get('help_argv'):
+                    raise LoopError(f'{stage}/{key}: requires_flags without help_argv')
+                rec = entry['jobs'].get(key) or {}
+                if not rec.get('flags_ok'):
+                    text = self.executor.output(job['host'], job['cwd'], flatten(job['help_argv']))
+                    missing = [f for f in job['requires_flags'] if f not in text]
+                    if missing:
+                        raise LoopError(f'{stage}/{key}: prerequisite missing: {flatten(job["help_argv"])[-2]} lacks {missing}')
+                    entry['jobs'].setdefault(key, {})['flags_ok'] = True
+        while True:
+            pending = False
+            for key, job in jobs.items():
+                rec = entry['jobs'].setdefault(key, {})
+                if rec.get('done'):
+                    continue
+                if 'handle' not in rec:
+                    if self.held():
+                        raise Held(f'hold before {stage}/{key} started')
+                    session = f'{self.tag}-{stage}-{key}-a{entry["attempt"]}-s{rec.get("sessions", 0) + 1}'
+                    meta = {'stage': stage, 'kind': machine.KIND[stage], 'step': step['name'], 'job': job,
+                            'result': result}
+                    rec['handle'] = self.executor.start(job['host'], session, job['cwd'], flatten(job['argv']),
+                                                        job.get('nice'), meta)
+                    rec['sessions'] = rec.get('sessions', 0) + 1
+                    entry['started_any'] = True
+                    self.save(state)
+                    self.log(f'NOTE {self.tag}-{stage}: started {key} ({job["host"]}, session {session})')
+                rc = self.executor.poll(rec['handle'])
+                if rc is None:
+                    pending = True
+                    self.pause_producer(state, job, rec)
+                    continue
+                if rc == 'lost':
+                    rec['rc'] = 'lost'
+                    raise LoopError(f'{stage}/{key}: session {rec["handle"]["session"]} ended without an rc')
+                rec['rc'] = rc
+                if 'session_seal' in job:  # a resumable producer: sessions repeat until its seal appears
+                    sealed = self.executor.read(job['host'], job['session_seal']) is not None
+                    if rc == 0 and sealed:
+                        rec['done'] = True
+                    elif rc in (0, 4) and self.held():
+                        self.save(state)
+                        raise Held(f'{stage}/{key} paused after its shard (rc {rc})')
+                    elif rc == 0 and rec['sessions'] < job.get('max_sessions', 1):
+                        del rec['handle']
+                        pending = True
+                    else:
+                        raise LoopError(f'{stage}/{key}: rc {rc}, seal {"present" if sealed else "absent"} '
+                                        f'after {rec["sessions"]} sessions')
+                elif rc != 0:
+                    raise LoopError(f'{stage}/{key}: rc {rc} (log {rec["handle"]["log"]} on {job["host"]})')
+                else:
+                    rec['done'] = True
+                self.save(state)
+            if not pending:
+                return {k: entry['jobs'][k].get('rc') for k in jobs}
+            state['heartbeat'] = self.clock().isoformat(timespec='seconds')
+            self.save(state)
+            self.sleep(self.poll_s)
+
+    def pause_producer(self, state, job, rec):
+        hold = self.held()
+        if hold and job.get('hold_file') and not rec.get('hold_marker'):
+            marker = f'{"now" if hold == "now" else "shard"} {self.tag} runner pause {self.clock():%Y-%m-%d %H:%M}'
+            if hold == 'now':
+                marker = 'now'
+            if self.executor.write_marker(job['host'], job['hold_file'], marker):
+                rec['hold_marker'] = marker
+                self.save(state)
+                self.log(f'HOLD {self.tag}-datagen: producer hold written on {job["host"]}')
+
+    def release_producer_holds(self, state):
+        for stage in state['stages'].values():
+            for key, rec in (stage.get('jobs') or {}).items():
+                marker = rec.pop('hold_marker', None)
+                if marker:
+                    job = self.find_job(state, key)
+                    if job and self.executor.remove_marker(job['host'], job['hold_file'], marker):
+                        self.log(f'NOTE {self.tag}-datagen: producer hold removed on {job["host"]}')
+                    rec.pop('handle', None)
+        self.save(state)
+
+    def find_job(self, state, key):
+        for stage in self.plan(state)['stages'].values():
+            for step in stage.get('steps', []):
+                for job in step['jobs']:
+                    if f'{step["name"]}-{job["host"]}' == key and job.get('hold_file'):
+                        return job
+        return None
+
+    def read_result(self, spec) -> tuple[str, str, bytes]:
+        if spec['kind'] == 'seal':
+            loc = spec['seal']
+            text = self.executor.read(loc['host'], loc['path'])
+            if text is None:
+                raise LoopError(f'seal {loc["path"]} missing on {loc["host"]} after a zero exit')
+            return 'DONE', loc['path'], text.encode()
+        loc = spec['verdict']
+        text = self.executor.read(loc['host'], loc['path'])
+        if text is None:
+            raise LoopError(f'verdict {loc["path"]} missing on {loc["host"]}')
+        try:
+            data = json.loads(text)
+        except ValueError as error:
+            raise LoopError(f'verdict {loc["path"]} unreadable: {error}') from error
+        verdict = data.get('verdict') if isinstance(data, dict) else None
+        if verdict not in ('PASS', 'FAIL'):
+            raise LoopError(f'verdict {loc["path"]}: no computed PASS/FAIL')
+        if loc['rule'] == 'screen':
+            gates = data.get('gates')
+            if not isinstance(gates, dict) or loc['gate'] not in gates:
+                raise LoopError(f'verdict {loc["path"]}: gate {loc["gate"]} missing')
+            if (verdict == 'PASS') != (gates[loc['gate']].get('pass') is True):
+                raise LoopError(f'verdict {loc["path"]}: overall {verdict} disagrees with {loc["gate"]}')
+        return verdict, loc['path'], text.encode()
+
+    def seal_release(self, state, stage, entry, info) -> str:
+        records = {s: read_json(self.dir / f'{s}.json') for s in ('review_pins', 'dev', 'heldout')}
+        record = {'name': f'{self.tag}-release-candidate', 'cycle': self.cycle,
+                  'pins_review': records['review_pins'], 'dev_sha256': records['dev']['seal_sha256'],
+                  'heldout_sha256': records['heldout']['seal_sha256'],
+                  'note': 'Release candidate only: the release PR, promotion, merge of a release and any OpenHex '
+                          'ladder change are Jerry\'s call. The next cycle generates with this seat.'}
+        sha = write_new(self.dir / 'release.json', record)
+        entry.update(status='sealed', outcome='DONE', seal_sha256=sha, ended=self.clock().isoformat(timespec='seconds'))
+        self.save(state)
+        self.log(f'END {self.tag}-release: DONE release candidate recorded (Jerry decides promotion)')
+        return 'DONE'
+
+    @staticmethod
+    def mark_stopped(entry, error):
+        """Operational stop: unsealed, retried later. Failed or lost jobs relaunch; finished and live ones keep
+        their record so a retry re-attaches instead of starting a duplicate."""
+        if not entry or entry.get('status') != 'running':
+            return
+        entry['status'] = 'stopped'
+        entry['reason'] = str(error)
+        if not entry.get('started_any'):
+            entry['attempt'] -= 1  # a guard refusal before any job started uses no attempt
+        for rec in (entry.get('jobs') or {}).values():
+            if rec.get('rc') not in (None, 0) or (rec.get('rc') == 0 and not rec.get('done')):
+                rec.pop('handle', None)
+                rec.pop('rc', None)
+
+    # ---------------------------------------------------------------------------------------- close
+    def close(self, state, verdict: machine.Close):
+        loop = self.loop_state()
+        outcomes = self.outcomes(state)
+        data_root = None
+        if outcomes.get('datagen') == 'DONE':
+            data_root = {'name': self.tag, 'shards': f'{self.tag}-datagen',
+                         'declaration': f'loop/c{self.cycle:02d}/{self.tag}-datagen.json',
+                         'pin': {'merged_sha256': state['stages']['datagen']['seal_sha256']}}
+        candidate = None
+        if verdict.outcome == 'PASS':
+            candidate = dict(state['candidate'], release=str(self.dir / 'release.json'))
+        record = machine.close_record(self.cycle, outcomes, self.head_enabled(state), state.get('best'), candidate,
+                                      data_root)
+        write_new(self.dir / 'closed.json', record)
+        if state.get('params_open'):
+            proposal = propose.propose(state['params_open'], record, candidate)
+            write_new(self.dir / f'proposed-c{self.cycle + 1:02d}.params.json', proposal)
+        state['closed'] = record
+        loop['best'] = record['best_after']
+        if data_root and data_root not in loop['data_roots']:
+            loop['data_roots'].append(data_root)
+        loop['closed'].append({'cycle': self.cycle, 'outcome': record['outcome'], 'reason': record['reason']})
+        write_replace(self.root / 'loop.json', loop)
+        self.save(state)
+        self.log(f'END {self.tag}: cycle closed {record["outcome"]} ({record["reason"]}); data root '
+                 f'{"carried" if data_root else "none"}; next: open cycle {self.cycle + 1} from the best seat')
+
+    # ---------------------------------------------------------------------------------------- drive
+    def run(self) -> str:
+        """Advance until the cycle closes, waits for a review, holds or stops. Returns that terminal word."""
+        state = self.load()
+        if state.get('closed'):
+            self.log(f'QUEUE DONE {self.tag}')
+            return 'closed'
+        try:
+            while True:
+                if self.held():
+                    raise Held(f'hold file {self.root / "hold"}')
+                step = machine.decide(self.outcomes(state), self.head_enabled(state))
+                if isinstance(step, machine.Close):
+                    self.close(state, step)
+                    self.log(f'QUEUE DONE {self.tag}')
+                    return 'closed'
+                stage = step.stage
+                if machine.KIND[stage] == 'review':
+                    try:
+                        outcome, sha = self.seal_review(state, stage)
+                    except AwaitReview as wait:
+                        self.save(state)
+                        self.log(f'AWAIT {self.tag}-{stage}: {wait}')
+                        return 'await'
+                    state['stages'][stage] = {'status': 'sealed', 'outcome': outcome, 'attempt': 1, 'seal_sha256': sha}
+                    self.save(state)
+                    self.log(f'END {self.tag}-{stage}: PASS')
+                    continue
+                try:
+                    self.run_stage(state, stage)
+                except Held as hold:
+                    self.save(state)
+                    self.log(f'HOLD {self.tag}-{stage}: {hold}; resume with loop.py resume')
+                    self.log(f'QUEUE STOPPED {self.tag}')
+                    return 'held'
+                except LoopError as error:
+                    self.mark_stopped(state['stages'].get(stage), error)
+                    self.save(state)
+                    raise
+        except Held as hold:
+            self.save(state)
+            self.log(f'HOLD {self.tag}: {hold}; resume with loop.py resume')
+            self.log(f'QUEUE STOPPED {self.tag}')
+            return 'held'
+        except AwaitReview as wait:  # a compute stage's re-check found no PASS on the head
+            self.save(state)
+            self.log(f'STOP {self.tag}: {wait}')
+            self.log(f'QUEUE STOPPED {self.tag}')
+            return 'stopped'
+        except LoopError as error:
+            self.save(state)
+            self.log(f'STOP {self.tag}: {error}')
+            self.log(f'QUEUE STOPPED {self.tag}')
+            return 'stopped'
+
+
+class AwaitReview(LoopError):
+    pass
+
+
+class Held(LoopError):
+    pass

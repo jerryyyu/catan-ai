@@ -1,0 +1,37 @@
+{
+ "name": "loop-c01-head",
+ "status": "template",
+ "stage": "loop cycle 1 policy head on the frozen trunk and its predeclared offline gate",
+ "producer": "scripts/train_tiles_policy.py --search-records --trunk-run (prerequisite: v3 frozen trunk + onpolicy search-record loader, docs/LEARNING_LOOP.md section 7)",
+ "enabled": true,
+ "screened": false,
+ "screened_note": "When false the head trains and is gated offline (evidence), but the candidate seat never carries it: no reviewed seat factory serves a prior yet (plan template seat_factories). The state machine's composition rule reads the same flag.",
+ "arms": {
+  "loop_c01_head": {
+   "trunk": "frozen",
+   "trunk_from": "loop_c01_value of this cycle",
+   "data": "loop-c01-datagen search records (train split)",
+   "recipe": {
+    "optimizer": "adamw",
+    "learning_rate": 0.001,
+    "epochs": 4,
+    "target": "soft search scores (temperature 1) over the recorded candidate plans",
+    "epoch_selection": "lowest validation CE on the last 5,000 train games"
+   }
+  }
+ },
+ "gate": {
+  "value_identity": {
+   "metric": "every value parameter torch.equal to the trunk and probe logits bit-identical",
+   "pass": "parameters_equal and probe_logits_equal"
+  },
+  "search_agreement": {
+   "metric": "top-1 first move of the head vs the search's final choice on contested test-split decisions, minus the current prior's top-1 on the same sets",
+   "cluster": "game, percentile bootstrap 4,000 draws seed 17207",
+   "pass": "point >= 0 and two-sided 95% lower bound > 0"
+  },
+  "rule": "PASS only if both pass. Fixed now, never changed after any result.",
+  "on_fail": "the cycle's candidate is the value net alone (composition); recorded as a result"
+ },
+ "note": "Weights stay local; only metadata and sha256 are committed."
+}

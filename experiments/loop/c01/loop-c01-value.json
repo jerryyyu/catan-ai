@@ -1,0 +1,115 @@
+{
+ "name": "loop-c01-value",
+ "status": "template",
+ "stage": "loop cycle 1 value net (encoder v3, warm start, every row) and its predeclared offline gate",
+ "producer": "scripts/value_arms.py --stream (prerequisite: streaming loader, docs/LEARNING_LOOP.md section 7)",
+ "encoder": "v3",
+ "init": {
+  "arm": "t16v3",
+  "declaration": "value-t16v3.json",
+  "pt": "value-t16v3-v1/t16v3.pt",
+  "pt_sha256": null
+ },
+ "init_note": "The served/best value net of params best.seat (shengji RT2 -> RT4 -> RT5: each generation warm-starts from the model that produced the new rows). The trainer refuses an init whose sha256 differs from init.pt_sha256.",
+ "roots": {
+  "t13_v3": {
+   "shards": "value-data-v3-t13-shards",
+   "declaration": "value-data-v3-t13.json"
+  },
+  "t14a_v3": {
+   "shards": "value-data-v3-t14a-shards",
+   "declaration": "value-data-v3-t14a.json"
+  },
+  "t14b_v3": {
+   "shards": "value-data-v3-t14b-shards",
+   "declaration": "value-data-v3-t14b.json"
+  },
+  "catanrl_v3": {
+   "shards": "value-data-v3-catanrl-tiles",
+   "declaration": "value-data-v3-catanrl-tiles.json"
+  },
+  "catanrl_all_v3": {
+   "shards": "value-data-v3-catanrl-tiles-all",
+   "declaration": "value-data-v3-catanrl-tiles-all.json",
+   "validation_games": 0
+  },
+  "r19_500k": {
+   "shards": "value-data-r19-500k",
+   "declaration": "value-data-r19-500k.json",
+   "pin": null
+  }
+ },
+ "new_root": {
+  "name": "loop-c01",
+  "shards": "loop-c01-datagen",
+  "declaration": "loop/c01/loop-c01-datagen.json",
+  "pin": "bound at launch: --pin-root loop-c01=<sha256 of the sealed MERGED.json> (the runner reads it from the sealed datagen receipt; the trainer refuses any other)"
+ },
+ "roots_note": "Every sealed root of every earlier loop cycle (whatever its cycle's verdict: a FAILed candidate's data still feeds the next cycle) plus the pre-loop v3 roots, each pinned by arrays/DONE sha256 in params.train.roots.",
+ "storage": "compact-u8f16",
+ "streaming": {
+  "loader": "shard-streaming, every row of every root, shuffled within a window of 4000000 rows, seed 0",
+  "rows": "every row (no subsampling)"
+ },
+ "common": {
+  "optimizer": "adamw",
+  "learning_rate": 0.0003,
+  "weight_decay": 0.05,
+  "schedule": "cosine",
+  "warmup_fraction": 0.03,
+  "epochs": 1,
+  "batch": 4096,
+  "augment": "one of the 12 hex symmetries per row per batch (encoding_v3.symmetry_permutations)",
+  "validation_games": 5000,
+  "epoch_selection": "single joint pass (t17w: 1 epoch warm at lr 3e-4 matched scratch at 1/8 the cost)"
+ },
+ "arms": {
+  "loop_c01_value": {
+   "purpose": "cycle 1 candidate value net",
+   "encoder": "v3",
+   "init_from": "init",
+   "data": "all roots + new_root"
+  }
+ },
+ "gate": {
+  "script": "scripts/value_v3_gate.py --candidate-run (game-clustered paired bootstrap, 1,000 resamples, seed 31, one-sided 1st-percentile lower bound)",
+  "candidate": "loop_c01_value",
+  "control": "t16v3 (the init net, i.e. the best seat's value net, on the same rows)",
+  "tests": {
+   "new_test": {
+    "rows": "this cycle's test split (seeds.datagen_split.test), all seats",
+    "auc_lcb_gt": -0.005
+   },
+   "gs_table": {
+    "rows": "this cycle's gs3 test games, all seats",
+    "auc_point_gt": 0.0
+   },
+   "fixed": {
+    "rows": "the test splits of the pre-loop roots named here",
+    "roots": [
+     "t13_v3",
+     "t14b_v3"
+    ],
+    "auc_lcb_gt": -0.005
+   }
+  },
+  "reported": [
+   "calibration at the GS table: predicted vs realised win rate per seat label (the R18 red team's seat-level over-optimism, 22% predicted vs 14.5% won)",
+   "Brier and log loss per test root"
+  ],
+  "rule": "PASS only if every test passes. Fixed now, never changed after any result.",
+  "bar_justification": "Non-inferiority on every test root at the T15/T16/v3 margin (-0.005 AUC) plus a positive point lift on the GS-table rows: the loop's target table. A FAIL closes the cycle (no screen); its data still carries."
+ },
+ "seeds": {
+  "train": [
+   40000000,
+   95000
+  ],
+  "test": [
+   40285000,
+   5000
+  ]
+ },
+ "memory": "Streaming: resident memory bounded by the shuffle window and the model, not the corpus (t16v3 in memory peaked ~66.5 GB on 28M rows).",
+ "note": "Weights stay local; only metadata and sha256 are committed (pin-fill commit)."
+}
