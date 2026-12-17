@@ -1,0 +1,862 @@
+{
+ "name": "loop-c01-plan",
+ "kind": "loop-plan",
+ "cycle": 1,
+ "hosts": {
+  "runner": "mini",
+  "ultra": {
+   "ssh": "ultra",
+   "tmux": "/opt/homebrew/bin/tmux",
+   "home": "/Users/jeryyu",
+   "source_repo": "/Users/jeryyu/Projects/catan-ai",
+   "clone_root": "/Users/jeryyu/Projects",
+   "artifact_source": null,
+   "rank": "/Users/jeryyu/catan-rank/runs",
+   "uv_python": [
+    "/opt/homebrew/bin/uv",
+    "run",
+    "-q",
+    "--group",
+    "native",
+    "--with",
+    "numpy",
+    "--with",
+    "torch==2.15.0",
+    "python"
+   ]
+  },
+  "mini": {
+   "ssh": null,
+   "tmux": "tmux",
+   "home": "/Users/jerryyu",
+   "source_repo": "/Users/jerryyu/Projects/catan-ai",
+   "clone_root": "/Users/jerryyu/Projects",
+   "artifact_source": null,
+   "rank": "/Users/jerryyu/catan-rank/runs",
+   "push_alias": "ultra",
+   "uv_python": [
+    "uv",
+    "run",
+    "-q",
+    "--group",
+    "native",
+    "--with",
+    "numpy",
+    "--with",
+    "torch==2.15.0",
+    "python"
+   ]
+  }
+ },
+ "hosts_note": "Where each job runs, as seen from the runner's host (params.hosts.runner): ssh null = local. Every job runs in its own tmux session on its host and writes its rc to a file, so the runner can stop and resume without killing work.",
+ "best": {
+  "arm": "t16v3",
+  "seat": {
+   "factory": "make_r16_vp_to_v3_seat",
+   "value_stem": "checkpoints/value-t16v3",
+   "prior_stem": null,
+   "search": {
+    "kind": "default"
+   }
+  },
+  "source": "Release 19 candidate (R18 on t16v3): v3 held-out #518 PASS +2.67 pp F-crl; Jerry approved the release 2026-12-16 ~23:40 ET (#529, opt-in). GS-table baseline: Release 18 15.04% vs 3x GS (gs-table-t18 control, n=8,192)."
+ },
+ "status": "template",
+ "seat_factories": {
+  "make_r16_vp_to_v3_seat": {
+   "plugin": "plugin:scripts.value_swap_seat:make_r16_vp_to_v3_seat:{value_stem}",
+   "search_kinds": [
+    "default"
+   ],
+   "prior": false,
+   "source": "Release 19 (claude/release-19, #529): R16-VP + TO on an encoder-v3 value net; the stem must be a value_swap_seat.PINS_V3 key"
+  },
+  "make_r16_vp_to_seat": {
+   "plugin": "plugin:scripts.value_swap_seat:make_r16_vp_to_seat:{value_stem}",
+   "search_kinds": [
+    "default"
+   ],
+   "prior": false,
+   "source": "Release 18 (main): R16-VP + TO on an encoder-v2 value net; the stem must be a value_swap_seat.PINS key"
+  }
+ },
+ "seat_factories_note": "The seat spec interface (cycle params best.seat and datagen.search): {factory, value_stem, prior_stem, search: {kind, ...}}. A factory entry lists the search kinds it serves; the K-world test-time-scaling seat (claude/test-time-scaling) joins as a new entry, e.g. search_kinds ['default', 'kworld'] with plugin '...:{value_stem}:k={search_k}', through one template review. Serve-time compute is then a per-cycle parameter (best.seat.search for screens, datagen.search for a lighter generator) and never a template edit.",
+ "seeds": {
+  "datagen_split": {
+   "train": [
+    40000000,
+    95000
+   ],
+   "test": [
+    40285000,
+    5000
+   ]
+  },
+  "datagen_smoke_seed": 40300000,
+  "datagen_qual_seed": 40300016,
+  "dev_seeds": [
+   40310000,
+   1024
+  ],
+  "dev_qual_seed": 40300100,
+  "heldout_seeds": [
+   40350000,
+   2048
+  ],
+  "heldout_qual_seed": 40300200
+ },
+ "stages": {
+  "review_open": {
+   "kind": "review",
+   "gate": "open",
+   "covers": [
+    "datagen",
+    "train_value",
+    "gate_value",
+    "train_head",
+    "gate_head"
+   ],
+   "delta_allow": [
+    "experiments/loop/cycles/c01.params.json",
+    "experiments/loop/c01/"
+   ]
+  },
+  "datagen": {
+   "kind": "seal",
+   "review": "open",
+   "steps": [
+    {
+     "name": "prepare",
+     "jobs": [
+      {
+       "host": "ultra",
+       "cwd": "/Users/jeryyu",
+       "argv": [
+        [
+         "/opt/homebrew/bin/uv",
+         "run",
+         "-q",
+         "--group",
+         "native",
+         "--with",
+         "numpy",
+         "--with",
+         "torch==2.15.0",
+         "python"
+        ],
+        "/Users/jeryyu/Projects/catan-ai/scripts/prepare_screen_clone.py",
+        "/Users/jeryyu/Projects/loop-c01-open",
+        "--from",
+        null,
+        "--config",
+        "experiments/loop/c01/loop-c01-datagen.json",
+        "--ref",
+        "{{run.head}}"
+       ]
+      },
+      {
+       "host": "mini",
+       "cwd": "/Users/jerryyu",
+       "argv": [
+        [
+         "uv",
+         "run",
+         "-q",
+         "--group",
+         "native",
+         "--with",
+         "numpy",
+         "--with",
+         "torch==2.15.0",
+         "python"
+        ],
+        "/Users/jerryyu/Projects/catan-ai/scripts/prepare_screen_clone.py",
+        "/Users/jerryyu/Projects/loop-c01-open",
+        "--from",
+        null,
+        "--config",
+        "experiments/loop/c01/loop-c01-datagen.json",
+        "--ref",
+        "{{run.head}}"
+       ]
+      }
+     ]
+    },
+    {
+     "name": "generate",
+     "jobs": [
+      {
+       "host": "ultra",
+       "cwd": "/Users/jeryyu/Projects/loop-c01-open",
+       "session_seal": "/Users/jeryyu/catan-rank/runs/loop-c01-datagen-ultra/DONE.json",
+       "max_sessions": 8,
+       "hold_file": "/Users/jeryyu/catan-rank/runs/loop-c01-datagen-ultra/HOLD",
+       "argv": [
+        "env",
+        "GEN_CONFIG=experiments/loop/c01/loop-c01-datagen.json",
+        "GEN_HOST=ultra",
+        "GEN_WORKERS=28",
+        "GEN_HOURS=10",
+        "GEN_OUT=/Users/jeryyu/catan-rank/runs/loop-c01-datagen-ultra",
+        "GEN_STEM=checkpoints/value-t16v3",
+        "GEN_ARM=t16v3",
+        "scripts/launch_gen500k.sh",
+        "{{run.head}}"
+       ]
+      },
+      {
+       "host": "mini",
+       "cwd": "/Users/jerryyu/Projects/loop-c01-open",
+       "session_seal": "/Users/jerryyu/catan-rank/runs/loop-c01-datagen-mini/DONE.json",
+       "max_sessions": 8,
+       "hold_file": "/Users/jerryyu/catan-rank/runs/loop-c01-datagen-mini/HOLD",
+       "nice": 19,
+       "argv": [
+        "env",
+        "GEN_CONFIG=experiments/loop/c01/loop-c01-datagen.json",
+        "GEN_HOST=mini",
+        "GEN_WORKERS=6",
+        "GEN_HOURS=10",
+        "GEN_OUT=/Users/jerryyu/catan-rank/runs/loop-c01-datagen-mini",
+        "GEN_STEM=checkpoints/value-t16v3",
+        "GEN_ARM=t16v3",
+        "scripts/launch_gen500k.sh",
+        "{{run.head}}"
+       ]
+      }
+     ]
+    },
+    {
+     "name": "sync",
+     "jobs": [
+      {
+       "host": "mini",
+       "cwd": "/Users/jerryyu",
+       "argv": [
+        "rsync",
+        "-a",
+        "--checksum",
+        "/Users/jerryyu/catan-rank/runs/loop-c01-datagen-mini/",
+        "ultra:/Users/jeryyu/catan-rank/runs/loop-c01-datagen-mini/"
+       ]
+      }
+     ]
+    },
+    {
+     "name": "check",
+     "jobs": [
+      {
+       "host": "ultra",
+       "cwd": "/Users/jeryyu/Projects/loop-c01-open",
+       "argv": [
+        [
+         "/opt/homebrew/bin/uv",
+         "run",
+         "-q",
+         "--group",
+         "native",
+         "--with",
+         "numpy",
+         "--with",
+         "torch==2.15.0",
+         "python"
+        ],
+        "scripts/onpolicy_rows.py",
+        "--check-seal",
+        "--config",
+        "experiments/loop/c01/loop-c01-datagen.json",
+        "--host",
+        "ultra",
+        "--out",
+        "/Users/jeryyu/catan-rank/runs/loop-c01-datagen-ultra"
+       ],
+       "requires_flags": [
+        "--check-seal",
+        "--host"
+       ],
+       "help_argv": [
+        [
+         "/opt/homebrew/bin/uv",
+         "run",
+         "-q",
+         "--group",
+         "native",
+         "--with",
+         "numpy",
+         "--with",
+         "torch==2.15.0",
+         "python"
+        ],
+        "scripts/onpolicy_rows.py",
+        "--help"
+       ]
+      },
+      {
+       "host": "mini",
+       "cwd": "/Users/jerryyu/Projects/loop-c01-open",
+       "nice": 19,
+       "argv": [
+        [
+         "uv",
+         "run",
+         "-q",
+         "--group",
+         "native",
+         "--with",
+         "numpy",
+         "--with",
+         "torch==2.15.0",
+         "python"
+        ],
+        "scripts/onpolicy_rows.py",
+        "--check-seal",
+        "--config",
+        "experiments/loop/c01/loop-c01-datagen.json",
+        "--host",
+        "mini",
+        "--out",
+        "/Users/jerryyu/catan-rank/runs/loop-c01-datagen-mini"
+       ],
+       "requires_flags": [
+        "--check-seal",
+        "--host"
+       ],
+       "help_argv": [
+        [
+         "uv",
+         "run",
+         "-q",
+         "--group",
+         "native",
+         "--with",
+         "numpy",
+         "--with",
+         "torch==2.15.0",
+         "python"
+        ],
+        "scripts/onpolicy_rows.py",
+        "--help"
+       ]
+      }
+     ]
+    },
+    {
+     "name": "merge",
+     "internal": "write_merged",
+     "host": "ultra",
+     "out": "/Users/jeryyu/catan-rank/runs/loop-c01-datagen/MERGED.json",
+     "slices": [
+      {
+       "path": "/Users/jeryyu/catan-rank/runs/loop-c01-datagen-ultra",
+       "origin": {
+        "host": "ultra",
+        "path": "/Users/jeryyu/catan-rank/runs/loop-c01-datagen-ultra"
+       },
+       "check": {
+        "cwd": "/Users/jeryyu/Projects/loop-c01-open",
+        "argv": [
+         [
+          "/opt/homebrew/bin/uv",
+          "run",
+          "-q",
+          "--group",
+          "native",
+          "--with",
+          "numpy",
+          "--with",
+          "torch==2.15.0",
+          "python"
+         ],
+         "scripts/onpolicy_rows.py",
+         "--check-seal",
+         "--config",
+         "experiments/loop/c01/loop-c01-datagen.json",
+         "--host",
+         "ultra",
+         "--out",
+         "/Users/jeryyu/catan-rank/runs/loop-c01-datagen-ultra"
+        ]
+       }
+      },
+      {
+       "path": "/Users/jeryyu/catan-rank/runs/loop-c01-datagen-mini",
+       "origin": {
+        "host": "mini",
+        "path": "/Users/jerryyu/catan-rank/runs/loop-c01-datagen-mini"
+       },
+       "check": {
+        "cwd": "/Users/jeryyu/Projects/loop-c01-open",
+        "argv": [
+         [
+          "/opt/homebrew/bin/uv",
+          "run",
+          "-q",
+          "--group",
+          "native",
+          "--with",
+          "numpy",
+          "--with",
+          "torch==2.15.0",
+          "python"
+         ],
+         "scripts/onpolicy_rows.py",
+         "--check-seal",
+         "--config",
+         "experiments/loop/c01/loop-c01-datagen.json",
+         "--host",
+         "mini",
+         "--out",
+         "/Users/jeryyu/catan-rank/runs/loop-c01-datagen-mini"
+        ]
+       }
+      }
+     ],
+     "note": "Runner-internal (no tool). For each slice in this order, on Ultra: the producer's own --check-seal against this cycle's declaration and that slice's host must pass (shards, inventory, workload), the DONE.json must be the producer's seal, and the Mini mirror's DONE.json must equal the Mini original's byte for byte. Then MERGED.json is written once (noclobber) in row_stream.root_slices form. Every later seal check recomputes this exact file from the locked step (ordered slices, origins, digests) and runs main's row_stream on Ultra."
+    }
+   ],
+   "seal": {
+    "host": "ultra",
+    "path": "/Users/jeryyu/catan-rank/runs/loop-c01-datagen/MERGED.json",
+    "cwd": "/Users/jeryyu/Projects/loop-c01-open"
+   },
+   "pause": "a loop hold writes 'shard' into each generate job's hold_file (the producer stops after the shard in flight, nothing lost); resume removes them and relaunches the same command (only unsealed shards play).",
+   "seal_note": "Sealed only if main's scripts/row_stream.root_slices accepts the root when run on the artifact host from the reviewed clone (resolved, alias-free slices, each DONE.json bound): the trainer reads exactly what the loop sealed."
+  },
+  "train_value": {
+   "kind": "seal",
+   "review": "open",
+   "steps": [
+    {
+     "name": "train",
+     "jobs": [
+      {
+       "host": "ultra",
+       "cwd": "/Users/jeryyu/Projects/loop-c01-open",
+       "argv": [
+        [
+         "/opt/homebrew/bin/uv",
+         "run",
+         "-q",
+         "--group",
+         "native",
+         "--with",
+         "numpy",
+         "--with",
+         "torch==2.15.0",
+         "python"
+        ],
+        "scripts/cython_run.py",
+        "--",
+        [
+         "/opt/homebrew/bin/uv",
+         "run",
+         "-q",
+         "--group",
+         "native",
+         "--with",
+         "numpy",
+         "--with",
+         "torch==2.15.0",
+         "python"
+        ],
+        "scripts/value_arms.py",
+        "--config",
+        "experiments/loop/c01/loop-c01-value.json",
+        "--arm",
+        "loop_c01_value",
+        "--runs",
+        "/Users/jeryyu/catan-rank/runs",
+        "--out",
+        "/Users/jeryyu/catan-rank/runs/loop-c01-value-a{{run.attempt}}",
+        "--device",
+        "mps",
+        "--stream",
+        "--pin-root",
+        "loop-c01={{run.datagen_pin}}"
+       ],
+       "requires_flags": [
+        "--stream",
+        "--pin-root"
+       ],
+       "help_argv": [
+        [
+         "/opt/homebrew/bin/uv",
+         "run",
+         "-q",
+         "--group",
+         "native",
+         "--with",
+         "numpy",
+         "--with",
+         "torch==2.15.0",
+         "python"
+        ],
+        "scripts/value_arms.py",
+        "--help"
+       ]
+      }
+     ]
+    }
+   ],
+   "seal": {
+    "host": "ultra",
+    "path": "/Users/jeryyu/catan-rank/runs/loop-c01-value-a{{run.attempt}}/DONE.json"
+   }
+  },
+  "gate_value": {
+   "kind": "gate",
+   "review": "open",
+   "steps": [
+    {
+     "name": "gate",
+     "jobs": [
+      {
+       "host": "ultra",
+       "cwd": "/Users/jeryyu/Projects/loop-c01-open",
+       "argv": [
+        [
+         "/opt/homebrew/bin/uv",
+         "run",
+         "-q",
+         "--group",
+         "native",
+         "--with",
+         "numpy",
+         "--with",
+         "torch==2.15.0",
+         "python"
+        ],
+        "scripts/value_v3_gate.py",
+        "--config",
+        "experiments/loop/c01/loop-c01-value.json",
+        "--runs",
+        "/Users/jeryyu/catan-rank/runs",
+        "--candidate-run",
+        "/Users/jeryyu/catan-rank/runs/loop-c01-value-a{{run.train_value_attempt}}",
+        "--out",
+        "/Users/jeryyu/catan-rank/runs/loop-c01-value-a{{run.train_value_attempt}}/gate-a{{run.attempt}}.json"
+       ],
+       "requires_flags": [
+        "--candidate-run"
+       ],
+       "help_argv": [
+        [
+         "/opt/homebrew/bin/uv",
+         "run",
+         "-q",
+         "--group",
+         "native",
+         "--with",
+         "numpy",
+         "--with",
+         "torch==2.15.0",
+         "python"
+        ],
+        "scripts/value_v3_gate.py",
+        "--help"
+       ]
+      }
+     ]
+    }
+   ],
+   "verdict": {
+    "host": "ultra",
+    "path": "/Users/jeryyu/catan-rank/runs/loop-c01-value-a{{run.train_value_attempt}}/gate-a{{run.attempt}}.json",
+    "rule": "gate"
+   }
+  },
+  "train_head": {
+   "kind": "seal",
+   "review": "open",
+   "steps": [
+    {
+     "name": "train",
+     "jobs": [
+      {
+       "host": "ultra",
+       "cwd": "/Users/jeryyu/Projects/loop-c01-open",
+       "argv": [
+        [
+         "/opt/homebrew/bin/uv",
+         "run",
+         "-q",
+         "--group",
+         "native",
+         "--with",
+         "numpy",
+         "--with",
+         "torch==2.15.0",
+         "python"
+        ],
+        "scripts/train_tiles_policy.py",
+        "--config",
+        "experiments/loop/c01/loop-c01-head.json",
+        "--arm",
+        "loop_c01_head",
+        "--runs",
+        "/Users/jeryyu/catan-rank/runs",
+        "--search-records",
+        "/Users/jeryyu/catan-rank/runs/loop-c01-datagen",
+        "--trunk-run",
+        "/Users/jeryyu/catan-rank/runs/loop-c01-value-a{{run.train_value_attempt}}",
+        "--out",
+        "/Users/jeryyu/catan-rank/runs/loop-c01-head-a{{run.attempt}}",
+        "--device",
+        "mps"
+       ],
+       "requires_flags": [
+        "--search-records",
+        "--trunk-run"
+       ],
+       "help_argv": [
+        [
+         "/opt/homebrew/bin/uv",
+         "run",
+         "-q",
+         "--group",
+         "native",
+         "--with",
+         "numpy",
+         "--with",
+         "torch==2.15.0",
+         "python"
+        ],
+        "scripts/train_tiles_policy.py",
+        "--help"
+       ]
+      }
+     ]
+    }
+   ],
+   "seal": {
+    "host": "ultra",
+    "path": "/Users/jeryyu/catan-rank/runs/loop-c01-head-a{{run.attempt}}/DONE.json"
+   }
+  },
+  "gate_head": {
+   "kind": "gate",
+   "review": "open",
+   "steps": [
+    {
+     "name": "gate",
+     "jobs": [
+      {
+       "host": "ultra",
+       "cwd": "/Users/jeryyu/Projects/loop-c01-open",
+       "argv": [
+        [
+         "/opt/homebrew/bin/uv",
+         "run",
+         "-q",
+         "--group",
+         "native",
+         "--with",
+         "numpy",
+         "--with",
+         "torch==2.15.0",
+         "python"
+        ],
+        "scripts/train_tiles_policy.py",
+        "--config",
+        "experiments/loop/c01/loop-c01-head.json",
+        "--arm",
+        "loop_c01_head",
+        "--gate",
+        "--run",
+        "/Users/jeryyu/catan-rank/runs/loop-c01-head-a{{run.train_head_attempt}}",
+        "--out",
+        "/Users/jeryyu/catan-rank/runs/loop-c01-head-a{{run.train_head_attempt}}/gate-a{{run.attempt}}.json"
+       ],
+       "requires_flags": [
+        "--gate"
+       ],
+       "help_argv": [
+        [
+         "/opt/homebrew/bin/uv",
+         "run",
+         "-q",
+         "--group",
+         "native",
+         "--with",
+         "numpy",
+         "--with",
+         "torch==2.15.0",
+         "python"
+        ],
+        "scripts/train_tiles_policy.py",
+        "--help"
+       ]
+      }
+     ]
+    }
+   ],
+   "verdict": {
+    "host": "ultra",
+    "path": "/Users/jeryyu/catan-rank/runs/loop-c01-head-a{{run.train_head_attempt}}/gate-a{{run.attempt}}.json",
+    "rule": "gate"
+   }
+  },
+  "review_pins": {
+   "kind": "review",
+   "gate": "pins",
+   "covers": [
+    "dev",
+    "heldout"
+   ],
+   "delta_allow": [
+    "experiments/loop/cycles/c01.params.json",
+    "experiments/loop/c01/",
+    "checkpoints/loop-c01-",
+    "scripts/value_swap_seat.py"
+   ],
+   "pin_check": "the pin-fill commit adds checkpoints/loop-c01-value.meta.json (and -head when composed), the value_swap_seat PINS/PINS_V3 entry for that stem, and params.pins; the runner refuses unless each sha256 equals the sealed train receipt and the exported npz it records"
+  },
+  "dev": {
+   "kind": "screen",
+   "review": "pins",
+   "steps": [
+    {
+     "name": "prepare",
+     "jobs": [
+      {
+       "host": "ultra",
+       "cwd": "/Users/jeryyu",
+       "argv": [
+        [
+         "/opt/homebrew/bin/uv",
+         "run",
+         "-q",
+         "--group",
+         "native",
+         "--with",
+         "numpy",
+         "--with",
+         "torch==2.15.0",
+         "python"
+        ],
+        "/Users/jeryyu/Projects/catan-ai/scripts/prepare_screen_clone.py",
+        "/Users/jeryyu/Projects/loop-c01-pins",
+        "--from",
+        "/Users/jeryyu/Projects/loop-c01-open",
+        "--config",
+        "experiments/loop/c01/loop-c01-dev.json",
+        "--ref",
+        "{{run.head}}"
+       ]
+      }
+     ]
+    },
+    {
+     "name": "screen",
+     "jobs": [
+      {
+       "host": "ultra",
+       "cwd": "/Users/jeryyu/Projects/loop-c01-pins",
+       "argv": [
+        [
+         "/opt/homebrew/bin/uv",
+         "run",
+         "-q",
+         "--group",
+         "native",
+         "--with",
+         "numpy",
+         "--with",
+         "torch==2.15.0",
+         "python"
+        ],
+        "scripts/screen_launch.py",
+        "run",
+        "--pr",
+        "{{run.pr}}",
+        "--head",
+        "{{run.head}}",
+        "--config",
+        "experiments/loop/c01/loop-c01-dev.json",
+        "--out",
+        "runs/loop-c01-dev-a{{run.attempt}}",
+        "--workers",
+        28,
+        "--main",
+        "{{run.main}}",
+        "--contract",
+        "{{run.contract}}",
+        "--name",
+        "loop-c01-dev",
+        "--log-dir",
+        "{{run.log_dir}}/loop-c01-dev-a{{run.attempt}}"
+       ]
+      }
+     ]
+    }
+   ],
+   "verdict": {
+    "host": "ultra",
+    "path": "/Users/jeryyu/Projects/loop-c01-pins/runs/loop-c01-dev-a{{run.attempt}}/verdict.json",
+    "rule": "screen",
+    "gate": "F-gs"
+   },
+   "attempts_note": "A second attempt only when the first computed no verdict (screen_launch STOP before or during the arena). A computed FAIL is final: one run, no re-test."
+  },
+  "heldout": {
+   "kind": "screen",
+   "review": "pins",
+   "steps": [
+    {
+     "name": "screen",
+     "jobs": [
+      {
+       "host": "ultra",
+       "cwd": "/Users/jeryyu/Projects/loop-c01-pins",
+       "argv": [
+        [
+         "/opt/homebrew/bin/uv",
+         "run",
+         "-q",
+         "--group",
+         "native",
+         "--with",
+         "numpy",
+         "--with",
+         "torch==2.15.0",
+         "python"
+        ],
+        "scripts/screen_launch.py",
+        "run",
+        "--pr",
+        "{{run.pr}}",
+        "--head",
+        "{{run.head}}",
+        "--config",
+        "experiments/loop/c01/loop-c01-heldout.json",
+        "--out",
+        "runs/loop-c01-heldout-a{{run.attempt}}",
+        "--workers",
+        28,
+        "--main",
+        "{{run.main}}",
+        "--contract",
+        "{{run.contract}}",
+        "--name",
+        "loop-c01-heldout",
+        "--log-dir",
+        "{{run.log_dir}}/loop-c01-heldout-a{{run.attempt}}"
+       ]
+      }
+     ]
+    }
+   ],
+   "verdict": {
+    "host": "ultra",
+    "path": "/Users/jeryyu/Projects/loop-c01-pins/runs/loop-c01-heldout-a{{run.attempt}}/verdict.json",
+    "rule": "screen",
+    "gate": "F-gs"
+   }
+  },
+  "release": {
+   "kind": "record",
+   "review": "pins",
+   "record": "release-candidate.json in the loop root: the candidate seat spec, pins, DEV and held-out verdict sha256s. The release PR and any promotion are Jerry's call; the loop never merges, promotes, uploads or changes the OpenHex ladder bot. The next cycle's generator is this candidate (best passing seat) whether or not it is promoted."
+  }
+ }
+}
