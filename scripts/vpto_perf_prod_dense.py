@@ -23,10 +23,23 @@ def dense_value(net, *, verify=True, compact=False):
             or net._native_engine is not None
             or any(k in vars(net) for k in ('logits', '_numpy_forward_standardized', '_lin', '_ln', '_attention'))):
         raise ValueError('expected a pristine float64 NumPy v3 net')
-    local = copy(net)
+    return _bind(copy(net), net, verify, compact, False)
 
+
+def shared_value(net, *, verify=True):
+    """Private #584 model with batch-local first-layer sharing for trade menus."""
+    from scripts.vpto_perf_prod_norm import normalized_value
+
+    local = normalized_value(net, verify=verify)
+    return _bind(local, net, verify, True, True)
+
+
+def _bind(local, net, verify, compact, share):
     def forward(self, x):
-        y = _dense(self, x, compact=True) if compact else _dense(self, x)
+        if share and len(x) >= 4:
+            y = _shared(self, x)
+        else:
+            y = _dense(self, x, compact=True) if compact else _dense(self, x)
         if verify:
             ref = net._numpy_forward_standardized(x)
             if y.shape != ref.shape or y.dtype != ref.dtype or y.tobytes() != ref.tobytes():
@@ -52,13 +65,40 @@ def _dense(net, x, *, compact=False):
     return net._lin(net._ln(last, 'norm'), 'head')[:, 0]
 
 
-def _encode(net, h, *, compact=False):
+def _shared(net, x):
+    # Only the tile tokens are candidates for sharing. Compare the actual
+    # standardized bits, including signed zero, for every row in this call.
+    tiles = x[:, net.tidx]
+    bits = tiles.view(np.uint64)
+    if not np.all(bits[1:] == bits[:1]):
+        return _dense(net, x, compact=True)
+    n, k = len(x), tiles.shape[1]
+    fixed = net._lin(tiles[:1], 'tile') + net.embed[:k]
+    varying = np.concatenate([net._lin(x[:, net.pidx], 'player'),
+                              net._lin(x[:, net.gidx], 'glob')[:, None]], axis=1)
+    varying += net.embed[k:]
+    # Pack before attention. Afterwards every row has different context.
+    packed = np.concatenate([fixed, varying.reshape(1, -1, D)], axis=1)
+    norm = net._ln(packed, 'encoder.layers.0.norm1')
+    qkv = _project(net, norm, 'encoder.layers.0.self_attn.in_proj', '_')
+    expanded = np.empty((n, k + varying.shape[1], qkv.shape[-1]), dtype=qkv.dtype)
+    expanded[:, :k] = qkv[:, :k]
+    expanded[:, k:] = qkv[:, k:].reshape(n, varying.shape[1], -1)
+    h = np.concatenate([np.broadcast_to(fixed, (n, k, D)), varying], axis=1)
+    last = _encode(net, h, compact=True, first=expanded)
+    return net._lin(net._ln(last, 'norm'), 'head')[:, 0]
+
+
+def _encode(net, h, *, compact=False, first=None):
     n, tokens, _ = h.shape
     for i in range(LAYERS):
         p = f'encoder.layers.{i}'
         width = 8 if i == LAYERS - 1 else tokens
-        norm = net._ln(h, p + '.norm1')
-        qkv = _project(net, norm, p + '.self_attn.in_proj', '_')
+        if i == 0 and first is not None:
+            qkv = first
+        else:
+            norm = net._ln(h, p + '.norm1')
+            qkv = _project(net, norm, p + '.self_attn.in_proj', '_')
         q, k, v = qkv.reshape(n, tokens, 3, HEADS, D // HEADS).transpose(2, 0, 3, 1, 4)
         s = q[:, :, -width:] @ k.swapaxes(-1, -2)
         s /= net._sqrt_hd
