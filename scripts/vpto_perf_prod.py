@@ -3,9 +3,11 @@
 Run through scripts/cython_run.py -- python -m scripts.vpto_perf_prod solo|ladder
 in a fresh process per path. Use --board to isolate public geometry reuse on the ladder. Timings exclude HTTP and
 network I/O. Use --combined to compare stock with native lazy scoring plus ladder geometry reuse.
+With #415 and #498 integrated, use CATAN_TILES_ACCEL=1 and --f64 to isolate the float64 Tiles kernel.
 Use whole seed pairs as replicates, never individual decisions.
 """
 import argparse
+from contextlib import nullcontext
 from functools import lru_cache
 import hashlib
 import json
@@ -33,17 +35,27 @@ def seat(name, seed, variant):
     return adapt(bot, name, variant)
 
 
+def expected_tiles(variant):
+    kernel = 'accelerate' if variant == 'f64' else 'numpy'
+    return dict(tiles_dtype='float64', setup_dtype='float64', tiles_kernel=kernel, setup_kernel=kernel)
+
+
+def matching_model(info, baseline, variant):
+    # Keep the actual kernel in every receipt. Only this explicitly declared intervention may differ.
+    return info == {**baseline, **expected_tiles(variant)} and all(
+        baseline.get(k) == v for k, v in expected_tiles('native').items())
+
+
 def adapt(bot, name, variant):
     from catan_ai.arena_tiles import identity
     info = identity(bot)
-    if info != dict(tiles_dtype='float64', setup_dtype='float64',
-                    tiles_kernel='numpy', setup_kernel='numpy') or not bot.enabled:
+    if info != expected_tiles(variant) or not bot.enabled:
         raise ValueError(info)
-    if variant not in ('stock', 'lazy', 'native'):
+    if variant not in ('stock', 'lazy', 'native', 'f64'):
         raise ValueError(variant)
     if variant != 'stock':
         bot.__class__ = candidate(type(bot))
-    if variant == 'native':
+    if variant in ('native', 'f64'):
         from scripts.vpto_perf_prod_native import attach
         attach(bot)
     return bot, actual_identity(bot, name, variant)
@@ -55,18 +67,21 @@ def actual_identity(bot, name, variant):
     from catan_ai.devcard_planner import DevCardMixin
     from scripts.vpto_perf_prod_native import NativeScoring
     info = identity(bot)
+    if variant == 'f64':
+        for net in (bot.net, bot.setup_net):
+            if not net._native_mod.HAS_ACCELERATE or net.dtype != np.float64:
+                raise ValueError('expected float64 Accelerate on both networks')
     d12 = name == 'planner_hybrid_158k_d12'
     if (name not in ('planner_hybrid_158k', 'planner_hybrid_158k_d12')
             or not isinstance(bot, ServingPlanner) or isinstance(bot, DevCardMixin) != d12
             or (d12 and not (bot.D1 and bot.D2))
             or not bot.enabled or not bot.ranking or bot.model.training
             or isinstance(bot, LazyPicker) != (variant != 'stock')
-            or isinstance(bot, NativeScoring) != (variant == 'native')
-            or (variant == 'native' and (bot.joint_native.digest != bot.joint_sha256
+            or isinstance(bot, NativeScoring) != (variant in ('native', 'f64'))
+            or (variant in ('native', 'f64') and (bot.joint_native.digest != bot.joint_sha256
                                          or not bot.joint_native.has_accelerate))
             or next(bot.model.parameters()).device.type != 'cpu'
-            or info != dict(tiles_dtype='float64', setup_dtype='float64',
-                            tiles_kernel='numpy', setup_kernel='numpy')):
+            or info != expected_tiles(variant)):
         raise ValueError('unexpected serving path')
     return dict(info, policy=name, joint=bot.joint_sha256,
                 value=bot.net.meta['npz_sha256'], setup=bot.setup_net.meta['npz_sha256'])
@@ -180,11 +195,13 @@ def summarize(rows):
             for key, values in phases.items()}
 
 
-def comparison(path, *, native=False, board=False, combined=False):
-    if path not in ('solo', 'ladder') or sum((native, board, combined)) > 1:
+def comparison(path, *, native=False, board=False, combined=False, f64=False):
+    if path not in ('solo', 'ladder') or sum((native, board, combined, f64)) > 1:
         raise ValueError('invalid comparison')
     if board and path != 'ladder':
         raise ValueError('--board requires ladder')
+    if f64:
+        return ('native', 'f64'), path == 'ladder'
     if combined:
         return ('stock', 'native'), path == 'ladder'
     if board:
@@ -202,9 +219,11 @@ def main():
     mode.add_argument('--native', action='store_true', help='compare lazy vs lazy with #498 scores')
     mode.add_argument('--board', action='store_true', help='compare lazy vs lazy with public geometry reuse')
     mode.add_argument('--combined', action='store_true', help='stock vs native lazy plus ladder geometry reuse')
+    mode.add_argument('--f64', action='store_true', help='compare combined vs combined with float64 Tiles Accelerate')
     args = parser.parse_args()
     try:
-        variants, geometry = comparison(args.path, native=args.native, board=args.board, combined=args.combined)
+        variants, geometry = comparison(args.path, native=args.native, board=args.board, combined=args.combined,
+                                        f64=args.f64)
     except ValueError as exc:
         parser.error(str(exc))
     if geometry:
@@ -215,7 +234,7 @@ def main():
     import torch
     env = {k: os.getenv(k) for k in ('VECLIB_MAXIMUM_THREADS', 'OPENBLAS_NUM_THREADS', 'OMP_NUM_THREADS', 'MKL_NUM_THREADS')}
     if (engine.BACKEND != 'cython' or set(env.values()) != {'1'} or torch.get_num_threads() != 1
-            or os.getenv('PYTHONHASHSEED') != '0' or os.getenv('CATAN_TILES_ACCEL')
+            or os.getenv('PYTHONHASHSEED') != '0' or os.getenv('CATAN_TILES_ACCEL', '') != ('1' if args.f64 else '')
             or os.getenv('CATAN_ARENA_TILES_DTYPE') or subprocess.check_output(['git', 'status', '--porcelain'])):
         raise RuntimeError((engine.BACKEND, env, torch.get_num_threads()))
     run = solo if args.path == 'solo' else ladder
@@ -246,32 +265,46 @@ def main():
             raise ValueError('native probe mismatch')
         print(json.dumps(dict(native_init_s=elapsed, build=build)), flush=True)
         del probe
+    if args.f64:
+        from catan_ai.tiles_value import native_accel_binary, use_tiles_accel_f64
+        from pathlib import Path
+        binary = Path(native_accel_binary())
+        with use_tiles_accel_f64():
+            t = perf_counter()
+            probe, pin = seat(name, 0, 'f64')
+            init = perf_counter() - t
+            if not matching_model(pin, warm_identity, 'f64'):
+                raise ValueError('changed model')
+            print(json.dumps(dict(f64_init_s=init, identity=pin,
+                                  tiles_sha256=hashlib.sha256(binary.read_bytes()).hexdigest())), flush=True)
+            del probe
     rows = {v: [] for v in variants}
     ratios = []
     for i in range(args.pairs):
         seed = 21500000 + i
         for variant in (variants[::-1] if i % 2 else variants):
             samples = []
-            start = perf_counter()
-            if geometry and variant == variants[1]:
-                with local_board() as cache:
-                    info, replay, reuse = run(seed, 'lazy' if variant == 'board' else variant, samples)
-                if cache.misses != 1 or cache.hits != len(samples) - 1:
-                    raise ValueError('board conversion did not cover the measured decisions')
-                reuse.update(board_hits=cache.hits, board_misses=cache.misses)
-            else:
-                info, replay, reuse = run(seed, variant, samples)
-            if variant == 'native' and (min(reuse['native_calls']) < 1
+            with use_tiles_accel_f64(variant == 'f64') if args.f64 else nullcontext():
+                start = perf_counter()
+                if geometry and (args.f64 or variant == variants[1]):
+                    with local_board() as cache:
+                        info, replay, reuse = run(seed, 'lazy' if variant == 'board' else variant, samples)
+                    if cache.misses != 1 or cache.hits != len(samples) - 1:
+                        raise ValueError('board conversion did not cover the measured decisions')
+                    reuse.update(board_hits=cache.hits, board_misses=cache.misses)
+                else:
+                    info, replay, reuse = run(seed, variant, samples)
+            if variant in ('native', 'f64') and (min(reuse['native_calls']) < 1
                                         or set(reuse['binaries']) != {build['binary_sha256']}):
                 raise ValueError('inactive or wrong native backend')
-            if info != warm_identity:
+            if not matching_model(info, warm_identity, variant):
                 raise ValueError('warm identity mismatch')
             row = dict(seed=seed, variant=variant, identity=info, replay=replay, samples=samples, reuse=reuse,
                        wall=perf_counter() - start)
             rows[variant].append(row)
             print(json.dumps(row), flush=True)
         a, b = (rows[v][-1] for v in variants)
-        if any(a[k] != b[k] for k in ('identity', 'replay')) or (
+        if a['replay'] != b['replay'] or (
                 [p for p, _ in a['samples']] != [p for p, _ in b['samples']]):
             raise ValueError('parity failed')
         ratios.append(sum(t for _, t in a['samples']) / sum(t for _, t in b['samples']))
@@ -286,7 +319,8 @@ def main():
                           games_s=len(rows[v])/sum(row['wall'] for row in rows[v]))
     if 'native' in variants and u158_accel.verify_build() != build:
         raise ValueError('native binary changed')
-    paired = paired_stats(*(rows[v] for v in variants))
+    # The identity gate above checked every measured seat against warm_identity and its assigned kernel.
+    paired = paired_stats(*([dict(r, identity=warm_identity) for r in rows[v]] for v in variants))
     print(json.dumps(dict(overall=overall, paired=paired, **{v: summarize(rows[v]) for v in variants},
                           decision_speedups=ratios, mean_ci95=ci)))
 

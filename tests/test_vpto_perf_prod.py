@@ -148,3 +148,43 @@ def test_combined_against_stock_and_existing_comparisons():
     assert comparison('ladder', board=True) == (('lazy', 'board'), True)
     with pytest.raises(ValueError):
         comparison('solo', board=True)
+
+
+def test_f64_only_changes_both_kernels():
+    from scripts.vpto_perf_prod import comparison, expected_tiles, matching_model
+    base = dict(expected_tiles('native'), joint='joint', value='value', setup='setup')
+    candidate = {**base, **expected_tiles('f64')}
+    assert comparison('solo', f64=True) == (('native', 'f64'), False)
+    assert comparison('ladder', f64=True) == (('native', 'f64'), True)
+    assert matching_model(candidate, base, 'f64')
+    assert not matching_model(candidate, base, 'native')
+    assert not matching_model(base, base, 'f64')
+    for drift in [dict(setup_kernel='numpy'), dict(tiles_dtype='float32'), dict(value='other'), dict(joint='other')]:
+        assert not matching_model({**candidate, **drift}, base, 'f64')
+    with pytest.raises(ValueError):
+        comparison('solo', f64=True, combined=True)
+
+
+@pytest.mark.parametrize('path', ['solo', 'ladder'])
+def test_f64_private_redeal_and_scope_restoration(position, path):
+    import os
+    from catan_ai import api, engine
+    from scripts import openhex_daemon as daemon
+    from scripts.vpto_perf_prod import seat, matching_model
+
+    if engine.BACKEND != 'cython' or os.getenv('CATAN_TILES_ACCEL') != '1':
+        pytest.skip('run with CATAN_TILES_ACCEL=1 through cython_run with #415 and #498')
+    pytest.importorskip('tools.openhex.u158_accel')
+    from catan_ai.tiles_value import use_tiles_accel_f64
+    game, actor, views = position
+    name = api.SERVED_POLICY if path == 'solo' else daemon.LADDER_SEATS[daemon.LADDER_RELEASE][0]
+    base, pin = seat(name, 5, 'native')
+    expected = base.choose(views[0], actor)
+    assert expected in game.legal_actions(actor)
+    for view in views:
+        with use_tiles_accel_f64():
+            bot, info = seat(name, 5, 'f64')
+            assert matching_model(info, pin, 'f64')
+            assert bot.choose(view, actor) == expected
+            assert bot.native_calls > 0
+        assert seat(name, 5, 'native')[1] == pin
