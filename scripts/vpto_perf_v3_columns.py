@@ -1,4 +1,5 @@
 """Opt-in bounded native reconstruction of stored end-turn rows. No serving hooks."""
+import ctypes
 from operator import index
 
 import numpy as np
@@ -6,19 +7,11 @@ import numpy as np
 from tools.openhex import v3_accel as native
 
 
-def _context(col):
-    v = tuple(map(int, col))
-    return native.V3Context(played=tuple(v[i:i + 3] for i in range(0, 12, 3)),
-                            phase='actions', rolled=True, played_development=bool(v[17]),
-                            free_roads=v[18], offer=None, pending_vertex=None, bought=v[12:17])
+def extend_columns(x, ctx, *, build_dir=native.ROOT / 'runs/v3-end-turn-batch', chunk=256):
+    """Expand stored float16 end-turn rows with their own public context.
 
-
-def extend_columns(x, ctx, *, build_dir=native.DEFAULT_BUILD, chunk=1024):
-    """Reconstruct v3 features from stored float16 rows and 19 public context bytes.
-
-    Sort only the context keys and row indices. Each native call sees one
-    context and at most chunk rows. Cast straight from double to half to
-    avoid double rounding through float32. Restore original order by scatter.
+    One native call per bounded slice regardless of context diversity. Keep
+    the reference double arithmetic and cast directly to half on storage.
     """
     chunk = index(chunk)
     if chunk < 1:
@@ -31,15 +24,18 @@ def extend_columns(x, ctx, *, build_dir=native.DEFAULT_BUILD, chunk=1024):
     out = np.empty((len(x), native.WIDTH), np.float16)
     if not len(x):
         return out
-    keys = np.ascontiguousarray(ctx).view('V19').ravel()
-    order = np.argsort(keys, kind='stable')
-    ordered = keys[order]
-    stops = np.flatnonzero(ordered[1:] != ordered[:-1]) + 1
-    start = 0
-    for stop in (*stops, len(order)):
-        context = _context(ctx[order[start]])
-        for pos in range(start, stop, chunk):
-            ids = order[pos:min(pos + chunk, stop)]
-            out[ids] = native.extend_v3(x[ids], context, dtype='float64', build_dir=build_dir)
-        start = stop
+    lib, _ = native.load_library(build_dir)
+    extend = lib.v3_end_turn_rows
+    ptr, integer = ctypes.c_void_p, ctypes.c_int
+    extend.argtypes = [ptr, integer, ptr, ptr, ptr, ptr, ptr, ptr, integer, ptr]
+    extend.restype = None
+    topology = native._topology()
+    phase = native.PHASES.index('actions')
+    scratch = np.empty((min(chunk, len(x)), native.WIDTH), np.float64)
+    for start in range(0, len(x), chunk):
+        rows = np.ascontiguousarray(x[start:start + chunk], dtype=np.float64)
+        contexts = np.ascontiguousarray(ctx[start:start + chunk])
+        extend(rows.ctypes.data, len(rows), contexts.ctypes.data,
+               *(a.ctypes.data for a in topology), phase, scratch.ctypes.data)
+        out[start:start + chunk] = scratch[:len(rows)]
     return out
