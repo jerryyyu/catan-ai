@@ -1,0 +1,188 @@
+"""Offline-only Apple Accelerate v3 encoder. Fresh immutable float64 serving nets.
+
+Keep NumPy exp on the original score shape and use the same reduction trees
+as the ordered LayerNorm and 24-key softmax probes. Check every score by
+default. Requalify per host, release and BLAS build before disabling checks.
+"""
+
+import ctypes as c
+import subprocess
+import sys
+from functools import lru_cache
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import numpy as np
+
+from scripts.vpto_perf_prod_norm import _SOURCE, normalized_value
+
+_CORE = r"""
+#include <stddef.h>
+
+void center(size_t n, double *x, double scale) {
+    for (size_t r = 0; r < n; ++r, x += 24) {
+        for (int j = 0; j < 24; ++j) x[j] /= scale;
+        double m = x[0];
+        for (int j = 1; j < 24; ++j) if (x[j] > m) m = x[j];
+        for (int j = 0; j < 24; ++j) x[j] -= m;
+    }
+}
+
+void divide24(size_t n, double *x) {
+    for (size_t r = 0; r < n; ++r, x += 24) {
+        double a[8];
+        for (int j = 0; j < 8; ++j) a[j] = (x[j] + x[j+8]) + x[j+16];
+        double sum = ((a[0]+a[1])+(a[2]+a[3])) + ((a[4]+a[5])+(a[6]+a[7]));
+        for (int j = 0; j < 24; ++j) x[j] /= sum;
+    }
+}
+
+#define ACCELERATE_NEW_LAPACK
+#include <Accelerate/Accelerate.h>
+#include <string.h>
+
+static void linear(int n, int k, int m, double *x, double **w, double *y) {
+    cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, n,m,k, 1,x,k,w[0],m,0,y,m);
+    for (int i=0; i<n; ++i)
+        for (int j=0; j<m; ++j) y[i*m+j] += w[1][j];
+}
+
+// Each token stores Q, K, V in three 128-wide blocks, four heads apiece.
+// Read the original strides directly, retaining the final eight aligned queries.
+void before(int n, int width, double *h, double **w, double *qkv, double *s,
+            double *t, double scale, double eps) {
+    normalize(n*24,h,w[0],w[1],eps,t);
+    linear(n*24,128,384,t,w+2,qkv);
+    for (int i=0; i<n*4; ++i) {
+        double *q = qkv + (i/4)*24*384 + (i%4)*32;
+        cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasTrans, width,24,32,
+                    1,q+(24-width)*384,384,q+128,384,0,s+i*width*24,24);
+    }
+    center(n*4*width,s,scale);
+}
+
+void after(int n, int width, int keep, double *h, double **w, double *qkv,
+           double *s, double *t, double *a, double *y, double *f, double eps) {
+    divide24(n*4*width,s);
+    for (int i=0; i<n*4; ++i) {
+        double *v = qkv + (i/4)*24*384 + (i%4)*32 + 256;
+        // Interleave the heads in the output instead of transposing a copy.
+        cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, width,32,24,
+                    1,s+i*width*24,24,v,384,0,a+(i/4)*width*128+(i%4)*32,128);
+    }
+    // Only the global token reaches the final head. The singleton keeps
+    // eight rows to avoid a switch to a different GEMV reduction.
+    if (keep < width)
+        for (int i=0; i<n; ++i)
+            memcpy(a+i*128,a+((i+1)*width-1)*128,128*sizeof(double));
+    int r = n*keep;
+    linear(r,128,128,a,w+4,y);
+    for (int i=0; i<n; ++i)
+        for (int j=0; j<keep*128; ++j) y[i*keep*128+j] += h[(i*24+24-keep)*128+j];
+    normalize(r,y,w[6],w[7],eps,t);
+    linear(r,128,256,t,w+8,f);
+    for (int i=0; i<r*256; ++i) if (f[i]<0) f[i]=0;
+    linear(r,256,128,f,w+10,t);
+    for (int i=0; i<r*128; ++i) y[i] += t[i];
+}
+"""
+
+
+@lru_cache(maxsize=1)
+def _kernel():
+    if sys.platform != 'darwin':
+        raise RuntimeError('requires Apple Accelerate')
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / 'combined.dylib'
+        subprocess.run(
+            [
+                'cc',
+                '-dynamiclib',
+                '-O3',
+                '-fPIC',
+                '-fno-fast-math',
+                '-ffp-contract=off',
+                '-framework',
+                'Accelerate',
+                '-x',
+                'c',
+                '-',
+                '-o',
+                str(path),
+            ],
+            input=_SOURCE + _CORE,
+            text=True,
+            check=True,
+        )
+        lib = c.CDLL(str(path))
+    lib.before.argtypes = [c.c_int] * 2 + [c.c_void_p] * 5 + [c.c_double] * 2
+    lib.after.argtypes = [c.c_int] * 3 + [c.c_void_p] * 8 + [c.c_double]
+    lib.before.restype = lib.after.restype = None
+    return lib
+
+
+def _layer(net, i):
+    arrays = []
+    for key, shape in [
+        ('norm1', (128,)),
+        ('self_attn.in_proj', (128, 384)),
+        ('self_attn.out_proj', (128, 128)),
+        ('norm2', (128,)),
+        ('linear1', (128, 256)),
+        ('linear2', (256, 128)),
+    ]:
+        prefix = f'encoder.layers.{i}.' + key + ('_' if key.endswith('in_proj') else '.')
+        weights = net.wt if len(shape) == 2 else net.w
+        for a, expected in [(weights[prefix + 'weight'], shape), (net.w[prefix + 'bias'], (shape[-1],))]:
+            if (
+                type(a) is not np.ndarray
+                or a.dtype != np.float64
+                or a.shape != expected
+                or not a.flags.c_contiguous
+                or not a.flags.aligned
+            ):
+                raise ValueError('expected aligned contiguous float64 v3 weights')
+            arrays.append(a)
+    # Retain owners even if the original parameter dictionary is replaced.
+    return arrays, (c.c_void_p * 12)(*(a.ctypes.data for a in arrays))
+
+
+def combined_value(net, *, verify=True):
+    model = normalized_value(net, verify=verify)
+    layers = [_layer(net, i) for i in range(4)]
+    lib = _kernel()
+
+    def forward(x):
+        n = len(x)
+        if not 0 < n <= 1024:
+            raise ValueError('expected 1 to 1024 serving rows')
+        h = np.concatenate(
+            [
+                model._lin(x[:, model.tidx], 'tile'),
+                model._lin(x[:, model.pidx], 'player'),
+                model._lin(x[:, model.gidx], 'glob')[:, None],
+            ],
+            axis=1,
+        )
+        h += model.embed
+        if h.dtype != np.float64 or h.shape != (n, 24, 128):
+            raise ValueError('invalid v3 token layout')
+        h = np.require(h, requirements=['C', 'A', 'W', 'E']).reshape(-1)
+        q, s, t, a, y, f = [np.empty(n * 24 * k) for k in [384, 96, 128, 128, 128, 256]]
+        qp, sp, tp, ap, fp = [z.ctypes.data for z in (q, s, t, a, f)]
+        for i, (_, w) in enumerate(layers):
+            width = 8 if i == 3 else 24
+            keep = 1 if i == 3 and n > 1 else width
+            lib.before(n, width, h.ctypes.data, w, qp, sp, tp, model._sqrt_hd, model._ln_eps)
+            z = s[: n * 4 * width * 24]
+            np.exp(z, out=z)
+            lib.after(n, width, keep, h.ctypes.data, w, qp, sp, tp, ap, y.ctypes.data, fp, model._ln_eps)
+            h, y = y, h
+        last = h[: n * keep * 128].reshape(n, keep, 128)[:, -1]
+        scores = model._lin(model._ln(last, 'norm'), 'head')[:, 0]
+        if verify and scores.tobytes() != net._numpy_forward_standardized(x).tobytes():
+            raise ArithmeticError('combined v3 score bytes differ')
+        return scores
+
+    model._numpy_forward_standardized = forward
+    return model
