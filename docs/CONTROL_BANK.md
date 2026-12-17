@@ -132,8 +132,15 @@ read the rows.
 
    Every other overlap still fails. `check_seed_blocks.py` is unchanged and will list these overlaps; the
    declaration's `seed_check` must name each one. `scripts/control_bank.py uses BANK` counts the declarations pinning
-   a bank on every remote branch and fails above K or on a duplicate use index. Run it with the seed check before
-   launch.
+   a bank on every remote ref. It reads them with `check_seed_blocks`' batched Git reader.
+   - **Counting:** identical copies of one declaration count once; distinct declarations count separately, even at
+     the same path.
+   - **Failures (rc 1):** more than K distinct declarations, two distinct declarations sharing a use index, or a use
+     index outside 1..K.
+   - **Fails closed (rc 2):** any Git read failure, including no remote refs, a missing ref, or a missing tree or
+     blob.
+
+   Run it with the seed check before launch.
 2. **Multiplicity.** Screens sharing a bank are not merged into one family. Each keeps its own declared multiplicity
    and alpha. The 1/2 correlation and the clustering figures in section 3 are the documented cost. (The alternative,
    Bonferroni over K + 1 screens, would cost more power than the bank saves.)

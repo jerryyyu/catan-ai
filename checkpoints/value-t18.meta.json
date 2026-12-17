@@ -1,0 +1,879 @@
+{
+ "schema": "catan-value-tiles-v1",
+ "arm": "tiles",
+ "pt_sha256": "f6c1a07342fa196773154dba37a6d4c4fa7021684e5b7c9c14aef6ad102a0009",
+ "npz_sha256": "cbfca521c42e9fbabf22e700a27cfe6ffbdd5e09d59b33ee0985f964925e220c",
+ "source_run": "runs/value-t18-v1 (ultra)",
+ "arrays": {
+  "mean": [
+   1324
+  ],
+  "parity_logit": [
+   456
+  ],
+  "parity_x": [
+   456,
+   1324
+  ],
+  "sd": [
+   1324
+  ],
+  "tidx": [
+   19,
+   116
+  ],
+  "types": [
+   24
+  ],
+  "w:encoder.layers.0.linear1.bias": [
+   256
+  ],
+  "w:encoder.layers.0.linear1.weight": [
+   256,
+   128
+  ],
+  "w:encoder.layers.0.linear2.bias": [
+   128
+  ],
+  "w:encoder.layers.0.linear2.weight": [
+   128,
+   256
+  ],
+  "w:encoder.layers.0.norm1.bias": [
+   128
+  ],
+  "w:encoder.layers.0.norm1.weight": [
+   128
+  ],
+  "w:encoder.layers.0.norm2.bias": [
+   128
+  ],
+  "w:encoder.layers.0.norm2.weight": [
+   128
+  ],
+  "w:encoder.layers.0.self_attn.in_proj_bias": [
+   384
+  ],
+  "w:encoder.layers.0.self_attn.in_proj_weight": [
+   384,
+   128
+  ],
+  "w:encoder.layers.0.self_attn.out_proj.bias": [
+   128
+  ],
+  "w:encoder.layers.0.self_attn.out_proj.weight": [
+   128,
+   128
+  ],
+  "w:encoder.layers.1.linear1.bias": [
+   256
+  ],
+  "w:encoder.layers.1.linear1.weight": [
+   256,
+   128
+  ],
+  "w:encoder.layers.1.linear2.bias": [
+   128
+  ],
+  "w:encoder.layers.1.linear2.weight": [
+   128,
+   256
+  ],
+  "w:encoder.layers.1.norm1.bias": [
+   128
+  ],
+  "w:encoder.layers.1.norm1.weight": [
+   128
+  ],
+  "w:encoder.layers.1.norm2.bias": [
+   128
+  ],
+  "w:encoder.layers.1.norm2.weight": [
+   128
+  ],
+  "w:encoder.layers.1.self_attn.in_proj_bias": [
+   384
+  ],
+  "w:encoder.layers.1.self_attn.in_proj_weight": [
+   384,
+   128
+  ],
+  "w:encoder.layers.1.self_attn.out_proj.bias": [
+   128
+  ],
+  "w:encoder.layers.1.self_attn.out_proj.weight": [
+   128,
+   128
+  ],
+  "w:encoder.layers.2.linear1.bias": [
+   256
+  ],
+  "w:encoder.layers.2.linear1.weight": [
+   256,
+   128
+  ],
+  "w:encoder.layers.2.linear2.bias": [
+   128
+  ],
+  "w:encoder.layers.2.linear2.weight": [
+   128,
+   256
+  ],
+  "w:encoder.layers.2.norm1.bias": [
+   128
+  ],
+  "w:encoder.layers.2.norm1.weight": [
+   128
+  ],
+  "w:encoder.layers.2.norm2.bias": [
+   128
+  ],
+  "w:encoder.layers.2.norm2.weight": [
+   128
+  ],
+  "w:encoder.layers.2.self_attn.in_proj_bias": [
+   384
+  ],
+  "w:encoder.layers.2.self_attn.in_proj_weight": [
+   384,
+   128
+  ],
+  "w:encoder.layers.2.self_attn.out_proj.bias": [
+   128
+  ],
+  "w:encoder.layers.2.self_attn.out_proj.weight": [
+   128,
+   128
+  ],
+  "w:encoder.layers.3.linear1.bias": [
+   256
+  ],
+  "w:encoder.layers.3.linear1.weight": [
+   256,
+   128
+  ],
+  "w:encoder.layers.3.linear2.bias": [
+   128
+  ],
+  "w:encoder.layers.3.linear2.weight": [
+   128,
+   256
+  ],
+  "w:encoder.layers.3.norm1.bias": [
+   128
+  ],
+  "w:encoder.layers.3.norm1.weight": [
+   128
+  ],
+  "w:encoder.layers.3.norm2.bias": [
+   128
+  ],
+  "w:encoder.layers.3.norm2.weight": [
+   128
+  ],
+  "w:encoder.layers.3.self_attn.in_proj_bias": [
+   384
+  ],
+  "w:encoder.layers.3.self_attn.in_proj_weight": [
+   384,
+   128
+  ],
+  "w:encoder.layers.3.self_attn.out_proj.bias": [
+   128
+  ],
+  "w:encoder.layers.3.self_attn.out_proj.weight": [
+   128,
+   128
+  ],
+  "w:glob.bias": [
+   128
+  ],
+  "w:glob.weight": [
+   128,
+   20
+  ],
+  "w:head.bias": [
+   1
+  ],
+  "w:head.weight": [
+   1,
+   128
+  ],
+  "w:kind": [
+   3,
+   128
+  ],
+  "w:norm.bias": [
+   128
+  ],
+  "w:norm.weight": [
+   128
+  ],
+  "w:player.bias": [
+   128
+  ],
+  "w:player.weight": [
+   128,
+   27
+  ],
+  "w:pos": [
+   24,
+   128
+  ],
+  "w:tile.bias": [
+   128
+  ],
+  "w:tile.weight": [
+   128,
+   116
+  ]
+ },
+ "params": 555009,
+ "epoch": 0,
+ "val_bce": 0.45923739702626776,
+ "epochs": null,
+ "train_identity": {
+  "original": {
+   "identity": "357454ad9f771952b02214b8efc4ee95aa0254efb9720b00368d7b460d6111fd",
+   "arrays_sha256": "48728ccdea17d682fedf50b3e01619adfdd561d5efd2a056d7f081fb639d861d",
+   "done_sha256": "b3f19f7b636aa8f4e0846cf3e6eaa2f2602800c112ab8c725c5fba02d41c27a8"
+  },
+  "onpolicy": {
+   "identity": "a76c571d8551e528dfb40faf4e57edf050943318830b6da54e9194416b1b9f25",
+   "arrays_sha256": "8790100db9f0ca77c00e7227f7ad20614604315f427603c3cc63c82567ba2795",
+   "done_sha256": "0def7a526eb0c198780057948aaf0a4175f97cf25cd4e55b9cd79a3dd2707602"
+  },
+  "t13": {
+   "identity": "b9d30fd7871c966ba1260320b7c85b0321766d37658445f9faccd141f697cf4c",
+   "arrays_sha256": "dbe3335fc23c4e1003436c693834c5f9118f5ef89b3363f0e23889e08c3b324a",
+   "done_sha256": "bbed2a2f5146c31ad2e3e3852102d362af9c8f769c3e0e50ba31b86fd2d8f5ea"
+  },
+  "t10": {
+   "identity": "3f6cfd54406f421d8bf70f54452a50c2dd52d8d2afe4392ed3c7e44bd4c2cc1d",
+   "arrays_sha256": "cfc738ba1ec557d07a02767d1d4d5e5ce8f9db91bc4e43df11747d6d98fa913f",
+   "done_sha256": "1c273d59e0dca1ff2efe23b90721f2107dd47454368e807007443976569d896a"
+  },
+  "t14a": {
+   "identity": "0e97c46e5c42913ac04b32e6851a69af2c87e26af35846e998469c759b4687f8",
+   "arrays_sha256": "4747d5772415f7218e4a142edc6e532eaa84a67c8ec15c41970bed12fa5b6ad0",
+   "done_sha256": "cc45c92acdaf70c5608f797ce2e5505b021a16f5211ab5b8efdad1d704e7a76a"
+  },
+  "t14b": {
+   "identity": "5790a393231c744ac7a6c373d3fe89151f6943734f37b5ed296e10a1e570c91d",
+   "arrays_sha256": "4e7e4152f2155a1fb1ff5cf0b00384700add1e61e2c0d8919224e0622fc3040b",
+   "done_sha256": "af52e1edd817476b702506c986ceb8f2885942dc1f604d1883135eca34bad932"
+  },
+  "catanrl": {
+   "identity": "ecf33be9df53b7b945aa3905c3c30c16a85cd176534643afae8b2f3d57726654",
+   "arrays_sha256": "92fc34a5be3a6f3051fdc1c85716da1c3520c4818780a9fc849c4982173b324a",
+   "done_sha256": "7ca4e4ad6a10c245e6634351743cd30d3fbc29074cca5557cb062a321d7e807e"
+  },
+  "catanrl_all": {
+   "identity": "15f34070f900c4a4716f20d77b3da4631c6d1b0f331aab5ea01957851cea4ef1",
+   "arrays_sha256": "286fbfe5027aee437cdfa8b50831f8d413c23a8ca1d53c1e67436766b5ac29e6",
+   "done_sha256": "52a8fe7a17c444d26f7e6a4394c61c3856b2620a3d587f1b655328ee15ce2591"
+  },
+  "gs": {
+   "identity": "10e91a62dc1b00445a20e78bfbcb22b2490070da5442d3a29a9d2779413296a0",
+   "arrays_sha256": "93426e49df16a1ba5b83890031e9e78c072e8c3181a3126a13d0604f6f5a0389",
+   "done_sha256": "587dabb71cc223bd1e0d01d847cab356a87ac5bcb130e29e6c8d812680461853"
+  },
+  "openhex": {
+   "identity": "938dec70992b83794a32e34f13b79edbe466a9272e062495193bacabce0b4f70",
+   "arrays_sha256": "c30db1e76cf0aa97c61a407484f5a3fcd4e7e7decbf76a96b96219e9d711b90b",
+   "done_sha256": "ef373055a3c404b3d8195b1883d15469e1f4aa4cb83c8a52d34a400776130a6e"
+  }
+ },
+ "train_seconds": null,
+ "config": {
+  "name": "value-t18",
+  "status": "ready",
+  "status_note": "Declared 2026-12-15 before any t18 training, after t17w's offline gate PASS and the combined R16 screen (#467) FAIL of t16/t17/t17w. Every precondition exists (openhex-replay-full-value DONE sealed and pinned below, t15c.pt and t16.pt on ultra, t17w.pt on ultra); ready 2026-12-15 ~22:00 ET after Codex PASS on a0ec96b (https://github.com/jerryyyu/catan-ai/pull/472#issuecomment-7757387605); Jerry 2026-12-15: yes to queuing it. Runs alone on ultra with Darkbloom paused (memory_note), after the launch copy of the replay root (launch).",
+  "stage": "offline gate (T18: t17w's warm start from the served t15c, one joint pass over the full t17 mix plus the OpenHex strong-table replay value rows at a modest declared weight)",
+  "decision": "Jerry 2026-12-15: yes to queuing a t18 value arm, shengji-style warm start from t15c on the full t17 mix plus the OpenHex strong-table replay value rows (#468), with an explicit forgetting check.",
+  "evidence": {
+   "shengji": "~/Projects/shengji AI_POLICIES.md lines 296-302 and docs/atlas_v2/atlas_v2.html (release table rows 24 RT4 and 25 RT5; AI_POLICIES.md lines 94-95 carry the same rows): RT4 = warm from the all-data model, one joint pass over RT2's 39.76M-row mix plus every UT-GEN2 row of the 500k-round cut, then the head polish; confirmed +0.0612 [+0.0510, +0.0712] vs release 54 as served. On the same new cut: warm with replay of the full old mix +0.0355 [+0.008, +0.064] vs fine-tune on the new rows alone +0.008 [-0.0185, +0.0345] (null). RT5 again warm from the served release-55 model, polished and selected at epoch 7: +0.04745 confirmed. Earlier warm-started generations on a weak base were null.",
+   "t17w": "experiments/value-t17w.json (#465, Codex PASS 227d684): warm from t15c, 1 joint epoch at lr 3e-4 over the 37.5M-row t17 mix. Offline gate PASS (ultra runs/value-t17w-v1/t17w-gate.json sha256 97215fcb...): vs t16 every native diff within [-0.0004, -0.0001], gs +0.0058; train 653 s, peak RSS 61.08 GB. It matched t17-scratch (7,822 s) at ~1/12 the training time.",
+   "r16_screen": "Combined R16 screen (#467): R16+t16, R16+t17 and R16+t17w all FAILED in play vs R16 (-0.3 to +0.1 pp). On v2 encoding with self-play, catanrl and GoodSettler rows the value net looks plateaued; the replay rows are a different distribution (strong outside bots: puffer, daddy-o, Quo, HexN, GoodSettler).",
+   "oh_forgetting": "OH1/OH2 (experiments/value-oh1.json, value-oh2s.json, value-oh2b.json; arena #139): fine-tunes of T9/t12 on all-table OpenHex rows at ~50% of the fit mix (oh1a: OpenHex + an equal on-policy sample; oh1b: OpenHex only) gained OpenHex test AUC (+0.008 to +0.010) but lost native AUC (-0.004 to -0.010; ultra runs/value-oh2-v1 gates) and failed in arena. t18 therefore keeps full replay of every t17 root and gives the replay rows a small share of the loss (weight_note), and gates forgetting explicitly vs t15c."
+  },
+  "init": {
+   "arm": "t15c",
+   "declaration": "value-t15c.json",
+   "pt": "value-t15c-v1/t15c.pt",
+   "pt_sha256": "dce6ef54d6db923b0b4d42462347261780f0d99cad91f26e2eb754e3e84983aa",
+   "npz_sha256": "e4781540472d6ea5e830e7102cd00ebe7688455c78af0157fd9269680ebee5a9",
+   "choice": "t15c, the SERVED value net, as value-t17w.json (same pin). t16 stays the gate control and t15c is also the forgetting baseline: the question is whether adding the replay rows to t17w's pass moves t15c without costing native play.",
+   "check": "scripts/value_arms.py load_init refuses an init whose sha256 differs from pt_sha256, or that is not a full non-smoke t15c checkpoint trained under value-t15c.json (byte-equal config). The checkpoint records init_from_sha256 = pt_sha256 and value_arms_gate refuses a t18 checkpoint that does not.",
+   "note": "loaded at t15c's own size (the t12s tiles size) with its standardization (mean, sd), as t15a/p15w load their reference"
+  },
+  "reference": {
+   "pt": "value-t12-v1/t12s.pt",
+   "pt_sha256": "570f2b3db7d51c02ab67ecb16c890b06bd8507a0e1f186b05d332f42d89bbb6e",
+   "npz_sha256": "ce4d40a8f3fced3ef6fee01082f67c4a50dfc12e1e3374818588cbcad26a7b3e",
+   "note": "the served t12s (src/catan_ai/value_arms_serving.py T12_ARMS['t12s'] pt sha; RELEASE_NPZ['t12s'] npz, the value net of the served P1+E+T+t12s, release row 12, and of T14's producing policy). t15a warm-starts from it (weights, size and standardization); every arm is gated against it on the same rows."
+  },
+  "out_dir": "value-t18-v1",
+  "storage": "compact-u8f16",
+  "storage_note": "as value-t17.json: compact-u8f16. The replay root's integer columns (1,218; columns sha256 e1040a06...) equal the t17/t17w global set recorded in their train receipts (same sha256), checked locally 2026-12-15 on both replay splits, so the storage layout and ~1,430 B/row are unchanged.",
+  "roots": {
+   "original": {
+    "shards": "value-v2-100k-shards",
+    "declaration": "value-v2-100k.json"
+   },
+   "onpolicy": {
+    "shards": "value-v2-tiles-shards",
+    "declaration": "value-v2-tiles.json"
+   },
+   "t13": {
+    "shards": "value-data-t13-shards",
+    "declaration": "value-data-t13.json"
+   },
+   "t10": {
+    "shards": "value-v2-t10-shards",
+    "declaration": "value-v2-t10.json"
+   },
+   "t14a": {
+    "shards": "value-data-t14a-shards",
+    "declaration": "value-data-t14a.json"
+   },
+   "t14b": {
+    "shards": "value-data-t14b-shards",
+    "declaration": "value-data-t14b.json"
+   },
+   "catanrl": {
+    "shards": "value-data-catanrl-tiles",
+    "declaration": "value-data-catanrl-tiles.json"
+   },
+   "catanrl_all": {
+    "shards": "value-data-catanrl-tiles-all",
+    "declaration": "value-data-catanrl-tiles-all.json",
+    "validation_games": 0
+   },
+   "gs": {
+    "shards": "value-data-gs",
+    "declaration": "value-data-gs.json",
+    "pin": {
+     "arrays_sha256": "c527c4c682ef47fb28beee66197164c1142fc5aae5e34320bbb8f772539419b0",
+     "done_sha256": "587dabb71cc223bd1e0d01d847cab356a87ac5bcb130e29e6c8d812680461853"
+    },
+    "rows": {
+     "train": 2112605,
+     "test": 111442
+    }
+   },
+   "openhex": {
+    "shards": "openhex-replay-full-value",
+    "declaration": "openhex-replay-data.json",
+    "declaration_root": "full",
+    "validation_games": 0,
+    "pin": {
+     "arrays_sha256": "83373c250d4ab8fc9fc7c73a3b77bf5d69e863bcf4a9423746d590f71e14bcea",
+     "done_sha256": "ef373055a3c404b3d8195b1883d15469e1f4aa4cb83c8a52d34a400776130a6e",
+     "openhex_commit": "77febb9ff7c16335ec4e2d79009129a834ca400d"
+    },
+    "rows": {
+     "train": 124959,
+     "test": 23679
+    },
+    "games": {
+     "train": 1916,
+     "test": 364,
+     "train_with_rows": 1895,
+     "test_with_rows": 359
+    },
+    "train_arrays_sha256": "c30db1e76cf0aa97c61a407484f5a3fcd4e7e7decbf76a96b96219e9d711b90b",
+    "note": "#468 (Codex PASS a6a993e, status ready at 7c224ef): 2,280 public OpenHex 4p strong-table games replayed natively, encoder v2, t15c/t16 catanrl row format with bot/seat/turn tags. experiments/openhex-replay-data.json here is byte-identical to 7c224ef's (sha256 2ab57a1a...). validation_games 0: the 1,916 train games are all fit rows (as catanrl_all); the replay root is never a selection root and with one epoch selection is trivial. The split is by game (the declaration's split_rule): no game has rows on both sides. The game and test id digests (1162d32a..., 4dec02d1...) are bound through declaration_root: the sealed config's roots entry must equal roots.full's games, game_ids_sha256, test_ids_sha256 and index_offset."
+   }
+  },
+  "roots_note": "value-t17w.json's roots byte for byte plus openhex (the full replay value root, pinned by its sealed DONE.json).",
+  "selection": [
+   "original",
+   "onpolicy",
+   "t13",
+   "t10",
+   "t14a",
+   "t14b"
+  ],
+  "selection_note": "the epoch is chosen on the same native validation rows as t15s (the last 5,000 train games of each native root); catanrl validation rows (its last 5,000 train games) are held out of the fit but never choose the epoch",
+  "common": {
+   "optimizer": "adamw",
+   "learning_rate": 0.0007,
+   "weight_decay": 0.05,
+   "schedule": "cosine",
+   "warmup_fraction": 0.03,
+   "augment": "one of the 12 hex symmetries per row per batch (encoder-v2 permutation applied before any structuring)",
+   "epochs": 12,
+   "batch": 4096,
+   "validation_games": 5000,
+   "seed": 0,
+   "epoch_selection": "lowest validation BCE of P(I win) on the last 5,000 train games of every selection root; never test"
+  },
+  "arms": {
+   "t18": {
+    "purpose": "t17w plus the OpenHex replay rows: t15c's weights and standardization, one joint pass (1 epoch) at lr 3e-4 over every t17 root (full replay) and the 124,959 openhex train rows at loss weight 4",
+    "data": [
+     "original",
+     "onpolicy",
+     "t13",
+     "t10",
+     "t14a",
+     "t14b",
+     "catanrl",
+     "catanrl_all",
+     "gs",
+     "openhex"
+    ],
+    "init_from": "init",
+    "weight": {
+     "openhex": 4.0
+    },
+    "common": {
+     "learning_rate": 0.0003,
+     "epochs": 1
+    }
+   }
+  },
+  "weight_note": "openhex weight 4.0, every other root 1.0 (scripts/value_arms.py weight: the batch loss is sum(w*bce)/sum(w)). Fit rows: 36,568,395 (t17w) + 124,959 = 36,693,354; the replay share of the loss mass is 4*124,959/(36,568,395+4*124,959) = 1.35% (0.34% unweighted), about a quarter of gs's ~5.8% row share (2.11M of 36.57M) and ~1/37 of oh1a's ~50% OpenHex share, which forgot. Each replay row counts as four native rows in one pass: enough to move a 125k-row distribution inside a 36.7M-row epoch, small enough that the native mix still sets the gradient. Fixed before training; not tuned after the gate.",
+  "bot_weight": {
+   "used": false,
+   "note": "Not used. Per-bot weights from TRAIN-split win rates would rest on 13-131 seats per bot (DONE.json bots; e.g. puffer-4p-v2n 7/29) and need new loader code; the strong-table filter already selects the games. Every seat of every kept table trains at weight 4, including catanai-* seats."
+  },
+  "recipe_note": "value-t17w.json's recipe unchanged: AdamW, weight decay .05, cosine with 3% warmup of one epoch (~8,960 steps), batch 4096, one of 12 hex symmetries per row per batch, seed 0, peak lr 3e-4, 1 epoch, t15c's standardization (mean, sd). Only the openhex root and its weight are added.",
+  "head_polish": {
+   "status": "not declared here (follow-on)",
+   "note": "shengji follows the joint pass with a head polish (RT4, RT5 'polished and selected at epoch 7') on a seeded sample. scripts/value_arms.py has no head-only (frozen trunk) mode; the tiles net's readout is norm + head (arch_bakeoff). Building one is a new feature, so stage B is a separately declared follow-on after this stage A's gate, with epoch selection on the same native validation rows."
+  },
+  "gate": {
+   "reference_note": "t18 vs the served t12s on the same rows exactly as value-t17w.json (tests, all_arms, capacity), plus t18 vs t16 (the matched control, unchanged) on every native test root, plus the forgetting check vs the init t15c on every native test root; game-clustered bootstrap, 1000 resamples, seed 31, one-sided 1st-percentile lower bound (scripts/value_arms_gate.py, unchanged settings).",
+   "tests": {
+    "original": -0.005,
+    "onpolicy": -0.005,
+    "t13": -0.005,
+    "t10": -0.005,
+    "t14b": 0.0
+   },
+   "all_arms": {
+    "original_test_lcb_gt": -0.005,
+    "onpolicy_test_lcb_gt": -0.005,
+    "xeval_margin": 0.002,
+    "xeval": "scripts/cross_eval_arch.py on runs/pv2-test-v2 (both receipts from this tree, no TTA, corpus recomputed): new pick - served >= reference pick - served - margin, new receipt eligible"
+   },
+   "capacity_arms": {
+    "arms": [
+     "t18"
+    ],
+    "gain_root": "t14b",
+    "gain_lcb_gt": 0.0
+   },
+   "control": {
+    "arm": "t16",
+    "declaration": "value-t16.json",
+    "tests": {
+     "original": -0.005,
+     "onpolicy": -0.005,
+     "t13": -0.005,
+     "t10": -0.005,
+     "t14b": -0.005
+    },
+    "note": "non-inferiority on all five native test roots: AUC(t18) - AUC(t16) lower bound > -0.005 on each (the T15/T16/T17 margin). t16 is the gate control, not the init: t18 starts from t15c, so this also asks whether one joint pass from the served net is at least as good as t16's from-scratch fit on the same native rows.",
+    "pt_sha256": "d342fcafea4768f929dac0eba07bc17c93c3ab1741aa0417490fffda63fcbdd1",
+    "receipts": {
+     "note": "ultra runs/value-t16-v1 (t16 trained at source revision 7c999f2, config_sha256 4b4fb579... = value-t16.json here); t16-gate.json pass: true. scripts/value_arms_gate.load_control refuses a control .pt whose sha256 differs from pt_sha256.",
+     "t16-train.json": "248bae7a8ad1d544ec54e1bf8641df6407a69ea91fb1d4bc62c7d9d2ca23404f",
+     "t16-gate.json": "d1d13ea63dfb20f57b2d5d1037105f2e60ba35e8996005b51bbfd84c0ea79f1b",
+     "t16-t14b-check.json": "b1cbce3a0556c2a4c10d73ee5443d41568ec4d4540da8d553347670fb5fdb662",
+     "t16-xeval.json": "4addd4d0fe7f2c7967718d2080caacdd436ae39096d3a593dc854541b3fce4e3",
+     "reference-xeval.json": "1a72a45b121468acf8a1d5ace54ba397b617a5cbdc6082c8de37cc3be466672a"
+    }
+   },
+   "reported_tests": [
+    "catanrl",
+    "gs",
+    "openhex"
+   ],
+   "reported_note": "catanrl, gs and openhex tests reported descriptively vs t12s and vs t16, never gated; openhex again on the subsets. The openhex test is from the same public archive as the train rows but split by game; it can make no strength claim.",
+   "selection": "t18 goes to a live screen only if it passes every check here (t12s tests, all_arms, capacity, non-inferiority to t16 and the forgetting check vs t15c on all five native tests). The openhex AUC and the t17w comparison never decide it. Fixed now.",
+   "reported": [
+    "test AUC, log loss, ECE10 on every native test root, the catanrl test and the gs test",
+    "paired AUC differences vs t12s and vs t16 with their lower bounds",
+    "params, chosen epoch, train seconds, peak RSS, the storage block (integer columns and digests, bytes per row)",
+    "paired AUC differences vs t17w (compare block) or 'pending'",
+    "init_from_sha256 (must equal init.pt_sha256; the gate refuses otherwise)",
+    "forgetting parts vs t15c on every native test",
+    "openhex subset parts (all/unconsulted/unconsulted_no_probe) vs t12s, t16, t15c and t17w"
+   ],
+   "on_fail": "recorded; t18 is not screened; the release keeps its value net",
+   "on_pass": "not a promotion: it makes t18 eligible for a separately declared R16 + t18 vs R16 screen (screen_sketch).",
+   "compare": {
+    "arm": "t17w",
+    "declaration": "value-t17w.json",
+    "tests": [
+     "original",
+     "onpolicy",
+     "t13",
+     "t10",
+     "t14b",
+     "catanrl",
+     "gs",
+     "openhex"
+    ],
+    "receipt": "t17w-gate.json",
+    "pt_sha256": "fe6641573efe46871bc3721e8af46b950f1832d4469c10eb0871d3fe2c738eb4",
+    "note": "DESCRIPTIVE ONLY, never a check: t18 vs t17w (same init, recipe and rows without openhex) on every native test, catanrl, gs and openhex: the isolated effect of the replay rows. t17w.pt on ultra runs/value-t17w-v1 is pinned (sha256 fe664157..., hashed read-only 2026-12-15); load_arm refuses another file."
+   },
+   "forgetting": {
+    "arm": "t15c",
+    "declaration": "value-t15c.json",
+    "pt_sha256": "dce6ef54d6db923b0b4d42462347261780f0d99cad91f26e2eb754e3e84983aa",
+    "tests": {
+     "original": -0.005,
+     "onpolicy": -0.005,
+     "t13": -0.005,
+     "t10": -0.005,
+     "t14b": -0.005
+    },
+    "note": "explicit forgetting check (OH1/OH2 lesson): AUC(t18) - AUC(t15c) lower bound > -0.005 on each of the five native test roots, each a forgetting_<root>_auc check. t15c is loaded from its pinned checkpoint (the init pin) and checked as a full t15c under value-t15c.json with its training roots (load_arm)."
+   },
+   "subsets": {
+    "id_lists": {
+     "consulted": {
+      "declaration": "openhex-replay-data.json",
+      "path": [
+       "oh1_history",
+       "reused_dev_evidence",
+       "consulted_test_ids"
+      ],
+      "count": 291,
+      "sha256": "cd274431838ac436b71977c23b0d33094fe8133ff4e75d0af120c6ebafe9e348"
+     },
+     "probe": {
+      "declaration": "openhex-replay-data.json",
+      "path": [
+       "parity",
+       "game_ids"
+      ],
+      "count": 40,
+      "sha256": "f7e631124cabc540663f0263bd86e66de8152c38ac68b7e9d699c331c531adff"
+     },
+     "gs_fidelity": {
+      "declaration": "value-t18.json",
+      "path": [
+       "gate",
+       "gs_fidelity_games",
+       "ids"
+      ],
+      "count": 241,
+      "sha256": "c625c593c450013389254142df658a85beeea89764f567a9f94b68612cf7c4ec"
+     }
+    },
+    "roots": {
+     "openhex": {
+      "all": {
+       "label": "reused DEV: all 364 replay test games; 291 were consulted by the OH1/OH2/P1OH gates and 30 are GoodSettler fidelity games",
+       "exclude": []
+      },
+      "unconsulted": {
+       "label": "the 47 test games that no earlier gate consulted and that are not GoodSettler fidelity games (73 unconsulted minus 26 fidelity)",
+       "exclude": [
+        "consulted",
+        "gs_fidelity"
+       ]
+      },
+      "unconsulted_no_probe": {
+       "label": "the 40 test games left after also dropping the 7 R14 probe/parity games of the 2026-12-15 value probe from the 47 (descriptive; the probe games are not a Codex exclusion)",
+       "exclude": [
+        "consulted",
+        "gs_fidelity",
+        "probe"
+       ]
+      }
+     }
+    },
+    "note": "Reported only, never a check. Each subset reports t18 vs t12s (vs_ref), vs t16 (vs_control), vs t15c (vs_forgetting) and vs t17w (vs_compare). Codex's #468 conditions: the 291 consulted games are reused DEV evidence and stay labelled so; the GoodSettler fidelity games (gs_fidelity_games, 30 in the test split) stay out of any independent strength claim, so both unconsulted subsets drop them. The probe list (the 40 R14 parity games of the 2026-12-15 value probe; 8 test, 32 train) is kept as a separate descriptive cut. Five test games were not replayable (playerLeft) and have no rows."
+   },
+   "gs_fidelity_games": {
+    "source": "PR #452 (codex/goodsettler, merged) GoodSettler fidelity receipt, runs/gs-fidelity8 in the catan-ai-codex-goodsettler worktree (games.jsonl sha256 2008a053..., summary.json sha256 83f875db..., top-1 agreement 0.9618 in sample; experiments/goodsettler-fidelity-v1.json): every OpenHex 4p archive game with a GoodSettler seat used to check the local GS bridge. The receipt is local; its game ids are copied here.",
+    "count": 241,
+    "sha256": "c625c593c450013389254142df658a85beeea89764f567a9f94b68612cf7c4ec",
+    "in_replay_root": {
+     "full_train": 211,
+     "full_test": 30,
+     "full_test_consulted": 4,
+     "full_test_unconsulted": 26,
+     "pilot_train": 36,
+     "pilot_test": 4
+    },
+    "note": "Codex's #468 condition ('40 byte-identical GS fidelity games (36 train, 4 test). Keep that archive out of independent strength claims for derived models') counted the pilot root's 300 games; the full root holds all 241 fidelity games, each byte-identical to the harvested replay (sha256 checked 2026-12-15: 241 same, 0 differ). They train like any other row. ANY later strength claim on a model trained on this root (t18 or a successor) must exclude all 241, including the pilot's 40.",
+    "ids": [
+     "00455ad011484624",
+     "0192432c17d94c0a",
+     "01e4ef48bf374233",
+     "0473f100044e4015",
+     "04bc2b42542a48ce",
+     "057c526adfad4516",
+     "07d3daf707014b6d",
+     "09362ab672cc4463",
+     "0abd0f36b52b4f42",
+     "0ae242859aa94170",
+     "0b86837fd151405a",
+     "0bac8e19711944d4",
+     "0c6cd6f188614436",
+     "0c7a0da5a0d24114",
+     "1046c2ba3f6d486b",
+     "12c10cc6d115422e",
+     "13aa199a28f7449b",
+     "13b3cdf6ba4b448d",
+     "144b2f0b6caa447e",
+     "16689459b01e4aa1",
+     "16a94b49b2fa4a1a",
+     "1729750405724e24",
+     "1738f0fd1e0d4874",
+     "1777304e8c974b37",
+     "177f916bfafe4fa6",
+     "188bd83e06144b92",
+     "190b50f4b06141ad",
+     "195b9c4e509d47c5",
+     "1c80b66aba1c4c92",
+     "1f45d690c57c4f90",
+     "20793c60b5fa464d",
+     "2132ae2fbba64803",
+     "221e8d61b6d34432",
+     "228df8cf11204d17",
+     "22d554b81ff84ca7",
+     "24534664a51e4e89",
+     "2467a0f203e44cf8",
+     "2491c9fa3930419c",
+     "262a8d9a5b2e4bfe",
+     "26329a61d4694b81",
+     "27f797bbe2ab47cf",
+     "28c645e69a2145ec",
+     "2934d6a09fe4468b",
+     "2a437938fdb544d3",
+     "2b7c56e8bfdc4ea6",
+     "2c337a3a9b194d57",
+     "2dbd0705596541e2",
+     "2ea41edcd2904e0e",
+     "2f59facbcf974a6d",
+     "30001abbbdd04cf6",
+     "305a73a0d4bd4d13",
+     "3281c0e922c0426c",
+     "33594ae403d14c2e",
+     "3401984ce53e4955",
+     "3730b5907cb54080",
+     "377d413385ac4948",
+     "378aca0405be440e",
+     "37bcf6cfe7494531",
+     "38a53a5a1a7c4f49",
+     "3b0673190ed2430a",
+     "3c6a181a8f13410e",
+     "3d06ecd844294434",
+     "3d4c2c8faafb440e",
+     "3e34064607d74ae6",
+     "40b31743dd4e497a",
+     "418b329b826a4c58",
+     "41ab6fa064454602",
+     "42dc7da6b82b4465",
+     "4379cfef42414f9f",
+     "43edbc1692ea4ea0",
+     "442c8a74c4964494",
+     "44b4adef19fe46e6",
+     "44b7fe3811434f79",
+     "44ecc493a7f54205",
+     "4579552e5f2a4cce",
+     "46f2a4605b2242e3",
+     "479f5f71a0cd4a0a",
+     "4bc95cf4262a4e52",
+     "4c14abdc6d3e4158",
+     "4c38d3ef89254785",
+     "4d3b8c70578a4a2a",
+     "4d6e7f8cba0f4c8f",
+     "4dfbae8dc9b64a75",
+     "527d7b2ed87c4d6b",
+     "52bc18900e544bdc",
+     "53ae6cf2ddf04504",
+     "5480ecc66c7b4a70",
+     "557db2e044294300",
+     "55b9201c10eb40a6",
+     "56e71f3b472543e9",
+     "57adcc200edd4fb4",
+     "58f9db0148084186",
+     "5910afb58e71431b",
+     "59d0333bc1804670",
+     "59d6a0ca9fc34853",
+     "59deff737bc94f0a",
+     "5b23c05dbc2545a0",
+     "5b64e872118740b6",
+     "5ba8fd796a784a17",
+     "5f67e5c4dd5c404d",
+     "61b5a32b6d0e4a48",
+     "622cc7ca691343ae",
+     "62b0b88238624b42",
+     "63cc5b74e842449f",
+     "6433cd1b168e43fc",
+     "64942704c84644c8",
+     "668bb16d7a954840",
+     "6729e8c8609842cd",
+     "676d79d10c5041c5",
+     "67fc962042924227",
+     "68d99a2976de4323",
+     "68dd72e236ed4520",
+     "6ab0eb9558f44801",
+     "6c807ff735334394",
+     "6f57e111595e4639",
+     "6fd5480e083b4a76",
+     "72b1bd40a9ab40ea",
+     "72bc8be4c5704a4e",
+     "731276a28dcb4eb9",
+     "73dbf0ace1924b99",
+     "7448546d97c94e53",
+     "7488e74d560b461b",
+     "754b0367cc8640e2",
+     "75e431e53e454d4b",
+     "764981a61f3b4446",
+     "7790a629493942b5",
+     "78f53e63b9204d0d",
+     "7c4da211649f41b9",
+     "7e3f790783ec4f42",
+     "7ea4504ef61a4762",
+     "7fcb70ef497642f7",
+     "801e31298c71440d",
+     "80beb4e1ff56488a",
+     "83233f1fcc594cfb",
+     "8370a7ae97884bd4",
+     "85703b3b633347bc",
+     "85c108e1d54146c7",
+     "8616846bd6034981",
+     "88011d787f5140de",
+     "897624e67a444bc4",
+     "8a133a81381f4de1",
+     "8a8d5c18821a4cce",
+     "8bb2e9e491724040",
+     "8d956b247b814c69",
+     "9177e379f42d40b2",
+     "92ae9a2f60084053",
+     "932665339b5c4916",
+     "943f69d2d06541a3",
+     "94e0d9455894419f",
+     "957fc2089d1e430b",
+     "96d937a6178c41af",
+     "974f40fa397443bd",
+     "97bdf50bff5c4a96",
+     "97d8d682da7b4775",
+     "9be3addff90044a9",
+     "9c5d3b29389747b8",
+     "9d01fe292a6d4318",
+     "9d39faad27334758",
+     "9d7cd62a1d6c4575",
+     "a2461ca65d2f456b",
+     "a29c5050262442df",
+     "a400934a6da5489b",
+     "a524b4f185c0479a",
+     "a940bbcddebb45cf",
+     "a9d72026684c447b",
+     "aa00afbe230b442c",
+     "aa0e1cd1cf0040f5",
+     "aadd66daf2ec4d1b",
+     "b1089557c55f4d30",
+     "b1981bbaf11d4150",
+     "b2d384d5c6e04b56",
+     "b2fcbb0d62324b43",
+     "b3088cafa2bc4587",
+     "b4a2af70b84243b9",
+     "b651c39eaf124637",
+     "b69650889c894d5e",
+     "b6b4669737724c9f",
+     "b71511725daf4e11",
+     "b778fa67251a4b00",
+     "b7cc9655ae5640bf",
+     "babd621ac9e14eb2",
+     "bb700929f59744f8",
+     "bc5b4b9779694894",
+     "bd0e90949bbb477e",
+     "bd2483c23a9844c5",
+     "bec48f80059c4d14",
+     "bee1132c9dd84c1d",
+     "c07982179b9449f4",
+     "c2136fed001f40df",
+     "c34d8ae2a1d04661",
+     "c3c4be1978d2482a",
+     "c4df0a40e68e4fea",
+     "c5d9a9f004734a1a",
+     "c89505ae5bba418f",
+     "c8fbe1b84cc041d7",
+     "cb13edf7f2a146ae",
+     "cd48fec4490f4e12",
+     "ce11eaa53d6242a9",
+     "ce5e21357b1643f9",
+     "ce71ab0f5bb94ff1",
+     "d091a31632794fbe",
+     "d602c940fa9c4175",
+     "d63c5d3257cf4f76",
+     "d6aad8a886324371",
+     "d7995d00861843d2",
+     "d80bdf4528c544b6",
+     "d842e1c146c242e9",
+     "d900276984b64a02",
+     "d9443e94c91646e4",
+     "d9c0ee0ffac944c4",
+     "da2f1ee92bc94371",
+     "db6b297fbddf4c80",
+     "dcca6397a45f44f3",
+     "dcea468136e94323",
+     "dd03d63f791a4354",
+     "debc7170a6cb4a28",
+     "dee8636b85014fc2",
+     "e09189b345ea4eea",
+     "e1670934421c4e53",
+     "e25b61e2a2c24584",
+     "e405d97196a24e9b",
+     "e651b77d0c084b8f",
+     "e6eda96fcf624954",
+     "e763dadb82384648",
+     "e942e5ebb12d4767",
+     "e9efa4438cb14cf4",
+     "ec2ed8ee14fb4cc4",
+     "ec7ff963e6d646e2",
+     "ed6e6e2de4b14ede",
+     "ef03862f785a46e7",
+     "f12d48710b6e4828",
+     "f142b5184f034b3f",
+     "f200c53a095a4f35",
+     "f3662898d5dc4950",
+     "f57eed4e89084dd5",
+     "f6b1d6f9c1da4b4d",
+     "f7f9e8f926e245e9",
+     "fa47f4c4950942c3",
+     "fa56ea90b03c4fd7",
+     "fdfb829c063f4769",
+     "fed419ca6fbe476f"
+    ]
+   }
+  },
+  "launch": {
+   "copy_root": "Step 0, at launch, not now: copy the sealed root from the Mini to ultra read-only: rsync -a ~/Projects/catan-ai-replays/runs/openhex-replay-full-value/ ultra:~/catan-rank/runs/openhex-replay-full-value/; then on ultra shasum -a 256 DONE.json must equal roots.openhex.pin.done_sha256 (ef373055...), and chmod -R a-w the directory. value_arms.check_roots then rechecks the pin and iter_shards every shard digest before any step.",
+   "done_sha256": "ef373055a3c404b3d8195b1883d15469e1f4aa4cb83c8a52d34a400776130a6e",
+   "target": "ultra:~/catan-rank/runs/openhex-replay-full-value"
+  },
+  "order": "ultra, alone: (0) launch.copy_root; (1) python scripts/value_arms.py --config experiments/value-t18.json --arm t18 --runs ~/catan-rank/runs --out ~/catan-rank/runs/value-t18-v1 --device mps, launched through scripts/cython_run.py, with Darkbloom paused and nothing else on ultra; (2) cross_eval_arch t18-xeval, then value_arms_gate.py --config experiments/value-t18.json --arm t18 (reads t16, t15c and t17w checkpoints); (3) on PASS, export t18 and declare the screen (screen_sketch).",
+  "memory_note": "t17w measured peak RSS 61.08 GB on 37,508,781 loaded rows at 1,430 B/row (compact). t18 adds 124,959 rows x 1,430 B = ~0.18 GB: ~61.3 GB peak. The gate holds five nets (t18, t12s, t16, t15c, t17w; ~2.3 MB each) and one test root at a time. Launch rule unchanged: Darkbloom paused (literal-PID SIGSTOP), no concurrent screen, data generation or other training on ultra.",
+  "cost_note": "t17w: 653 s training (1 epoch, 36.57M fit rows), ~25 min wall with loading. t18: +0.34% rows, so ~655 s training and ~25-26 min wall; the gate adds the t15c and t17w scoring passes on 8 test roots (a few minutes) plus cross_eval_arch. The copy is ~37 MB.",
+  "screen_sketch": {
+   "status": "sketch only; not a declaration",
+   "note": "After t18 trains and passes this gate: one DEV screen R16 + t18 vs R16 (R16 = claude/release-16 opt-in --release r16) on fresh seed blocks checked with scripts/check_seed_blocks.py, seat-rotated, with a power block (alternative_effect above the bar, planning_sigma from #467's signal via scripts/screen_power.py, power) sized so the gate passes at the alternative, plus a reported OpenHex-style strong-table arm if one is declared. Declared in its own PR after this gate; no swap config is declared here."
+  },
+  "note": "Predeclared 2026-12-15 before t18 trained. value-t17w.json and value-t17.json are unchanged; t18 is its own family (one arm). Weights stay local; the replay rows stay local (only the declaration is in git)."
+ },
+ "torch_version": "2.15.0",
+ "probe": {
+  "seed": 20261108,
+  "random_rows": 64,
+  "game_seed": 2690000,
+  "rows": 456
+ },
+ "value_arm": "t18",
+ "phase_vec_dropped": false,
+ "init_from_sha256": "dce6ef54d6db923b0b4d42462347261780f0d99cad91f26e2eb754e3e84983aa",
+ "producer_source_revision": "4663e5b1b3af93e5f5bc7dc1fe3771a455dd3511",
+ "parity_max_abs_diff": 1.5829588742022338e-06
+}

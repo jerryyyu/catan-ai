@@ -46,7 +46,7 @@ class Worker:
                 self.proc.wait()
 
     def call(self, request):
-        self.proc.stdin.write(json.dumps(request) + '\n')
+        self.proc.stdin.write(json.dumps(request, separators=(',', ':')) + '\n')
         self.proc.stdin.flush()
         if not select.select([self.proc.stdout], [], [], 60)[0]:
             self.close()
@@ -81,6 +81,7 @@ class Seat:
         self.client, self.color, self.worker = client, color, worker
         self.gid = uuid.uuid4().hex
         self.board = None
+        self.board_sent = False
         self.stats = dict(errors=0, decisions=0, actions=0, native_fallbacks=0)
         self.poll_ms, self.upstream_ms = [], []
 
@@ -101,8 +102,10 @@ class Seat:
                 mode = 'confirm'
         start = time.perf_counter()
         try:
-            req = request(self.gid, self.color, state, self.board, mode,
+            # The worker keeps the board map from a game's first request; later requests omit the board.
+            req = request(self.gid, self.color, state, None if self.board_sent else self.board, mode,
                           offer['tradeId'] if offer else None)
+            self.board_sent = True
             result = self.worker.call(dict(req, online=self.online))
             self.poll_ms.append((time.perf_counter() - start) * 1000)
             self.upstream_ms.append(result['upstream_ms'])

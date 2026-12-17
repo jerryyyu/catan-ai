@@ -41,6 +41,46 @@ float64), but it is **not on the OpenHex ladder**: no bot is registered (Jerry: 
 ladder seat stays `--release r14`. Releases 15 and 16 are the opt-in seats; solo games stay on Release 13. See
 [release 16](AI_POLICIES.md#release-16).
 
+R16-VP (R16 + value-net placement; owner promotion 2026-12-16, approved in advance on a held-out PASS, #469) is Release 16 with only its four
+setup decisions changed: `scripts/value_placement.py` plays the rest of setup out from each candidate settlement or
+road and picks the best end-of-setup t15c value. The P1 placement net stays a frozen component (settlement shortlist
+and rollout opponent model). No new weights. Held-out vs Release 16 on 2,560 fresh seeds × 4 rotations: vs 3× catanrl
+(the gate) 26.18% vs 22.54%, **+3.64 pp, LB +2.69** (bar +1.0 pp, LB > 0); vs 3× Release 16 (reported) +1.65 pp, LB
++0.84; p95 52.2 ms; one retained catanrl `ReplayError` crash, 0 truncations and rejected actions (verdict sha256
+62936f94…). DEV first: +3.67 pp, LB +3.12. Setup settlement decisions take up to about 2 s, inside OpenHex's 60 s
+action deadline. It is served by `scripts/openhex_daemon.py --release r16vp` (opt-in, non-strict counted bridge,
+float64), but it is **not on the OpenHex ladder**: no bot is registered (no OpenHex upload) and the default ladder seat
+stays `--release r14`. Rollback is `--release r16`. Releases 15, 16 and R16-VP are the opt-in seats; solo games stay on Release
+13. It is named R16-VP, not Release 17, to stay distinct from the value-net trade offers candidate (#470/#473); final
+release numbering is Jerry's call once that held-out lands, and if trade offers confirm, the two need a stacking
+check. See [R16-VP](AI_POLICIES.md#r16-vp).
+
+Release 18 (R16-VP + value-net trade offers; owner-approved 2026-12-16 in advance on the stacking check, #476) is
+R16-VP with only our own trade offers changed: `scripts/value_heuristics_r16.py` (arm `to`) offers a served shape only
+when t15c says it gains us P(win) and gains the recipient no more. No new weights. Stacking check vs R16-VP on 2,304
+fresh seeds × 4 rotations: vs 3× catanrl (the gate) 28.30% vs 26.40%, **+1.90 pp, LB +0.90** (bar +0.5 pp, LB > −0.5);
+vs 3× R16-VP (reported) +1.67 pp, LB +0.81; p95 55.5 ms; one retained crash, 0 truncations and rejected actions
+(verdict sha256 ff6dfdd3…). Its parts each passed a held-out vs Release 16 first: value placement +3.64 pp (#469),
+trade offers +1.29 pp, LB +0.44 (#470). It is served by `scripts/openhex_daemon.py --release r18` (opt-in, non-strict
+counted bridge, float64), but it is **not on the OpenHex ladder**: no bot is registered (no OpenHex upload until we beat
+GoodSettler) and the default ladder seat stays `--release r14`. Rollback is `--release r16vp`. Releases 15, 16, R16-VP
+and 18 are the opt-in seats; solo games stay on Release 13. Release 17 names the unserved R16 + trade offers candidate
+(#470). See [Release 18](AI_POLICIES.md#release-18).
+
+Release 19 (Release 18 on the encoder-v3 value net t16v3; owner-approved 2026-12-16 on the held-out, #518) is Release 18
+with only its value net changed: the local t16v3 export (`scripts/value_swap_seat.PINS_V3`, npz eaee89eb…; never
+committed) scores encoder-v3 rows with each decision's public context (`scripts/tiles_value_v3.py`) at every value-net
+use (plan scoring, trade answers, trade offers, value placement). Held-out vs Release 18 on 2,752 fresh seeds × 4
+rotations: vs 3× catanrl (the gate) 31.70% vs 29.02%, **+2.67 pp, LB +1.72** (bar +1.0 pp, LB > 0); vs 3× Release 18
+(reported) +2.73 pp, LB +1.94; p95 58.7 ms; 0 crashes, truncations and rejected actions (verdict sha256 f15b9896…).
+DEV first: +2.36 pp, LB +1.31 (#484). Offline AUC gain over the matched v2 arm is +0.0015 to +0.0021 (#461), but its
+calibration (ECE) is worse, a separate claim. The seat adds about 0.5 s of think time per seat per game over Release 18.
+It is served by `scripts/openhex_daemon.py --release r19` (opt-in, non-strict counted bridge, float64; `cython_run`
+builds and verifies the v3 kernel `catan_ai._tiles_accel_v3`), but it is **not on the OpenHex ladder**: no bot is
+registered (no OpenHex upload until we beat GoodSettler) and the default ladder seat stays `--release r14`. Rollback is
+`--release r18`. Releases 15, 16, R16-VP, 18 and 19 are the opt-in seats; solo games stay on Release 13. See
+[Release 19](AI_POLICIES.md#release-19).
+
 ## Previous solo default
 
 - **Policy:** `planner_pv2_tiles_va_p1_oh_et_t12s` (P1+E+T+t12s) for new solo web and API games, promoted by the owner
@@ -324,6 +364,9 @@ collecting derived statistics without written consent.
   outcomes, truncations and an interval. Incomplete runs carry no estimate.
 - Candidates rotate through all four seats on the same seed block; the control
   plays the same boards.
+- A GoodSettler result names its backend: the pinned PyTorch seat, or the
+  accel backend with its binary sha256. The accel backend is admitted only after
+  its qualification passes (`docs/SCREEN_LAUNCH.md` section 4).
 - A new idea gets a config with a numeric bar before it runs. A failed bar is a
   result. Changing the producer or the config means a new run and a new
   receipt; old receipts are preserved.

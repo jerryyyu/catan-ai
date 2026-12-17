@@ -150,6 +150,57 @@ def load_kernel(path, module_name, class_name):
     return getattr(module, class_name)(Path(path))
 
 
+#: Variants whose trade critic shares one board topology across a batch (``share_exact_topology``).
+SHARED_TOPOLOGY_VARIANTS = ('openhex-v2-tight-batch',)
+#: Topology fields that are pure functions of ``edge_nodes`` / ``tile_nodes`` (the rest read ``valid`` features).
+BOARD_FIELDS = ('node_from_node', 'node_from_edge', 'node_from_tile', 'tile_from_node', 'edge_from_node', 'edge_ends')
+
+
+def share_exact_topology(graph):
+    """Compute ``graph.topology`` once per batch whose rows share one board, bit-identically.
+
+    A trade critic batch is one game's board under different hands, so every row has the
+    same ``edge_nodes`` and ``tile_nodes``. The upstream topology of a row reads only that
+    row, and every step is exact in float32: one-hot equalities, ``bmm`` sums of at most a
+    few 0/1 terms, sums of small integers and correctly rounded divisions. Row 0's
+    adjacency is therefore bitwise the adjacency of every row. The shared fields are
+    materialized with the strides the full computation produces (taken from a two-row
+    run), so every later kernel sees the same values in the same layout. The ``valid``
+    fields are per-row reads, taken from the full rows as upstream does. A batch with one
+    row, differing boards or an unexpected layout takes the upstream function unchanged.
+    Decisions are unchanged: the parity test pins full action traces (tests/test_openhex_catanrl_speed.py).
+    """
+    import dataclasses
+
+    import torch
+
+    full = graph.topology
+
+    def topology(rows, valid):
+        size = rows.edge_nodes.shape[0]
+        if size < 3 or not (torch.equal(rows.edge_nodes, rows.edge_nodes[:1].expand_as(rows.edge_nodes))
+                            and torch.equal(rows.tile_nodes, rows.tile_nodes[:1].expand_as(rows.tile_nodes))):
+            return full(rows, valid)
+        pair = full(type(rows)(**{f.name: getattr(rows, f.name)[:2] for f in dataclasses.fields(rows)}), valid)
+        shared = {}
+        for name in BOARD_FIELDS:
+            x = getattr(pair, name)
+            if x.stride(0) != x[0].numel():  # the batch must be the outermost dense dimension
+                return full(rows, valid)
+            out = torch.empty_strided((size, *x.shape[1:]), x.stride(), dtype=x.dtype, device=x.device)
+            shared[name] = out.copy_(x[:1].expand_as(out))
+        return graph.Topology(
+            node_valid=rows.nodes[..., valid['nodes']].unsqueeze(-1),
+            tile_valid=rows.tiles[..., valid['tiles']].unsqueeze(-1),
+            edge_valid=rows.edges[..., valid['edges']].unsqueeze(-1),
+            **shared,
+        )
+
+    topology.upstream = full
+    graph.topology = topology
+    return topology
+
+
 def main(spec, expected_core=None, variant=None, overlay=None, local_critic=None, critic_sha256=None,
          graph_kernel=None, residual_kernel=None):
     if overlay:
@@ -180,6 +231,10 @@ def main(spec, expected_core=None, variant=None, overlay=None, local_critic=None
             judge = factory(native, tight_batch=True, shared_topology=True, sparse=sparse, residual=residual)
         else:
             judge = factory(native, tight_batch=variant in ('openhex-v1-tight-batch', 'openhex-v2-tight-batch'))
+        if variant in SHARED_TOPOLOGY_VARIANTS:
+            from catanrl.models import graph
+
+            share_exact_topology(graph)
     seats, clocks, aside, fallbacks, tiles = {}, {}, {}, {}, {}
     now = 0
     # One virtual second per poll matches the upstream daemon's default poll interval.

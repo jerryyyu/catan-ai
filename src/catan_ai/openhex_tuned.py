@@ -34,13 +34,13 @@ import json
 import math
 import os
 import sys
-from collections import deque
 from pathlib import Path
 
 from .engine import COSTS, RESOURCES, Resource
+from .planner import _BIT, _board_planner_info
 from .purchase_scoring import _sigmoid, deck_prior, purchase_variants
 from .pv_search import _replay, candidate_sequences
-from .encoding import encode_world
+from .turn_encoder import TurnRootEncoder
 from .unified_planner import HELP_WEIGHT, LAMBDA, LEADER_POINTS
 from .value_arms_serving import T12_ARMS, PlacementValuePlanner, ValueArmPlanner, _load_pinned
 
@@ -71,62 +71,105 @@ def _edge(a, b):
     return (a, b) if a < b else (b, a)
 
 
+_SPOT_INFO_CACHE: dict[int, tuple] = {}
+
+
+def _spot_board_info(board):
+    key = id(board)
+    hit = _SPOT_INFO_CACHE.get(key)
+    if hit is not None and hit[0] is board:
+        return hit[1]
+    pips: dict[int, int] = {}
+    kinds: dict[int, set] = {}
+    for t in board.tiles:
+        if t.number is None or not isinstance(t.resource, Resource):
+            continue
+        p = 6 - abs(7 - t.number)
+        for v in t.vertices:
+            pips[v] = pips.get(v, 0) + p
+            kinds.setdefault(v, set()).add(t.resource)
+    info = tuple((v, pips[v], frozenset(kinds[v])) for v in pips)
+    if len(_SPOT_INFO_CACHE) > 256:
+        _SPOT_INFO_CACHE.clear()
+    _SPOT_INFO_CACHE[key] = (board, info)
+    return info
+
+
 def road_distances(state, seat, limit=MAX_DISTANCE):
     """{vertex: roads ``seat`` still needs so a road of its touches the vertex}, up to ``limit``.
 
     Works on an ``Observation`` or a ``Game`` (public pieces only). Roads owned by others are closed and a
     path cannot continue through a vertex with another seat's building."""
-    owner = {}
-    blocked = set()
+    info = _board_planner_info(state.board)
+    adj, edge_index = info[1], info[3]
+    n_verts = len(adj)
+    own_roads = 0
+    enemy_roads = 0
+    blocked_mask = 0
+    start_mask = 0
     for s, p in enumerate(state.players):
-        for e in p.roads:
-            owner[_edge(*e)] = s
-        if s != seat:
-            blocked |= set(p.settlements) | set(p.cities)
-    me = state.players[seat]
-    start = {v for e in me.roads for v in e} | set(me.settlements) | set(me.cities)
-    dist = {v: 0 for v in start}
-    queue = deque(sorted(start))
-    neighbors = state.board.neighbors
-    while queue:  # 0-1 BFS: our own roads cost 0, open edges 1
-        u = queue.popleft()
-        if u in blocked:
-            continue
-        for n in neighbors[u]:
-            o = owner.get(_edge(u, n))
-            if o is not None and o != seat:
+        if s == seat:
+            for e in p.roads:
+                u, v = (e[0], e[1]) if e[0] < e[1] else (e[1], e[0])
+                own_roads |= _BIT[edge_index[(u, v)]]
+                start_mask |= _BIT[u] | _BIT[v]
+            for v in p.settlements:
+                start_mask |= _BIT[v]
+            for v in p.cities:
+                start_mask |= _BIT[v]
+        else:
+            for e in p.roads:
+                u, v = (e[0], e[1]) if e[0] < e[1] else (e[1], e[0])
+                enemy_roads |= _BIT[edge_index[(u, v)]]
+            for v in p.settlements:
+                blocked_mask |= _BIT[v]
+            for v in p.cities:
+                blocked_mask |= _BIT[v]
+    inf = limit + 1
+    dist = [inf] * n_verts
+    buckets: list[list[int]] = [[] for _ in range(limit + 1)]
+    b0 = buckets[0]
+    m = start_mask
+    while m:
+        lsb = m & -m
+        v = lsb.bit_length() - 1
+        dist[v] = 0
+        b0.append(v)
+        m ^= lsb
+    for cost in range(limit + 1):
+        q = buckets[cost]
+        idx = 0
+        while idx < len(q):
+            u = q[idx]
+            idx += 1
+            if dist[u] != cost or (blocked_mask & _BIT[u]):
                 continue
-            step = 0 if o == seat else 1
-            d = dist[u] + step
-            if d > limit or dist.get(n, math.inf) <= d:
-                continue
-            dist[n] = d
-            if step:
-                queue.append(n)
-            else:
-                queue.appendleft(n)
-    return dist
+            for n, ebit in adj[u]:
+                if enemy_roads & ebit:
+                    continue
+                cand = cost if (own_roads & ebit) else cost + 1
+                if cand > limit or dist[n] <= cand:
+                    continue
+                dist[n] = cand
+                buckets[cand].append(n)
+    return {v: d for v, d in enumerate(dist) if d <= limit}
 
 
 def open_spots(state):
     """Vertices where a settlement could ever stand: empty and no adjacent building (the distance rule)."""
-    taken = set()
+    adj_mask = _board_planner_info(state.board)[2]
+    forbidden = 0
     for p in state.players:
-        taken |= set(p.settlements) | set(p.cities)
-    neighbors = state.board.neighbors
-    return [v for v in range(len(neighbors)) if v not in taken and not any(n in taken for n in neighbors[v])]
+        for v in p.settlements:
+            forbidden |= adj_mask[v]
+        for v in p.cities:
+            forbidden |= adj_mask[v]
+    return [v for v in range(len(adj_mask)) if not (forbidden & _BIT[v])]
 
 
 def spot_values(board, produced):
     """{vertex: pips + NEW_TYPE_PIPS per resource type not in ``produced``}."""
-    pips, kinds = {}, {}
-    for t in board.tiles:
-        if t.number is None or not isinstance(t.resource, Resource):
-            continue
-        for v in t.vertices:
-            pips[v] = pips.get(v, 0) + 6 - abs(7 - t.number)
-            kinds.setdefault(v, set()).add(t.resource)
-    return {v: pips[v] + NEW_TYPE_PIPS * len(kinds[v] - produced) for v in pips}
+    return {v: p + NEW_TYPE_PIPS * len(ks - produced) for v, p, ks in _spot_board_info(board)}
 
 
 def race_value(state, seat):
@@ -250,6 +293,7 @@ class OpenHexTunedPlanner(ValueArmPlanner):
         """[(seq, value, world)] by ``planner_pv2_tiles_buyfix``'s comparison (``PVSearchTilesBuyFixPlanner._pick``):
         raw logit, inf for an immediate win, purchases as the deck-prior mean win probability."""
         base_world = self._world(view) if base_world is None else base_world
+        root_enc = TurnRootEncoder(base_world, seat)
         prior, options, rows = None, [], []
         for seq in seqs:
             replayed = _replay(base_world.clone() if seq else base_world, seat, seq)
@@ -261,12 +305,12 @@ class OpenHexTunedPlanner(ValueArmPlanner):
                 continue
             if not bought:
                 options.append((seq, [(1.0, False, len(rows))], world))
-                rows.append(encode_world(world, seat))
+                rows.append(root_enc.encode_afterstate(world))
                 continue
             if prior is None:
                 prior = deck_prior(view, seat)
             spec = []
-            for weight, won, x in purchase_variants(world, seat, view, prior=prior):
+            for weight, won, x in purchase_variants(world, seat, view, prior=prior, _root_encoder=root_enc):
                 spec.append((weight, True, None) if won else (weight, False, len(rows)))
                 if not won:
                     rows.append(x)

@@ -37,6 +37,18 @@ PINS = {
     'checkpoints/value-t15c': ('t15c', 'e4781540472d6ea5e830e7102cd00ebe7688455c78af0157fd9269680ebee5a9',
                                '745958bcd440dd44420fc6a1c473c6c46c57ec639027918ef41413d1e0a77a96',
                                'dce6ef54d6db923b0b4d42462347261780f0d99cad91f26e2eb754e3e84983aa'),
+    # T17w (the warm-start variant, claude/t17w; Ultra runs/value-t17w-v1/t17w.pt; offline gate PASS t17w-gate.json
+    # 97215fcbb3bb89dd...); the same pins as experiments/r16-models-dev.json (#467). Export, as t15c's:
+    # --pt t17w.pt --npz/--meta checkpoints/value-t17w.* --source-run 'runs/value-t17w-v1 (ultra)'
+    'checkpoints/value-t17w': ('t17w', '78b2384e271cf63ee5b73f6f50eeabaf56e2ad78233f68e5b62cc8d05163e752',
+                               '27e08a25e8d14ee55369345c8476d083a0f102b81812d47b0e6ca5d95581972e',
+                               'fe6641573efe46871bc3721e8af46b950f1832d4469c10eb0871d3fe2c738eb4'),
+    # T18 (experiments/value-t18.json on claude/t18, #472 at 4663e5b: warm start from t15c on the t17 mix plus the
+    # OpenHex replay rows; Ultra runs/value-t18-v1/t18.pt; offline gate PASS). Export, as t15c's:
+    # --pt t18.pt --npz/--meta checkpoints/value-t18.* --source-run 'runs/value-t18-v1 (ultra)'
+    'checkpoints/value-t18': ('t18', 'cbfca521c42e9fbabf22e700a27cfe6ffbdd5e09d59b33ee0985f964925e220c',
+                              '674ba91bb5931239f553991a9bf2a5cd9657d9369e329f653c0e03094700766b',
+                              'f6c1a07342fa196773154dba37a6d4c4fa7021684e5b7c9c14aef6ad102a0009'),
     # Identity control (tests only, never screened): the released T12s export Release 13 already serves.
     'checkpoints/value_tiles_va_t12s': ('t12s', 'ce4d40a8f3fced3ef6fee01082f67c4a50dfc12e1e3374818588cbcad26a7b3e',
                                         '5257ce389f8709a2a8957f952845ad368958536ed05c6eea68c61fe6cfaa111f',
@@ -44,16 +56,34 @@ PINS = {
 }
 
 
+# Encoder-v3 exports (experiments/value-t16v3.json; scripts/tiles_v3.py export). Same tuple as PINS. A v3 net reads
+# v3 rows: the seat keeps the base planner and maps each scored batch of its v2 afterstate rows to v3 with the
+# decision's public context (``tiles_value_v3.bind_planner``). Under a bound float32 arena dtype it runs on the native
+# v3 kernel (scripts/_tiles_accel_v3.c) and attests exactly as a v2 seat (``arena_tiles.attest``). Filled when the
+# export of experiments/value-t16v3.json exists (screen: experiments/v3-on-vpto-dev.json; the R16-base screen
+# experiments/value-swap-t16v3-r16-dev.json is superseded, never run).
+PINS_V3: dict[str, tuple[str, str, str, str]] = {
+    # t16v3 (offline PASS #461; Ultra runs/value-t16v3-v1/t16v3.pt, gate t16v3-gate.json 284e56cc...). Export:
+    # uv run --with numpy --with torch==2.15.0 python scripts/tiles_v3.py export --pt t16v3.pt
+    #   --npz checkpoints/value-t16v3.npz --meta checkpoints/value-t16v3.meta.json --source-run 'runs/value-t16v3-v1 (ultra)'
+    'checkpoints/value-t16v3': ('t16v3', 'eaee89ebbf4c752d225b81736cd5b0549e16aaef57bfa03895d2b4d0b65f27be',
+                                'f702b8c4d0184396b6dc8226d50f354da46cd314cddb0d5d89633a0503bc8c2a',
+                                'bf71cb92dcb3243de31910923611738c7bdd4c84df573eb16a5d89e32e98f827'),
+}
+
+
 def verify(stem: str) -> str:
     """The value arm of ``stem`` after its npz and meta bytes match the pins; raises before anything loads."""
-    if stem not in PINS:
+    pins = PINS_V3 if stem in PINS_V3 else PINS
+    if stem not in pins:
         raise ValueError(f'unpinned value checkpoint {stem!r}')
-    arm, npz_pin, meta_pin, pt_pin = PINS[stem]
+    arm, npz_pin, meta_pin, pt_pin = pins[stem]
     raw = (ROOT / f'{stem}.npz').read_bytes()
     meta_raw = (ROOT / f'{stem}.meta.json').read_bytes()
     meta = json.loads(meta_raw)
     if (hashlib.sha256(raw).hexdigest() != npz_pin or hashlib.sha256(meta_raw).hexdigest() != meta_pin
-            or meta.get('npz_sha256') != npz_pin or meta.get('pt_sha256') != pt_pin or meta.get('value_arm') != arm):
+            or meta.get('npz_sha256') != npz_pin or meta.get('pt_sha256') != pt_pin or meta.get('value_arm') != arm
+            or (meta.get('encoder') == 'v3') != (stem in PINS_V3)):
         raise ValueError(f'{stem}: value checkpoint hash mismatch')
     return arm
 
@@ -76,30 +106,82 @@ R14_BASE = 'planner_hybrid_158k_d12'
 # R14_BASE planner with trade_answers_r15.TradeAnswerMixin composed in front after it is built (same constructor, RNG
 # draws and weights); one base per arm.
 TA_BASES = {'planner_hybrid_158k_d12_ta_rule': 'rule', 'planner_hybrid_158k_d12_ta_value': 'value'}
-BASES = (R13_BASE, R14_BASE, *TA_BASES)
+# Release 16 + value-net placement (scripts/value_placement.py, experiments/value-placement-r16-dev.json): the Release 16
+# base (TA=value) with value_placement.ValuePlacementMixin composed in front after it is built (same constructor, RNG
+# draws and weights); only the four setup decisions change.
+VPLACE_BASES = {'planner_hybrid_158k_d12_ta_value_vplace': 'planner_hybrid_158k_d12_ta_value'}
+# Release 16 (R15 + value-net trade answers, the TA_BASES 'value' base) + one value-net heuristic arm
+# (scripts/value_heuristics_r16.py, experiments/value-heuristics-r16-dev.json): ValueHeuristicMixin composed in front of
+# the built Release 16 planner; one base per arm.
+R16_BASE = 'planner_hybrid_158k_d12_ta_value'
+VH_BASES = {f'{R16_BASE}_vh_{arm}': arm for arm in ('to', 'rb', 'dc')}
+# Stacking check (experiments/vp-to-stack.json): R16-VP + value-net trade offers = the TO base (Release 16 +
+# ValueHeuristicMixin arm 'to') with ValuePlacementMixin composed in front, exactly as VPLACE_BASES composes it on
+# Release 16. Kept apart from VPLACE_BASES, which openhex_daemon.value_net reads as a trade-answer release base.
+STACK_BASES = {f'{R16_BASE}_vh_to_vplace': f'{R16_BASE}_vh_to'}
+BASES = (R13_BASE, R14_BASE, *TA_BASES, *VPLACE_BASES, *VH_BASES, *STACK_BASES)
 
 
 def _base(base: str, rng):
+    if base in VPLACE_BASES or base in STACK_BASES:
+        from scripts.value_placement import attach as attach_vplace
+        return attach_vplace(_base(VPLACE_BASES.get(base) or STACK_BASES[base], rng))
     if base == R13_BASE:
         from catan_ai.hybrid_serving import make_hybrid
         return make_hybrid(base, rng)
-    if base == R14_BASE or base in TA_BASES:
+    if base == R14_BASE or base in TA_BASES or base in VH_BASES:
         from catan_ai.bots import DEVCARD
         from catan_ai.devcard_planner import make as make_devcard
         bot = make_devcard(DEVCARD[R14_BASE], rng)
-        if base in TA_BASES:
+        if base in TA_BASES or base in VH_BASES:
             from scripts.trade_answers_r15 import attach
-            attach(bot, TA_BASES[base])
+            attach(bot, TA_BASES[R16_BASE if base in VH_BASES else base])
+        if base in VH_BASES:
+            from scripts.value_heuristics_r16 import attach as attach_vh
+            attach_vh(bot, VH_BASES[base])
         return bot
     raise ValueError(f'unknown value-swap base {base!r}')
+
+
+def _v3():
+    """``scripts/tiles_value_v3`` (beside this file, outside the source-bound package), however this module was imported."""
+    import importlib
+    import sys
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    return importlib.import_module('tiles_value_v3')
+
+
+def load_net_v3(stem: str):
+    """The pinned encoder-v3 net of ``stem`` (NumPy, at the current ``use_tiles_dtype``)."""
+    from catan_ai.tiles_value import current_tiles_dtype
+    load_tiles_value_net_v3 = _v3().load_tiles_value_net_v3
+    verify(stem)
+    net = load_tiles_value_net_v3(ROOT / stem, dtype=current_tiles_dtype())
+    if net.meta.get('npz_sha256') != PINS_V3[stem][1]:
+        raise ValueError(f'{stem}: loaded other weights')
+    return net
 
 
 def _build(stem: str, rng, dtype: str | None, base: str = R13_BASE):
     arm = verify(stem)   # fail closed before the release loads
     bot = _base(base, rng)
-    bot.net = load_net(stem)
+    if stem in PINS_V3:
+        _v3().bind_planner(bot, load_net_v3(stem))
+    else:
+        bot.net = load_net(stem)
     bot.VALUE_ARM = arm   # admission_identity reports the swapped arm and its npz
     return bot
+
+
+def native_kernel_v3() -> dict | None:
+    """{tiles_v3_binary, tiles_v3_binary_sha256} of the verified encoder-v3 Accelerate kernel when active, else None
+    (``openhex_arena.bind_tiles`` seals it beside the v2 kernel for configs with a v3 seat)."""
+    binary = _v3().native_accel_binary_v3()
+    if binary is None:
+        return None
+    return {'tiles_v3_binary': Path(binary).name, 'tiles_v3_binary_sha256': hashlib.sha256(Path(binary).read_bytes()).hexdigest()}
 
 
 def make_planner(stem: str, rng, dtype: str | None = None, base: str = R13_BASE):
@@ -119,7 +201,7 @@ def make_planner(stem: str, rng, dtype: str | None = None, base: str = R13_BASE)
     if bound is None:
         return _build(stem, rng, None, base)
     with use_tiles_dtype(bound):
-        return attest(_build(stem, rng, bound, base))
+        return attest(_build(stem, rng, bound, base))   # a v3 net attests on its own Accelerate kernel
 
 
 def traces(stem: str, seed: int, games: int, dtype: str, base: str = R13_BASE) -> list[str]:
@@ -164,7 +246,11 @@ def make(*, client, color, seed, arg):
 # Release 15 candidate (experiments/r15-heldout.json): the Release 14 seat (strict counted bridge + D1+D2 dev-card
 # play, ``decide_counted.make_r14_seat``) with the swapped value net, built per game by ``make_planner`` on R14_BASE.
 FACTORY_BASES = {'make': R13_BASE, 'make_r15_seat': R14_BASE, 'make_r15_ta_rule_seat': 'planner_hybrid_158k_d12_ta_rule',
-                 'make_r15_ta_value_seat': 'planner_hybrid_158k_d12_ta_value'}
+                 'make_r15_ta_value_seat': 'planner_hybrid_158k_d12_ta_value',
+                 'make_r16_vplace_seat': 'planner_hybrid_158k_d12_ta_value_vplace',
+                 **{f'make_r16_vh_{arm}_seat': base for base, arm in VH_BASES.items()},
+                 'make_r16_vp_to_seat': f'{R16_BASE}_vh_to_vplace',
+                 'make_r16_vp_to_v3_seat': f'{R16_BASE}_vh_to_vplace'}
 
 
 def make_r15_seat(*, client, color, seed, arg, counting: bool = True, base: str = R14_BASE):
@@ -194,3 +280,56 @@ def make_r15_ta_value_seat(*, client, color, seed, arg, counting: bool = True):
     """Arena plugin factory for the trade-answer value arm: as ``make_r15_ta_rule_seat`` with arm 'value'."""
     return make_r15_seat(client=client, color=color, seed=seed, arg=arg, counting=counting,
                          base=FACTORY_BASES['make_r15_ta_value_seat'])
+
+
+def make_r16_vplace_seat(*, client, color, seed, arg, counting: bool = True):
+    """Arena plugin factory for the value-placement arm (experiments/value-placement-r16-dev.json): the Release 16 seat
+    (``make_r15_ta_value_seat``) with every per-game policy built on the vplace base (Release 16 +
+    ``value_placement.ValuePlacementMixin``). Same counted bridge, seat seed, derived seeds and value net; only the
+    setup settlements and roads change."""
+    return make_r15_seat(client=client, color=color, seed=seed, arg=arg, counting=counting,
+                         base=FACTORY_BASES['make_r16_vplace_seat'])
+
+
+def make_r16_vh_to_seat(*, client, color, seed, arg, counting: bool = True):
+    """Arena plugin factory for the value-heuristic offer arm (experiments/value-heuristics-r16-dev.json): the Release 16
+    seat (``make_r15_ta_value_seat``) with ``value_heuristics_r16.ValueHeuristicMixin`` (arm 'to') in front of every
+    per-game policy. Same counted bridge, seat seed, derived seeds and value net as the Release 16 seat."""
+    return make_r15_seat(client=client, color=color, seed=seed, arg=arg, counting=counting,
+                         base=FACTORY_BASES['make_r16_vh_to_seat'])
+
+
+def make_r16_vh_rb_seat(*, client, color, seed, arg, counting: bool = True):
+    """As ``make_r16_vh_to_seat`` with arm 'rb' (robber move and steal)."""
+    return make_r15_seat(client=client, color=color, seed=seed, arg=arg, counting=counting,
+                         base=FACTORY_BASES['make_r16_vh_rb_seat'])
+
+
+def make_r16_vh_dc_seat(*, client, color, seed, arg, counting: bool = True):
+    """As ``make_r16_vh_to_seat`` with arm 'dc' (discard on a 7)."""
+    return make_r15_seat(client=client, color=color, seed=seed, arg=arg, counting=counting,
+                         base=FACTORY_BASES['make_r16_vh_dc_seat'])
+
+
+def make_r16_vp_to_seat(*, client, color, seed, arg, counting: bool = True):
+    """Arena plugin factory for the stacking check (experiments/vp-to-stack.json): R16-VP + value-net trade offers. The
+    Release 16 seat with ``value_heuristics_r16.ValueHeuristicMixin`` (arm 'to') and ``value_placement.ValuePlacementMixin``
+    in front of every per-game policy (base ``..._vh_to_vplace``: the TO planner with vplace placement). In setup it is
+    ``make_r16_vplace_seat``; after setup it is ``make_r16_vh_to_seat``. Same counted bridge, seat seed, derived seeds
+    and value net."""
+    return make_r15_seat(client=client, color=color, seed=seed, arg=arg, counting=counting,
+                         base=FACTORY_BASES['make_r16_vp_to_seat'])
+
+
+def make_r16_vp_to_v3_seat(*, client, color, seed, arg, counting: bool = True):
+    """Arena plugin factory for the encoder-v3 swap on R16-VP + TO (experiments/v3-on-vpto-dev.json):
+    ``make_r16_vp_to_seat`` on an encoder-v3 export (``PINS_V3``; a v2 stem is refused). ``_build`` binds the v3 net
+    (``tiles_value_v3.bind_planner``), so every value-net use runs on it with the decision's public context: plan
+    scoring, the trade-answer value arm (proposer rows under ``seat_rows(proposer)``), the TO offer batches
+    (``value_heuristics_r16.probs``: each seat's rows under ``seat_rows(seat)``) and the vplace end-of-setup scores
+    (our rows, setup root context projected to an end_turn row). The P1 placement net (``setup_net``) is not a value
+    net and stays. Same counted bridge, seat seed, derived seeds and base as ``make_r16_vp_to_seat``."""
+    if arg not in PINS_V3:
+        raise ValueError(f'make_r16_vp_to_v3_seat serves an encoder-v3 export only, not {arg!r}')
+    return make_r15_seat(client=client, color=color, seed=seed, arg=arg, counting=counting,
+                         base=FACTORY_BASES['make_r16_vp_to_v3_seat'])

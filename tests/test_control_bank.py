@@ -309,3 +309,60 @@ def test_a_canary_must_replay_every_rotation_exactly_once(world, tmp_path):
     reseated['matchup']['opponents'] = ['native:random'] * 3
     with pytest.raises(cb.BankRefused, match='not the declared control'):
         cb.check_canary(bank, block, reseated, sha, template)
+
+
+def _git(repo, *args):
+    import subprocess
+    subprocess.run(['git', '-C', str(repo), *args], check=True, capture_output=True)
+
+
+def _remote_fixture(tmp_path, sha, declarations):
+    """A Git repo whose remote refs each carry one experiments/screen.json (Codex HOLD #493 @af5b78e8 fixture)."""
+    repo = tmp_path / 'repo'
+    repo.mkdir(parents=True)
+    _git(repo, 'init', '-q')
+    _git(repo, 'config', 'user.email', 'test@example.invalid')
+    _git(repo, 'config', 'user.name', 'test')
+    (repo / 'experiments').mkdir()
+    for i, decl in enumerate(declarations):
+        (repo / 'experiments' / 'screen.json').write_text(json.dumps(decl))
+        _git(repo, 'add', 'experiments/screen.json')
+        _git(repo, 'commit', '-q', '--allow-empty', '-m', f'decl {i}')
+        _git(repo, 'update-ref', f'refs/remotes/origin/b{i}', 'HEAD')
+    return repo
+
+
+def _bank_user(sha, use, tag):
+    return {'kind': 'openhex-arena', 'name': f'screen-{tag}', 'control_bank': {'sha256': sha, 'use': use}}
+
+
+def test_uses_counts_distinct_declarations_and_refuses_a_shared_index(world, tmp_path, monkeypatch):
+    """Four distinct declarations at one path pinning a 3-use bank with uses 1, 2, 3, 3 must fail."""
+    sha = world['sha']
+    repo = _remote_fixture(tmp_path, sha, [_bank_user(sha, u, t) for u, t in ((1, 'a'), (2, 'b'), (3, 'c'), (3, 'd'))])
+    monkeypatch.chdir(repo)
+    report = cb.uses(sha, 3)
+    assert report['distinct'] == 4 and report['over_limit'] and report['shared_use_indices'] == ['3']
+    assert not report['ok']
+    assert cb.main(['uses', str(world['path'])]) == 1
+    # Identical copies of one declaration on several refs count once.
+    same = _bank_user(sha, 1, 'a')
+    repo2 = _remote_fixture(tmp_path / 'two', sha, [same, same, _bank_user(sha, 2, 'b')])
+    monkeypatch.chdir(repo2)
+    ok = cb.uses(sha, 3)
+    assert ok['ok'] and ok['distinct'] == 2
+    assert cb.main(['uses', str(world['path'])]) == 0
+
+
+def test_uses_fails_closed_on_a_failed_git_read(world, tmp_path, monkeypatch):
+    sha = world['sha']
+    repo = _remote_fixture(tmp_path, sha, [_bank_user(sha, 1, 'a')])
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv('GIT_DIR', str(tmp_path / 'nonexistent'))
+    assert cb.main(['uses', str(world['path'])]) == 2
+    monkeypatch.delenv('GIT_DIR')
+    empty = tmp_path / 'empty'
+    empty.mkdir()
+    _git(empty, 'init', '-q')
+    monkeypatch.chdir(empty)
+    assert cb.main(['uses', str(world['path'])]) == 2   # no remote refs at all: never an empty count

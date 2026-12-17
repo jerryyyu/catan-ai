@@ -379,29 +379,50 @@ def check_canary(bank: dict, block: dict, canary: dict, config_sha256: str, temp
 
 
 # ------------------------------------------------------------------------------------------------- uses (rolling K)
-def _sh(*args):
-    return subprocess.run(args, capture_output=True, text=True, cwd=ROOT).stdout
+def _declarations(tree: str | None):
+    """(source name, parsed JSON) of every experiments/*.json in one tree, or on every remote ref.
 
-
-def uses(sha256: str, tree: str | None = None) -> list[tuple[str, int | None]]:
-    """(declaration, declared use) of every experiments/*.json pinning this bank: one tree, or every remote branch."""
-    found = set()
+    The remote scan reuses ``check_seed_blocks.remote_configs``: tips are snapshotted once and every tree and blob is
+    read through Git's size-framed batch reader, which raises on a missing ref, tree or blob or a short read, and on no
+    remote tips at all, so a failed read is never an empty answer (Codex HOLD #493 @af5b78e8)."""
     if tree:
-        blobs = [(p.name, p.read_text()) for p in sorted(Path(tree, 'experiments').glob('*.json'))]
-    else:
-        blobs = []
-        for branch in (b.strip() for b in _sh('git', 'branch', '-r').splitlines() if 'HEAD' not in b):
-            for name in _sh('git', 'ls-tree', '-r', '--name-only', branch, 'experiments').split():
-                if name.endswith('.json'):
-                    blobs.append((name.rsplit('/', 1)[-1], _sh('git', 'show', f'{branch}:{name}')))
-    for name, text in blobs:
-        try:
-            block = json.loads(text).get('control_bank')
-        except (ValueError, AttributeError):
-            continue
+        for path in sorted(Path(tree, 'experiments').glob('*.json')):
+            try:
+                yield path.name, json.loads(path.read_text())
+            except ValueError:
+                continue
+        return
+    from scripts.check_seed_blocks import remote_configs
+    for config, name in remote_configs():
+        yield name, config
+
+
+def uses(sha256: str, max_screens: int, tree: str | None = None) -> dict:
+    """The declarations pinning this bank and whether they respect its limit.
+
+    Identical copies of one declaration (the same JSON content, on any ref or path) count once. Distinct declarations
+    count separately even at the same path, and two distinct declarations may never share a use index. ``ok`` needs at
+    most ``max_screens`` distinct declarations, each with an integer use in 1..max_screens, and no index shared. A Git
+    read failure raises (fail closed)."""
+    found = {}
+    for name, config in _declarations(tree):
+        block = config.get('control_bank') if isinstance(config, dict) else None
         if isinstance(block, dict) and block.get('sha256') == sha256:
-            found.add((name, block.get('use')))
-    return sorted(found, key=lambda x: (x[0], str(x[1])))
+            key = hashlib.sha256(_canonical(config)).hexdigest()
+            entry = found.setdefault(key, {'declaration_sha256': key, 'names': [], 'use': block.get('use')})
+            if name not in entry['names']:
+                entry['names'].append(name)
+    declarations = sorted(found.values(), key=lambda e: (str(e['use']), e['declaration_sha256']))
+    by_use = {}
+    for entry in declarations:
+        by_use.setdefault(entry['use'], []).append(entry['declaration_sha256'])
+    shared = sorted(str(u) for u, keys in by_use.items() if len(keys) > 1)
+    invalid = sorted(str(e['use']) for e in declarations
+                     if isinstance(e['use'], bool) or not isinstance(e['use'], int) or not 1 <= e['use'] <= max_screens)
+    over = len(declarations) > max_screens
+    return {'declarations': declarations, 'distinct': len(declarations), 'max_screens': max_screens,
+            'shared_use_indices': shared, 'invalid_use_indices': invalid, 'over_limit': over,
+            'ok': not (over or shared or invalid)}
 
 
 # ------------------------------------------------------------------------------------------------- pilot replay
@@ -494,11 +515,13 @@ def main(argv=None) -> int:
         if args.cmd == 'uses':
             sha = hashlib.sha256(args.bank.read_bytes()).hexdigest()
             bank = load(args.bank, sha)
-            found = uses(sha, args.tree)
-            over = len(found) > bank['max_screens'] or len({u for _, u in found}) != len(found)
-            print(json.dumps({'bank': bank['name'], 'max_screens': bank['max_screens'], 'uses': found,
-                              'over_limit_or_duplicate_use': over}, indent=2))
-            return 1 if over else 0
+            try:
+                report = uses(sha, bank['max_screens'], args.tree)
+            except (OSError, RuntimeError, subprocess.CalledProcessError) as exc:
+                print(f'refused: cannot read every declaration ({exc}); a use count is never assumed', file=sys.stderr)
+                return 2
+            print(json.dumps({'bank': bank['name'], **report}, indent=2))
+            return 0 if report['ok'] else 1
         return replay(args.pilot, args.out, args.workers)
     except BankRefused as exc:
         print(f'refused: {exc}', file=sys.stderr)

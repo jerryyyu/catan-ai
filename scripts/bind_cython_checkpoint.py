@@ -16,6 +16,15 @@ produce identical action traces under both engines (``scripts/trace_parity.py``,
 subprocess with the committed checkpoint). A receipt with both checks is written next to it. The
 server picks the Cython checkpoint up automatically when it runs under CATAN_ENGINE=cython and
 CATAN_PARAMETER_MODEL is unset (``catan_ai.api``).
+
+The parity policies (``parity_policies``) are ``planner_offer_accept``, ``planner_pv2_tiles`` when the v1 tiles
+export is present, and one tiles-value reference: ``planner_pv2_tiles_va_*`` (PV search with purchase fixes, scored by a
+tiles net) on the served-lineage t15c export (``tiles_ref:checkpoints/value-t15c``, pinned by
+``value_swap_seat.PINS``), which every current seat already carries; only a host without t15c falls back to the legacy
+T9 policy ``planner_pv2_tiles_va_t9``. A host with no tiles net at all is refused: a bind that never scored a tiles
+net does not cover the code the screens run. The policy list changes only which games are compared; the bound
+checkpoint (committed weights + Cython source binding) is byte-identical whatever the list, so receipts and admission
+seals from binds that used T9 stay valid.
 """
 import argparse
 import hashlib
@@ -32,6 +41,23 @@ OUT = ROOT / 'checkpoints' / 'planner_parameter.cython.json'
 PARITY = ROOT / 'scripts' / 'trace_parity.py'
 TILES = ROOT / 'checkpoints' / 'value_tiles_v1.npz'
 TILES_T9 = ROOT / 'checkpoints' / 'value_tiles_va_t9.npz'
+TILES_REF_STEM = 'checkpoints/value-t15c'
+
+
+def parity_policies(root=ROOT):
+    """The reference policies of the parity games on this host (module docstring); raises without a tiles net."""
+    checkpoints = Path(root) / 'checkpoints'
+    policies = ['planner_offer_accept']
+    if (checkpoints / TILES.name).exists():
+        policies.append('planner_pv2_tiles')
+    if (Path(root) / f'{TILES_REF_STEM}.npz').exists():
+        policies.append(f'tiles_ref:{TILES_REF_STEM}')
+    elif (checkpoints / TILES_T9.name).exists():
+        policies.append('planner_pv2_tiles_va_t9')
+    if len(policies) == 1:
+        raise SystemExit('no tiles value net on this host (value_tiles_v1, value-t15c or value_tiles_va_t9); '
+                         'the parity games would not cover tiles scoring; not bound')
+    return policies
 
 
 def sha256(path):
@@ -87,9 +113,7 @@ def main(argv=None):
         expected = data['compatibility']['trace_sha256']
         if digest != expected:
             raise SystemExit(f'Cython compatibility traces differ: {digest} != {expected}; not bound')
-        policies = (['planner_offer_accept']
-                    + (['planner_pv2_tiles'] if TILES.exists() else [])
-                    + (['planner_pv2_tiles_va_t9'] if TILES_T9.exists() else []))
+        policies = parity_policies()
         seeds = [int(s) for s in args.seeds.split(',')]
         py, py_s = traces('python', policies, seeds)
         cy, cy_s = traces('cython', policies, seeds, temporary)

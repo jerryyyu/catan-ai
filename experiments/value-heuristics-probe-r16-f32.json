@@ -1,0 +1,37 @@
+{
+  "kind": "value-heuristics-probe",
+  "name": "value-heuristics-probe-r16-f32",
+  "role": "diagnostic",
+  "status": "declared",
+  "declared": "2026-12-15, after experiments/value-heuristics-probe-r16-v1.json (float64; its robber arm's move-step latency p99 298 ms under 4-worker load exceeded the 200 ms budget) and before any game of this declaration or of the screen.",
+  "decision": "Jerry 2026-12-15: \"let's try it again now value is better\", \"can we run it on mini\". Four opt-in arms on Release 16 each replacing one hand-written heuristic with two-sided t15c scoring; the partner-choice arm (tp) is dropped because partner choice lives in the pinned OpenHex client. This probe is descriptive and sizes experiments/value-heuristics-r16-dev.json.",
+  "question": "Latency (and, descriptively, trigger and flip rates) of each value-heuristic arm at the screen's precision: float32 on Apple Accelerate (CATAN_ARENA_TILES_DTYPE=float32, CATAN_TILES_ACCEL=1), Release 16 vs 3x catanrl.",
+  "candidate": "plugin:scripts.value_swap_seat:make_r15_ta_value_seat:checkpoints/value-t15c",
+  "opponents": [
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+  ],
+  "seeds": [
+    17500100,
+    16
+  ],
+  "seed_note": "16 boards x 4 rotations = 64 games; reserved as an arena block widened to 4 rotations: 17500100-17500163 (fresh; disjoint from the v1 probe and the screen).",
+  "max_actions": 5000,
+  "measures": {
+    "to": "Every ranked_offers call (the end-of-turn offer step): Release 16's next offer (its first ranked offer not yet made this turn, else ending the turn) vs the arm's (value_heuristics_r16.to_ranked); flip = they differ (offer shape or recipient, or offer vs none).",
+    "rb": "Every move_robber / steal decision: kept when Release 16 follows a D2 knight plan (the arm leaves those), else value_heuristics_r16.rb_choice vs Release 16's action.",
+    "dc": "Every discard step: value_heuristics_r16.dc_target and its step vs Release 16's card; per discard event the hand Release 16 kept vs the arm's target at the first step.",
+    "changed_games": "Seat-games with at least one flip, per arm (Wilson 95%).",
+    "latency": "Each arm's time per owned decision (to: also Release 16's ranked_offers time and the difference)."
+  },
+  "workers": 4,
+  "host": "Mini (ultra forbidden for this task); 4 workers (another Mini job may run)",
+  "run": "CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 CATAN_ARENA_TILES_DTYPE=float32 uv run --group native --with numpy --with torch==2.15.0 python scripts/value_heuristics_probe.py --config experiments/value-heuristics-probe-r16-f32.json --out runs/value-heuristics-probe-r16-f32 --workers 4",
+  "receipt": "runs/value-heuristics-probe-r16-f32/receipt.json + games.jsonl (local)",
+  "note": "Descriptive only: no gate, no win-rate claim. The config is never edited after the run starts. Float32 Accelerate for every Release 16 seat's t15c and P1 nets (the arms score with the planner's own net), as the screen binds.",
+  "seed_check": "Same batched scan as value-heuristics-probe-r16-v1 (2026-12-15, 691 remote refs, 0 overlaps with 17500000-17699999).",
+  "amendments": [
+    "2026-12-15, before any game: the first launch exported CATAN_ARENA_TILES_DTYPE to cython_run's checkpoint-bind step, whose served-bot parity check then refused (no game played, no output folder). The dtype now reaches only the probe command, as openhex_arena binds it only for its own workers."
+  ]
+}

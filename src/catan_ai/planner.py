@@ -203,15 +203,26 @@ class EconomicPlanner(HeuristicBot):
                     if cand < dist[nbr]:
                         dist[nbr] = cand
                         buckets[cand].append(nbr)
-        sites = []
+        top0 = top1 = top2 = -1.0
         for v in reached:
             if occ_mask & adj_mask[v]:
                 continue
-            sites.append((5 + .3 * vprod[v]) / (1 + dist[v]))
-        sites.sort(reverse=True)
+            val = (5 + .3 * vprod[v]) / (1 + dist[v])
+            if val >= top0:
+                top2, top1, top0 = top1, top0, val
+            elif val >= top1:
+                top2, top1 = top1, val
+            elif val > top2:
+                top2 = val
+        if top0 < 0.0:
+            return 0
+        if top1 < 0.0:
+            return csum((top0 * 1,))
+        if top2 < 0.0:
+            return csum((top0 * 1, top1 * .4))
         # builtin sum() is compensated since Python 3.12; an unrolled ``+`` chain drifts in the
         # last bit and flipped a T9 discard (seed 2690003, decision 203).
-        return csum(value * weight for value, weight in zip(sites, (1, .4, .15)))
+        return csum((top0 * 1, top1 * .4, top2 * .15))
 
     def _geometry_uncached(self, game, seat):
         board = game.board
