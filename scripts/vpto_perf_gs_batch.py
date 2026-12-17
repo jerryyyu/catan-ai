@@ -111,7 +111,8 @@ def main():
         stack.callback(candidate.close)
         for policy, digest in ((rt.policy, SOURCE), (candidate, VARIANT)):
             receipt = policy.build_receipt
-            if not receipt['accelerate'] or receipt['source_sha256'] != digest:
+            if (not receipt['accelerate'] or not policy.lib.gs_accel_has_accelerate()
+                    or receipt['source_sha256'] != digest):
                 raise RuntimeError('unexpected native kernel')
         rows = capture(rt, map(json.loads, raw.splitlines()))
         for width in (1, 2, 4, 8, 16):
