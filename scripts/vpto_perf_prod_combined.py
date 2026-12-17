@@ -82,8 +82,15 @@ void after(int n, int width, int keep, double *h, double **w, double *qkv,
     for (int i=0; i<n; ++i)
         for (int j=0; j<keep*128; ++j) y[i*keep*128+j] += h[(i*24+24-keep)*128+j];
     normalize(r,y,w[6],w[7],eps,t);
-    linear(r,128,256,t,w+8,f);
-    for (int i=0; i<r*256; ++i) if (f[i]<0) f[i]=0;
+    // Fuse the bias and ReLU passes. The conditional preserves -0 and NaN
+    // and permits vector stores even without fast-math.
+    cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans,
+                r,256,128,1,t,128,w[8],256,0,f,256);
+    for (int i=0; i<r; ++i)
+        for (int j=0; j<256; ++j) {
+            double z = f[i*256+j] + w[9][j];
+            f[i*256+j] = z < 0 ? 0 : z;
+        }
     linear(r,256,128,f,w+10,t);
     for (int i=0; i<r*128; ++i) y[i] += t[i];
 }
