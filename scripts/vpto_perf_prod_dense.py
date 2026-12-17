@@ -78,7 +78,7 @@ def _encode(net, h, *, compact=False):
     return h[:, -1]
 
 
-def dense_setup(net, *, verify=True):
+def dense_setup(net, *, verify=True, compact=False):
     """Offline P1 only. Bound scratch space while keeping the full batch for the head."""
     if (type(net) is not TilesValueNet or net.dtype_name != 'float64'
             or net._native_engine is not None
@@ -97,7 +97,7 @@ def dense_setup(net, *, verify=True):
             h = np.concatenate([self._lin(tile[block], 'tile'), self._lin(player[block], 'player'),
                                 global_h[block, None]], axis=1)
             h += self.embed
-            last[block] = _encode(self, h)
+            last[block] = _encode(self, h, compact=True) if compact else _encode(self, h)
         y = self._lin(self._ln(last, 'norm'), 'head')[:, 0]
         if verify:
             ref = net._numpy_forward_standardized(x)
