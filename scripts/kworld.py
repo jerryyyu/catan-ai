@@ -14,13 +14,14 @@ every world with the planner's own unchanged scoring, and chooses by the mean P(
 
 Worlds (``sample_worlds``), from our seat's view only:
 
-* opponent hands: cards public information says an opponent holds (at a trade response, the cards the proposer
-  offered) are reserved from the bank for every seat first and dealt to their holder; each opponent's remaining
-  public card count follows its estimate net of those cards, rescaled to the remaining slots, by dependent rounding
-  (``systematic_counts``): every resource gets the floor or the ceiling of its target and its expected count equals
-  the target exactly; the bank (19 minus our hand minus every hand dealt or reserved) is never exceeded. When every
-  opponent's estimate is integral the posterior is a point mass: no sampling, the decision is today's
-  (``point_mass``);
+* opponent hands, dealt jointly for all opponents from one bank (``deal_hands``): each opponent's target per
+  resource is the cards public information says it holds (at a trade response, the proposer's offered cards) plus
+  its estimate net of those cards, rescaled to its public card count; targets are fitted to the bank (19 minus our
+  hand) and the opponents x resources matrix with a bank slack row is rounded by dependent rounding. Every opponent
+  gets exactly its count and its public cards, every resource the floor or the ceiling of its target (so every card
+  the estimate is certain of, in any seat order), the expected count equals the target, and the bank is never
+  exceeded. When every opponent's estimate is integral the posterior is a point mass: no sampling, the decision is
+  today's (``point_mass``);
 * opponent development cards and the deck: the unseen pool (25-card deck minus our cards minus every card played in
   public) dealt to each opponent's public count with the deck as the rest, jointly weighted so no opponent reaches 10
   points (``puct_search._allocate_unseen_dev_cards``). Opponents' card types enter the rows TO and TA encode from an
@@ -56,7 +57,7 @@ import json
 import math
 import random
 
-VERSION = 'kworld-v2'   # v2 (Codex HOLD #537 @84423770): global public-card reservation, dependent rounding, full merge key, view-held cache
+VERSION = 'kworld-v3'   # v2: Codex HOLD #537 @84423770 fixes; v3: HOLD @b3d956b6 (joint dependent rounding across seats)
 BEAM = (4, 5)          # hybrid_serving.PICKER width x depth (Release 19)
 EPS = 1e-9
 
@@ -79,56 +80,137 @@ def point_mass(world, seat) -> bool:
     return all(abs(n - round(n)) <= EPS for s, p in enumerate(world.players) if s != seat for n in p.resources.values())
 
 
-def systematic_counts(rng, targets, slots):
-    """Integer counts summing to ``slots`` with each count ``floor(x)`` or ``ceil(x)`` of its target and
-    E[count] = target exactly (dependent rounding: systematic sampling over a random order; ``targets`` sum to
-    ``slots``)."""
-    n = len(targets)
-    order = list(range(n))
-    rng.shuffle(order)
-    u = rng.random()
-    counts = [0] * n
-    cum, prev = 0.0, 0
-    for j, i in enumerate(order):
-        cum += targets[i]
-        hi = slots if j == n - 1 else cum
-        upto = max(0, min(slots, math.ceil(hi - u - EPS)))   # points u, u+1, ... below hi
-        counts[i] = upto - prev
-        prev = upto
-    return counts
+def _targets(estimate, total, known):
+    """Float targets per resource: ``known`` plus the estimate net of it, rescaled to the remaining slots."""
+    from catan_ai.engine import RESOURCES
+    base = [float(known.get(r, 0)) for r in RESOURCES]
+    if sum(base) > total:
+        raise ValueError('public cards exceed the public hand size')
+    slots = total - sum(base)
+    rest = [max(float(estimate.get(r, 0.0)) - b, 0.0) for r, b in zip(RESOURCES, base)]
+    mass = sum(rest)
+    if mass <= EPS:
+        rest, mass = [1.0] * len(RESOURCES), float(len(RESOURCES))
+    return [b + x * slots / mass for b, x in zip(base, rest)], base
+
+
+def _fit_bank(targets, publics, totals, supply):
+    """Shrink, per resource, the seats' targets above their public cards so their sum fits the bank, and move the
+    removed mass within each seat to resources with bank room (only for an estimate inconsistent with the bank)."""
+    n_res = len(supply)
+    for _ in range(8):
+        over = False
+        for j in range(n_res):
+            need = sum(t[j] for t in targets)
+            free = sum(t[j] - k[j] for t, k in zip(targets, publics))
+            if need > supply[j] + EPS and free > EPS:
+                over = True
+                cut = min(need - supply[j], free)
+                for t, k in zip(targets, publics):
+                    t[j] -= cut * (t[j] - k[j]) / free
+        if not over:
+            return targets
+        for t, total in zip(targets, totals):
+            missing = total - sum(t)
+            room = [max(supply[j] - sum(u[j] for u in targets), 0.0) for j in range(n_res)]
+            if missing > EPS and sum(room) > EPS:
+                for j in range(n_res):
+                    t[j] += missing * room[j] / sum(room)
+    return targets
+
+
+def _round_matrix(rng, m):
+    """Dependent rounding of a nonnegative Fraction matrix whose row and column sums are integers: every entry ends at
+    its floor or ceiling, every row and column sum is kept, and every entry's expectation is its value (cycle
+    rounding on the bipartite graph of fractional entries, Gandhi et al. 2006)."""
+    rows, cols = len(m), len(m[0])
+
+    def frac(i, j):
+        return m[i][j].denominator != 1
+    while True:
+        start = next(((i, j) for i in range(rows) for j in range(cols) if frac(i, j)), None)
+        if start is None:
+            return m
+        path, seen = [('r', start[0])], {('r', start[0]): 0}
+        prev = None
+        node = ('r', start[0])
+        while True:
+            if node[0] == 'r':
+                i = node[1]
+                j = next(j for j in range(cols) if frac(i, j) and (i, j) != prev)
+                edge, nxt = (i, j), ('c', j)
+            else:
+                j = node[1]
+                i = next(i for i in range(rows) if frac(i, j) and (i, j) != prev)
+                edge, nxt = (i, j), ('r', i)
+            path.append(edge)
+            prev = edge
+            if nxt in seen:
+                cycle = path[2 * seen[nxt] + 1::2]   # the edges since nxt (nodes sit at even positions)
+                break
+            seen[nxt] = len(path) // 2
+            path.append(nxt)
+            node = nxt
+        plus, minus = cycle[0::2], cycle[1::2]
+
+        def up(e):
+            v = m[e[0]][e[1]]
+            return math.ceil(v) - v
+
+        def down(e):
+            v = m[e[0]][e[1]]
+            return v - math.floor(v)
+        alpha = min([up(e) for e in plus] + [down(e) for e in minus])
+        beta = min([down(e) for e in plus] + [up(e) for e in minus])
+        step = alpha if rng.random() < beta / (alpha + beta) else -beta
+        for e in plus:
+            m[e[0]][e[1]] += step
+        for e in minus:
+            m[e[0]][e[1]] -= step
+
+
+def deal_hands(rng, estimates, totals, supply, known=None):
+    """Hands for several seats from one shared bank, jointly: each seat's targets (``_targets``: public cards plus
+    its estimate rescaled to its public count), fitted to the bank, are rounded by dependent rounding of the
+    seats x resources matrix with a bank slack row. Every seat gets exactly its count and at least its public cards,
+    each resource the floor or the ceiling of its target (so every card the estimate is certain of), the expected
+    count equals the target, and no resource exceeds the bank. ``supply`` (bank after our hand) is not modified."""
+    from fractions import Fraction
+    from catan_ai.engine import RESOURCES
+    known = known or [{} for _ in estimates]
+    targets, publics = [], []
+    for est, total, kn in zip(estimates, totals, known):
+        t, b = _targets(est, total, kn)
+        targets.append(t)
+        publics.append(b)
+    bank = [supply[r] for r in RESOURCES]
+    targets = _fit_bank(targets, publics, list(totals), bank)
+    matrix = []
+    for t, total in zip(targets, totals):
+        row = [Fraction(max(x, 0.0)).limit_denominator(1 << 24) for x in t]
+        row[-1] = total - sum(row[:-1])   # exact row sum (float noise lands on the last resource)
+        if row[-1] < 0:
+            k = max(range(len(row) - 1), key=lambda j: row[j])
+            row[k] += row[-1]
+            row[-1] = Fraction(0)
+        matrix.append(row)
+    slack = [Fraction(bank[j]) - sum(row[j] for row in matrix) for j in range(len(bank))]
+    if any(x < 0 for x in slack):
+        raise ValueError('targets exceed the bank after fitting')
+    matrix.append(slack)
+    _round_matrix(rng, matrix)
+    hands = [{r: int(row[j]) for j, r in enumerate(RESOURCES)} for row in matrix[:-1]]
+    for h, total, kn in zip(hands, totals, known):
+        if sum(h.values()) != total or any(h[r] < c for r, c in kn.items()):
+            raise AssertionError('dependent rounding broke a count or a public card')
+    return hands
 
 
 def sample_hand(rng, estimate, total, supply, known=None):
-    """One opponent's ``total`` cards. ``known`` (cards public information says it holds; already taken out of
-    ``supply`` by the caller) is dealt first; the remaining slots follow the estimate net of ``known``, rescaled to
-    the slots, by dependent rounding, so every resource gets the floor or the ceiling of its target and its expected
-    count equals the target. Never exceeds ``supply`` (updated in place)."""
-    from catan_ai.engine import RESOURCES
-    known = known or {}
-    hand = {r: int(known.get(r, 0)) for r in RESOURCES}
-    if sum(hand.values()) > total:
-        raise ValueError('public cards exceed the public hand size')
-    slots = total - sum(hand.values())
-    rest = [max(float(estimate.get(r, 0.0)) - hand[r], 0.0) for r in RESOURCES]
-    mass = sum(rest)
-    if mass <= EPS:
-        rest = [1.0 if supply[r] > 0 else 0.0 for r in RESOURCES]
-        mass = sum(rest)
-    targets = [x * slots / mass for x in rest] if mass > EPS else [0.0] * len(RESOURCES)
-    counts = systematic_counts(rng, targets, slots) if slots else [0] * len(RESOURCES)
-    for i, r in enumerate(RESOURCES):   # the bank cannot hold fewer than the hands dealt: move any excess
-        over = counts[i] - supply[r]
-        while over > 0:
-            room = [j for j, q in enumerate(RESOURCES) if supply[q] - counts[j] > 0]
-            if not room:
-                break
-            j = max(room, key=lambda j: (targets[j] - counts[j], -j))
-            counts[i] -= 1
-            counts[j] += 1
-            over -= 1
-    for i, r in enumerate(RESOURCES):
-        hand[r] += counts[i]
-        supply[r] -= counts[i]
+    """One seat's hand (``deal_hands`` with a single seat); ``supply`` is updated in place."""
+    (hand,) = deal_hands(rng, [estimate], [total], supply, [known or {}])
+    for r, c in hand.items():
+        supply[r] -= c
     return hand
 
 
@@ -160,13 +242,11 @@ def sample_worlds(base_world, view, seat, k: int, salt: str, merge: bool = True)
     for _ in range(k):
         world = base_world.clone()
         supply = {r: 19 - world.players[seat].resources[r] for r in RESOURCES}
-        for held in known.values():   # public cards are reserved from the bank before any hand is dealt
-            for r, c in held.items():
-                supply[r] -= c
-        for s in range(n):
-            if s != seat:
-                world.players[s].resources = sample_hand(rng, base_world.players[s].resources,
-                                                         view.players[s].resource_count, supply, known.get(s))
+        opps = [s for s in range(n) if s != seat]
+        dealt = deal_hands(rng, [base_world.players[s].resources for s in opps],
+                           [view.players[s].resource_count for s in opps], supply, [known.get(s, {}) for s in opps])
+        for s, hand in zip(opps, dealt):
+            world.players[s].resources = hand
         try:
             hands, deck = _allocate_unseen_dev_cards(rng, unseen, specs)
         except BeliefFailure:

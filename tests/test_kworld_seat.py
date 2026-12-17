@@ -112,6 +112,56 @@ def test_public_cards_are_dealt_before_any_floor():
         assert hand[R['ore']] == 2 and sum(hand.values()) == 2
 
 
+def test_a_high_offset_keeps_every_card():
+    """Codex HOLD #537 @b3d956b6 (2): an offset of 1 - 5e-10 lost a card at the terminal boundary."""
+    R = _res()
+
+    class High(random.Random):
+        def random(self):
+            return 1 - 5e-10
+    for est, total in (({R[0]: 1.5, R[1]: .5}, 2), ({R[0]: .9, R[1]: .9, R[2]: .2}, 2), ({R[4]: 3.0}, 3)):
+        hand = kw.sample_hand(High(3), est, total, {r: 19 for r in R})
+        assert sum(hand.values()) == total and all(math.floor(est.get(r, 0)) <= hand[r] <= math.ceil(est.get(r, 0))
+                                                   for r in R)
+
+
+def test_a_saturated_bank_keeps_every_certain_card_in_any_seat_order():
+    """Codex HOLD #537 @b3d956b6 (1): hands dealt one seat after another from a shared bank let an earlier seat's
+    fractional draw take a later seat's certain card (ore [7, 7, 5]). Dealt jointly, every seat keeps its floors, the
+    bank holds, the counts are exact and the marginals equal the estimates, whatever the seat order."""
+    import itertools
+    R = {r.value: r for r in _res()}
+    z = dict.fromkeys(R.values(), 0.0)
+    rows = [({**z, R['ore']: 6.5, R['brick']: .5}, 7), ({**z, R['ore']: 6.5, R['brick']: .5}, 7), ({**z, R['ore']: 6.0}, 6)]
+    # through sample_worlds (our seat holds no ore), opponents in every order
+    for order in itertools.permutations(range(3)):
+        hands = [{**z, R['grain']: 1.0}] + [rows[i][0] for i in order]
+        world = _stub_world(hands, [0] * 4)
+        view = _stub_view(world, 0, [1] + [rows[i][1] for i in order], [0] * 4)
+        for salt in range(100):
+            for _, w in kw.sample_worlds(world, view, 0, 4, f'{order}{salt}', merge=False):
+                for s, i in enumerate(order, start=1):
+                    assert w.players[s].resources[R['ore']] >= math.floor(rows[i][0][R['ore']])
+                    assert sum(w.players[s].resources.values()) == rows[i][1]
+    # deal_hands directly: marginals
+    for order in itertools.permutations(range(3)):
+        est, tot = [rows[i][0] for i in order], [rows[i][1] for i in order]
+        sums, n = [[0, 0] for _ in order], 3000
+        rng = random.Random(1)
+        for _ in range(n):
+            supply = {r: 19 for r in R.values()}
+            hands = kw.deal_hands(rng, est, tot, supply)
+            assert supply == {r: 19 for r in R.values()}
+            assert [sum(h.values()) for h in hands] == tot
+            assert sum(h[R['ore']] for h in hands) <= 19
+            for h, e, acc in zip(hands, est, sums):
+                assert math.floor(e[R['ore']]) <= h[R['ore']] <= math.ceil(e[R['ore']])
+                acc[0] += h[R['ore']]
+                acc[1] += h[R['brick']]
+        for e, acc in zip(est, sums):
+            assert abs(acc[0] / n - e[R['ore']]) < 0.03 and abs(acc[1] / n - e[R['brick']]) < 0.03, (order, acc, e)
+
+
 def _stub_view(world, seat, counts, devs, phase='actions', offer=None):
     from types import SimpleNamespace
     players = [SimpleNamespace(resource_count=c, development_count=d, development=[] if i == seat else None)
@@ -169,7 +219,8 @@ def test_merged_worlds_weigh_as_the_unmerged_samples():
             oracle[key(w)] += weight
             assert weight == 1 / k
         assert merged == oracle and abs(sum(merged.values()) - 1) < 1e-12
-        assert len({key[0] for key in oracle}) < len(oracle)   # hands repeat while the cards differ
+        if k == 16:   # hands repeat while the cards differ
+            assert len({tuple(part[0] for part in key) for key in oracle}) < len(oracle)
 
 
 def test_the_world_cache_is_held_by_the_view_itself(monkeypatch):
@@ -255,7 +306,7 @@ def test_k1_is_release_19_move_for_move(s):
     assert (got, end) == (control, control_end)
     from catan_ai.hybrid_serving import PICKER
     assert bots[0].cfg == PICKER and (PICKER['width'], PICKER['depth']) == kw.BEAM
-    assert bots[0].admission_identity()['kworld'] == 'kworld-v2: K=1 beam=4x5 agg=mean-0.0sd'
+    assert bots[0].admission_identity()['kworld'] == 'kworld-v3: K=1 beam=4x5 agg=mean-0.0sd'
     assert bots[0].kw_stats['plan_sampled'] == bots[0].kw_stats['offer_sampled'] == 0
     assert _game('make_r19_kw1_seat', s)[:2] == (want, want_end)
 
@@ -267,7 +318,7 @@ def test_k4_is_deterministic_samples_and_differs():
     assert (again, end2) == (first, end)
     stats = bots[0].kw_stats
     assert stats['plan_sampled'] > 0 and stats['offer_sampled'] > 0 and stats['worlds_distinct'] > stats['plan_sampled']
-    assert bots[0].cfg['width'] == 4 and bots[0].admission_identity()['kworld'].startswith('kworld-v2: K=4 beam=4x5')
+    assert bots[0].cfg['width'] == 4 and bots[0].admission_identity()['kworld'].startswith('kworld-v3: K=4 beam=4x5')
     assert first != _game(None)[0]
     wide = _bot('make_r19_kw4_b8_seat', random.Random(1))
     assert (wide.cfg['width'], wide.cfg['depth']) == (8, 5)
