@@ -282,3 +282,54 @@ def test_v3_rotation_key_and_counter_parity(tmp_path, monkeypatch):
         assert ref.p1_rollout_rows == first.p1_rollout_rows > 0
         assert hit.p1_rollout_rows == 0
     assert memo.calls == 4 and memo.hits == 2
+
+
+def test_rotation_isolation_without_checkpoints():
+    """Every changed decision input forces a fresh lookahead, even on a legal hit."""
+    from types import SimpleNamespace as Obj
+    from scripts.vpto_perf_v3_rows import PlacementRotations
+
+    def model(name):
+        return Obj(meta={'npz_sha256': name}, dtype_name='float32',
+                   _native_mod=Obj(forward_global_f32=object()))
+
+    memo = PlacementRotations()
+    ctx = Obj(ctx=(0, 1))
+    net = Obj(inner=model('value'), rows=Obj(reference=ctx))
+    bot = Obj(setup_net=model('setup'), net=net, _world=lambda v: Obj(board=v.board))
+    menu = [{'vertex': 1}, {'vertex': 2}]
+    view = Obj(seat=0, board=1, setup_index=0, pending_setup_vertex=None,
+               legal_actions=lambda seat: menu)
+
+    def resolve(params=(8, 6, .2, 12)):
+        def compute():
+            return dict(menu[0]), {'p1_rows': 10}
+        return memo.resolve(bot, view, view.seat, True, params, compute)
+
+    action, diag = resolve()
+    assert diag['p1_rows'] == 10
+    action['vertex'] = 2
+    assert resolve() == (menu[0], {})
+    menu.reverse()
+    assert resolve()[0] == menu[0]
+    for obj, field, value in (
+        (view, 'seat', 1), (view, 'board', 2), (view, 'setup_index', 1),
+        (view, 'pending_setup_vertex', 3), (ctx, 'ctx', (1, 0)),
+        (net.inner._native_mod, 'forward_global_f32', object()),
+        (bot.setup_net, 'dtype_name', 'float64'),
+    ):
+        setattr(obj, field, value)
+        assert resolve()[1]['p1_rows'] == 10
+    for n in (net.inner, bot.setup_net):
+        n.meta['npz_sha256'] += '-other'
+        assert resolve()[1]['p1_rows'] == 10
+    assert resolve((8, 7, .2, 12))[1]['p1_rows'] == 10
+    assert memo.hits == 1
+    with pytest.raises(ValueError, match='observer'):
+        memo.resolve(bot, view, 0, True, (), None)
+    with pytest.raises(ValueError, match='illegal'):
+        memo.resolve(bot, view, 1, True, (), lambda: ({'vertex': 99}, {}))
+    while memo.calls < 64:
+        resolve()
+    with pytest.raises(ValueError, match='exhausted'):
+        resolve()
