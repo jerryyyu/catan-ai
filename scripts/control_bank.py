@@ -456,8 +456,10 @@ def replay(pilot_path: Path, out: Path, workers: int) -> int:
         block = pilot['control_bank']
         path = Path(block['path'])
         bank = load(path if path.is_absolute() else ROOT / path, block['sha256'])
-        first, count = pilot['seeds']
-        seeds = list(range(first, first + count))
+        count = pilot['replay_bank_head']   # the first N seeds the bank holds: no new seed block is declared
+        if not (isinstance(count, int) and not isinstance(count, bool) and 1 <= count <= len(bank['seeds'])):
+            raise BankRefused(f'replay_bank_head must be an integer in 1..{len(bank["seeds"])}')
+        seeds = bank['seeds'][:count]
         banked = lookup(bank, seeds)
         ident = bank['identity']
         control = {'name': 'banked-control', 'candidate': ident['candidate'], 'opponents': ident['opponents']}
@@ -474,7 +476,7 @@ def replay(pilot_path: Path, out: Path, workers: int) -> int:
     result = compare_rows(banked, rows)
     receipt = {'kind': 'openhex-control-bank-replay', 'pilot': str(pilot_path),
                'pilot_sha256': hashlib.sha256(raw).hexdigest(), 'bank': {**block, 'name': bank['name']},
-               'seeds': pilot['seeds'], 'source': source_revision(), 'admission': admission,
+               'seeds': seeds, 'source': source_revision(), 'admission': admission,
                'identity': control_identity(stand_in), 'comparison': result, 'per_game': rows}
     out.parent.mkdir(parents=True, exist_ok=True)
     publish(out, lambda tmp: Path(tmp).write_text(json.dumps(receipt, indent=2) + '\n'))

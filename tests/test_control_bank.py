@@ -276,7 +276,7 @@ def test_a_banked_control_replays_bit_identically_and_pairs_like_a_fresh_one(tmp
 
 def test_the_pilot_is_predeclared_and_refused_until_ready(tmp_path, capsys):
     pilot = json.loads((ROOT / 'experiments' / 'control-bank-pilot-r16.json').read_text())
-    assert pilot['status'] == 'predeclared' and pilot['seeds'] == [17900000, 256]
+    assert pilot['status'] == 'predeclared' and pilot['replay_bank_head'] == 256 and 'seeds' not in pilot
     assert set(pilot['bar']) == {'PASS', 'FAIL', 'MISS'} and len(pilot['control_bank']['sha256']) == 64
     assert cb.main(['replay', str(ROOT / 'experiments' / 'control-bank-pilot-r16.json'),
                     '--out', str(tmp_path / 'replay.json')]) == 2
