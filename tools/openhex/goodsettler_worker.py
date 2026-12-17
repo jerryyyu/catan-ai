@@ -162,6 +162,12 @@ def _apportion(weights, total):
     return out
 
 
+def _placeholder_cards(total):
+    # Equal weights in _apportion: leftover cards go to the lowest indices.
+    q, r = divmod(max(0, total), 5)
+    return [q + 1] * r + [q] * (5 - r)
+
+
 def public_vp(view, color):
     b = view['board']
     vp = sum(1 for s in b.get('settlements') or [] if s['player'] == color)
@@ -185,11 +191,20 @@ def mirror(view, bmap: BoardMap, me: str, *, mode='turn', trade=None, compose_co
     players = {p['color']: p for p in view['players']}
     board = view['board']
     node = [0] * 54
-    for kind, lvl in (('settlements', 1), ('cities', 2)):
+    ports = [0] * 4
+    n_settle, n_city, n_road = (dict.fromkeys(order, 0) for _ in range(3))
+    for kind, lvl, counts in (('settlements', 1, n_settle), ('cities', 2, n_city)):
         for b in board.get(kind) or []:
-            node[bmap.node[cube(b['vertex'])]] = lvl | (seat[b['player']] << 2)
+            color = b['player']
+            counts[color] += 1
+            i = seat[color]
+            n = bmap.node[cube(b['vertex'])]
+            node[n] = lvl | (i << 2)
+            if n in bmap.port_nodes:
+                ports[i] |= 1 << bmap.port_nodes[n]
     edge = [NO_PLAYER] * 72
     for r in board.get('roads') or []:
+        n_road[r['player']] += 1
         edge[bmap.edge(r['edge'])] = seat[r['player']]
     put('node', node)
     put('edge', edge)
@@ -203,9 +218,6 @@ def mirror(view, bmap: BoardMap, me: str, *, mode='turn', trade=None, compose_co
     pending = view.get('pendingAction') or {}
     kind = pending.get('type')
     current = view['currentPlayer']
-    n_settle = {c: sum(1 for s in board.get('settlements') or [] if s['player'] == c) for c in order}
-    n_city = {c: sum(1 for s in board.get('cities') or [] if s['player'] == c) for c in order}
-    n_road = {c: sum(1 for r in board.get('roads') or [] if r['player'] == c) for c in order}
     if setup:
         placed = sum(n_settle.values())
         if kind == 'placeInitialRoad':
@@ -231,23 +243,18 @@ def mirror(view, bmap: BoardMap, me: str, *, mode='turn', trade=None, compose_co
         if c == me:
             res = hand_me
         else:   # placeholder cards: only the public hand size is real (unread by the observation)
-            res = _apportion([1] * 5, handsize[c])
+            res = _placeholder_cards(handsize[c])
             if trade is not None and mode == 'confirm' and c in (trade.get('accepting') or []):
                 want = _counts(trade['requesting'])
                 if sum(want) <= handsize[c]:
-                    res = [w + x for w, x in zip(want, _apportion([1] * 5, handsize[c] - sum(want)))]
+                    res = [w + x for w, x in zip(want, _placeholder_cards(handsize[c] - sum(want)))]
         put('player_resources', res, 5 * i)
     playable = [dev_held[k] - (dev_new[k] if k != 1 else 0) for k in range(5)]
     put('player_dev', playable, 5 * i_me)
     put('player_dev_bought_this_turn', [dev_new[k] if k != 1 else 0 for k in range(5)], 5 * i_me)
-    pvp = {c: public_vp(view, c) for c in order}
-    put('player_vp', [pvp[c] + (dev_held[1] if c == me else 0) for c in order])
-    ports = [0] * 4
-    for kind_name in ('settlements', 'cities'):
-        for b in board.get(kind_name) or []:
-            n = bmap.node[cube(b['vertex'])]
-            if n in bmap.port_nodes:
-                ports[seat[b['player']]] |= 1 << bmap.port_nodes[n]
+    pvp = [n_settle[c] + 2 * n_city[c] + 2 * (view.get('longestRoadPlayer') == c)
+           + 2 * (view.get('largestArmyPlayer') == c) for c in order]
+    put('player_vp', [v + (dev_held[1] if i == i_me else 0) for i, v in enumerate(pvp)])
     put('player_ports', ports)
     put('player_knights_played', [int(players[c].get('knightsPlayed', 0)) for c in order])
     put('player_road_length', [int(players[c].get('longestRoadLength', 0)) for c in order])
@@ -265,7 +272,7 @@ def mirror(view, bmap: BoardMap, me: str, *, mode='turn', trade=None, compose_co
     put('free_roads_remaining', [int(pending.get('remaining') or 0) if kind == 'placeFreeRoad' else 0])
     put('player_handsize', [min(handsize[c], 255) for c in order])
     put('player_total_dev', [(sum(dev_held) if c == me else int(players[c].get('devCardCount', 0))) for c in order])
-    put('player_vp_without_dev', [pvp[c] for c in order])
+    put('player_vp_without_dev', pvp)
     owed = pending.get('players') or {} if kind == 'discardResources' else {}
     put('player_discard_remaining', [int(owed.get(c, 0)) for c in order])
     put('bank', _counts(view.get('bank')))
@@ -674,6 +681,23 @@ def same_action(a, b):
 
 
 # ------------------------------------------------------------------------------------------------ service
+class _ReplayPolicy:
+    """Share identical network calls only within one prediction/teacher-forcing pair.
+
+    Hidden tensors are immutable in Policy.logits. Keep references so their ids
+    cannot be recycled. Both rollouts still run their own masks and rules.
+    """
+    def __init__(self, policy):
+        self.policy = policy
+        self.cache = {}
+
+    def logits(self, obs, hidden):
+        key = (id(hidden), obs.dtype, obs.shape, obs.tobytes())
+        if key not in self.cache:
+            self.cache[key] = (hidden, self.policy.logits(obs, hidden))
+        return self.cache[key][1]
+
+
 class Service:
     def __init__(self, weights: Path, expected_sha: str):
         if hashlib.sha256((weights / 'config.json').read_bytes()).hexdigest() != (
@@ -746,8 +770,9 @@ class Service:
         gs_legal = g.compute_mask()
         forced = int(gs_legal.sum()) == 1 or (
             req['logged']['type'] == 'stealFromPlayer' and len(view['pendingAction']['targets']) == 1)
+        policy = _ReplayPolicy(self.policy)
         started = perf_counter()
-        pred, psteps, predicted_hidden, fallbacks = rollout(self.policy, g.copy(), st['hidden'], view, st['map'], me, seat,
+        pred, psteps, predicted_hidden, fallbacks = rollout(policy, g.copy(), st['hidden'], view, st['map'], me, seat,
                                              mode, trade, argmax_pick, copy.deepcopy(st.get('rules')))
         ms = (perf_counter() - started) * 1000
         logged = req['logged']
@@ -756,7 +781,7 @@ class Service:
         equivalent = {'type': 'rejectTrade'} if logged.get('counterTo') is not None else logged
         pick = forcing_pick(equivalent, st['map'], seat, view, me)
         try:
-            _, fsteps, st['hidden'], _ = rollout(self.policy, g, st['hidden'], view, st['map'], me, seat, mode,
+            _, fsteps, st['hidden'], _ = rollout(policy, g, st['hidden'], view, st['map'], me, seat, mode,
                                                  trade, pick, st.get("rules"))
             force_error = None
         except ForceError as exc:
