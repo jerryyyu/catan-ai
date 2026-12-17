@@ -69,6 +69,10 @@ def normalized_value(net, *, verify=True):
             for a in (w, b)
         ):
             raise ValueError('expected float64 rows and aligned contiguous 128-wide parameters')
+        # A column-major reduction can use a different summation order.
+        # Copying to C order would silently change it with verification off.
+        if h.size and h.strides[-1] != h.itemsize:
+            raise ValueError('expected contiguous LayerNorm feature axis')
         x = np.require(h, requirements=['C', 'A', 'E'])
         y = np.empty_like(x)
         fn(x.size // 128, x.ctypes.data, w.ctypes.data, b.ctypes.data, net._ln_eps, y.ctypes.data)

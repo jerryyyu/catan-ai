@@ -42,6 +42,15 @@ def test_refuses_wrong_layout_and_detects_drift(model, monkeypatch):
         local._ln(np.ones((1, 128)), 'norm')
 
 
+@pytest.mark.parametrize('verify', [True, False])
+def test_rejects_changed_reduction_order(model, verify):
+    net, _ = model
+    local = probe.normalized_value(net, verify=verify)
+    x = np.asfortranarray(np.random.default_rng(1301).normal(size=(8, 24, 128)))
+    with pytest.raises(ValueError, match='feature axis'):
+        local._ln(x, 'norm')
+
+
 def test_end_to_end(model):
     net, rows = model
     timed = probe.normalized_value(net, verify=False)
