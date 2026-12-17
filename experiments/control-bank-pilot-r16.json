@@ -1,0 +1,30 @@
+{
+  "kind": "openhex-control-bank-pilot",
+  "name": "control-bank-pilot-r16",
+  "status": "predeclared",
+  "status_note": "Declared for Codex review; not run. scripts/control_bank.py replay refuses any status but 'ready'; a launch commit flips only this field after Codex PASS.",
+  "declared": "2026-12-16, before any replay game. No game of this declaration has been played. The bank below was sealed from an existing receipt without playing any game.",
+  "stage": "correctness (determinism), not strength: a banked control game must equal the same game played fresh. No win rate is estimated and nothing is gated on one.",
+  "question": "Does the sealed Release 16 control of r17-heldout (crl-ctl: make_r15_ta_value_seat on value-t15c vs 3x catanrl openhex-v2-tight-batch, float32 Accelerate, Cython) replay bit-identically when played again, so that a screen may pair against the banked games instead of replaying them?",
+  "control_bank": {
+    "path": "runs/control-bank/r16-crl-v2tb-r17heldout.json",
+    "sha256": "527884c41f4e56bf94d151e12ab2744fc2cf32b2cfee96b443c9f26fe7e204cb",
+    "content_sha256": "702c58bbf02dec22a6aef2ec2c45cb7171e0f89b42ee7c29687963a50beac04f",
+    "built": "python scripts/control_bank.py build runs/control-bank/r16-crl-v2tb-r17heldout.json <catan-ai-r17>/runs/r17-heldout-v1/crl-ctl.json --name r16-crl-v2tb-r17heldout --max-screens 3 (2026-12-16 at builder revision d57c9374, clean; no game played; source receipt r17-heldout crl-ctl, 2,880 seeds x 4 = 11,520 games, clean tree f1ac0322). The bank records the builder's revision (built_by), so a rebuild at another revision has another sha256; the pin is to this file.",
+    "identity_note": "Keyed by control_bank.control_identity: seat specs, sealed seat identities (value-t15c pin), economic binding (Cython-bound model_hash d0a9f488..., python checkpoint c70f8e0a..., compatibility trace 898909f5...), tiles float32 Accelerate with binary c7cd51c3... and the seat's attestation, OpenHex 77febb9f, cython backend, typed-v1 state copy, ladder config, max_actions 5000, hash seed 0, catanrl release probe."
+  },
+  "replay_bank_head": 256,
+  "seed_note": "No seed block is declared. replay_bank_head 256 means the first 256 seeds the bank holds (17900000-17900255 of r17-heldout's own block, already declared by r17-heldout.json): the pilot re-plays games that already exist in the bank, so it reserves nothing and claims no fresh seeds. Nothing is estimated on these seeds.",
+  "where": "The r17-heldout build: the catan-ai-r17 checkout at f1ac0322 (its Cython bind and Accelerate binary), with this PR's scripts/control_bank.py and scripts/openhex_arena.py added, no change under src/, and the bank file copied to runs/control-bank/ there (it is pinned by sha256, so its location does not matter). Stage A tests determinism on the bank's own build. A different build changes the Cython-bound checkpoint hash and the Accelerate binary hash (observed across the R16 control receipts of value-heuristics-r16-dev and r17-heldout), which is a bank miss by design.",
+  "command": "CATAN_TILES_ACCEL=1 nice -n 19 uv run --group native --with numpy python scripts/cython_run.py -- uv run --group native --with numpy python scripts/control_bank.py replay experiments/control-bank-pilot-r16.json --out runs/control-bank-pilot-r16-v1/replay.json --workers 8",
+  "procedure": "control_bank.replay: load the bank against the pinned sha256 (refuses on any byte change); admit the bank's sealed r17-heldout declaration restricted to the control matchup (artifacts, economic binding, tiles qualification and attestation, catanrl probe; power unchanged); refuse unless the control identity equals the bank's; play the 256 seeds x 4 rotations = 1,024 games; compare every game with its banked row on control_bank.OUTCOME_KEYS (winner, vp, turns, actions, seats, turn order, health counters, decisions, and the action-trace sha256).",
+  "bar": {
+    "PASS": "all 1,024 replayed games identical to the bank on every OUTCOME_KEYS field (rc 0).",
+    "FAIL": "any replayed game differs (rc 1). Banked screens are then not allowed on this control until the cause is found; the bank stays sealed as evidence.",
+    "MISS": "admission or the identity check refuses before any game (rc 2): the bank's build cannot be reproduced even on its own checkout. A result, not a reason to relax the identity."
+  },
+  "bar_note": "Fixed before any replay game and never changed after a result. Determinism is binary: no tolerance, no re-run to 'fix' a FAIL.",
+  "cost": "1,024 games of the R16 seat vs 3x catanrl tight-batch: about 12 minutes on the Mini x 8 (r17-heldout crl-ctl ran 86.2 games/min at 8 workers); it holds a heavy slot, so run it when no other pytest or admission is running.",
+  "persist": "runs/control-bank-pilot-r16-v1/replay.json: pilot sha256, bank pin, source revision, admission, identity, the comparison and every replayed row; elapsed time is in the process log.",
+  "follow_up": "Stage B (not declared here): the same replay on a fresh build of current main, which needs the identity question in docs/CONTROL_BANK.md (build hashes vs content identity) settled by Jerry and Codex first."
+}

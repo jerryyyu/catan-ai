@@ -1239,6 +1239,24 @@ void v3_extend_f64_to_f64(
         has_offer, offer_prop, offer_rec, offer_give, offer_want, out);
 }
 
+// Stored end-turn rows have independent 19-byte contexts. Keep the regular
+// scalar extension as the only implementation of belief and board features.
+void v3_end_turn_rows(
+    const double* x2, int n, const uint8_t* contexts,
+    const int32_t* nbr, const int32_t* nbe, const int32_t* e_u, const int32_t* e_v,
+    const uint64_t* v_adj, int actions_phase, double* out
+) {
+    const double zeros[5] = {};
+    for (int i = 0; i < n; ++i, contexts += 19, x2 += V2_WIDTH, out += V3_WIDTH) {
+        double cards[17];  // played[4,3], bought[5]
+        std::copy_n(contexts, 17, cards);
+        extend_v3_impl<double, double>(
+            x2, 1, nbr, nbe, e_u, e_v, v_adj, cards,
+            actions_phase, 0, 0, 0, -1, 1, contexts[17], contexts[18],
+            0, zeros, 0.0, cards + 12, 0, 0, 0, zeros, zeros, out);
+    }
+}
+
 void v3_extend_f64_to_f32(
     const double* x2, int n,
     const int32_t* nbr, const int32_t* nbe, const int32_t* e_u, const int32_t* e_v,
