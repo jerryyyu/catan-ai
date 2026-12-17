@@ -1,0 +1,48 @@
+--- a/model.cpp
++++ b/model.cpp
+@@ -337,2 +336,0 @@
+-    for (int r = 0; r < N_TOK; ++r) {
+-        float* sr = mat + r * N_TOK;
+@@ -339,0 +338,2 @@
++    static_assert(N_TOK == 78, "paired softmax requires 78 tokens");
++    auto maximum = [](const float* sr) {
+@@ -342,8 +342,3 @@
+-        float mx = std::max(vmaxvq_f32(vmax), std::max(sr[76], sr[77]));
+-        float32x4_t vmx = vdupq_n_f32(mx);
+-        float32x4_t vsum = vdupq_n_f32(0.0f);
+-        for (int c = 0; c < 76; c += 4) {
+-            float32x4_t e = neon_expf(vsubq_f32(vld1q_f32(sr + c), vmx));
+-            vst1q_f32(sr + c, e);
+-            vsum = vaddq_f32(vsum, e);
+-        }
++        return std::max(vmaxvq_f32(vmax), std::max(sr[76], sr[77]));
++    };
++    auto finish = [](float* sr, float mx, float32x4_t vsum) {
+@@ -358,0 +354,19 @@
++    };
++    // Interleave the exp chains but preserve each row's sum order and scalar tail.
++    for (int r = 0; r < N_TOK; r += 2) {
++        float* first = mat + r * N_TOK;
++        float* second = first + N_TOK;
++        const float m0 = maximum(first), m1 = maximum(second);
++        const float32x4_t max0 = vdupq_n_f32(m0), max1 = vdupq_n_f32(m1);
++        float32x4_t sum0 = vdupq_n_f32(0.0f), sum1 = vdupq_n_f32(0.0f);
++        for (int c = 0; c < 76; c += 4) {
++            float32x4_t x0 = neon_expf(vsubq_f32(vld1q_f32(first + c), max0));
++            float32x4_t x1 = neon_expf(vsubq_f32(vld1q_f32(second + c), max1));
++            vst1q_f32(first + c, x0);
++            vst1q_f32(second + c, x1);
++            sum0 = vaddq_f32(sum0, x0);
++            sum1 = vaddq_f32(sum1, x1);
++        }
++        finish(first, m0, sum0);
++        finish(second, m1, sum1);
++    }
+@@ -359,0 +374,2 @@
++    for (int r = 0; r < N_TOK; ++r) {
++        float* sr = mat + r * N_TOK;
+@@ -369,2 +385,2 @@
+-#endif
+-    }
++    }
++#endif
