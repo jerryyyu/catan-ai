@@ -19,6 +19,9 @@ Under a declared arena dtype (``catan_ai.arena_tiles``) both the release build a
 ``use_tiles_dtype`` and the finished seat is ``attest``ed, so the swapped net (``net``) and the P1 net (``setup_net``)
 must run float32 on Accelerate or construction raises. ``scripts/openhex_arena.bind_tiles`` also qualifies this seat
 (float64 vs float32 self-play traces, ``traces``) and seals its identity before any game.
+
+Release 19 with K-world planning (test-time scaling, ``scripts/kworld.py``): ``make_r19_kw<K>[_b8]_seat`` on an
+encoder-v3 stem (``KWORLD_FACTORIES``, end of module).
 """
 from __future__ import annotations
 
@@ -119,10 +122,18 @@ VH_BASES = {f'{R16_BASE}_vh_{arm}': arm for arm in ('to', 'rb', 'dc')}
 # ValueHeuristicMixin arm 'to') with ValuePlacementMixin composed in front, exactly as VPLACE_BASES composes it on
 # Release 16. Kept apart from VPLACE_BASES, which openhex_daemon.value_net reads as a trade-answer release base.
 STACK_BASES = {f'{R16_BASE}_vh_to_vplace': f'{R16_BASE}_vh_to'}
+# Release 19 = the stacked base on an encoder-v3 export (make_r16_vp_to_v3_seat on t16v3); K-world arms compose on it.
+R19_BASE = f'{R16_BASE}_vh_to_vplace'
 BASES = (R13_BASE, R14_BASE, *TA_BASES, *VPLACE_BASES, *VH_BASES, *STACK_BASES)
 
 
 def _base(base: str, rng):
+    if '@' in base:   # K-world planning on Release 19 (scripts/kworld.py): '<R19_BASE>@kw<K>b<width>x<depth>'
+        from scripts.kworld import attach as attach_kworld, parse as parse_kworld
+        root, _, spec = base.partition('@')
+        if root != R19_BASE:
+            raise ValueError(f'k-world planning composes on the Release 19 base only, not {root!r}')
+        return attach_kworld(_base(root, rng), parse_kworld(spec), rng)
     if base in VPLACE_BASES or base in STACK_BASES:
         from scripts.value_placement import attach as attach_vplace
         return attach_vplace(_base(VPLACE_BASES.get(base) or STACK_BASES[base], rng))
@@ -333,3 +344,33 @@ def make_r16_vp_to_v3_seat(*, client, color, seed, arg, counting: bool = True):
         raise ValueError(f'make_r16_vp_to_v3_seat serves an encoder-v3 export only, not {arg!r}')
     return make_r15_seat(client=client, color=color, seed=seed, arg=arg, counting=counting,
                          base=FACTORY_BASES['make_r16_vp_to_v3_seat'])
+
+
+# Test-time scaling (scripts/kworld.py, experiments/r19-kworld-gs-dev.json): Release 19 with K sampled hidden worlds per
+# value-net decision and the joint-policy beam at width x 5. One factory per arm, the configuration in its name, because
+# the arena admits a plugin argument only as a declared artifact stem (tools/openhex/arena.py): e.g.
+#     plugin:scripts.value_swap_seat:make_r19_kw4_seat:checkpoints/value-t16v3        (K=4, beam 4x5)
+#     plugin:scripts.value_swap_seat:make_r19_kw4_b8_seat:checkpoints/value-t16v3     (K=4, beam 8x5)
+# Each name is a FACTORY_BASES key, so scripts/openhex_arena.bind_tiles qualifies (float64 vs float32 traces) and
+# attests it like every value-swap seat, and an unknown name under this module is refused. K=1 at 4x5 is Release 19.
+KWORLD_K = (1, 2, 4, 8, 16)
+KWORLD_WIDTHS = (4, 8)
+KWORLD_DEPTH = 5
+KWORLD_FACTORIES = {f'make_r19_kw{k}' + ('' if w == 4 else f'_b{w}') + '_seat': f'{R19_BASE}@kw{k}b{w}x{KWORLD_DEPTH}'
+                    for k in KWORLD_K for w in KWORLD_WIDTHS}
+FACTORY_BASES.update(KWORLD_FACTORIES)
+
+
+def _kworld_factory(name: str):
+    def factory(*, client, color, seed, arg, counting: bool = True):
+        if arg not in PINS_V3:
+            raise ValueError(f'{name} serves an encoder-v3 export only (Release 19: t16v3), not {arg!r}')
+        return make_r15_seat(client=client, color=color, seed=seed, arg=arg, counting=counting,
+                             base=FACTORY_BASES[name])
+    factory.__name__ = factory.__qualname__ = name
+    factory.__doc__ = (f'Arena plugin factory: Release 19 (make_r16_vp_to_v3_seat) with K-world planning '
+                       f'{KWORLD_FACTORIES[name].partition("@")[2]} (scripts/kworld.py).')
+    return factory
+
+
+globals().update({_name: _kworld_factory(_name) for _name in KWORLD_FACTORIES})

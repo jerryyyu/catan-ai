@@ -126,6 +126,12 @@ except the qualification's own equivalence run. After it merges, the accel seat 
 DEV screens and in GoodSettler-table data generation. A rebuilt binary with a different sha256 needs its own
 qualification. A screen declares one backend for all its arms. It never mixes backends between candidate and control.
 
+**Qualified builds.** Binary `7602641203b7fe9c…` (source `1aa679051fced52b…`) passed on 2026-12-17 (Ultra,
+`runs/gs-accel-qual-v1`, main `af36e6d0`, verdict sha256 `278a1ce39fc1bcc8…`). Parity: 0 of 1,024 paired games
+divergent, 0 unhealthy, accel replay identical. Equivalence: +0.00 pp, TOST CI [-0.51, +0.51] pp, win share 0.1543
+for both backends over 4,096 games. The record and receipt sha256s are in
+`tools/openhex/goodsettler_accel_qualified.json`. Every other binary is still refused.
+
 **Claims.** Any result stated against GoodSettler, and above all a claim about the 25% upload bar, names the backend that
 produced it (PyTorch seat or accel, with its binary sha256). An accel-backend result can support an upload-bar claim only
 when that binary has a PASS qualification. Even then, the claim cites the qualification verdict next to its own receipt.
