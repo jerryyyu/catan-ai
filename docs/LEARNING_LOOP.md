@@ -124,6 +124,15 @@ None of it trains, generates or evaluates anything.
     path. A well-formed seal or verdict there is sealed as that attempt's outcome, and the receipt is marked
     `preserved_from_stopped_attempt`. This also covers a session that ended without a readable rc after writing
     its verdict.
+  - **Seals are validated as their artifact, not as "some bytes".**
+    - `datagen`: a `MERGED.json` in `row_stream.root_slices` form. It needs a non-empty list of distinct
+      `slices` and a `done_sha256` binding every slice. Each slice's `DONE.json` is re-hashed against its bound
+      digest.
+    - `train_value` and `train_head`: the trainer's `DONE.json`. It needs `kind` `value-stream-done` or
+      `search-head-done`, `arm` equal to this cycle's declared arm, 64-hex `model_sha256` and `receipt_sha256`,
+      and `smoke` literally `false`.
+    - Screen verdicts: the gate entry must be an object whose `pass` is a literal boolean that agrees with the
+      overall verdict.
   - A result file that exists but is malformed refuses the stage for good (`refused`). The runner fails closed
     and never retries over ambiguous evidence.
   - Only when no earlier attempt left a result is attempt 2 allowed. Its output directories carry `-a2`; data
@@ -329,7 +338,7 @@ flag exists. Nothing here implements them.
 | ssh to Ultra fails | `STOP: unreachable`; the job record is kept, so the rerun re-attaches |
 | runner or Mini dies | jobs continue; rerun re-attaches by session name |
 | session ends without a readable rc after writing its result | the result is sealed as that attempt's outcome; never re-run |
-| result file present but malformed | stage `refused` for good (fail closed); a new declaration decides |
+| result file present but malformed (truncated JSON, wrong kind or arm, missing digest, smoke seal, non-boolean gate) | stage `refused` for good (fail closed), in the normal and the recovery path; a new declaration decides |
 | screen computes no verdict | `STOP`; attempt 2 on a new `-a2` out dir (same seeds; allowed only because no verdict exists) |
 | scientific FAIL at any gate | cycle closes FAIL; data carries; best seat unchanged |
 | lucky DEV pass | held-out on fresh seeds with a fresh control; promotion still Jerry's |

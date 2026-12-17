@@ -524,3 +524,93 @@ def test_value_gate_renders_machine_readable_tests(tree):
     assert value['new_root']['name'] == 'loop-c01'
     for t in tests.values():
         assert isinstance(t['roots'], list) and all(r in value['roots'] or r == 'loop-c01' for r in t['roots'])
+
+
+# ------------------------------------------------------------- Codex HOLD @eab71c14 regressions
+
+def test_truncated_merged_seal_refuses_and_training_never_starts(tmp_path):
+    run = make_runner(tmp_path, fake.Scenario(corrupt={('datagen', 'merge')}))
+    assert drive(run) == 'stopped'
+    state = run.load()
+    assert state['stages']['datagen']['status'] == 'refused'
+    assert 'train_value' not in state['stages']
+    assert not any(s['stage'] == 'train_value' for s in run.executor.started)
+    assert run.run() == 'stopped'  # and it stays refused
+
+
+def seal_runner(tmp_path):
+    run = make_runner(tmp_path, fake.Scenario())
+    state = {'params_open': {'train': {'value_arm': 'loop_c01_value', 'head_arm': 'loop_c01_head'}}}
+    return run, state
+
+
+def put(run, path, obj):
+    run.executor.files[('ultra', path)] = obj if isinstance(obj, str) else json.dumps(obj)
+
+
+@pytest.mark.parametrize('merged, slices', [
+    ({}, {}),
+    ({'slices': ['a', 'b'], 'done_sha256': {'a': 'x'}}, {'a': '{}', 'b': '{}'}),           # a slice unbound
+    ({'slices': ['a', 'a'], 'done_sha256': {'a': None}}, {'a': '{}'}),                    # duplicated slice
+    ({'slices': ['a'], 'done_sha256': {'a': '0' * 64}}, {'a': '{"kind": "done"}'}),       # digest differs
+    ({'slices': ['a'], 'done_sha256': {'a': '0' * 64}}, {}),                              # slice DONE missing
+])
+def test_malformed_merged_seals_are_ambiguous(tmp_path, merged, slices):
+    run, state = seal_runner(tmp_path)
+    loc = {'host': 'ultra', 'path': '/r/loop-c01-datagen/MERGED.json'}
+    put(run, loc['path'], merged)
+    for name, text in slices.items():
+        put(run, f'/r/loop-c01-datagen/{name}/DONE.json', text)
+    with pytest.raises(runner.Ambiguous):
+        run.result_at('seal', loc, stage='datagen', state=state)
+
+
+def test_wellformed_merged_seal_is_accepted(tmp_path):
+    import hashlib
+    run, state = seal_runner(tmp_path)
+    loc = {'host': 'ultra', 'path': '/r/loop-c01-datagen/MERGED.json'}
+    put(run, '/r/loop-c01-datagen/a/DONE.json', '{"kind": "done"}')
+    put(run, loc['path'], {'slices': ['a'], 'done_sha256': {'a': hashlib.sha256(b'{"kind": "done"}').hexdigest()}})
+    assert run.result_at('seal', loc, stage='datagen', state=state)[0] == 'DONE'
+
+
+GOOD_DONE = {'kind': 'value-stream-done', 'arm': 'loop_c01_value', 'model_sha256': '5' * 64,
+             'receipt_sha256': '6' * 64, 'smoke': False}
+
+
+@pytest.mark.parametrize('change', [
+    {'kind': 'search-head-done'}, {'arm': 'loop_c02_value'}, {'model_sha256': None}, {'receipt_sha256': 'abc'},
+    {'smoke': True}, {'smoke': None}])
+def test_trainer_seals_must_be_this_cycles_artifact(tmp_path, change):
+    run, state = seal_runner(tmp_path)
+    loc = {'host': 'ultra', 'path': '/r/loop-c01-value-a1/DONE.json'}
+    put(run, loc['path'], dict(GOOD_DONE, **change))
+    with pytest.raises(runner.Ambiguous):
+        run.result_at('seal', loc, stage='train_value', state=state)
+    put(run, loc['path'], GOOD_DONE)
+    assert run.result_at('seal', loc, stage='train_value', state=state)[0] == 'DONE'
+
+
+def test_malformed_seal_in_the_recovery_path_refuses(tmp_path):
+    scenario = fake.Scenario(rc={('train_value', 'train'): 1})
+    run = make_runner(tmp_path, scenario)
+    run.bind('open', 101)
+    assert run.run() == 'stopped'
+    loc = run.load()['stages']['train_value']['results']['1']
+    put(run, loc['path'], dict(GOOD_DONE, smoke=True))
+    scenario.rc.clear()
+    assert run.run() == 'stopped'
+    assert run.load()['stages']['train_value']['status'] == 'refused'
+    assert len([s for s in run.executor.started if s['stage'] == 'train_value']) == 1
+
+
+@pytest.mark.parametrize('gates', [{'F-gs': {}}, None, {'F-gs': None}, {'F-gs': {'pass': 'false'}},
+                                   {'F-gs': {'pass': 0}}, {}, []])
+def test_screen_verdicts_need_a_boolean_gate_record(tmp_path, gates):
+    run, state = seal_runner(tmp_path)
+    loc = {'host': 'ultra', 'path': '/r/verdict.json', 'rule': 'screen', 'gate': 'F-gs'}
+    put(run, loc['path'], {'verdict': 'FAIL', 'gates': gates})
+    with pytest.raises(runner.Ambiguous):
+        run.result_at('screen', loc, stage='dev', state=state)
+    put(run, loc['path'], {'verdict': 'FAIL', 'gates': {'F-gs': {'pass': False}}})
+    assert run.result_at('screen', loc, stage='dev', state=state)[0] == 'FAIL'

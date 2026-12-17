@@ -23,6 +23,7 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import subprocess
 import sys
@@ -36,6 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import screen_launch  # noqa: E402
 
 MAX_ATTEMPTS = 2
+HEX64 = re.compile(r'[0-9a-f]{64}')
 REPO = 'jerryyyu/catan-ai'
 
 
@@ -396,7 +398,7 @@ class Runner:
         for i, step in enumerate(raw['steps']):
             last = i == len(raw['steps']) - 1
             rcs[step['name']] = self.run_step(state, stage, entry, step, run, result=result if last else None)
-        found = self.result_at(spec['kind'], result)
+        found = self.result_at(spec['kind'], result, stage=stage, state=state)
         if found is None:
             raise LoopError(f'{"seal" if spec["kind"] == "seal" else "verdict"} {result["path"]} missing on '
                             f'{result["host"]} after a zero exit')
@@ -427,7 +429,7 @@ class Runner:
     def recover_result(self, state, stage, entry, raw) -> str | None:
         found = None
         for attempt, loc in sorted((entry.get('results') or {}).items(), key=lambda x: int(x[0])):
-            got = self.result_at(raw['kind'], loc)  # raises Ambiguous on unreadable evidence
+            got = self.result_at(raw['kind'], loc, stage=stage, state=state)  # Ambiguous on malformed evidence
             if got is not None:
                 if found is not None:
                     raise Ambiguous(f'{stage}: results from more than one attempt ({found[0]} and {attempt})')
@@ -490,7 +492,7 @@ class Runner:
                     continue
                 rec['rc'] = rc
                 if rc == 'lost':
-                    if result is not None and self.result_at(machine.KIND[stage], result) is not None:
+                    if result is not None and self.result_at(machine.KIND[stage], result, stage=stage, state=state) is not None:
                         rec['done'] = True  # the result exists: never re-run a job that produced it
                         self.save(state)
                         continue
@@ -554,28 +556,69 @@ class Runner:
                         return job
         return None
 
-    def result_at(self, kind, loc):
-        """(outcome, path, bytes) of a stage result; None when the file is absent; Ambiguous when it exists but
-        is not a well-formed result (fail closed: never retry over unreadable evidence)."""
+    def result_at(self, kind, loc, stage=None, state=None):
+        """(outcome, path, bytes) of a stage result; None when the file is absent; Ambiguous when it exists but is
+        not the expected artifact (fail closed: never seal or retry over malformed evidence). Seals are validated
+        as the artifact their stage's tool writes (``validate_seal``), verdicts as computed PASS/FAIL records."""
         text = self.executor.read(loc['host'], loc['path'])
         if text is None:
             return None
-        if kind == 'seal':
-            return 'DONE', loc['path'], text.encode()
         try:
             data = json.loads(text)
         except ValueError as error:
-            raise Ambiguous(f'verdict {loc["path"]} unreadable: {error}') from error
-        verdict = data.get('verdict') if isinstance(data, dict) else None
+            raise Ambiguous(f'{loc["path"]} unreadable: {error}') from error
+        if not isinstance(data, dict):
+            raise Ambiguous(f'{loc["path"]}: not a JSON object')
+        if kind == 'seal':
+            self.validate_seal(state or {}, stage, loc, data)
+            return 'DONE', loc['path'], text.encode()
+        verdict = data.get('verdict')
         if verdict not in ('PASS', 'FAIL'):
             raise Ambiguous(f'verdict {loc["path"]}: no computed PASS/FAIL')
-        if loc['rule'] == 'screen':
+        if loc.get('rule') == 'screen':
             gates = data.get('gates')
-            if not isinstance(gates, dict) or loc['gate'] not in gates:
-                raise Ambiguous(f'verdict {loc["path"]}: gate {loc["gate"]} missing')
-            if (verdict == 'PASS') != (gates[loc['gate']].get('pass') is True):
+            gate = gates.get(loc['gate']) if isinstance(gates, dict) else None
+            if not isinstance(gate, dict):
+                raise Ambiguous(f'verdict {loc["path"]}: gate {loc["gate"]} is not a gate record')
+            if not isinstance(gate.get('pass'), bool):
+                raise Ambiguous(f'verdict {loc["path"]}: gate {loc["gate"]} pass is not a boolean')
+            if (verdict == 'PASS') != gate['pass']:
                 raise Ambiguous(f'verdict {loc["path"]}: overall {verdict} disagrees with {loc["gate"]}')
         return verdict, loc['path'], text.encode()
+
+    def validate_seal(self, state, stage, loc, data):
+        """The seal must be its stage's artifact, for this cycle, with every mandatory digest present and true."""
+        path = loc['path']
+        if stage == 'datagen':
+            # row_stream.root_slices' MERGED.json: every listed slice bound by the sha256 of its DONE.json
+            slices, bound = data.get('slices'), data.get('done_sha256')
+            if not (isinstance(slices, list) and slices and all(isinstance(x, str) and x for x in slices)
+                    and len(set(slices)) == len(slices)):
+                raise Ambiguous(f'{path}: slices must be a non-empty list of distinct names')
+            if not isinstance(bound, dict) or set(bound) != set(slices) or not all(
+                    isinstance(v, str) and HEX64.fullmatch(v) for v in bound.values()):
+                raise Ambiguous(f'{path}: done_sha256 must bind every slice with a sha256')
+            base = path.rsplit('/', 1)[0]
+            for name in slices:
+                done = f'{name if name.startswith("/") else base + "/" + name}/DONE.json'
+                text = self.executor.read(loc['host'], done)
+                if text is None or sha256_bytes(text.encode()) != bound[name]:
+                    raise Ambiguous(f'{path}: slice {name} DONE.json missing or differs from its bound sha256')
+            return
+        expect = {'train_value': ('value-stream-done', 'value_arm'), 'train_head': ('search-head-done', 'head_arm')}
+        if stage not in expect:
+            raise Ambiguous(f'{path}: no seal schema for stage {stage!r}')
+        kind, arm_key = expect[stage]
+        arm = ((state.get('params_open') or {}).get('train') or {}).get(arm_key)
+        if data.get('kind') != kind:
+            raise Ambiguous(f'{path}: kind {data.get("kind")!r}, expected {kind!r}')
+        if not arm or data.get('arm') != arm:
+            raise Ambiguous(f'{path}: arm {data.get("arm")!r}, expected this cycle\'s {arm!r}')
+        for key in ('model_sha256', 'receipt_sha256'):
+            if not (isinstance(data.get(key), str) and HEX64.fullmatch(data[key])):
+                raise Ambiguous(f'{path}: {key} missing or not a sha256')
+        if data.get('smoke') is not False:
+            raise Ambiguous(f'{path}: smoke must be false (a smoke run never seals a loop stage)')
 
     def seal_release(self, state, stage, entry, info) -> str:
         records = {s: read_json(self.dir / f'{s}.json') for s in ('review_pins', 'dev', 'heldout')}

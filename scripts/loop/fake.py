@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -61,13 +62,30 @@ class FakeExecutor:
             self.files[(result['host'], result['path'])] = '{"verdict": "PA'
         elif rc == 0 and result:
             if meta['kind'] == 'seal':
-                self.files[(result['host'], result['path'])] = json.dumps({'fake': 'seal', 'stage': meta['stage']})
+                self.files[(result['host'], result['path'])] = self.seal_for(meta, result)
             else:
                 outcome = self.scenario.outcomes.get(meta['stage'], 'PASS')
                 body = {'verdict': outcome}
                 if result.get('rule') == 'screen':
                     body['gates'] = {result['gate']: {'pass': outcome == 'PASS', 'point': 0.0, 'lcb': 0.0}}
                 self.files[(result['host'], result['path'])] = json.dumps(body)
+
+    def seal_for(self, meta, result):
+        """The artifact each sealing tool writes: MERGED.json binding two host slices, or a trainer's DONE.json."""
+        if meta['stage'] == 'datagen':
+            base = result['path'].rsplit('/', 1)[0]
+            bound = {}
+            for name in ('slice-ultra', 'slice-mini'):
+                text = json.dumps({'kind': 'onpolicy-arena-value-shards-v1', 'slice': name})
+                self.files[(result['host'], f'{base}/{name}/DONE.json')] = text
+                bound[name] = hashlib.sha256(text.encode()).hexdigest()
+            return json.dumps({'slices': sorted(bound), 'done_sha256': bound})
+        argv = (meta.get('job') or {}).get('argv') or []
+        flat = [a for a in argv if isinstance(a, str)]
+        arm = flat[flat.index('--arm') + 1] if '--arm' in flat else None
+        kind = {'train_value': 'value-stream-done', 'train_head': 'search-head-done'}[meta['stage']]
+        return json.dumps({'kind': kind, 'arm': arm, 'model_sha256': '5' * 64, 'receipt_sha256': '6' * 64,
+                           'smoke': False})
 
     def poll(self, handle):
         info = self.handles.get(handle['session'])
