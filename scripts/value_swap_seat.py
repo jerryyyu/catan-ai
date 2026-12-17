@@ -19,6 +19,9 @@ Under a declared arena dtype (``catan_ai.arena_tiles``) both the release build a
 ``use_tiles_dtype`` and the finished seat is ``attest``ed, so the swapped net (``net``) and the P1 net (``setup_net``)
 must run float32 on Accelerate or construction raises. ``scripts/openhex_arena.bind_tiles`` also qualifies this seat
 (float64 vs float32 self-play traces, ``traces``) and seals its identity before any game.
+
+Release 19 with K-world planning (test-time scaling, ``scripts/kworld.py``): ``make_r19_kw<K>[_b8]_seat`` on an
+encoder-v3 stem (``KWORLD_FACTORIES``, end of module).
 """
 from __future__ import annotations
 

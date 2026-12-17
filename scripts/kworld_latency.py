@@ -86,8 +86,8 @@ def main():
                                      'seconds': dt, 'decisions': len(think), 'p50_ms': quantile(think, .5),
                                      'p95_ms': quantile(think, .95), 'max_ms': max(think) if think else None,
                                      'healthy': row.get('healthy'), 'crash': row.get('crash'),
-                                     'candidate_won': row.get('candidate_won', row.get('winner_is_candidate')),
-                                     'winner': row.get('winner'), 'truncated': row.get('truncated')})
+                                     'candidate_won': row.get('candidate_won'),
+                                     'winner_position': row.get('winner_position'), 'truncated': row.get('truncated')})
             print(json.dumps(receipt['games'][-1]), flush=True)
         receipt['summary'][f'K={k or "R19"} beam={w}x5'] = summary(ms_all, secs)
     receipt['elapsed_seconds'] = time.time() - started
