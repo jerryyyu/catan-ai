@@ -1,0 +1,167 @@
+"""scripts/search_head.py: policy targets (teacher > search softmax > chosen), drop rules, malformed-shard refusals,
+shard-wise training on a frozen trunk with exactly-once coverage, the feature cache and the gate."""
+import json
+import math
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'scripts'))
+np = pytest.importorskip('numpy')
+DECL = json.loads((ROOT / 'experiments' / 'value-arms.json').read_text())
+
+
+def _arrays(decisions):
+    """Search arrays from [(plans: [(first_move, raw, log_prior, chosen, teacher, n_rows)], ...)] (game 7)."""
+    rows, plans = [], []
+    for d, ps in enumerate(decisions):
+        rows.append((7, d, -1, 1.))
+        for i, (fm, raw, prior, chosen, teacher, n) in enumerate(ps):
+            plans.append((7, d, i, fm, raw, prior, chosen, teacher))
+            rows += [(7, d, i, 1. / n)] * n if n else []
+    cols = list(zip(*plans))
+    return {'x': np.zeros((len(rows), 4), np.float16), 'game': np.asarray([r[0] for r in rows], np.int64),
+            'decision': np.asarray([r[1] for r in rows], np.int32), 'plan': np.asarray([r[2] for r in rows], np.int16),
+            'weight': np.asarray([r[3] for r in rows], np.float32),
+            'p_game': np.asarray(cols[0], np.int64), 'p_decision': np.asarray(cols[1], np.int32),
+            'p_plan': np.asarray(cols[2], np.int16), 'p_first_move': np.asarray(cols[3], np.int16),
+            'p_raw': np.asarray(cols[4], np.float32), 'p_log_prior': np.asarray(cols[5], np.float32),
+            'p_chosen': np.asarray(cols[6], bool), 'p_teacher': np.asarray(cols[7], bool)}
+
+
+NAN, INF = float('nan'), float('inf')
+CASES = [
+    [(0, 1.0, -1., True, False, 1), (1, 0.0, -.5, False, False, 1), (1, 0.5, -.5, False, False, 2)],   # search
+    [(0, 0.0, -.2, True, False, 1), (1, 0.0, -2., False, False, 1), (2, 2.0, NAN, False, True, 1)],    # teacher
+    [(0, NAN, -1., False, False, 1), (1, NAN, -.1, True, False, 1)],                                    # chosen
+    [(0, 0.3, -1., True, False, 1), (0, 0.1, -1., False, False, 1)],                                    # one move
+    [(0, 0.3, -1., True, False, 1), (1, 0.1, -1., False, False, 0)],                                    # no rows
+    [(0, INF, -1., True, False, 1), (1, INF, -1., False, False, 1), (2, 5., -1., False, False, 1)],      # win
+]
+
+
+@pytest.mark.parametrize('temperature', [1.0, 0.25])
+def test_targets_prefer_teacher_then_search_softmax_then_chosen(temperature):
+    import search_head as sh
+    m = sh.build_menus(_arrays(CASES), temperature)
+    assert list(m.game) == [7] * 4 and m.stats['kept'] == 4 and m.stats['dropped'] == {'single_first_move': 1, 'plan_without_rows': 1,
+                                                            'no_target': 0}
+    assert m.stats['sources'] == {'teacher': 1, 'search': 2, 'chosen': 1}
+    assert [sh.SOURCES[s] for s in m.source] == ['search', 'teacher', 'chosen', 'search']
+
+    def soft(v):
+        e = np.exp(np.asarray(v) / temperature - max(v) / temperature)
+        return e / e.sum()
+
+    t = [m.group_target[m.group_start[d]:m.group_start[d] + m.group_len[d]] for d in range(len(m))]
+    s0 = soft([1.0, 0.0, 0.5])
+    assert np.allclose(t[0], [s0[0], s0[1] + s0[2]], atol=1e-6)
+    assert np.allclose(t[1], soft([0.0, 0.0, 2.0]), atol=1e-6)          # teacher plan joins the softmax
+    assert np.array_equal(t[2], [0., 1.])                                # chosen fallback: one-hot
+    assert np.allclose(t[3], [.5, .5, 0.])                               # immediate wins share the mass
+    assert all(math.isclose(float(v.sum()), 1., abs_tol=1e-6) for v in t)
+    g = m.group_start
+    assert list(m.chosen_group - g) == [0, 0, 1, 0]
+    assert list(m.teacher_group) == [-1, g[1] + 2, -1, -1]
+    assert list(np.where(m.prior_group >= 0, m.prior_group - g, -1)) == [1, 0, 1, 0]   # NaN teacher prior masked
+    assert m.row_len[0] == 4 and np.allclose(m.row_w[m.row_start[0]:m.row_start[0] + 4], [1, 1, .5, .5])
+    sub = m.subset(np.array([3, 1]))
+    assert len(sub) == 2 and sub.group_start[0] == 0 and np.allclose(sub.group_target[:3], t[3])
+    assert np.array_equal(sub.row_x, np.concatenate([m.row_x[m.row_start[3]:m.row_start[3] + m.row_len[3]],
+                                                     m.row_x[m.row_start[1]:m.row_start[1] + m.row_len[1]]]))
+
+
+def test_malformed_search_arrays_refuse():
+    import search_head as sh
+    a = _arrays(CASES[:1])
+    two = {**a, 'p_chosen': np.ones_like(a['p_chosen'])}
+    with pytest.raises(ValueError, match='exactly one chosen'):
+        sh.build_menus(two, 1.)
+    stray = {**a, 'plan': np.where(a['plan'] == 2, 9, a['plan']).astype(np.int16)}
+    with pytest.raises(ValueError, match='not recorded'):
+        sh.build_menus(stray, 1.)
+    dup = {k: (np.concatenate([v, v[:1]]) if k.startswith('p_') else v) for k, v in a.items()}
+    with pytest.raises(ValueError, match='twice'):
+        sh.build_menus(dup, 1.)
+    big = {**a, 'p_decision': np.full_like(a['p_decision'], 1 << 16)}
+    with pytest.raises(ValueError, match='out of range'):
+        sh.build_menus(big, 1.)
+    with pytest.raises(ValueError, match='temperature'):
+        sh.build_menus(a, 0.)
+
+
+def _roots(tmp):
+    import stream_synth
+    dirs, decl = stream_synth.write_root(tmp / 'runs', 'gen', train_games=12, test_games=6, shard_games=3,
+                                         rows_per_game=8, hosts=('ultra', 'mini'), seed=3, lo=5000,
+                                         search={'decisions_per_game': 5, 'plans_per_decision': 5, 'teacher_share': .3})
+    return dirs, decl
+
+
+def test_search_shard_tampering_and_format_refuse(tmp_path):
+    import search_head as sh
+    dirs, _ = _roots(tmp_path)
+    root = sh.SearchRoot(list(dirs))
+    keys = root.shards('train')
+    assert [k[1] for k in keys] == [f'train-{i:04d}' for i in range(4)] and {k[0] for k in keys} == {0, 1}
+    a = sh.read_search_shard(root, keys[0], 'train', with_lines=True)
+    assert len(a['lines']) == 3 * 5 and a['x'].shape[1] == 1324
+    path = root.dirs[keys[0][0]] / 'search' / f'{keys[0][1]}.npz'
+    good = path.read_bytes()
+    path.write_bytes(good[:100] + bytes([good[100] ^ 1]) + good[101:])
+    with pytest.raises(ValueError, match='sealed sha256'):
+        sh.read_search_shard(root, keys[0], 'train')
+    path.write_bytes(good)
+    done = json.loads((dirs[1] / 'DONE.json').read_text())
+    del done['shard_files_sha256']['train-0001']['search.npz']
+    (dirs[1] / 'DONE.json').write_text(json.dumps(done))
+    with pytest.raises(ValueError, match='no sealed search recording'):
+        sh.SearchRoot(list(dirs)).shards('train')
+
+
+def test_train_on_frozen_trunk_then_gate(tmp_path):
+    pytest.importorskip('torch')
+    import row_stream as rs
+    import search_head as sh
+    import value_arms as va
+    dirs, decl = _roots(tmp_path)
+    cfg = json.loads(json.dumps(DECL))
+    cfg['roots'] = {'gen': {'shards': [str(d) for d in dirs], 'declaration': str(decl)}}
+    cfg['selection'] = ['gen']
+    cfg['common'].update(validation_games=3, batch=16, epochs=1)
+    cfg['arms'] = {'v': {'data': ['gen']}}
+    vpath = tmp_path / 'value.json'
+    vpath.write_text(json.dumps(cfg))
+    va.main(['--config', str(vpath), '--arm', 'v', '--runs', '/', '--out', str(tmp_path / 'value'), '--device', 'cpu',
+             '--stream', '--require-all-rows'])
+    assert json.loads((tmp_path / 'value' / 'DONE.json').read_text())['model_sha256'] == \
+        rs.sha256_file(tmp_path / 'value' / 'v.pt')
+    head = {'arms': {'h': {'trunk': 'frozen', 'recipe': {'epochs': 2, 'validation_games': 3,
+                                                         'decisions_per_step': 8}}}}
+    hpath = tmp_path / 'head.json'
+    hpath.write_text(json.dumps(head))
+    out = sh.main(['--config', str(hpath), '--arm', 'h', '--runs', '/', '--search-records',
+                   ','.join(str(d) for d in dirs), '--trunk-run', str(tmp_path / 'value'),
+                   '--out', str(tmp_path / 'head'), '--device', 'cpu', '--shards-per-group', '3'])
+    assert not out['smoke'] and len(out['coverage']) == 2
+    fit = 9 * 5 - out['targets']['dropped']['single_first_move'] * 0   # 9 fit games x 5 decisions (none dropped)
+    assert out['targets']['decisions'] == 12 * 5 and out['targets']['kept'] == 12 * 5
+    for c in out['coverage']:
+        assert c['exactly_once'] and c['decisions'] == fit
+        assert sorted(x for g in c['groups'] for x in g) == sorted(f'gen-{h}/train-{i:04d}' for h, i in
+                                                                    (('ultra', 0), ('mini', 1), ('ultra', 2), ('mini', 3)))
+    assert out['feature_seconds']['cache_read'] > 0                     # epoch 2 reads the per-shard cache
+    assert len(list((tmp_path / 'head' / 'features').glob('*.f16.npy'))) == 4
+    assert out['targets']['sources']['teacher'] > 0 and out['value_identity']['probe_logits_equal']
+    assert json.loads((tmp_path / 'head' / 'DONE.json').read_text())['model_sha256'] == out['model_sha256']
+    g = sh.main(['--config', str(hpath), '--arm', 'h', '--gate', '--run', str(tmp_path / 'head'),
+                 '--out', str(tmp_path / 'head' / 'gate.json'), '--device', 'cpu'])
+    assert g['checks']['value_identity'] is True and g['pass'] in (True, False)
+    sa = g['search_agreement']
+    assert sa['draws'] == 4000 and sa['seed'] == 17207 and sa['decisions'] + sa['prior_masked_decisions'] == 6 * 5
+    assert g['test']['teacher_decisions'] > 0 and 0 <= g['test']['top1_search'] <= 1
+    with pytest.raises(FileExistsError):
+        sh.main(['--config', str(hpath), '--arm', 'h', '--runs', '/', '--search-records', str(dirs[0]),
+                 '--trunk-run', str(tmp_path / 'value'), '--out', str(tmp_path / 'head')])

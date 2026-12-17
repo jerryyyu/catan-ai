@@ -1,0 +1,329 @@
+"""``value_arms.py --stream``: the value_arms recipe over shard groups with bounded memory and an exactly-once proof.
+
+Same net, init, optimizer, schedule, symmetry draw, per-root phase/weight, validation and epoch choice as
+``value_arms.train``; only where rows live changes. See ``row_stream`` for roots, pins, selection, the epoch plan,
+the shuffle contract and the coverage proof. Memory: one group's fit rows (``--buffer-rows``, default 10M: ~22 GB
+of v3 compact rows) + the selection-validation rows + up to ``--read-workers`` + 1 shards in flight.
+
+Byte identity: with ``--stream-groups 1 --no-group-shuffle``, no stride and no dedup, the batches, the schedule,
+standardization (same 100,000-row float64 chunks) and validation rows equal the in-RAM path, so the history and the
+checkpoint are bit-identical (tests/test_value_stream.py).
+
+``--require-all-rows`` (or ``require_all_rows: true`` in the declaration or the arm) refuses ``sample``,
+``--max-rows``, ``--max-shards``, a stride above 1 and dedup, and the receipt proves per root that
+``rows_fit + rows_validation == rows_sealed`` and that every fit row was visited exactly once in every epoch.
+"""
+import json
+import math
+from pathlib import Path
+import sys
+import time
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import arch_bakeoff as ab  # noqa: E402
+import row_stream as rs  # noqa: E402
+import value_arms as va  # noqa: E402
+from artifact_guard import producer_provenance as provenance, publish  # noqa: E402
+from train_value_v2 import make_optimizer, symmetry_index  # noqa: E402
+
+STD_CHUNK = 100_000   # arch_bakeoff.standardization's chunk: equal chunks give equal float64 sums
+
+
+def encoder_of(spec):
+    return spec.get('encoder', 'v2')
+
+
+def row_view(spec):
+    """Rows as the arm's net reads them. v2 arms and v3 roots that store v3 rows read ``x`` as is; a v3 arm on a
+    producer root that stores v2 rows plus the 19 public-context integers (``ctx``) needs the column adapter
+    ``encoding_v3.extend_columns`` (not on this branch yet: refused, never guessed)."""
+    def view(arrays):
+        x = arrays['x']
+        if encoder_of(spec) == 'v3' and x.shape[1] != 1797:
+            if 'ctx' not in arrays:
+                raise ValueError('an encoder-v3 arm needs v3 rows or v2 rows with ctx columns')
+            try:
+                from encoding_v3 import extend_columns
+            except ImportError as exc:
+                raise ValueError('v3 from ctx columns needs encoding_v3.extend_columns (not on this branch)') from exc
+            x = np.asarray(extend_columns(x, arrays['ctx']), np.float32).astype(np.float16)
+        return x
+    return view
+
+
+def stream_spec(cfg, arm):
+    """(common, spec, names, cfg view) with the loop's ``new_root`` and ``data`` form resolved for va.arm_spec."""
+    if arm not in cfg['arms']:
+        raise ValueError(f'arm {arm} is not declared')
+    raw = cfg['arms'][arm]
+    names = rs.arm_roots(cfg, raw)
+    view = {**{k: v for k, v in cfg.items() if k != 'new_root'}, 'roots': rs.declared_roots(cfg),
+            'arms': {**cfg['arms'], arm: {**raw, 'data': names}}}
+    for key in ('require_all_rows', 'encoder'):   # stream-only keys (v3 arms: claude/release-19 extends arm_spec)
+        view['arms'][arm].pop(key, None)
+    common, spec = va.arm_spec(view, arm)
+    return common, {**spec, **{k: raw[k] for k in ('require_all_rows', 'encoder') if k in raw}}, names, view
+
+
+def check_request(args, cfg, spec, selection):
+    require = bool(args.require_all_rows or cfg.get('require_all_rows') or spec.get('require_all_rows'))
+    if spec.get('sample'):
+        raise ValueError('--stream does not sample: remove the arm\'s sample cap (stride is the explicit option)')
+    if args.max_rows:
+        raise ValueError('--stream takes no --max-rows (use --max-shards for a smoke)')
+    if require:
+        reasons = [r for r, bad in (('--max-shards', args.max_shards), ('a stride above 1', selection.stride > 1),
+                                    ('dedup', selection.dedup)) if bad]
+        if reasons:
+            raise ValueError(f'--require-all-rows refuses {", ".join(reasons)}')
+    return require
+
+
+class Prepass:
+    """The scan's visitor: selection-validation rows, per-root integer columns, standardization sums, identities."""
+
+    def __init__(self, cfg, names, view, compact, scratch):
+        self.cfg, self.view, self.compact, self.scratch = cfg, view, compact, scratch
+        self.int_mask = {}
+        self.val = {k: [] for k in ('x', 'y', 'game', 'seat', 'lineup', 'root')}
+        self.n, self.s, self.ss, self.pending, self.pending_n = 0, None, None, [], 0
+        self.texts = {n: [] for n in names}
+        self.digests = {n: [] for n in names}
+        self.width = None
+
+    def __call__(self, plan, arrays):
+        x = self.view(arrays)
+        if self.width is None:
+            self.width = x.shape[1]
+        elif x.shape[1] != self.width:
+            raise ValueError(f'{plan.label}: width {x.shape[1]} differs from {self.width}')
+        if self.compact:
+            m = va.integer_columns(x)
+            self.int_mask[plan.root] = self.int_mask[plan.root] & m if plan.root in self.int_mask else m
+        if plan.root in self.cfg['selection']:
+            sel = plan.val
+            for k, v in (('x', x[sel]), ('y', arrays['y'][sel]), ('game', arrays['game'][sel]),
+                         ('seat', arrays.get('seat', np.full(len(sel), -1))[sel]),
+                         ('lineup', arrays.get('lineup', np.full(len(sel), 255))[sel]),
+                         ('root', np.full(int(sel.sum()), plan.root, object))):
+                self.val[k].append(v)
+        if self.scratch:
+            self._sums(x[plan.fit])
+        root = plan.root
+        self.digests[root].append(plan.digest)
+
+    def _sums(self, rows):
+        self.pending.append(rows)
+        self.pending_n += len(rows)
+        while self.pending_n >= STD_CHUNK:
+            block = np.concatenate(self.pending)
+            self._add(block[:STD_CHUNK])
+            rest = block[STD_CHUNK:]
+            self.pending, self.pending_n = ([rest] if len(rest) else []), len(rest)
+
+    def _add(self, c):
+        c = c.astype(np.float64)
+        if self.s is None:
+            self.s, self.ss = np.zeros(c.shape[1]), np.zeros(c.shape[1])
+        self.n, self.s, self.ss = self.n + len(c), self.s + c.sum(0), self.ss + (c * c).sum(0)
+
+    def standardization(self, torch, perms):
+        """``arch_bakeoff.standardization`` from the streamed sums (same chunks, same float64 arithmetic)."""
+        if self.pending_n:
+            self._add(np.concatenate(self.pending))
+            self.pending, self.pending_n = [], 0
+        mean = self.s / self.n
+        var = (self.ss - self.n * mean * mean) / max(1, self.n - 1)
+        mean, var = torch.tensor(mean, dtype=torch.float32), torch.tensor(var, dtype=torch.float32)
+        mean = torch.stack([mean[p] for p in perms]).mean(0)
+        var = torch.stack([var[p] for p in perms]).mean(0)
+        return mean, var.clamp_min(0).sqrt().clamp_min(1e-6)
+
+
+def identities(roots, plans):
+    """Per root: what value_arms checkpoints record (iter_shards' identity / arrays_sha256 formulas) + the seal."""
+    import hashlib
+    out = {}
+    for name, root in roots.items():
+        mine = [p for p in plans if p.root == name]
+        texts = ''.join((root.dirs[p.key[0]] / f'{p.key[1]}.json').read_text() for p in mine)
+        out[name] = {'identity': hashlib.sha256(texts.encode()).hexdigest(),
+                     'arrays_sha256': hashlib.sha256(''.join(p.digest for p in mine).encode()).hexdigest(),
+                     'done_sha256': root.seal if root.kind == 'DONE.json' else None, **root.record()}
+    return out
+
+
+def fill_group(roots, group, view, int_cols, compact, phase_of, weight_of, workers):
+    """One group's fit rows in a fresh buffer: (x, y, phase, weight, [(plan, local fit rows, buffer slice)])."""
+    total = sum(int(p.fit.sum()) for p in group)
+    x = None
+    y, ph, wt = np.empty(total, np.uint8), np.empty(total, np.float32), np.empty(total, np.float32)
+    spans, at = [], 0
+    for plan, arrays in rs.read_group(roots, group, workers, None):
+        local = np.flatnonzero(plan.fit)
+        rows = view(arrays)[local]
+        if x is None:
+            x = va.CompactRows(total, int_cols) if compact else np.empty((total, rows.shape[1]), np.float16)
+        k = len(local)
+        if compact:
+            x.put(at, rows)
+        else:
+            x[at:at + k] = rows
+        y[at:at + k] = arrays['y'][local]
+        ph[at:at + k], wt[at:at + k] = phase_of[plan.root], weight_of[plan.root]
+        spans.append((plan, local, slice(at, at + k)))
+        at += k
+    return x, y, ph, wt, spans
+
+
+def train_stream(args, cfg):
+    import torch
+    common, spec, names, view_cfg = stream_spec(cfg, args.arm)
+    selection = rs.Selection(args.stride, args.stride_offset, args.dedup)
+    require = check_request(args, cfg, spec, selection)
+    pins = rs.parse_pins(args.pin_root)
+    epochs = args.epochs or common['epochs']
+    torch.manual_seed(common['seed'])
+    device = ab.device_of(torch, args.device)
+    board = ab.layout()
+    roots = rs.bind_roots(cfg, args.runs, names, pins)
+    if args.max_shards:   # smoke only: the first shards of each root
+        for r in roots.values():
+            r._inv['train'] = dict(list(r.inventory('train').items())[:args.max_shards])
+    compact = va.storage_of(cfg) == 'compact-u8f16'
+    use_phase = bool(spec.get('phase'))
+    net, reference, size = va.init_net(torch, view_cfg, spec, args.runs, board, use_phase)
+    view = row_view(spec)
+    pre = Prepass(view_cfg, names, view, compact, scratch=reference is None)
+    started = time.monotonic()
+    plans, passes = rs.scan(view_cfg, roots, names, selection, visit=pre, read_workers=args.read_workers)
+    rs.check_sealed_rows(roots, plans)
+    scan_s = time.monotonic() - started
+    if encoder_of(spec) == 'v3':
+        import tiles_v3
+        perms_cpu = tiles_v3.symmetry_index_v3(torch)
+    else:
+        perms_cpu = symmetry_index(torch)
+    int_cols = np.logical_and.reduce(list(pre.int_mask.values())) if compact else None
+    vx = np.concatenate(pre.val['x']) if pre.val['x'] else np.zeros((0, pre.width), np.float16)
+    if compact:
+        vx = va.CompactRows.from_array(vx, int_cols)
+    vy = np.concatenate(pre.val['y']).astype(np.float64)
+    n_fit = sum(int(p.fit.sum()) for p in plans)
+    if not n_fit or not len(vy):
+        raise ValueError('empty fit or selection-validation rows')
+    if reference is not None:
+        mean, sd = reference['mean'], reference['sd']
+    else:
+        mean, sd = pre.standardization(torch, perms_cpu)
+    net = net.to(device)
+    parity = va.step0_parity(torch, view_cfg, reference, net, args.runs, device) if spec.get('grow') else None
+    groups = args.stream_groups or rs.group_count(plans, args.buffer_rows)
+    schedule = [rs.plan_epoch(plans, names, groups, common['seed'], e, not args.no_group_shuffle)
+                for e in range(epochs)]
+    batch = common['batch']
+    steps = sum(math.ceil(sum(int(p.fit.sum()) for p in g) / batch) for ep in schedule for g in ep)
+    perms, dmean, dsd = perms_cpu.to(device), mean.to(device), sd.to(device)
+    params = sum(p.numel() for p in net.parameters())
+    opt, sched = make_optimizer(torch, net, common, steps)
+    gen = torch.Generator().manual_seed(common['seed'])
+    bce = torch.nn.functional.binary_cross_entropy_with_logits
+    phase_of = {n: spec.get('phase', {}).get(n, 0) for n in names}
+    weight_of = {n: spec.get('weight', {}).get(n, 1.0) for n in names}
+    val_rows = np.arange(len(vy))
+    print(json.dumps({'arm': args.arm, 'device': str(device), 'params': params, 'fit_rows': n_fit,
+                      'selection_val_rows': len(vy), 'epochs': epochs, 'roots': names, 'groups': groups,
+                      'scan_seconds': round(scan_s, 1)}), flush=True)
+    best, history, coverage, timing = None, [], [], {'load_s': 0., 'train_s': 0., 'rows': 0}
+    max_group_rows = 0
+    for epoch, plan_groups in enumerate(schedule):
+        net.train()
+        cov = rs.Coverage(plans)
+        loss_sum = w_sum = 0.
+        for group in plan_groups:
+            t0 = time.monotonic()
+            x, y, ph, wt, spans = fill_group(roots, group, view, int_cols, compact, phase_of, weight_of,
+                                             args.read_workers)
+            max_group_rows = max(max_group_rows, len(y))
+            t1 = time.monotonic()
+            yt, pt_, wtt = (torch.from_numpy(a.astype(np.float32)) for a in (y, ph, wt))
+            visits = np.zeros(len(y), np.uint8)
+            for idx in torch.randperm(len(y), generator=gen).split(batch):
+                rows = np.sort(idx.numpy())
+                visits[rows] += 1
+                xb = ab.to_batch(torch, x, rows, dmean, dsd, device)
+                pick = torch.randint(0, len(perms_cpu), (len(rows),), generator=gen).to(device)
+                xb = torch.gather(xb, 1, perms[pick])
+                rt = torch.from_numpy(rows)
+                out = net(xb, pt_[rt].to(device)) if use_phase else net(xb)
+                w = wtt[rt].to(device)
+                loss = (bce(out, yt[rt].to(device), reduction='none') * w).sum() / w.sum()
+                opt.zero_grad()
+                loss.backward()
+                opt.step()
+                if sched is not None:
+                    sched.step()
+                loss_sum += loss.item() * float(w.sum())
+                w_sum += float(w.sum())
+            for plan, local, span in spans:
+                np.add.at(cov.counts[(plan.root, plan.key)], local, visits[span])
+            timing['load_s'] += t1 - t0
+            timing['train_s'] += time.monotonic() - t1
+            timing['rows'] += len(y)
+            del x, y, ph, wt, yt, pt_, wtt
+        proof = cov.close(require)
+        proof['groups'] = [[p.label for p in g] for g in plan_groups]
+        coverage.append(proof)
+        p, _ = ab.score(torch, net, 'tiles', vx, val_rows, dmean, dsd, device)
+        entry = {'epoch': epoch, 'train_loss': loss_sum / w_sum, 'val_bce': ab.log_loss(p, vy),
+                 'val_auc': ab.fast_auc(p, vy), 'seconds': time.monotonic() - started}
+        history.append(entry)
+        print(json.dumps({**entry, 'visited_digest': proof['visited_digest']}), flush=True)
+        if best is None or entry['val_bce'] < best[0]:
+            best = (entry['val_bce'], epoch, {k: v.detach().cpu().clone() for k, v in net.state_dict().items()})
+    smoke = bool(args.epochs or args.max_shards)
+    ident = identities(roots, plans)
+    storage = {'storage': va.storage_record(vx, {n: m for n, m in pre.int_mask.items()})} if compact else {}
+    if compact:   # the stream's compact record: rows held are the validation rows; the group buffers are transient
+        storage['storage'].update(rows=int(n_fit + len(vy)), buffer_rows_max=int(max_group_rows))
+    stream = {'selection': selection.record(), 'require_all_rows': require, 'groups': groups,
+              'buffer_rows': args.buffer_rows, 'max_group_rows': int(max_group_rows),
+              'group_shuffle': not args.no_group_shuffle, 'read_workers': args.read_workers,
+              'shuffle': 'per-root seeded shard permutation dealt round-robin into K groups, seeded group order, '
+                         'torch.randperm over each group buffer (row_stream module docstring)',
+              'pins': pins, 'rows': rs.per_root_counts(plans), 'coverage': coverage,
+              'scan_passes_s': passes, 'scan_s': scan_s, 'load_s': timing['load_s'], 'train_s': timing['train_s'],
+              'rows_per_s': timing['rows'] / max(1e-9, timing['load_s'] + timing['train_s']),
+              'train_rows_per_s': timing['rows'] / max(1e-9, timing['train_s'])}
+    path = args.out / f'{args.arm}.pt'
+    publish(path, lambda tmp: torch.save({
+        'arm': 'tiles', 'value_arm': args.arm, **({'encoder': 'v3'} if encoder_of(spec) == 'v3' else {}),
+        'state': best[2], 'mean': mean, 'sd': sd, 'size': size, 'epoch': best[1], 'val_bce': best[0],
+        'config': cfg, 'train': ident, 'params': params, 'smoke': smoke,
+        'init_from_sha256': va.init_sha256(cfg, spec) if reference is not None else None,
+        'step0_parity': parity, 'peak_rss_bytes': va.peak_rss(), 'stream': stream,
+        'provenance': provenance(), **storage}, tmp))
+    return {'arm': args.arm, 'fit_rows': n_fit, 'selection_val_rows': len(vy), 'chosen_epoch': best[1],
+            'chosen_val_bce': best[0], 'history': history, 'params': params, 'device': str(device), 'smoke': smoke,
+            'train': ident, 'model_sha256': va.sha256(path), 'seconds': time.monotonic() - started,
+            'step0_parity': parity, 'peak_rss_bytes': va.peak_rss(), 'stream': stream,
+            'provenance': provenance(), **storage}
+
+
+def add_arguments(parser):
+    g = parser.add_argument_group('streaming (--stream)')
+    g.add_argument('--stream', action='store_true', help='train over shard groups with bounded memory (value_stream)')
+    g.add_argument('--pin-root', action='append', default=[], metavar='NAME=SHA256',
+                   help='bind a root (e.g. the loop cycle\'s uncommitted data) to the sha256 of its seal')
+    g.add_argument('--require-all-rows', action='store_true',
+                   help='refuse any sample, cap, stride or dedup; prove every row used exactly once per epoch')
+    g.add_argument('--stride', type=int, default=1, help='training-time stride on fit rows: turn %% k == offset')
+    g.add_argument('--stride-offset', type=int, default=0)
+    g.add_argument('--dedup', action='store_true', help='drop exact duplicate fit rows (x bits and label)')
+    g.add_argument('--buffer-rows', type=int, default=rs.DEFAULT_BUFFER_ROWS, help='fit rows held per group')
+    g.add_argument('--stream-groups', type=int, default=None, help='K groups (default from --buffer-rows)')
+    g.add_argument('--no-group-shuffle', action='store_true', help='canonical contiguous groups (parity tests)')
+    g.add_argument('--read-workers', type=int, default=4, help='shards inflated ahead in threads')
+    g.add_argument('--max-shards', type=int, default=None, help='smoke only (per root)')

@@ -1,0 +1,755 @@
+"""Plan-ranking head on a frozen value trunk, trained shard-wise on the producer's search recordings; and its gate.
+
+The learning loop's ``train_head`` / ``gate_head`` stages (docs/LEARNING_LOOP.md, #532). Interface:
+
+    search_head.py --config HEAD.json --arm ARM --runs RUNS --search-records ROOT [ROOT ...] --trunk-run RUN \\
+        --out OUTDIR [--device mps] [--temperature T] [--feature-cache DIR | --feature-cache none]
+    search_head.py --config HEAD.json --arm ARM --gate --run OUTDIR --out GATE.json
+
+Data (``claude/gen500k-search-rec`` writer, read through ``read_search_shard`` only, so a format change is one
+function): each sealed root (or per-host slice; ``row_stream.root_slices``) holds ``search/<split>-NNNN.npz``
+(afterstate rows ``x`` float16 with ``game, decision, plan, weight``; plan -1 is the decision's root row, unused
+here) and per-plan arrays ``p_game, p_decision, p_plan, p_first_move, p_raw, p_log_prior, p_chosen, p_teacher``,
+plus ``search/<split>-NNNN.jsonl.gz`` (one record per decision; read only for encoder-v3 contexts). Both files are
+verified against the slice's ``DONE.json`` ``shard_files_sha256`` before use; malformed shards refuse.
+
+Targets per decision (``build_menus``), over the plans that carry afterstate rows, grouped by first move:
+
+1. ``teacher``: the decision has teacher plans (``p_teacher``, the off-path wider set): softmax(raw / T) over the
+   searched and teacher plans together (the teacher is preferred where present);
+2. ``search``: softmax(raw / T) over the searched plans (raw: the value logit, never the u158-penalized ``final``);
+3. ``chosen``: one-hot on the served plan when raw scores are missing.
+A +inf raw (immediate win) puts uniform mass on the winning plans. A first move's target is the summed mass of its
+plans; its logit is the logsumexp of its plans' scores (a plan's score: the weighted mean head output over its rows,
+as #445). Loss: soft cross-entropy. Decisions with fewer than two first moves, or a target plan with no rows, are
+dropped and counted per reason.
+
+Memory: one group of ``--shards-per-group`` shards' menus and trunk features (float16, d per row) plus the
+validation decisions' features. Features are computed by the frozen trunk on the fly (eval, identity orientation)
+and cached per shard under ``--feature-cache`` (default ``OUTDIR/features``) for later epochs.
+
+Gate (fixed before any result; ``head.template.json``): ``value_identity`` (the trunk checkpoint's sha256 is
+unchanged and probe logits equal the training-time probe bit for bit) and ``search_agreement`` (top-1 first move
+of the head vs the search's choice on test-split decisions minus the u158 prior's top-1 on the same decisions;
+game-clustered percentile bootstrap, 4,000 draws, seed 17207; PASS when point >= 0 and the two-sided 95% lower
+bound > 0). Teacher agreement is reported.
+"""
+import argparse
+import gzip
+import hashlib
+import io
+import json
+import math
+from pathlib import Path
+import random
+import sys
+import time
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import row_stream as rs  # noqa: E402
+
+PLAN_KEYS = ('p_game', 'p_decision', 'p_plan', 'p_first_move', 'p_raw', 'p_log_prior', 'p_chosen', 'p_teacher')
+ROW_KEYS = ('x', 'game', 'decision', 'plan', 'weight')
+SOURCES = ('teacher', 'search', 'chosen')
+DROPS = ('plan_without_rows', 'single_first_move', 'no_target')
+BOOT_DRAWS, BOOT_SEED = 4000, 17207
+RECIPE = {'optimizer': 'adamw', 'learning_rate': 1e-3, 'weight_decay': 0.01, 'schedule': 'cosine',
+          'warmup_fraction': .03, 'epochs': 4, 'temperature': 1.0, 'decisions_per_step': 4096, 'seed': 0,
+          'validation_games': 5000, 'probe_rows': 256}
+
+
+# ------------------------------------------------------------------------------------------------ roots
+class SearchRoot:
+    """One recording root (its slices) with the search files of every sealed shard."""
+
+    def __init__(self, path):
+        self.path = path
+        self.dirs, self.seal, self.kind = rs.root_slices(path)
+        self.done = [json.loads((d / 'DONE.json').read_text()) for d in self.dirs]
+
+    def shards(self, split):
+        out = []
+        for i, done in enumerate(self.done):
+            files = done.get('shard_files_sha256') or {}
+            for stem in sorted(s for s in (done.get('shards') or {}) if s.startswith(f'{split}-')):
+                if not {'search.npz', 'search.jsonl.gz'} <= set(files.get(stem) or {}):
+                    raise ValueError(f'{self.dirs[i]}: {stem} has no sealed search recording (not a search root)')
+                out.append((i, stem))
+        return sorted(out, key=lambda k: (k[1], k[0]))
+
+    def train_range(self):
+        return self.done[0]['config']['split']['train']
+
+    def seeds(self, key, split):
+        return rs.expected_shards(self.done[key[0]]['config'], split)[key[1]]
+
+    def record(self):
+        path = [str(p) for p in self.path] if isinstance(self.path, (list, tuple)) else str(self.path)
+        return {'path': path, 'slices': [str(d) for d in self.dirs], 'seal_kind': self.kind, 'seal_sha256': self.seal}
+
+
+def read_search_shard(root, key, split, with_x=True, with_lines=False):
+    """Verified arrays (and sidecar lines) of one search shard; refuses anything malformed."""
+    i, stem = key
+    d = root.dirs[i] / 'search'
+    digests = root.done[i]['shard_files_sha256'][stem]
+    raw = (d / f'{stem}.npz').read_bytes()
+    if hashlib.sha256(raw).hexdigest() != digests['search.npz']:
+        raise ValueError(f'{root.dirs[i].name}/search/{stem}.npz differs from the sealed sha256')
+    try:
+        with np.load(io.BytesIO(raw)) as z:
+            missing = [k for k in (*ROW_KEYS, *PLAN_KEYS) if k not in z.files]
+            if missing:
+                raise ValueError(f'{stem}: malformed search shard, arrays {missing} absent')
+            arrays = {k: z[k] for k in (*PLAN_KEYS, *(k for k in ROW_KEYS if with_x or k != 'x'))}
+    except (OSError, EOFError, ValueError) as exc:
+        if 'malformed' in str(exc):
+            raise
+        raise ValueError(f'{stem}: malformed search shard ({exc})') from exc
+    n_rows = len(arrays['game'])
+    if any(len(arrays[k]) != n_rows for k in ROW_KEYS if k in arrays):
+        raise ValueError(f'{stem}: malformed search shard, row arrays of unequal length')
+    if any(len(arrays[k]) != len(arrays['p_game']) for k in PLAN_KEYS):
+        raise ValueError(f'{stem}: malformed search shard, plan arrays of unequal length')
+    if with_x:
+        x = arrays['x']
+        if x.dtype != np.float16 or x.ndim != 2 or (n_rows and not np.isfinite(x).all()):
+            raise ValueError(f'{stem}: malformed search shard, x must be finite float16 rows')
+    if not (np.isfinite(arrays['weight']).all() and (arrays['weight'] > 0).all()):
+        raise ValueError(f'{stem}: malformed search shard, row weights must be finite and positive')
+    lo, hi = root.seeds(key, split)
+    for k in ('game', 'p_game'):
+        if len(arrays[k]) and (arrays[k].min() < lo or arrays[k].max() > hi):
+            raise ValueError(f'{stem}: malformed search shard, games outside the seed block {lo}..{hi}')
+    if with_lines:
+        zraw = (d / f'{stem}.jsonl.gz').read_bytes()
+        if hashlib.sha256(zraw).hexdigest() != digests['search.jsonl.gz']:
+            raise ValueError(f'{root.dirs[i].name}/search/{stem}.jsonl.gz differs from the sealed sha256')
+        arrays['lines'] = gzip.decompress(zraw).splitlines()
+    return arrays
+
+
+# ------------------------------------------------------------------------------------------------ menus
+def _ranges(starts, lens):
+    """Concatenated aranges [starts[i], starts[i] + lens[i])."""
+    total = int(lens.sum())
+    if not total:
+        return np.zeros(0, np.int64)
+    offs = np.repeat(np.cumsum(lens) - lens, lens)
+    return np.repeat(starts, lens) + (np.arange(total) - offs)
+
+
+class Menus:
+    """Usable decisions of one shard (or a concatenation): rows -> plans -> first-move groups -> decisions, each
+    contiguous per decision (CSR by ``*_start``/``*_len``)."""
+
+    FIELDS = ('row_x', 'row_plan', 'row_w', 'plan_group', 'group_decision', 'group_target', 'game', 'dkey',
+              'chosen_group', 'teacher_group', 'prior_group', 'source', 'row_start', 'row_len', 'plan_start',
+              'plan_len', 'group_start', 'group_len')
+
+    def __init__(self, **kw):
+        for f in self.FIELDS:
+            setattr(self, f, kw[f])
+        self.stats = kw.get('stats', {})
+
+    def __len__(self):
+        return len(self.game)
+
+    def subset(self, dec):
+        """Menus of decisions ``dec`` (indices), renumbered; ``row_x`` keeps pointing at the source features."""
+        dec = np.asarray(dec, np.int64)
+        rows = _ranges(self.row_start[dec], self.row_len[dec])
+        plans = _ranges(self.plan_start[dec], self.plan_len[dec])
+        groups = _ranges(self.group_start[dec], self.group_len[dec])
+        n = len(dec)
+        new_ps, new_gs = np.cumsum(self.plan_len[dec]) - self.plan_len[dec], np.cumsum(self.group_len[dec]) - self.group_len[dec]
+        new_rs = np.cumsum(self.row_len[dec]) - self.row_len[dec]
+        d_of_row = np.repeat(np.arange(n), self.row_len[dec])
+        d_of_plan = np.repeat(np.arange(n), self.plan_len[dec])
+        d_of_group = np.repeat(np.arange(n), self.group_len[dec])
+        return Menus(row_x=self.row_x[rows],
+                     row_plan=self.row_plan[rows] - self.plan_start[dec][d_of_row] + new_ps[d_of_row],
+                     row_w=self.row_w[rows],
+                     plan_group=self.plan_group[plans] - self.group_start[dec][d_of_plan] + new_gs[d_of_plan],
+                     group_decision=d_of_group, group_target=self.group_target[groups],
+                     game=self.game[dec], dkey=self.dkey[dec],
+                     chosen_group=np.where(self.chosen_group[dec] >= 0, self.chosen_group[dec] - self.group_start[dec] + new_gs, -1),
+                     teacher_group=np.where(self.teacher_group[dec] >= 0, self.teacher_group[dec] - self.group_start[dec] + new_gs, -1),
+                     prior_group=np.where(self.prior_group[dec] >= 0, self.prior_group[dec] - self.group_start[dec] + new_gs, -1),
+                     source=self.source[dec], row_start=new_rs, row_len=self.row_len[dec], plan_start=new_ps,
+                     plan_len=self.plan_len[dec], group_start=new_gs, group_len=self.group_len[dec])
+
+    @staticmethod
+    def concat(parts):
+        """Concatenate menus whose ``row_x`` index separate feature blocks (offset by each block's row count)."""
+        out, off = {}, {'x': 0, 'r': 0, 'p': 0, 'g': 0}
+        acc = {f: [] for f in Menus.FIELDS}
+        for m, n_feat in parts:
+            acc['row_x'].append(m.row_x + off['x'])
+            acc['row_plan'].append(m.row_plan + off['p'])
+            acc['row_w'].append(m.row_w)
+            acc['plan_group'].append(m.plan_group + off['g'])
+            acc['group_decision'].append(m.group_decision + sum(len(a) for a in acc['game']))
+            acc['group_target'].append(m.group_target)
+            for f in ('game', 'dkey', 'source', 'row_len', 'plan_len', 'group_len'):
+                acc[f].append(getattr(m, f))
+            for f in ('chosen_group', 'teacher_group', 'prior_group'):
+                v = getattr(m, f)
+                acc[f].append(np.where(v >= 0, v + off['g'], -1))
+            acc['row_start'].append(m.row_start + off['r'])
+            acc['plan_start'].append(m.plan_start + off['p'])
+            acc['group_start'].append(m.group_start + off['g'])
+            off = {'x': off['x'] + n_feat, 'r': off['r'] + len(m.row_x), 'p': off['p'] + len(m.plan_group),
+                   'g': off['g'] + len(m.group_target)}
+        for f in Menus.FIELDS:
+            out[f] = np.concatenate(acc[f]) if acc[f] else np.zeros(0)
+        return Menus(**out)
+
+
+def build_menus(arrays, temperature):
+    """Menus of the usable decisions of one shard's arrays (module docstring: targets and drop rules)."""
+    if not temperature > 0:
+        raise ValueError('temperature must be positive')
+    pg, pd, pp = (arrays[k].astype(np.int64) for k in ('p_game', 'p_decision', 'p_plan'))
+    if len(pd) and (pd.min() < 0 or pd.max() >= 1 << 16 or pp.min() < 0 or pp.max() >= 1 << 15
+                    or pg.min() < 0 or pg.max() >= 1 << 31):
+        raise ValueError('malformed search shard: game, decision or plan index out of range')
+    pkey = (pg << 32) | (pd << 16) | pp
+    order = np.argsort(pkey, kind='stable')
+    pkey = pkey[order]
+    if len(pkey) > 1 and (np.diff(pkey) == 0).any():
+        raise ValueError('malformed search shard: a plan is recorded twice')
+    fm = arrays['p_first_move'].astype(np.int64)[order]
+    raw = arrays['p_raw'].astype(np.float64)[order]
+    prior = arrays['p_log_prior'].astype(np.float64)[order]
+    chosen = arrays['p_chosen'].astype(bool)[order]
+    teacher = arrays['p_teacher'].astype(bool)[order]
+    dkey = pkey >> 16
+    dk, d_start, d_idx = np.unique(dkey, return_index=True, return_inverse=True)
+    nd = len(dk)
+    n_chosen = np.bincount(d_idx, chosen & ~teacher, minlength=nd)
+    if (n_chosen != 1).any() or (chosen & teacher).any():
+        raise ValueError('malformed search shard: a decision without exactly one chosen searched plan')
+    # rows -> plans
+    rplan = arrays['plan'].astype(np.int64)
+    rkey = (arrays['game'].astype(np.int64) << 32) | (arrays['decision'].astype(np.int64) << 16) | np.maximum(rplan, 0)
+    plan_rows = rplan >= 0
+    rpos = np.searchsorted(pkey, rkey)
+    ok = plan_rows & (rpos < len(pkey))
+    ok[ok] &= pkey[rpos[ok]] == rkey[ok]
+    if (plan_rows & ~ok).any():
+        raise ValueError('malformed search shard: afterstate rows of a plan that is not recorded')
+    rows_of_plan = np.bincount(rpos[plan_rows], minlength=len(pkey))
+    has_t = np.bincount(d_idx, teacher, minlength=nd) > 0
+    cand = np.where(has_t[d_idx], True, ~teacher)
+    nan_raw = np.bincount(d_idx, cand & np.isnan(raw), minlength=nd) > 0
+    source = np.where(nan_raw, 2, np.where(has_t, 0, 1)).astype(np.int8)
+    # target mass per plan
+    inf_d = np.bincount(d_idx, cand & (raw == np.inf), minlength=nd) > 0
+    z = np.where(inf_d[d_idx], np.where(raw == np.inf, 0., -np.inf), raw / temperature)
+    z = np.where(cand & ~np.isnan(raw), z, -np.inf)
+    peak = np.full(nd, -np.inf)
+    np.maximum.at(peak, d_idx, z)
+    e = np.where(np.isfinite(z), np.exp(z - np.where(np.isfinite(peak), peak, 0)[d_idx]), 0.)
+    tot = np.bincount(d_idx, e, minlength=nd)
+    t = np.where(tot[d_idx] > 0, e / np.where(tot > 0, tot, 1)[d_idx], 0.)
+    t = np.where(source[d_idx] == 2, chosen.astype(float), t)
+    cand = np.where(source[d_idx] == 2, ~teacher, cand)
+    # drops
+    lacks = np.bincount(d_idx, cand & (rows_of_plan == 0) & (t > 0), minlength=nd) > 0
+    lacks |= np.bincount(d_idx, cand & (rows_of_plan == 0), minlength=nd) > 0
+    keep_p = cand & (rows_of_plan > 0)
+    gkey = (d_idx << 20) | (fm + (1 << 19))
+    n_groups = np.bincount(np.unique(gkey[keep_p]) >> 20, minlength=nd) if keep_p.any() else np.zeros(nd, int)
+    single = n_groups < 2
+    no_target = np.bincount(d_idx, t * keep_p, minlength=nd) <= 0
+    keep_d = ~single & ~lacks & ~no_target
+    stats = {'decisions': int(nd), 'kept': int(keep_d.sum()),
+             'dropped': {'plan_without_rows': int(lacks.sum()), 'single_first_move': int((single & ~lacks).sum()),
+                         'no_target': int((no_target & ~single & ~lacks).sum())},
+             'sources': {s: int(((source == i) & keep_d).sum()) for i, s in enumerate(SOURCES)}}
+    sel = keep_p & keep_d[d_idx]
+    plans = np.flatnonzero(sel)                           # sorted by decision, then plan
+    ug, g_inv = np.unique(gkey[plans], return_inverse=True)
+    g_dec_old = ug >> 20
+    kept_dec = np.flatnonzero(keep_d)
+    remap = np.full(nd, -1)
+    remap[kept_dec] = np.arange(len(kept_dec))
+    group_decision = remap[g_dec_old]
+    group_target = np.bincount(g_inv, t[plans], minlength=len(ug)).astype(np.float32)
+    plan_new = np.full(len(pkey), -1)
+    plan_new[plans] = np.arange(len(plans))
+    rsel = np.flatnonzero(plan_rows & (plan_new[np.where(ok, rpos, 0)] >= 0) & ok)
+    rsel = rsel[np.argsort(plan_new[rpos[rsel]], kind='stable')]
+    row_plan = plan_new[rpos[rsel]]
+    plan_dec = remap[d_idx[plans]]
+    group_len = np.bincount(group_decision, minlength=len(kept_dec))
+    plan_len = np.bincount(plan_dec, minlength=len(kept_dec))
+    row_len = np.bincount(plan_dec[row_plan], minlength=len(kept_dec)) if len(row_plan) else np.zeros(len(kept_dec), int)
+
+    def group_of(mask_plan):   # the group of the first plan per kept decision satisfying mask (or -1)
+        out = np.full(len(kept_dec), -1)
+        idx = np.flatnonzero(mask_plan[plans])
+        first = {}
+        for i in idx[::-1]:
+            first[plan_dec[i]] = g_inv[i]
+        for dd, gg in first.items():
+            out[dd] = gg
+        return out
+
+    chosen_group = group_of(chosen)
+    # teacher's top plan over the teacher-inclusive set; prior's top first move over searched plans (masked: NaN)
+    traw = np.where(teacher | has_t[d_idx], raw, -np.inf)
+    best_t = np.full(nd, -np.inf)
+    np.maximum.at(best_t, d_idx, np.where(np.isnan(traw), -np.inf, traw))
+    teacher_group = np.where(has_t[kept_dec], group_of((traw == best_t[d_idx]) & has_t[d_idx]), -1)
+    pri = np.where(~teacher & ~np.isnan(prior), prior, -np.inf)
+    best_p = np.full(nd, -np.inf)
+    np.maximum.at(best_p, d_idx, pri)
+    prior_nan = np.bincount(d_idx, ~teacher & np.isnan(prior), minlength=nd) > 0
+    prior_group = np.where(prior_nan[kept_dec], -1, group_of((pri == best_p[d_idx]) & ~teacher))
+    stats['prior_masked'] = int(prior_nan[kept_dec].sum())
+    return Menus(row_x=rsel, row_plan=row_plan, row_w=arrays['weight'][rsel].astype(np.float32),
+                 plan_group=g_inv, group_decision=group_decision, group_target=group_target,
+                 game=(dk[kept_dec] >> 16), dkey=dk[kept_dec], chosen_group=chosen_group,
+                 teacher_group=teacher_group, prior_group=prior_group, source=source[kept_dec],
+                 row_start=np.cumsum(row_len) - row_len, row_len=row_len, plan_start=np.cumsum(plan_len) - plan_len,
+                 plan_len=plan_len, group_start=np.cumsum(group_len) - group_len, group_len=group_len, stats=stats)
+
+
+# ------------------------------------------------------------------------------------------------ trunk
+class Trunk:
+    """The frozen value net of a ``value_arms`` run dir: pooled token (``norm`` output) per row."""
+
+    def __init__(self, torch, run, device, arm=None):
+        run = Path(run)
+        receipts = sorted(run.glob('*-train.json'))
+        if arm is None:
+            if len(receipts) != 1:
+                raise ValueError(f'{run}: expected exactly one *-train.json (found {len(receipts)})')
+            arm = receipts[0].name[:-len('-train.json')]
+        self.pt = run / f'{arm}.pt'
+        rec = json.loads((run / f'{arm}-train.json').read_text())
+        self.sha = rs.sha256_file(self.pt)
+        if rec.get('model_sha256') != self.sha:
+            raise ValueError(f'{self.pt} is not the checkpoint its receipt binds')
+        self.saved = torch.load(self.pt, weights_only=False, map_location='cpu')
+        from value_stream_gate import build_net
+        self.torch, self.device, self.arm, self.run = torch, device, arm, run
+        self.net = build_net(torch, self.saved).to(device)
+        for p in self.net.parameters():
+            p.requires_grad_(False)
+        if not hasattr(self.net, 'norm'):
+            raise ValueError('trunk net has no pooled norm output')
+        self.d = self.net.norm.normalized_shape[0]
+        self._pooled = None
+        self.net.norm.register_forward_hook(lambda _m, _i, out: setattr(self, '_pooled', out))
+        self.mean, self.sd = self.saved['mean'].float().to(device), self.saved['sd'].float().to(device)
+        self.encoder = self.saved.get('encoder', 'v2')
+
+    def features(self, x, chunk=8192, dtype=np.float16):
+        torch = self.torch
+        out = np.empty((len(x), self.d), dtype)
+        with torch.no_grad():
+            for lo in range(0, len(x), chunk):
+                xb = (torch.from_numpy(np.asarray(x[lo:lo + chunk], np.float32)).to(self.device) - self.mean) / self.sd
+                self.net(xb)
+                out[lo:lo + chunk] = self._pooled.float().cpu().numpy().astype(dtype)
+                self._pooled = None
+        return out
+
+    def logits(self, x):
+        torch = self.torch
+        with torch.no_grad():
+            xb = (torch.from_numpy(np.asarray(x, np.float32)).to(self.device) - self.mean) / self.sd
+            out = self.net(xb)
+            out = out[0] if isinstance(out, tuple) else out
+            return out.float().cpu().numpy()
+
+    def rows(self, arrays):
+        """Afterstate rows as the trunk reads them (v3: ``encoding_v3.extend`` with each decision's context)."""
+        if self.encoder != 'v3' or arrays['x'].shape[1] == 1797:
+            return arrays['x']
+        try:
+            from encoding_v3 import Context, extend
+        except ImportError as exc:
+            raise ValueError('a v3 trunk on v2 search rows needs encoding_v3 (claude/release-19)') from exc
+        ctx = {}
+        for line in arrays['lines']:
+            rec = json.loads(line)
+            ctx[(rec['game'], rec['decision'])] = rec.get('v3_context')
+        out = np.empty((len(arrays['x']), 1797), np.float16)
+        keys = np.stack([arrays['game'], arrays['decision']], 1)
+        _, start, inv = np.unique(keys, axis=0, return_index=True, return_inverse=True)
+        for k, s in enumerate(start):
+            c = ctx.get((int(keys[s, 0]), int(keys[s, 1])))
+            if c is None:
+                raise ValueError('a decision without its v3 context')
+            c = {f: tuple(map(tuple, v)) if f == 'played' else (tuple(v) if isinstance(v, list) else v) for f, v in c.items()}
+            m = inv.ravel() == k
+            out[m] = np.asarray(extend(arrays['x'][m], Context(**c)), np.float32).astype(np.float16)
+        return out
+
+
+def make_head(torch, d):
+    nn = torch.nn
+    return nn.Sequential(nn.Linear(d, d), nn.GELU(), nn.Linear(d, 1))
+
+
+def group_logits(torch, head, feats, m, device):
+    """First-move logits of menus ``m`` (plan score = weighted mean row score; group = logsumexp of its plans)."""
+    scores = head(torch.from_numpy(np.asarray(feats[m.row_x], np.float32)).to(device)).squeeze(-1)
+    rp = torch.from_numpy(m.row_plan).to(device)
+    w = torch.from_numpy(m.row_w).to(device)
+    n_plans = len(m.plan_group)
+    num = torch.zeros(n_plans, device=device).index_add(0, rp, scores * w)
+    den = torch.zeros(n_plans, device=device).index_add(0, rp, w)
+    plan = num / den
+    pg = torch.from_numpy(m.plan_group).to(device)
+    n_groups = len(m.group_target)
+    peak = torch.full((n_groups,), -torch.inf, device=device).scatter_reduce(0, pg, plan, reduce='amax').detach()
+    acc = torch.zeros(n_groups, device=device).index_add(0, pg, (plan - peak[pg]).exp())
+    return acc.log() + peak
+
+
+def soft_ce(torch, logits, m, device):
+    gd = torch.from_numpy(m.group_decision).to(device)
+    n = len(m)
+    peak = torch.full((n,), -torch.inf, device=device).scatter_reduce(0, gd, logits, reduce='amax').detach()
+    z = torch.zeros(n, device=device).index_add(0, gd, (logits - peak[gd]).exp()).log() + peak
+    t = torch.from_numpy(m.group_target).to(device)
+    return -(torch.zeros(n, device=device).index_add(0, gd, t * (logits - z[gd]))).mean()
+
+
+def top1(logits, m):
+    """Index (global group id) of each decision's highest logit (first on ties)."""
+    lg = np.asarray(logits, np.float64)
+    best = np.maximum.reduceat(lg, m.group_start) if len(lg) else lg
+    hit = lg >= best[m.group_decision]
+    first = np.full(len(m), -1)
+    idx = np.flatnonzero(hit)
+    first[m.group_decision[idx[::-1]]] = idx[::-1]
+    return first
+
+
+# ------------------------------------------------------------------------------------------------ training
+def recipe_of(cfg, arm, args):
+    spec = cfg['arms'].get(arm)
+    if spec is None:
+        raise ValueError(f'arm {arm} is not declared')
+    if spec.get('trunk') != 'frozen':
+        raise ValueError(f'{arm}: only frozen-trunk heads are trained here')
+    r = {**RECIPE, **{k: v for k, v in (spec.get('recipe') or {}).items() if k in RECIPE}}
+    if getattr(args, 'temperature', None):
+        r['temperature'] = args.temperature
+    if getattr(args, 'epochs', None):
+        r['epochs'] = args.epochs
+    return r
+
+
+def shard_inputs(roots, split, max_shards=None):
+    keys = [(ri, key) for ri, r in enumerate(roots) for key in r.shards(split)[:max_shards or None]]
+    if not keys:
+        raise ValueError(f'no {split} search shards')
+    return keys
+
+
+class FeatureStore:
+    """Per-shard (menus, features): computed by the trunk, optionally cached to disk (float16 .npy + sha256)."""
+
+    def __init__(self, roots, trunk, temperature, cache, split):
+        self.roots, self.trunk, self.temperature, self.cache, self.split = roots, trunk, temperature, cache, split
+        self.digests, self.seconds = {}, {'features': 0., 'menus': 0., 'cache_read': 0.}
+        if cache is not None:
+            cache.mkdir(parents=True, exist_ok=True)
+
+    def get(self, rk):
+        ri, key = rk
+        root = self.roots[ri]
+        t0 = time.monotonic()
+        name = f'{ri}-{key[0]}-{key[1]}'
+        path = self.cache / f'{name}.f16.npy' if self.cache is not None else None
+        cached = path is not None and path.exists() and name in self.digests
+        arrays = read_search_shard(root, key, self.split, with_x=not cached,
+                                   with_lines=not cached and self.trunk.encoder == 'v3')
+        m = build_menus(arrays, self.temperature)
+        self.seconds['menus'] += time.monotonic() - t0
+        t1 = time.monotonic()
+        if cached:
+            if rs.sha256_file(path) != self.digests[name]:
+                raise ValueError(f'{path}: feature cache changed')
+            feats = np.load(path, mmap_mode='r')
+            self.seconds['cache_read'] += time.monotonic() - t1
+        else:
+            used = np.unique(m.row_x)
+            rows = self.trunk.rows(arrays)
+            feats = np.zeros((len(arrays['game']), self.trunk.d), np.float16)
+            feats[used] = self.trunk.features(rows[used])
+            self.seconds['features'] += time.monotonic() - t1
+            if path is not None:
+                np.save(path, feats)
+                self.digests[name] = rs.sha256_file(path)
+        return m, feats
+
+
+def train(args, cfg):
+    import torch
+    from train_value_v2 import make_optimizer
+    r = recipe_of(cfg, args.arm, args)
+    torch.manual_seed(r['seed'])
+    device = torch.device(args.device if args.device != 'auto' else ('mps' if torch.backends.mps.is_available() else 'cpu'))
+    roots = [SearchRoot([Path(q) for q in p.split(',')] if ',' in p else Path(p)) for p in args.search_records]
+    trunk = Trunk(torch, args.trunk_run, device)
+    keys = shard_inputs(roots, 'train', args.max_shards)
+    lo, n = roots[0].train_range()
+    if any(rt.train_range() != [lo, n] for rt in roots):
+        raise ValueError('search roots declare different train splits')
+    hold = lo + n - r['validation_games']
+    cache = None if args.feature_cache == 'none' else Path(args.feature_cache or args.out / 'features')
+    store = FeatureStore(roots, trunk, r['temperature'], cache, 'train')
+    started = time.monotonic()
+    # scan: per-shard fit/validation decision counts, target stats; the first shard's probe rows
+    counts, stats, probe = {}, {'decisions': 0, 'kept': 0, 'dropped': dict.fromkeys(DROPS, 0),
+                                'sources': dict.fromkeys(SOURCES, 0), 'prior_masked': 0}, None
+    for rk in keys:
+        arrays = read_search_shard(roots[rk[0]], rk[1], 'train', with_x=probe is None)
+        if probe is None:
+            probe = np.asarray(arrays['x'][:r['probe_rows']])
+        m = build_menus(arrays, r['temperature'])
+        counts[rk] = (int((m.game < hold).sum()), int((m.game >= hold).sum()))
+        for k in ('decisions', 'kept', 'prior_masked'):
+            stats[k] += m.stats[k]
+        for k in ('dropped', 'sources'):
+            for kk, v in m.stats[k].items():
+                stats[k][kk] += v
+    probe_before = trunk.logits(probe)
+    val_keys = [rk for rk in keys if counts[rk][1]]
+    if not sum(c[0] for c in counts.values()) or not val_keys:
+        raise ValueError('empty fit or validation decisions')
+    per_group = args.shards_per_group
+    schedule = []
+    for e in range(r['epochs']):
+        order = list(keys)
+        random.Random(f'{r["seed"]}:{e}:search').shuffle(order)
+        schedule.append([order[i:i + per_group] for i in range(0, len(order), per_group)])
+    dps = r['decisions_per_step']
+    steps = sum(math.ceil(sum(counts[k][0] for k in g) / dps) for ep in schedule for g in ep)
+    head = make_head(torch, trunk.d).to(device)
+    opt, sched = make_optimizer(torch, head, r, steps)
+    gen = torch.Generator().manual_seed(r['seed'])
+    params = sum(p.numel() for p in head.parameters())
+    print(json.dumps({'arm': args.arm, 'device': str(device), 'head_params': params, 'trunk': str(trunk.pt),
+                      'shards': len(keys), 'fit_decisions': sum(c[0] for c in counts.values()),
+                      'validation_decisions': sum(c[1] for c in counts.values()), 'steps': steps, **stats}), flush=True)
+    best, history, coverage = None, [], []
+    timing = {'load_s': 0., 'train_s': 0., 'decisions': 0, 'rows': 0}
+    for epoch, groups in enumerate(schedule):
+        head.train()
+        visited = {}
+        sums = [0., 0]
+        for group in groups:
+            t0 = time.monotonic()
+            parts = [store.get(rk) for rk in group]
+            m = Menus.concat([(mm, len(f)) for mm, f in parts])
+            feats = np.concatenate([np.asarray(f) for _, f in parts]) if parts else None
+            fit = np.flatnonzero(m.game < hold)
+            t1 = time.monotonic()
+            for idx in torch.randperm(len(fit), generator=gen).split(dps):
+                b = m.subset(fit[np.sort(idx.numpy())])
+                loss = soft_ce(torch, group_logits(torch, head, feats, b, device), b, device)
+                opt.zero_grad()
+                loss.backward()
+                opt.step()
+                if sched is not None:
+                    sched.step()
+                sums[0] += loss.item() * len(b)
+                sums[1] += len(b)
+                timing['rows'] += len(b.row_x)
+                visited.setdefault('dkeys', []).append(b.dkey)
+            timing['load_s'] += t1 - t0
+            timing['train_s'] += time.monotonic() - t1
+            timing['decisions'] += len(fit)
+        seen = np.sort(np.concatenate(visited.get('dkeys', [np.zeros(0, np.int64)])))
+        expected = sum(c[0] for c in counts.values())
+        if len(seen) != expected or (len(seen) > 1 and (np.diff(seen) == 0).any()):
+            raise ValueError(f'coverage: {len(seen)} decision visits, {expected} fit decisions (exactly once)')
+        coverage.append({'exactly_once': True, 'decisions': int(len(seen)),
+                         'digest': hashlib.sha256(seen.tobytes()).hexdigest(),
+                         'groups': [[f'{roots[ri].dirs[k[0]].name}/{k[1]}' for ri, k in g] for g in groups]})
+        val = evaluate(torch, head, store, val_keys, device, lambda mm: mm.game >= hold)
+        entry = {'epoch': epoch, 'train_ce': sums[0] / max(1, sums[1]), 'val_ce': val['ce'],
+                 'val_top1_search': val['top1_search'], 'seconds': time.monotonic() - started}
+        history.append(entry)
+        print(json.dumps(entry), flush=True)
+        if best is None or entry['val_ce'] < best[0]:
+            best = (entry['val_ce'], epoch, {k: v.detach().cpu().clone() for k, v in head.state_dict().items()})
+    probe_after = trunk.logits(probe)
+    state_now = trunk.net.state_dict()
+    identical = all(torch.equal(state_now[k].cpu(), trunk.saved['state'][k]) for k in trunk.saved['state']) and \
+        np.array_equal(probe_before, probe_after)
+    if not identical:
+        raise ValueError('frozen trunk: parameters or probe logits changed')
+    smoke = bool(args.epochs or args.max_shards)
+    out = args.out
+    out.mkdir(parents=True, exist_ok=True)
+    blob = {'kind': 'search-head', 'arm': args.arm, 'head_state': best[2], 'd': trunk.d, 'epoch': best[1],
+            'val_ce': best[0], 'config': cfg, 'recipe': r, 'smoke': smoke,
+            'trunk': {'run': str(trunk.run), 'arm': trunk.arm, 'pt_sha256': trunk.sha, 'encoder': trunk.encoder,
+                      'smoke': bool(trunk.saved.get('smoke'))},
+            'search_roots': [rt.record() for rt in roots], 'probe_rows': int(len(probe)),
+            'probe_sha256': hashlib.sha256(probe.tobytes()).hexdigest(),
+            'probe_logits_sha256': hashlib.sha256(probe_after.tobytes()).hexdigest()}
+    from artifact_guard import producer_provenance, publish
+    pt = out / f'{args.arm}.pt'
+    publish(pt, lambda tmp: torch.save(blob, tmp))
+    elapsed = time.monotonic() - started
+    result = {'arm': args.arm, 'model_sha256': rs.sha256_file(pt), 'chosen_epoch': best[1], 'history': history,
+              'head_params': params, 'device': str(device), 'smoke': smoke, 'recipe': r, 'targets': stats,
+              'coverage': coverage, 'trunk': blob['trunk'], 'search_roots': blob['search_roots'],
+              'value_identity': {'parameters_equal': True, 'probe_logits_equal': True, 'probe_rows': int(len(probe))},
+              'feature_cache': str(cache) if cache else None, 'feature_seconds': store.seconds,
+              'timing': {**timing, 'decisions_per_s': timing['decisions'] / max(1e-9, timing['load_s'] + timing['train_s']),
+                         'rows_per_s': timing['rows'] / max(1e-9, timing['load_s'] + timing['train_s'])},
+              'seconds': elapsed, 'peak_rss_bytes': rs_peak(), 'provenance': producer_provenance()}
+    publish(out / f'{args.arm}-train.json', lambda tmp: tmp.write_text(json.dumps(result, indent=1)))
+    seal = {'kind': 'search-head-done', 'arm': args.arm, 'model_sha256': result['model_sha256'],
+            'receipt_sha256': rs.sha256_file(out / f'{args.arm}-train.json'), 'smoke': smoke}
+    publish(out / 'DONE.json', lambda tmp: tmp.write_text(json.dumps(seal, indent=1)))
+    return result
+
+
+def rs_peak():
+    import resource
+    v = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return v if sys.platform == 'darwin' else v * 1024
+
+
+def evaluate(torch, head, store, keys, device, select):
+    """CE and top-1 agreements over the decisions ``select(menus)`` of ``keys``; per-decision hits for the gate."""
+    head.eval()
+    ce = n = 0.
+    hits = {k: [] for k in ('game', 'search', 'teacher', 'prior', 'head_prior')}
+    with torch.no_grad():
+        for rk in keys:
+            m, feats = store.get(rk)
+            dec = np.flatnonzero(select(m))
+            if not len(dec):
+                continue
+            b = m.subset(dec)
+            for lo in range(0, len(b), 8192):
+                c = b.subset(np.arange(lo, min(lo + 8192, len(b))))
+                lg = group_logits(torch, head, feats, c, device)
+                ce += float(soft_ce(torch, lg, c, device)) * len(c)
+                n += len(c)
+                pick = top1(lg.cpu().numpy(), c)
+                hits['game'].append(c.game)
+                hits['search'].append(pick == c.chosen_group)
+                hits['teacher'].append(np.where(c.teacher_group >= 0, pick == c.teacher_group, -1))
+                hits['prior'].append(np.where(c.prior_group >= 0, (c.prior_group == c.chosen_group), -1))
+                hits['head_prior'].append(np.where(c.prior_group >= 0, pick == c.chosen_group, -1))
+    head.train()
+    cat = {k: np.concatenate(v) if v else np.zeros(0) for k, v in hits.items()}
+    teach = cat['teacher'][cat['teacher'] >= 0]
+    return {'ce': ce / max(1, n), 'decisions': int(n), 'top1_search': float(cat['search'].mean()) if n else None,
+            'top1_teacher': float(teach.mean()) if len(teach) else None, 'teacher_decisions': int(len(teach)),
+            'hits': cat}
+
+
+def cluster_bootstrap(diff, game, draws=BOOT_DRAWS, seed=BOOT_SEED):
+    """Point mean of ``diff`` and the two-sided 95% percentile interval over games drawn with replacement."""
+    ids, inv = np.unique(game, return_inverse=True)
+    s = np.bincount(inv, diff)
+    c = np.bincount(inv)
+    rng = np.random.default_rng(seed)
+    means = np.empty(draws)
+    for i in range(draws):
+        w = np.bincount(rng.integers(0, len(ids), len(ids)), minlength=len(ids))
+        means[i] = (w * s).sum() / (w * c).sum()
+    return {'point': float(diff.mean()), 'lower': float(np.percentile(means, 2.5)),
+            'upper': float(np.percentile(means, 97.5)), 'games': int(len(ids)), 'decisions': int(len(diff)),
+            'draws': draws, 'seed': seed}
+
+
+def gate(args, cfg):
+    import torch
+    run = Path(args.run)
+    pt, rec_path = run / f'{args.arm}.pt', run / f'{args.arm}-train.json'
+    rec = json.loads(rec_path.read_text())
+    if rec.get('model_sha256') != rs.sha256_file(pt):
+        raise ValueError(f'{rec_path} does not bind {pt}')
+    blob = torch.load(pt, weights_only=False, map_location='cpu')
+    if blob.get('kind') != 'search-head' or blob.get('arm') != args.arm or blob.get('config') != cfg:
+        raise ValueError(f'{pt} is not a {args.arm} head trained under this declaration')
+    smoke = bool(blob.get('smoke'))
+    device = torch.device(args.device if args.device != 'auto' else ('mps' if torch.backends.mps.is_available() else 'cpu'))
+    trunk = Trunk(torch, blob['trunk']['run'], device, blob['trunk']['arm'])
+    roots = [SearchRoot([Path(p) for p in s['path']] if isinstance(s['path'], list) else Path(s['path']))
+             for s in blob['search_roots']]
+    for rt, s in zip(roots, blob['search_roots']):
+        if rt.seal != s['seal_sha256']:
+            raise ValueError(f'{rt.dirs[0]}: search root seal changed since training')
+    first = read_search_shard(roots[0], roots[0].shards('train')[0], 'train')
+    probe = np.asarray(first['x'][:blob['probe_rows']])
+    logits = trunk.logits(probe)
+    identity = {'trunk_pt_sha256_equal': trunk.sha == blob['trunk']['pt_sha256'],
+                'probe_rows_equal': hashlib.sha256(probe.tobytes()).hexdigest() == blob['probe_sha256'],
+                'probe_logits_equal': hashlib.sha256(logits.tobytes()).hexdigest() == blob['probe_logits_sha256']}
+    identity['pass'] = all(identity.values())
+    head = make_head(torch, blob['d']).to(device)
+    head.load_state_dict(blob['head_state'])
+    store = FeatureStore(roots, trunk, blob['recipe']['temperature'], None, 'test')
+    ev = evaluate(torch, head, store, shard_inputs(roots, 'test'), device, lambda mm: np.ones(len(mm), bool))
+    h = ev.pop('hits')
+    paired = h['head_prior'] >= 0
+    diff = h['head_prior'][paired].astype(float) - h['prior'][paired].astype(float)
+    boot = cluster_bootstrap(diff, h['game'][paired]) if len(diff) else None
+    agreement = {'metric': 'top-1 first move vs the search choice, head minus u158 prior, on decisions with a prior',
+                 'head_top1': float(h['head_prior'][paired].mean()) if len(diff) else None,
+                 'prior_top1': float(h['prior'][paired].mean()) if len(diff) else None,
+                 'prior_masked_decisions': int((~paired).sum()), **(boot or {})}
+    agreement['pass'] = bool(boot and boot['point'] >= 0 and boot['lower'] > 0)
+    checks = {'value_identity': identity['pass'], 'search_agreement': agreement['pass']}
+    out = {'kind': 'search-head-gate', 'arm': args.arm, 'run': str(run), 'model_sha256': rec['model_sha256'],
+           'declaration_sha256': rs.sha256_file(args.config), 'script_sha256': rs.sha256_file(__file__),
+           'value_identity': identity, 'search_agreement': agreement, 'test': ev, 'checks': checks,
+           'pass': None if smoke else all(checks.values()), 'smoke': smoke}
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    with args.out.open('x') as f:
+        json.dump(out, f, indent=1)
+    print(json.dumps({'checks': checks, 'pass': out['pass']}, indent=1))
+    return out
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
+    p.add_argument('--config', type=Path, required=True)
+    p.add_argument('--arm', required=True)
+    p.add_argument('--runs', type=Path, default=None, help='accepted for the loop argv; paths are used as given')
+    p.add_argument('--search-records', nargs='+', default=None, help='sealed recording roots; host slices of one root as A,B')
+    p.add_argument('--trunk-run', type=Path, default=None, help='value_arms run dir holding the frozen trunk')
+    p.add_argument('--out', type=Path, required=True, help='train: output dir; --gate: the verdict file')
+    p.add_argument('--device', default='auto')
+    p.add_argument('--temperature', type=float, default=None, help='softmax temperature over raw scores')
+    p.add_argument('--feature-cache', default=None, help="dir for per-shard trunk features (default OUT/features); 'none'")
+    p.add_argument('--shards-per-group', type=int, default=16)
+    p.add_argument('--max-shards', type=int, default=None, help='smoke only')
+    p.add_argument('--epochs', type=int, default=None, help='smoke only')
+    p.add_argument('--gate', action='store_true', help='evaluate a trained head (--run) on the test split')
+    p.add_argument('--run', type=Path, default=None)
+    args = p.parse_args(argv)
+    cfg = json.loads(args.config.read_text())
+    if args.gate:
+        if args.run is None:
+            p.error('--gate needs --run')
+        return gate(args, cfg)
+    if not args.search_records or args.trunk_run is None:
+        p.error('training needs --search-records and --trunk-run')
+    from artifact_guard import refuse_existing
+    refuse_existing(args.out / f'{args.arm}.pt', args.out / f'{args.arm}-train.json')
+    return train(args, cfg)
+
+
+if __name__ == '__main__':
+    main()
