@@ -122,6 +122,18 @@ def _accel_binary() -> dict:
     return {'tiles_binary': Path(binary).name, 'tiles_binary_sha256': digest}
 
 
+def _accel_binary_v3(seats: list[str]) -> dict:
+    """The verified encoder-v3 kernel identity when a seat serves an encoder-v3 net (``value_swap_seat.PINS_V3``)."""
+    stems = [swap[0] for swap in map(_swap_seat, seats) if swap]
+    from scripts.value_swap_seat import PINS_V3, native_kernel_v3
+    if not any(stem in PINS_V3 for stem in stems):
+        return {}
+    kernel = native_kernel_v3()
+    if kernel is None:
+        raise AdmissionRefused('an encoder-v3 seat needs the verified v3 Accelerate kernel (scripts/_tiles_accel_v3.c)')
+    return kernel
+
+
 def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
     """The declared tiles precision, applied before admission and inherited by every spawned worker.
 
@@ -154,8 +166,9 @@ def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
     if not (isinstance(seed, int) and isinstance(games, int) and games >= 1):
         raise AdmissionRefused('tiles_qualification needs integer seed and games >= 1')
     binary = _accel_binary()
-    qualification = {}
     seats = _ours_policies(config) + _swap_seats(config)
+    binary.update(_accel_binary_v3(seats))
+    qualification = {}
     for policy in seats:
         control, candidate = trace(policy, seed, games, 'float64'), trace(policy, seed, games, 'float32')
         differ = [seed + i for i, (a, b) in enumerate(zip(control, candidate, strict=True)) if a != b]
