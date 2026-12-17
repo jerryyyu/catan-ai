@@ -386,7 +386,10 @@ def _declarations(tree: str | None):
     read through Git's size-framed batch reader, which raises on a missing ref, tree or blob or a short read, and on no
     remote tips at all, so a failed read is never an empty answer (Codex HOLD #493 @af5b78e8)."""
     if tree:
-        for path in sorted(Path(tree, 'experiments').glob('*.json')):
+        folder = Path(tree, 'experiments')
+        if not folder.is_dir():   # a mistyped root or a missing experiments dir is never an empty count
+            raise RuntimeError(f'{folder} is not a readable experiments directory')
+        for path in sorted(folder.glob('*.json')):
             try:
                 yield path.name, json.loads(path.read_text())
             except ValueError:
@@ -412,13 +415,16 @@ def uses(sha256: str, max_screens: int, tree: str | None = None) -> dict:
             entry = found.setdefault(key, {'declaration_sha256': key, 'names': [], 'use': block.get('use')})
             if name not in entry['names']:
                 entry['names'].append(name)
-    declarations = sorted(found.values(), key=lambda e: (str(e['use']), e['declaration_sha256']))
+    declarations = sorted(found.values(), key=lambda e: (json.dumps(e['use']), e['declaration_sha256']))
+
+    def valid(use):
+        return isinstance(use, int) and not isinstance(use, bool) and 1 <= use <= max_screens
+    invalid = sorted(json.dumps(e['use']) for e in declarations if not valid(e['use']))
     by_use = {}
     for entry in declarations:
-        by_use.setdefault(entry['use'], []).append(entry['declaration_sha256'])
+        if valid(entry['use']):   # validated first: a list or dict use is reported, never a TypeError
+            by_use.setdefault(entry['use'], []).append(entry['declaration_sha256'])
     shared = sorted(str(u) for u, keys in by_use.items() if len(keys) > 1)
-    invalid = sorted(str(e['use']) for e in declarations
-                     if isinstance(e['use'], bool) or not isinstance(e['use'], int) or not 1 <= e['use'] <= max_screens)
     over = len(declarations) > max_screens
     return {'declarations': declarations, 'distinct': len(declarations), 'max_screens': max_screens,
             'shared_use_indices': shared, 'invalid_use_indices': invalid, 'over_limit': over,

@@ -366,3 +366,30 @@ def test_uses_fails_closed_on_a_failed_git_read(world, tmp_path, monkeypatch):
     _git(empty, 'init', '-q')
     monkeypatch.chdir(empty)
     assert cb.main(['uses', str(world['path'])]) == 2   # no remote refs at all: never an empty count
+
+
+def test_uses_tree_mode_needs_a_readable_experiments_directory(world, tmp_path):
+    """Codex HOLD #493 @e860f568: a mistyped --tree root must not clear an unscanned bank."""
+    with pytest.raises(RuntimeError, match='not a readable experiments directory'):
+        cb.uses(world['sha'], 3, str(tmp_path / 'nonexistent' / 'checkout'))
+    assert cb.main(['uses', str(world['path']), '--tree', str(tmp_path / 'nonexistent')]) == 2
+    root = tmp_path / 'checkout'
+    root.mkdir()
+    assert cb.main(['uses', str(world['path']), '--tree', str(root)]) == 2      # root exists, experiments/ does not
+    (root / 'experiments').mkdir()
+    empty = cb.uses(world['sha'], 3, str(root))                                  # an existing empty dir: zero uses
+    assert empty['ok'] and empty['distinct'] == 0
+    assert cb.main(['uses', str(world['path']), '--tree', str(root)]) == 0
+
+
+def test_uses_reports_a_non_integer_use_instead_of_raising(world, tmp_path):
+    root = tmp_path / 'checkout'
+    (root / 'experiments').mkdir(parents=True)
+    sha = world['sha']
+    for name, use in (('a.json', [1, 2]), ('b.json', {'n': 1}), ('c.json', True), ('d.json', 1)):
+        (root / 'experiments' / name).write_text(json.dumps(_bank_user(sha, use, name)))
+    report = cb.uses(sha, 3, str(root))
+    assert report['distinct'] == 4 and not report['ok'] and report['over_limit']
+    assert sorted(report['invalid_use_indices']) == sorted(['[1, 2]', '{"n": 1}', 'true'])
+    assert report['shared_use_indices'] == []
+    assert cb.main(['uses', str(world['path']), '--tree', str(root)]) == 1

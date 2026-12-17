@@ -138,7 +138,10 @@ read the rows.
    - **Failures (rc 1):** more than K distinct declarations, two distinct declarations sharing a use index, or a use
      index outside 1..K.
    - **Fails closed (rc 2):** any Git read failure, including no remote refs, a missing ref, or a missing tree or
-     blob.
+     blob. With `--tree`, a root that has no readable `experiments/` directory also fails closed; an existing empty
+     directory counts zero uses.
+   - **Non-integer use:** a use index that is not an integer in 1..K (a list or a boolean, for example) is reported
+     under `invalid_use_indices` and fails with rc 1.
 
    Run it with the seed check before launch.
 2. **Multiplicity.** Screens sharing a bank are not merged into one family. Each keeps its own declared multiplicity
