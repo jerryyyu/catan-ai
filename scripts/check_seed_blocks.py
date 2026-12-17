@@ -124,24 +124,70 @@ def declared(config, out, source):
     return out
 
 
-def intervals(tree=None):
-    out = []
+def _configs(tree=None):
+    """(config, source name) of every experiments/*.json in one tree, or on every remote ref."""
     if tree:
         for path in sorted(Path(tree, 'experiments').glob('*.json')):
             try:
-                declared(json.loads(path.read_text()), out, path.name)
+                yield json.loads(path.read_text()), path.name
             except ValueError:
                 continue
-        return sorted(set(out))
-    for config, name in remote_configs():
+        return
+    yield from remote_configs()
+
+
+def intervals(tree=None):
+    out = []
+    for config, name in _configs(tree):
         declared(config, out, name)
     return sorted(set(out))
 
 
+# A replay-only declaration (it re-plays games that already exist, e.g. a control-bank determinism pilot) declares the
+# seeds it replays and marks them: ``"seed_reuse": {"kind": "control-bank-replay", "source": "experiments/<name>.json",
+# "bank_sha256": <64 hex>}``. An overlap between it and the exact source it names is not a freshness violation, provided
+# every interval it declares lies inside an interval of that source. Every other overlap, an unmarked or mislabelled one
+# included, still counts.
+REPLAY_KIND = 'control-bank-replay'
+
+
+def replay_source(config):
+    """The source declaration's file name a valid ``seed_reuse`` marker names, else None."""
+    marker = config.get('seed_reuse') if isinstance(config, dict) else None
+    if not isinstance(marker, dict) or marker.get('kind') != REPLAY_KIND:
+        return None
+    source, sha = marker.get('source'), marker.get('bank_sha256')
+    if not (isinstance(source, str) and source.startswith('experiments/') and source.endswith('.json')
+            and isinstance(sha, str) and len(sha) == 64 and all(c in '0123456789abcdef' for c in sha)):
+        return None
+    return source.rsplit('/', 1)[-1]
+
+
 def overlaps(lo, hi, tree=None, own=()):
-    """(all declared intervals, the ones overlapping [lo, hi] that are not declared by ``own`` configs)."""
-    seen = intervals(tree)
-    return seen, [(a, z, f) for a, z, f in seen if a <= hi and z >= lo and f not in set(own)]
+    """(all declared intervals, the ones overlapping [lo, hi] that are not declared by ``own`` configs).
+
+    A marked replay-only declaration and the exact source it names do not count against each other (``replay_source``)
+    when all of the replay's intervals lie inside the source's."""
+    out, reuse = [], {}
+    for config, name in _configs(tree):
+        declared(config, out, name)
+        source = replay_source(config)
+        if source:
+            reuse[name] = source
+    seen = sorted(set(out))
+    by_name = {}
+    for a, z, f in seen:
+        by_name.setdefault(f, []).append((a, z))
+
+    def contained(replay, source):
+        return replay in by_name and source in by_name and all(
+            any(sa <= a and z <= sz for sa, sz in by_name[source]) for a, z in by_name[replay])
+
+    own = set(own)
+
+    def exempt(f):
+        return any((reuse.get(f) == o and contained(f, o)) or (reuse.get(o) == f and contained(o, f)) for o in own)
+    return seen, [(a, z, f) for a, z, f in seen if a <= hi and z >= lo and f not in own and not exempt(f)]
 
 
 def main(argv=None):

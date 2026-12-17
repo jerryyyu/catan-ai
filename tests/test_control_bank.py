@@ -276,7 +276,9 @@ def test_a_banked_control_replays_bit_identically_and_pairs_like_a_fresh_one(tmp
 
 def test_the_pilot_is_predeclared_and_refused_until_ready(tmp_path, capsys):
     pilot = json.loads((ROOT / 'experiments' / 'control-bank-pilot-r16.json').read_text())
-    assert pilot['status'] == 'predeclared' and pilot['replay_bank_head'] == 256 and 'seeds' not in pilot
+    assert pilot['status'] == 'predeclared' and pilot['seeds'] == [17900000, 256]
+    assert pilot['seed_reuse'] == {'kind': 'control-bank-replay', 'source': 'experiments/r17-heldout.json',
+                                   'bank_sha256': pilot['control_bank']['sha256']}
     assert set(pilot['bar']) == {'PASS', 'FAIL', 'MISS'} and len(pilot['control_bank']['sha256']) == 64
     assert cb.main(['replay', str(ROOT / 'experiments' / 'control-bank-pilot-r16.json'),
                     '--out', str(tmp_path / 'replay.json')]) == 2
@@ -412,3 +414,43 @@ def test_uses_tree_mode_refuses_an_unreadable_experiments_directory(world, tmp_p
     finally:
         os.chmod(folder, 0o755)
     assert cb.uses(world['sha'], 3, str(root))['distinct'] == 1
+
+
+def _seed_tree(tmp_path, configs):
+    root = tmp_path / 'tree'
+    (root / 'experiments').mkdir(parents=True)
+    for name, config in configs.items():
+        (root / 'experiments' / name).write_text(json.dumps(config))
+    return str(root)
+
+
+def test_seed_freshness_exempts_only_a_replay_of_its_named_source(tmp_path):
+    from scripts.check_seed_blocks import overlaps
+    marker = {'kind': 'control-bank-replay', 'source': 'experiments/src.json', 'bank_sha256': 'a' * 64}
+    src = {'seeds': [2000000, 100]}
+    replay = {'seeds': [2000000, 10], 'seed_reuse': marker}
+    tree = _seed_tree(tmp_path / 'ok', {'src.json': src, 'replay.json': replay})
+    assert overlaps(2000000, 2000099, tree=tree, own=('src.json',))[1] == []
+    assert overlaps(2000000, 2000009, tree=tree, own=('replay.json',))[1] == []
+    cases = {
+        'unmarked': {'seeds': [2000000, 10]},
+        'mislabelled source': {'seeds': [2000000, 10], 'seed_reuse': dict(marker, source='experiments/other.json')},
+        'other kind': {'seeds': [2000000, 10], 'seed_reuse': dict(marker, kind='fresh')},
+        'no bank sha': {'seeds': [2000000, 10], 'seed_reuse': dict(marker, bank_sha256='x')},
+        'beyond the source': {'seeds': [2000090, 20], 'seed_reuse': marker},
+    }
+    for label, bad in cases.items():
+        tree = _seed_tree(tmp_path / label.replace(' ', '-'), {'src.json': src, 'replay.json': bad})
+        assert [f for *_, f in overlaps(2000000, 2000099, tree=tree, own=('src.json',))[1]] == ['replay.json'], label
+        assert [f for *_, f in overlaps(2000000, 2000009, tree=tree, own=('replay.json',))[1]] == ['src.json'], label
+    # A marked replay still conflicts with every declaration other than its source.
+    tree = _seed_tree(tmp_path / 'third', {'src.json': src, 'replay.json': replay, 'third.json': {'seeds': [2000005, 3]}})
+    assert [f for *_, f in overlaps(2000000, 2000009, tree=tree, own=('replay.json',))[1]] == ['third.json']
+
+
+def test_the_pilot_is_exempt_only_against_r17_heldout():
+    from scripts.check_seed_blocks import overlaps
+    hits = overlaps(17900000, 17900000 + 4 * 2880 - 1, tree=str(ROOT), own=('r17-heldout.json',))[1]
+    assert all(f != 'control-bank-pilot-r16.json' for *_, f in hits)
+    pilot_hits = overlaps(17900000, 17900255, tree=str(ROOT), own=('control-bank-pilot-r16.json',))[1]
+    assert all(f != 'r17-heldout.json' for *_, f in pilot_hits) and pilot_hits == []
