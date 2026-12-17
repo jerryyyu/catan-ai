@@ -175,13 +175,17 @@ def fast_class(base):
     return type('OfflineVPTOv3', (OfferMixinV3, base, LazyPicker), {})
 
 
-def make_fast_planner(arg, rng, dtype=None, *, global_kernel=True):
+def make_fast_planner(arg, rng, dtype=None, *, global_kernel=True, horizon=False):
     """The stock v3 VP+TO planner (``make_planner`` on ``make_r16_vp_to_v3_seat``'s base), recomposed in place.
 
     ``dtype`` None (a seat) needs the declared float32 arena dtype: built and attested by ``make_planner``, then the
     value net is bound to ``forward_global_f32`` and attested again. An explicit ``dtype`` (the float64 / float32
     qualification traces, ``traces``) builds at that dtype without attesting; float32 binds the global kernel and
-    fails closed without the native v3 kernel, float64 runs NumPy (patched offers and lazy picker only)."""
+    fails closed without the native v3 kernel, float64 runs NumPy (patched offers and lazy picker only).
+
+    ``horizon`` True composes ``horizon_h2.H2Mixin`` in front of the fast planner (``make_r19_h2_fast_seat``): the lazy
+    picker and the global kernel serve it unchanged; its two-turn offers replace the patched one-step offer rows (with
+    ``horizon_h2.ENABLED`` False the mixin defers to them, so the seat is the fast seat move for move)."""
     from catan_ai.arena_tiles import attest, bound_dtype
     from scripts.value_swap_seat import FACTORY_BASES, PINS_V3, make_planner
 
@@ -193,6 +197,9 @@ def make_fast_planner(arg, rng, dtype=None, *, global_kernel=True):
     if bot.VH != 'to' or bot.read_history is not None or not hasattr(bot.net, 'seat_rows'):
         raise ValueError('expected the counted VP+TO factory on a v3 net with observation history')
     bot.__class__ = fast_class(type(bot))
+    if horizon:
+        from scripts.horizon_h2 import attach as attach_h2
+        attach_h2(bot)
     if global_kernel and (dtype or bound_dtype()) == 'float32':
         global_forward(bot.net.inner)
         if dtype is None:
@@ -200,7 +207,7 @@ def make_fast_planner(arg, rng, dtype=None, *, global_kernel=True):
     return bot
 
 
-def traces(stem: str, seed: int, games: int, dtype: str) -> list[str]:
+def traces(stem: str, seed: int, games: int, dtype: str, horizon: bool = False) -> list[str]:
     """``value_swap_seat.traces`` for the fast seat itself: per-game action-trace sha256 of seeded self-play of four
     fast planners built at ``dtype`` (``openhex_arena.bind_tiles`` qualification; never the stock seat's traces)."""
     import hashlib
@@ -212,7 +219,7 @@ def traces(stem: str, seed: int, games: int, dtype: str) -> list[str]:
     out = []
     for s in range(seed, seed + games):
         game = Game.new([f'value-swap-{i}' for i in range(4)], s)
-        bots = [make_fast_planner(stem, random.Random(s * 17 + i + 1), dtype) for i in range(4)]
+        bots = [make_fast_planner(stem, random.Random(s * 17 + i + 1), dtype, horizon=horizon) for i in range(4)]
         digest = hashlib.sha256()
         while game.winner is None and game.turn < 1000:
             seat = game.current
@@ -237,3 +244,22 @@ def make_r16_vp_to_v3_fast_seat(*, client, color, seed, arg, counting: bool = Tr
         return make_fast_planner(arg, random.Random(derived_seed))
 
     return policy_seat(R14_POLICY, client=client, color=color, seed=seed, counting=counting, factory=factory)
+
+
+def make_r19_h2_fast_seat(*, client, color, seed, arg, counting: bool = True):
+    """Arena plugin factory: the fast seat with the two-turn horizon (scripts/horizon_h2.py, experiments/r19-h2-gs-dev.json);
+    same counted bridge, seat seed and derived seeds as ``make_r16_vp_to_v3_fast_seat``."""
+    import random
+
+    from tools.openhex.decide_counted import R14_POLICY, policy_seat
+
+    make_fast_planner(arg, random.Random(0), horizon=True)   # fail closed at seat construction
+
+    def factory(derived_seed):
+        return make_fast_planner(arg, random.Random(derived_seed), horizon=True)
+
+    return policy_seat(R14_POLICY, client=client, color=color, seed=seed, counting=counting, factory=factory)
+
+
+# Fast v3 factories the arena admits (scripts/openhex_arena._swap_seat): name -> horizon flag.
+FAST_FACTORIES = {'make_r16_vp_to_v3_fast_seat': False, 'make_r19_h2_fast_seat': True}

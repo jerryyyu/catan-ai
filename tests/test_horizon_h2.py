@@ -28,6 +28,8 @@ R19_BASE = seat.FACTORY_BASES['make_r16_vp_to_v3_seat']
 H2_BASE = seat.FACTORY_BASES['make_r19_h2_seat']
 H2_SEAT = f'{cli.SWAP_MODULE}make_r19_h2_seat:{T16V3}'
 R19_SEAT = f'{cli.SWAP_MODULE}make_r16_vp_to_v3_seat:{T16V3}'
+H2_FAST = f'{cli.FAST_V3_MODULE}make_r19_h2_fast_seat:{T16V3}'
+R19_FAST = f'{cli.FAST_V3_MODULE}make_r16_vp_to_v3_fast_seat:{T16V3}'
 SEED = 173
 needs_openhex = pytest.mark.skipif(not (REFERENCE / 'openhex/engine.py').exists(), reason='needs local OpenHex')
 
@@ -46,6 +48,23 @@ def test_h2_seat_is_release_19_with_the_mixin(monkeypatch):
     assert cli._swap_seats(config) == sorted([H2_SEAT, R19_SEAT])
     with pytest.raises(cli.AdmissionRefused):
         cli._swap_seat(f'{cli.SWAP_MODULE}make_r19_h3_seat:{T16V3}')
+
+
+def test_fast_h2_seat_is_admitted_as_a_fast_v3_seat(monkeypatch):
+    from scripts import vpto_perf_v3 as fast
+    assert fast.FAST_FACTORIES == {'make_r16_vp_to_v3_fast_seat': False, 'make_r19_h2_fast_seat': True}
+    assert cli._swap_seat(H2_FAST) == (T16V3, H2_BASE) and cli._swap_seat(R19_FAST) == (T16V3, R19_BASE)
+    assert cli._fast_v3_horizon(H2_FAST) and not cli._fast_v3_horizon(R19_FAST)
+    config = {'matchups': [{'candidate': H2_FAST, 'opponents': [R19_FAST] * 3}]}
+    assert cli._swap_seats(config) == sorted([H2_FAST, R19_FAST])
+    for bad in (f'{cli.FAST_V3_MODULE}make_r19_h3_fast_seat:{T16V3}', f'{cli.FAST_V3_MODULE}make_r19_h2_fast_seat:{T15C}'):
+        with pytest.raises(cli.AdmissionRefused):
+            cli._swap_seat(bad)
+    built = []
+    monkeypatch.setattr(fast, 'make_fast_planner', lambda arg, rng, dtype=None, **kw: built.append((arg, kw)) or 'bot')
+    monkeypatch.setattr('tools.openhex.decide_counted.policy_seat', lambda *a, **kw: ('seat', kw['factory'](7)))
+    assert fast.make_r19_h2_fast_seat(client=1, color='red', seed=9, arg=T16V3) == ('seat', 'bot')
+    assert built == [(T16V3, {'horizon': True})] * 2
 
 
 def _game(seed=11):
@@ -100,13 +119,58 @@ def test_dice_stream_is_public_and_deterministic():
     assert a != hz.sample_rounds(hz.decision_seed(SimpleNamespace(turn=44, phase='actions', events=()), 2))
 
 
+def _bank_case(ours, opp_grain):
+    """``_game()`` in the actions phase: our hand ``ours`` (per RESOURCES), ``opp_grain`` grain spread over the
+    opponents, every other hand empty (Codex HOLD #572 repro)."""
+    from catan_ai.engine import RESOURCES, Resource
+    game = _game()
+    s = game.current
+    game.phase = 'actions'
+    for p in game.players:
+        p.resources = dict.fromkeys(RESOURCES, 0)
+    game.players[s].resources = dict(zip(RESOURCES, ours))
+    opps = [o for o in range(4) if o != s]
+    for i in range(opp_grain):
+        game.players[opps[i % 3]].resources[Resource.GRAIN] += 1
+    return game, s
+
+
+def _grain_trades(game, s):
+    return [a for a in game.legal_actions(s) if a['type'] == 'bank_trade' and a['receive'] == 'grain']
+
+
+def test_trade_completions_respect_the_bank():
+    """A city completed by bank/port trades is credited only when the engine would allow each exchange, the bank
+    re-projected after each (one grain left cannot pay two receipts)."""
+    from catan_ai.engine import Resource
+    # brick, lumber, wool, grain, ore: 3 ore + 1 grain + 4 wool, the city needs one more grain.
+    game, s = _bank_case((0, 0, 4, 1, 3), 18)   # every other grain held by opponents: the bank has none
+    assert _grain_trades(game, s) == []
+    assert not any(k == 'city_traded' for k, _ in hz.build_options(game, s))
+    game, s = _bank_case((0, 0, 4, 1, 3), 17)   # one grain in the bank: the trade is legal and credited
+    assert _grain_trades(game, s)
+    cities = [w for k, w in hz.build_options(game, s) if k == 'city_traded']
+    assert cities and all(w.players[s].resources[Resource.GRAIN] == 0 and w.players[s].resources[Resource.ORE] == 0
+                          and s in {o for o, p in enumerate(w.players) if p.cities} for w in cities)
+    # Two grain missing: 3 ore + 8 wool, no grain. No grain left: nothing; one left: the first exchange is legal but
+    # the second is not (bank re-projected), so still no city; two left: both exchanges, the city is credited.
+    game, s = _bank_case((0, 0, 8, 0, 3), 19)
+    assert _grain_trades(game, s) == [] and not any(k == 'city_traded' for k, _ in hz.build_options(game, s))
+    game, s = _bank_case((0, 0, 8, 0, 3), 18)
+    assert _grain_trades(game, s)
+    assert not any(k == 'city_traded' for k, _ in hz.build_options(game, s))
+    game, s = _bank_case((0, 0, 8, 0, 3), 17)
+    assert any(k == 'city_traded' for k, _ in hz.build_options(game, s))
+
+
 def test_completions_and_build_options():
     from catan_ai.engine import COSTS, RESOURCES, Resource
-    hand = dict(zip(RESOURCES, (1, 1, 5, 0, 0)))   # brick, lumber, wool x5, no grain
-    rates = dict.fromkeys(RESOURCES, 4)
-    got = hz._completions(hand, COSTS['settlement'], rates)
-    assert got == [dict(zip(RESOURCES, (1, 1, 1, 1, 0)))]
-    assert hz._completions(dict(zip(RESOURCES, (0, 0, 0, 0, 0))), COSTS['settlement'], rates) == []
+    game, s = _bank_case((1, 1, 5, 0, 0), 0)   # brick, lumber, wool x5, no grain: one exchange completes a settlement
+    worlds = hz._completions(game, s, COSTS['settlement'])
+    assert [w.players[s].resources[Resource.GRAIN] for w in worlds] == [1] * len(worlds) and worlds
+    assert all(w.players[s].resources[Resource.WOOL] >= 1 for w in worlds)
+    game, s = _bank_case((0, 0, 0, 0, 0), 0)
+    assert hz._completions(game, s, COSTS['settlement']) == []
     game = _game()
     s = game.current
     game.phase = 'actions'
@@ -161,6 +225,30 @@ def test_horizon_off_is_release_19_move_for_move(monkeypatch):
     assert all(isinstance(b, hz.H2Mixin) and not b.H2 for b in bots)
     assert all(b.admission_identity()['horizon'] == 'off' for b in bots)
     assert got == want and end == want_end
+
+
+def _fast(horizon):
+    from scripts.vpto_perf_v3 import make_fast_planner
+    return lambda rng: make_fast_planner(T16V3, rng, 'float64', horizon=horizon)
+
+
+def test_fast_seat_with_horizon_off_is_release_19_move_for_move(monkeypatch):
+    """The screen's arms run on the #517 fast path: with the horizon off the fast H2 build plays stock Release 19."""
+    _local_weights()
+    want, want_end, _, _ = _play(lambda rng: seat.make_planner(T16V3, rng, 'float64', R19_BASE), max_turn=MAX_TURN)
+    monkeypatch.setattr(hz, 'ENABLED', False)
+    got, end, bots, _ = _play(_fast(True), max_turn=MAX_TURN)
+    assert all(isinstance(b, hz.H2Mixin) and not b.H2 for b in bots)
+    assert got == want and end == want_end
+
+
+def test_fast_seat_with_horizon_on_is_the_stock_h2_seat():
+    """The lazy picker changes no decision under H2 either: the fast H2 build plays the stock H2 game."""
+    _local_weights()
+    trace, end, _, _ = _h2_game()
+    got, got_end, bots, _ = _play(_fast(True), max_turn=MAX_TURN)
+    assert all(b.H2 for b in bots)
+    assert (got, got_end) == (trace, end)
 
 
 def test_horizon_on_is_deterministic_and_changes_play():

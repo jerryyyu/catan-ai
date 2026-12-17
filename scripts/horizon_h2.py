@@ -20,7 +20,8 @@ by what it is worth after OUR NEXT TURN, with the same value net and nothing han
 * ``B_s(W_k)`` (``build_options``): the next turn's builds affordable in ``W_k``: nothing; each legal road; each
   legal settlement; each city; a development card (deck-prior mixture, as the served purchase scoring); a road then
   a settlement on a spot that road opens; and a settlement or city completed by one or two bank/port trades of
-  surplus cards. Each is applied with the engine (longest road, awards, a win counts as P = 1).
+  surplus cards, each legal in the engine at that point (rate and bank stock re-projected per exchange). Each is
+  applied with the engine (longest road, awards, a win counts as P = 1).
 * ``P_s``: sigmoid of the planner's own value net (t16v3) on the encoding from seat ``s`` (v3 rows under
   ``seat_rows(s)`` for an opponent, exactly as the TO arm scores them).
 * The dice stream is a digest of the public turn (seat, turn); it draws no planner RNG, and the same stream serves
@@ -30,11 +31,11 @@ Decisions with H2 (all others are Release 19's, unchanged):
 
 * actions-phase plan choice (``_pick``, fixed picker) when an expansion plan is a candidate: some plan builds a road
   and no settlement, or an open spot is at most ``REACH`` (2) roads away. Every candidate plan's served one-step value
-  V1 (logit) is replaced by ``V1 + logit(p2(W)) - V(W)``, W the plan's replayed world: for a plan without a purchase
-  that is exactly ``logit(p2(W))``; a purchase or a steal keeps its card mixture and adds the next-turn change of the
-  world it leaves. Immediate wins stay +inf. Everything downstream (Release 19's road race bias, the joint-policy
-  prior penalty, the argmax) is unchanged and sees the same units. The E settlement override and the pre-roll knight
-  test stay one-step.
+  V1 (logit) is replaced by ``logit(p2(W))``, W the plan's replayed world (V1 is V(W) itself there, so equal
+  two-turn values tie exactly in float64 and float32 alike); a plan ending in a purchase or a steal keeps its card
+  mixture and becomes ``V1 + logit(p2(W)) - V(W)`` (the next-turn change of the world it leaves). Immediate wins
+  stay +inf. Everything downstream (Release 19's road race bias, the joint-policy prior penalty, the argmax) is
+  unchanged and sees the same units. The E settlement override and the pre-roll knight test stay one-step.
 * TO offers (``ranked_offers``): our gain of a shape is ``p2(after) - p2(before)`` with the trade applied to our hand
   (shared by every recipient of the shape); the recipient's gain is ``p2(after) - p2(before)`` from its seat on the
   full trade, with Release 19's rule unchanged (our gain > 0, recipient gain <= our gain; recipient: the lowest
@@ -56,13 +57,14 @@ import math
 import random
 import time
 
-VERSION = 'h2-v1'
+VERSION = 'h2-v2'   # v2: trade completions by engine legality, bank re-projected per exchange (Codex HOLD #572);
+#                     plans without a card mixture valued exactly logit(p2) (float32 ties, admission qualification)
 # Declared 2026-12-17 before any game of experiments/r19-h2-gs-dev.json.
 ROLLS = 4          # dice rolls between the end of this turn and our next build: three opponents' and ours
 SAMPLES = 16       # sampled rounds per decision (common to every candidate)
 REACH = 2          # an open spot at most this many roads away makes a pick an expansion decision
 OFFERS_PER_TURN = 3
-RULE = (f'{VERSION}: value = V1 + logit(p2) - V; p2 = mean over {SAMPLES} sampled {ROLLS}-roll rounds of max P(win) '
+RULE = (f'{VERSION}: value = logit(p2) (card mixtures: V1 + logit(p2) - V); p2 = mean over {SAMPLES} sampled {ROLLS}-roll rounds of max P(win) '
         f'over next-turn builds; plan choice (expansion decisions) and TO offers')
 
 
@@ -173,34 +175,43 @@ def round_worlds(world, seat, rounds):
 
 
 # ----------------------------------------------------------------------------------------------- next-turn builds
-def _completions(hand, cost, rates):
-    """Hands after one or two bank/port trades of surplus cards that make ``cost`` affordable."""
+def _completions(world, seat, cost):
+    """Worlds after one or two bank/port trades of surplus cards that make ``cost`` affordable. Each trade must be in
+    the engine's own ``legal_actions`` at that point (rate, our cards, and the bank holding the card: the bank is
+    re-projected after every exchange, so two receipts of a resource with one left are refused); applied by the
+    engine. Equal resulting hands are merged."""
     from catan_ai.engine import RESOURCES
+    hand = world.players[seat].resources
     missing = [r for r in cost for _ in range(max(0, math.ceil(cost[r] - hand[r])))]
     if not 1 <= len(missing) <= 2:
         return []
     out, seen = [], set()
 
-    def rec(h, need):
+    def rec(w, need):
+        h = w.players[seat].resources
         if not need:
             key = tuple(round(h[r], 9) for r in RESOURCES)
             if key not in seen:
                 seen.add(key)
-                out.append(h)
+                out.append(w)
             return
         want = need[0]
+        rates = w.trade_rates(seat)
+        legal = w.legal_actions(seat)
         for give in RESOURCES:
-            rate = rates[give]
-            if give == want or h[give] - cost.get(give, 0) < rate:
+            if give == want or h[give] - cost.get(give, 0) < rates[give]:
                 continue
-            h2 = dict(h)
-            h2[give] -= rate
-            h2[want] += 1
-            rec(h2, need[1:])
-    rec(dict(hand), missing)
+            action = {'type': 'bank_trade', 'give': give.value, 'receive': want.value}
+            if action not in legal:
+                continue
+            child = w.clone()
+            child.apply_trusted(seat, action)
+            rec(child, need[1:])
+    rec(world, missing)
     return out
 
 
+MIXTURE_ENDS = ('buy_development', 'steal')   # plans the served scoring values as a card mixture
 COST_KIND = {'build_road': 'road', 'build_settlement': 'settlement', 'build_city': 'city'}
 
 
@@ -238,15 +249,12 @@ def build_options(world, seat):
     if me.settlements and len(me.cities) < 4 and me.can_afford('city'):
         for v in sorted(me.settlements):
             out.append(('city', apply(world, {'type': 'build_city', 'vertex': v})))
-    rates = world.trade_rates(seat)
     for kind, cost, targets in (('settlement_traded', COSTS['settlement'], spots),
                                 ('city_traded', COSTS['city'],
                                  sorted(me.settlements) if len(me.cities) < 4 else [])):
         if not targets or me.can_afford('settlement' if kind == 'settlement_traded' else 'city'):
             continue
-        for hand in _completions(me.resources, cost, rates):
-            traded = world.clone()
-            traded.players[seat].resources = hand
+        for traded in _completions(world, seat, cost):
             for v in targets:
                 action = {'type': 'build_settlement' if kind == 'settlement_traded' else 'build_city', 'vertex': v}
                 add(kind, traded, action)
@@ -406,7 +414,10 @@ def rescore_plans(planner, view, seat, scored, base_world):
             out.append((seq, value, world))
             continue
         i, j = index[key]
-        out.append((seq, value + _logit(p2[i]) - v[j], world))
+        if seq and seq[-1]['type'] in MIXTURE_ENDS:   # a card mixture: keep it, add the world's next-turn change
+            out.append((seq, value + _logit(p2[i]) - v[j], world))
+        else:   # V1 is V(W) itself: the value is exactly logit(p2), so equal two-turn values tie in every dtype
+            out.append((seq, _logit(p2[i]), world))
     return out, {'worlds': len(index), 'rows': len(two.rows) + len(needs_v)}
 
 

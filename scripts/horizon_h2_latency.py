@@ -3,7 +3,7 @@
     CATAN_TILES_ACCEL=1 CATAN_ARENA_TILES_DTYPE=float32 python scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 \
         CATAN_ARENA_TILES_DTYPE=float32 python scripts/horizon_h2_latency.py --seed 19605000 --seeds 2 --out OUT.json
 
-Each seed is played in every rotation in ``--rotations`` by both seats (same seed, same rotation) against three
+Each seed is played in every rotation in ``--rotations`` by both fast v3 seats (the screen's arms) (same seed, same rotation) against three
 qualified accel GoodSettler seats; our seat's think times (``arena.play_game``) give p50/p95/max per arm. The seed
 block is a latency probe only (no outcome is used); it is outside every declared screen block.
 """
@@ -18,8 +18,8 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
 
-ARMS = {'r19': 'plugin:scripts.value_swap_seat:make_r16_vp_to_v3_seat:checkpoints/value-t16v3',
-        'h2': 'plugin:scripts.value_swap_seat:make_r19_h2_seat:checkpoints/value-t16v3'}
+ARMS = {'r19': 'plugin:scripts.vpto_perf_v3:make_r16_vp_to_v3_fast_seat:checkpoints/value-t16v3',
+        'h2': 'plugin:scripts.vpto_perf_v3:make_r19_h2_fast_seat:checkpoints/value-t16v3'}
 GSA = 'plugin:tools.openhex.goodsettler_accel:make:uniform'
 
 

@@ -1,7 +1,7 @@
 """The R19-H2 GoodSettler-table DEV declaration (experiments/r19-h2-gs-dev.json).
 
-* the candidate is Release 19 + the two-turn horizon (make_r19_h2_seat) and the control the served Release 19 seat,
-  both on t16v3, each against three qualified accel GoodSettler seats (one backend for both arms);
+* both arms run on the #517 fast v3 path: the candidate is the fast seat + the two-turn horizon (make_r19_h2_fast_seat),
+  the control the fast Release 19 seat, both on t16v3, each against three qualified accel GoodSettler seats;
 * the accel runtime names the binary and source of the PASS record in tools/openhex/goodsettler_accel_qualified.json;
 * it mirrors gs-table-t18 (role, analysis, pairing, bar) with the +1.0 pp / LB > 0 gate at alpha .05;
 * its seeds are disjoint from every block of this tree, and its power reaches 0.8 at +2 pp, sigma .236."""
@@ -22,8 +22,8 @@ from scripts import value_swap_seat as seat  # noqa: E402
 EXP = ROOT / 'experiments'
 NAME = 'r19-h2-gs-dev.json'
 T16V3 = 'checkpoints/value-t16v3'
-H2 = f'{cli.SWAP_MODULE}make_r19_h2_seat:{T16V3}'
-R19 = f'{cli.SWAP_MODULE}make_r16_vp_to_v3_seat:{T16V3}'
+H2 = f'{cli.FAST_V3_MODULE}make_r19_h2_fast_seat:{T16V3}'
+R19 = f'{cli.FAST_V3_MODULE}make_r16_vp_to_v3_fast_seat:{T16V3}'
 GSA = f'{cli.GOODSETTLER_ACCEL_SEAT}:uniform'
 
 
@@ -36,6 +36,8 @@ def test_seats_are_r19_h2_and_r19_against_accel_goodsettler():
     assert {m['name']: (m['candidate'], m['opponents']) for m in cfg['matchups']} == {
         'gs-h2': (H2, [GSA] * 3), 'gs-r19': (R19, [GSA] * 3)}
     assert cli._swap_seat(H2) == (T16V3, seat.FACTORY_BASES['make_r19_h2_seat'])
+    assert cli._swap_seat(R19) == (T16V3, seat.FACTORY_BASES['make_r16_vp_to_v3_seat'])
+    assert cli._fast_v3_horizon(H2) and not cli._fast_v3_horizon(R19)
     assert seat.H2_BASES[seat.FACTORY_BASES['make_r19_h2_seat']] == seat.FACTORY_BASES['make_r16_vp_to_v3_seat']
     assert cli._swap_seats(cfg) == sorted([H2, R19]) and cli._ours_policies(cfg) == []
     assert cli._goodsettler_accel_seats(cfg) == [GSA]
@@ -60,7 +62,7 @@ def test_mirrors_the_gs_table_template_with_the_dev_bar():
         assert cfg[key] == t18[key], key
     for key in ('tiles_dtype', 'tiles_accel', 'artifacts'):
         assert cfg[key] == held[key], key
-    assert cfg['status'] == 'ready' and 'Codex PASS' in cfg['status_note']
+    assert cfg['status'] == 'ready' and 'Codex PASS' in cfg['status_note'] and 'HOLD file' in cfg['status_note']
     (gate,), (t18_gate,) = cfg['gates'], t18['gates']
     assert (gate['field'], gate['candidate'], gate['control']) == ('F-gs', 'gs-h2', 'gs-r19')
     assert (gate['min_point'], gate['min_lcb'], gate['max_p95_ms'], gate['max_rejected']) == (0.01, 0.0, 2000, 0)
