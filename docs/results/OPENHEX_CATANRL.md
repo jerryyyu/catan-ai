@@ -536,3 +536,20 @@ payloads after removing policy labels. Both comparisons used ten workers.
 Ultra's 30-core qualification is separate.
 [Graph result](https://github.com/jerryyyu/catan-ai/pull/152#issuecomment-7626931536)
 · [Residual result](https://github.com/jerryyyu/catan-ai/pull/158#issuecomment-7628723906)
+
+## Exact shared topology for the tight-batch seat (2026-12-16)
+
+Profile on the Mini (`ours:heuristic` vs three `openhex-v2-tight-batch` seats, 6 games, cProfile
+in both processes): the CatanRL worker is 84% of game time. Trade-critic forwards (proposal fronts,
+answers, confirms) take 66% of game time, and the rest of trade proposal work (menus, feasibility,
+post-trade clones, world sampling) about 12%. Policy move forwards take 4%, replay feed and checks 3%,
+worker JSON about 1%, and the arena side (views, events, the candidate) the remainder. The arena
+blocks in `select` on the worker's pipe and does not busy-poll. A "poll" is one seat step, so about
+400 per game. Each arena process starts its worker once and reuses it; Torch and BLAS run single-threaded.
+
+`catanrl_worker.share_exact_topology` (only `openhex-v2-tight-batch`) computes the critic's graph
+topology once per batch when every row has the same board. Each topology step is exact in float32,
+and the shared tensors keep the upstream strides, so the critic values match bit for bit. The seat
+identity is unchanged. On 88 seeded games (9100000+56, 9200000+4x8), all action traces matched main.
+In four alternated 8-game rounds, CPU time fell 7.1% (140.4 s to 130.5 s) and wall throughput rose
+from 6.82 to 7.11 games/min on a loaded host. Replay with `scripts/openhex_catanrl_speed_parity.py`.
