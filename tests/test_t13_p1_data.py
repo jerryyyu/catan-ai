@@ -133,7 +133,7 @@ def test_t13_declaration():
     assert sum(n for _, n in cfg['split'].values()) == t13['seeds'][1]
     from check_seed_blocks import overlaps
     first, count = t13['seeds']
-    _, hits = overlaps(first, first + count - 1, tree=ROOT, own={'value-data-t13.json'})
+    _, hits = overlaps(first, first + count - 1, tree=ROOT, own={'value-data-t13.json', 'value-data-v3-t13.json'})  # + its encoder-v3 re-encode (same games)
     assert hits == []
 
 
