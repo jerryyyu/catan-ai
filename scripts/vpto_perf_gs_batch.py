@@ -29,7 +29,7 @@ def isolated_module(root):
     target = root / 'model.cpp'
     target.write_bytes(src)
     subprocess.run(['git', 'apply', '--no-index', '--unidiff-zero', '-'],
-                   input=Path(__file__).with_suffix('.patch').read_bytes(), cwd=root, check=True)
+                   input=Path(__file__).with_suffix('.diff').read_bytes(), cwd=root, check=True)
     if sha256(target.read_bytes()).hexdigest() != VARIANT:
         raise ValueError('unexpected patched source')
     spec = importlib.util.spec_from_file_location('tools.openhex._probe', gs.__file__)
