@@ -135,7 +135,7 @@ None of it trains, generates or evaluates anything.
       and `smoke` literally `false`.
     - Screen verdicts: the gate entry must be an object whose `pass` is a literal boolean that agrees with the
       overall verdict.
-  - **Absent is not unreadable.** A read returns "absent" only when the path is confirmed missing. A directory, a
+  - **Absent is not unreadable.** A read returns "absent" only when a host-side `lstat` raises `FileNotFoundError`. A parent the runner cannot search, a directory, a
     dangling link, a permission error or an I/O error at a result path stops the loop (`ReadFailed`). Recovery
     then neither seals nor retries until the path reads cleanly.
   - A result file that exists but is malformed refuses the stage for good (`refused`). The runner fails closed

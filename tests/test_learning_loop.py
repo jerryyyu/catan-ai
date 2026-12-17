@@ -691,3 +691,27 @@ def test_host_root_check_uses_row_stream_and_rejects_symlink_aliases(tmp_path):
     (root / 'MERGED.json').write_text(json.dumps({'slices': ['a'], 'done_sha256': {'a': digest}}))
     checked = ex.verify_root('local', str(ROOT), str(root))
     assert checked['kind'] == 'MERGED.json' and checked['dirs'] == [str((root / 'a').resolve())]
+
+
+
+# ------------------------------------------------------------- Codex HOLD @59105326 regression
+
+def test_tmux_read_refuses_a_result_behind_an_unsearchable_parent(tmp_path):
+    from loop.common import ReadFailed
+    ex = local_executor(tmp_path)
+    parent = tmp_path / 'run-a1'
+    parent.mkdir()
+    (parent / 'verdict.json').write_text('{"verdict": "FAIL"}')
+    parent.chmod(0)
+    try:
+        if os.access(parent, os.X_OK):
+            pytest.skip('running as a user that bypasses directory permissions')
+        with pytest.raises(ReadFailed):
+            ex.read('local', str(parent / 'verdict.json'))
+        with pytest.raises(ReadFailed):  # even a name that does not exist cannot be confirmed absent in there
+            ex.read('local', str(parent / 'missing.json'))
+    finally:
+        parent.chmod(0o755)
+    assert ex.read('local', str(parent / 'verdict.json')) == '{"verdict": "FAIL"}'
+    assert ex.read('local', str(parent / 'missing.json')) is None
+    assert ex.read('local', str(tmp_path / 'no-such-dir' / 'x.json')) is None

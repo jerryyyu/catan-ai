@@ -37,6 +37,30 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import screen_launch  # noqa: E402
 
 MAX_ATTEMPTS = 2
+# Executed on a host to read one result path: exit 44 only on FileNotFoundError from lstat.
+READ_CHECK = (
+    "import os, stat, sys\n"
+    "p = sys.argv[1]\n"
+    "try:\n"
+    "    st = os.lstat(p)\n"
+    "except FileNotFoundError:\n"
+    "    sys.exit(44)\n"
+    "except OSError as error:\n"
+    "    print(f'lstat: {error}', file=sys.stderr); sys.exit(46)\n"
+    "if stat.S_ISLNK(st.st_mode):\n"
+    "    try:\n"
+    "        st = os.stat(p)\n"
+    "    except OSError as error:\n"
+    "        print(f'link target: {error}', file=sys.stderr); sys.exit(47)\n"
+    "if not stat.S_ISREG(st.st_mode):\n"
+    "    print('not a regular file', file=sys.stderr); sys.exit(45)\n"
+    "try:\n"
+    "    with open(p, 'rb') as handle:\n"
+    "        data = handle.read()\n"
+    "except OSError as error:\n"
+    "    print(f'read: {error}', file=sys.stderr); sys.exit(48)\n"
+    "sys.stdout.write(data.decode())\n"
+)
 # Executed on the artifact host from the stage's clone: main's row_stream decides what a sealed root is.
 ROOT_CHECK = (
     "import json, sys\n"
@@ -137,16 +161,14 @@ class TmuxExecutor:
         return None if alive else 'lost'
 
     def read(self, host, path) -> str | None:
-        """File text; None only when the path is confirmed absent (no file, no dangling link). A directory, a
-        non-regular file, a permission or I/O error raises ReadFailed: evidence that could not be read is never
-        mistaken for no evidence."""
-        q = shlex.quote(path)
-        result = self.sh(host, f'if [ ! -e {q} ] && [ ! -L {q} ]; then exit 44; fi; '
-                               f'if [ ! -f {q} ]; then echo "not a regular file" >&2; exit 45; fi; cat -- {q}', check=False)
+        """File text; None only when ``lstat`` on the host raises FileNotFoundError (the path is confirmed absent).
+        Any other stat or read error (EACCES on a parent, I/O), a directory, a dangling link or a non-regular file
+        raises ReadFailed: evidence that could not be read is never mistaken for no evidence."""
+        result = self.sh(host, f'python3 -I -c {shlex.quote(READ_CHECK)} {shlex.quote(path)}', check=False)
         if result.returncode == 44:
             return None
         if result.returncode:
-            raise ReadFailed(f'{host}:{path} exists but cannot be read (rc {result.returncode}): '
+            raise ReadFailed(f'{host}:{path} exists or may exist but cannot be read (rc {result.returncode}): '
                              f'{result.stderr.strip()[-200:]}')
         return result.stdout
 
