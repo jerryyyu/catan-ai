@@ -4,7 +4,7 @@ from catan_ai import encoding as enc
 from catan_ai.numeric import csum
 
 
-def offer_rows(world, actor, candidates):
+def offer_rows(world, actor, candidates, *, rotate=False):
     """Build t15c float32 inputs in to_ranked order from the actor's inferred world.
 
     Candidates are (give, get, recipient) from the existing offer enumeration.
@@ -18,8 +18,12 @@ def offer_rows(world, actor, candidates):
         raise ValueError('expected four seats and distinct trade partners')
     rows = np.empty((len(seats) + 2 * len(candidates), enc.size()), dtype=np.float32)
     templates = {}
+    if rotate:
+        from scripts.vpto_perf_templates import templates as rotated
+        rows[:len(seats)] = list(rotated(world, actor, seats))
     for i, seat in enumerate(seats):
-        rows[i] = enc.encode_world(world, seat)
+        if not rotate:
+            rows[i] = enc.encode_world(world, seat)
         templates[seat] = rows[i]
 
     for i, (give, get, rec) in enumerate(candidates):
@@ -61,7 +65,7 @@ def ranked(planner, view, seat):
                   if rec != seat and player.resources[get] >= 1]
     if not candidates:
         return []
-    rows = offer_rows(world, seat, candidates)
+    rows = offer_rows(world, seat, candidates, rotate=getattr(planner, "offline_rotate_trades", False))
     probs = [_sigmoid(float(x)) for x in planner.net.logits(rows)]
     recipients = sorted({rec for _, _, rec in candidates})
     base = dict(zip(recipients, probs[1:1 + len(recipients)], strict=True))

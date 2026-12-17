@@ -9,7 +9,7 @@ from scripts import trade_answers_r15 as ta
 _ORDER = (Resource.BRICK, Resource.LUMBER, Resource.WOOL, Resource.GRAIN, Resource.ORE)
 
 
-def answer_rows(world, seat, offer):
+def answer_rows(world, seat, offer, *, rotate=False):
     """Use the actor's counted world for both perspectives, including the owner's estimate."""
     owner = offer['owner']
     after = ta.accept_world(world, seat, offer)
@@ -23,8 +23,13 @@ def answer_rows(world, seat, offer):
         fields[s] = [csum(h.values()) / 19, *(h[r] / 19 for r in _ORDER)]
 
     rows = []
-    for observer in (seat, owner):
-        before = enc.encode_world(world, observer)
+    observers = (seat, owner)
+    if rotate:
+        from scripts.vpto_perf_templates import templates
+        inputs = templates(world, seat, observers)
+    else:
+        inputs = (enc.encode_world(world, s) for s in observers)
+    for observer, before in zip(observers, inputs, strict=True):
         accepted = before.copy()
         for s, values in fields.items():
             start = enc._OFF_PLAYERS + 27 * ((s - observer) % 4) + 9
@@ -37,7 +42,8 @@ def answer_rows(world, seat, offer):
 def value_answer(planner, view, seat):
     """Match trade_answers_r15.value_answer including batch boundaries and v3 seat rotation."""
     offer = view.trade_offer
-    rows = answer_rows(planner._world(view), seat, offer)
+    rows = answer_rows(planner._world(view), seat, offer,
+                       rotate=getattr(planner, "offline_rotate_trades", False))
     rotate = getattr(getattr(planner, 'net', None), 'seat_rows', None)
     if rotate is None:
         logits = planner._logits(rows)
