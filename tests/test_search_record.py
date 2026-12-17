@@ -22,9 +22,10 @@ def test_r19_declaration_is_predeclared_stride_1_recorded_and_two_host():
     raw = json.loads(DECL.read_text())
     assert raw['status'] == 'ready' and raw['stride'] == 1 and raw['shard_games'] == 1000
     assert raw['seat_options']['r19'] == 'plugin:scripts.value_swap_seat:make_r16_vp_to_v3_seat:checkpoints/value-t16v3'
-    assert raw['selected_seat'] == raw['seat_options']['r19_fast'] == \
-        'plugin:scripts.vpto_perf_v3:make_r16_vp_to_v3_fast_seat:checkpoints/value-t16v3'   # #517, every optimization
-    assert op.load_config(DECL, host='ultra')['seats']['ours'] == raw['seat_options']['r19_fast']
+    assert raw['seat_options']['r19_fast'] == 'plugin:scripts.vpto_perf_v3:make_r16_vp_to_v3_fast_seat:checkpoints/value-t16v3'
+    assert raw['selected_seat'] == raw['seat_options']['r19_record'] == \
+        'plugin:scripts.vpto_perf_record_priors:make_r16_vp_to_v3_record_seat:checkpoints/value-t16v3'   # #517 + #571
+    assert op.load_config(DECL, host='ultra')['seats']['ours'] == raw['seat_options']['r19_record']
     assert {k: (v['share'], v['seats']) for k, v in raw['lineups'].items()} == {
         'self': (5, ['ours'] * 4), 'gs3': (3, ['ours', 'gs', 'gs', 'gs']),
         'mix_gs2': (1, ['ours', 'gs', 'gs', 'catanrl']), 'mix_crl2': (1, ['ours', 'gs', 'catanrl', 'catanrl'])}
@@ -605,3 +606,21 @@ def test_an_unqualified_accel_binary_every_seat_agrees_on_is_refused(monkeypatch
             op.load_config(path, smoke_seat='r19_fast', host='ultra')
     src = (ROOT / 'scripts' / 'onpolicy_rows.py').read_text()
     assert "'goodsettler': goodsettler_identity(cfg)" in src   # session start (resume included) and every shard
+
+
+def test_admission_parses_the_record_seat_like_the_fast_seat_and_refuses_unknown_ones():
+    """The record seat (#571's planner on #517's fast seat) is admitted as a fast v3 seat: qualified on its own traces
+    (``vpto_perf_record_priors.traces``) and attested through ``make_record_planner``; other factories or a v2 stem
+    refuse."""
+    import inspect
+    from scripts import openhex_arena as oa
+    from scripts.value_swap_seat import FACTORY_BASES
+    spec = 'plugin:scripts.vpto_perf_record_priors:make_r16_vp_to_v3_record_seat:checkpoints/value-t16v3'
+    assert oa._swap_seat(spec) == ('checkpoints/value-t16v3', FACTORY_BASES['make_r16_vp_to_v3_seat'])
+    assert oa._fast_v3(spec) and oa._record_v3(spec) and not oa._record_v3(spec.replace('record_priors', 'v3'))
+    for bad in ('plugin:scripts.vpto_perf_record_priors:make:checkpoints/value-t16v3',
+                'plugin:scripts.vpto_perf_record_priors:make_r16_vp_to_v3_record_seat:checkpoints/value-t15c'):
+        with pytest.raises(oa.AdmissionRefused, match='unknown fast v3 seat'):
+            oa._swap_seat(bad)
+    assert 'make_record_planner' in inspect.getsource(oa._attested)
+    assert 'record_traces' in inspect.getsource(oa._traces)
