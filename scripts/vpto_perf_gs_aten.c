@@ -35,21 +35,31 @@ void gs_softmax(const float *x, float *y) {
     }
 }
 
-void gs_gelu(const float *x, float *y) {
-    // Same erf polynomial and explicit rounding points as the arm64 ATen
-    // float vector path. SLEEF here changes logits, so retain scalar expf.
-    for (int i = 0; i < 78 * 768; i += 4) {
-        V v = vld1q_f32(x + i), z = v * 0.7071067811865475244f;
-        V t = vdupq_n_f32(1.f) / vfmaq_n_f32(vdupq_n_f32(1.f), vabsq_f32(z), .3275911f);
-        V p = vfmaq_n_f32(vdupq_n_f32(-1.453152027f), t, 1.061405429f);
-        p = vfmaq_f32(vdupq_n_f32(1.421413741f), t, p);
-        p = vfmaq_f32(vdupq_n_f32(-.284496736f), t, p);
-        p = vfmaq_f32(vdupq_n_f32(.254829592f), t, p);
-        V u = -(z * z);
-        V ex = {expf(u[0]), expf(u[1]), expf(u[2]), expf(u[3])};
-        V e = vfmsq_f32(vdupq_n_f32(1.f), t * ex, p);
-        uint32x4_t sign = vandq_u32(vreinterpretq_u32_f32(z), vdupq_n_u32(0x80000000));
-        V f = vreinterpretq_f32_u32(veorq_u32(vreinterpretq_u32_f32(e), sign));
-        vst1q_f32(y + i, (.5f * v) * (1.f + f));
+void gs_gelu(const float *restrict x, float *restrict y) {
+    // Separate scalar expf calls from the NEON erf polynomial so the compiler
+    // can schedule independent vectors together. Keep the ATen rounding points.
+    // The pinned 78 x 768 input divides evenly into 64-element blocks.
+    enum { block = 64 };
+    _Static_assert((78 * 768) % block == 0, "incomplete GELU block");
+    for (int base = 0; base < 78 * 768; base += block) {
+        float buf[block];
+        for (int i = base; i < base + block; i += 4) {
+            V z = vld1q_f32(x + i) * 0.7071067811865475244f;
+            vst1q_f32(buf + (i - base), -(z * z));
+        }
+        for (int j = 0; j < block; ++j) buf[j] = expf(buf[j]);
+        for (int i = base; i < base + block; i += 4) {
+            V ex = vld1q_f32(buf + (i - base));
+            V v = vld1q_f32(x + i), z = v * 0.7071067811865475244f;
+            V t = vdupq_n_f32(1.f) / vfmaq_n_f32(vdupq_n_f32(1.f), vabsq_f32(z), .3275911f);
+            V p = vfmaq_n_f32(vdupq_n_f32(-1.453152027f), t, 1.061405429f);
+            p = vfmaq_f32(vdupq_n_f32(1.421413741f), t, p);
+            p = vfmaq_f32(vdupq_n_f32(-.284496736f), t, p);
+            p = vfmaq_f32(vdupq_n_f32(.254829592f), t, p);
+            V e = vfmsq_f32(vdupq_n_f32(1.f), t * ex, p);
+            uint32x4_t sign = vandq_u32(vreinterpretq_u32_f32(z), vdupq_n_u32(0x80000000));
+            V f = vreinterpretq_f32_u32(veorq_u32(vreinterpretq_u32_f32(e), sign));
+            vst1q_f32(y + i, (.5f * v) * (1.f + f));
+        }
     }
 }
