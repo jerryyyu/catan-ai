@@ -76,3 +76,34 @@ def test_fresh_dispatch_gets_a_fresh_cache_for_identical_inputs():
     assert first.net.logits(x)[0] == 1
     assert second.net.logits(x)[0] == 11
     assert counts['hits'] == 2
+
+
+def test_flexible_input_budget_is_private_bounded_and_fifo():
+    net = SimpleNamespace(dtype_name='float32', dtype=np.float32, np=np, _native_engine=object(),
+                          logits=lambda rows: rows[:, 0].copy())
+    bot = SimpleNamespace(net=net)
+    counts = Counter()
+    install(bot, counts, flexible=True)
+    batch = bot.net.logits
+    large = np.ones((256, 1024), dtype='f')
+    batch(large)[:] = 0
+    assert np.all(batch(large) == 1)
+    assert counts['hits'] == 1
+    batch(large * 2)
+    assert batch.retained == 2 << 20
+    batch([[1.]])
+    batch(large * 2)
+    assert counts['hits'] == 2
+    batch(large)
+    assert counts['hits'] == 2
+    full = np.ones((512, 1024), dtype='f')
+    batch(full)
+    assert len(batch.cache) == 1 and batch.retained == 2 << 20
+    oversized = np.ones((513, 1024), dtype='f')
+    batch(oversized)
+    batch(oversized)
+    batch(full)
+    assert counts['hits'] == 3
+    for i in range(8):
+        batch([[i]])
+    assert len(batch.cache) == 4 and batch.retained == 16
