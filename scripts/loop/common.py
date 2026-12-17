@@ -25,6 +25,10 @@ class LoopError(RuntimeError):
     """A guard or integrity refusal: the loop stops (fail closed) and nothing further runs."""
 
 
+class ReadFailed(LoopError):
+    """A path exists (or may exist) but could not be read: never treated as absent, never a reason to retry a job."""
+
+
 def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 

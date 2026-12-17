@@ -127,12 +127,17 @@ None of it trains, generates or evaluates anything.
   - **Seals are validated as their artifact, not as "some bytes".**
     - `datagen`: a `MERGED.json` in `row_stream.root_slices` form. It needs a non-empty list of distinct
       `slices` and a `done_sha256` binding every slice. Each slice's `DONE.json` is re-hashed against its bound
-      digest.
+      digest. Main's `row_stream.root_slices` then runs on the artifact host from the reviewed clone. It checks
+      resolved, alias-free slices, including symlinks and `./a`, so the loop seals only a root the trainer can
+      read.
     - `train_value` and `train_head`: the trainer's `DONE.json`. It needs `kind` `value-stream-done` or
       `search-head-done`, `arm` equal to this cycle's declared arm, 64-hex `model_sha256` and `receipt_sha256`,
       and `smoke` literally `false`.
     - Screen verdicts: the gate entry must be an object whose `pass` is a literal boolean that agrees with the
       overall verdict.
+  - **Absent is not unreadable.** A read returns "absent" only when the path is confirmed missing. A directory, a
+    dangling link, a permission error or an I/O error at a result path stops the loop (`ReadFailed`). Recovery
+    then neither seals nor retries until the path reads cleanly.
   - A result file that exists but is malformed refuses the stage for good (`refused`). The runner fails closed
     and never retries over ambiguous evidence.
   - Only when no earlier attempt left a result is attempt 2 allowed. Its output directories carry `-a2`; data

@@ -295,9 +295,11 @@
    ],
    "seal": {
     "host": "ultra",
-    "path": "/Users/jeryyu/catan-rank/runs/loop-c01-datagen/MERGED.json"
+    "path": "/Users/jeryyu/catan-rank/runs/loop-c01-datagen/MERGED.json",
+    "cwd": "/Users/jeryyu/Projects/loop-c01-open"
    },
-   "pause": "a loop hold writes 'shard' into each generate job's hold_file (the producer stops after the shard in flight, nothing lost); resume removes them and relaunches the same command (only unsealed shards play)."
+   "pause": "a loop hold writes 'shard' into each generate job's hold_file (the producer stops after the shard in flight, nothing lost); resume removes them and relaunches the same command (only unsealed shards play).",
+   "seal_note": "Sealed only if main's scripts/row_stream.root_slices accepts the root when run on the artifact host from the reviewed clone (resolved, alias-free slices, each DONE.json bound): the trainer reads exactly what the loop sealed."
   },
   "train_value": {
    "kind": "seal",

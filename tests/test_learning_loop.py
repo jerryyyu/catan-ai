@@ -1,5 +1,6 @@
 """The learning loop's state machine, renderer, seed plan and runner (docs/LEARNING_LOOP.md), on fakes only."""
 import json
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -568,7 +569,7 @@ def test_malformed_merged_seals_are_ambiguous(tmp_path, merged, slices):
 def test_wellformed_merged_seal_is_accepted(tmp_path):
     import hashlib
     run, state = seal_runner(tmp_path)
-    loc = {'host': 'ultra', 'path': '/r/loop-c01-datagen/MERGED.json'}
+    loc = {'host': 'ultra', 'path': '/r/loop-c01-datagen/MERGED.json', 'cwd': '/clone'}
     put(run, '/r/loop-c01-datagen/a/DONE.json', '{"kind": "done"}')
     put(run, loc['path'], {'slices': ['a'], 'done_sha256': {'a': hashlib.sha256(b'{"kind": "done"}').hexdigest()}})
     assert run.result_at('seal', loc, stage='datagen', state=state)[0] == 'DONE'
@@ -614,3 +615,79 @@ def test_screen_verdicts_need_a_boolean_gate_record(tmp_path, gates):
         run.result_at('screen', loc, stage='dev', state=state)
     put(run, loc['path'], {'verdict': 'FAIL', 'gates': {'F-gs': {'pass': False}}})
     assert run.result_at('screen', loc, stage='dev', state=state)[0] == 'FAIL'
+
+
+
+# ------------------------------------------------------------- Codex HOLD @83a1bb8e regressions
+
+def local_executor(tmp_path):
+    return runner.TmuxExecutor({'local': {'ssh': None, 'home': str(tmp_path), 'uv_python': [sys.executable]}},
+                               'local')
+
+
+def test_tmux_read_distinguishes_missing_from_unreadable(tmp_path):
+    from loop.common import ReadFailed
+    ex = local_executor(tmp_path)
+    assert ex.read('local', str(tmp_path / 'absent.json')) is None
+    (tmp_path / 'f.json').write_text('{"a": 1}')
+    assert ex.read('local', str(tmp_path / 'f.json')) == '{"a": 1}'
+    (tmp_path / 'MERGED.json').mkdir()  # a directory where the seal should be
+    with pytest.raises(ReadFailed):
+        ex.read('local', str(tmp_path / 'MERGED.json'))
+    (tmp_path / 'dangling').symlink_to(tmp_path / 'nowhere')
+    with pytest.raises(ReadFailed):
+        ex.read('local', str(tmp_path / 'dangling'))
+    locked = tmp_path / 'locked.json'
+    locked.write_text('{}')
+    locked.chmod(0)
+    try:
+        if not os.access(locked, os.R_OK):  # (root can read anything)
+            with pytest.raises(ReadFailed):
+                ex.read('local', str(locked))
+    finally:
+        locked.chmod(0o644)
+
+
+def test_unreadable_evidence_in_recovery_stops_without_a_new_attempt(tmp_path):
+    scenario = fake.Scenario(rc={('dev', 'screen'): 1})
+    run = make_runner(tmp_path, scenario)
+    assert drive(run) == 'stopped'
+    loc = run.load()['stages']['dev']['results']['1']
+    scenario.rc.clear()
+    scenario.unreadable.add((loc['host'], loc['path']))
+    assert run.run() == 'stopped' and run.run() == 'stopped'
+    entry = run.load()['stages']['dev']
+    assert entry['status'] == 'stopped' and entry['attempt'] == 1 and 'cannot be read' in entry['reason']
+    assert len([s for s in run.executor.started if (s['stage'], s['step']) == ('dev', 'screen')]) == 1
+    scenario.unreadable.clear()  # once it reads as absent, the retry is legitimate
+    assert run.run() == 'closed'
+
+
+def test_aliased_slices_are_refused(tmp_path):
+    import hashlib
+    run, state = seal_runner(tmp_path)
+    loc = {'host': 'ultra', 'path': '/r/loop-c01-datagen/MERGED.json', 'cwd': '/clone'}
+    done = '{"kind": "done"}'
+    put(run, '/r/loop-c01-datagen/a/DONE.json', done)
+    put(run, '/r/loop-c01-datagen/./a/DONE.json', done)  # the same file, reached through the alias
+    digest = hashlib.sha256(done.encode()).hexdigest()
+    put(run, loc['path'], {'slices': ['a', './a'], 'done_sha256': {'a': digest, './a': digest}})
+    with pytest.raises(runner.Ambiguous):
+        run.result_at('seal', loc, stage='datagen', state=state)
+
+
+def test_host_root_check_uses_row_stream_and_rejects_symlink_aliases(tmp_path):
+    import hashlib
+    ex = local_executor(tmp_path)
+    root = tmp_path / 'loop-c01-datagen'
+    (root / 'a').mkdir(parents=True)
+    (root / 'a' / 'DONE.json').write_text('{"kind": "done"}')
+    digest = hashlib.sha256(b'{"kind": "done"}').hexdigest()
+    (root / 'b').symlink_to(root / 'a')
+    (root / 'MERGED.json').write_text(json.dumps({'slices': ['a', 'b'], 'done_sha256': {'a': digest, 'b': digest}}))
+    with pytest.raises(runner.Ambiguous, match='one directory'):
+        ex.verify_root('local', str(ROOT), str(root))
+    (root / 'b').unlink()
+    (root / 'MERGED.json').write_text(json.dumps({'slices': ['a'], 'done_sha256': {'a': digest}}))
+    checked = ex.verify_root('local', str(ROOT), str(root))
+    assert checked['kind'] == 'MERGED.json' and checked['dirs'] == [str((root / 'a').resolve())]

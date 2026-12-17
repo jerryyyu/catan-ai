@@ -15,7 +15,7 @@ import shutil
 import tempfile
 
 from . import machine, render
-from .common import read_json
+from .common import ReadFailed, read_json
 
 
 @dataclass
@@ -28,7 +28,8 @@ class Scenario:
     intrusions: list = field(default_factory=list)
     lost: set = field(default_factory=set)              # (stage, step): the session ends without an rc file
     corrupt: set = field(default_factory=set)           # (stage, step): the result file is written unreadable
-    unsealed_sessions: dict = field(default_factory=dict)  # (stage, step): producer sessions ending before the seal
+    unsealed_sessions: dict = field(default_factory=dict)
+    unreadable: set = field(default_factory=set)        # (host, path): exists but cannot be read  # (stage, step): producer sessions ending before the seal
 
 
 class FakeExecutor:
@@ -102,7 +103,20 @@ class FakeExecutor:
         return info['rc']
 
     def read(self, host, path):
+        if (host, path) in self.scenario.unreadable:
+            raise ReadFailed(f'{host}:{path} exists but cannot be read (fake)')
         return self.files.get((host, path))
+
+    def verify_root(self, host, cwd, root):
+        """row_stream.root_slices' rules on the fake filesystem (normalized paths stand in for resolve())."""
+        import posixpath
+        doc = json.loads(self.files[(host, f'{root}/MERGED.json')])
+        dirs = [posixpath.normpath(x if x.startswith('/') else f'{root}/{x}') for x in doc['slices']]
+        if len(set(dirs)) != len(dirs):
+            from .runner import Ambiguous
+            raise Ambiguous(f'{root}: two slice names point at one directory')
+        raw = self.files[(host, f'{root}/MERGED.json')].encode()
+        return {'kind': 'MERGED.json', 'seal': hashlib.sha256(raw).hexdigest(), 'dirs': dirs}
 
     def write_marker(self, host, path, text):
         if (host, path) in self.files:

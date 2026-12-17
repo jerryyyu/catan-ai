@@ -31,12 +31,23 @@ import tempfile
 import time
 
 from . import machine, propose, render, seedplan
-from .common import EventLog, LoopError, canonical, now_et, read_json, sha256_bytes, write_new, write_replace
+from .common import EventLog, LoopError, ReadFailed, canonical, now_et, read_json, sha256_bytes, write_new, write_replace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import screen_launch  # noqa: E402
 
 MAX_ATTEMPTS = 2
+# Executed on the artifact host from the stage's clone: main's row_stream decides what a sealed root is.
+ROOT_CHECK = (
+    "import json, sys\n"
+    "sys.path.insert(0, 'scripts')\n"
+    "import row_stream\n"
+    "try:\n"
+    "    dirs, seal, kind = row_stream.root_slices(sys.argv[1])\n"
+    "except ValueError as error:\n"
+    "    print(json.dumps({'error': str(error)})); sys.exit(3)\n"
+    "print(json.dumps({'kind': kind, 'seal': seal, 'dirs': [str(d.resolve()) for d in dirs]}))\n"
+)
 HEX64 = re.compile(r'[0-9a-f]{64}')
 REPO = 'jerryyyu/catan-ai'
 
@@ -126,8 +137,31 @@ class TmuxExecutor:
         return None if alive else 'lost'
 
     def read(self, host, path) -> str | None:
-        result = self.sh(host, f'cat {shlex.quote(path)}', check=False)
-        return result.stdout if result.returncode == 0 else None
+        """File text; None only when the path is confirmed absent (no file, no dangling link). A directory, a
+        non-regular file, a permission or I/O error raises ReadFailed: evidence that could not be read is never
+        mistaken for no evidence."""
+        q = shlex.quote(path)
+        result = self.sh(host, f'if [ ! -e {q} ] && [ ! -L {q} ]; then exit 44; fi; '
+                               f'if [ ! -f {q} ]; then echo "not a regular file" >&2; exit 45; fi; cat -- {q}', check=False)
+        if result.returncode == 44:
+            return None
+        if result.returncode:
+            raise ReadFailed(f'{host}:{path} exists but cannot be read (rc {result.returncode}): '
+                             f'{result.stderr.strip()[-200:]}')
+        return result.stdout
+
+    def verify_root(self, host, cwd, root) -> dict:
+        """Run main's ``row_stream.root_slices`` on the artifact host itself (resolved paths, symlink aliases,
+        exact slice binding, each DONE.json re-hashed), so the loop seals only a root the trainer can read."""
+        h = self._host(host)
+        python = h.get('uv_python') or ['python3']
+        argv = [*python, '-c', ROOT_CHECK, root]
+        result = self.sh(host, f'cd {shlex.quote(cwd)} && {shlex.join(argv)}', check=False)
+        if result.returncode == 3:
+            raise Ambiguous(f'{host}:{root}: row_stream refuses the root: {result.stdout.strip()[-300:]}')
+        if result.returncode:
+            raise LoopError(f'{host}:{root}: root check failed rc {result.returncode}: {result.stderr.strip()[-200:]}')
+        return json.loads(result.stdout.strip().splitlines()[-1])
 
     def write_marker(self, host, path, text) -> bool:
         """Create ``path`` with ``text`` only if absent (noclobber); True if this call created it."""
@@ -570,7 +604,7 @@ class Runner:
         if not isinstance(data, dict):
             raise Ambiguous(f'{loc["path"]}: not a JSON object')
         if kind == 'seal':
-            self.validate_seal(state or {}, stage, loc, data)
+            self.validate_seal(state or {}, stage, loc, data, text.encode())
             return 'DONE', loc['path'], text.encode()
         verdict = data.get('verdict')
         if verdict not in ('PASS', 'FAIL'):
@@ -586,7 +620,7 @@ class Runner:
                 raise Ambiguous(f'verdict {loc["path"]}: overall {verdict} disagrees with {loc["gate"]}')
         return verdict, loc['path'], text.encode()
 
-    def validate_seal(self, state, stage, loc, data):
+    def validate_seal(self, state, stage, loc, data, raw=b''):
         """The seal must be its stage's artifact, for this cycle, with every mandatory digest present and true."""
         path = loc['path']
         if stage == 'datagen':
@@ -604,6 +638,14 @@ class Runner:
                 text = self.executor.read(loc['host'], done)
                 if text is None or sha256_bytes(text.encode()) != bound[name]:
                     raise Ambiguous(f'{path}: slice {name} DONE.json missing or differs from its bound sha256')
+            if not loc.get('cwd'):
+                raise Ambiguous(f'{path}: the plan names no clone to verify the root from')
+            checked = self.executor.verify_root(loc['host'], loc['cwd'], base)
+            if checked.get('kind') != 'MERGED.json' or checked.get('seal') != sha256_bytes(raw):
+                raise Ambiguous(f'{path}: row_stream sealed {checked.get("kind")} {str(checked.get("seal"))[:16]}, '
+                                'not this MERGED.json')
+            if len(set(checked.get('dirs') or [])) != len(slices):
+                raise Ambiguous(f'{path}: slices resolve to fewer distinct directories than listed')
             return
         expect = {'train_value': ('value-stream-done', 'value_arm'), 'train_head': ('search-head-done', 'head_arm')}
         if stage not in expect:
