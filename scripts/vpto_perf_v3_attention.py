@@ -24,7 +24,7 @@ def kernel():
         src = Path(tmp) / 'attention.c'
         src.write_bytes(original)
         subprocess.run(['/usr/bin/patch', '-s', str(src)], cwd=tmp, check=True,
-                       input=here.with_suffix('.patch').read_bytes())
+                       input=here.with_suffix('.diff').read_bytes())
         if hashlib.sha256(src.read_bytes()).hexdigest() != VARIANT:
             raise ValueError('unexpected attention source')
         so = src.with_suffix('.so')
