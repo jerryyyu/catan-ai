@@ -120,11 +120,17 @@ def _encode(net, h, *, compact=False, first=None):
 
 def dense_setup(net, *, verify=True):
     """Offline P1 only. Bound scratch space while keeping the full batch for the head."""
+    return _setup(net, verify)
+
+
+def _setup(net, verify, bind=None):
     if (type(net) is not TilesValueNet or net.dtype_name != 'float64'
             or net._native_engine is not None
             or any(k in vars(net) for k in ('logits', '_numpy_forward_standardized', '_lin', '_ln', '_attention'))):
         raise ValueError('expected a pristine float64 NumPy placement net')
     local = copy(net)
+
+    encode = bind(local) if bind else lambda h: _encode(local, h)
 
     def forward(self, x):
         last = np.empty((len(x), D), dtype=np.float64)
@@ -137,7 +143,7 @@ def dense_setup(net, *, verify=True):
             h = np.concatenate([self._lin(tile[block], 'tile'), self._lin(player[block], 'player'),
                                 global_h[block, None]], axis=1)
             h += self.embed
-            last[block] = _encode(self, h)
+            last[block] = encode(h)
         y = self._lin(self._ln(last, 'norm'), 'head')[:, 0]
         if verify:
             ref = net._numpy_forward_standardized(x)
