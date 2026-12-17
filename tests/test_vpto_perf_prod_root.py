@@ -70,3 +70,16 @@ def test_private_scoring_matches_original_across_roots():
         assert game.pending_setup_vertex is None
     assert counts == [2, 4]
     assert '_score_sequences' not in vars(original)
+
+
+def test_private_binding_releases_native_owner_without_cyclic_gc():
+    import weakref
+
+    bot = object.__new__(root.LeanPlanner)
+    import sys
+    if sys.implementation.name != "cpython":
+        pytest.skip("prompt release by reference counting is specific to CPython")
+    owner = weakref.ref(bot)
+    root.install(bot)
+    del bot
+    assert owner() is None

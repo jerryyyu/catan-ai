@@ -1,5 +1,6 @@
 """Offline R13 only. Reuse the engine's legal list across clones of one counted root."""
-from types import FunctionType, MethodType
+from types import FunctionType
+from weakref import ref
 
 from catan_ai import openhex_tuned as oh
 from catan_ai.pv_search import _replay
@@ -39,7 +40,13 @@ def install(bot, *, verify=False):
         raise ValueError('expected a fresh R13 LeanPlanner')
     counts = [0, 0]
 
-    def scoped(self, view, seat, seqs, base_world=None):
+    # A bound method on the instance would retain its native model until cyclic GC.
+    owner = ref(bot)
+
+    def scoped(view, seat, seqs, base_world=None):
+        self = owner()
+        if self is None:
+            raise ReferenceError("released planner")
         if len(seqs) <= 1:
             return score(self, view, seat, seqs, base_world)
         # Keep the original scoring code, current race hook and model calls.
@@ -47,5 +54,5 @@ def install(bot, *, verify=False):
         local = FunctionType(score.__code__, dict(score.__globals__, _replay=_siblings(verify, counts)))
         return local(self, view, seat, seqs, base_world)
 
-    bot._score_sequences = MethodType(scoped, bot)
+    bot._score_sequences = scoped
     return counts
