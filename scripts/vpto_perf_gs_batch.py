@@ -1,0 +1,128 @@
+"""Offline masked GoodSettler replay. Run under cython_run.py with -m
+scripts.vpto_perf_gs_batch HOME PRIVATE_JSONL. No arena registration.
+Timing covers frozen model calls only, excluding packing and queue delay.
+"""
+import argparse
+from contextlib import ExitStack
+from hashlib import sha256
+import importlib.util
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+
+import numpy as np
+
+from tools.openhex import goodsettler_accel as gs
+
+SOURCE = '1aa679051fced52b59e7b12f898f4224fca43d9b57acc29b896fc991a691b5a8'
+VARIANT = 'dcbe23d98af6a593c9061db251f25962293da137c5a0912d628080f0643b7668'
+FIXTURE = 'cfa71b083e7ec045db2377346f61aa519e506d86cb206942758842ec517215b7'
+
+
+def isolated_module(root):
+    src = gs.CPP_SOURCE.read_bytes()
+    if sha256(src).hexdigest() != SOURCE:
+        raise ValueError('requalify changed GoodSettler source')
+    target = root / 'model.cpp'
+    target.write_bytes(src)
+    subprocess.run(['git', 'apply', '--no-index', '--unidiff-zero', '-'],
+                   input=Path(__file__).with_suffix('.patch').read_bytes(), cwd=root, check=True)
+    if sha256(target.read_bytes()).hexdigest() != VARIANT:
+        raise ValueError('unexpected patched source')
+    spec = importlib.util.spec_from_file_location('tools.openhex._probe', gs.__file__)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.CPP_SOURCE = target
+    return mod
+
+
+def capture(rt, requests):
+    rows, states = [], {}
+    single = rt.policy.logits
+
+    def record(obs, hidden, mask):
+        if mask is None:
+            raise ValueError('masked calls only')
+        inputs = obs.copy(), hidden.copy(), mask.copy()
+        y, h = single(obs, hidden, mask)
+        rows.append((*inputs, y.copy(), h.copy()))
+        return y, h
+
+    rt.policy.logits = record
+    try:
+        for req in requests:
+            color, view = req['color'], req['view']
+            if color not in states:
+                board = rt.make_board_map(req['board'])
+                rules = rt.R.OnlineRules()
+                rules.variant = 'uniform'
+                states[color] = dict(map=board, game=rt.make_game(board), turn=None,
+                                     compose=0, rules=rules, hidden=rt.policy.initial())
+            trade = next((t for t in view.get('trades', [])
+                          if t['tradeId'] == req['trade_id']), None)
+            rt.decide(states[color], view, req['mode'], trade, color)
+    finally:
+        rt.policy.logits = single
+    if len(rows) != 445:
+        raise ValueError('reference replay drift')
+    return tuple(np.vstack(column) for column in zip(*rows))
+
+
+def measure(policy, rows, width):
+    obs, hidden, mask, logits, recurrent = rows
+    if mask is None or width < 1 or not len(obs):
+        raise ValueError('need masked rows and positive width')
+    start = time.perf_counter_ns()
+    results = [policy.forward_batch(obs[i:i+width], hidden[i:i+width], mask[i:i+width])
+               for i in range(0, len(obs), width)]
+    elapsed = time.perf_counter_ns() - start
+    for label, actual, expected in zip(('logits', 'hidden'), zip(*results),
+                                       (logits, recurrent), strict=True):
+        x = np.vstack(actual)
+        if (x.shape != expected.shape or x.dtype != np.float32 or expected.dtype != x.dtype
+                or not np.isfinite(x).all() or x.tobytes() != expected.tobytes()):
+            raise ValueError(f'{label} parity failed at width {width}')
+    return elapsed
+
+
+def main():
+    from catan_ai import engine
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('home', type=Path)
+    parser.add_argument('fixture', type=Path)
+    args = parser.parse_args()
+    threads = ('VECLIB_MAXIMUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS', 'OMP_NUM_THREADS')
+    if engine.BACKEND != 'cython' or any(os.environ.get(k) != '1' for k in threads):
+        raise RuntimeError('requires Cython and one math thread')
+    raw = args.fixture.read_bytes()
+    if sha256(raw).hexdigest() != FIXTURE:
+        raise ValueError('unexpected private fixture')
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+        root = Path(tmp)
+        mod = isolated_module(root)
+        rt = gs.AccelRuntime(args.home, root / 'base')
+        stack.callback(rt.policy.close)
+        weights, _ = gs._verify_goodsettler_home(args.home)
+        candidate = mod.AccelPolicy(weights / 'model.safetensors', root / 'variant')
+        stack.callback(candidate.close)
+        for policy, digest in ((rt.policy, SOURCE), (candidate, VARIANT)):
+            receipt = policy.build_receipt
+            if not receipt['accelerate'] or receipt['source_sha256'] != digest:
+                raise RuntimeError('unexpected native kernel')
+        rows = capture(rt, map(json.loads, raw.splitlines()))
+        for width in (1, 2, 4, 8, 16):
+            measure(candidate, rows, width)
+            measure(candidate, tuple(x[::-1].copy() for x in rows), width)
+        arms = [('main', rt.policy, 1), ('batch', candidate, 4)]
+        trials = [dict((name, measure(policy, rows, width))
+                       for name, policy, width in arms[::(-1)**i]) for i in range(8)]
+        print(json.dumps(dict(rows=len(rows[0]), fixture=FIXTURE, weights=gs.WEIGHTS_SHA256,
+                              builds=[p.build_receipt for _, p, _ in arms], paired_ns=trials)))
+
+
+if __name__ == '__main__':
+    main()
