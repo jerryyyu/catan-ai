@@ -67,6 +67,20 @@ GoodSettler) and the default ladder seat stays `--release r14`. Rollback is `--r
 and 18 are the opt-in seats; solo games stay on Release 13. Release 17 names the unserved R16 + trade offers candidate
 (#470). See [Release 18](AI_POLICIES.md#release-18).
 
+Release 19 (Release 18 on the encoder-v3 value net t16v3; owner-approved 2026-12-16 on the held-out, #518) is Release 18
+with only its value net changed: the local t16v3 export (`scripts/value_swap_seat.PINS_V3`, npz eaee89eb…; never
+committed) scores encoder-v3 rows with each decision's public context (`scripts/tiles_value_v3.py`) at every value-net
+use (plan scoring, trade answers, trade offers, value placement). Held-out vs Release 18 on 2,752 fresh seeds × 4
+rotations: vs 3× catanrl (the gate) 31.70% vs 29.02%, **+2.67 pp, LB +1.72** (bar +1.0 pp, LB > 0); vs 3× Release 18
+(reported) +2.73 pp, LB +1.94; p95 58.7 ms; 0 crashes, truncations and rejected actions (verdict sha256 f15b9896…).
+DEV first: +2.36 pp, LB +1.31 (#484). Offline AUC gain over the matched v2 arm is +0.0015 to +0.0021 (#461), but its
+calibration (ECE) is worse, a separate claim. The seat adds about 0.5 s of think time per seat per game over Release 18.
+It is served by `scripts/openhex_daemon.py --release r19` (opt-in, non-strict counted bridge, float64; `cython_run`
+builds and verifies the v3 kernel `catan_ai._tiles_accel_v3`), but it is **not on the OpenHex ladder**: no bot is
+registered (no OpenHex upload until we beat GoodSettler) and the default ladder seat stays `--release r14`. Rollback is
+`--release r18`. Releases 15, 16, R16-VP, 18 and 19 are the opt-in seats; solo games stay on Release 13. See
+[Release 19](AI_POLICIES.md#release-19).
+
 ## Previous solo default
 
 - **Policy:** `planner_pv2_tiles_va_p1_oh_et_t12s` (P1+E+T+t12s) for new solo web and API games, promoted by the owner

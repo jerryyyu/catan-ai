@@ -24,6 +24,11 @@ column that is a whole number in [0, 255] in every loaded row of every root as u
 indexing decodes the stored float16 rows bit for bit, so standardization, the symmetry gather and every batch tensor
 are identical to the float16 path; only resident memory changes. Without ``storage`` the path is unchanged.
 
+An arm may set ``encoder: v3`` (experiments/value-t16v3.json): its roots must be encoder-v3 shards (their DONE.json
+config records ``encoder: v3``), the net is ``tiles_v3.make_net_v3`` (the tiles recipe with v3 token routing) and the
+symmetry gather is ``tiles_v3.symmetry_index_v3``; it takes no ``init_from``, ``grow`` or ``phase``. Without
+``encoder`` (or with ``v2``) every path is unchanged.
+
 A root may declare its own ``validation_games`` (default ``common``'s), for roots with few games (OpenHex).
 
 Validation rows are each root's last ``validation_games`` train games; the epoch is chosen on the validation
@@ -184,7 +189,8 @@ def arm_spec(cfg, name):
     if name not in cfg['arms']:
         raise ValueError(f'arm {name} is not declared')
     spec = cfg['arms'][name]
-    unknown = set(spec) - {'purpose', 'data', 'size', 'init_from', 'phase', 'weight', 'common', 'grow', 'sample'}
+    unknown = set(spec) - {'purpose', 'data', 'size', 'init_from', 'phase', 'weight', 'common', 'grow', 'sample',
+                           'encoder'}
     if unknown:
         raise ValueError(f'{name}: undeclared keys {sorted(unknown)}')
     if any(r not in cfg['roots'] for r in spec['data']):
@@ -198,7 +204,24 @@ def arm_spec(cfg, name):
         raise ValueError(f'{name}: grow needs init_from reference and no size override')
     if any(r not in spec['data'] or int(n) <= 0 for r, n in spec.get('sample', {}).items()):
         raise ValueError(f'{name}: sample names a root it does not train on, or a non-positive count')
+    if encoder_of(spec) not in ('v2', 'v3'):
+        raise ValueError(f'{name}: unknown encoder {spec["encoder"]!r}')
+    if encoder_of(spec) == 'v3' and (spec.get('init_from') or spec.get('grow') or spec.get('phase')):
+        raise ValueError(f'{name}: an encoder-v3 arm takes no init_from, grow or phase')
     return {**cfg['common'], **spec.get('common', {})}, spec
+
+
+def encoder_of(spec):
+    return spec.get('encoder', 'v2')
+
+
+def check_encoder(roots, spec):
+    """Every root of an arm holds rows of the arm's encoder (a v2 root records no encoder)."""
+    want = encoder_of(spec)
+    for name, (path, _) in roots.items():
+        made = json.loads((Path(path) / 'DONE.json').read_text())['config'].get('encoder', 'v2')
+        if made != want:
+            raise ValueError(f'{name}: {made} rows, the arm trains encoder {want}')
 
 
 def grow_from(torch, net, state, base_layers):
@@ -411,6 +434,9 @@ def init_net(torch, cfg, spec, runs, board, use_phase=False):
             size = {**(reference.get('size') or {}), 'layers': base_layers + int(spec['grow'])}
         elif size is None:
             size = reference.get('size')
+    if encoder_of(spec) == 'v3':
+        import tiles_v3
+        return tiles_v3.make_net_v3(torch, size=size), None, size
     net = ab.make_net(torch, 'tiles', board, size=size, phase=use_phase)
     if reference is not None:
         if spec.get('grow'):
@@ -428,12 +454,17 @@ def train(args, cfg):
     device = ab.device_of(torch, args.device)
     board = ab.layout()
     roots = check_roots(cfg, args.runs, spec['data'])
+    check_encoder(roots, spec)
     (x, y, phase, weight, val, select), ident = load(cfg, spec, roots, args.max_rows, common['seed'])
     storage = {'storage': x.split} if isinstance(x, CompactRows) else {}  # absent on the default float16 path
     fit_rows, val_rows = np.flatnonzero(~val), np.flatnonzero(val & select)
     if not len(fit_rows) or not len(val_rows):
         raise ValueError('empty fit or selection-validation rows')
-    perms_cpu = symmetry_index(torch)
+    if encoder_of(spec) == 'v3':
+        import tiles_v3
+        perms_cpu = tiles_v3.symmetry_index_v3(torch)
+    else:
+        perms_cpu = symmetry_index(torch)
     use_phase = bool(spec.get('phase'))
     net, reference, size = init_net(torch, cfg, spec, args.runs, board, use_phase)
     if reference is not None:
@@ -484,7 +515,8 @@ def train(args, cfg):
     smoke = bool(args.max_rows or args.epochs)
     path = args.out / f'{args.arm}.pt'
     publish(path, lambda tmp: torch.save({
-        'arm': 'tiles', 'value_arm': args.arm, 'state': best[2], 'mean': mean, 'sd': sd, 'size': size,
+        'arm': 'tiles', 'value_arm': args.arm, **({'encoder': 'v3'} if encoder_of(spec) == 'v3' else {}),
+        'state': best[2], 'mean': mean, 'sd': sd, 'size': size,
         'epoch': best[1], 'val_bce': best[0], 'config': cfg, 'train': ident, 'params': params, 'smoke': smoke,
         'init_from_sha256': init_sha256(cfg, spec) if reference is not None else None,
         'step0_parity': parity, 'peak_rss_bytes': peak_rss(),
