@@ -41,3 +41,28 @@ def test_order_and_isolation():
             assert np.isfinite(z).all() and y.tobytes() == z.tobytes()
     with pytest.raises(ValueError):
         fast.forward_query_f64(ctrl, x, z, False)
+
+
+def test_bad_artifact_never_compiles(tmp_path, monkeypatch):
+    monkeypatch.setattr(probe, 'build_bytes', lambda: pytest.fail('unexpected compilation'))
+    lib = tmp_path / 'probe.so'
+    with pytest.raises(FileNotFoundError):
+        probe.kernel(prebuilt=lib)
+    lib.write_bytes(b'wrong build')
+    with pytest.raises(ValueError, match='unqualified'):
+        probe.kernel(prebuilt=lib)
+
+
+@pytest.mark.skipif(platform.system() != 'Darwin' or platform.machine() != 'arm64', reason='Apple Silicon')
+def test_prebuilt_rechecks_path(tmp_path, monkeypatch):
+    lib = tmp_path / 'probe.so'
+    lib.write_bytes(probe.build_bytes())
+    if probe.sha256(lib.read_bytes()).hexdigest() != probe.PREBUILT:
+        pytest.skip('unqualified toolchain')
+    monkeypatch.setattr(probe, 'build_bytes', lambda: pytest.fail('unexpected compilation'))
+    loaded = probe.kernel(prebuilt=lib)
+    assert loaded.binary_sha256 == probe.PREBUILT
+    assert loaded is probe.kernel(prebuilt=lib)
+    lib.write_bytes(b'changed')
+    with pytest.raises(ValueError, match='unqualified'):
+        probe.kernel(prebuilt=lib)
