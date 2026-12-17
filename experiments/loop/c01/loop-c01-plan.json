@@ -243,7 +243,7 @@
      ]
     },
     {
-     "name": "merge",
+     "name": "check",
      "jobs": [
       {
        "host": "ultra",
@@ -262,16 +262,17 @@
          "python"
         ],
         "scripts/onpolicy_rows.py",
+        "--check-seal",
         "--config",
         "experiments/loop/c01/loop-c01-datagen.json",
+        "--host",
+        "ultra",
         "--out",
-        "/Users/jeryyu/catan-rank/runs/loop-c01-datagen",
-        "--merge-hosts",
-        "/Users/jeryyu/catan-rank/runs/loop-c01-datagen-ultra",
-        "/Users/jeryyu/catan-rank/runs/loop-c01-datagen-mini"
+        "/Users/jeryyu/catan-rank/runs/loop-c01-datagen-ultra"
        ],
        "requires_flags": [
-        "--merge-hosts"
+        "--check-seal",
+        "--host"
        ],
        "help_argv": [
         [
@@ -289,8 +290,78 @@
         "scripts/onpolicy_rows.py",
         "--help"
        ]
+      },
+      {
+       "host": "mini",
+       "cwd": "/Users/jerryyu/Projects/loop-c01-open",
+       "nice": 19,
+       "argv": [
+        [
+         "uv",
+         "run",
+         "-q",
+         "--group",
+         "native",
+         "--with",
+         "numpy",
+         "--with",
+         "torch==2.15.0",
+         "python"
+        ],
+        "scripts/onpolicy_rows.py",
+        "--check-seal",
+        "--config",
+        "experiments/loop/c01/loop-c01-datagen.json",
+        "--host",
+        "mini",
+        "--out",
+        "/Users/jerryyu/catan-rank/runs/loop-c01-datagen-mini"
+       ],
+       "requires_flags": [
+        "--check-seal",
+        "--host"
+       ],
+       "help_argv": [
+        [
+         "uv",
+         "run",
+         "-q",
+         "--group",
+         "native",
+         "--with",
+         "numpy",
+         "--with",
+         "torch==2.15.0",
+         "python"
+        ],
+        "scripts/onpolicy_rows.py",
+        "--help"
+       ]
       }
      ]
+    },
+    {
+     "name": "merge",
+     "internal": "write_merged",
+     "host": "ultra",
+     "out": "/Users/jeryyu/catan-rank/runs/loop-c01-datagen/MERGED.json",
+     "slices": [
+      {
+       "path": "/Users/jeryyu/catan-rank/runs/loop-c01-datagen-ultra",
+       "origin": {
+        "host": "ultra",
+        "path": "/Users/jeryyu/catan-rank/runs/loop-c01-datagen-ultra"
+       }
+      },
+      {
+       "path": "/Users/jeryyu/catan-rank/runs/loop-c01-datagen-mini",
+       "origin": {
+        "host": "mini",
+        "path": "/Users/jerryyu/catan-rank/runs/loop-c01-datagen-mini"
+       }
+      }
+     ],
+     "note": "Runner-internal (no tool): reads each slice's producer-sealed DONE.json on Ultra, requires the Mini mirror's bytes to equal the Mini original's, and writes MERGED.json once (noclobber) in row_stream.root_slices form: absolute slices plus done_sha256 binding each. The seal check then runs row_stream itself on Ultra."
     }
    ],
    "seal": {

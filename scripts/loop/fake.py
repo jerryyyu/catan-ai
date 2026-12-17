@@ -57,7 +57,16 @@ class FakeExecutor:
             if left > 0:
                 self.scenario.unsealed_sessions[(key, job['host'])] = left - 1
             else:
-                self.files[(job['host'], job['session_seal'])] = json.dumps({'fake': 'session seal'})
+                self.files[(job['host'], job['session_seal'])] = json.dumps(
+                    {'kind': 'onpolicy-arena-value-shards-v1', 'host': job['host'], 'fake': 'producer seal'})
+        if rc == 0 and meta.get('step') == 'sync':  # rsync -a SRC/ ALIAS:DST/ from the job's host to ALIAS
+            argv = [a for a in job.get('argv', []) if isinstance(a, str)]
+            src, dst = argv[-2].rstrip('/'), argv[-1]
+            alias, dst = dst.split(':', 1)
+            dst_host = next(h for h in ('ultra', 'mini') if h != job['host'])
+            for (h, path), text in list(self.files.items()):
+                if h == job['host'] and path.startswith(src + '/'):
+                    self.files[(dst_host, dst.rstrip('/') + path[len(src):])] = text
         result = meta.get('result')
         if rc == 0 and result and key in self.scenario.corrupt:
             self.files[(result['host'], result['path'])] = '{"verdict": "PA'
@@ -118,6 +127,12 @@ class FakeExecutor:
         raw = self.files[(host, f'{root}/MERGED.json')].encode()
         return {'kind': 'MERGED.json', 'seal': hashlib.sha256(raw).hexdigest(), 'dirs': dirs}
 
+    def write_new(self, host, path, text):
+        if (host, path) in self.files:
+            return False
+        self.files[(host, path)] = text
+        return True
+
     def write_marker(self, host, path, text):
         if (host, path) in self.files:
             return False
@@ -131,7 +146,7 @@ class FakeExecutor:
         return True
 
     def output(self, host, cwd, argv):
-        flags = ['--stream', '--pin-root', '--candidate-run', '--search-records', '--trunk-run', '--gate',
+        flags = ['--check-seal', '--host', '--stream', '--pin-root', '--candidate-run', '--search-records', '--trunk-run', '--gate',
                  '--merge-hosts']
         return ' '.join(f for f in flags if f not in self.scenario.missing_flags)
 

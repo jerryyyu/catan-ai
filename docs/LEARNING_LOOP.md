@@ -15,7 +15,7 @@ Cycle *k* starts from the **best seat**: the last cycle's passing candidate, or 
 | stage | what runs (existing tool) | seals | host |
 |---|---|---|---|
 | `review_open` | Codex PASS on the cycle-open PR (params + rendered declarations) | PASS | |
-| `datagen` (a) | `launch_gen500k.sh` per host, then `onpolicy_rows.py --merge-hosts` | `MERGED.json` | Ultra 7/9, Mini 2/9 |
+| `datagen` (a) | `launch_gen500k.sh` per host, rsync of the Mini slice, `onpolicy_rows.py --check-seal --host` on each host, then the runner writes `MERGED.json` | `MERGED.json` | Ultra 7/9, Mini 2/9 |
 | `train_value` (b) | `value_arms.py --stream`: v3 warm start from the best value net, one pass over every row of every root | `DONE.json` | Ultra (MPS) |
 | `gate_value` (c) | `value_v3_gate.py --candidate-run`: predeclared non-inferiority plus a GS-table gain | PASS / FAIL | Ultra |
 | `train_head` (b) | `train_tiles_policy.py --search-records --trunk-run`: plan-ranking head on the frozen new trunk | `DONE.json` | Ultra |
@@ -125,7 +125,11 @@ None of it trains, generates or evaluates anything.
     `preserved_from_stopped_attempt`. This also covers a session that ended without a readable rc after writing
     its verdict.
   - **Seals are validated as their artifact, not as "some bytes".**
-    - `datagen`: a `MERGED.json` in `row_stream.root_slices` form. It needs a non-empty list of distinct
+    - `datagen`: the runner itself writes `MERGED.json` (`kind: loop-merged-hosts`, this cycle), after the
+      producer's own `--check-seal` on each host. It reads each slice's producer `DONE.json` on Ultra and
+      requires the Mini mirror to be byte-identical to the Mini original. It writes the file once (noclobber); a
+      different existing file is `Ambiguous`. No producer merge flag is needed (#534 stays as is).
+      The result is a `MERGED.json` in `row_stream.root_slices` form. It needs a non-empty list of distinct
       `slices` and a `done_sha256` binding every slice. Each slice's `DONE.json` is re-hashed against its bound
       digest. Main's `row_stream.root_slices` then runs on the artifact host from the reviewed clone. It checks
       resolved, alias-free slices, including symlinks and `./a`, so the loop seals only a root the trainer can
@@ -311,11 +315,11 @@ Both are parameter changes, not template changes.
 The runner checks each tool's `--help` for its `requires_flags` and stops with `prerequisite missing` until the
 flag exists. Nothing here implements them.
 
-1. **Release 19** (#529): `make_r16_vp_to_v3_seat` and `PINS_V3` on main (generator and control seat).
-2. **Search-recording, two-host producer** (`claude/gen500k-search-rec`): `onpolicy_rows.py --host`,
-   `--merge-hosts`, `HOLD`, `launch_gen500k.sh` `GEN_CONFIG`/`GEN_HOST`. The datagen template derives from its
-   `value-data-r19-500k.json`. If that declaration changes before it merges, the template is re-derived under a
-   new lock version.
+1. **Release 19** (#529, merged): `make_r16_vp_to_v3_seat` and `PINS_V3` on main (generator and control seat).
+2. **Search-recording, two-host producer** (#534, merged): `onpolicy_rows.py --host`, `--check-seal`, `HOLD`,
+   `launch_gen500k.sh` `GEN_CONFIG`/`GEN_HOST`. It has no merge flag; the runner writes `MERGED.json` itself.
+   The datagen template derives from its `value-data-r19-500k.json`. If that declaration changed when it merged,
+   the template is re-derived under a new lock version.
 3. **Streaming v3 trainer:** `value_arms.py --stream --pin-root NAME=SHA`. Shard-streaming over every row, the v3
    warm start (`init_from: init` on a v3 checkpoint) and a runtime pin of the cycle's own root. Today
    `value_arms` loads the corpus into memory (t16v3 peaked at ~66.5 GB) and only accepts a committed pin.

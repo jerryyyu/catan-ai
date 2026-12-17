@@ -37,6 +37,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import screen_launch  # noqa: E402
 
 MAX_ATTEMPTS = 2
+PRODUCER_DONE_KIND = 'onpolicy-arena-value-shards-v1'  # scripts/onpolicy_rows.DONE_KIND
+MERGED_KIND = 'loop-merged-hosts'
 # Executed on a host to read one result path: exit 44 only on FileNotFoundError from lstat.
 READ_CHECK = (
     "import os, stat, sys\n"
@@ -184,6 +186,12 @@ class TmuxExecutor:
         if result.returncode:
             raise LoopError(f'{host}:{root}: root check failed rc {result.returncode}: {result.stderr.strip()[-200:]}')
         return json.loads(result.stdout.strip().splitlines()[-1])
+
+    def write_new(self, host, path, text) -> bool:
+        """Create ``path`` with ``text`` only if absent (noclobber, parent created); True if this call created it."""
+        q = shlex.quote(path)
+        return self.sh(host, f'mkdir -p "$(dirname {q})" && set -C && printf %s {shlex.quote(text)} > {q}',
+                       check=False).returncode == 0
 
     def write_marker(self, host, path, text) -> bool:
         """Create ``path`` with ``text`` only if absent (noclobber); True if this call created it."""
@@ -453,6 +461,9 @@ class Runner:
         rcs = {}
         for i, step in enumerate(raw['steps']):
             last = i == len(raw['steps']) - 1
+            if step.get('internal'):
+                rcs[step['name']] = self.run_internal(state, stage, fill_run(step, run))
+                continue
             rcs[step['name']] = self.run_step(state, stage, entry, step, run, result=result if last else None)
         found = self.result_at(spec['kind'], result, stage=stage, state=state)
         if found is None:
@@ -495,6 +506,54 @@ class Runner:
         entry['attempt'] = int(found[0])
         return self.seal_stage(state, stage, entry, raw, found[1], (state['reviews'].get(machine.REVIEW_OF[stage]) or {}),
                                {'attempt': entry['attempt']}, {}, preserved=True)
+
+    def run_internal(self, state, stage, step) -> str:
+        if step['internal'] != 'write_merged':
+            raise LoopError(f'{stage}/{step["name"]}: unknown internal step {step["internal"]!r}')
+        if self.held():
+            raise Held(f'hold before {stage}/{step["name"]}')
+        self.guards(state, stage)
+        return self.write_merged(step)
+
+    def write_merged(self, step) -> str:
+        """Bind the hosts' producer-sealed slices into one MERGED.json (row_stream.root_slices form), written once.
+
+        Each slice's DONE.json is read on the artifact host and must be the producer's seal; a slice that is a
+        mirror must be byte-identical to its origin's DONE.json on the origin host. An existing MERGED.json is
+        accepted only if it is byte-identical to what would be written (resume); anything else is Ambiguous.
+        """
+        host, out = step['host'], step['out']
+        slices, bound = [], {}
+        for sl in step['slices']:
+            path = sl['path'].rstrip('/')
+            if not path.startswith('/'):
+                raise LoopError(f'merge slice {path} must be absolute')
+            text = self.executor.read(host, f'{path}/DONE.json')
+            if text is None:
+                raise Ambiguous(f'{host}:{path}/DONE.json missing: the slice is not sealed')
+            try:
+                done = json.loads(text)
+            except ValueError as error:
+                raise Ambiguous(f'{host}:{path}/DONE.json unreadable: {error}') from error
+            if not isinstance(done, dict) or done.get('kind') != PRODUCER_DONE_KIND:
+                raise Ambiguous(f'{host}:{path}/DONE.json is not a producer seal ({PRODUCER_DONE_KIND})')
+            origin = sl.get('origin') or {'host': host, 'path': path}
+            if (origin['host'], origin['path'].rstrip('/')) != (host, path):
+                original = self.executor.read(origin['host'], f'{origin["path"].rstrip("/")}/DONE.json')
+                if original is None or sha256_bytes(original.encode()) != sha256_bytes(text.encode()):
+                    raise Ambiguous(f'{host}:{path}/DONE.json differs from its origin {origin["host"]}:{origin["path"]}')
+            if path in bound:
+                raise Ambiguous(f'merge slice {path} listed twice')
+            slices.append(path)
+            bound[path] = sha256_bytes(text.encode())
+        merged = {'kind': MERGED_KIND, 'cycle': self.cycle, 'slices': slices, 'done_sha256': bound}
+        text = json.dumps(merged, indent=1) + '\n'
+        if not self.executor.write_new(host, out, text):
+            if self.executor.read(host, out) != text:
+                raise Ambiguous(f'{host}:{out} exists and differs from the merge of the sealed slices')
+        self.log(f'NOTE {self.tag}-datagen: MERGED.json binds {len(slices)} slices '
+                 f'({", ".join(v[:12] for v in bound.values())})')
+        return 'written'
 
     def start_job(self, state, stage, entry, key, job_raw, rec, meta):
         """Every new session (first or a producer's next) re-checks hold, review, head and seeds, and reads main and
@@ -647,6 +706,8 @@ class Runner:
         path = loc['path']
         if stage == 'datagen':
             # row_stream.root_slices' MERGED.json: every listed slice bound by the sha256 of its DONE.json
+            if data.get('kind') != MERGED_KIND or data.get('cycle') != self.cycle:
+                raise Ambiguous(f'{path}: not this cycle\'s runner-written MERGED.json')
             slices, bound = data.get('slices'), data.get('done_sha256')
             if not (isinstance(slices, list) and slices and all(isinstance(x, str) and x for x in slices)
                     and len(set(slices)) == len(slices)):

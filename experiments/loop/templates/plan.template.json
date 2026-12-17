@@ -143,7 +143,7 @@
      ]
     },
     {
-     "name": "merge",
+     "name": "check",
      "jobs": [
       {
        "host": "ultra",
@@ -151,24 +151,73 @@
        "argv": [
         "{{hosts.ultra.uv_python}}",
         "scripts/onpolicy_rows.py",
+        "--check-seal",
         "--config",
         "experiments/loop/{{derived.cc}}/{{derived.tag}}-datagen.json",
+        "--host",
+        "ultra",
         "--out",
-        "{{hosts.ultra.rank}}/{{derived.tag}}-datagen",
-        "--merge-hosts",
-        "{{hosts.ultra.rank}}/{{derived.tag}}-datagen-ultra",
-        "{{hosts.ultra.rank}}/{{derived.tag}}-datagen-mini"
+        "{{hosts.ultra.rank}}/{{derived.tag}}-datagen-ultra"
        ],
        "requires_flags": [
-        "--merge-hosts"
+        "--check-seal",
+        "--host"
        ],
        "help_argv": [
         "{{hosts.ultra.uv_python}}",
         "scripts/onpolicy_rows.py",
         "--help"
        ]
+      },
+      {
+       "host": "mini",
+       "cwd": "{{hosts.mini.clone_root}}/{{derived.tag}}-open",
+       "nice": 19,
+       "argv": [
+        "{{hosts.mini.uv_python}}",
+        "scripts/onpolicy_rows.py",
+        "--check-seal",
+        "--config",
+        "experiments/loop/{{derived.cc}}/{{derived.tag}}-datagen.json",
+        "--host",
+        "mini",
+        "--out",
+        "{{hosts.mini.rank}}/{{derived.tag}}-datagen-mini"
+       ],
+       "requires_flags": [
+        "--check-seal",
+        "--host"
+       ],
+       "help_argv": [
+        "{{hosts.mini.uv_python}}",
+        "scripts/onpolicy_rows.py",
+        "--help"
+       ]
       }
      ]
+    },
+    {
+     "name": "merge",
+     "internal": "write_merged",
+     "host": "ultra",
+     "out": "{{hosts.ultra.rank}}/{{derived.tag}}-datagen/MERGED.json",
+     "slices": [
+      {
+       "path": "{{hosts.ultra.rank}}/{{derived.tag}}-datagen-ultra",
+       "origin": {
+        "host": "ultra",
+        "path": "{{hosts.ultra.rank}}/{{derived.tag}}-datagen-ultra"
+       }
+      },
+      {
+       "path": "{{hosts.ultra.rank}}/{{derived.tag}}-datagen-mini",
+       "origin": {
+        "host": "mini",
+        "path": "{{hosts.mini.rank}}/{{derived.tag}}-datagen-mini"
+       }
+      }
+     ],
+     "note": "Runner-internal (no tool): reads each slice's producer-sealed DONE.json on Ultra, requires the Mini mirror's bytes to equal the Mini original's, and writes MERGED.json once (noclobber) in row_stream.root_slices form: absolute slices plus done_sha256 binding each. The seal check then runs row_stream itself on Ultra."
     }
    ],
    "seal": {
