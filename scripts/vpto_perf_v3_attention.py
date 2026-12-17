@@ -66,3 +66,8 @@ def attention_copy(inner, *, verify=False):
 
     net._native_forward = MethodType(forward, net)
     return net
+
+
+def install_attention(bot, *, verify=False):
+    """Only on a fresh private planner. bind_planner's choose closes over bot.net."""
+    bot.net.inner = attention_copy(bot.net.inner, verify=verify)

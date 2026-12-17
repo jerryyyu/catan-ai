@@ -34,3 +34,19 @@ def test_private_attention(monkeypatch):
         for raw in (True, False):
             assert fast._native_forward(x, raw).tobytes() == net._native_forward(x, raw).tobytes()
     assert fast.attention_calls == 14
+
+
+def test_preserves_bound_context(monkeypatch):
+    from types import SimpleNamespace
+    from scripts import vpto_perf_v3_attention as probe
+    from scripts.tiles_value_v3 import bind_planner
+
+    bot = SimpleNamespace(choose=lambda view, seat: bot.net.inner)
+    bind_planner(bot, SimpleNamespace(meta={}, dtype_name="float32"))
+    wrapper = bot.net
+    views = []
+    monkeypatch.setattr(wrapper, 'bind', views.append)
+    monkeypatch.setattr(probe, 'attention_copy', lambda net, verify: 'fast')
+    probe.install_attention(bot)
+    assert bot.net is wrapper and bot.choose('view', 0) == 'fast'
+    assert views == ['view']
