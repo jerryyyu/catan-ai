@@ -88,3 +88,64 @@ def test_refuse_wrong_precision_or_duplicate():
     sparse.install_sparse(bot)
     with pytest.raises(ValueError):
         sparse.install_sparse(bot)
+
+
+def test_exact_selection_lru_and_private_results(monkeypatch):
+    calls = []
+
+    def compute(model, rows, ids):
+        calls.append(model)
+        return np.array(ids, dtype=np.float64)
+
+    monkeypatch.setattr(sparse, '_selected', compute)
+    memo = sparse._MenuMemo('first')
+    rows = np.zeros((3, 1797))
+    for _ in range(3):
+        result = memo(rows.copy(), [0, 2])
+        assert result.tolist() == [0, 2]
+        result[:] = -1
+    assert calls == ['first']
+    assert memo(rows, [0, 1]).tolist() == [0, 1]
+    rows[1, -1] = -0.0  # unselected row still belongs to full input
+    memo(rows, [0, 2])
+    sparse._MenuMemo('second')(rows, [0, 2])
+    assert calls == ['first'] * 3 + ['second']
+    for i in range(5):
+        memo(rows + i + 1, [0, 2])
+    assert len(memo.entries) == 8
+    first = np.zeros_like(rows)
+    memo(first, [0, 2])  # touch oldest, evict the different selection instead
+    memo(rows + 8, [0, 2])
+    memo(first, [0, 2])
+    assert len(calls) == 10 and len(memo.entries) == 8
+    memo(first, [0, 1])
+    assert len(calls) == 11
+    for _ in range(2):
+        memo(np.zeros((129, 1797)), [0, 1])
+    assert len(calls) == 13 and len(memo.entries) == 8
+
+
+@pytest.mark.parametrize('verify', [True, False])
+def test_repeated_ranking_restores_offers_and_context(verify, monkeypatch):
+    inner = _random_v3(7, 'float64')
+    bot = Seat(t3.V3ServingNet(inner))
+    calls = []
+    selected = sparse._selected
+
+    def count(model, rows, ids):
+        calls.append(len(rows))
+        return selected(model, rows, ids)
+
+    monkeypatch.setattr(sparse, '_selected', count)
+    sparse.install_sparse(bot, verify=verify, cache=True)
+    _, seat, view, *_ = next(_offers([51], 160, 3))
+    bot.net.bind(view)
+    root = bot.net.rows
+    expected = vh.to_ranked(bot, view, seat)
+    result = bot.ranked_offers(view, seat)
+    assert result == expected and calls
+    calls.clear()
+    result.append(('mutable', {}))
+    assert bot.ranked_offers(view, seat) == expected
+    assert not calls and bot.net.rows is root
+    assert bot.vh_stats['offer_calls'] == len(bot.vh_stats['ms']) == 2

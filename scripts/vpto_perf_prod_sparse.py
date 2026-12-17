@@ -3,6 +3,7 @@
 Only the actor's gain decides which recipient scores can affect the ranking.
 Qualify retained bytes on each NumPy/BLAS build before timing without checks.
 """
+from collections import OrderedDict
 from time import perf_counter
 
 import numpy as np
@@ -30,8 +31,36 @@ def _selected(model, rows, ids):
     return model._lin(model._ln(full, 'norm'), 'head')[ids, 0]
 
 
-def _recipient(model, rows, ids, reference):
-    values = _selected(model, rows, ids)
+class _MenuMemo:
+    """Eight exact batches for one immutable model, one game and one seat.
+
+    Keep the entire input, including unselected rows and observer context.
+    Selection is a second key because the actor margin can change independently.
+    At most 8 * 128 * 1797 * 8 bytes of key data. Never cache a view or world.
+    """
+
+    def __init__(self, model):
+        self.model = model
+        self.entries = OrderedDict()
+
+    def __call__(self, rows, ids):
+        if (type(rows) is not np.ndarray or rows.dtype != np.float64 or rows.ndim != 2
+                or rows.shape[1] != 1797 or not 0 < len(rows) <= 128
+                or not rows.flags.c_contiguous or not rows.flags.aligned):
+            return _selected(self.model, rows, ids)
+        key = (rows.tobytes(), tuple(ids))
+        if key in self.entries:
+            self.entries.move_to_end(key)
+            return self.entries[key].copy()
+        values = _selected(self.model, rows, ids)
+        if len(self.entries) == 8:
+            self.entries.popitem(last=False)
+        self.entries[key] = values.copy()
+        return values
+
+
+def _recipient(model, rows, ids, reference, memo=None):
+    values = _selected(model, rows, ids) if memo is None else memo(rows, ids)
     if reference is not None and values.tobytes() != reference.logits(rows)[ids].tobytes():
         raise ArithmeticError('recipient logits differ')
     return values
@@ -50,7 +79,7 @@ def _winners(cands, gains, recipient_gains):
     return sorted((v for v in best.values() if v is not None), key=lambda v: -v[0])
 
 
-def _score(planner, view, seat, model, verify):
+def _score(planner, view, seat, model, verify, memo):
     net = planner.net
     world = planner._world(view)
     cands = candidates(planner, world, seat)
@@ -63,7 +92,14 @@ def _score(planner, view, seat, model, verify):
             return net.rows(rows)
 
     actor, *others = offer_batches(world, seat, cands, extend)
-    us = [_sigmoid(float(x)) for x in model.logits(actor[1])]
+    actor_rows = actor[1]
+    if memo is None:
+        logits = model.logits(actor_rows)
+    else:
+        logits = memo(actor_rows, range(len(actor_rows)))
+        if verify and logits.tobytes() != net.inner.logits(actor_rows).tobytes():
+            raise ArithmeticError('actor logits differ')
+    us = [_sigmoid(float(x)) for x in logits]
     gains = [p - us[0] for p in us[1:]]
     theirs = [None] * len(cands)
     for recipient, rows in others:
@@ -72,17 +108,18 @@ def _score(planner, view, seat, model, verify):
         if not keep:
             continue
         ids = [0, *keep]
-        values = _recipient(model, rows, ids, net.inner if verify else None)
+        values = _recipient(model, rows, ids, net.inner if verify else None, memo)
         base = _sigmoid(float(values[0]))
         for j, value in zip(keep, values[1:], strict=True):
             theirs[members[j - 1]] = _sigmoid(float(value)) - base
     return _winners(cands, gains, theirs)
 
 
-def install_sparse(planner, *, verify=True, prebuilt=None):
+def install_sparse(planner, *, verify=True, prebuilt=None, cache=False):
     """Install before binding a fresh float64 v3 TO planner with immutable weights.
 
     Uses a private normalized model for offers, outside any planner memo.
+    cache=True adds an independent eight-entry menu cache for this seat.
     Does not implement the full recipient-logit interface for training labels.
     """
     net = planner.net
@@ -92,12 +129,14 @@ def install_sparse(planner, *, verify=True, prebuilt=None):
     inner = net.inner
     model = normalized_value(inner, verify=verify, prebuilt=prebuilt)
 
+    memo = _MenuMemo(model) if cache else None
+
     def score(view, seat):
         if (planner.net is not net or net.inner is not inner or planner.VH != 'to'
                 or net.view is not view or view.seat != seat):
             raise ValueError('changed model, policy or actor')
         start = perf_counter()
-        offers = _score(planner, view, seat, model, verify)
+        offers = _score(planner, view, seat, model, verify, memo)
         if verify and offers != ranked(planner, view, seat):
             raise ArithmeticError('offer ranking differs')
         stats = planner._vh_state()
