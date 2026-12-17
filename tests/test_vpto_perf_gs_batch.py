@@ -1,7 +1,7 @@
 import pytest
 
 np = pytest.importorskip('numpy')
-from scripts import vpto_perf_gs_batch as probe
+from scripts import vpto_perf_gs_batch as probe  # noqa: E402
 
 
 def test_isolated_build(tmp_path):
