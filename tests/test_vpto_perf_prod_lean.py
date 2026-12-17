@@ -151,3 +151,43 @@ for name in ('planner_hybrid_158k', 'planner_hybrid_158k_d12'):
                                        'CATAN_PARAMETER_MODEL': str(Path(__file__).resolve().parents[1]
                                                                     / 'checkpoints/planner_parameter.json')},
                    cwd=Path(__file__).resolve().parents[1], check=True)
+
+
+@pytest.mark.parametrize('d12', [False, True])
+def test_active_only_keeps_p1_and_t12s(monkeypatch, tmp_path, d12):
+    from hashlib import sha256
+    from catan_ai import openhex_tuned as tuned, value_arms_serving as arms
+    cls = lean._without_t9(d12)
+    assert issubclass(cls, lean.LeanPlanner)
+    if d12:
+        assert cls.D1 and cls.D2
+    stem = tmp_path / 'value_tiles_va_t9'
+    meta = (arms.CHECKPOINTS / 'value_tiles_va_t9.meta.json').read_bytes()
+    stem.with_suffix('.meta.json').write_bytes(meta)
+    monkeypatch.setattr(arms, 'CHECKPOINTS', tmp_path)
+    monkeypatch.setitem(arms.RELEASE_NPZ, 't9', sha256(b'pinned').hexdigest())
+    seen = []
+
+    def load(stem, pins, arm):
+        seen.append(arm)
+        return arm
+
+    monkeypatch.setattr(tuned, '_load_pinned', load)
+    monkeypatch.setattr(arms, '_load_pinned', load)
+    monkeypatch.setattr(tuned, 'load_acceptance', lambda: {})
+    monkeypatch.setattr(arms.AcceptanceOfferPlanner, '__init__', lambda self, rng: setattr(self, 'rng', rng))
+    bot = object.__new__(cls)
+    init = tuned.OpenHexTunedP1T12sPlanner.__init__
+    with pytest.raises(FileNotFoundError):
+        init(bot, 42)
+    stem.with_suffix('.npz').write_bytes(b'changed')
+    with pytest.raises(ValueError, match='T9 weights'):
+        init(bot, 42)
+    stem.with_suffix('.npz').write_bytes(b'pinned')
+    seen.clear()
+    init(bot, 42)
+    assert seen == ['t12s', 'p1']
+    assert (bot.net, bot.setup_net, bot.rng) == ('t12s', 'p1', 42)
+    stem.with_suffix('.meta.json').write_bytes(meta + b' ')
+    with pytest.raises(ValueError, match='T9 metadata'):
+        init(bot, 42)

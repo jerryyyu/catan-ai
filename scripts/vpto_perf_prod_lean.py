@@ -139,7 +139,35 @@ def _r14():
     return compose(LeanPlanner, 'D1+D2')
 
 
-def seat(name, seed, *, build_dir=native.DEFAULT_BUILD):
+@lru_cache(maxsize=2)
+def _without_t9(d12):
+    """Insert a local override between PlacementValuePlanner and ValueArmPlanner."""
+    from hashlib import sha256
+
+    from catan_ai import value_arms_serving as arms
+    from catan_ai.devcard_planner import compose
+
+    class PinnedLegacy(arms.ValueArmPlanner):
+        def __init__(self, rng=None):
+            if self.ARM != 't9' or self.VALUE_ARM != 't12s':
+                raise ValueError('expected T12s replacing T9')
+            # Same parent state as ValueArmPlanner. T12s was already validated
+            # by the outer constructor. P1 still loads on the return path.
+            arms.AcceptanceOfferPlanner.__init__(self, rng)
+            stem = arms.CHECKPOINTS / 'value_tiles_va_t9'
+            if sha256(stem.with_suffix('.meta.json').read_bytes()).hexdigest() != (
+                    'c105c436a4ca2a5c98d646c2f2c7c45a1ac4df1959f9139d0857f7b6badae360'):
+                raise ValueError('unexpected T9 metadata')
+            if sha256(stem.with_suffix('.npz').read_bytes()).hexdigest() != arms.RELEASE_NPZ['t9']:
+                raise ValueError('unexpected T9 weights')
+
+    class ActiveOnly(LeanPlanner, PinnedLegacy):
+        pass
+
+    return compose(ActiveOnly, 'D1+D2') if d12 else ActiveOnly
+
+
+def seat(name, seed, *, build_dir=native.DEFAULT_BUILD, skip_t9=False):
     """Use the derived policy seed (Bridge.factory supplies this on the ladder)."""
     from catan_ai.local_checkpoint import select_parameter_checkpoint
     if name not in ('planner_hybrid_158k', 'planner_hybrid_158k_d12'):
@@ -148,7 +176,8 @@ def seat(name, seed, *, build_dir=native.DEFAULT_BUILD):
     model = native.AccelJointModel.from_release(native.PRIMARY, build_dir=build_dir)
     if not model.has_accelerate:
         raise RuntimeError('expected Accelerate')
-    cls = _r14() if name.endswith('_d12') else LeanPlanner
+    d12 = name.endswith('_d12')
+    cls = _without_t9(d12) if skip_t9 else (_r14() if d12 else LeanPlanner)
     bot = cls(random.Random(seed), model, PICKER.copy())
     bot.joint_sha256 = model.digest
     return bot
