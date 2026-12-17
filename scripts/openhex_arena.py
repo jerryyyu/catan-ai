@@ -302,8 +302,12 @@ def admit_goodsettler_accel(config: dict, qualified=qualified_accel_binaries) ->
         if block.get('qualification') != GOODSETTLER_ACCEL_QUALIFICATION:
             raise AdmissionRefused(f'a qualification run names {GOODSETTLER_ACCEL_QUALIFICATION}')
         qual = json.loads((ROOT / GOODSETTLER_ACCEL_QUALIFICATION).read_text())
-        if qual.get('equivalence', {}).get('config') != f'experiments/{config.get("name")}.json':
-            raise AdmissionRefused(f'{config.get("name")} is not the qualification\'s equivalence config')
+        canonical = (qual.get('equivalence') or {}).get('config')
+        if not canonical or config != json.loads((ROOT / canonical).read_text()):
+            # Codex HOLD on #520 @8485a64: a name and purpose are not enough; only the full canonical declaration
+            # (seeds, lineups, runtime, every field) is exempt, so an altered copy is refused.
+            raise AdmissionRefused(f'{config.get("name")} is not the qualification\'s canonical equivalence '
+                                   f'declaration ({canonical})')
         status = 'qualifying'
     else:
         record = qualified().get(ident['accel_binary_sha256'])
@@ -373,8 +377,8 @@ def _checked(receipt: dict) -> dict:
 def admit_with_tiles(config: dict) -> dict | None:
     """``admit`` after ``bind_tiles``; a declaring config's record carries ``tiles`` (and its GoodSettler seats)."""
     tiles = bind_tiles(config)
-    rest, goodsettler = admit_goodsettler(config)
-    rest, accel = admit_goodsettler_accel(rest)
+    rest, accel = admit_goodsettler_accel(config)   # first: it compares the unstripped declaration
+    rest, goodsettler = admit_goodsettler(rest)
     goodsettler.update(accel)
     record = admit(rest)
     if record is not None and goodsettler:

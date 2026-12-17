@@ -181,9 +181,9 @@ def run_parity(config_path: Path, out: Path, workers: int, smoke: bool, admit_on
     stock, t_stock = play(seeds, STOCK, max_actions, out / 'logs/stock', workers)
     check_runtimes(stock, sealed['stock'], 'stock')
     by_seed = {r['seed']: r for r in accel}
-    replay = {'seeds': len(again), 'differing': [r['seed'] for r in again
-                                                 if r['log_sha256'] is None
-                                                 or r['log_sha256'] != by_seed[r['seed']]['log_sha256']]}
+    replay = {'seeds': len(again), 'rows': [{'seed': r['seed'], 'log_sha256': r['log_sha256']} for r in again],
+              'differing': [r['seed'] for r in again
+                            if r['log_sha256'] is None or r['log_sha256'] != by_seed[r['seed']]['log_sha256']]}
     rows = []
     for s, a in zip(stock, accel, strict=True):
         same = s['log_sha256'] is not None and s['log_sha256'] == a['log_sha256']
@@ -267,6 +267,55 @@ def equivalence(config: dict, receipts: dict[str, dict]) -> dict:
             'checks': checks, 'verdict': 'PASS' if all(checks.values()) else 'FAIL'}
 
 
+def _log_hash(path: Path) -> str | None:
+    log = _read_log(path)
+    return None if log is None else trace_sha256(log)
+
+
+def recheck_parity(config: dict, parity: dict, logs: Path) -> tuple[list[dict], dict, dict]:
+    """(rows, replay, result) of a parity receipt rebuilt from its retained evidence, never from its own flags.
+
+    Codex HOLD on #520 @8485a64: the rows must be exactly the declared seeds once each, rotation 0 on both sides;
+    every captured log hash must match its retained gzip log under ``logs``; health is recomputed from the raw
+    fields; equality comes from the log hashes (the ``identical`` flag is ignored); the replay must be exactly the
+    declared first seeds with retained logs, compared against the first accel run here."""
+    from tools.openhex.arena import row_healthy
+    block = config['parity']
+    first, count = block['seeds']
+    declared = list(range(first, first + count))
+    rows_in = parity.get('per_game') or []
+    if [r.get('seed') for r in rows_in] != declared:
+        raise Refused(f'parity rows are not exactly the declared seeds {first}+{count} once each, in order')
+    rows = []
+    for r in rows_in:
+        sides = {}
+        for side in ('stock', 'accel'):
+            g = dict(r[side])
+            if g.get('seed') != r['seed'] or g.get('rotation') != 0:
+                raise Refused(f'parity seed {r["seed"]} {side}: not seed {r["seed"]} at rotation 0')
+            path = logs / side / f'{r["seed"]}.json.gz'
+            if g.get('log_sha256') is not None and _log_hash(path) != g['log_sha256']:
+                raise Refused(f'parity seed {r["seed"]} {side}: log hash does not match its retained log')
+            g['healthy'] = row_healthy(g)
+            sides[side] = g
+        same = sides['stock']['log_sha256'] is not None and sides['stock']['log_sha256'] == sides['accel']['log_sha256']
+        rows.append({'seed': r['seed'], 'identical': same, 'first_divergence': r.get('first_divergence'), **sides})
+    want = declared[:block['determinism_replay']]
+    replay_rows = (parity.get('determinism_replay') or {}).get('rows') or []
+    if [x.get('seed') for x in replay_rows] != want:
+        raise Refused(f'the determinism replay is not exactly the declared first {len(want)} seeds')
+    accel = {r['seed']: r['accel']['log_sha256'] for r in rows}
+    differing = []
+    for x in replay_rows:
+        got = x.get('log_sha256')
+        if got is not None and _log_hash(logs / 'accel-replay' / f'{x["seed"]}.json.gz') != got:
+            raise Refused(f'replay seed {x["seed"]}: log hash does not match its retained log')
+        if got is None or got != accel[x['seed']]:
+            differing.append(x['seed'])
+    replay = {'seeds': len(replay_rows), 'differing': differing}
+    return rows, replay, parity_bar(rows, replay, block['bar'])
+
+
 def verdict(config_path: Path, run_dir: Path) -> dict:
     config, sha = load(config_path)
     parity = json.loads((run_dir / 'parity/parity.json').read_text())
@@ -282,15 +331,18 @@ def verdict(config_path: Path, run_dir: Path) -> dict:
         raise Refused('the equivalence run sealed a different accel identity than the parity run')
     if accel_ident.get('accel_binary_sha256') != config['runtime']['binary_sha256']:
         raise Refused('the accel binary is not the declared one')
-    rescored = parity_bar(parity['per_game'], parity['determinism_replay'], config['parity']['bar'])
+    stock_ident = (receipts['stock']['admission']['policies'].get(STOCK) or {}).get('goodsettler') or {}
+    if not stock_ident or stock_ident != parity['identities']['stock']:
+        raise Refused('the equivalence run sealed a different PyTorch GoodSettler identity than the parity run')
+    _, _, rescored = recheck_parity(config, parity, run_dir / 'parity/logs')
     if rescored != parity['result']:
-        raise Refused('the parity receipt result does not recompute from its rows')
+        raise Refused('the parity receipt result does not recompute from its retained evidence')
     b = equivalence(config, receipts)
-    both = parity['result']['verdict'] == 'PASS' and b['verdict'] == 'PASS'
+    both = rescored['verdict'] == 'PASS' and b['verdict'] == 'PASS'
     return {'kind': 'gs-accel-qualification-verdict', 'config_sha256': sha, 'verdict': 'PASS' if both else 'FAIL',
             'binary_sha256': accel_ident['accel_binary_sha256'],
             'accel_source_sha256': accel_ident['accel_source_sha256'], 'weights_sha256': accel_ident['weights_sha256'],
-            'parity': parity['result'], 'equivalence': b,
+            'parity': rescored, 'equivalence': b,
             'record': None if not both else {'binary_sha256': accel_ident['accel_binary_sha256'], 'verdict': 'PASS',
                                              'accel_source_sha256': accel_ident['accel_source_sha256'],
                                              'parity_config_sha256': sha}}

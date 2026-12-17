@@ -136,8 +136,42 @@ def test_screens_need_a_pass_record_for_the_exact_binary(monkeypatch, tmp_path):
     assert sealed[ACCEL]['goodsettler_accel'] == ident and sealed[ACCEL]['qualification'].startswith('qualified')
     # only the equivalence config the qualification names may claim purpose 'qualification'
     impostor = dict(_screen(), goodsettler_accel_runtime=dict(_ecfg()['goodsettler_accel_runtime']))
-    with pytest.raises(AdmissionRefused, match="not the qualification's equivalence config"):
+    with pytest.raises(AdmissionRefused, match="not the qualification's canonical equivalence declaration"):
         cli.admit_goodsettler_accel(impostor, qualified=dict)
+
+
+def _seeds(cfg):
+    cfg['seeds'] = [cfg['seeds'][0] + 50_000, cfg['seeds'][1]]
+
+
+def _lineup(cfg):
+    cfg['matchups'][1]['candidate'] = 'plugin:scripts.value_swap_seat:make_r16_vplace_seat:checkpoints/value-t15c'
+
+
+def _runtime(cfg):
+    cfg['goodsettler_accel_runtime']['rule'] = 'edited'
+
+
+def _extra(cfg):
+    cfg['matchups'].append(dict(cfg['matchups'][0], name='gsq-accel-2'))
+
+
+@pytest.mark.parametrize('alter', [_seeds, _lineup, _runtime, _extra])
+def test_an_altered_copy_of_the_equivalence_declaration_is_refused(monkeypatch, alter):
+    """Codex HOLD on #520 @8485a64: the same name and purpose with other seeds (or any other change) sealed an
+    unqualified binary as 'qualifying'. Only the canonical file, unchanged, is exempt."""
+    _fake(monkeypatch)
+    cfg = _ecfg()
+    alter(cfg)
+    assert cfg['name'] == 'gs-accel-equivalence' and cfg['goodsettler_accel_runtime']['purpose'] == 'qualification'
+    with pytest.raises(AdmissionRefused, match='canonical equivalence declaration'):
+        cli.admit_goodsettler_accel(cfg, qualified=lambda: {})
+    from tools.openhex import goodsettler
+    monkeypatch.setattr(goodsettler, 'runtime', lambda pid: type('W', (), {'identity': STOCK_IDENT})())
+    monkeypatch.setattr(cli, 'bind_tiles', lambda config: None)
+    monkeypatch.setattr(cli, 'admit', lambda config: {'policies': {}})
+    with pytest.raises(AdmissionRefused, match='canonical equivalence declaration'):
+        cli.admit_with_tiles(cfg)
 
 
 def test_admit_with_tiles_seals_both_backends(monkeypatch):
@@ -345,6 +379,119 @@ def test_tost_refuses_foreign_or_drifted_receipts(tmp_path, monkeypatch):
     receipts['stock']['admission'] = {'policies': {**receipts['stock']['admission']['policies'], 'x': {}}}
     with pytest.raises(q.Refused, match='different admissions'):
         q.equivalence(qc, receipts)
+
+
+def _write_log(path, log):
+    import gzip
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with gzip.open(path, 'wt') as fh:
+        json.dump(log, fh)
+    return q.trace_sha256(log)
+
+
+def _qualification_run(tmp_path, base=lambda s, r: s % 7 == 0):
+    """A complete, honest run directory (parity receipt + retained logs + both equivalence receipts) that PASSes."""
+    qc = _qcfg()
+    run = tmp_path / 'run'
+    logs = run / 'parity/logs'
+    first, count = qc['parity']['seeds']
+    rows = []
+    for seed in range(first, first + count):
+        log = [{'color': 'red', 'action': {'type': 'rollDice', 'seed': seed}, 'success': True, 'error': None}]
+        side = {}
+        for b in ('stock', 'accel'):
+            h = _write_log(logs / b / f'{seed}.json.gz', log)
+            side[b] = {'seed': seed, 'rotation': 0, 'winner_position': 0, 'vp': [10, 2, 2, 2], 'turns': 70,
+                       'actions': 1, 'truncated': False, 'rejected': [0] * 4, 'bridge_errors': [0] * 4,
+                       'crash': None, 'healthy': True, 'seconds': 1.0, 'log_sha256': h, 'log_len': 1}
+        rows.append({'seed': seed, 'identical': True, 'first_divergence': None, **side})
+    replay = {'seeds': 64, 'rows': [], 'differing': []}
+    for r in rows[:64]:
+        log = [{'color': 'red', 'action': {'type': 'rollDice', 'seed': r['seed']}, 'success': True, 'error': None}]
+        replay['rows'].append({'seed': r['seed'],
+                               'log_sha256': _write_log(logs / 'accel-replay' / f'{r["seed"]}.json.gz', log)})
+    parity = {'kind': 'gs-accel-parity', 'smoke': False, 'config_sha256': sha256(QCFG.read_bytes()).hexdigest(),
+              'seeds': [first, count], 'identities': {'stock': dict(STOCK_IDENT), 'accel': dict(IDENT)},
+              'per_game': rows, 'determinism_replay': replay,
+              'result': q.parity_bar(rows, {'seeds': 64, 'differing': []}, qc['parity']['bar'])}
+    digest = sha256(ECFG.read_bytes()).hexdigest()
+    (run / 'equivalence').mkdir(parents=True)
+    for name in ('gsq-accel', 'gsq-stock'):
+        cfg, receipt = _arm(name, base, seeds=1024)
+        assert cfg == _ecfg()
+        receipt['config_sha256'] = digest
+        (run / f'equivalence/{name}.json').write_text(json.dumps(receipt))
+    return run, parity
+
+
+def _save(run, parity):
+    (run / 'parity/parity.json').write_text(json.dumps(parity))
+
+
+def test_honest_run_passes_and_records_the_binary(tmp_path):
+    run, parity = _qualification_run(tmp_path)
+    _save(run, parity)
+    result = q.verdict(QCFG, run)
+    assert result['verdict'] == 'PASS' and result['parity']['games_paired'] == 1024
+    assert result['record']['binary_sha256'] == BIN
+
+
+def test_forged_parity_receipts_are_refused(tmp_path):
+    """Codex HOLD on #520 @8485a64: one pair with different hashes flagged identical and zero replays, with the
+    result recomputed from those rows, gave PASS. Every forgery below now refuses (rc 2)."""
+    run, honest = _qualification_run(tmp_path)
+    bar = _qcfg()['parity']['bar']
+
+    def forged(edit):
+        p = json.loads(json.dumps(honest))
+        edit(p)
+        p['result'] = q.parity_bar(p['per_game'], {'seeds': 64, 'differing': []}, bar)
+        _save(run, p)
+        return q.main(['verdict', str(QCFG), str(run)])
+
+    def one_pair(p):   # the HOLD's reproduction
+        p['per_game'] = p['per_game'][:1]
+        p['per_game'][0]['accel']['log_sha256'] = 'f' * 64
+        p['determinism_replay'] = {'seeds': 0, 'rows': [], 'differing': []}
+    assert forged(one_pair) == 2
+
+    def flagged_identical(p):   # 11 divergent games (over the bar) flagged identical, hashes kept honest
+        for r in p['per_game'][:11]:
+            log = [{'color': 'blue', 'action': {'type': 'endTurn'}, 'success': True, 'error': None}]
+            r['accel']['log_sha256'] = _write_log(run / f'parity/logs/accel/{r["seed"]}.json.gz', log)
+    assert forged(flagged_identical) == 2   # the stored result no longer recomputes (11 divergent > 10)
+
+    run, honest = _qualification_run(tmp_path / 'b')
+
+    def no_replay(p):
+        p['determinism_replay'] = {'seeds': 0, 'rows': [], 'differing': []}
+    assert forged(no_replay) == 2
+
+    def short_replay(p):
+        p['determinism_replay']['rows'] = p['determinism_replay']['rows'][:63]
+    assert forged(short_replay) == 2
+
+    def hash_without_log(p):
+        p['per_game'][5]['stock']['log_sha256'] = p['per_game'][5]['accel']['log_sha256'] = 'a' * 64
+    assert forged(hash_without_log) == 2
+
+    def duplicate_seed(p):
+        p['per_game'][1] = json.loads(json.dumps(p['per_game'][0]))
+    assert forged(duplicate_seed) == 2
+
+    def other_rotation(p):
+        p['per_game'][3]['accel']['rotation'] = 1
+    assert forged(other_rotation) == 2
+
+    def stock_identity(p):
+        p['identities']['stock'] = dict(STOCK_IDENT, torch='2.6.0')
+    assert forged(stock_identity) == 2
+
+    def unhealthy_flagged_healthy(p):
+        p['per_game'][9]['accel']['rejected'] = [1, 0, 0, 0]
+    assert forged(unhealthy_flagged_healthy) == 2   # health is recomputed from the raw fields
+    _save(run, honest)
+    assert q.main(['verdict', str(QCFG), str(run)]) == 0
 
 
 def test_verdict_refuses_a_smoke_parity_receipt(tmp_path):

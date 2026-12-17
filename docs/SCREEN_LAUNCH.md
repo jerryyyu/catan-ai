@@ -111,7 +111,16 @@ binary:
 - (a) parity: 1,024 GS x 4 games, PyTorch vs accel, with full action-log comparison and an accel replay for determinism;
 - (b) equivalence: Release 18 + 3x accel vs + 3x PyTorch on 1,024 seeds x 4 rotations, with TOST within +-1 pp.
 
-`scripts/gs_accel_qualify.py verdict` judges the two parts. A PASS is recorded by a PR that adds the binary to
+Part (a) alone does not license substitution. Its divergence rate is measured at a GoodSettler-only table, so it does
+not bound how often the backends diverge at a mixed table. There our seat steers GoodSettler into other states, and the
+divergence rate there can differ. That is why part (b) measures strength equivalence directly at the mixed table, and
+why every screen still seals the accel identity per game. Substitution stays blocked until both parts are verified as
+passing.
+
+`scripts/gs_accel_qualify.py verdict` judges the two parts. It rebuilds part (a) from the retained evidence alone. The
+rows must be exactly the declared seeds at rotation 0, and every log hash must match its kept gzip log. Equality comes
+from the hashes, health from the raw fields, and the replay must cover the declared first 64 seeds. Both GoodSettler
+identities must match the equivalence run's seals. Admission exempts only the canonical equivalence file, unchanged. A PASS is recorded by a PR that adds the binary to
 `tools/openhex/goodsettler_accel_qualified.json`. Until that PR merges, admission refuses the accel seat in every config
 except the qualification's own equivalence run. After it merges, the accel seat may stand in for the PyTorch seat in new
 DEV screens and in GoodSettler-table data generation. A rebuilt binary with a different sha256 needs its own
