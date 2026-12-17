@@ -155,7 +155,7 @@ def test_extension_fails_closed_and_restores_after_error(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, 'tools.openhex.v3_accel', backend)
     monkeypatch.setattr(value_swap_seat, '_v3', lambda: SimpleNamespace(V3ServingNet=Serving))
     original = Serving()
-    monkeypatch.setattr(vpto_perf_v3, 'make_fast_planner', lambda *_: SimpleNamespace(net=original))
+    monkeypatch.setattr(vpto_perf_v3, 'make_fast_planner', lambda *_, **kw: SimpleNamespace(net=original))
     net = make_native_planner('fixture', random.Random(1), build_dir=tmp_path, verify=True).net
     assert net is original
     net.bind(SimpleNamespace(seat=1))
@@ -337,3 +337,26 @@ def test_rotation_isolation_without_checkpoints():
         resolve()
     with pytest.raises(ValueError, match='exhausted'):
         resolve()
+
+
+def test_record_eager_keeps_scoring_and_v3_offers():
+    pytest.importorskip('torch')
+    from scripts.joint_rank import ServingPlanner
+    from scripts.vpto_perf_picker import LazyPicker
+    from scripts.vpto_perf_v3 import OfferMixinV3, fast_class
+
+    class Base(ServingPlanner):
+        def admission_identity(self):
+            return {'base': True}
+
+    lazy = fast_class(Base)
+    eager = fast_class(Base, record_eager=True)
+    assert issubclass(lazy, LazyPicker) and not issubclass(eager, LazyPicker)
+    for name in ('_pick', '_extend', '_argmax'):
+        assert getattr(eager, name) is getattr(Base, name)
+    assert eager.ranked_offers is lazy.ranked_offers is OfferMixinV3.ranked_offers
+    for cls, mode in ((lazy, 'lazy'), (eager, 'eager')):
+        assert object.__new__(cls).admission_identity() == {
+            'base': True, 'offline_vpto': f'{mode}-offer-v3-global-v1'}
+    with pytest.raises(TypeError, match='original eager'):
+        fast_class(lazy, record_eager=True)

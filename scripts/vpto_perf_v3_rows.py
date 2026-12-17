@@ -6,13 +6,13 @@ float32. No registration, global replacement or changes to checkpoint caches.
 from contextlib import contextmanager
 
 
-def make_native_planner(arg, rng, *, build_dir, verify=False):
+def make_native_planner(arg, rng, *, build_dir, verify=False, record_eager=False):
     """Use verify=True for differential testing only, never for timing."""
     from scripts.value_swap_seat import _v3
     from scripts.vpto_perf_v3 import make_fast_planner
     from tools.openhex.v3_accel import extend_v3, load_library
 
-    bot = make_fast_planner(arg, rng)
+    bot = make_fast_planner(arg, rng, record_eager=record_eager)
     serving = bot.net
     base = _v3().V3ServingNet
     if type(serving) is not base or serving.view is not None:
@@ -59,14 +59,14 @@ def make_native_planner(arg, rng, *, build_dir, verify=False):
     return bot
 
 
-def make_setup_planner(arg, rng, *, build_dir, verify=False, reuse_p1=False, rotations=None):
+def make_setup_planner(arg, rng, *, build_dir, verify=False, reuse_p1=False, rotations=None, record_eager=False):
     """Add native setup rows and global P1 on a fresh offline v3 planner.
 
     By default preserve per-decision P1 batch boundaries. With reuse_p1,
     carry only the preceding settlement rollout menus into its paired road. The placement value
     input stays float64 until after the v3 features have been computed.
     """
-    bot = make_native_planner(arg, rng, build_dir=build_dir, verify=verify)
+    bot = make_native_planner(arg, rng, build_dir=build_dir, verify=verify, record_eager=record_eager)
     return _placement(bot, build_dir, reuse_p1, rotations, v3=True)
 
 
@@ -184,8 +184,11 @@ def _placement(bot, build_dir, reuse_p1, rotations, *, v3):
     return attest(bot)
 
 
-def make_trade_planner(arg, rng, *, build_dir, verify=False, reuse_p1=False, rotations=None):
+def make_trade_planner(arg, rng, *, build_dir, verify=False, reuse_p1=False, rotations=None, record_eager=False):
     """Reuse one complete ranking within a seat-game on identical model inputs.
+
+    record_eager=True retains the original prior computation for recorded labels.
+    Keep it separate from lazy seats and native joint scoring.
 
     A rejected offer can change counted hands. Snapshot the entire projected
     player state including hand iteration order, never the private game or a
@@ -199,7 +202,8 @@ def make_trade_planner(arg, rng, *, build_dir, verify=False, reuse_p1=False, rot
 
     from scripts.vpto_perf_v3 import ranked
 
-    bot = make_setup_planner(arg, rng, build_dir=build_dir, verify=verify, reuse_p1=reuse_p1, rotations=rotations)
+    bot = make_setup_planner(arg, rng, build_dir=build_dir, verify=verify, reuse_p1=reuse_p1,
+                             rotations=rotations, record_eager=record_eager)
     net = bot.net
     previous = result = None
     bot.rank_hits = 0
