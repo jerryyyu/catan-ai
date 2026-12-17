@@ -6,10 +6,13 @@ import json
 import random
 
 import numpy as np
+import pytest
 
 from catan_ai.bots import make_policy
 from catan_ai.engine import RESOURCES, Game, Resource, longest_road
+from catan_ai.experiments import source_files
 from catan_ai.observation import Observation
+from catan_ai.parameter_planner import DEFAULT
 from catan_ai.pv_search import _is_legal_action, _replay, served_sequences
 from catan_ai.tactical import public_projection
 from catan_ai.unified_graph_features import (
@@ -30,6 +33,14 @@ from catan_ai.unified_graph_features import (
 )
 from catan_ai.unified_history import HISTORY, VOCAB, history_ids
 from catan_ai.unified_planner import SharedScorePlanner
+
+
+@pytest.fixture(autouse=True)
+def _temp_parameter_checkpoint(tmp_path, monkeypatch):
+    """Bind a valid parameter checkpoint for the active backend (matches CI under Cython)."""
+    path = tmp_path / 'planner_parameter.json'
+    path.write_text(json.dumps({'schema': 1, 'weights': DEFAULT, 'source': source_files(include_tiles_binary=False)}))
+    monkeypatch.setenv('CATAN_PARAMETER_MODEL', str(path))
 
 
 def _ref_history_ids(events, seat):
