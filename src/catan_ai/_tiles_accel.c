@@ -522,9 +522,59 @@ static void project_f32(EngineF32 *e, const float *x_std, int B) {
     }
 }
 
+#if HAS_NEON && HAS_ACCELERATE
+/* Offline only. Pack four consecutive keys into each vector, then compute
+ * eight queries x eight keys. Each lane follows one score from channel 0
+ * through 31 with the same ordered FMAs and final scale as Apple SGEMM.
+ * Only full QKV rows have this stride. The final layer keeps its own path. */
+_Static_assert(T_TOKENS == 24 && HD == 32, "QK8 assumes 24 tokens and 32 channels");
+static inline void qk8(const float *q, const float *k, float *out, float scale) {
+    const int stride = 3 * D_MODEL;
+    _Alignas(64) float keys[T_TOKENS * HD];
+    for (int j = 0; j < T_TOKENS; j += 4) {
+        for (int z = 0; z < HD; z += 4) {
+            float32x4x4_t v;
+            for (int t = 0; t < 4; ++t)
+                v.val[t] = vld1q_f32(k + (j+t) * stride + z);
+            vst4q_f32(keys + j * HD + z * 4, v);
+        }
+    }
+    for (int i = 0; i < T_TOKENS; i += 8) {
+        for (int j = 0; j < T_TOKENS; j += 8) {
+            float32x4_t c[8][2] = {0};
+            for (int z = 0; z < HD; z += 4) {
+                float32x4_t x[8];
+                for (int t = 0; t < 8; ++t)
+                    x[t] = vld1q_f32(q + (i+t) * stride + z);
+                #pragma clang loop unroll(full)
+                for (int r = 0; r < 4; ++r) {
+                    const float *p = keys + j * HD + (z+r) * 4;
+                    float32x4_t a = vld1q_f32(p), b = vld1q_f32(p + 4 * HD);
+                    #pragma clang loop unroll(full)
+                    for (int t = 0; t < 8; ++t) {
+                        c[t][0] = vfmaq_n_f32(c[t][0], a, x[t][r]);
+                        c[t][1] = vfmaq_n_f32(c[t][1], b, x[t][r]);
+                    }
+                }
+            }
+            for (int t = 0; t < 8; ++t)
+                for (int u = 0; u < 2; ++u)
+                    vst1q_f32(out + (i+t) * T_TOKENS + j + u * 4, vmulq_n_f32(c[t][u], scale));
+        }
+    }
+}
+
+static inline float max24(const float *s) {
+    float32x4_t a = vmaxq_f32(vld1q_f32(s), vld1q_f32(s+4));
+    float32x4_t b = vmaxq_f32(vld1q_f32(s+8), vld1q_f32(s+12));
+    float32x4_t c = vmaxq_f32(vld1q_f32(s+16), vld1q_f32(s+20));
+    return vmaxvq_f32(vmaxq_f32(a, vmaxq_f32(b, c)));
+}
+#endif
+
 static void run_standardized_f32(EngineF32 *e, const float *x_std, int B, float *out, int global_only) {
     int N = B * T_TOKENS;
-    int packed = global_only == 4 && B >= 16 && B <= 128;
+    int packed = global_only >= 4 && B >= 16 && B <= 128;
     if (packed) packed_first(e, x_std, B);
     else project_f32(e, x_std, B);
 
@@ -581,6 +631,12 @@ static void run_standardized_f32(EngineF32 *e, const float *x_std, int B, float 
                     }
                     continue;
                 }
+#if HAS_NEON && HAS_ACCELERATE
+                if (global_only == 5) {
+                    qk8(base + hd * HD, base + D_MODEL + hd * HD, sc, inv_sqrt_hd);
+                    continue;
+                }
+#endif
                 gemm_f32(1, T_TOKENS, T_TOKENS, HD, inv_sqrt_hd,
                          base + hd * HD, 3 * D_MODEL,
                          base + D_MODEL + hd * HD, 3 * D_MODEL,
@@ -589,8 +645,15 @@ static void run_standardized_f32(EngineF32 *e, const float *x_std, int B, float 
         }
         for (int r = 0; r < B * HEADS * rows; ++r) {
             float *sr = e->scores + (size_t)r * T_TOKENS;
-            float mx = sr[0];
-            for (int j = 1; j < T_TOKENS; ++j) if (sr[j] > mx) mx = sr[j];
+            float mx;
+#if HAS_NEON && HAS_ACCELERATE
+            if (global_only == 5) mx = max24(sr);
+            else
+#endif
+            {
+                mx = sr[0];
+                for (int j = 1; j < T_TOKENS; ++j) if (sr[j] > mx) mx = sr[j];
+            }
 #if HAS_NEON
             float32x4_t mxv = vdupq_n_f32(mx);
             for (int j = 0; j < T_TOKENS; j += 4) vst1q_f32(sr + j, vsubq_f32(vld1q_f32(sr + j), mxv));
@@ -1010,6 +1073,15 @@ static PyObject *py_forward_packed_f32(PyObject *self, PyObject *args) {
 #endif
 }
 
+static PyObject *py_forward_qk8_f32(PyObject *self, PyObject *args) {
+#if HAS_ACCELERATE && HAS_NEON
+    return forward_f32_impl(args, 5);
+#else
+    PyErr_SetString(PyExc_RuntimeError, "global query probe requires Apple Silicon Accelerate");
+    return NULL;
+#endif
+}
+
 static PyObject *py_forward_f64(PyObject *self, PyObject *args) {
     PyObject *cap, *x_obj, *out_obj;
     int standardize = 1;
@@ -1067,6 +1139,7 @@ static PyMethodDef methods[] = {
     {"create_f64", py_create_f64, METH_VARARGS, "Create reusable float64 tiles transformer engine."},
     {"forward_f32", py_forward_f32, METH_VARARGS, "Run fused float32 forward pass on (B, 1324) rows."},
     {"forward_interleaved_f32", py_forward_interleaved_f32, METH_VARARGS, "Offline four-row LayerNorm probe."},
+    {"forward_qk8_f32", py_forward_qk8_f32, METH_VARARGS, "Offline packed Apple Silicon QK8 probe."},
     {"forward_packed_f32", py_forward_packed_f32, METH_VARARGS, "Offline first-layer tile reuse probe."},
     {"forward_query_f32", py_forward_query_f32, METH_VARARGS, "Offline float32 probe with one final query."},
     {"forward_global_f32", py_forward_global_f32, METH_VARARGS, "Offline float32 probe with compact final projection."},

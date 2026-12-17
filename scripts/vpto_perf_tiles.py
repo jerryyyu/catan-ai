@@ -81,19 +81,24 @@ def main():
     parser.add_argument('--setup-fixtures', type=Path, help='recorded setup batches for --query')
     parser.add_argument('--interleaved', action='store_true', help='compare query vs four-row LayerNorm')
     parser.add_argument('--packed', action='store_true', help='compare interleaved vs first-layer tile reuse')
+    parser.add_argument('--qk8', action='store_true', help='compare packed vs eight-query native attention')
     args = parser.parse_args()
+    if args.qk8 and (args.packed or args.query or args.interleaved):
+        parser.error('use --qk8 alone or with --setup-fixtures')
     if args.packed and (args.query or args.interleaved):
         parser.error('use --packed alone or with --setup-fixtures')
     if args.interleaved and (args.query or args.setup_fixtures):
         parser.error('use --interleaved alone')
-    if args.setup_fixtures and not (args.query or args.packed):
-        parser.error('setup fixture comparison requires --query or --packed')
+    if args.setup_fixtures and not (args.query or args.packed or args.qk8):
+        parser.error('setup fixture comparison requires --query, --packed or --qk8')
     funcs = ((native.forward_global_f32, native.forward_query_f32) if args.query else
              (native.forward_f32, native.forward_global_f32))
     if args.interleaved:
         funcs = native.forward_query_f32, native.forward_interleaved_f32
     if args.packed:
         funcs = native.forward_interleaved_f32, native.forward_packed_f32
+    if args.qk8:
+        funcs = native.forward_packed_f32, native.forward_qk8_f32
     limits = {k: os.getenv(k) for k in ('VECLIB_MAXIMUM_THREADS', 'OMP_NUM_THREADS',
                                          'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS')}
     if (engine.BACKEND != 'cython' or not native.HAS_ACCELERATE or set(limits.values()) != {'1'}
