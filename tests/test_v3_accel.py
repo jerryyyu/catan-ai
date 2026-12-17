@@ -200,6 +200,7 @@ def test_build_and_tamper_detection(tmp_path: Path):
     receipt = v3a.build_library(build_dir)
     assert receipt['binary'] == v3a.BINARY_NAME
     assert 'compile_flags' in receipt
+    assert receipt.get('compiler_version')
     lib, loaded = v3a.load_library(build_dir)
     assert loaded['binary_sha256'] == receipt['binary_sha256']
     assert lib.v3_accel_has_accelerate() in (0, 1)
@@ -208,6 +209,11 @@ def test_build_and_tamper_detection(tmp_path: Path):
     tamper_dir = tmp_path / 'v3-tamper'
     receipt2 = v3a.build_library(tamper_dir)
     assert receipt2['binary_sha256'] == receipt['binary_sha256']
+    (tamper_dir / v3a.BINARY_NAME).unlink()
+    # Leftover build.json with missing binary must rebuild cleanly instead of raising FileExistsError.
+    rebuilt_missing = v3a.build_library(tamper_dir)
+    assert rebuilt_missing['binary_sha256'] == receipt['binary_sha256']
+
     (tamper_dir / v3a.BINARY_NAME).unlink()
     (tamper_dir / v3a.BINARY_NAME).write_bytes(b'corrupted')
     rebuilt = v3a.build_library(tamper_dir)
@@ -331,14 +337,14 @@ def test_from_npz_f64_parity_from_float32_export(tmp_path: Path):
     meta = {'encoder': 'v3', 'npz_sha256': npz_sha}
     meta_path.write_text(json.dumps(meta))
 
-    eng = v3a.TilesV3AccelNet.from_npz(stem, dtype='float64', expected_sha256=npz_sha)
+    eng = v3a.TilesV3AccelNet.from_npz(stem, expected_sha256=npz_sha)
     assert eng.parity_max_abs_diff < 1e-11
     got = eng.logits(parity_x)
     assert np.max(np.abs(got - parity_logit)) < 1e-11
 
     # Fail-closed on expected_sha256 mismatch and non-v3 encoder.
     with pytest.raises(ValueError, match='expected'):
-        v3a.TilesV3AccelNet.from_npz(stem, dtype='float64', expected_sha256='0' * 64)
+        v3a.TilesV3AccelNet.from_npz(stem, expected_sha256='0' * 64)
     meta_path.write_text(json.dumps({'encoder': 'v2', 'npz_sha256': npz_sha}))
     with pytest.raises(ValueError, match='encoder-v3'):
-        v3a.TilesV3AccelNet.from_npz(stem, dtype='float64')
+        v3a.TilesV3AccelNet.from_npz(stem)
