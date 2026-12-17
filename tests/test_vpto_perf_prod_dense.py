@@ -126,3 +126,58 @@ def test_only_compact_batch_shrinks_last_projection(model, monkeypatch):
         widths.clear()
         dense.dense_value(net, verify=False, compact=compact).logits(rows[:n])
         assert widths == [24] * (dense.LAYERS - 1) + [expected]
+
+
+def test_shared_first_projection(model, monkeypatch):
+    import shutil
+    if not shutil.which('cc'):
+        pytest.skip('offline probe requires a C compiler')
+    net, rows = model
+    checked = dense.shared_value(net)
+    timed = dense.shared_value(net, verify=False)
+    widths = []
+    project = dense._project
+
+    def capture(net, x, key, sep='.'):
+        if key == 'encoder.layers.0.self_attn.in_proj':
+            widths.append(x.shape[:2])
+        return project(net, x, key, sep)
+
+    monkeypatch.setattr(dense, '_project', capture)
+    x = rows[:7].copy()
+    x[:, net.tidx] = x[0, net.tidx]
+    mixed = x.copy()
+    mixed[-1, net.tidx[0, 0]] += 1
+    for batch, shape in [(x, (1, 54)), (mixed, (7, 24)), (x[::-1], (1, 54)), (x[:3], (3, 24))]:
+        batch.flags.writeable = False
+        ref = net.logits(batch)
+        got = timed.logits(batch)
+        assert widths[-1] == shape
+        np.testing.assert_allclose(got, ref, rtol=1e-12, atol=1e-12)
+        if got.tobytes() == ref.tobytes():
+            assert checked.logits(batch).tobytes() == ref.tobytes()
+        else:
+            with pytest.raises(ArithmeticError):
+                checked.logits(batch)
+    assert '_ln' not in vars(net) and '_numpy_forward_standardized' not in vars(net)
+
+
+def test_shared_real_offer_order(monkeypatch):
+    from test_vpto_perf_v3 import Planner, _offers, fast, vh
+
+    stem = 'checkpoints/value-t16v3'
+    if not Path(stem + '.npz').exists():
+        pytest.skip('local v3 checkpoint required')
+    monkeypatch.delenv('CATAN_TILES_ACCEL', raising=False)
+    net = t3.TilesValueNetV3(stem, dtype='float64')
+    quick = Planner(t3.V3ServingNet(dense.shared_value(net)))
+    stock = Planner(t3.V3ServingNet(net))
+    seen = nonempty = 0
+    for _, seat, view, _, _, _ in _offers(range(51, 53), 160, 3):
+        stock.net.bind(view)
+        quick.net.bind(view)
+        expected = vh.to_ranked(stock, view, seat)
+        assert fast.ranked(quick, view, seat) == expected
+        seen += 1
+        nonempty += bool(expected)
+    assert seen >= 20 and nonempty
