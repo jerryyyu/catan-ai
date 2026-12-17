@@ -6,7 +6,7 @@
   "status": "ready",
   "status_note": "Declared for Codex review. Jerry 2026-12-17: 'let's at least build the test time scaling' and 'point everything to good settler'; his standing rule (2026-12-13) lets a declared screen start after Codex PASS. NOT RUN: the author was told to declare only. Launch also needs Release 19's seat (PR #529) on the launching tree. The arena refuses any status but 'ready'.",
   "stage": "DEV screen (paired OpenHex arena STRENGTH check at the GoodSettler table; shared control = Release 19): Release 19 with K-world planning (K=4 and K=16 sampled hidden worlds per value-net decision, beam 4x5) vs Release 19, each against three GoodSettler seats",
-  "declared": "2026-12-17, before any game of this declaration; revised 2026-12-17 before any game for Codex HOLDs #537 @84423770 and @b3d956b6 (sampler, merge and cache fixes; joint dependent rounding across seats; kworld-v3). Only unit/equivalence tests (tests/test_kworld_seat.py, tests/test_r19_kworld_declaration.py: seeded native self-play and one local arena game, not measurements) and the latency curve (scripts/kworld_latency.py, seeds 19170000+, outside this block) were played. The bar, power and seeds were fixed before any game.",
+  "declared": "2026-12-17, before any game of this declaration; revised 2026-12-17 before any game for Codex HOLDs #537 @84423770, @b3d956b6 and @5cbc28ec (sampler, merge and cache fixes; joint dependent rounding across seats; @5cbc28ec: two-way balanced grid before rounding; kworld-v4). Only unit/equivalence tests (tests/test_kworld_seat.py, tests/test_r19_kworld_declaration.py: seeded native self-play and one local arena game, not measurements) and the latency curve (scripts/kworld_latency.py, seeds 19170000+, outside this block) were played. The bar, power and seeds were fixed before any game.",
   "amendments": [],
   "amendment_rule": "Exactly one amendment is pre-authorized, before any game: when tools/openhex/goodsettler_accel (the C++ GoodSettler backend) is qualified, every opponent plugin:tools.openhex.goodsettler:make:uniform may become the qualified goodsettler_accel seat, with nothing else changed (seeds, bar, power, arms, precision); the amended file is re-admitted (--admit-only) and re-reviewed by Codex before launch. No other amendment without a new owner decision.",
   "decision": "Jerry 2026-12-17: build test-time scaling (we use about 0.1% of OpenHex's 60 s per move: R19 decisions about 10 ms median, p95 about 60 ms, max 1.5 s) mainly by sampling multiple hidden worlds instead of planning against one estimated world, and point everything at GoodSettler. Gate F-gs at +1.0 pp, LB > 0, power at the measured GS-table paired SD 0.236.",
@@ -16,12 +16,12 @@
     "K4": {
       "seat": "plugin:scripts.value_swap_seat:make_r19_kw4_seat:checkpoints/value-t16v3",
       "role": "gated candidate",
-      "config": "kworld-v3 K=4 beam 4x5, aggregate mean P(win)"
+      "config": "kworld-v4 K=4 beam 4x5, aggregate mean P(win)"
     },
     "K16": {
       "seat": "plugin:scripts.value_swap_seat:make_r19_kw16_seat:checkpoints/value-t16v3",
       "role": "gated candidate",
-      "config": "kworld-v3 K=16 beam 4x5, aggregate mean P(win)"
+      "config": "kworld-v4 K=16 beam 4x5, aggregate mean P(win)"
     },
     "control": {
       "seat": "plugin:scripts.value_swap_seat:make_r16_vp_to_v3_seat:checkpoints/value-t16v3",
@@ -30,7 +30,7 @@
   },
   "candidate": "plugin:scripts.value_swap_seat:make_r19_kw{4,16}_seat:checkpoints/value-t16v3 = Release 19 (value_swap_seat.R19_BASE built by make_planner on t16v3, exactly make_r16_vp_to_v3_seat) with scripts/kworld.KWorldMixin composed in front before the v3 net is bound (value_swap_seat._base, base '<R19_BASE>@kw<K>b4x5'). K-world treatment: actions-phase plan scoring (every _score_sequences call: served/union plans, E settlement/road plans, D1 purchases, D2 plays and knight steals, the pre-roll knight test), TO offers (ranked_offers) and TA value answers. Unchanged: setup (vplace N=6), robber, discards, monopoly choice, candidate generation (on the estimated world). A decision whose opponent estimates are all integral (point mass) is Release 19's. Worlds are seeded by sha256(planner RNG state at construction, seat, turn, phase, len(events)).",
   "control": "plugin:scripts.value_swap_seat:make_r16_vp_to_v3_seat:checkpoints/value-t16v3",
-  "policy_identity_note": "Arena admission seals plugin seats by artifact pin; the factory name fixes the base and the K-world configuration (value_swap_seat.KWORLD_FACTORIES are FACTORY_BASES keys, so openhex_arena._swap_seat routes them through bind_tiles qualification and attestation; an unknown make_r19_kw* name is refused), and value_swap_seat.PINS_V3 fixes t16v3. The arena takes a plugin argument only as a declared artifact stem (tools/openhex/arena.admit, pinned), so K cannot be a spec parameter. Each seat's admission_identity reports kworld 'kworld-v3: K=<k> beam=<w>x<d> agg=mean-0.0sd'. No pinned file changed.",
+  "policy_identity_note": "Arena admission seals plugin seats by artifact pin; the factory name fixes the base and the K-world configuration (value_swap_seat.KWORLD_FACTORIES are FACTORY_BASES keys, so openhex_arena._swap_seat routes them through bind_tiles qualification and attestation; an unknown make_r19_kw* name is refused), and value_swap_seat.PINS_V3 fixes t16v3. The arena takes a plugin argument only as a declared artifact stem (tools/openhex/arena.admit, pinned), so K cannot be a spec parameter. Each seat's admission_identity reports kworld 'kworld-v4: K=<k> beam=<w>x<d> agg=mean-0.0sd'. No pinned file changed.",
   "family": {
     "multiplicity_note": "Two gated arms (K4, K16) against one shared control: multiplicity 2, one-sided alpha .025 per gate (Bonferroni). PASS for an arm iff its gate passes.",
     "siblings": [
@@ -50,7 +50,7 @@
     "seed": 19208192,
     "games": 8,
     "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles): each value-swap plugin seat (make_r19_kw4_seat, make_r19_kw16_seat, make_r16_vp_to_v3_seat, all on checkpoints/value-t16v3) plays 8 seeded native self-play games under float64 NumPy and float32 Accelerate; identical traces or admission refuses (a K-world seat aggregates sigmoids over worlds, so a float32 near-tie can flip where K=1 does not; a refusal is a result, recorded, and the screen does not run). Each is then built float32 and attested (v3 net on catan_ai._tiles_accel_v3, P1 on catan_ai._tiles_accel) and sealed with both kernel binaries.",
-    "preflight": "Partial, on the Mini 2026-12-17 (Cython, CATAN_TILES_ACCEL=1, kworld-v3 source e0b3371a; also identical at kworld-v1 5ea0a87): value_swap_seat.traces float64 vs float32 identical for make_r19_kw4_seat and make_r19_kw16_seat on 3 of the 8 qualification seeds (19208192-19208194), native self-play only. The full --admit-only was not run (declare-only task); run it on the launch tree before launch."
+    "preflight": "Partial, on the Mini 2026-12-17 (Cython, CATAN_TILES_ACCEL=1, kworld-v4 source e0b3371a; also identical at kworld-v1 5ea0a87): value_swap_seat.traces float64 vs float32 identical for make_r19_kw4_seat and make_r19_kw16_seat on 3 of the 8 qualification seeds (19208192-19208194), native self-play only. The full --admit-only was not run (declare-only task); run it on the launch tree before launch."
   },
   "max_actions": 5000,
   "ladder_config": {

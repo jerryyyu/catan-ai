@@ -162,6 +162,31 @@ def test_a_saturated_bank_keeps_every_certain_card_in_any_seat_order():
             assert abs(acc[0] / n - e[R['ore']]) < 0.03 and abs(acc[1] / n - e[R['brick']]) < 0.03, (order, acc, e)
 
 
+@pytest.mark.parametrize('brick', [[6.365688916912585, 6.057998924774707, 6.5763121583127075],   # sums to 19
+                                   [7.271423, 5.455954, 6.466889]])                           # overfull: fitted first
+def test_a_saturated_column_is_balanced_before_rounding(brick):
+    """Codex HOLD #537 @5cbc28ec: rational conversion row by row left the bank slack of a saturated column slightly
+    negative and sample_worlds raised. The balanced matrix keeps counts, the bank and the marginals."""
+    R = {r.value: r for r in _res()}
+    z = dict.fromkeys(R.values(), 0.0)
+    hands = [dict(z)] + [{**z, R['brick']: x, R['lumber']: 8 - x} for x in brick]
+    world = _stub_world(hands, [0] * 4)
+    view = _stub_view(world, 0, [0, 8, 8, 8], [0] * 4)
+    fitted = [x * 19 / sum(brick) for x in brick] if sum(brick) > 19 else brick
+    sums, n = [0.0, 0.0, 0.0], 0
+    for salt in range(400):
+        for _, w in kw.sample_worlds(world, view, 0, 8, f"sat{salt}", merge=False):
+            assert [sum(p.resources.values()) for p in w.players] == [0, 8, 8, 8]
+            assert sum(p.resources[R['brick']] for p in w.players) <= 19
+            for s in (1, 2, 3):
+                b = w.players[s].resources[R['brick']]
+                assert math.floor(fitted[s - 1] - 1e-9) <= b <= math.ceil(fitted[s - 1] + 1e-9)
+                sums[s - 1] += b
+            n += 1
+    for s in range(3):
+        assert abs(sums[s] / n - fitted[s]) < 0.05, (s, sums[s] / n, fitted[s])
+
+
 def _stub_view(world, seat, counts, devs, phase='actions', offer=None):
     from types import SimpleNamespace
     players = [SimpleNamespace(resource_count=c, development_count=d, development=[] if i == seat else None)
@@ -306,7 +331,7 @@ def test_k1_is_release_19_move_for_move(s):
     assert (got, end) == (control, control_end)
     from catan_ai.hybrid_serving import PICKER
     assert bots[0].cfg == PICKER and (PICKER['width'], PICKER['depth']) == kw.BEAM
-    assert bots[0].admission_identity()['kworld'] == 'kworld-v3: K=1 beam=4x5 agg=mean-0.0sd'
+    assert bots[0].admission_identity()['kworld'] == 'kworld-v4: K=1 beam=4x5 agg=mean-0.0sd'
     assert bots[0].kw_stats['plan_sampled'] == bots[0].kw_stats['offer_sampled'] == 0
     assert _game('make_r19_kw1_seat', s)[:2] == (want, want_end)
 
@@ -318,7 +343,7 @@ def test_k4_is_deterministic_samples_and_differs():
     assert (again, end2) == (first, end)
     stats = bots[0].kw_stats
     assert stats['plan_sampled'] > 0 and stats['offer_sampled'] > 0 and stats['worlds_distinct'] > stats['plan_sampled']
-    assert bots[0].cfg['width'] == 4 and bots[0].admission_identity()['kworld'].startswith('kworld-v3: K=4 beam=4x5')
+    assert bots[0].cfg['width'] == 4 and bots[0].admission_identity()['kworld'].startswith('kworld-v4: K=4 beam=4x5')
     assert first != _game(None)[0]
     wide = _bot('make_r19_kw4_b8_seat', random.Random(1))
     assert (wide.cfg['width'], wide.cfg['depth']) == (8, 5)

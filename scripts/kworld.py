@@ -57,7 +57,7 @@ import json
 import math
 import random
 
-VERSION = 'kworld-v3'   # v2: Codex HOLD #537 @84423770 fixes; v3: HOLD @b3d956b6 (joint dependent rounding across seats)
+VERSION = 'kworld-v4'   # v2: HOLD #537 @84423770; v3: @b3d956b6 (joint rounding); v4: @5cbc28ec (two-way balanced grid)
 BEAM = (4, 5)          # hybrid_serving.PICKER width x depth (Release 19)
 EPS = 1e-9
 
@@ -119,14 +119,15 @@ def _fit_bank(targets, publics, totals, supply):
     return targets
 
 
-def _round_matrix(rng, m):
-    """Dependent rounding of a nonnegative Fraction matrix whose row and column sums are integers: every entry ends at
+def _round_matrix(rng, m, unit=1):
+    """Dependent rounding of a nonnegative integer matrix in units of 1/``unit`` whose row and column sums are whole
+    cards: every entry ends at
     its floor or ceiling, every row and column sum is kept, and every entry's expectation is its value (cycle
     rounding on the bipartite graph of fractional entries, Gandhi et al. 2006)."""
     rows, cols = len(m), len(m[0])
 
     def frac(i, j):
-        return m[i][j].denominator != 1
+        return m[i][j] % unit != 0
     while True:
         start = next(((i, j) for i in range(rows) for j in range(cols) if frac(i, j)), None)
         if start is None:
@@ -154,12 +155,10 @@ def _round_matrix(rng, m):
         plus, minus = cycle[0::2], cycle[1::2]
 
         def up(e):
-            v = m[e[0]][e[1]]
-            return math.ceil(v) - v
+            return unit - m[e[0]][e[1]] % unit
 
         def down(e):
-            v = m[e[0]][e[1]]
-            return v - math.floor(v)
+            return m[e[0]][e[1]] % unit
         alpha = min([up(e) for e in plus] + [down(e) for e in minus])
         beta = min([down(e) for e in plus] + [up(e) for e in minus])
         step = alpha if rng.random() < beta / (alpha + beta) else -beta
@@ -169,13 +168,63 @@ def _round_matrix(rng, m):
             m[e[0]][e[1]] -= step
 
 
+GRID = 1 << 20   # rational targets are balanced on a 1/GRID grid before rounding
+
+
+def _balanced(targets, publics, totals, bank):
+    """The float targets as an exact integer matrix on a 1/GRID grid, balanced in both dimensions: every row sums to
+    its hand count, no entry falls below its public cards, every column sums to at most its bank count, and the bank
+    slack row (appended) is nonnegative with every column summing to its (integer) bank count. Floors on the grid,
+    then each row's missing units go to columns with bank room (largest remainder first); a column over its bank gives
+    units back from the rows with most above their public cards first. A feasible table (hands fit the bank) is
+    always balanced."""
+    rows, cols = len(targets), len(bank)
+    lo = [[int(k) * GRID for k in pub] for pub in publics]
+    def grid(x):   # float noise around a grid point (an integral target computed as 5.9999999...) snaps to it
+        v = max(x, 0.0) * GRID
+        return int(round(v)) if abs(v - round(v)) < 1e-3 else int(math.floor(v))
+    units = [[max(grid(x), lo[i][j]) for j, x in enumerate(t)] for i, t in enumerate(targets)]
+    rem = [[max(x, 0.0) * GRID - units[i][j] for j, x in enumerate(t)] for i, t in enumerate(targets)]
+    cap = [int(round(b)) * GRID for b in bank]
+    totals = [int(round(t)) for t in totals]
+    for j in range(cols):   # columns over the bank give units back
+        over = sum(units[i][j] for i in range(rows)) - cap[j]
+        while over > 0:
+            i = max(range(rows), key=lambda i: (units[i][j] - lo[i][j], -i))
+            if units[i][j] <= lo[i][j]:
+                raise ValueError('public cards exceed the bank')
+            take = min(over, units[i][j] - lo[i][j])
+            units[i][j] -= take
+            over -= take
+    for i in range(rows):   # rows short of their count take units where the bank has room
+        short = totals[i] * GRID - sum(units[i])
+        while short > 0:
+            room = [cap[j] - sum(units[r][j] for r in range(rows)) for j in range(cols)]
+            open_cols = [j for j in range(cols) if room[j] > 0]
+            if not open_cols:
+                raise ValueError('hands exceed the bank')
+            j = max(open_cols, key=lambda j: (rem[i][j], -j))
+            give = min(short, room[j])
+            units[i][j] += give
+            rem[i][j] = -1.0
+            short -= give
+        while short < 0:   # a row over its count (public cards dominate): drop units above its public cards
+            j = max(range(cols), key=lambda j: (units[i][j] - lo[i][j], -j))
+            drop = min(-short, units[i][j] - lo[i][j])
+            if drop <= 0:
+                raise ValueError('public cards exceed the public hand size')
+            units[i][j] -= drop
+            short += drop
+    units.append([cap[j] - sum(units[i][j] for i in range(rows)) for j in range(cols)])
+    return units
+
+
 def deal_hands(rng, estimates, totals, supply, known=None):
     """Hands for several seats from one shared bank, jointly: each seat's targets (``_targets``: public cards plus
     its estimate rescaled to its public count), fitted to the bank, are rounded by dependent rounding of the
     seats x resources matrix with a bank slack row. Every seat gets exactly its count and at least its public cards,
     each resource the floor or the ceiling of its target (so every card the estimate is certain of), the expected
     count equals the target, and no resource exceeds the bank. ``supply`` (bank after our hand) is not modified."""
-    from fractions import Fraction
     from catan_ai.engine import RESOURCES
     known = known or [{} for _ in estimates]
     targets, publics = [], []
@@ -185,21 +234,9 @@ def deal_hands(rng, estimates, totals, supply, known=None):
         publics.append(b)
     bank = [supply[r] for r in RESOURCES]
     targets = _fit_bank(targets, publics, list(totals), bank)
-    matrix = []
-    for t, total in zip(targets, totals):
-        row = [Fraction(max(x, 0.0)).limit_denominator(1 << 24) for x in t]
-        row[-1] = total - sum(row[:-1])   # exact row sum (float noise lands on the last resource)
-        if row[-1] < 0:
-            k = max(range(len(row) - 1), key=lambda j: row[j])
-            row[k] += row[-1]
-            row[-1] = Fraction(0)
-        matrix.append(row)
-    slack = [Fraction(bank[j]) - sum(row[j] for row in matrix) for j in range(len(bank))]
-    if any(x < 0 for x in slack):
-        raise ValueError('targets exceed the bank after fitting')
-    matrix.append(slack)
-    _round_matrix(rng, matrix)
-    hands = [{r: int(row[j]) for j, r in enumerate(RESOURCES)} for row in matrix[:-1]]
+    matrix = _balanced(targets, publics, list(totals), bank)
+    _round_matrix(rng, matrix, GRID)
+    hands = [{r: row[j] // GRID for j, r in enumerate(RESOURCES)} for row in matrix[:-1]]
     for h, total, kn in zip(hands, totals, known):
         if sum(h.values()) != total or any(h[r] < c for r, c in kn.items()):
             raise AssertionError('dependent rounding broke a count or a public card')
