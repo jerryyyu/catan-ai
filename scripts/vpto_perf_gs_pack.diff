@@ -1,0 +1,30 @@
+--- a/model.cpp
++++ b/model.cpp
+@@ -608,0 +609,7 @@
++    // GsEngine owns the transposes. Preserve the exported tensors and
++    // consume the same K dimension for every projection.
++    float qkvT[D * 3 * D], projT[D * D], ff1T[D * FF], ff2T[FF * D];
++    static void pack(float* y, const float* x, int n, int k) {
++        for (int i = 0; i < n; ++i)
++            for (int j = 0; j < k; ++j) y[j*n + i] = x[i*k + j];
++    }
+@@ -860 +867 @@
+-            gemm_nt(BT, 3 * D, D, 1.0f, u.data(), D, L.qkv_w, D, 0.0f, qkv.data(), 3 * D);
++            gemm_nn(BT, 3 * D, D, 1.0f, u.data(), D, L.qkvT, 3 * D, 0.0f, qkv.data(), 3 * D);
+@@ -887 +894 @@
+-            gemm_nt(BT, D, D, 1.0f, attn.data(), D, L.proj_w, D, 0.0f, u.data(), D);
++            gemm_nn(BT, D, D, 1.0f, attn.data(), D, L.projT, D, 0.0f, u.data(), D);
+@@ -891 +898 @@
+-            gemm_nt(BT, FF, D, 1.0f, u.data(), D, L.ff1_w, D, 0.0f, ff.data(), FF);
++            gemm_nn(BT, FF, D, 1.0f, u.data(), D, L.ff1T, FF, 0.0f, ff.data(), FF);
+@@ -894 +901 @@
+-            gemm_nt(BT, D, FF, 1.0f, ff.data(), FF, L.ff2_w, FF, 0.0f, u.data(), D);
++            gemm_nn(BT, D, FF, 1.0f, ff.data(), FF, L.ff2T, D, 0.0f, u.data(), D);
+@@ -1078,0 +1086 @@
++        LayerW::pack(eng->layers[l].qkvT, eng->layers[l].qkv_w, 3 * D, D);
+@@ -1079,0 +1088 @@
++        LayerW::pack(eng->layers[l].projT, eng->layers[l].proj_w, D, D);
+@@ -1081,0 +1091 @@
++        LayerW::pack(eng->layers[l].ff1T, eng->layers[l].ff1_w, FF, D);
+@@ -1082,0 +1093 @@
++        LayerW::pack(eng->layers[l].ff2T, eng->layers[l].ff2_w, D, FF);
