@@ -155,6 +155,10 @@ read the rows.
    `scripts/check_seed_blocks.overlaps` handles the overlap. Every declaration's freshness test and the CLI call it.
    - **Exempt:** only the pairing of the marked replay and the exact source it names, in either direction, and only
      while every interval the replay declares lies inside an interval of that source.
+   - **Per declaration instance:** permission is decided for each distinct declaration (name plus content) on each
+     tip, never merged by file name. Containment is checked against one actual instance of the source. An unmarked
+     or differently marked variant of the same name on another tip keeps its conflicts. A marker whose source is not
+     exactly `experiments/<name>.json` (a nested path, for example) is not a marker.
    - **Still fails:**
      - an unmarked overlap;
      - a marker naming another source, another `kind`, or a missing or malformed `bank_sha256`;

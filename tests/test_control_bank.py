@@ -454,3 +454,42 @@ def test_the_pilot_is_exempt_only_against_r17_heldout():
     assert all(f != 'control-bank-pilot-r16.json' for *_, f in hits)
     pilot_hits = overlaps(17900000, 17900255, tree=str(ROOT), own=('control-bank-pilot-r16.json',))[1]
     assert all(f != 'r17-heldout.json' for *_, f in pilot_hits) and pilot_hits == []
+
+
+def test_replay_permission_is_per_declaration_not_per_name_across_tips(tmp_path, monkeypatch):
+    """Codex HOLD on #493 @2c069754: a marked pilot.json on one tip must not exempt an unmarked pilot.json elsewhere."""
+    import subprocess
+    from scripts.check_seed_blocks import overlaps
+    repo = tmp_path / 'repo'
+    repo.mkdir()
+    for args in (['init', '-q'], ['config', 'user.email', 't@example.invalid'], ['config', 'user.name', 't']):
+        subprocess.run(['git', '-C', str(repo), *args], check=True, capture_output=True)
+    (repo / 'experiments').mkdir()
+    marker = {'kind': 'control-bank-replay', 'source': 'experiments/src.json', 'bank_sha256': 'a' * 64}
+    tips = [{'src.json': {'seeds': [2000000, 100]}, 'pilot.json': {'seeds': [2000000, 10], 'seed_reuse': marker}},
+            {'src.json': {'seeds': [2000000, 100]}, 'pilot.json': {'seeds': [2000050, 10]}}]
+    for i, files in enumerate(tips):
+        for name, config in files.items():
+            (repo / 'experiments' / name).write_text(json.dumps(config))
+        subprocess.run(['git', '-C', str(repo), 'add', 'experiments'], check=True, capture_output=True)
+        subprocess.run(['git', '-C', str(repo), 'commit', '-q', '--allow-empty', '-m', f'tip {i}'], check=True,
+                       capture_output=True)
+        subprocess.run(['git', '-C', str(repo), 'update-ref', f'refs/remotes/origin/t{i}', 'HEAD'], check=True,
+                       capture_output=True)
+    monkeypatch.chdir(repo)
+    hits = overlaps(2000000, 2000099, own=('src.json',))[1]
+    assert hits == [(2000050, 2000059, 'pilot.json')]          # the unmarked variant keeps its conflict
+    assert (2000000, 2000009, 'pilot.json') not in hits           # the marked replay alone stays exempt
+    # From the pilot's side, the source conflicts because one pilot.json variant is not a contained marked replay.
+    assert [f for *_, f in overlaps(2000000, 2000099, own=('pilot.json',))[1]] == ['src.json']
+
+
+def test_a_nested_source_path_is_never_a_replay_marker(tmp_path):
+    from scripts.check_seed_blocks import overlaps, replay_source
+    nested = {'kind': 'control-bank-replay', 'source': 'experiments/sub/src.json', 'bank_sha256': 'a' * 64}
+    assert replay_source({'seed_reuse': nested}) is None
+    assert replay_source({'seed_reuse': dict(nested, source='other/src.json')}) is None
+    assert replay_source({'seed_reuse': dict(nested, source='experiments/src.json')}) == 'src.json'
+    tree = _seed_tree(tmp_path, {'src.json': {'seeds': [2000000, 100]},
+                                 'replay.json': {'seeds': [2000000, 10], 'seed_reuse': nested}})
+    assert [f for *_, f in overlaps(2000000, 2000099, tree=tree, own=('src.json',))[1]] == ['replay.json']

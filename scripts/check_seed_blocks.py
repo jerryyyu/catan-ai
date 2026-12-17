@@ -152,42 +152,69 @@ REPLAY_KIND = 'control-bank-replay'
 
 
 def replay_source(config):
-    """The source declaration's file name a valid ``seed_reuse`` marker names, else None."""
+    """The source declaration's file name a valid ``seed_reuse`` marker names, else None.
+
+    The source must be exactly ``experiments/<name>.json``: a nested path (``experiments/a/b.json``) or any other
+    form is rejected before it could be reduced to a basename."""
     marker = config.get('seed_reuse') if isinstance(config, dict) else None
     if not isinstance(marker, dict) or marker.get('kind') != REPLAY_KIND:
         return None
     source, sha = marker.get('source'), marker.get('bank_sha256')
-    if not (isinstance(source, str) and source.startswith('experiments/') and source.endswith('.json')
-            and isinstance(sha, str) and len(sha) == 64 and all(c in '0123456789abcdef' for c in sha)):
+    if not (isinstance(source, str) and isinstance(sha, str) and len(sha) == 64
+            and all(c in '0123456789abcdef' for c in sha)):
         return None
-    return source.rsplit('/', 1)[-1]
+    prefix, _, name = source.partition('/')
+    if prefix != 'experiments' or not name.endswith('.json') or '/' in name or '\\' in name or name == '.json':
+        return None
+    return name
+
+
+def _instances(tree=None):
+    """One record per distinct declaration (name + content): its seed intervals and replay source, never merged
+    across blobs, so a marked copy of a name on one tip cannot lend its permission to an unmarked variant on another."""
+    out, seen = [], set()
+    for config, name in _configs(tree):
+        key = (name, json.dumps(config, sort_keys=True, separators=(',', ':')))
+        if key in seen:
+            continue
+        seen.add(key)
+        spans = sorted({(a, z) for a, z, _ in declared(config, [], name)})
+        out.append({'name': name, 'spans': spans, 'source': replay_source(config)})
+    return out
+
+
+def _inside(spans, source_spans):
+    return bool(spans) and all(any(sa <= a and z <= sz for sa, sz in source_spans) for a, z in spans)
 
 
 def overlaps(lo, hi, tree=None, own=()):
     """(all declared intervals, the ones overlapping [lo, hi] that are not declared by ``own`` configs).
 
-    A marked replay-only declaration and the exact source it names do not count against each other (``replay_source``)
-    when all of the replay's intervals lie inside the source's."""
-    out, reuse = [], {}
-    for config, name in _configs(tree):
-        declared(config, out, name)
-        source = replay_source(config)
-        if source:
-            reuse[name] = source
-    seen = sorted(set(out))
-    by_name = {}
-    for a, z, f in seen:
-        by_name.setdefault(f, []).append((a, z))
-
-    def contained(replay, source):
-        return replay in by_name and source in by_name and all(
-            any(sa <= a and z <= sz for sa, sz in by_name[source]) for a, z in by_name[replay])
-
+    Replay exemption, decided per declaration instance (Codex HOLD on #493 @2c069754):
+    - another declaration's interval is exempt when that instance is a marked replay naming one of ``own`` and every
+      one of its intervals lies inside a single actual instance of that source;
+    - a source's interval is exempt when every ``own`` instance overlapping it is a marked replay naming that source
+      and lying inside that very source instance.
+    An unmarked or differently marked variant of the same name, on any tip, keeps its conflicts."""
+    instances = _instances(tree)
+    seen = sorted({(a, z, i['name']) for i in instances for a, z in i['spans']})
     own = set(own)
-
-    def exempt(f):
-        return any((reuse.get(f) == o and contained(f, o)) or (reuse.get(o) == f and contained(o, f)) for o in own)
-    return seen, [(a, z, f) for a, z, f in seen if a <= hi and z >= lo and f not in own and not exempt(f)]
+    mine = [i for i in instances if i['name'] in own]
+    hits = set()
+    for inst in instances:
+        if inst['name'] in own:
+            continue
+        replay_ok = inst['source'] in own and any(
+            _inside(inst['spans'], src['spans']) for src in mine if src['name'] == inst['source'])
+        for a, z in inst['spans']:
+            if not (a <= hi and z >= lo) or replay_ok:
+                continue
+            touching = [m for m in mine if any(ma <= z and mz >= a for ma, mz in m['spans'])]
+            source_ok = bool(touching) and all(
+                m['source'] == inst['name'] and _inside(m['spans'], inst['spans']) for m in touching)
+            if not source_ok:
+                hits.add((a, z, inst['name']))
+    return seen, sorted(hits)
 
 
 def main(argv=None):
