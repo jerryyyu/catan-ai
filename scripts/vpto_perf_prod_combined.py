@@ -51,10 +51,29 @@ static void linear(int n, int k, int m, double *x, double **w, double *y) {
 
 // Each token stores Q, K, V in three 128-wide blocks, four heads apiece.
 // Read the original strides directly, retaining the final eight aligned queries.
-void before(int n, int width, double *h, double **w, double *qkv, double *s,
+void before(int n, int width, int share, double *h, double **w, double *qkv, double *s,
             double *t, double scale, double eps) {
-    normalize(n*24,h,w[0],w[1],eps,t);
-    linear(n*24,128,384,t,w+2,qkv);
+    // Recheck actual token bytes after row selection. No other layer or
+    // menu contributes to this buffer. Use qkv as scratch before projection.
+    share = share && n >= 4;
+    for (int i=1; share && i<n; ++i)
+        if (memcmp(h,h+i*24*128,19*128*sizeof(double))) share=0;
+    if (share) {
+        memcpy(qkv,h,19*128*sizeof(double));
+        for (int i=0; i<n; ++i)
+            memcpy(qkv+(19+i*5)*128,h+(i*24+19)*128,5*128*sizeof(double));
+        normalize(19+5*n,qkv,w[0],w[1],eps,t);
+        linear(19+5*n,128,384,t,w+2,qkv);
+        // Expand backwards so each five-token suffix is consumed before
+        // its packed slot can be overwritten. Row zero is already complete.
+        for (int i=n-1; i>0; --i) {
+            memmove(qkv+(24*i+19)*384,qkv+(19+5*i)*384,5*384*sizeof(double));
+            memcpy(qkv+24*i*384,qkv,19*384*sizeof(double));
+        }
+    } else {
+        normalize(n*24,h,w[0],w[1],eps,t);
+        linear(n*24,128,384,t,w+2,qkv);
+    }
     for (int i=0; i<n*4; ++i) {
         double *q = qkv + (i/4)*24*384 + (i%4)*32;
         cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasTrans, width,24,32,
@@ -137,7 +156,7 @@ def _kernel(blob=None):
             # Only load the exact verified bytes, even if the input path changes.
             path.write_bytes(blob)
         lib = c.CDLL(str(path))
-    lib.before.argtypes = [c.c_int] * 2 + [c.c_void_p] * 5 + [c.c_double] * 2
+    lib.before.argtypes = [c.c_int] * 3 + [c.c_void_p] * 5 + [c.c_double] * 2
     lib.after.argtypes = [c.c_int] * 3 + [c.c_void_p] * 8 + [c.c_double]
     lib.before.restype = lib.after.restype = None
     return lib
@@ -181,7 +200,7 @@ def _bind_encoder(model, net, verify, prebuilt):
     # The combined library already exports the ordered normalization used by the head.
     norm._bind_norm(model, net, norm._configure(lib.normalize), verify)
 
-    def encode(h):
+    def encode(h, share=False):
         n = len(h)
         if not 0 < n <= 1024 or h.dtype != np.float64 or h.shape != (n, 24, 128):
             raise ValueError('expected 1 to 1024 float64 token blocks')
@@ -191,7 +210,8 @@ def _bind_encoder(model, net, verify, prebuilt):
         for i, (_, w) in enumerate(layers):
             width = 8 if i == 3 else 24
             keep = 1 if i == 3 and n > 1 else width
-            lib.before(n, width, h.ctypes.data, w, qp, sp, tp, model._sqrt_hd, model._ln_eps)
+            lib.before(n, width, int(share and i == 0), h.ctypes.data, w, qp, sp, tp,
+                       model._sqrt_hd, model._ln_eps)
             z = s[: n * 4 * width * 24]
             np.exp(z, out=z)
             lib.after(n, width, keep, h.ctypes.data, w, qp, sp, tp, ap, y.ctypes.data, fp, model._ln_eps)
@@ -206,8 +226,12 @@ def combined_setup(net, *, verify=True, prebuilt=None):
     return _setup(net, verify, lambda model: _bind_encoder(model, net, verify, prebuilt))
 
 
-def combined_value(net, *, verify=True, prebuilt=None):
-    """Optionally supply (trusted local path, independently pinned prebuild tag)."""
+def combined_value(net, *, verify=True, prebuilt=None, share_tiles=False):
+    """Optionally supply (trusted local path, independently pinned prebuild tag).
+
+    share_tiles projects identical standardized tile rows once within a batch.
+    Requalify on the target BLAS before timing with verification disabled.
+    """
     model = dense_value(net, compact=True, verify=verify)
     encode = _bind_encoder(model, net, verify, prebuilt)
 
@@ -215,9 +239,15 @@ def combined_value(net, *, verify=True, prebuilt=None):
         n = len(x)
         if not 0 < n <= 1024:
             raise ValueError('expected 1 to 1024 serving rows')
+        tiles = x[:, model.tidx]
+        share = share_tiles and n >= 4 and np.all(tiles[1:].view(np.uint64) == tiles[:1].view(np.uint64))
+        if share:
+            projected = np.broadcast_to(model._lin(tiles[:1], 'tile'), (n, 19, 128))
+        else:
+            projected = model._lin(tiles, 'tile')
         h = np.concatenate(
             [
-                model._lin(x[:, model.tidx], 'tile'),
+                projected,
                 model._lin(x[:, model.pidx], 'player'),
                 model._lin(x[:, model.gidx], 'glob')[:, None],
             ],
@@ -230,7 +260,7 @@ def combined_value(net, *, verify=True, prebuilt=None):
         # projection may use GEMV and change the last bits of the score.
         if ids is not None:
             h = h[ids]
-        last = encode(h)
+        last = encode(h, share)
         if ids is not None:
             # Restore the original head shape for the same reason. No
             # omitted score is returned or exposed to the caller.
