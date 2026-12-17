@@ -8,7 +8,10 @@ as its declaration says:
 * ``size``: tiles {d, heads, mlp, layers, dropout} (T7);
 * ``init_from: reference`` warm-starts from the declared reference checkpoint (the served T9 for T8/T12/OH1; a T12
   arm for OH2) at that checkpoint's own size and keeps its standardization;
-* ``grow``: with ``init_from``, appends that many encoder layers whose attention output projection and second
+* ``init_from: init`` warm-starts from the declaration's top-level ``init`` block {``arm``, ``declaration``, ``pt``,
+  ``pt_sha256``} (T17w: the served t15c): a full, non-smoke checkpoint of that arm trained under that declaration,
+  refused unless its sha256 equals the pin; loaded at its own size with its standardization, as ``reference``;
+* ``grow``: with ``init_from: reference``, appends that many encoder layers whose attention output projection and second
   feed-forward linear start at zero, so the grown net computes exactly the reference at step 0 (pre-norm
   residual blocks; issue #92, the zero-init expansion borrowed from Qatan's method);
 * ``phase``: per-root 0/1 flag added to the global token through a learned vector (S1); served rows are phase 0;
@@ -181,6 +184,11 @@ def arm_spec(cfg, name):
         raise ValueError(f'{name}: undeclared keys {sorted(unknown)}')
     if any(r not in cfg['roots'] for r in spec['data']):
         raise ValueError(f'{name}: data root not declared')
+    if spec.get('init_from') not in (None, 'reference', 'init'):
+        raise ValueError(f'{name}: init_from must be reference or init')
+    if spec.get('init_from') == 'init' and (spec.get('size') or not all(
+            (cfg.get('init') or {}).get(k) for k in ('arm', 'declaration', 'pt', 'pt_sha256'))):
+        raise ValueError(f'{name}: init_from init needs a pinned init block (arm, declaration, pt, pt_sha256) and no size')
     if spec.get('grow') and (spec.get('init_from') != 'reference' or spec.get('size')):
         raise ValueError(f'{name}: grow needs init_from reference and no size override')
     if any(r not in spec['data'] or int(n) <= 0 for r, n in spec.get('sample', {}).items()):
@@ -224,6 +232,8 @@ def check_roots(cfg, runs, names):
                 raise ValueError(f'{name}: a pin binds the arrays digest or the game and test id digests')
             if 'arrays_sha256' in pin and sealed.get('arrays_sha256') != pin['arrays_sha256']:
                 raise ValueError(f'{name}: shard arrays differ from the pinned dataset digest')
+            if 'done_sha256' in pin and sha256(done) != pin['done_sha256']:
+                raise ValueError(f'{name}: {done} differs from the pinned DONE.json digest')
             # a root predeclared before conversion (placement-oh) pins its game set instead of its unknown digest
             for key in ('game_ids_sha256', 'test_ids_sha256'):
                 if key in pin and sealed.get(key) != pin[key]:
@@ -356,6 +366,26 @@ def step0_parity(torch, cfg, reference, net, runs, device):
     return out
 
 
+def init_sha256(cfg, spec):
+    """The pinned sha256 of the checkpoint an arm starts from, or None for a scratch arm."""
+    return {'reference': (cfg.get('reference') or {}).get('pt_sha256'),
+            'init': (cfg.get('init') or {}).get('pt_sha256')}.get(spec.get('init_from'))
+
+
+def load_init(torch, cfg, runs):
+    """The declared ``init`` checkpoint: refused unless its sha256 equals the pin and it is a full, non-smoke
+    checkpoint of the named arm trained under the named declaration (byte-equal config)."""
+    init = cfg['init']
+    path = Path(runs) / init['pt']
+    if sha256(path) != init['pt_sha256']:
+        raise ValueError(f'{path} differs from the pinned init checkpoint (init.pt_sha256)')
+    saved = torch.load(path, weights_only=False, map_location='cpu')
+    decl = json.loads((ROOT / 'experiments' / init['declaration']).read_text())
+    if saved.get('value_arm') != init['arm'] or saved.get('config') != decl or saved.get('smoke'):
+        raise ValueError(f'{path} is not a full {init["arm"]} checkpoint trained under {init["declaration"]}')
+    return saved
+
+
 def init_net(torch, cfg, spec, runs, board, use_phase=False):
     """(net, reference checkpoint or None, size) for one arm, on the CPU, before any optimizer step.
 
@@ -363,7 +393,10 @@ def init_net(torch, cfg, spec, runs, board, use_phase=False):
     the reference's own saved size, so a deeper reference (OH2: t12b, 6 layers after its T12 growth) loads exactly
     as saved, with no re-growth; with ``grow`` it appends zero-initialized layers to the reference's depth."""
     size, reference = spec.get('size'), None
-    if spec.get('init_from') == 'reference':
+    if spec.get('init_from') == 'init':
+        reference = load_init(torch, cfg, runs)
+        size = reference.get('size')
+    elif spec.get('init_from') == 'reference':
         ref_path = Path(runs) / cfg['reference']['pt']
         if sha256(ref_path) != cfg['reference']['pt_sha256']:
             raise ValueError('reference checkpoint differs from the declared served checkpoint')
@@ -448,7 +481,7 @@ def train(args, cfg):
     publish(path, lambda tmp: torch.save({
         'arm': 'tiles', 'value_arm': args.arm, 'state': best[2], 'mean': mean, 'sd': sd, 'size': size,
         'epoch': best[1], 'val_bce': best[0], 'config': cfg, 'train': ident, 'params': params, 'smoke': smoke,
-        'init_from_sha256': cfg['reference']['pt_sha256'] if reference is not None else None,
+        'init_from_sha256': init_sha256(cfg, spec) if reference is not None else None,
         'step0_parity': parity, 'peak_rss_bytes': peak_rss(),
         'provenance': provenance(), **storage}, tmp))
     return {'arm': args.arm, 'fit_rows': len(fit_rows), 'selection_val_rows': len(val_rows), 'chosen_epoch': best[1],

@@ -1,0 +1,49 @@
+{
+ "kind": "openhex-arena",
+ "name": "value-swap-t17-r15-gs",
+ "status": "predeclared",
+ "status_note": "Runs only after value-swap-t17-r15-dev.json is finalized and 'ready' (t17 passed its offline gate, export pinned); then status becomes 'ready' with the same control resolution (control_rule there). The arena refuses any status but 'ready'.",
+ "role": "external-descriptive",
+ "stage": "F-gs of value-swap-t17-r15-dev (reported only): the t17 release seat vs the control release seat, each against three GoodSettler-approx seats",
+ "declared": "2026-12-14, with value-swap-t17-r15-dev.json, before any game.",
+ "decision": "Jerry 2026-12-14: GoodSettler data unlocks on the strength check, but the GoodSettler out-of-sample fidelity check (bar 0.90, https://github.com/jerryyyu/catan-ai/pull/452#issuecomment-7708059020) still gates using GoodSettler as a gate field. Until it passes this field is reported only; this config has no gates.",
+ "companion_of": "value-swap-t17-r15-dev.json",
+ "seeds": [
+  17310000,
+  1024
+ ],
+ "seed_check": "Inside the free gap 17304104-19809999 of the 2026-12-14 batched scan recorded in value-swap-t17-r15-dev.json (0 overlaps). Rerun scripts/check_seed_blocks.py before launch.",
+ "max_actions": 5000,
+ "matchups": [
+  {
+   "name": "gs-arm",
+   "candidate": "plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t17",
+   "opponents": [
+    "plugin:tools.openhex.goodsettler:make:uniform",
+    "plugin:tools.openhex.goodsettler:make:uniform",
+    "plugin:tools.openhex.goodsettler:make:uniform"
+   ]
+  },
+  {
+   "name": "gs-ctl",
+   "candidate": "plugin:scripts.value_swap_seat:make_r15_seat:checkpoints/value-t15c",
+   "opponents": [
+    "plugin:tools.openhex.goodsettler:make:uniform",
+    "plugin:tools.openhex.goodsettler:make:uniform",
+    "plugin:tools.openhex.goodsettler:make:uniform"
+   ]
+  }
+ ],
+ "reported": {
+  "field": "F-gs",
+  "candidate": "gs-arm",
+  "control": "gs-ctl",
+  "read": "scripts/openhex_arena.py --pair runs/value-swap-t17-r15-gs-v1/gs-arm.json runs/value-swap-t17-r15-gs-v1/gs-ctl.json: seed-clustered paired lift and LCB, read against the F-crl bar (point >= +1.5 pp, LCB > 0) for description only; never gates."
+ },
+ "precision": "float64 NumPy for every seat (an external-descriptive config has no tiles binding; scripts/openhex_arena.bind_tiles refuses tiles fields outside DEV). Candidate and control share precision, so the pairing is like for like; it differs from the float32 DEV screen.",
+ "control_rule": "Same as value-swap-t17-r15-dev.json control_rule: gs-ctl's stem becomes checkpoints/value-t16 if that resolves to t16.",
+ "local_install": "checkpoints/u158.npz, value_tiles_va_t12s.npz, value_tiles_va_p1.npz, value-t15c.npz (or value-t16.npz) and value-t17.npz with metas; the GoodSettler venv and weights at runs/external/good-settler (tools/openhex/GOODSETTLER.md); the local OpenHex reference.",
+ "launch": "uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- env PYTHONHASHSEED=0 uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_arena.py --config experiments/value-swap-t17-r15-gs.json --out runs/value-swap-t17-r15-gs-v1 --workers 30",
+ "cost": "2 matchups x 1024 seeds x 4 rotations = 8,192 games; GoodSettler seats ~3-4 ms per decision on CPU, R15 seats dominate.",
+ "note": "Predeclared 2026-12-14. Descriptive only."
+}
