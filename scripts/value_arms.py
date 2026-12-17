@@ -26,7 +26,9 @@ are identical to the float16 path; only resident memory changes. Without ``stora
 
 An arm may set ``encoder: v3`` (experiments/value-t16v3.json): its roots must be encoder-v3 shards (their DONE.json
 config records ``encoder: v3``), the net is ``tiles_v3.make_net_v3`` (the tiles recipe with v3 token routing) and the
-symmetry gather is ``tiles_v3.symmetry_index_v3``; it takes no ``init_from``, ``grow`` or ``phase``. Without
+symmetry gather is ``tiles_v3.symmetry_index_v3``; it takes no ``grow`` or ``phase``, and ``init_from: init`` only
+from an encoder-v3 checkpoint (the learning loop's warm start). Under ``--stream`` a v3 arm also reads producer roots
+that store v2 rows plus the 19 ``ctx`` integers (scripts/v3_columns.py rebuilds the v3 rows bit for bit). Without
 ``encoder`` (or with ``v2``) every path is unchanged.
 
 A root may declare its own ``validation_games`` (default ``common``'s), for roots with few games (OpenHex).
@@ -206,8 +208,8 @@ def arm_spec(cfg, name):
         raise ValueError(f'{name}: sample names a root it does not train on, or a non-positive count')
     if encoder_of(spec) not in ('v2', 'v3'):
         raise ValueError(f'{name}: unknown encoder {spec["encoder"]!r}')
-    if encoder_of(spec) == 'v3' and (spec.get('init_from') or spec.get('grow') or spec.get('phase')):
-        raise ValueError(f'{name}: an encoder-v3 arm takes no init_from, grow or phase')
+    if encoder_of(spec) == 'v3' and (spec.get('init_from') not in (None, 'init') or spec.get('grow') or spec.get('phase')):
+        raise ValueError(f'{name}: an encoder-v3 arm takes no grow or phase, and warm-starts only from init')
     return {**cfg['common'], **spec.get('common', {})}, spec
 
 
@@ -434,9 +436,14 @@ def init_net(torch, cfg, spec, runs, board, use_phase=False):
             size = {**(reference.get('size') or {}), 'layers': base_layers + int(spec['grow'])}
         elif size is None:
             size = reference.get('size')
-    if encoder_of(spec) == 'v3':
+    if encoder_of(spec) == 'v3':   # the learning loop's v3 warm start: init must be an encoder-v3 checkpoint
         import tiles_v3
-        return tiles_v3.make_net_v3(torch, size=size), None, size
+        if reference is not None and reference.get('encoder') != 'v3':
+            raise ValueError('an encoder-v3 arm warm-starts only from an encoder-v3 init checkpoint')
+        net = tiles_v3.make_net_v3(torch, size=size)
+        if reference is not None:
+            net.load_state_dict(reference['state'])
+        return net, reference, size
     net = ab.make_net(torch, 'tiles', board, size=size, phase=use_phase)
     if reference is not None:
         if spec.get('grow'):

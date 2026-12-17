@@ -59,7 +59,12 @@ def value_rows(rng, seeds, rows_per_game, width, dup=0., frac=40):
             'lineup': lineup}
 
 
-def search_rows(rng, seeds, decisions_per_game, plans_per_decision, width, teacher_share=.05):
+V3_CONTEXT = {'played': [[0, 0, 0]] * 4, 'phase': 'actions', 'rolled': True, 'played_development': False,
+              'free_roads': 0, 'offer': None, 'pending_vertex': None, 'bought': [0] * 5, 'root_own': None,
+              'root_knights': None}
+
+
+def search_rows(rng, seeds, decisions_per_game, plans_per_decision, width, teacher_share=.05, v3=False):
     """Arrays and sidecar lines of one search shard (``write_search`` layout)."""
     xs, meta, plans, lines = [], [], [], []
     for g in seeds:
@@ -81,7 +86,7 @@ def search_rows(rng, seeds, decisions_per_game, plans_per_decision, width, teach
                 row = np.repeat(base[None], r, 0)
                 row[:, rng.integers(0, width, (r,))] = rng.integers(0, 4, r).astype(np.float16)
                 xs.append(row)
-                meta.extend((g, d, p, w) for w in ([1.] if r == 1 else [.5, .3, .2]))
+                meta.extend((g, d, p, w) for w in ([0. if p < 0 else 1.] if r == 1 else [.5, .3, .2]))   # root: weight 0
                 n_rows += r
             for i in range(k):
                 plans.append((g, d, i, int(first[i]), raw[i], 0., prior[i], final[i], i == chosen, False))
@@ -89,7 +94,8 @@ def search_rows(rng, seeds, decisions_per_game, plans_per_decision, width, teach
                 plans.append((g, d, k + j, int(n_first + j), v, np.nan, np.nan, np.nan, False, True))
             lines.append(json.dumps({'schema': 'catan-search-record-v1', 'game': int(g), 'decision': d, 'seat': d % 4,
                                      'turn': d // 4, 'kind': 'plan', 'contested': True, 'chosen': chosen,
-                                     'encoder': 'v2', 'v3_context': None, 'prior_source': 'search',
+                                     'encoder': 'v3' if v3 else 'v2', 'v3_context': V3_CONTEXT if v3 else None,
+                                     'prior_source': 'search',
                                      'teacher': {'plans': [{'raw': float(v)} for v in t_raw]} if teach else None},
                                     sort_keys=True, separators=(',', ':')))
     cols = list(zip(*plans))
@@ -139,7 +145,7 @@ def write_root(out, name, *, train_games, test_games, shard_games, rows_per_game
                 (d / 'search').mkdir(exist_ok=True)
                 s_arrays, lines = search_rows(rng, seeds, search['decisions_per_game'],
                                               search['plans_per_decision'], search.get('width', 1324),
-                                              search.get('teacher_share', .05))
+                                              search.get('teacher_share', .05), search.get('v3', False))
                 with (d / 'search' / f'{stem}.npz').open('xb') as f:
                     np.savez_compressed(f, **s_arrays)
                 buf = io.BytesIO()

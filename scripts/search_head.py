@@ -117,8 +117,9 @@ def read_search_shard(root, key, split, with_x=True, with_lines=False):
         x = arrays['x']
         if x.dtype != np.float16 or x.ndim != 2 or (n_rows and not np.isfinite(x).all()):
             raise ValueError(f'{stem}: malformed search shard, x must be finite float16 rows')
-    if not (np.isfinite(arrays['weight']).all() and (arrays['weight'] > 0).all()):
-        raise ValueError(f'{stem}: malformed search shard, row weights must be finite and positive')
+    w, root_row = arrays['weight'], arrays['plan'] < 0   # the root row (plan -1) is written with weight 0
+    if not (np.isfinite(w).all() and (w[~root_row] > 0).all() and (w[root_row] >= 0).all()):
+        raise ValueError(f'{stem}: malformed search shard, plan-row weights must be finite and positive')
     lo, hi = root.seeds(key, split)
     for k in ('game', 'p_game'):
         if len(arrays[k]) and (arrays[k].min() < lo or arrays[k].max() > hi):
@@ -376,21 +377,31 @@ class Trunk:
             from encoding_v3 import Context, extend
         except ImportError as exc:
             raise ValueError('a v3 trunk on v2 search rows needs encoding_v3 (claude/release-19)') from exc
-        ctx = {}
+        ctx, texts = {}, {}
         for line in arrays['lines']:
             rec = json.loads(line)
-            ctx[(rec['game'], rec['decision'])] = rec.get('v3_context')
-        out = np.empty((len(arrays['x']), 1797), np.float16)
+            c = rec.get('v3_context')
+            if c is not None:   # decisions sharing a context share one extend call
+                ctx[(rec['game'], rec['decision'])] = texts.setdefault(json.dumps(c, sort_keys=True), len(texts))
         keys = np.stack([arrays['game'], arrays['decision']], 1)
-        _, start, inv = np.unique(keys, axis=0, return_index=True, return_inverse=True)
-        for k, s in enumerate(start):
-            c = ctx.get((int(keys[s, 0]), int(keys[s, 1])))
-            if c is None:
-                raise ValueError('a decision without its v3 context')
-            c = {f: tuple(map(tuple, v)) if f == 'played' else (tuple(v) if isinstance(v, list) else v) for f, v in c.items()}
-            m = inv.ravel() == k
-            out[m] = np.asarray(extend(arrays['x'][m], Context(**c)), np.float32).astype(np.float16)
+        uniq, inv = np.unique(keys, axis=0, return_inverse=True)
+        try:
+            which = np.asarray([ctx[(int(g), int(d))] for g, d in uniq], np.int64)[inv.ravel()]
+        except KeyError as exc:
+            raise ValueError(f'a decision without its v3 context: {exc}') from None
+        out = np.empty((len(arrays['x']), 1797), np.float16)
+        names = list(texts)
+        order = np.argsort(which, kind='stable')
+        cuts = np.flatnonzero(np.diff(which[order])) + 1
+        for m in np.split(order, cuts) if len(order) else ():
+            c = Context(**{f: _tuples(v) for f, v in json.loads(names[which[m[0]]]).items()})
+            out[m] = np.asarray(extend(arrays['x'][m], c), np.float64).astype(np.float16)
         return out
+
+
+def _tuples(v):
+    """JSON lists back to the tuples ``encoding_v3.Context`` holds (played, bought, offer, root_own)."""
+    return tuple(_tuples(e) for e in v) if isinstance(v, list) else v
 
 
 def make_head(torch, d):
@@ -514,9 +525,10 @@ def train(args, cfg):
     counts, stats, probe = {}, {'decisions': 0, 'kept': 0, 'dropped': dict.fromkeys(DROPS, 0),
                                 'sources': dict.fromkeys(SOURCES, 0), 'prior_masked': 0}, None
     for rk in keys:
-        arrays = read_search_shard(roots[rk[0]], rk[1], 'train', with_x=probe is None)
-        if probe is None:
-            probe = np.asarray(arrays['x'][:r['probe_rows']])
+        arrays = read_search_shard(roots[rk[0]], rk[1], 'train', with_x=probe is None,
+                                   with_lines=probe is None and trunk.encoder == 'v3')
+        if probe is None:   # the trunk's own input rows (v3: rebuilt from the record contexts)
+            probe = np.asarray(trunk.rows(arrays)[:r['probe_rows']])
         m = build_menus(arrays, r['temperature'])
         counts[rk] = (int((m.game < hold).sum()), int((m.game >= hold).sum()))
         for k in ('decisions', 'kept', 'prior_masked'):
@@ -690,8 +702,8 @@ def gate(args, cfg):
     for rt, s in zip(roots, blob['search_roots']):
         if rt.seal != s['seal_sha256']:
             raise ValueError(f'{rt.dirs[0]}: search root seal changed since training')
-    first = read_search_shard(roots[0], roots[0].shards('train')[0], 'train')
-    probe = np.asarray(first['x'][:blob['probe_rows']])
+    first = read_search_shard(roots[0], roots[0].shards('train')[0], 'train', with_lines=trunk.encoder == 'v3')
+    probe = np.asarray(trunk.rows(first)[:blob['probe_rows']])
     logits = trunk.logits(probe)
     identity = {'trunk_pt_sha256_equal': trunk.sha == blob['trunk']['pt_sha256'],
                 'probe_rows_equal': hashlib.sha256(probe.tobytes()).hexdigest() == blob['probe_sha256'],

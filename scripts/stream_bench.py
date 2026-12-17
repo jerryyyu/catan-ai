@@ -55,7 +55,6 @@ def value_cfg(work, name, dirs, decl, validation_games):
 def phase_loader(a):
     import numpy as np
     import row_stream as rs
-    import value_arms as va
     import value_stream as vs
     cfg = json.loads(Path(a.cfg).read_text())
     names = ['v3w']

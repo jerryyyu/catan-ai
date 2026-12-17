@@ -37,18 +37,15 @@ def encoder_of(spec):
 
 def row_view(spec):
     """Rows as the arm's net reads them. v2 arms and v3 roots that store v3 rows read ``x`` as is; a v3 arm on a
-    producer root that stores v2 rows plus the 19 public-context integers (``ctx``) needs the column adapter
-    ``encoding_v3.extend_columns`` (not on this branch yet: refused, never guessed)."""
+    producer root (PR #534) that stores v2 rows plus the 19 public-context integers (``ctx``) is rebuilt in the
+    loader by ``v3_columns.extend_columns`` (bit-identical to ``encoding_v3.extend``; tests/test_v3_columns.py)."""
     def view(arrays):
         x = arrays['x']
         if encoder_of(spec) == 'v3' and x.shape[1] != 1797:
             if 'ctx' not in arrays:
                 raise ValueError('an encoder-v3 arm needs v3 rows or v2 rows with ctx columns')
-            try:
-                from encoding_v3 import extend_columns
-            except ImportError as exc:
-                raise ValueError('v3 from ctx columns needs encoding_v3.extend_columns (not on this branch)') from exc
-            x = np.asarray(extend_columns(x, arrays['ctx']), np.float32).astype(np.float16)
+            from v3_columns import extend_columns
+            x = extend_columns(x, arrays['ctx'])
         return x
     return view
 
@@ -61,10 +58,9 @@ def stream_spec(cfg, arm):
     names = rs.arm_roots(cfg, raw)
     view = {**{k: v for k, v in cfg.items() if k != 'new_root'}, 'roots': rs.declared_roots(cfg),
             'arms': {**cfg['arms'], arm: {**raw, 'data': names}}}
-    for key in ('require_all_rows', 'encoder'):   # stream-only keys (v3 arms: claude/release-19 extends arm_spec)
-        view['arms'][arm].pop(key, None)
+    view['arms'][arm].pop('require_all_rows', None)   # stream-only key
     common, spec = va.arm_spec(view, arm)
-    return common, {**spec, **{k: raw[k] for k in ('require_all_rows', 'encoder') if k in raw}}, names, view
+    return common, {**spec, **{k: raw[k] for k in ('require_all_rows',) if k in raw}}, names, view
 
 
 def check_request(args, cfg, spec, selection):
@@ -155,13 +151,13 @@ def identities(roots, plans):
     return out
 
 
-def fill_group(roots, group, view, int_cols, compact, phase_of, weight_of, workers):
+def fill_group(roots, group, view, int_cols, compact, phase_of, weight_of, workers, encoder='v2', processes=0):
     """One group's fit rows in a fresh buffer: (x, y, phase, weight, [(plan, local fit rows, buffer slice)])."""
     total = sum(int(p.fit.sum()) for p in group)
     x = None
     y, ph, wt = np.empty(total, np.uint8), np.empty(total, np.float32), np.empty(total, np.float32)
     spans, at = [], 0
-    for plan, arrays in rs.read_group(roots, group, workers, None):
+    for plan, arrays in rs.read_group(roots, group, workers, None, encoder, processes):
         local = np.flatnonzero(plan.fit)
         rows = view(arrays)[local]
         if x is None:
@@ -198,7 +194,8 @@ def train_stream(args, cfg):
     view = row_view(spec)
     pre = Prepass(view_cfg, names, view, compact, scratch=reference is None)
     started = time.monotonic()
-    plans, passes = rs.scan(view_cfg, roots, names, selection, visit=pre, read_workers=args.read_workers)
+    plans, passes = rs.scan(view_cfg, roots, names, selection, visit=pre, read_workers=args.read_workers,
+                            encoder=encoder_of(spec), processes=args.view_workers)
     rs.check_sealed_rows(roots, plans)
     scan_s = time.monotonic() - started
     if encoder_of(spec) == 'v3':
@@ -245,7 +242,7 @@ def train_stream(args, cfg):
         for group in plan_groups:
             t0 = time.monotonic()
             x, y, ph, wt, spans = fill_group(roots, group, view, int_cols, compact, phase_of, weight_of,
-                                             args.read_workers)
+                                             args.read_workers, encoder_of(spec), args.view_workers)
             max_group_rows = max(max_group_rows, len(y))
             t1 = time.monotonic()
             yt, pt_, wtt = (torch.from_numpy(a.astype(np.float32)) for a in (y, ph, wt))
@@ -291,6 +288,7 @@ def train_stream(args, cfg):
     stream = {'selection': selection.record(), 'require_all_rows': require, 'groups': groups,
               'buffer_rows': args.buffer_rows, 'max_group_rows': int(max_group_rows),
               'group_shuffle': not args.no_group_shuffle, 'read_workers': args.read_workers,
+              'view_workers': args.view_workers,
               'shuffle': 'per-root seeded shard permutation dealt round-robin into K groups, seeded group order, '
                          'torch.randperm over each group buffer (row_stream module docstring)',
               'pins': pins, 'rows': rs.per_root_counts(plans), 'coverage': coverage,
@@ -326,4 +324,6 @@ def add_arguments(parser):
     g.add_argument('--stream-groups', type=int, default=None, help='K groups (default from --buffer-rows)')
     g.add_argument('--no-group-shuffle', action='store_true', help='canonical contiguous groups (parity tests)')
     g.add_argument('--read-workers', type=int, default=4, help='shards inflated ahead in threads')
+    g.add_argument('--view-workers', type=int, default=0,
+                   help='processes that read and rebuild v3 rows from ctx (compute-bound; 0: in the read threads)')
     g.add_argument('--max-shards', type=int, default=None, help='smoke only (per root)')

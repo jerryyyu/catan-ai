@@ -333,7 +333,7 @@ def validation_mask(root, cfg, games):
     return games >= lo + n - k
 
 
-def scan(cfg, roots, names, selection, visit=None, read_workers=1, width=None):
+def scan(cfg, roots, names, selection, visit=None, read_workers=1, width=None, encoder='v2', processes=0):
     """One verifying pass over every train shard of every root: the per-shard ``ShardPlan`` list (canonical order).
 
     ``visit(plan, arrays)`` is called per shard in canonical order (after selection is final when ``dedup`` is off;
@@ -360,7 +360,7 @@ def scan(cfg, roots, names, selection, visit=None, read_workers=1, width=None):
     plans = []
     if selection.dedup:
         seen = []
-        for name, key, arrays in _read_all(roots, keys, read_workers, width):
+        for name, key, arrays in _read_all(roots, keys, read_workers, width, encoder, processes):
             val, fit, dropped = masks(name, key, arrays)
             k = row_keys(arrays['x'], arrays['y'])
             seen.append(k[fit])
@@ -380,12 +380,12 @@ def scan(cfg, roots, names, selection, visit=None, read_workers=1, width=None):
             p.fit[where[~sel]] = False
         passes['dedup_s'] = time.monotonic() - started
         if visit is not None:
-            for p, (_, _, arrays) in zip(plans, _read_all(roots, keys, read_workers, width)):
+            for p, (_, _, arrays) in zip(plans, _read_all(roots, keys, read_workers, width, encoder, processes)):
                 if arrays['digest'] != p.digest:
                     raise ValueError(f'{p.label}: shard changed between passes')
                 visit(p, arrays)
     else:
-        for name, key, arrays in _read_all(roots, keys, read_workers, width):
+        for name, key, arrays in _read_all(roots, keys, read_workers, width, encoder, processes):
             val, fit, dropped = masks(name, key, arrays)
             p = ShardPlan(name, key, len(arrays['y']), val, fit, dropped, 0, arrays['digest'])
             plans.append(p)
@@ -395,33 +395,53 @@ def scan(cfg, roots, names, selection, visit=None, read_workers=1, width=None):
     return plans, passes
 
 
-def _read_all(roots, keys, workers, width):
+def read_view(root, key, split, width=None, encoder='v2'):
+    """``read_shard`` plus the arm's row view: an encoder-v3 read of a producer shard (v2 rows + ``ctx``) returns
+    ``x`` already rebuilt as v3 rows (``v3_columns.extend_columns``; the loader's costly step, ~26k rows/s per core
+    at best, so it runs in worker processes when ``processes`` > 0)."""
+    arrays = read_shard(root, key, split, width=width)
+    if encoder == 'v3' and arrays['x'].shape[1] != 1797:
+        if 'ctx' not in arrays:
+            raise ValueError(f'{root.name}/{key[1]}: an encoder-v3 arm needs v3 rows or v2 rows with ctx columns')
+        from v3_columns import extend_columns
+        arrays['x'] = extend_columns(arrays['x'], arrays['ctx'])
+    return arrays
+
+
+def _read_all(roots, keys, workers, width, encoder='v2', processes=0):
     """Yield (root name, key, arrays) in ``keys`` order, reading up to ``workers`` shards ahead in threads (zlib
-    inflation releases the GIL); at most ``workers`` + 1 shards are resident."""
-    if workers <= 1:
+    inflation releases the GIL), or in ``processes`` worker processes when the view is compute-bound (v3 rebuild);
+    at most ``max(workers, processes)`` + 1 shards are resident."""
+    ahead = max(workers, processes)
+    if ahead <= 1:
         for name, key in keys:
-            yield name, key, read_shard(roots[name], key, 'train', width=width)
+            yield name, key, read_view(roots[name], key, 'train', width, encoder)
         return
-    from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(workers) as pool:
+    import concurrent.futures as cf
+    if processes > 0:
+        import multiprocessing
+        pool = cf.ProcessPoolExecutor(processes, mp_context=multiprocessing.get_context('spawn'))
+    else:
+        pool = cf.ThreadPoolExecutor(workers)
+    with pool:
         pending = []
         it = iter(keys)
         for name, key in it:
-            pending.append((name, key, pool.submit(read_shard, roots[name], key, 'train', (), width)))
-            if len(pending) >= workers:
+            pending.append((name, key, pool.submit(read_view, roots[name], key, 'train', width, encoder)))
+            if len(pending) >= ahead:
                 break
         while pending:
             name, key, fut = pending.pop(0)
             nxt = next(it, None)
             if nxt is not None:
-                pending.append((*nxt, pool.submit(read_shard, roots[nxt[0]], nxt[1], 'train', (), width)))
+                pending.append((*nxt, pool.submit(read_view, roots[nxt[0]], nxt[1], 'train', width, encoder)))
             yield name, key, fut.result()
 
 
-def read_group(roots, plans, workers, width):
+def read_group(roots, plans, workers, width, encoder='v2', processes=0):
     """Yield (plan, arrays) for ``plans`` in order (threaded read-ahead as ``scan``)."""
     by = {(p.root, p.key): p for p in plans}
-    for name, key, arrays in _read_all(roots, [(p.root, p.key) for p in plans], workers, width):
+    for name, key, arrays in _read_all(roots, [(p.root, p.key) for p in plans], workers, width, encoder, processes):
         p = by[(name, key)]
         if arrays['digest'] != p.digest:
             raise ValueError(f'{p.label}: shard changed since the scan')
