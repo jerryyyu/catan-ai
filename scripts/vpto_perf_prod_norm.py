@@ -80,6 +80,10 @@ def _kernel(blob=None):
             # Load the exact verified bytes, never reopen a mutable input path.
             path.write_bytes(blob)
         fn = ctypes.CDLL(str(path)).normalize
+    return _configure(fn)
+
+
+def _configure(fn):
     ptr = ctypes.c_void_p
     fn.argtypes = [ctypes.c_size_t, ptr, ptr, ptr, ctypes.c_double, ptr]
     fn.restype = None
@@ -94,8 +98,10 @@ def normalized_value(net, *, verify=True, prebuilt=None):
         blob = Path(path).read_bytes()
         if _tag(blob) != expected:
             raise ValueError('unqualified LayerNorm artifact')
-    fn = _kernel(blob)
+    return _bind_norm(local, net, _kernel(blob), verify)
 
+
+def _bind_norm(local, net, fn, verify):
     def norm(h, name):
         w, b = net.w[name + '.weight'], net.w[name + '.bias']
         if h.dtype != np.float64 or h.shape[-1:] != (128,) or any(
