@@ -152,7 +152,7 @@ def combined_value(net, *, verify=True):
     layers = [_layer(net, i) for i in range(4)]
     lib = _kernel()
 
-    def forward(x):
+    def forward(x, ids=None):
         n = len(x)
         if not 0 < n <= 1024:
             raise ValueError('expected 1 to 1024 serving rows')
@@ -167,6 +167,11 @@ def combined_value(net, *, verify=True):
         h += model.embed
         if h.dtype != np.float64 or h.shape != (n, 24, 128):
             raise ValueError('invalid v3 token layout')
+        # Preserve batch shape through the global projection. A one-row
+        # projection may use GEMV and change the last bits of the score.
+        if ids is not None:
+            h = h[ids]
+            n = len(ids)
         h = np.require(h, requirements=['C', 'A', 'W', 'E']).reshape(-1)
         q, s, t, a, y, f = [np.empty(n * 24 * k) for k in [384, 96, 128, 128, 128, 256]]
         qp, sp, tp, ap, fp = [z.ctypes.data for z in (q, s, t, a, f)]
@@ -179,10 +184,36 @@ def combined_value(net, *, verify=True):
             lib.after(n, width, keep, h.ctypes.data, w, qp, sp, tp, ap, y.ctypes.data, fp, model._ln_eps)
             h, y = y, h
         last = h[: n * keep * 128].reshape(n, keep, 128)[:, -1]
+        if ids is not None:
+            # Restore the original head shape for the same reason. No
+            # omitted score is returned or exposed to the caller.
+            full = np.zeros((len(x), 128), dtype=last.dtype)
+            full[ids] = last
+            last = full
         scores = model._lin(model._ln(last, 'norm'), 'head')[:, 0]
-        if verify and scores.tobytes() != net._numpy_forward_standardized(x).tobytes():
-            raise ArithmeticError('combined v3 score bytes differ')
+        if ids is not None:
+            scores = scores[ids]
+        if verify:
+            ref = net._numpy_forward_standardized(x)
+            if ids is not None:
+                ref = ref[ids]
+            if scores.tobytes() != ref.tobytes():
+                raise ArithmeticError('combined v3 score bytes differ')
         return scores
 
-    model._numpy_forward_standardized = forward
+    def selected_logits(rows, indices):
+        """Score the baseline and a sorted subset of this recipient's trade rows."""
+        ids = list(indices)
+        if (
+            not ids
+            or any(type(i) is not int for i in ids)
+            or ids[0] != 0
+            or ids[-1] >= len(rows)
+            or any(a >= b for a, b in zip(ids, ids[1:]))
+        ):
+            raise ValueError('expected increasing row indices starting at zero')
+        return forward(model.standardize(rows), None if len(ids) == len(rows) else ids)
+
+    model.selected_logits = selected_logits
+    model._numpy_forward_standardized = lambda x: forward(x)
     return model

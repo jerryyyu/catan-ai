@@ -36,3 +36,23 @@ def test_exact_private_encoder(fixture, monkeypatch):
     monkeypatch.setattr(net, '_numpy_forward_standardized', lambda x: np.zeros(len(x)))
     with pytest.raises(ArithmeticError, match='score bytes'):
         checked.logits(rows[:3])
+
+
+@pytest.mark.skipif(sys.platform != 'darwin' or not shutil.which('cc'), reason='Apple Accelerate required')
+def test_selected_recipient_scores(fixture, monkeypatch):
+    net, rows = fixture
+    checked, timed = combined_value(net), combined_value(net, verify=False)
+    rows.flags.writeable = False
+    for x in (rows[:17], rows[::-2], rows[[3, 2, 3, 2]]):
+        ref = net.logits(x)
+        for ids in ([0], [0, len(x) - 1], [0, 1, 3], range(len(x))):
+            for m in (checked, timed):
+                got = m.selected_logits(x, ids)
+                assert got.shape == (len(ids),) and got.tobytes() == ref[list(ids)].tobytes()
+    assert 'selected_logits' not in vars(net)
+    for ids in ([], [-1], [1], [0, 0], [0, 3, 2], [0, 64], [False], [0, 1.0]):
+        with pytest.raises(ValueError, match='indices'):
+            timed.selected_logits(rows, ids)
+    monkeypatch.setattr(net, '_numpy_forward_standardized', lambda x: np.zeros(len(x)))
+    with pytest.raises(ArithmeticError, match='score bytes'):
+        checked.selected_logits(rows, [0, 3])
