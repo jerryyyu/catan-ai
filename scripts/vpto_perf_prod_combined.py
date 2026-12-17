@@ -92,6 +92,8 @@ void after(int n, int width, int keep, double *h, double **w, double *qkv,
 
 _FLAGS = (
     '-dynamiclib',
+    # Keep the random build directory out of LC_ID_DYLIB, the UUID and the signature.
+    '-Wl,-install_name,@rpath/catan_v3_combined.dylib',
     '-O3',
     '-fPIC',
     '-fno-fast-math',
