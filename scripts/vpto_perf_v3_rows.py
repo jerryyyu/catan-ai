@@ -54,12 +54,66 @@ def make_native_planner(arg, rng, *, build_dir, verify=False):
     return bot
 
 
-def make_setup_planner(arg, rng, *, build_dir, verify=False):
+def make_setup_planner(arg, rng, *, build_dir, verify=False, reuse_p1=False, rotations=None):
     """Add native setup rows and global P1 on a fresh offline v3 planner.
 
-    Preserve the per-decision P1 batch boundaries. The placement value
+    By default preserve per-decision P1 batch boundaries. With reuse_p1,
+    carry only the preceding settlement rollout menus into its paired road. The placement value
     input stays float64 until after the v3 features have been computed.
     """
+    bot = make_native_planner(arg, rng, build_dir=build_dir, verify=verify)
+    return _placement(bot, build_dir, reuse_p1, rotations, v3=True)
+
+
+def make_v2_opponent(rng, *, build_dir, rotations=None):
+    from copy import copy
+    from scripts import value_swap_seat as vs
+    from scripts.vpto_perf_picker import accelerated_class
+    from scripts.vpto_perf_v3 import global_forward
+
+    bot = vs.make_planner('checkpoints/value-t15c', rng, base=vs.FACTORY_BASES['make_r16_vp_to_seat'])
+    bot.__class__ = accelerated_class(type(bot))
+    value = copy(bot.net)
+    if value is bot.net:
+        raise TypeError('cannot isolate value model')
+    bot.net = global_forward(value)
+    return _placement(bot, build_dir, False, rotations, v3=False)
+
+
+class PlacementRotations:
+    """Serial four-rotation scope. Only reuse complete deterministic lookaheads."""
+    def __init__(self):
+        self.entries = {}
+        self.hits = self.calls = 0
+
+    def resolve(self, bot, view, seat, v3, params, compute):
+        import pickle
+        from copy import deepcopy
+
+        if seat != view.seat or self.calls >= 64:
+            raise ValueError('wrong observer or exhausted four-rotation scope')
+        self.calls += 1
+        world = bot._world(view)
+        world.setup_index = view.setup_index
+        world.pending_setup_vertex = view.pending_setup_vertex
+        legal = view.legal_actions(seat)
+        nets = (bot.setup_net, bot.net.inner if v3 else bot.net)
+        identity = tuple((n.meta['npz_sha256'], n.dtype_name, n._native_mod.forward_global_f32) for n in nets)
+        ctx = bot.net.rows.reference.ctx if v3 else None
+        key = (seat, params, identity, ctx, pickle.dumps((world, legal), protocol=5))
+        if key in self.entries:
+            self.hits += 1
+            action = deepcopy(self.entries[key])
+            diag = {}
+        else:
+            action, diag = compute()
+        if action not in legal:
+            raise ValueError('illegal setup decision')
+        self.entries[key] = deepcopy(action)
+        return action, diag
+
+
+def _placement(bot, build_dir, reuse_p1, rotations, *, v3):
     from copy import copy
 
     import numpy as np
@@ -68,11 +122,12 @@ def make_setup_planner(arg, rng, *, build_dir, verify=False):
     from scripts.vpto_perf_v3 import global_forward
     from tools.openhex.fast_encode import fast_choose_setup, load_library
 
-    bot = make_native_planner(arg, rng, build_dir=build_dir, verify=verify)
+    if reuse_p1 and rotations is not None:
+        raise ValueError('rotation reuse needs independent per-decision batches')
     if not bot.VPLACE or type(bot).choose is not vp.ValuePlacementMixin.choose:
         raise TypeError('unexpected setup dispatcher')
     # fast_encode uses dtype for the v2 rows feeding the serving wrapper.
-    if np.dtype(getattr(bot.net, 'dtype', np.float64)) != np.float64:
+    if v3 and np.dtype(getattr(bot.net, 'dtype', np.float64)) != np.float64:
         raise ValueError('expected float64 before v3 extension')
     p1 = copy(bot.setup_net)
     if p1 is bot.setup_net:
@@ -80,17 +135,40 @@ def make_setup_planner(arg, rng, *, build_dir, verify=False):
     bot.setup_net = global_forward(p1)
     load_library(build_dir / 'setup')
     original = bot.choose
+    pending = None
+    bot.p1_rollout_rows = 0
 
     def choose(view, seat):
+        nonlocal pending
+        prior, pending = pending, None
         if view.phase not in vp.SETUP:
             return original(view, seat)
         # bind_planner captures the original choose method. Bind explicitly
         # on this path and keep the served move for RNG and flip counters.
-        bot.net.bind(view)
+        if v3:
+            bot.net.bind(view)
         served = super(vp.ValuePlacementMixin, bot).choose(view, seat)
-        action, _ = fast_choose_setup(
-            bot, view, seat, k_top=vp.K, n_rollouts=vp.N, tau=vp.TAU,
-            m_support=vp.M, build_dir=build_dir / 'setup')
+        cache = None
+        if reuse_p1:
+            if bot.setup_net is not p1 or seat != view.seat:
+                raise ValueError('P1 model or observer changed')
+            if view.phase == 'setup_settlement':
+                cache = {}
+            elif prior and prior[0] == (seat, view.setup_index, view.pending_setup_vertex, view.board):
+                cache = prior[1]
+
+        def compute():
+            return fast_choose_setup(
+                bot, view, seat, k_top=vp.K, n_rollouts=vp.N, tau=vp.TAU,
+                m_support=vp.M, build_dir=build_dir / 'setup', persistent_cache=cache)
+
+        if rotations is None:
+            action, diag = compute()
+        else:
+            action, diag = rotations.resolve(bot, view, seat, v3, (vp.K, vp.N, vp.TAU, vp.M), compute)
+        bot.p1_rollout_rows += diag.get('p1_rows', 0)
+        if reuse_p1 and view.phase == 'setup_settlement':
+            pending = (seat, view.setup_index, action['vertex'], view.board), cache
         stats = bot._vp_state()
         kind = 'settlement' if view.phase == 'setup_settlement' else 'road'
         stats[kind + 's'] += 1
@@ -101,7 +179,7 @@ def make_setup_planner(arg, rng, *, build_dir, verify=False):
     return attest(bot)
 
 
-def make_trade_planner(arg, rng, *, build_dir, verify=False):
+def make_trade_planner(arg, rng, *, build_dir, verify=False, reuse_p1=False, rotations=None):
     """Reuse one complete ranking within a seat-game on identical model inputs.
 
     A rejected offer can change counted hands. Snapshot the entire projected
@@ -116,7 +194,7 @@ def make_trade_planner(arg, rng, *, build_dir, verify=False):
 
     from scripts.vpto_perf_v3 import ranked
 
-    bot = make_setup_planner(arg, rng, build_dir=build_dir, verify=verify)
+    bot = make_setup_planner(arg, rng, build_dir=build_dir, verify=verify, reuse_p1=reuse_p1, rotations=rotations)
     net = bot.net
     previous = result = None
     bot.rank_hits = 0

@@ -214,3 +214,71 @@ def test_trade_key_and_offer_bookkeeping(tmp_path, monkeypatch):
     bot.net.bind(replace(changed, played_development=not changed.played_development))
     bot.ranked_offers(bot.net.view, s)
     assert bot.rank_hits == 3
+
+
+def test_paired_road_reuses_exact_menu_logits(tmp_path, monkeypatch):
+    from catan_ai.engine import BACKEND, Game
+    if BACKEND != 'cython' or not Path('checkpoints/value-t16v3.npz').exists():
+        pytest.skip('requires local Cython and t16v3')
+    pytest.importorskip('tools.openhex.v3_accel')
+    fe = pytest.importorskip('tools.openhex.fast_encode')
+    from catan_ai.observation import Observation
+    from scripts.vpto_perf_v3_rows import make_trade_planner
+
+    settle = fe.FastSetupRollouts._settle
+    trace = []
+
+    def observed(self, games):
+        menus = settle(self, games)
+        trace.append([(legal, np.asarray(logits, dtype=np.float64).tobytes()) for legal, logits in menus])
+        return menus
+
+    monkeypatch.setattr(fe.FastSetupRollouts, '_settle', observed)
+    monkeypatch.setenv('CATAN_ARENA_TILES_DTYPE', 'float32')
+    teams = [[make_trade_planner('checkpoints/value-t16v3', random.Random(i),
+                                 build_dir=tmp_path, reuse_p1=reuse) for i in range(4)]
+             for reuse in (False, True)]
+    game = Game.new(list('abcd'), 31)
+    for _ in range(16):
+        s = game.current
+        a, b = [team[s] for team in teams]
+        view = Observation.for_policy(game, s, a)
+        trace.clear()
+        move = a.choose(view, s)
+        expected = trace.copy()
+        trace.clear()
+        assert b.choose(view, s) == move
+        assert trace == expected
+        assert a.rng.getstate() == b.rng.getstate() and a._vp_state() == b._vp_state()
+        game.apply(s, move)
+    before, after = [sum(bot.p1_rollout_rows for bot in team) for team in teams]
+    print('P1 rows', before, after)
+    assert after < before
+
+
+def test_v3_rotation_key_and_counter_parity(tmp_path, monkeypatch):
+    from catan_ai.engine import BACKEND, Game
+    if BACKEND != 'cython' or not Path('checkpoints/value-t16v3.npz').exists():
+        pytest.skip('requires local Cython and t16v3')
+    pytest.importorskip('tools.openhex.v3_accel')
+    pytest.importorskip('tools.openhex.fast_encode')
+    from catan_ai.observation import Observation
+    from scripts.vpto_perf_v3_rows import PlacementRotations, make_trade_planner, make_v2_opponent
+    monkeypatch.setenv('CATAN_ARENA_TILES_DTYPE', 'float32')
+    memo = PlacementRotations()
+    game = Game.new(list('abcd'), 31)
+    s = game.current
+    for v3 in (True, False):
+        def build(cache, use_v3=v3):
+            rng = random.Random(42)
+            if use_v3:
+                return make_trade_planner('checkpoints/value-t16v3', rng, build_dir=tmp_path, rotations=cache)
+            return make_v2_opponent(rng, build_dir=tmp_path, rotations=cache)
+        ref, first, hit = [build(cache) for cache in (None, memo, memo)]
+        view = Observation.for_policy(game, s, ref)
+        assert ref.choose(view, s) == first.choose(view, s) == hit.choose(view, s)
+        assert ref._vp_state() == first._vp_state() == hit._vp_state()
+        assert ref.rng.getstate() == first.rng.getstate() == hit.rng.getstate()
+        assert ref.p1_rollout_rows == first.p1_rollout_rows > 0
+        assert hit.p1_rollout_rows == 0
+    assert memo.calls == 4 and memo.hits == 2
