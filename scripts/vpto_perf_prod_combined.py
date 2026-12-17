@@ -6,6 +6,7 @@ default. Requalify per host, release and BLAS build before disabling checks.
 """
 
 import ctypes as c
+import hashlib
 import subprocess
 import sys
 from functools import lru_cache
@@ -14,7 +15,8 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
-from scripts.vpto_perf_prod_norm import _SOURCE, normalized_value
+from scripts import vpto_perf_prod_norm as norm
+from scripts.vpto_perf_prod_dense import dense_value
 
 _CORE = r"""
 #include <stddef.h>
@@ -88,32 +90,52 @@ void after(int n, int width, int keep, double *h, double **w, double *qkv,
 """
 
 
-@lru_cache(maxsize=1)
-def _kernel():
+_FLAGS = (
+    '-dynamiclib',
+    '-O3',
+    '-fPIC',
+    '-fno-fast-math',
+    '-ffp-contract=off',
+    '-framework',
+    'Accelerate',
+    '-x',
+    'c',
+    '-',
+)
+
+
+def _compile(path):
+    if sys.platform != 'darwin':
+        raise RuntimeError('requires Apple Accelerate')
+    subprocess.run(['cc', *_FLAGS, '-o', str(path)], input=norm._SOURCE + _CORE, text=True, check=True)
+
+
+def _tag(blob):
+    return hashlib.sha256(repr((_FLAGS, norm._SOURCE, _CORE)).encode() + b'\0' + blob).hexdigest()
+
+
+def prebuild(path):
+    """Build once on the target host. Pin the returned digest independently of the trusted artifact."""
+    with TemporaryDirectory() as directory:
+        tmp = Path(directory) / 'combined.dylib'
+        _compile(tmp)
+        blob = tmp.read_bytes()
+    with Path(path).open('xb') as stream:
+        stream.write(blob)
+    return _tag(blob)
+
+
+@lru_cache(maxsize=2)
+def _kernel(blob=None):
     if sys.platform != 'darwin':
         raise RuntimeError('requires Apple Accelerate')
     with TemporaryDirectory() as directory:
         path = Path(directory) / 'combined.dylib'
-        subprocess.run(
-            [
-                'cc',
-                '-dynamiclib',
-                '-O3',
-                '-fPIC',
-                '-fno-fast-math',
-                '-ffp-contract=off',
-                '-framework',
-                'Accelerate',
-                '-x',
-                'c',
-                '-',
-                '-o',
-                str(path),
-            ],
-            input=_SOURCE + _CORE,
-            text=True,
-            check=True,
-        )
+        if blob is None:
+            _compile(path)
+        else:
+            # Only load the exact verified bytes, even if the input path changes.
+            path.write_bytes(blob)
         lib = c.CDLL(str(path))
     lib.before.argtypes = [c.c_int] * 2 + [c.c_void_p] * 5 + [c.c_double] * 2
     lib.after.argtypes = [c.c_int] * 3 + [c.c_void_p] * 8 + [c.c_double]
@@ -147,10 +169,19 @@ def _layer(net, i):
     return arrays, (c.c_void_p * 12)(*(a.ctypes.data for a in arrays))
 
 
-def combined_value(net, *, verify=True):
-    model = normalized_value(net, verify=verify)
+def combined_value(net, *, verify=True, prebuilt=None):
+    """Optionally supply (trusted local path, independently pinned prebuild tag)."""
+    model = dense_value(net, compact=True, verify=verify)
     layers = [_layer(net, i) for i in range(4)]
-    lib = _kernel()
+    blob = None
+    if prebuilt is not None:
+        path, expected = prebuilt
+        blob = Path(path).read_bytes()
+        if _tag(blob) != expected:
+            raise ValueError('unqualified combined artifact')
+    lib = _kernel(blob)
+    # The combined library already exports the ordered normalization used by the head.
+    norm._bind_norm(model, net, norm._configure(lib.normalize), verify)
 
     def forward(x, ids=None):
         n = len(x)

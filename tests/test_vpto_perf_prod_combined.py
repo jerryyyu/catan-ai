@@ -56,3 +56,37 @@ def test_selected_recipient_scores(fixture, monkeypatch):
     monkeypatch.setattr(net, '_numpy_forward_standardized', lambda x: np.zeros(len(x)))
     with pytest.raises(ArithmeticError, match='score bytes'):
         checked.selected_logits(rows, [0, 3])
+
+
+@pytest.mark.skipif(sys.platform != 'darwin' or not shutil.which('cc'), reason='Apple Accelerate required')
+def test_combined_prebuild(fixture, tmp_path, monkeypatch):
+    from scripts import vpto_perf_prod_combined as probe
+
+    net, rows = fixture
+    artifact = tmp_path / 'local.dylib'
+    tag = probe.prebuild(artifact)
+    with pytest.raises(FileExistsError):
+        probe.prebuild(artifact)
+
+    def unavailable(*args):
+        pytest.fail('unexpected compiler or second norm library')
+
+    monkeypatch.setattr(probe.norm, '_kernel', unavailable)
+    probe._kernel.cache_clear()
+    compiled = combined_value(net)
+    monkeypatch.setattr(probe, '_compile', unavailable)
+    pin = (artifact, tag)
+    built = combined_value(net, prebuilt=pin)
+    for name, module in [('_SOURCE', probe.norm), ('_CORE', probe)]:
+        with monkeypatch.context() as patch:
+            patch.setattr(module, name, getattr(module, name) + ' ')
+            with pytest.raises(ValueError, match='unqualified'):
+                combined_value(net, prebuilt=pin)
+    artifact.write_bytes(b'corrupt')
+    with pytest.raises(ValueError, match='unqualified'):
+        combined_value(net, prebuilt=pin)
+    artifact.unlink()
+    with pytest.raises(FileNotFoundError):
+        combined_value(net, prebuilt=pin)
+    assert built.logits(rows[:1]).tobytes() == compiled.logits(rows[:1]).tobytes()
+    assert built.selected_logits(rows, [0, 2]).tobytes() == net.logits(rows)[[0, 2]].tobytes()
