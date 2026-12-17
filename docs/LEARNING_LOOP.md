@@ -61,7 +61,8 @@ The cycle defaults (proposed in `c01.params.json`, each a visible parameter):
   roots plus the new rows. This is the shengji RT2 → RT4 → RT5 recipe and catan's t17w result: a 1-epoch warm start
   matched scratch at 1/8 the cost. Full replay of the old mix prevents forgetting.
 - **value gate:** AUC lower bound > −0.005 on this cycle's test rows and on the fixed pre-loop test roots, and a
-  positive point lift on this cycle's GS-table rows. GS-table calibration (the red team's seat-level over-optimism)
+  positive point lift on this cycle's GS-table rows. The template renders these as machine-readable
+  `gate.tests.<name>.{roots, lineups, auc_lcb_gt | auc_point_gt}`, the keys `value_stream_gate.py` (#540) reads. GS-table calibration (the red team's seat-level over-optimism)
   is reported, not gated.
 - **policy head:** trains and is gated every cycle. `train.head_screen` is `false` until a reviewed seat factory
   serves a prior on a v3 trunk, so until then the head is offline evidence only and the candidate carries the
@@ -112,14 +113,32 @@ None of it trains, generates or evaluates anything.
   The wrapped tools keep their own guards: `screen_launch` checks head, clean tree, holds, verdict, main/contract,
   artifacts, seeds, peers, RAM, out-absent and admission. `launch_gen500k.sh` checks head, clean tree, seal, HOLD,
   peers and weight pins.
+- **Guards run before every new session**, not once per stage. This covers the first session of a job and every
+  later session of a resumable producer, so no session starts on an obsolete approval or source pin. Before each
+  start, the runner re-reads main and CONTRACT fresh.
 - **Resume and attempts.**
   - A sealed stage never runs again.
   - An operational stop leaves the stage unsealed: a non-zero rc, a lost session, or a missing seal or verdict
     after rc 0.
-  - The next `run` is attempt 2. Its output directories carry `-a2`; data generation resumes shard by shard in
-    place. After two attempts the runner refuses, and a further run needs a new declaration.
+  - **A computed result is never replaced.** Before any retry, the runner reads every earlier attempt's result
+    path. A well-formed seal or verdict there is sealed as that attempt's outcome, and the receipt is marked
+    `preserved_from_stopped_attempt`. This also covers a session that ended without a readable rc after writing
+    its verdict.
+  - A result file that exists but is malformed refuses the stage for good (`refused`). The runner fails closed
+    and never retries over ambiguous evidence.
+  - Only when no earlier attempt left a result is attempt 2 allowed. Its output directories carry `-a2`; data
+    generation resumes shard by shard in place. After two attempts the runner refuses, and a further run needs a
+    new declaration.
   - A guard refusal before any job started uses no attempt.
   - A computed FAIL is final: one run, no re-test.
+- **Pause is not a stop.**
+  - Under a hold, the runner starts no new session.
+  - Every producer still running gets its shard marker, and the runner waits until all of them have ended.
+  - A producer session that ends without its seal (rc 0, or 4 from the launcher's HOLD check) is recorded as
+    `paused` and its finished handle is cleared.
+  - Then the runner logs `HOLD`. The stage stays on the same attempt.
+  - `resume` lifts only our markers and keeps any live handle. The next `run` relaunches the paused producers in
+    the same attempt and re-attaches to live ones.
 - **Watcher lines.** `loop.log` lines are `YYYY-mm-dd HH:MM:SS ET <msg>`, the `screen_launch` form. With
   `--events FILE`, each one is also appended as `mm-dd HH:MM QUEUE <msg>`. Every message matches `common.EVENT_RE`:
 
@@ -309,6 +328,8 @@ flag exists. Nothing here implements them.
 | host reboot, tmux session gone without rc | `lost` → `STOP`; attempt 2 |
 | ssh to Ultra fails | `STOP: unreachable`; the job record is kept, so the rerun re-attaches |
 | runner or Mini dies | jobs continue; rerun re-attaches by session name |
+| session ends without a readable rc after writing its result | the result is sealed as that attempt's outcome; never re-run |
+| result file present but malformed | stage `refused` for good (fail closed); a new declaration decides |
 | screen computes no verdict | `STOP`; attempt 2 on a new `-a2` out dir (same seeds; allowed only because no verdict exists) |
 | scientific FAIL at any gate | cycle closes FAIL; data carries; best seat unchanged |
 | lucky DEV pass | held-out on fresh seeds with a fresh control; promotion still Jerry's |

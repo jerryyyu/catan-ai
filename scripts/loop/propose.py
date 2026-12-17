@@ -28,7 +28,7 @@ def propose(prev: dict, closed: dict, candidate: dict | None) -> dict:
         nxt['train']['init'] = candidate['init']
     root = closed.get('data_root')
     if root:
-        name = root['name'].replace('-', '_')
+        name = root['name']  # the same name the root was trained and gated under (new_root.name)
         if name in nxt['train']['roots']:
             raise LoopError(f'data root {name} is already in train.roots')
         nxt['train']['roots'][name] = {k2: root[k2] for k2 in ('shards', 'declaration', 'pin')}

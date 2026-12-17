@@ -361,9 +361,16 @@ class Runner:
         return run
 
     def run_stage(self, state, stage) -> str:
-        spec = self.plan(state)['stages'][stage]
+        raw = self.plan(state)['stages'][stage]
         entry = state['stages'].setdefault(stage, {'status': 'pending', 'attempt': 0})
+        if entry.get('status') == 'refused':
+            raise LoopError(f'{stage} refused for good: {entry.get("reason")}')
         if entry.get('status') == 'stopped':
+            # A stopped attempt may still have produced its result (lost rc, crash after the verdict was written).
+            # A computed result is preserved and sealed; ambiguous evidence refuses; only absence allows a retry.
+            preserved = self.recover_result(state, stage, entry, raw)
+            if preserved:
+                return preserved
             if entry['attempt'] >= MAX_ATTEMPTS:
                 raise LoopError(f'{stage}: {MAX_ATTEMPTS} attempts used without a sealed result; '
                                 'a further run needs a new cycle declaration')
@@ -372,39 +379,88 @@ class Runner:
             entry.update(status='running', attempt=entry['attempt'] + 1, started=self.clock().isoformat(timespec='seconds'),
                          started_any=False)
             entry.setdefault('jobs', {})
+            entry.setdefault('results', {})
         attempt = entry['attempt']
         run = self.run_values(state, stage, info, attempt)
-        spec = fill_run(spec, run)
+        spec = fill_run({k: v for k, v in raw.items() if k != 'steps'}, run)
+        result = spec.get('seal') or spec.get('verdict')
+        if result:
+            entry['results'][str(attempt)] = result
         state['current'] = stage
         self.save(state)
         self.log(f'START {self.tag}-{stage}: attempt {attempt} #{info["pr"]} @{info["head"][:12]} main {run["main"][:12]}')
         t0 = time.monotonic()
-        rcs = {}
         if spec['kind'] == 'record':
             return self.seal_release(state, stage, entry, info)
-        result = spec.get('seal') or spec.get('verdict')
-        for i, step in enumerate(spec['steps']):
-            last = i == len(spec['steps']) - 1
-            rcs[step['name']] = self.run_step(state, stage, entry, step, result=result if last else None)
-        outcome, path, data = self.read_result(spec)
+        rcs = {}
+        for i, step in enumerate(raw['steps']):
+            last = i == len(raw['steps']) - 1
+            rcs[step['name']] = self.run_step(state, stage, entry, step, run, result=result if last else None)
+        found = self.result_at(spec['kind'], result)
+        if found is None:
+            raise LoopError(f'{"seal" if spec["kind"] == "seal" else "verdict"} {result["path"]} missing on '
+                            f'{result["host"]} after a zero exit')
+        return self.seal_stage(state, stage, entry, spec, found, info, run, rcs, t0)
+
+    def seal_stage(self, state, stage, entry, spec, found, info, run, rcs, t0=None, preserved=False) -> str:
+        outcome, path, data = found
         entry.update(status='sealed', outcome=outcome, seal_sha256=sha256_bytes(data),
                      ended=self.clock().isoformat(timespec='seconds'))
-        receipt = {'stage': stage, 'cycle': self.cycle, 'outcome': outcome, 'attempt': attempt,
-                   'started': entry['started'], 'ended': entry['ended'],
-                   'elapsed_s_this_session': round(time.monotonic() - t0, 1),
-                   'review': info, 'run': run, 'steps': spec['steps'], 'rcs': rcs,
-                   'result_path': path, 'seal_sha256': entry['seal_sha256'],
+        receipt = {'stage': stage, 'cycle': self.cycle, 'outcome': outcome, 'attempt': entry['attempt'],
+                   'started': entry.get('started'), 'ended': entry['ended'],
+                   'elapsed_s_this_session': None if t0 is None else round(time.monotonic() - t0, 1),
+                   'review': info, 'run': run,
+                   'jobs': {k: {'argv': v.get('argv'), 'rc': v.get('rc'), 'sessions': v.get('sessions')}
+                            for k, v in (entry.get('jobs') or {}).items()},
+                   'rcs': rcs, 'result_path': path, 'seal_sha256': entry['seal_sha256'],
+                   'preserved_from_stopped_attempt': preserved,
                    'params_open_sha256': state.get('params_open_sha256')}
         if spec['kind'] in ('gate', 'screen'):
             receipt['verdict'] = json.loads(data)
         write_new(self.dir / f'{stage}.json', receipt)
         state['current'] = None
         self.save(state)
-        self.log(f'END {self.tag}-{stage}: {outcome} ({path}, sha {entry["seal_sha256"][:16]})')
+        self.log(f'END {self.tag}-{stage}: {outcome} ({path}, sha {entry["seal_sha256"][:16]})'
+                 + (' preserved from a stopped attempt' if preserved else ''))
         return outcome
 
-    def run_step(self, state, stage, entry, step, result=None) -> dict:
-        jobs = {f'{step["name"]}-{j["host"]}': j for j in step['jobs']}
+    def recover_result(self, state, stage, entry, raw) -> str | None:
+        found = None
+        for attempt, loc in sorted((entry.get('results') or {}).items(), key=lambda x: int(x[0])):
+            got = self.result_at(raw['kind'], loc)  # raises Ambiguous on unreadable evidence
+            if got is not None:
+                if found is not None:
+                    raise Ambiguous(f'{stage}: results from more than one attempt ({found[0]} and {attempt})')
+                found = (attempt, got)
+        if found is None:
+            return None
+        entry['attempt'] = int(found[0])
+        return self.seal_stage(state, stage, entry, raw, found[1], (state['reviews'].get(machine.REVIEW_OF[stage]) or {}),
+                               {'attempt': entry['attempt']}, {}, preserved=True)
+
+    def start_job(self, state, stage, entry, key, job_raw, rec, meta):
+        """Every new session (first or a producer's next) re-checks hold, review, head and seeds, and reads main and
+        CONTRACT fresh, so no session starts on an obsolete approval or source pin."""
+        if self.held():
+            raise Held(f'hold before {stage}/{key} started')
+        info = self.guards(state, stage)
+        run = self.run_values(state, stage, info, entry['attempt'])
+        job = fill_run(job_raw, run)
+        argv = flatten(job['argv'])
+        session = f'{self.tag}-{stage}-{key}-a{entry["attempt"]}-s{rec.get("sessions", 0) + 1}'
+        rec['handle'] = self.executor.start(job['host'], session, job['cwd'], argv, job.get('nice'), dict(meta, job=job))
+        rec['sessions'] = rec.get('sessions', 0) + 1
+        rec['argv'] = argv
+        rec.pop('rc', None)
+        rec.pop('paused', None)
+        entry['started_any'] = True
+        self.save(state)
+        self.log(f'NOTE {self.tag}-{stage}: started {key} ({job["host"]}, session {session}, '
+                 f'#{info["pr"]} @{info["head"][:12]} main {run["main"][:12]})')
+
+    def run_step(self, state, stage, entry, step, run, result=None) -> dict:
+        raw_jobs = {f'{step["name"]}-{j["host"]}': j for j in step['jobs']}
+        jobs = {k: fill_run({f: v for f, v in j.items() if f != 'argv'}, run) for k, j in raw_jobs.items()}
         for key, job in jobs.items():
             if job.get('requires_flags'):
                 if not job.get('help_argv'):
@@ -416,43 +472,38 @@ class Runner:
                     if missing:
                         raise LoopError(f'{stage}/{key}: prerequisite missing: {flatten(job["help_argv"])[-2]} lacks {missing}')
                     entry['jobs'].setdefault(key, {})['flags_ok'] = True
+        meta = {'stage': stage, 'kind': machine.KIND[stage], 'step': step['name'], 'result': result}
         while True:
-            pending = False
+            running = False
             for key, job in jobs.items():
                 rec = entry['jobs'].setdefault(key, {})
                 if rec.get('done'):
                     continue
                 if 'handle' not in rec:
                     if self.held():
-                        raise Held(f'hold before {stage}/{key} started')
-                    session = f'{self.tag}-{stage}-{key}-a{entry["attempt"]}-s{rec.get("sessions", 0) + 1}'
-                    meta = {'stage': stage, 'kind': machine.KIND[stage], 'step': step['name'], 'job': job,
-                            'result': result}
-                    rec['handle'] = self.executor.start(job['host'], session, job['cwd'], flatten(job['argv']),
-                                                        job.get('nice'), meta)
-                    rec['sessions'] = rec.get('sessions', 0) + 1
-                    entry['started_any'] = True
-                    self.save(state)
-                    self.log(f'NOTE {self.tag}-{stage}: started {key} ({job["host"]}, session {session})')
+                        continue  # paused or not yet started: never start a session under a hold
+                    self.start_job(state, stage, entry, key, raw_jobs[key], rec, meta)
                 rc = self.executor.poll(rec['handle'])
                 if rc is None:
-                    pending = True
+                    running = True
                     self.pause_producer(state, job, rec)
                     continue
-                if rc == 'lost':
-                    rec['rc'] = 'lost'
-                    raise LoopError(f'{stage}/{key}: session {rec["handle"]["session"]} ended without an rc')
                 rec['rc'] = rc
+                if rc == 'lost':
+                    if result is not None and self.result_at(machine.KIND[stage], result) is not None:
+                        rec['done'] = True  # the result exists: never re-run a job that produced it
+                        self.save(state)
+                        continue
+                    raise LoopError(f'{stage}/{key}: session {rec["handle"]["session"]} ended without an rc')
                 if 'session_seal' in job:  # a resumable producer: sessions repeat until its seal appears
                     sealed = self.executor.read(job['host'], job['session_seal']) is not None
                     if rc == 0 and sealed:
                         rec['done'] = True
                     elif rc in (0, 4) and self.held():
-                        self.save(state)
-                        raise Held(f'{stage}/{key} paused after its shard (rc {rc})')
+                        rec['paused'] = True  # completed under the hold: relaunch on resume, same attempt
+                        rec.pop('handle')
                     elif rc == 0 and rec['sessions'] < job.get('max_sessions', 1):
-                        del rec['handle']
-                        pending = True
+                        rec.pop('handle')
                     else:
                         raise LoopError(f'{stage}/{key}: rc {rc}, seal {"present" if sealed else "absent"} '
                                         f'after {rec["sessions"]} sessions')
@@ -461,8 +512,14 @@ class Runner:
                 else:
                     rec['done'] = True
                 self.save(state)
-            if not pending:
+            if all(entry['jobs'][k].get('done') for k in jobs):
                 return {k: entry['jobs'][k].get('rc') for k in jobs}
+            if not running:
+                if self.held():
+                    paused = sorted(k for k in jobs if entry['jobs'][k].get('paused'))
+                    self.save(state)
+                    raise Held(f'{stage} paused; producers stopped after their shard: {paused or "none started"}')
+                continue  # a producer needs its next session: start it now (guards run per session)
             state['heartbeat'] = self.clock().isoformat(timespec='seconds')
             self.save(state)
             self.sleep(self.poll_s)
@@ -486,7 +543,7 @@ class Runner:
                     job = self.find_job(state, key)
                     if job and self.executor.remove_marker(job['host'], job['hold_file'], marker):
                         self.log(f'NOTE {self.tag}-datagen: producer hold removed on {job["host"]}')
-                    rec.pop('handle', None)
+                    # a live handle is kept (re-attached on resume); a paused job has none and relaunches
         self.save(state)
 
     def find_job(self, state, key):
@@ -497,30 +554,27 @@ class Runner:
                         return job
         return None
 
-    def read_result(self, spec) -> tuple[str, str, bytes]:
-        if spec['kind'] == 'seal':
-            loc = spec['seal']
-            text = self.executor.read(loc['host'], loc['path'])
-            if text is None:
-                raise LoopError(f'seal {loc["path"]} missing on {loc["host"]} after a zero exit')
-            return 'DONE', loc['path'], text.encode()
-        loc = spec['verdict']
+    def result_at(self, kind, loc):
+        """(outcome, path, bytes) of a stage result; None when the file is absent; Ambiguous when it exists but
+        is not a well-formed result (fail closed: never retry over unreadable evidence)."""
         text = self.executor.read(loc['host'], loc['path'])
         if text is None:
-            raise LoopError(f'verdict {loc["path"]} missing on {loc["host"]}')
+            return None
+        if kind == 'seal':
+            return 'DONE', loc['path'], text.encode()
         try:
             data = json.loads(text)
         except ValueError as error:
-            raise LoopError(f'verdict {loc["path"]} unreadable: {error}') from error
+            raise Ambiguous(f'verdict {loc["path"]} unreadable: {error}') from error
         verdict = data.get('verdict') if isinstance(data, dict) else None
         if verdict not in ('PASS', 'FAIL'):
-            raise LoopError(f'verdict {loc["path"]}: no computed PASS/FAIL')
+            raise Ambiguous(f'verdict {loc["path"]}: no computed PASS/FAIL')
         if loc['rule'] == 'screen':
             gates = data.get('gates')
             if not isinstance(gates, dict) or loc['gate'] not in gates:
-                raise LoopError(f'verdict {loc["path"]}: gate {loc["gate"]} missing')
+                raise Ambiguous(f'verdict {loc["path"]}: gate {loc["gate"]} missing')
             if (verdict == 'PASS') != (gates[loc['gate']].get('pass') is True):
-                raise LoopError(f'verdict {loc["path"]}: overall {verdict} disagrees with {loc["gate"]}')
+                raise Ambiguous(f'verdict {loc["path"]}: overall {verdict} disagrees with {loc["gate"]}')
         return verdict, loc['path'], text.encode()
 
     def seal_release(self, state, stage, entry, info) -> str:
@@ -539,8 +593,15 @@ class Runner:
     @staticmethod
     def mark_stopped(entry, error):
         """Operational stop: unsealed, retried later. Failed or lost jobs relaunch; finished and live ones keep
-        their record so a retry re-attaches instead of starting a duplicate."""
-        if not entry or entry.get('status') != 'running':
+        their record so a retry re-attaches instead of starting a duplicate. Ambiguous evidence refuses for good."""
+        if not entry or entry.get('status') not in ('running', 'stopped'):
+            return
+        if isinstance(error, Ambiguous):
+            entry['status'] = 'refused'
+            entry['reason'] = str(error)
+            return
+        if entry.get('status') != 'running':
+            entry['reason'] = str(error)
             return
         entry['status'] = 'stopped'
         entry['reason'] = str(error)
@@ -641,3 +702,7 @@ class AwaitReview(LoopError):
 
 class Held(LoopError):
     pass
+
+
+class Ambiguous(LoopError):
+    """A result file exists but is not a well-formed result: never retried, never sealed."""

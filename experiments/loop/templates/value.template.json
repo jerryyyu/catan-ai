@@ -36,17 +36,26 @@
   "control": "{{train.init.arm}} (the init net, i.e. the best seat's value net, on the same rows)",
   "tests": {
    "new_test": {
-    "rows": "this cycle's test split (seeds.datagen_split.test), all seats",
-    "auc_lcb_gt": -0.005
+    "roots": [
+     "{{derived.tag}}"
+    ],
+    "auc_lcb_gt": -0.005,
+    "note": "this cycle's test split (seeds.datagen_split.test), every seat and lineup"
    },
    "gs_table": {
-    "rows": "this cycle's gs3 test games, all seats",
-    "auc_point_gt": 0.0
+    "roots": [
+     "{{derived.tag}}"
+    ],
+    "lineups": [
+     "gs3"
+    ],
+    "auc_point_gt": 0.0,
+    "note": "this cycle's one-seat GoodSettler tables (lineup gs3) of the test split, every seat"
    },
    "fixed": {
-    "rows": "the test splits of the pre-loop roots named here",
     "roots": "{{train.gate_fixed_roots}}",
-    "auc_lcb_gt": -0.005
+    "auc_lcb_gt": -0.005,
+    "note": "the test splits of the pre-loop roots named here (non-inferiority across cycles)"
    }
   },
   "reported": [
@@ -54,7 +63,8 @@
    "Brier and log loss per test root"
   ],
   "rule": "PASS only if every test passes. Fixed now, never changed after any result.",
-  "bar_justification": "Non-inferiority on every test root at the T15/T16/v3 margin (-0.005 AUC) plus a positive point lift on the GS-table rows: the loop's target table. A FAIL closes the cycle (no screen); its data still carries."
+  "bar_justification": "Non-inferiority on every test root at the T15/T16/v3 margin (-0.005 AUC) plus a positive point lift on the GS-table rows: the loop's target table. A FAIL closes the cycle (no screen); its data still carries.",
+  "tests_note": "Machine-readable for value_stream_gate.py (#540): roots (root names; the new root is new_root.name), optional lineups (producer lineup names), and auc_lcb_gt (paired AUC difference, one-sided 1st-percentile lower bound must exceed it) or auc_point_gt (the point difference must exceed it)."
  },
  "seeds": "{{seeds.datagen_split}}",
  "memory": "{{train.memory_note}}",

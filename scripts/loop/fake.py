@@ -25,6 +25,9 @@ class Scenario:
     reviews: dict = field(default_factory=lambda: {'open': 'PASS', 'pins': 'PASS'})
     missing_flags: tuple = ()
     intrusions: list = field(default_factory=list)
+    lost: set = field(default_factory=set)              # (stage, step): the session ends without an rc file
+    corrupt: set = field(default_factory=set)           # (stage, step): the result file is written unreadable
+    unsealed_sessions: dict = field(default_factory=dict)  # (stage, step): producer sessions ending before the seal
 
 
 class FakeExecutor:
@@ -46,10 +49,17 @@ class FakeExecutor:
         info = self.handles[session]
         meta, rc = info['meta'], info['rc']
         job = meta.get('job') or {}
+        key = (meta.get('stage'), meta.get('step'))
         if rc == 0 and job.get('session_seal'):
-            self.files[(job['host'], job['session_seal'])] = json.dumps({'fake': 'session seal'})
+            left = self.scenario.unsealed_sessions.get((key, job['host']), self.scenario.unsealed_sessions.get(key, 0))
+            if left > 0:
+                self.scenario.unsealed_sessions[(key, job['host'])] = left - 1
+            else:
+                self.files[(job['host'], job['session_seal'])] = json.dumps({'fake': 'session seal'})
         result = meta.get('result')
-        if rc == 0 and result:
+        if rc == 0 and result and key in self.scenario.corrupt:
+            self.files[(result['host'], result['path'])] = '{"verdict": "PA'
+        elif rc == 0 and result:
             if meta['kind'] == 'seal':
                 self.files[(result['host'], result['path'])] = json.dumps({'fake': 'seal', 'stage': meta['stage']})
             else:
@@ -69,6 +79,8 @@ class FakeExecutor:
         if not info.get('done'):
             info['done'] = True
             self.finish(handle['session'])
+        if (info['meta'].get('stage'), info['meta'].get('step')) in self.scenario.lost:
+            return 'lost'
         return info['rc']
 
     def read(self, host, path):

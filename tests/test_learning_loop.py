@@ -74,7 +74,7 @@ def test_fail_close_still_carries_data_and_keeps_best():
     nxt = propose.propose({'cycle': 3, 'best': {'arm': 'x'}, 'train': {'roots': {}, 'init': {'arm': 'x'}},
                            'pins': {'a': 1}}, {**rec, 'data_root': {'name': 'loop-c03', 'shards': 's', 'declaration': 'd',
                                                                    'pin': {'merged_sha256': 'f'}}}, None)
-    assert nxt['cycle'] == 4 and nxt['best'] == {'arm': 'x'} and 'loop_c03' in nxt['train']['roots']
+    assert nxt['cycle'] == 4 and nxt['best'] == {'arm': 'x'} and 'loop-c03' in nxt['train']['roots']
     assert nxt['pins'] is None and nxt['train']['value_arm'] == 'loop_c04_value'
 
 
@@ -275,7 +275,7 @@ def test_fail_path_carries_data_into_the_next_cycle(tmp_path):
     assert run.load()['closed']['outcome'] == 'FAIL'
     assert not any(s['stage'] in ('train_head', 'dev') for s in run.executor.started)
     proposal = read_json(run.dir / 'proposed-c02.params.json')
-    assert 'loop_c01' in proposal['train']['roots'] and proposal['best']['arm'] == 't16v3'
+    assert 'loop-c01' in proposal['train']['roots'] and proposal['best']['arm'] == 't16v3'
     # cycle 2 renders from exactly that proposal and runs
     run2 = make_runner(tmp_path, fake.Scenario(), cycle=2, params_for=lambda c, pins: dict(proposal, pins=pins))
     assert drive(run2) == 'closed'
@@ -313,10 +313,11 @@ def test_pushed_commit_after_review_stops_the_next_stage(tmp_path):
         run.review.heads[101] = 'c' * 40
     scenario.slow[('datagen', 'generate')] = 1
     run.sleep = move_head
-    assert run.run() == 'stopped'  # datagen (already running) seals; train_value refuses the moved head
+    assert run.run() == 'stopped'  # the running producers finish; the next session (sync) refuses the moved head
     state = run.load()
-    assert state['stages']['datagen']['status'] == 'sealed' and state['stages']['train_value']['attempt'] == 0
+    assert state['stages']['datagen']['status'] == 'stopped' and 'train_value' not in state['stages']
     assert 'head moved' in lines(run)[-2]
+    assert not any(s['step'] == 'sync' for s in run.executor.started)
     assert not any(s['stage'] == 'train_value' for s in run.executor.started)
 
 
@@ -427,3 +428,99 @@ def test_pin_fill_must_match_the_gated_composition(tmp_path):
     assert drive(run) == 'stopped'
     assert 'does not name the sealed train_value receipt' in lines(run)[-2]
     assert not any(s['stage'] == 'dev' for s in run.executor.started)
+
+
+# ------------------------------------------------------------- Codex HOLD @bd0ce48e regressions
+
+def test_lost_rc_after_a_computed_fail_preserves_the_fail(tmp_path):
+    scenario = fake.Scenario(outcomes={'dev': 'FAIL'}, lost={('dev', 'screen')})
+    run = make_runner(tmp_path, scenario)
+    result = drive(run)
+    scenario.outcomes['dev'] = 'PASS'  # a re-run would now "pass": it must never happen
+    scenario.lost.clear()
+    for _ in range(3):
+        if result == 'closed':
+            break
+        result = run.run()
+    assert result == 'closed'
+    closed = run.load()['closed']
+    assert closed['outcome'] == 'FAIL' and closed['reason'] == 'dev'
+    assert len([s for s in run.executor.started if (s['stage'], s['step']) == ('dev', 'screen')]) == 1
+    assert read_json(run.dir / 'dev.json')['outcome'] == 'FAIL'
+
+
+def test_stopped_attempt_with_a_computed_verdict_is_sealed_not_retried(tmp_path):
+    # the verdict appears only after the runner gave up on the attempt (e.g. rc file unreadable, session gone)
+    scenario = fake.Scenario(outcomes={'dev': 'FAIL'}, rc={('dev', 'screen'): 1})
+    run = make_runner(tmp_path, scenario)
+    assert drive(run) == 'stopped'
+    entry = run.load()['stages']['dev']
+    loc = entry['results']['1']
+    run.executor.files[(loc['host'], loc['path'])] = json.dumps(
+        {'verdict': 'FAIL', 'gates': {'F-gs': {'pass': False}}})
+    scenario.rc.clear()
+    scenario.outcomes['dev'] = 'PASS'
+    assert run.run() == 'closed'
+    assert run.load()['closed']['outcome'] == 'FAIL'
+    assert len([s for s in run.executor.started if (s['stage'], s['step']) == ('dev', 'screen')]) == 1
+
+
+def test_ambiguous_result_evidence_refuses_any_retry(tmp_path):
+    scenario = fake.Scenario(lost={('dev', 'screen')}, corrupt={('dev', 'screen')})
+    run = make_runner(tmp_path, scenario)
+    assert drive(run) == 'stopped'
+    scenario.lost.clear()
+    scenario.corrupt.clear()
+    assert run.run() == 'stopped' and run.run() == 'stopped'
+    assert run.load()['stages']['dev']['status'] == 'refused'
+    assert len([s for s in run.executor.started if (s['stage'], s['step']) == ('dev', 'screen')]) == 1
+
+
+def test_pause_then_resume_reuses_the_attempt_and_advances(tmp_path):
+    scenario = fake.Scenario(slow={('datagen', 'generate'): 1}, rc={('datagen', 'generate'): 4})
+    run = make_runner(tmp_path, scenario)
+    run.bind('open', 101)
+
+    def pause(s):
+        (run.root / 'hold').write_text('shard\n')
+    run.sleep = pause
+    assert run.run() == 'held'
+    entry = run.load()['stages']['datagen']
+    assert entry['attempt'] == 1 and entry['status'] == 'running'
+    gen = {k: v for k, v in entry['jobs'].items() if k.startswith('generate-')}
+    assert len(gen) == 2 and all(v.get('paused') and 'handle' not in v for v in gen.values())
+    (run.root / 'hold').unlink()
+    run.release_producer_holds(run.load())
+    scenario.rc.clear()
+    run.sleep = lambda s: None
+    assert run.run() == 'await'  # datagen sealed, training and gates ran, waiting on the pin-fill PR
+    state = run.load()
+    assert state['stages']['datagen']['status'] == 'sealed' and state['stages']['datagen']['attempt'] == 1
+    assert state['stages']['gate_value']['outcome'] == 'PASS'
+    assert len([s for s in run.executor.started if (s['stage'], s['step']) == ('datagen', 'generate')]) == 4
+
+
+def test_each_new_producer_session_rechecks_the_review(tmp_path):
+    scenario = fake.Scenario(unsealed_sessions={('datagen', 'generate'): 1}, slow={('datagen', 'generate'): 1})
+    run = make_runner(tmp_path, scenario)
+    run.bind('open', 101)
+
+    def move_head(s):
+        run.review.heads[101] = 'c' * 40
+    run.sleep = move_head
+    assert run.run() == 'stopped'
+    assert 'head moved' in lines(run)[-2]
+    assert len([s for s in run.executor.started if (s['stage'], s['step']) == ('datagen', 'generate')]) == 2
+
+
+def test_value_gate_renders_machine_readable_tests(tree):
+    set_params(tree, fake.fake_params(ROOT, 1, None))
+    value = render.render(tree, 1, 'open')['experiments/loop/c01/loop-c01-value.json']
+    tests = value['gate']['tests']
+    assert tests['new_test'] == {'roots': ['loop-c01'], 'auc_lcb_gt': -0.005, 'note': tests['new_test']['note']}
+    assert tests['gs_table']['roots'] == ['loop-c01'] and tests['gs_table']['lineups'] == ['gs3']
+    assert tests['gs_table']['auc_point_gt'] == 0.0 and 'auc_lcb_gt' not in tests['gs_table']
+    assert tests['fixed']['roots'] == ['t13_v3', 't14b_v3'] and tests['fixed']['auc_lcb_gt'] == -0.005
+    assert value['new_root']['name'] == 'loop-c01'
+    for t in tests.values():
+        assert isinstance(t['roots'], list) and all(r in value['roots'] or r == 'loop-c01' for r in t['roots'])
