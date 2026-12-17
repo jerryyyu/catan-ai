@@ -14,16 +14,18 @@ every world with the planner's own unchanged scoring, and chooses by the mean P(
 
 Worlds (``sample_worlds``), from our seat's view only:
 
-* opponent hands: each opponent's public card count dealt as ``floor(estimate)`` per resource (the cards the fold
-  is certain of) plus the remainder drawn without replacement from the fractional residuals, never exceeding the
-  bank's supply (19 minus our hand minus the hands dealt so far); at a trade response the proposer holds at least the
-  cards it offered (public). When every opponent's estimate is integral the posterior is a point mass: no sampling,
-  the decision is today's (``point_mass``);
+* opponent hands: cards public information says an opponent holds (at a trade response, the cards the proposer
+  offered) are reserved from the bank for every seat first and dealt to their holder; each opponent's remaining
+  public card count follows its estimate net of those cards, rescaled to the remaining slots, by dependent rounding
+  (``systematic_counts``): every resource gets the floor or the ceiling of its target and its expected count equals
+  the target exactly; the bank (19 minus our hand minus every hand dealt or reserved) is never exceeded. When every
+  opponent's estimate is integral the posterior is a point mass: no sampling, the decision is today's
+  (``point_mass``);
 * opponent development cards and the deck: the unseen pool (25-card deck minus our cards minus every card played in
   public) dealt to each opponent's public count with the deck as the rest, jointly weighted so no opponent reaches 10
-  points (``puct_search._allocate_unseen_dev_cards``). These cards do not enter today's one-step scores (the v2 row
-  sees opponents' development counts only; the v3 belief columns are public), so worlds equal in every hand are
-  merged with their multiplicity: exact, and cheaper;
+  points (``puct_search._allocate_unseen_dev_cards``). Opponents' card types enter the rows TO and TA encode from an
+  opponent's perspective, so worlds are merged (weights summed) only when equal in every opponent's hand AND
+  development cards; the merged set scores exactly as the K unmerged samples of weight 1/K (tested);
 * the RNG: ``sha256(salt, seat, turn, phase, len(events))``, where ``salt`` is the per-game planner RNG's state at
   construction (the arena's derived seed). Games stay reproducible, and a decision's worlds are a function of public
   information and our own cards only.
@@ -54,7 +56,7 @@ import json
 import math
 import random
 
-VERSION = 'kworld-v1'
+VERSION = 'kworld-v2'   # v2 (Codex HOLD #537 @84423770): global public-card reservation, dependent rounding, full merge key, view-held cache
 BEAM = (4, 5)          # hybrid_serving.PICKER width x depth (Release 19)
 EPS = 1e-9
 
@@ -77,31 +79,56 @@ def point_mass(world, seat) -> bool:
     return all(abs(n - round(n)) <= EPS for s, p in enumerate(world.players) if s != seat for n in p.resources.values())
 
 
+def systematic_counts(rng, targets, slots):
+    """Integer counts summing to ``slots`` with each count ``floor(x)`` or ``ceil(x)`` of its target and
+    E[count] = target exactly (dependent rounding: systematic sampling over a random order; ``targets`` sum to
+    ``slots``)."""
+    n = len(targets)
+    order = list(range(n))
+    rng.shuffle(order)
+    u = rng.random()
+    counts = [0] * n
+    cum, prev = 0.0, 0
+    for j, i in enumerate(order):
+        cum += targets[i]
+        hi = slots if j == n - 1 else cum
+        upto = max(0, min(slots, math.ceil(hi - u - EPS)))   # points u, u+1, ... below hi
+        counts[i] = upto - prev
+        prev = upto
+    return counts
+
+
 def sample_hand(rng, estimate, total, supply, known=None):
-    """``total`` cards: ``floor(estimate)`` (raised to ``known``) then the rest from the fractional residuals, without
-    replacement across types, within ``supply`` (updated in place)."""
+    """One opponent's ``total`` cards. ``known`` (cards public information says it holds; already taken out of
+    ``supply`` by the caller) is dealt first; the remaining slots follow the estimate net of ``known``, rescaled to
+    the slots, by dependent rounding, so every resource gets the floor or the ceiling of its target and its expected
+    count equals the target. Never exceeds ``supply`` (updated in place)."""
     from catan_ai.engine import RESOURCES
-    hand = {r: 0 for r in RESOURCES}
-    residual = {}
-    for r in RESOURCES:
-        e = max(float(estimate.get(r, 0.0)), 0.0)
-        base = int(math.floor(e + EPS))
-        if known:
-            base = max(base, int(known.get(r, 0)))
-        base = min(base, supply[r], total - sum(hand.values()))
-        hand[r] = base
-        supply[r] -= base
-        residual[r] = max(e - base, 0.0)
-    while sum(hand.values()) < total:
-        weights = [residual[r] if supply[r] > 0 else 0.0 for r in RESOURCES]
-        if sum(weights) <= EPS:
-            weights = [1.0 if supply[r] > 0 else 0.0 for r in RESOURCES]
-            if sum(weights) <= 0:
+    known = known or {}
+    hand = {r: int(known.get(r, 0)) for r in RESOURCES}
+    if sum(hand.values()) > total:
+        raise ValueError('public cards exceed the public hand size')
+    slots = total - sum(hand.values())
+    rest = [max(float(estimate.get(r, 0.0)) - hand[r], 0.0) for r in RESOURCES]
+    mass = sum(rest)
+    if mass <= EPS:
+        rest = [1.0 if supply[r] > 0 else 0.0 for r in RESOURCES]
+        mass = sum(rest)
+    targets = [x * slots / mass for x in rest] if mass > EPS else [0.0] * len(RESOURCES)
+    counts = systematic_counts(rng, targets, slots) if slots else [0] * len(RESOURCES)
+    for i, r in enumerate(RESOURCES):   # the bank cannot hold fewer than the hands dealt: move any excess
+        over = counts[i] - supply[r]
+        while over > 0:
+            room = [j for j, q in enumerate(RESOURCES) if supply[q] - counts[j] > 0]
+            if not room:
                 break
-        r = rng.choices(RESOURCES, weights)[0]
-        hand[r] += 1
-        supply[r] -= 1
-        residual[r] = 0.0
+            j = max(room, key=lambda j: (targets[j] - counts[j], -j))
+            counts[i] -= 1
+            counts[j] += 1
+            over -= 1
+    for i, r in enumerate(RESOURCES):
+        hand[r] += counts[i]
+        supply[r] -= counts[i]
     return hand
 
 
@@ -110,9 +137,9 @@ def decision_seed(salt: str, view, seat) -> int:
     return int(hashlib.sha256(key.encode()).hexdigest()[:16], 16)
 
 
-def sample_worlds(base_world, view, seat, k: int, salt: str):
-    """[(weight, world)]: ``k`` determinizations of ``base_world`` (the estimated world of ``view``), merged when equal
-    in every hand. Reads ``view`` (public fields and our own cards) and ``base_world`` only."""
+def sample_worlds(base_world, view, seat, k: int, salt: str, merge: bool = True):
+    """[(weight, world)]: ``k`` determinizations of ``base_world`` (the estimated world of ``view``), each of weight
+    1/k, merged (weights summed) when equal in every opponent's hand and development cards (``merge``). Reads ``view`` (public fields and our own cards) and ``base_world`` only."""
     from catan_ai.belief import BeliefFailure
     from catan_ai.engine import RESOURCES, Resource
     from catan_ai.puct_search import _allocate_unseen_dev_cards, _own_turn_public_points, unseen_cards
@@ -133,6 +160,9 @@ def sample_worlds(base_world, view, seat, k: int, salt: str):
     for _ in range(k):
         world = base_world.clone()
         supply = {r: 19 - world.players[seat].resources[r] for r in RESOURCES}
+        for held in known.values():   # public cards are reserved from the bank before any hand is dealt
+            for r, c in held.items():
+                supply[r] -= c
         for s in range(n):
             if s != seat:
                 world.players[s].resources = sample_hand(rng, base_world.players[s].resources,
@@ -145,7 +175,12 @@ def sample_worlds(base_world, view, seat, k: int, salt: str):
             world.players[s].development = held
         if deck is not None and base_world.deck:
             world.deck = deck or list(base_world.deck)
-        key = tuple(tuple(world.players[s].resources[r] for r in RESOURCES) for s in range(n) if s != seat)
+        # Merged only when equal in everything a score can read: every opponent's hand and development cards (TO and
+        # TA encode rows from an opponent's perspective, where its own card types enter). The deck enters no score.
+        key = tuple((tuple(world.players[s].resources[r] for r in RESOURCES), tuple(sorted(world.players[s].development)))
+                    for s in range(n) if s != seat)
+        if not merge:
+            key = len(merged)
         if key in merged:
             merged[key][0] += 1
         else:
@@ -158,6 +193,7 @@ class KWorldMixin:
     """In front of the built Release 19 planner class; ``KW`` None (or K=1) is Release 19 action for action."""
 
     KW: dict | None = None
+    KW_MERGE = True   # tests compare with the unmerged oracle
 
     def _kw_state(self):
         if not hasattr(self, 'kw_stats'):
@@ -180,18 +216,20 @@ class KWorldMixin:
     def _kw_worlds(self, view, seat):
         """(estimated world, [(weight, world)] or None for a point mass) of this decision, cached per decision."""
         self._kw_state()
-        key = (id(view), seat, view.turn, view.phase, len(view.events))
+        # The cache holds the view itself (a strong reference: its id cannot be reused while cached) and is hit only by
+        # that same object at the same coordinates.
+        key = (seat, view.turn, view.phase, len(view.events))
         cache = self._kw_cache
-        if cache is not None and cache[0] == key:
-            return cache[1], cache[2]
+        if cache is not None and cache[0] is view and cache[1] == key:
+            return cache[2], cache[3]
         base = self._world(view)
         if point_mass(base, seat):
             self.kw_stats['point_mass'] += 1
             worlds = None
         else:
-            worlds = sample_worlds(base, view, seat, self._kw_k(), self.kw_salt)
+            worlds = sample_worlds(base, view, seat, self._kw_k(), self.kw_salt, self.KW_MERGE)
             self.kw_stats['worlds_distinct'] += len(worlds)
-        self._kw_cache = (key, base, worlds)
+        self._kw_cache = (view, key, base, worlds)
         return base, worlds
 
     # -------------------------------------------------------------------------------- plan scoring

@@ -11,6 +11,8 @@ experiments/r19-kworld-gs-dev.json).
 * in the local OpenHex arena a K=4 seat is healthy and counts strictly."""
 import copy
 import functools
+import json
+import math
 from pathlib import Path
 import random
 import sys
@@ -82,25 +84,131 @@ def test_integral_estimates_are_dealt_exactly():
         assert supply == {r: 19 - int(est[r]) for r in R}
 
 
-def test_sampled_hands_keep_counts_floors_known_cards_and_supply():
+def test_dependent_rounding_preserves_the_estimate_marginals():
+    """Codex HOLD #537 (4): weighted draws without replacement biased the residuals ((.9, .9, .2) -> (.866, .864,
+    .271)); dependent rounding keeps every marginal and deals each resource its floor or ceiling."""
     R = _res()
-    est = {R[0]: 1.6, R[1]: 0.4, R[2]: 1.0, R[3]: 0.5, R[4]: 0.5}   # 4 cards
-    sums = dict.fromkeys(R, 0)
-    n = 4000
-    rng = random.Random(3)
-    for _ in range(n):
-        supply = {r: 19 for r in R}
-        hand = kw.sample_hand(rng, est, 4, supply)
-        assert sum(hand.values()) == 4 and hand[R[0]] >= 1 and hand[R[2]] >= 1
-        assert all(hand[r] <= est[r] + 1 for r in R)
+    for est, total in (({R[0]: .9, R[1]: .9, R[2]: .2}, 2), ({R[0]: 1.6, R[1]: 0.4, R[2]: 1.0, R[3]: .5, R[4]: .5}, 4)):
+        rng, n = random.Random(1), 20000
+        sums = dict.fromkeys(R, 0)
+        for _ in range(n):
+            hand = kw.sample_hand(rng, est, total, {r: 19 for r in R})
+            assert sum(hand.values()) == total
+            for r in R:
+                e = est.get(r, 0.0)
+                assert math.floor(e) <= hand[r] <= math.ceil(e), (r, e, hand[r])
+                sums[r] += hand[r]
         for r in R:
-            sums[r] += hand[r]
-    for r in R:   # the residual draw is unbiased up to sampling noise
-        assert abs(sums[r] / n - est[r]) < 0.05, (r, sums[r] / n, est[r])
-    supply = {r: 19 for r in R}
-    supply[R[4]] = 0   # the bank holds no more of R[4]
-    hand = kw.sample_hand(random.Random(1), est, 4, supply, known={R[1]: 1})
-    assert hand[R[4]] == 0 and hand[R[1]] >= 1 and sum(hand.values()) == 4
+            assert abs(sums[r] / n - est.get(r, 0.0)) < 0.012, (r, sums[r] / n, est.get(r, 0.0))
+
+
+def test_public_cards_are_dealt_before_any_floor():
+    """Codex HOLD #537 (1): an earlier floor consumed the slot of a mandatory offered card."""
+    R = {r.value: r for r in _res()}
+    for seed in range(200):
+        supply = {r: 19 for r in R.values()}
+        supply[R['ore']] -= 2   # reserved by the caller
+        hand = kw.sample_hand(random.Random(seed), {R['brick']: 1.5, R['lumber']: 0.5}, 2, supply, {R['ore']: 2})
+        assert hand[R['ore']] == 2 and sum(hand.values()) == 2
+
+
+def _stub_view(world, seat, counts, devs, phase='actions', offer=None):
+    from types import SimpleNamespace
+    players = [SimpleNamespace(resource_count=c, development_count=d, development=[] if i == seat else None)
+               for i, (c, d) in enumerate(zip(counts, devs))]
+    return SimpleNamespace(turn=30, phase=phase, events=(), players=players, trade_offer=offer, seat=seat)
+
+
+def _stub_world(hands, devs):
+    from catan_ai.engine import Game
+    g = Game.new(list('abcd'), 7)
+    for p, h, d in zip(g.players, hands, devs):
+        p.resources = dict(h)
+        p.development = [('knight', -1)] * d
+    return g
+
+
+def test_every_sampled_offer_is_feasible_with_a_tight_bank():
+    """Codex HOLD #537 (1): an earlier seat consumed the bank's last cards the proposer is publicly holding; every
+    world must let the proposer pay its offer (and keep counts and the bank)."""
+    R = {r.value: r for r in _res()}
+    z = dict.fromkeys(R.values(), 0.0)
+    hands = [dict(z, ore=0) for _ in range(4)]
+    hands[0] = {**z, R['ore']: 15.0, R['grain']: 1.0}   # our exact hand: 4 ore left in the bank
+    hands[1] = {**z, R['ore']: 2.5, R['brick']: 0.5}    # an estimate that would take the bank's ore first
+    hands[2] = {**z, R['wool']: 1.0}
+    hands[3] = {**z, R['ore']: 1.2, R['lumber']: 0.8}     # the proposer, publicly offering 2 ore
+    world = _stub_world(hands, [0, 0, 0, 0])
+    offer = {'owner': 3, 'give': {'ore': 2}, 'receive': {'grain': 1}}
+    view = _stub_view(world, 0, [16, 3, 1, 2], [0, 0, 0, 0], 'trade_response', offer)
+    for seed in range(300):
+        for _, w in kw.sample_worlds(world, view, 0, 8, f'salt{seed}'):
+            assert w.players[3].resources[R['ore']] >= 2
+            assert [sum(p.resources.values()) for p in w.players] == [16, 3, 1, 2]
+            assert all(sum(p.resources[r] for p in w.players) <= 19 for r in R.values())
+
+
+def test_merged_worlds_weigh_as_the_unmerged_samples():
+    """Codex HOLD #537 (2): worlds merged on hands alone gave the first deal's development cards the group's weight.
+    The merged set must carry exactly the weight of each (hands, development cards) the K unmerged samples hold."""
+    from collections import Counter
+    from catan_ai.engine import RESOURCES
+    R = {r.value: r for r in _res()}
+    z = dict.fromkeys(R.values(), 0.0)
+    hands = [{**z, R['ore']: 2.0}, {**z, R['brick']: 0.5, R['lumber']: 0.5}, {**z, R['wool']: 2.0}, {**z, R['ore']: 1.0}]
+    world = _stub_world(hands, [0, 2, 1, 2])
+    view = _stub_view(world, 0, [2, 1, 2, 1], [0, 2, 1, 2])
+
+    def key(w):
+        return tuple((tuple(p.resources[r] for r in RESOURCES), tuple(sorted(p.development))) for p in w.players[1:])
+    for k in (4, 16):
+        merged, oracle = Counter(), Counter()
+        for weight, w in kw.sample_worlds(world, view, 0, k, 'salt', merge=True):
+            merged[key(w)] += weight
+        for weight, w in kw.sample_worlds(world, view, 0, k, 'salt', merge=False):
+            oracle[key(w)] += weight
+            assert weight == 1 / k
+        assert merged == oracle and abs(sum(merged.values()) - 1) < 1e-12
+        assert len({key[0] for key in oracle}) < len(oracle)   # hands repeat while the cards differ
+
+
+def test_the_world_cache_is_held_by_the_view_itself(monkeypatch):
+    """Codex HOLD #537 (3): the cache keyed by id(view) handed a later view at the same coordinates (a reused id) the
+    first view's worlds. Every id collides here (as a freed view's reused id does), so only identity can tell the views
+    apart."""
+    monkeypatch.setattr(kw, 'id', lambda _obj: 0, raising=False)
+    R = {r.value: r for r in _res()}
+    z = dict.fromkeys(R.values(), 0.0)
+
+    class Stub(kw.KWorldMixin):
+        KW = {'k': 4}
+        kw_salt = 'salt'
+
+        def _world(self, view):
+            return view.world.clone()
+    bot = Stub()
+
+    class View:
+        pass
+
+    def fill(v, world):
+        for name, value in vars(_stub_view(world, 0, [1, 1, 0, 0], [0] * 4)).items():
+            setattr(v, name, value)
+        v.world = world
+        return v
+    frac = _stub_world([{**z, R['ore']: 1.0}, {**z, R['brick']: .5, R['lumber']: .5}, {**z}, {**z}], [0] * 4)
+    exact = _stub_world([{**z, R['ore']: 1.0}, {**z, R['brick']: 1.0}, {**z}, {**z}], [0] * 4)
+    for _ in range(50):
+        a = fill(View(), frac)
+        got = bot._kw_worlds(a, 0)[1]
+        assert got is not None
+        del a, got
+        b = View()
+        fill(b, exact)
+        got = bot._kw_worlds(b, 0)[1]
+        assert got is None               # b's own (integral) world, never the previous view's samples
+        assert bot._kw_cache[0] is b
+        del b, got
 
 
 # ------------------------------------------------------------------------------------------- local weights
@@ -147,7 +255,7 @@ def test_k1_is_release_19_move_for_move(s):
     assert (got, end) == (control, control_end)
     from catan_ai.hybrid_serving import PICKER
     assert bots[0].cfg == PICKER and (PICKER['width'], PICKER['depth']) == kw.BEAM
-    assert bots[0].admission_identity()['kworld'] == 'kworld-v1: K=1 beam=4x5 agg=mean-0.0sd'
+    assert bots[0].admission_identity()['kworld'] == 'kworld-v2: K=1 beam=4x5 agg=mean-0.0sd'
     assert bots[0].kw_stats['plan_sampled'] == bots[0].kw_stats['offer_sampled'] == 0
     assert _game('make_r19_kw1_seat', s)[:2] == (want, want_end)
 
@@ -159,7 +267,7 @@ def test_k4_is_deterministic_samples_and_differs():
     assert (again, end2) == (first, end)
     stats = bots[0].kw_stats
     assert stats['plan_sampled'] > 0 and stats['offer_sampled'] > 0 and stats['worlds_distinct'] > stats['plan_sampled']
-    assert bots[0].cfg['width'] == 4 and bots[0].admission_identity()['kworld'].startswith('kworld-v1: K=4 beam=4x5')
+    assert bots[0].cfg['width'] == 4 and bots[0].admission_identity()['kworld'].startswith('kworld-v2: K=4 beam=4x5')
     assert first != _game(None)[0]
     wide = _bot('make_r19_kw4_b8_seat', random.Random(1))
     assert (wide.cfg['width'], wide.cfg['depth']) == (8, 5)
@@ -229,6 +337,39 @@ def test_kworld_reads_no_hidden_information(name):
     assert sampled > 0 and hands > 0
     assert a.kw_stats['answer_sampled'] > 0 and a.kw_stats['offer_sampled'] > 0
     assert all(ta.answer_options(Observation.for_policy(g, p, a)) for g, p in answers)
+
+
+def test_merged_scores_equal_the_unmerged_oracle():
+    """Codex HOLD #537 (2): on real decisions, the merged worlds give the same plan values, TO offers and worlds' total
+    weight as the K unmerged samples of weight 1/K."""
+    _local_weights()
+    from catan_ai.observation import Observation
+    _, _, _, states = _game('make_r19_kw4_seat')
+    a = _bot('make_r19_kw16_seat', random.Random(SEED * 17 + 1))
+    picked = [(g, p) for g, p in states if g.phase == 'actions'][::6][:12]
+    compared = 0
+    for game, s in picked:
+        out = []
+        for merge in (True, False):
+            a.KW_MERGE = merge
+            v = Observation.for_policy(game, s, a)
+            a.net.bind(v)
+            a._kw_cache = None
+            _, worlds = a._kw_worlds(v, s)
+            seqs = a._openhex_sequences(v, s)
+            scored = a._score_sequences(v, s, seqs)
+            out.append((worlds, [(json.dumps(q, sort_keys=True), val) for q, val, _ in scored], a.ranked_offers(v, s)))
+        (wm, sm, om), (wu, su, ou) = out
+        if wm is None:
+            continue
+        compared += 1
+        assert abs(sum(w for w, _ in wm) - 1) < 1e-12 and all(w == 1 / 16 for w, _ in wu) and len(wu) == 16
+        assert [q for q, _ in sm] == [q for q, _ in su]
+        assert all(abs(x - y) < 1e-9 or x == y for (_, x), (_, y) in zip(sm, su))
+        assert [o for _, o in om] == [o for _, o in ou]
+        assert all(abs(x - y) < 1e-12 for (x, _), (y, _) in zip(om, ou))
+    del a.KW_MERGE
+    assert compared > 0
 
 
 # ------------------------------------------------------------------------------------------- arena
