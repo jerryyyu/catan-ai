@@ -42,3 +42,33 @@ def test_context_and_batch_order_matter(model):
     assert len(score.entries) == 8
     score(x)
     assert not score.hits
+
+
+def test_hidden_redeal_preserves_cached_inputs(model):
+    from catan_ai.encoding import encode_world
+    from catan_ai.engine import Game, Resource
+    from catan_ai.observation import Observation
+    from catan_ai.tactical import public_projection
+
+    net, _ = model
+    served = _v3().V3ServingNet(memoized_value(net))
+    game = Game.new(list('abcd'), 11)
+    actor = game.current
+    other = (actor + 1) % 4
+    game.players[other].resources[Resource.BRICK] = 1
+    game.players[other].development = [(game.deck.pop(), 0)]
+    clone = game.clone(copy_events=True)
+    clone.players[other].resources[Resource.BRICK] = 0
+    clone.players[other].resources[Resource.ORE] = 1
+    card, _ = clone.players[other].development[0]
+    j = next(i for i, c in enumerate(clone.deck) if c != card)
+    clone.players[other].development = [(clone.deck[j], 0)]
+    clone.deck[j] = card
+
+    def score(state):
+        view = Observation.from_game(state, actor)
+        served.bind(view)
+        return served.logits([encode_world(public_projection(view), actor)]).tobytes()
+
+    assert score(game) == score(clone)
+    assert served.inner.logits.hits == 1
