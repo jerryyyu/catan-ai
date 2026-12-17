@@ -144,6 +144,26 @@ read the rows.
      under `invalid_use_indices` and fails with rc 1.
 
    Run it with the seed check before launch.
+
+   **Replay-only declarations (`seed_reuse` marker).** A declaration that only re-plays games that already exist (a
+   control-bank determinism pilot) still declares the seeds it replays, so seed scans see them, and marks them:
+
+   ```json
+   "seed_reuse": {"kind": "control-bank-replay", "source": "experiments/<source>.json", "bank_sha256": "<64 hex>"}
+   ```
+
+   `scripts/check_seed_blocks.overlaps` handles the overlap. Every declaration's freshness test and the CLI call it.
+   - **Exempt:** only the pairing of the marked replay and the exact source it names, in either direction, and only
+     while every interval the replay declares lies inside an interval of that source.
+   - **Still fails:**
+     - an unmarked overlap;
+     - a marker naming another source, another `kind`, or a missing or malformed `bank_sha256`;
+     - a replay interval reaching outside its source;
+     - any overlap with a third declaration.
+   - **Replay refuses a pilot whose marker** is not a valid `control-bank-replay` marker carrying its bank's
+     `sha256` (`control_bank.replay`).
+   - **Scope:** a banked strength screen never uses this marker. Its overlap with a bank's source is governed by rule
+     1 above.
 2. **Multiplicity.** Screens sharing a bank are not merged into one family. Each keeps its own declared multiplicity
    and alpha. The 1/2 correlation and the clustering figures in section 3 are the documented cost. (The alternative,
    Bonferroni over K + 1 screens, would cost more power than the bank saves.)
@@ -239,8 +259,8 @@ A DEV declaration adds:
 
 ## 8. Pilot (declared, not run)
 
-`experiments/control-bank-pilot-r16.json` replays the first 256 seeds (1,024 games) of the sealed r17-heldout
-`crl-ctl`, banked as `runs/control-bank/r16-crl-v2tb-r17heldout.json` (2,880 seeds). It runs on that receipt's own
+`experiments/control-bank-pilot-r16.json` replays the first 256 seeds (`seeds: [17900000, 256]`, 1,024 games, marked
+`seed_reuse` with source `experiments/r17-heldout.json`) of the sealed r17-heldout `crl-ctl`, banked as `runs/control-bank/r16-crl-v2tb-r17heldout.json` (2,880 seeds). It runs on that receipt's own
 build and compares every game with the bank:
 
 - **PASS:** all identical.
