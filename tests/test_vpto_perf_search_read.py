@@ -46,3 +46,36 @@ def test_refuse_bad_sidecar_and_shapes():
             reader.search_rows({**a, **bad}, context_type=Context)
     with pytest.raises(ValueError, match='positive'):
         reader.search_rows(a, context_type=Context, chunk=0)
+
+
+def test_feature_batches_match_sorted_gather(monkeypatch):
+    batches = []
+
+    class Trunk:
+        encoder = 'v3'
+        d = 1
+
+        def features(self, x):
+            batches.append(len(x))
+            return x[:, :1]
+
+    def fake(x, ctx, **kwargs):
+        assert len(x) <= 1024
+        return np.broadcast_to(x[:, :1], (len(x), reader.native.WIDTH))
+
+    monkeypatch.setattr(reader.native, 'extend_v3', fake)
+    a = fixture()
+    n = 8200
+    a.update(x=np.broadcast_to(a['x'][1], (n, reader.native.V2_WIDTH)),
+             game=np.full(n, 7), decision=np.ones(n, int))
+    ix = np.r_[np.arange(n - 1, 2, -1), 99, 11]
+    out = reader.search_features(a, ix, Trunk(), context_type=Context)
+    assert batches == [8192, 5]
+    assert out.dtype == np.float16 and out.shape == (n, 1)
+    assert not out[:3].any() and (out[3:] == 1).all()
+    for bad in ([-1], [n], [0.5], [[0]]):
+        with pytest.raises(ValueError):
+            reader.search_features(a, bad, Trunk(), context_type=Context)
+    a['decision'][0] = 2  # A missing context must fail even on an unused row.
+    with pytest.raises(ValueError, match='missing'):
+        reader.search_features(a, ix, Trunk(), context_type=Context)
