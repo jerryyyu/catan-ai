@@ -1,8 +1,8 @@
-"""C++17 direct-to-float32/float64 observation encoder, delta patchers, and exact setup/trade accelerators.
+"""C++17 setup-spot delta patcher and exact setup-lookahead accelerator (``FastSetupRollouts``).
 
-Eliminates Python ``list[float]`` construction, ``np.ascontiguousarray`` copies,
-``copy.deepcopy`` in setup lookahead, and wasted Stage-2 trade-offer scoring while
-maintaining bit-for-bit numerical parity with ``catan_ai.encoding.encode_world``.
+Eliminates Python ``list[float]`` construction, ``np.ascontiguousarray`` copies, and
+``copy.deepcopy`` in setup lookahead while maintaining bit-for-bit numerical parity with
+``catan_ai.encoding.encode_world`` and ``scripts.value_placement``.
 
 Build once (or automatically into ``DEFAULT_BUILD`` on first use):
 
@@ -43,6 +43,7 @@ from catan_ai.numeric import csum
 ROOT = Path(__file__).resolve().parents[2]
 CPP_SOURCE = Path(__file__).with_suffix('.cpp')
 DEFAULT_BUILD = ROOT / 'runs/fast-encode-v1'
+_DEFAULT_BUILD_KEY = str(DEFAULT_BUILD.resolve())
 BINARY_NAME = 'libfast_encode.dylib' if platform.system() == 'Darwin' else 'libfast_encode.so'
 
 N_TILES = 19
@@ -216,21 +217,6 @@ def _load_library_cached(binary_path: str, expected_sha256: str) -> ctypes.CDLL:
         ctypes.POINTER(ctypes.c_double),
     ]
     lib.fast_encode_setup_spots.restype = ctypes.c_int
-
-    lib.fast_encode_trade_offers.argtypes = [
-        ctypes.POINTER(ctypes.c_double),
-        ctypes.c_int, ctypes.c_int,
-        ctypes.POINTER(ctypes.c_double),
-        ctypes.POINTER(ctypes.c_double),
-        ctypes.c_int,
-        ctypes.c_int,
-        ctypes.POINTER(ctypes.c_int32),
-        ctypes.POINTER(ctypes.c_int32),
-        ctypes.POINTER(ctypes.c_int32),
-        ctypes.POINTER(ctypes.c_float),
-        ctypes.POINTER(ctypes.c_double),
-    ]
-    lib.fast_encode_trade_offers.restype = ctypes.c_int
     return lib
 
 
@@ -368,7 +354,8 @@ _BOARD_TABLES: dict[tuple[int, str], BoardTable] = {}
 
 
 def board_table(board, *, build_dir: Path = DEFAULT_BUILD) -> BoardTable:
-    key = (id(board), str(Path(build_dir).resolve()))
+    build_key = _DEFAULT_BUILD_KEY if build_dir is DEFAULT_BUILD else str(Path(build_dir).resolve())
+    key = (id(board), build_key)
     hit = _BOARD_TABLES.get(key)
     if hit is not None and hit.board is board:
         return hit
@@ -453,9 +440,9 @@ def _dtype_out_ptrs(out: np.ndarray, row_idx: int = 0):
     raise ValueError(f'unsupported output dtype {out.dtype}; expected float32 or float64')
 
 
-def encode_world_array(world, seat: int, *, dtype=np.float32, opp_hands=None,
-                       build_dir: Path = DEFAULT_BUILD) -> np.ndarray:
-    """Encode ``(world, seat)`` directly into a contiguous 1D ``float32`` or ``float64`` array of length 1324."""
+def _encode_world_array(world, seat: int, *, dtype=np.float32, opp_hands=None,
+                        build_dir: Path = DEFAULT_BUILD) -> np.ndarray:
+    """Internal helper: encode ``(world, seat)`` into a contiguous 1D array of length 1324."""
     dt = np.dtype(dtype)
     if dt not in (np.float32, np.float64):
         raise ValueError(f'unsupported dtype {dt}')
@@ -488,8 +475,8 @@ def encode_world_array(world, seat: int, *, dtype=np.float32, opp_hands=None,
     return out
 
 
-def encode_worlds_batch(pairs, *, dtype=np.float32, build_dir: Path = DEFAULT_BUILD) -> np.ndarray:
-    """Encode a sequence of ``(world, seat)`` pairs into one contiguous ``(B, 1324)`` array."""
+def _encode_worlds_batch(pairs, *, dtype=np.float32, build_dir: Path = DEFAULT_BUILD) -> np.ndarray:
+    """Internal helper: encode ``(world, seat)`` pairs into one contiguous ``(B, 1324)`` array."""
     dt = np.dtype(dtype)
     if dt not in (np.float32, np.float64):
         raise ValueError(f'unsupported dtype {dt}')
@@ -543,7 +530,7 @@ def encode_setup_spots(game, seat: int, vertices, *, dtype=np.float32,
     verts_i32 = np.ascontiguousarray(verts_arr, dtype=np.int32)
 
     table = board_table(game.board, build_dir=build_dir)
-    base_row = encode_world_array(game, seat, dtype=np.float64, build_dir=build_dir)
+    base_row = _encode_world_array(game, seat, dtype=np.float64, build_dir=build_dir)
 
     wp = game.players
     adj_py = table.adj_mask_py
@@ -615,171 +602,13 @@ def encode_setup_spots(game, seat: int, vertices, *, dtype=np.float32,
     return out
 
 
-def encode_trade_offers(game, offer_seat: int, cands, *,
-                        perspective: str = 'offer',
-                        dtype=np.float32,
-                        base_rows: np.ndarray | None = None,
-                        build_dir: Path = DEFAULT_BUILD) -> tuple[np.ndarray, np.ndarray]:
-    """Exact C++ delta-patcher for trade offers ``cands = [(give_dict, get_res, rec_seat), ...]``.
-
-    Returns ``(encoded_cands, base_rows_4x1324_f64)`` so Stage 2 can reuse Stage 1's base rows.
-    ``perspective == 'offer'`` encodes every candidate from ``offer_seat``;
-    ``perspective == 'recipient'`` encodes candidate ``i`` from ``cands[i][2]``.
-    """
-    dt = np.dtype(dtype)
-    if dt not in (np.float32, np.float64):
-        raise ValueError(f'unsupported dtype {dt}')
-    if offer_seat not in range(N_PLAYERS):
-        raise ValueError(f'invalid offer_seat {offer_seat!r}')
-    if perspective not in ('offer', 'recipient'):
-        raise ValueError(f'invalid perspective {perspective!r}')
-    n = len(cands)
-    if n == 0:
-        raise ValueError('cands must be non-empty')
-
-    give_arr = np.zeros((n, N_RES), dtype=np.int32)
-    get_arr = np.empty(n, dtype=np.int32)
-    rec_arr = np.empty(n, dtype=np.int32)
-    needed_seats: set[int] = {offer_seat} if perspective == 'offer' else set()
-    for i, (give, get_r, rec) in enumerate(cands):
-        if rec not in range(N_PLAYERS) or rec == offer_seat:
-            raise ValueError(f'invalid recipient {rec!r} for offer_seat {offer_seat}')
-        if get_r not in _RES_INDEX:
-            raise ValueError(f'invalid get resource {get_r!r}')
-        get_arr[i] = _RES_INDEX[get_r]
-        rec_arr[i] = rec
-        if perspective == 'recipient':
-            needed_seats.add(rec)
-        for r, k in give.items():
-            if r not in _RES_INDEX or int(k) < 0:
-                raise ValueError(f'invalid give entry {r!r}: {k!r}')
-            give_arr[i, _RES_INDEX[r]] = int(k)
-
-    if base_rows is None:
-        base_rows = np.zeros((N_PLAYERS, TOTAL_SIZE), dtype=np.float64)
-        base_valid = set()
-    else:
-        base_valid = {s for s in range(N_PLAYERS) if base_rows[s].any()}
-    for s in needed_seats:
-        if s not in base_valid:
-            base_rows[s] = encode_world_array(game, s, dtype=np.float64, build_dir=build_dir)
-
-    wp = game.players
-    hands = np.zeros((N_PLAYERS, N_RES), dtype=np.float64)
-    res_cnt = np.zeros(N_PLAYERS, dtype=np.float64)
-    hand_int_mask = 0
-    for s in range(N_PLAYERS):
-        h = wp[s].resources
-        if (type(h[_R_BRICK]) is int and type(h[_R_LUMBER]) is int and type(h[_R_WOOL]) is int
-                and type(h[_R_GRAIN]) is int and type(h[_R_ORE]) is int):
-            hand_int_mask |= 1 << s
-        hands[s, 0] = h[_R_BRICK]
-        hands[s, 1] = h[_R_LUMBER]
-        hands[s, 2] = h[_R_WOOL]
-        hands[s, 3] = h[_R_GRAIN]
-        hands[s, 4] = h[_R_ORE]
-        res_cnt[s] = csum(h.values())
-
-    lib, _ = load_library(build_dir)
-    out = np.empty((n, TOTAL_SIZE), dtype=dt)
-    p32, p64 = _dtype_out_ptrs(out)
-    rc = lib.fast_encode_trade_offers(
-        base_rows.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
-        int(offer_seat),
-        0 if perspective == 'offer' else 1,
-        hands.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
-        res_cnt.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
-        int(hand_int_mask),
-        n,
-        give_arr.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
-        get_arr.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
-        rec_arr.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
-        p32, p64,
-    )
-    if rc != 0:
-        raise RuntimeError(f'fast_encode_trade_offers failed with code {rc}')
-    return out, base_rows
-
-
 # ---------------------------------------------------------------------------------------------
-# Exact 2-stage trade-offer ranker & fast setup lookahead (R16-VP+TO accelerators)
+# Fast setup lookahead (R16-VP / R16-VP+TO accelerator)
 # ---------------------------------------------------------------------------------------------
 
 def _net_dtype(net) -> np.dtype:
     dt = getattr(net, 'dtype', None)
     return np.dtype(dt) if dt in (np.float32, np.float64, 'float32', 'float64') else np.dtype(np.float64)
-
-
-def fast_to_ranked(planner, view, seat: int, *, margin: float = 0.0,
-                   build_dir: Path = DEFAULT_BUILD) -> list[tuple[float, dict]]:
-    """100%-exact 2-stage ``ours > margin`` trade-offer ranker using C++ ``encode_trade_offers``.
-
-    Eliminates all ``game.clone()`` calls, Python ``encode_world`` lists, and Stage-2 value-net
-    rows for offers that fail ``our_gain > margin`` (~63% pruned before Stage 2).
-    """
-    game = planner._world(view)
-    hand = game.players[seat].resources
-    cands = []
-    for give in planner._gives(hand):
-        for get in RESOURCES:
-            if get in give:
-                continue
-            for rec in range(N_PLAYERS):
-                if rec == seat or game.players[rec].resources[get] < 1:
-                    continue
-                cands.append((give, get, rec))
-    if not cands:
-        return []
-
-    dt = _net_dtype(planner.net)
-    # Stage 1: score base_us + every candidate from our seat in one contiguous batch.
-    our_rows, base_rows = encode_trade_offers(
-        game, seat, cands, perspective='offer', dtype=dt, build_dir=build_dir,
-    )
-    stage1 = np.empty((1 + len(cands), TOTAL_SIZE), dtype=dt)
-    stage1[0] = base_rows[seat]
-    stage1[1:] = our_rows
-    logits1 = planner._logits(stage1)
-    base_us = _sigmoid(float(logits1[0]))
-
-    survivors: list[tuple[int, float]] = []
-    for i in range(len(cands)):
-        ours = _sigmoid(float(logits1[1 + i])) - base_us
-        if ours > margin:
-            survivors.append((i, ours))
-    if not survivors:
-        return []
-
-    # Stage 2: score ONLY surviving recipients' base rows + surviving candidate rows.
-    surv_cands = [cands[i] for i, _ in survivors]
-    surv_recs = sorted({c[2] for c in surv_cands})
-    rec_rows, base_rows = encode_trade_offers(
-        game, seat, surv_cands, perspective='recipient', dtype=dt,
-        base_rows=base_rows, build_dir=build_dir,
-    )
-    stage2 = np.empty((len(surv_recs) + len(surv_cands), TOTAL_SIZE), dtype=dt)
-    for j, r in enumerate(surv_recs):
-        stage2[j] = base_rows[r]
-    stage2[len(surv_recs):] = rec_rows
-    logits2 = planner._logits(stage2)
-    base_rec = {r: _sigmoid(float(logits2[j])) for j, r in enumerate(surv_recs)}
-
-    # Preserve exact candidate key order & tie-breaking of value_heuristics_r16.to_ranked.
-    best: dict = {}
-    order: list = []
-    for idx_s, (orig_i, ours) in enumerate(survivors):
-        give, get, rec = cands[orig_i]
-        theirs = _sigmoid(float(logits2[len(surv_recs) + idx_s])) - base_rec[rec]
-        key = (tuple(sorted((r.value, k) for r, k in give.items())), get.value)
-        if key not in best:
-            order.append(key)
-            best[key] = None
-        if theirs <= ours and (best[key] is None or ours > best[key][0]):
-            best[key] = (ours, {'type': 'offer_trade', 'recipient': rec,
-                                'give': {r.value: k for r, k in give.items()}, 'receive': {get.value: 1}})
-    out = [best[k] for k in order if best[k] is not None]
-    out.sort(key=lambda t: -t[0])
-    return out
 
 
 def _setup_state_key(game) -> tuple:
@@ -901,7 +730,7 @@ class FastSetupRollouts:
 
     def score(self, games) -> list[float]:
         dt = _net_dtype(self.planner.net)
-        batch = encode_worlds_batch([(g, self.seat) for g in games], dtype=dt, build_dir=self.build_dir)
+        batch = _encode_worlds_batch([(g, self.seat) for g in games], dtype=dt, build_dir=self.build_dir)
         return [_sigmoid(float(v)) for v in self.planner.net.logits(batch)]
 
 

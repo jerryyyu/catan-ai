@@ -1,4 +1,4 @@
-"""Tests for tools.openhex.fast_encode (C++17 direct-to-f32/f64 encoder, delta patchers, setup/trade accelerators)."""
+"""Tests for tools.openhex.fast_encode (C++17 setup-spot encoder and FastSetupRollouts)."""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from catan_ai.encoding import encode_world
-from catan_ai.engine import RESOURCES, Game
+from catan_ai.engine import Game
 from catan_ai.hybrid_serving import CHECKPOINTS
 from catan_ai.observation import Observation
 from tools.openhex import fast_encode as fe
@@ -32,18 +32,6 @@ def _ref_spot_row(game, seat: int, vertex: int) -> list[float]:
         player.settlements.discard(vertex)
         for res in granted:
             player.resources[res] -= 1
-
-
-def _play_random_steps(seed: int, steps: int) -> Game:
-    game = Game.new(['a', 'b', 'c', 'd'], seed)
-    rng = random.Random(seed)
-    for _ in range(steps):
-        if game.winner is not None:
-            break
-        seat = game.current
-        legal = game.legal_actions(seat)
-        game.apply(seat, rng.choice(legal))
-    return game
 
 
 def test_reproducible_binary_sha(tmp_path: Path):
@@ -71,39 +59,6 @@ def test_tampered_binary_rejected(tmp_path: Path):
         fe.verify_build(target)
 
 
-def test_encode_world_bit_exact_across_game_phases(tmp_path: Path):
-    build_dir = tmp_path / 'build'
-    for seed in (7, 42, 101):
-        game = Game.new(['a', 'b', 'c', 'd'], seed)
-        rng = random.Random(seed)
-        checked = 0
-        for step in range(260):
-            if game.winner is not None:
-                break
-            if step in (0, 5, 10, 15, 40, 100, 180, 250):
-                for seat in range(4):
-                    ref = np.asarray(encode_world(game, seat), dtype=np.float64)
-                    got64 = fe.encode_world_array(game, seat, dtype=np.float64, build_dir=build_dir)
-                    got32 = fe.encode_world_array(game, seat, dtype=np.float32, build_dir=build_dir)
-                    assert np.array_equal(got64, ref), f'seed={seed} step={step} seat={seat} f64 diff'
-                    assert np.array_equal(got32, ref.astype(np.float32)), f'seed={seed} step={step} seat={seat} f32 diff'
-                    checked += 1
-            seat = game.current
-            game.apply(seat, rng.choice(game.legal_actions(seat)))
-        assert checked >= 16
-
-    # Also check fractional card-counted opponent hands (exercises Neumaier bank csum).
-    game = _play_random_steps(99, 120)
-    opp_hands = {
-        s: {r: 0.13 * (s + 1) + 0.37 * (i + 1) for i, r in enumerate(RESOURCES)}
-        for s in range(4)
-    }
-    for seat in range(4):
-        ref = np.asarray(encode_world(game, seat, opp_hands=opp_hands), dtype=np.float64)
-        got = fe.encode_world_array(game, seat, dtype=np.float64, opp_hands=opp_hands, build_dir=build_dir)
-        assert np.array_equal(got, ref)
-
-
 def test_encode_setup_spots_bit_exact_round1_and_round2(tmp_path: Path):
     build_dir = tmp_path / 'build'
     for seed in (11, 42):
@@ -123,138 +78,6 @@ def test_encode_setup_spots_bit_exact_round1_and_round2(tmp_path: Path):
                 checked_phases += 1
             game.apply(seat, rng.choice(legal))
         assert checked_phases == 8
-
-
-def test_encode_trade_offers_bit_exact_with_fractional_hands(tmp_path: Path):
-    build_dir = tmp_path / 'build'
-    game = _play_random_steps(55, 110)
-    seat = 0
-    # Give seat 0 a rich hand and opponents fractional counted hands.
-    for r in RESOURCES:
-        game.players[seat].resources[r] = 3
-    for s in (1, 2, 3):
-        for i, r in enumerate(RESOURCES):
-            game.players[s].resources[r] = 1.25 + 0.17 * s + 0.09 * i
-
-    cands = [
-        ({RESOURCES[0]: 1}, RESOURCES[1], 1),
-        ({RESOURCES[0]: 2}, RESOURCES[4], 2),
-        ({RESOURCES[1]: 1, RESOURCES[2]: 1}, RESOURCES[3], 3),
-        ({RESOURCES[4]: 1}, RESOURCES[0], 2),
-    ]
-    ref_offer = []
-    ref_rec = []
-    for give, get_r, rec in cands:
-        child = game.clone()
-        me, other = child.players[seat].resources, child.players[rec].resources
-        for r, k in give.items():
-            me[r] -= k
-            other[r] += k
-        me[get_r] += 1
-        other[get_r] -= 1
-        ref_offer.append(encode_world(child, seat))
-        ref_rec.append(encode_world(child, rec))
-
-    got_offer, base_rows = fe.encode_trade_offers(
-        game, seat, cands, perspective='offer', dtype=np.float64, build_dir=build_dir,
-    )
-    got_rec, _ = fe.encode_trade_offers(
-        game, seat, cands, perspective='recipient', dtype=np.float64, base_rows=base_rows, build_dir=build_dir,
-    )
-    assert np.array_equal(got_offer, np.asarray(ref_offer, dtype=np.float64))
-    assert np.array_equal(got_rec, np.asarray(ref_rec, dtype=np.float64))
-
-
-def test_fast_to_ranked_exact_parity_and_pruning(tmp_path: Path):
-    build_dir = tmp_path / 'build'
-    game = _play_random_steps(33, 95)
-    seat = game.current
-    for r in RESOURCES:
-        game.players[seat].resources[r] = 2
-    for s in range(4):
-        if s != seat:
-            for r in RESOURCES:
-                game.players[s].resources[r] = 1.5
-    view = Observation.from_game(game, seat, include_events=False)
-
-    # Deterministic synthetic linear value net so test runs in CI without checkpoints.
-    rng = np.random.default_rng(7)
-    w = rng.normal(0.0, 0.2, size=fe.TOTAL_SIZE).astype(np.float64)
-
-    class DummyNet:
-        dtype = np.float64
-
-        def __init__(self):
-            self.rows_scored = 0
-
-        def logits(self, rows):
-            arr = np.asarray(rows, dtype=np.float64)
-            self.rows_scored += int(arr.shape[0])
-            return arr @ w
-
-    class DummyPlanner:
-        def __init__(self, world):
-            self._w = world
-            self.net = DummyNet()
-
-        def _world(self, _view):
-            return self._w.clone()
-
-        def _logits(self, rows):
-            return self.net.logits(rows)
-
-        @staticmethod
-        def _gives(hand):
-            from catan_ai.openhex_tuned import OpenHexTunedPlanner
-            return OpenHexTunedPlanner._gives(hand)
-
-    # Reference 1-stage to_ranked matching value_heuristics_r16.to_ranked
-    ref_planner = DummyPlanner(game)
-    g_ref = ref_planner._world(view)
-    hand = g_ref.players[seat].resources
-    cands = []
-    for give in ref_planner._gives(hand):
-        for get in RESOURCES:
-            if get in give:
-                continue
-            for rec in range(4):
-                if rec == seat or g_ref.players[rec].resources[get] < 1:
-                    continue
-                child = g_ref.clone()
-                me, other = child.players[seat].resources, child.players[rec].resources
-                for r, k in give.items():
-                    me[r] -= k
-                    other[r] += k
-                me[get] += 1
-                other[get] -= 1
-                cands.append((give, get, rec, child))
-    recs = sorted({c[2] for c in cands})
-    pairs = [(g_ref, seat)] + [(g_ref, r) for r in recs]
-    for _, _, rec, child in cands:
-        pairs += [(child, seat), (child, rec)]
-    p = [fe._sigmoid(float(v)) for v in ref_planner._logits([encode_world(gw, gs) for gw, gs in pairs])]
-    base_us, base_rec = p[0], dict(zip(recs, p[1:1 + len(recs)]))
-    best, order = {}, []
-    for i, (give, get, rec, _) in enumerate(cands):
-        ours = p[1 + len(recs) + 2 * i] - base_us
-        theirs = p[2 + len(recs) + 2 * i] - base_rec[rec]
-        key = (tuple(sorted((r.value, k) for r, k in give.items())), get.value)
-        if key not in best:
-            order.append(key)
-            best[key] = None
-        if ours > 0.0 and theirs <= ours and (best[key] is None or ours > best[key][0]):
-            best[key] = (ours, {'type': 'offer_trade', 'recipient': rec,
-                                'give': {r.value: k for r, k in give.items()}, 'receive': {get.value: 1}})
-    ref_out = [best[k] for k in order if best[k] is not None]
-    ref_out.sort(key=lambda t: -t[0])
-
-    fast_planner = DummyPlanner(game)
-    fast_out = fe.fast_to_ranked(fast_planner, view, seat, build_dir=build_dir)
-    assert len(fast_out) == len(ref_out)
-    for (fs, fa), (rs, ra) in zip(fast_out, ref_out):
-        assert fa == ra
-        assert abs(fs - rs) < 1e-12
-    assert fast_planner.net.rows_scored < ref_planner.net.rows_scored
 
 
 def test_malformed_inputs_rejected_before_native_dispatch(tmp_path: Path):
