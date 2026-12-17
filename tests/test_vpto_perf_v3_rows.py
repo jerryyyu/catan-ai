@@ -1,0 +1,167 @@
+"""Local integration test with the native v3 build and pinned checkpoints."""
+from pathlib import Path
+import random
+
+import pytest
+
+np = pytest.importorskip('numpy')
+
+
+def test_native_decision_and_nested_seats(tmp_path, monkeypatch):
+    from catan_ai.engine import BACKEND
+    if BACKEND != 'cython' or not Path('checkpoints/value-t16v3.npz').exists():
+        pytest.skip('requires local Cython and t16v3')
+    pytest.importorskip('tools.openhex.v3_accel')
+    from catan_ai.arena_tiles import identity
+    from catan_ai.encoding import encode_world
+    from scripts.vpto_perf_v3 import make_fast_planner, ranked
+    from scripts.vpto_perf_v3_rows import make_native_planner
+    from test_vpto_perf_v3 import _offers, _inject
+    from itertools import islice
+    cases = [(g.clone(copy_rng=True, copy_events=True), s, v, w)
+             for g, s, v, _, w, _ in islice(_offers([31], 30, 1), 3)]
+
+    monkeypatch.setenv('CATAN_ARENA_TILES_DTYPE', 'float32')
+    stem = 'checkpoints/value-t16v3'
+    ref = make_fast_planner(stem, random.Random(0))
+    opt = make_native_planner(stem, random.Random(0), build_dir=tmp_path, verify=True)
+    assert identity(ref) == identity(opt)
+    for bot in (ref, opt):
+        for net in (bot.net.inner, bot.setup_net):
+            assert net.dtype == np.float32 and net._native_mod.HAS_ACCELERATE
+    with pytest.raises(RuntimeError):
+        with opt.net.seat_rows(1):
+            pass
+    count = 0
+    for game, seat, view, world in cases:
+        for bot in (ref, opt):
+            bot.net.bind(view)
+        assert ranked(ref, view, seat) == ranked(opt, view, seat)
+        fake = _inject(view, seat, random.Random(11))
+        opt.net.bind(fake)
+        assert ranked(opt, fake, seat) == ranked(ref, view, seat)
+        opt.net.bind(view)
+        root = opt.net.rows
+        for other in range(4):
+            rows = np.asarray([encode_world(world, other)], dtype=np.float64)
+            with opt.net.seat_rows(other), ref.net.seat_rows(other):
+                outer = opt.net.rows
+                assert outer(rows).tobytes() == ref.net.rows(rows).tobytes()
+                assert opt.net.logits(rows).tobytes() == ref.net.logits(rows).tobytes()
+                with pytest.raises(ArithmeticError), opt.net.seat_rows(seat):
+                    raise ArithmeticError
+                assert opt.net.rows is outer
+            assert opt.net.rows is root
+        action = opt.choose(view, seat)
+        assert action == ref.choose(view, seat)
+        game.clone().apply(seat, action)
+        count += 1
+    assert count == 3
+
+
+def test_setup_batches_and_bookkeeping(tmp_path, monkeypatch):
+    import hashlib
+    from catan_ai.engine import BACKEND, Game
+    if BACKEND != 'cython' or not Path('checkpoints/value-t16v3.npz').exists():
+        pytest.skip('requires local Cython and t16v3')
+    pytest.importorskip('tools.openhex.v3_accel')
+    pytest.importorskip('tools.openhex.fast_encode')
+    from catan_ai.observation import Observation
+    from scripts.vpto_perf_v3_rows import make_native_planner, make_setup_planner
+
+    monkeypatch.setenv('CATAN_ARENA_TILES_DTYPE', 'float32')
+    stem = 'checkpoints/value-t16v3'
+
+    def capture(net, dtype, dest):
+        original = net.logits
+
+        def logits(rows):
+            a = np.asarray(rows, dtype=dtype)
+            result = original(rows)
+            dest.append((a.shape, hashlib.sha256(a.tobytes()).digest(), result.tobytes()))
+            return result
+        monkeypatch.setattr(net, 'logits', logits)
+
+    def team(make):
+        bots = [make(stem, random.Random(i), build_dir=tmp_path, verify=True) for i in range(4)]
+        return bots
+
+    def record(bots):
+        calls = []
+        seen = set()
+        for bot in bots:
+            capture(bot.net.inner, np.float64, calls)
+            if id(bot.setup_net) not in seen:
+                capture(bot.setup_net, np.float32, calls)
+                seen.add(id(bot.setup_net))
+        return calls
+
+    refs, opts = team(make_native_planner), team(make_setup_planner)
+    expected, actual = record(refs), record(opts)
+    game = Game.new(list('abcd'), 31)
+    for _ in range(16):
+        s = game.current
+        ref, opt = refs[s], opts[s]
+        assert ref.setup_net is not opt.setup_net
+        view = Observation.for_policy(game, s, ref)
+        action = ref.choose(view, s)
+        assert opt.choose(view, s) == action
+        assert actual == expected
+        assert opt.rng.getstate() == ref.rng.getstate()
+        assert opt._vp_state() == ref._vp_state()
+        game.apply(s, action)
+    assert any(shape[1] == 1797 for shape, _, _ in actual)
+    assert any(shape[1] == 1324 for shape, _, _ in actual)
+
+
+def test_extension_fails_closed_and_restores_after_error(monkeypatch, tmp_path):
+    """Exercise the adapter even without native dependencies or weight files."""
+    from contextlib import contextmanager
+    import sys
+    from types import SimpleNamespace
+
+    from scripts import value_swap_seat, vpto_perf_v3
+    from scripts.vpto_perf_v3_rows import make_native_planner
+
+    class Rows:
+        def __init__(self, seat):
+            self.ctx = seat
+
+        def __call__(self, rows):
+            return rows + self.ctx
+
+    class Serving:
+        view = rows = None
+
+        def bind(self, view):
+            self.view = view
+            self.rows = Rows(view.seat)
+
+        @contextmanager
+        def seat_rows(self, seat):
+            saved = self.rows
+            try:
+                self.rows = Rows(seat)
+                yield self
+            finally:
+                self.rows = saved
+
+    def extend(rows, ctx, *, dtype, build_dir):
+        assert dtype == 'float64' and build_dir == tmp_path
+        return rows + ctx + int(ctx == 2)
+
+    backend = SimpleNamespace(load_library=lambda path: None, extend_v3=extend)
+    monkeypatch.setitem(sys.modules, 'tools.openhex.v3_accel', backend)
+    monkeypatch.setattr(value_swap_seat, '_v3', lambda: SimpleNamespace(V3ServingNet=Serving))
+    original = Serving()
+    monkeypatch.setattr(vpto_perf_v3, 'make_fast_planner', lambda *_: SimpleNamespace(net=original))
+    net = make_native_planner('fixture', random.Random(1), build_dir=tmp_path, verify=True).net
+    assert net is original
+    net.bind(SimpleNamespace(seat=1))
+    x = np.zeros((1, 1))
+    with pytest.raises(ValueError, match='feature mismatch'), net.seat_rows(2):
+        net.rows(x)
+    assert net.rows(x).item() == 1
+    with pytest.raises(AttributeError):
+        net.bind(object())
+    assert net.rows is None and net.view is None
