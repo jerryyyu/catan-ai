@@ -42,6 +42,7 @@ import platform
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 import numpy as np
@@ -81,6 +82,8 @@ _RES_ORDER = (enc._R_BRICK, enc._R_LUMBER, enc._R_WOOL, enc._R_GRAIN, enc._R_ORE
 _TO_MARGIN = 0.0
 
 _LIB_CACHE: dict[str, tuple[ctypes.CDLL, dict]] = {}
+_LOADED_BINARY_SHA: dict[str, str] = {}
+_LIB_LOCK = threading.Lock()
 
 
 def _sigmoid(x: float) -> float:
@@ -142,10 +145,11 @@ def _build_unlocked(target: Path) -> dict:
             f'-Wl,-soname,{BINARY_NAME}',
             '-Wl,--build-id=none',
         ]
+    compile_flags = ['-O3', '-std=c++17', '-DNDEBUG', *flags]
     with tempfile.TemporaryDirectory(dir=target) as stage:
         staged_bin = Path(stage) / BINARY_NAME
         subprocess.run(
-            ['c++', '-O3', '-std=c++17', '-DNDEBUG', *flags, str(CPP_SOURCE), '-o', str(staged_bin)],
+            ['c++', *compile_flags, str(CPP_SOURCE), '-o', str(staged_bin)],
             check=True,
         )
         has_accel = _probe_binary_accelerate(staged_bin)
@@ -154,6 +158,7 @@ def _build_unlocked(target: Path) -> dict:
             'binary_sha256': sha256(staged_bin.read_bytes()).hexdigest(),
             'source_sha256': sha256(CPP_SOURCE.read_bytes()).hexdigest(),
             'has_accelerate': has_accel,
+            'compile_flags': compile_flags,
             'platform': platform.platform(),
         }
         staged_receipt = Path(stage) / 'build.json'
@@ -245,22 +250,29 @@ def _bind_lib_signatures(lib: ctypes.CDLL) -> None:
 def load_library(build_dir: Path = DEFAULT_BUILD) -> tuple[ctypes.CDLL, dict]:
     """Load and SHA-256-verify the compiled ``v3_accel`` shared library (auto-building if needed)."""
     key = _resolve_build_key(build_dir)
-    cached = _LIB_CACHE.get(key)
-    if cached is not None:
-        return cached
-    target = Path(key)
-    receipt = build_library(target)
-    if receipt.get('binary') != BINARY_NAME:
-        raise RuntimeError(f'{target}: invalid binary name in build.json: {receipt.get("binary")!r}')
-    if receipt.get('source_sha256') != sha256(CPP_SOURCE.read_bytes()).hexdigest():
-        raise RuntimeError(f'{target}: source SHA-256 mismatch in build.json')
-    binary = target / BINARY_NAME
-    if sha256(binary.read_bytes()).hexdigest() != receipt['binary_sha256']:
-        raise RuntimeError(f'{binary}: binary SHA-256 mismatch against build.json')
-    lib = ctypes.CDLL(str(binary))
-    _bind_lib_signatures(lib)
-    _LIB_CACHE[key] = (lib, receipt)
-    return lib, receipt
+    with _LIB_LOCK:
+        cached = _LIB_CACHE.get(key)
+        if cached is not None:
+            return cached
+        target = Path(key)
+        receipt = build_library(target)
+        if receipt.get('binary') != BINARY_NAME:
+            raise RuntimeError(f'{target}: invalid binary name in build.json: {receipt.get("binary")!r}')
+        if receipt.get('source_sha256') != sha256(CPP_SOURCE.read_bytes()).hexdigest():
+            raise RuntimeError(f'{target}: source SHA-256 mismatch in build.json')
+        binary = target / BINARY_NAME
+        bin_sha = sha256(binary.read_bytes()).hexdigest()
+        if bin_sha != receipt['binary_sha256']:
+            raise RuntimeError(f'{binary}: binary SHA-256 mismatch against build.json')
+        bin_key = str(binary.resolve())
+        prev_sha = _LOADED_BINARY_SHA.get(bin_key)
+        if prev_sha is not None and prev_sha != bin_sha:
+            raise RuntimeError(f'{binary}: refusing to reload changed binary at an already-loaded path')
+        lib = ctypes.CDLL(bin_key)
+        _bind_lib_signatures(lib)
+        _LOADED_BINARY_SHA[bin_key] = bin_sha
+        _LIB_CACHE[key] = (lib, receipt)
+        return lib, receipt
 
 
 # ---------------------------------------------------------------------------------------------
@@ -615,6 +627,7 @@ class TilesV3AccelNet:
         self._lib, self._build_receipt = load_library(build_dir)
         self.has_accelerate = bool(self._lib.v3_accel_has_accelerate())
         self.has_neon = bool(self._lib.v3_accel_has_neon())
+        self._lock = threading.Lock()
         self._handle = None
         self.parity_max_abs_diff = 0.0
 
@@ -826,7 +839,8 @@ class TilesV3AccelNet:
         out = np.empty(n, dtype=self.dtype)
         if n > 0:
             sc = self.static_tile_cache if use_static_cache is None else bool(use_static_cache)
-            self._fwd_fn(self._handle, arr.ctypes.data, n, int(standardize), int(sc), out.ctypes.data)
+            with self._lock:
+                self._fwd_fn(self._handle, arr.ctypes.data, n, int(standardize), int(sc), out.ctypes.data)
         return out
 
     def logits(self, rows, *, use_static_cache: bool | None = None) -> np.ndarray:
@@ -837,11 +851,13 @@ class TilesV3AccelNet:
 
     def cache_stats(self) -> dict[str, int]:
         hits, misses = ctypes.c_uint64(0), ctypes.c_uint64(0)
-        self._stats_fn(self._handle, ctypes.byref(hits), ctypes.byref(misses))
+        with self._lock:
+            self._stats_fn(self._handle, ctypes.byref(hits), ctypes.byref(misses))
         return {'board_cache_hits': int(hits.value), 'board_cache_misses': int(misses.value)}
 
     def clear_cache(self) -> None:
-        self._clear_fn(self._handle)
+        with self._lock:
+            self._clear_fn(self._handle)
 
     @property
     def backend_label(self) -> str:
@@ -1109,19 +1125,51 @@ def fast_to_ranked_v3(planner, view, seat: int):
 # Fail-closed attachment to any encoder-v3 planner
 # ---------------------------------------------------------------------------------------------
 
+def value_heuristics_supports_v3_seat_rows() -> bool:
+    """Return True iff ``scripts.value_heuristics_r16.probs`` routes each seat through ``net.seat_rows``."""
+    try:
+        from scripts.value_heuristics_r16 import probs as vh_probs
+    except ImportError:
+        return False
+
+    seen: list[int] = []
+
+    class _ProbeNet:
+        @contextmanager
+        def seat_rows(self, seat: int):
+            seen.append(seat)
+            yield self
+
+    class _ProbePlanner:
+        def __init__(self):
+            self.net = _ProbeNet()
+
+        def _logits(self, rows):
+            return [0.0] * len(rows)
+
+    game = Game.new(list('abcd'), 0)
+    try:
+        vh_probs(_ProbePlanner(), [(game, 0), (game, 1)])
+    except Exception:
+        return False
+    return seen == [0, 1]
+
+
 def attach_v3_accel(
     bot,
     *,
     expected_sha256: str | None = None,
     static_tile_cache: bool = True,
     batch_memo: bool = True,
-    enable_fast_to: bool = True,
+    enable_fast_to: bool = False,
     build_dir: Path = DEFAULT_BUILD,
 ):
-    """Attach native ``TilesV3AccelNet`` + ``FastV3ServingNet`` (+ 2-stage ``fast_to_ranked_v3``) to ``bot``.
+    """Attach native ``TilesV3AccelNet`` + ``FastV3ServingNet`` (and optional 2-stage ``fast_to_ranked_v3``).
 
-    Fail-closed: validates ``encoder == 'v3'`` and ``expected_sha256`` (when given) and builds
-    the native engine BEFORE mutating ``bot``. Idempotently wraps ``admission_identity()``.
+    Fail-closed: validates ``encoder == 'v3'``, ``expected_sha256`` (when given), and
+    seat-aware ``value_heuristics_r16.probs`` support (when ``enable_fast_to=True`` on a
+    ``VH == 'to'`` bot) BEFORE mutating ``bot``. Idempotently wraps ``admission_identity()``
+    with the backend label, source/binary SHA-256 digests, cache flags, and effective TO path.
     """
     net = getattr(bot, 'net', None)
     if net is None:
@@ -1136,6 +1184,12 @@ def attach_v3_accel(
 
     if isinstance(net, FastV3ServingNet):
         return bot
+
+    install_fast_to = bool(enable_fast_to and getattr(bot, 'VH', None) == 'to')
+    if install_fast_to and not value_heuristics_supports_v3_seat_rows():
+        raise ValueError(
+            'enable_fast_to=True requires seat-aware scripts.value_heuristics_r16.probs (PR #484+)'
+        )
 
     if isinstance(inner, TilesV3AccelNet):
         accel_net = inner
@@ -1162,7 +1216,7 @@ def attach_v3_accel(
     bot.net = serving
     bot.choose = bound_choose
 
-    if enable_fast_to and getattr(bot, 'VH', None) == 'to':
+    if install_fast_to:
         def fast_ranked_offers(view, seat):
             stats = bot._vh_state()
             t0 = time.perf_counter()
@@ -1179,8 +1233,10 @@ def attach_v3_accel(
             ident = dict(orig_ident())
             ident['v3_accel_backend'] = accel_net.backend_label
             ident['v3_accel_source_sha256'] = accel_net._build_receipt['source_sha256']
+            ident['v3_accel_binary_sha256'] = accel_net._build_receipt['binary_sha256']
             ident['v3_accel_static_tile_cache'] = bool(accel_net.static_tile_cache)
             ident['v3_accel_batch_memo'] = bool(serving._batch_memo_enabled)
+            ident['v3_accel_fast_to'] = bool(install_fast_to)
             return ident
 
         bot.admission_identity = wrapped_identity

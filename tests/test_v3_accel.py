@@ -12,7 +12,7 @@ from catan_ai.bots import make_policy
 from catan_ai.encoding import encode_world
 from catan_ai.engine import Game, RESOURCES
 from catan_ai.observation import Observation
-from scripts.value_heuristics_r16 import to_ranked as stock_to_ranked
+import scripts.value_heuristics_r16 as vh
 from tools.openhex import v3_accel as v3a
 
 
@@ -198,15 +198,19 @@ def test_build_and_tamper_detection(tmp_path: Path):
     build_dir = tmp_path / 'v3-build'
     receipt = v3a.build_library(build_dir)
     assert receipt['binary'] == v3a.BINARY_NAME
+    assert 'compile_flags' in receipt
     lib, loaded = v3a.load_library(build_dir)
     assert loaded['binary_sha256'] == receipt['binary_sha256']
     assert lib.v3_accel_has_accelerate() in (0, 1)
 
-    # Tamper with binary -> build_library rebuilds cleanly; tamper receipt -> load_library detects mismatch.
-    key = str(build_dir.resolve())
-    v3a._LIB_CACHE.pop(key, None)
-    (build_dir / v3a.BINARY_NAME).write_bytes(b'corrupted')
-    rebuilt = v3a.build_library(build_dir)
+    # Test tamper detection & rebuild in a separate directory that has NOT been dlopen'd
+    # (overwriting a mapped .so in place causes SIGBUS on Linux).
+    tamper_dir = tmp_path / 'v3-tamper'
+    receipt2 = v3a.build_library(tamper_dir)
+    assert receipt2['binary_sha256'] == receipt['binary_sha256']
+    (tamper_dir / v3a.BINARY_NAME).unlink()
+    (tamper_dir / v3a.BINARY_NAME).write_bytes(b'corrupted')
+    rebuilt = v3a.build_library(tamper_dir)
     assert rebuilt['binary_sha256'] == receipt['binary_sha256']
 
 
@@ -401,7 +405,25 @@ def test_fast_v3_serving_net_memo_and_seat_rows():
     assert serving.stats['batch_memo_hits'] == 2
 
 
-def test_fast_to_ranked_v3_matches_stock_to_ranked_exact():
+def _seat_aware_probs(planner, pairs):
+    """Seat-aware v3 probs comparator matching PR #484/#518 (groups each seat under net.seat_rows)."""
+    if not pairs:
+        return []
+    rows = [encode_world(w, s) for w, s in pairs]
+    seat_rows = getattr(getattr(planner, 'net', None), 'seat_rows', None)
+    if seat_rows is None:
+        return [v3a._sigmoid(x) for x in planner._logits(rows)]
+    out = [0.0] * len(rows)
+    for s in dict.fromkeys(s for _, s in pairs):
+        idx = [i for i, (_, t) in enumerate(pairs) if t == s]
+        with seat_rows(s):
+            for i, x in zip(idx, planner._logits([rows[i] for i in idx])):
+                out[i] = v3a._sigmoid(x)
+    return out
+
+
+def test_fast_to_ranked_v3_matches_seat_aware_stock_with_asymmetric_history(monkeypatch):
+    monkeypatch.setattr(vh, 'probs', _seat_aware_probs)
     w, mean, sd, tokens = _make_synthetic_v3_weights(seed=404)
     eng = v3a.TilesV3AccelNet.from_arrays(w, mean, sd, tokens=tokens, dtype='float64')
     serving = v3a.FastV3ServingNet(eng, batch_memo=False)
@@ -420,7 +442,14 @@ def test_fast_to_ranked_v3_matches_stock_to_ranked_exact():
         game.players[(seat + 2) & 3].resources[r] = 2.25 if i in (0, 2, 4) else 0.0
         game.players[(seat + 3) & 3].resources[r] = 0.5  # ineligible (< 1)
 
-    view = Observation.for_policy(game, seat, bots[seat])
+    # Asymmetric public play_development history: rotates differently for actor vs recipients!
+    view = replace(
+        Observation.for_policy(game, seat, bots[seat]),
+        events=[
+            {'seat': seat, 'action': {'type': 'play_development', 'card': 'monopoly'}},
+            {'seat': (seat + 2) & 3, 'action': {'type': 'play_development', 'card': 'year_of_plenty'}},
+        ],
+    )
     serving.bind(view)
 
     class _DummyTOPlanner:
@@ -431,7 +460,6 @@ def test_fast_to_ranked_v3_matches_stock_to_ranked_exact():
             return game
 
         def _gives(self, hand):
-            # 1:1 and 2:1 gives
             out = []
             for r in RESOURCES:
                 if hand[r] >= 1:
@@ -444,7 +472,7 @@ def test_fast_to_ranked_v3_matches_stock_to_ranked_exact():
             return [float(x) for x in self.net.logits(rows)]
 
     planner = _DummyTOPlanner()
-    ref = stock_to_ranked(planner, view, seat)
+    ref = vh.to_ranked(planner, view, seat)
     rows_stock = serving.stats['rows_scored']
 
     serving.stats['rows_scored'] = 0
@@ -458,7 +486,7 @@ def test_fast_to_ranked_v3_matches_stock_to_ranked_exact():
     assert rows_fast <= rows_stock
 
 
-def test_attach_v3_accel_fail_closed_and_idempotent():
+def test_attach_v3_accel_fail_closed_and_identity(monkeypatch):
     w, mean, sd, tokens = _make_synthetic_v3_weights(seed=707)
     sha_ok = 'a' * 64
 
@@ -519,26 +547,49 @@ def test_attach_v3_accel_fail_closed_and_idempotent():
         v3a.attach_v3_accel(bot_bad_sha, expected_sha256=sha_ok)
     assert bot_bad_sha.net is orig_net and bot_bad_sha.choose is orig_choose
 
-    # 4. Valid attachment + idempotency + old V3ServingNet.bind neutralized
-    old_serving = _FakeServing(_FakeInner(encoder='v3', npz_sha=sha_ok))
-    bot = _FakeBot(old_serving)
-    bot._outer_serving = old_serving
-    v3a.attach_v3_accel(bot, expected_sha256=sha_ok)
-    assert isinstance(bot.net, v3a.FastV3ServingNet)
-    ident1 = bot.admission_identity()
-    assert ident1['policy'] == 'fake-v3'
-    assert 'v3_accel_backend' in ident1
-    assert 'v3_accel_source_sha256' in ident1
+    # 4. enable_fast_to=True on non-seat-aware base -> fail closed without mutation
+    bot_no_seat_to = _FakeBot(_FakeServing(_FakeInner(encoder='v3', npz_sha=sha_ok)))
+    orig_net, orig_choose = bot_no_seat_to.net, bot_no_seat_to.choose
+    monkeypatch.setattr(v3a, 'value_heuristics_supports_v3_seat_rows', lambda: False)
+    with pytest.raises(ValueError, match='seat-aware'):
+        v3a.attach_v3_accel(bot_no_seat_to, expected_sha256=sha_ok, enable_fast_to=True)
+    assert bot_no_seat_to.net is orig_net and bot_no_seat_to.choose is orig_choose
+
+    # 5. Valid attachment + distinguishing identity for enable_fast_to=False vs True + binary digest
+    monkeypatch.setattr(vh, 'probs', _seat_aware_probs)
+    monkeypatch.undo()
+    monkeypatch.setattr(vh, 'probs', _seat_aware_probs)
+    assert v3a.value_heuristics_supports_v3_seat_rows()
+
+    _, expected_receipt = v3a.load_library()
+    old_serving_off = _FakeServing(_FakeInner(encoder='v3', npz_sha=sha_ok))
+    bot_off = _FakeBot(old_serving_off)
+    bot_off._outer_serving = old_serving_off
+    v3a.attach_v3_accel(bot_off, expected_sha256=sha_ok, enable_fast_to=False)
+
+    old_serving_on = _FakeServing(_FakeInner(encoder='v3', npz_sha=sha_ok))
+    bot_on = _FakeBot(old_serving_on)
+    bot_on._outer_serving = old_serving_on
+    v3a.attach_v3_accel(bot_on, expected_sha256=sha_ok, enable_fast_to=True)
+
+    ident_off = bot_off.admission_identity()
+    ident_on = bot_on.admission_identity()
+    assert ident_off != ident_on
+    assert ident_off['v3_accel_fast_to'] is False
+    assert ident_on['v3_accel_fast_to'] is True
+    assert ident_off['v3_accel_binary_sha256'] == expected_receipt['binary_sha256']
+    assert ident_on['v3_accel_binary_sha256'] == expected_receipt['binary_sha256']
+    assert ident_off['v3_accel_source_sha256'] == expected_receipt['source_sha256']
 
     # Second call is idempotent
-    net_first = bot.net
-    v3a.attach_v3_accel(bot, expected_sha256=sha_ok)
-    assert bot.net is net_first
-    assert bot.admission_identity() == ident1
+    net_first = bot_on.net
+    v3a.attach_v3_accel(bot_on, expected_sha256=sha_ok, enable_fast_to=True)
+    assert bot_on.net is net_first
+    assert bot_on.admission_identity() == ident_on
 
     # Calling choose binds FastV3ServingNet and does NOT invoke old_serving.bind
     game = Game.new(list('abcd'), 1)
     view = Observation.for_policy(game, game.current, make_policy('heuristic', 0))
-    assert bot.choose(view, view.seat) == {'type': 'end_turn'}
-    assert old_serving.bind_calls == 0
-    assert bot.net.view is view
+    assert bot_on.choose(view, view.seat) == {'type': 'end_turn'}
+    assert old_serving_on.bind_calls == 0
+    assert bot_on.net.view is view
