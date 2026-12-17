@@ -5,8 +5,8 @@
 
 Codex HOLD @11c0780 (#86): a new data or evaluation block must be checked against reserved and completed
 ranges on all open experiment branches, not only main. Recognised fields: ``seeds`` [start, count], ``split``
-{name: [start, count]}, panels' ``seed`` with ``seeds_per_panel``, ``seed``/``base_seed`` with ``games``, and
-``fresh_seeds``. Exits 1 when anything other than the ``--self`` configs overlaps [LO, HI].
+{name: [start, count]}, panels' ``seed`` with ``seeds_per_panel``, ``seed``/``base_seed`` with ``games``,
+``fresh_seeds``, and ``seed_set`` (an explicit sparse list of single seeds, each reserved as [s, s]). Exits 1 when anything other than the ``--self`` configs overlaps [LO, HI].
 """
 import argparse
 import io
@@ -108,6 +108,9 @@ def declared(config, out, source):
                 for block in value.values():
                     if isinstance(block, list) and len(block) == 2 and isinstance(block[0], int) and block[0] >= MIN_SEED:
                         out.append((block[0], block[0] + block[1] - 1, source))
+            if key == 'seed_set' and isinstance(value, list):
+                out.extend((s, s, source) for s in value
+                           if isinstance(s, int) and not isinstance(s, bool) and s >= MIN_SEED)
             if key == 'fresh_seeds' and isinstance(value, list):
                 out.extend((s, s + (count or 1000) - 1, source) for s in value if isinstance(s, int) and s >= MIN_SEED)
             declared(value, out, source)

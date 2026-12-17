@@ -37,6 +37,18 @@ PINS = {
     'checkpoints/value-t15c': ('t15c', 'e4781540472d6ea5e830e7102cd00ebe7688455c78af0157fd9269680ebee5a9',
                                '745958bcd440dd44420fc6a1c473c6c46c57ec639027918ef41413d1e0a77a96',
                                'dce6ef54d6db923b0b4d42462347261780f0d99cad91f26e2eb754e3e84983aa'),
+    # T17w (the warm-start variant, claude/t17w; Ultra runs/value-t17w-v1/t17w.pt; offline gate PASS t17w-gate.json
+    # 97215fcbb3bb89dd...); the same pins as experiments/r16-models-dev.json (#467). Export, as t15c's:
+    # --pt t17w.pt --npz/--meta checkpoints/value-t17w.* --source-run 'runs/value-t17w-v1 (ultra)'
+    'checkpoints/value-t17w': ('t17w', '78b2384e271cf63ee5b73f6f50eeabaf56e2ad78233f68e5b62cc8d05163e752',
+                               '27e08a25e8d14ee55369345c8476d083a0f102b81812d47b0e6ca5d95581972e',
+                               'fe6641573efe46871bc3721e8af46b950f1832d4469c10eb0871d3fe2c738eb4'),
+    # T18 (experiments/value-t18.json on claude/t18, #472 at 4663e5b: warm start from t15c on the t17 mix plus the
+    # OpenHex replay rows; Ultra runs/value-t18-v1/t18.pt; offline gate PASS). Export, as t15c's:
+    # --pt t18.pt --npz/--meta checkpoints/value-t18.* --source-run 'runs/value-t18-v1 (ultra)'
+    'checkpoints/value-t18': ('t18', 'cbfca521c42e9fbabf22e700a27cfe6ffbdd5e09d59b33ee0985f964925e220c',
+                              '674ba91bb5931239f553991a9bf2a5cd9657d9369e329f653c0e03094700766b',
+                              'f6c1a07342fa196773154dba37a6d4c4fa7021684e5b7c9c14aef6ad102a0009'),
     # Identity control (tests only, never screened): the released T12s export Release 13 already serves.
     'checkpoints/value_tiles_va_t12s': ('t12s', 'ce4d40a8f3fced3ef6fee01082f67c4a50dfc12e1e3374818588cbcad26a7b3e',
                                         '5257ce389f8709a2a8957f952845ad368958536ed05c6eea68c61fe6cfaa111f',

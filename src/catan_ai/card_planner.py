@@ -43,22 +43,35 @@ def resource_estimates(events):
     because identity proves unchanged contents only for immutable events; plain
     (copied, unpickled, hand-built) events always fold from scratch.
     """
-    events = list(events)
-    start, hands = 0, [{r: 0.0 for r in _RESOURCES} for _ in range(4)]
-    trusted = bool(events) and all(type(e) is FrozenDict for e in events)
-    if trusted:
-        entry = _FOLDS.get(id(events[0]))
-        if entry is not None:
-            seen, state = entry
-            # resume only if every event already folded is the identical object, in order
-            if len(seen) <= len(events) and all(a is b for a, b in zip(seen, events)):
-                start, hands = len(seen), [dict(h) for h in state]
-    for event in events[start:]:
+    if type(events) is not tuple and type(events) is not list:
+        events = list(events)
+    if not events:
+        return [{r: 0.0 for r in _RESOURCES} for _ in range(4)]
+    is_tuple = type(events) is tuple
+    first_id = id(events[0])
+    entry = _FOLDS.get(first_id)
+    if entry is not None:
+        seen, state = entry
+        if is_tuple and events is seen:
+            return [dict(h) for h in state]
+        n_seen = len(seen)
+        if (n_seen <= len(events)
+                and all(a is b for a, b in zip(seen, events))
+                and all(type(e) is FrozenDict for e in events[n_seen:])):
+            hands = [dict(h) for h in state]
+            for event in events[n_seen:]:
+                _fold(hands, event)
+            if is_tuple or len(events) > n_seen:
+                _FOLDS[first_id] = (events if is_tuple else tuple(events), [dict(h) for h in hands])
+            return hands
+    hands = [{r: 0.0 for r in _RESOURCES} for _ in range(4)]
+    trusted = all(type(e) is FrozenDict for e in events)
+    for event in events:
         _fold(hands, event)
     if trusted:
         if len(_FOLDS) > 64:
             _FOLDS.clear()
-        _FOLDS[id(events[0])] = (tuple(events), [dict(h) for h in hands])
+        _FOLDS[first_id] = (events if is_tuple else tuple(events), [dict(h) for h in hands])
     return hands
 
 

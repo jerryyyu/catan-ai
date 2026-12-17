@@ -110,3 +110,34 @@ def test_class_composition_preserves_devcard_and_placement():
     assert cls.choose is ValuePlacementMixin.choose
     assert cls.ranked_offers is OfferMixin.ranked_offers
     assert cls.mro().index(DevCardMixin) < cls.mro().index(LazyPicker) < cls.mro().index(ServingPlanner)
+
+
+@pytest.mark.parametrize('as_candidate', [True, False])
+@pytest.mark.parametrize('declared', [True, False])
+def test_benchmark_plugin_cannot_bypass_arena_admission(as_candidate, declared):
+    from scripts import openhex_arena as cli
+    from scripts.vpto_perf_bench import FAST
+
+    seats = [FAST, 'ours:planner']
+    if not as_candidate:
+        seats.reverse()
+    cfg = dict(role='dev', matchups=[dict(candidate=seats[0], opponents=[seats[1]] * 3)])
+    if declared:
+        cfg.update(tiles_dtype='float32', tiles_accel=True, tiles_qualification=dict(seed=1, games=1))
+    with pytest.raises(cli.AdmissionRefused, match='benchmark.only'):
+        cli.bind_tiles(cfg, environ={'CATAN_TILES_ACCEL': '1'}, trace=lambda *a: pytest.fail('unexpected trace'))
+
+
+def test_prior_rounding_can_change_followed_continuation():
+    import math
+    pytest.importorskip('torch')
+    from scripts.vpto_perf_picker import decisive
+
+    road = {'type': 'build_road', 'edge': (1, 2)}
+    peak = -.9375
+    lower = math.nextafter(peak, -math.inf)
+    cap = .125
+    # A different first action supplies the highest prior. Equal penalties can round two continuations to a tie.
+    assert lower - cap == peak - cap
+    assert not decisive([([road], lower, None), ([road, {'type': 'buy_development'}], peak, None),
+                         ([], -2., None)], cap)

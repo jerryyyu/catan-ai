@@ -79,8 +79,15 @@ value-net trade offers (`scripts/value_heuristics_r16.py`, arm `to`) in its own 
 upload), needs the same local weights as Release 16 and runs float64. Its `meta.json` `value_net` adds
 `trade_offers: value` and `placement: value`.
 
+`--release r19` plays Release 19, Release 18 on the encoder-v3 value net t16v3 (owner-approved 2026-12-16): the Release
+18 seat with t16v3 in place of t15c at every value-net use. It is opt-in (no OpenHex upload), needs Release 18's local
+weights plus `checkpoints/value-t16v3.npz` (sha256 `eaee89eb…`, pinned in `scripts/value_swap_seat.PINS_V3`; never
+committed) and runs float64. `cython_run.py` builds and verifies the encoder-v3 kernel (`scripts/_tiles_accel_v3.c`)
+with the engine and refuses to start without it. Its `meta.json` `value_net` names stem `checkpoints/value-t16v3`, arm
+`t16v3` and `encoder: v3`, plus `trade_answers`, `trade_offers` and `placement: value`.
+
 Ladder bots (4p): `catanai-t9` (registered 2026-12-10, T9 then paused for Release 14) and `catanai-r14`
-(Release 14, owner-approved 2026-12-14). Releases 15, 16, R16-VP and 18 have no ladder bot yet. One daemon per bot, each with its own API key file (0600, passed as
+(Release 14, owner-approved 2026-12-14). Releases 15, 16, R16-VP, 18 and 19 have no ladder bot yet. One daemon per bot, each with its own API key file (0600, passed as
 `--api-key-file`, never in git, argv or logs) and its own `--records` directory. A bot plays only while its daemon is in the queue or in a
 game; pausing a bot is stopping its daemon (which leaves the queue). Never register or rename a bot without
 the owner's explicit approval for that bot.

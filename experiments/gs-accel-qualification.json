@@ -1,0 +1,110 @@
+{
+  "kind": "gs-accel-qualification",
+  "name": "gs-accel-qualification",
+  "status": "ready",
+  "status_note": "Declared for Codex review. Not run (only the smoke block was played). Launch after Codex PASS under Jerry's standing rule (2026-12-13); both parts run on one clean commit carrying this declaration.",
+  "declared": "2026-12-16, before any game of either part. The bars, sizes, seeds and power were fixed before any qualification game; only the smoke block (smoke.seeds) and unit tests were played.",
+  "decision": "Jerry 2026-12-16: future screens gate on 3x GoodSettler. The merged C++/Accelerate GoodSettler backend (#481, tools/openhex/goodsettler_accel.py) plays about 4.5x faster than the pinned PyTorch worker. Codex on #481: keep the backend separately qualified from the pinned PyTorch seats. This declaration is that qualification.",
+  "backends": {
+    "stock": "plugin:tools.openhex.goodsettler:make:uniform",
+    "accel": "plugin:tools.openhex.goodsettler_accel:make:uniform"
+  },
+  "runtime": {
+    "torch": "2.5.1",
+    "binary_sha256": "7602641203b7fe9ce372a3a79c40401eb80a80ae5f6a3f2b1f49024cb6692981",
+    "source_sha256": "1aa679051fced52b59e7b12f898f4224fca43d9b57acc29b896fc991a691b5a8",
+    "weights_sha256": "3750c35be178cdac7cd15d375d4a4477984f6f597a85174d85b68bffc8e85c07",
+    "goodsettler_source": "4242928e2deba104fbcba6a7f01c069d6bb9ec54",
+    "note": "binary_sha256 is the reproducible build of tools/openhex/goodsettler_accel.cpp at source_sha256 (c++ -std=c++17 -O3, Accelerate), rebuilt on the Mini 2026-12-16 from main c6f68f7: the same sha as at 0a491c6 (the attribution-only change 7d30ceb did not change the binary). Both parts refuse (rc 2) any other binary, a build without Accelerate, or GoodSettler source/weights/engine other than the pins (scripts/openhex_arena.probe_goodsettler_accel), and the PyTorch side anything but torch 2.5.1 and the pinned source/weights/one thread (probe_goodsettler)."
+  },
+  "why_two_parts": "A paired screen does not need the accel seat to be bit-identical to the PyTorch seat: both arms face the same pinned opponent, so gate validity needs only a deterministic, identity-pinned opponent (binary, weights, variant). A claim about beating GoodSettler (Jerry's 25% upload bar) needs the accel seat to be as strong as the PyTorch seat. (a) measures how often the two backends play different games and where they first split; (b) measures whether that changes our seat's win rate.",
+  "parity": {
+    "what": "(a) GS x 4: every seat GoodSettler, played once with four PyTorch seats and once with four accel seats on the same seeds; full OpenHex action logs (LocalTable.log) compared game by game.",
+    "seeds": [
+      18900000,
+      1024
+    ],
+    "rotation": 0,
+    "rotation_note": "With four identical seats every rotation seats the same lineup, and GoodSettler plays the argmax of its network (its participant seed is unused), so rotations 1-3 would replay the same games; 1,024 distinct boards at rotation 0 give 1,024 paired games. The block is reserved x4 (split.parity_reserved_x4) so the seed scan never hands its other rotations to another run.",
+    "determinism_replay": 64,
+    "determinism_note": "The first 64 parity seeds are replayed with accel seats in a fresh process pool; every log must be byte-identical to the first accel run (the property a paired screen needs).",
+    "max_actions": 5000,
+    "bar": {
+      "max_divergent": 10,
+      "max_unhealthy": 0
+    },
+    "bar_rule": "PASS iff (1) 0 unhealthy games in both backends (no rejected action, bridge error or crash), (2) 64/64 accel replays identical, and (3) at most 10 of the 1,024 paired games diverge (about 1%). A game whose log was not captured (unhealthy or truncated) counts as divergent. A runtime identity at any seat differing from the seal refuses (rc 2), never a FAIL.",
+    "first_divergence_analysis": "For every divergent game the receipt records the first differing log entry (index, fraction of the game, colour, both entries, whether the action type matches, the three preceding entries); full gzip logs of both backends stay under the run directory. Descriptive: same winner among divergent games, same-type share.",
+    "power": {
+      "alternative_effect": 0.002,
+      "alternative_source": "Prior evidence (#481): 130/130 identical full action logs, 0 flips over the 1,600 smallest-margin decisions, max margin error 1.2e-5 vs min margin 3.6e-5; extrapolated about 1 divergent game in 1,000. Planned at 2x that, 0.2% per game.",
+      "planning_sigma": "binomial (exact)",
+      "power": 0.8,
+      "pass_probability_at_divergence_0.001": 1.0,
+      "pass_probability_at_divergence_0.002": 1.0,
+      "pass_probability_at_divergence_0.005": 0.9842,
+      "pass_probability_at_divergence_0.01": 0.5529,
+      "pass_probability_at_divergence_0.015": 0.1003,
+      "pass_probability_at_divergence_0.02": 0.0079,
+      "method": "P(Binomial(1024, d) <= 10); tests/test_gs_accel_qualification.py recomputes these."
+    }
+  },
+  "equivalence": {
+    "what": "(b) Release 18 + 3x accel GoodSettler vs Release 18 + 3x PyTorch GoodSettler, same seeds, same 4 rotations; played by the arena from experiments/gs-accel-equivalence.json (one admission seals both backends, tiles and Release 18's pins).",
+    "config": "experiments/gs-accel-equivalence.json",
+    "seat": "plugin:scripts.value_swap_seat:make_r16_vp_to_seat:checkpoints/value-t15c",
+    "accel_matchup": "gsq-accel",
+    "stock_matchup": "gsq-stock",
+    "seeds": [
+      18904096,
+      1024
+    ],
+    "margin": 0.01,
+    "alpha": 0.05,
+    "variance_floor": 0.1,
+    "bar_rule": "TOST, equivalence margin +-1.0 pp: with d_s = Release 18's 4-rotation win share at the accel table minus at the PyTorch table on seed s, point = mean d, se = max(0.10, sd(d)) / sqrt(n); PASS iff point - 1.645 se > -0.01 and point + 1.645 se < +0.01 (both one-sided alpha .05: an intersection-union test, no multiplicity correction), n >= 128 seeds and a clean source tree. Receipts refuse (rc 2) unless both are the declared matchups of the declared config sha, unsharded, <= 1% unhealthy, one admission, identical arena identity keys and GoodSettler runtimes equal to their seals in every row.",
+    "power": {
+      "alternative_effect": 0.0,
+      "planning_sigma": 0.1,
+      "power": 0.8,
+      "pass_probability_at_alternative": 0.8801,
+      "pass_probability_at_alternative_sigma_0.15": 0.3748,
+      "lower_half_pass_probability_at_-0.005": 0.4821,
+      "arena_check_power_joint": 0.8837,
+      "planning_sigma_source": "Paired games differ only after a GoodSettler decision differs: with a per-game divergence rate d and a ~15% win rate, Var(d_s) ~ d x 2p(1-p) / 4, so sd(d_s) ~ 0.025 at d = 1% (the parity bar). The analysis floors the SD at 0.10 (4x that; sd reaches 0.10 only near d = 16%, which part (a) would already fail), so the CI never narrows below the floor. Below the arena's 0.25 floor, which tools/openhex/arena.pair allows only from 512 seeds; this has 1,024.",
+      "method": "exact TOST pass probability 2 Phi(margin / se - 1.645) - 1 at true difference 0, se = 0.10 / sqrt(1024); the arena's admission (check_power) plans the two halves as two gates of experiments/gs-accel-equivalence.json (product 0.8837)."
+    }
+  },
+  "split": {
+    "parity_reserved_x4": [
+      18900000,
+      4096
+    ],
+    "smoke": [
+      18908200,
+      4
+    ]
+  },
+  "smoke": {
+    "seeds": [
+      18908200,
+      2
+    ],
+    "determinism_replay": 2,
+    "note": "Smoke only (gs_accel_qualify.py parity --smoke): 2 GS x 4 boards, accel twice and PyTorch once; never a qualification result (verdict refuses smoke receipts). Seeds outside both measurement blocks."
+  },
+  "seed_check": "Batched scan 2026-12-16 after git fetch origin: scripts/check_seed_blocks.remote_configs over every refs/remotes/* :experiments/*.json (one read per unique blob, parsed with check_seed_blocks.declared), every openhex-arena seeds block also widened to 4 rotations: 699 intervals, 0 overlaps with 18900000-18908299. Nearest declared: 18811015 (v3-heldout-r18) below, 19810000 (goodsettler-legality-v2) above. 18700000+ is taken (t15c-frozen-head-dev). Rerun immediately before launch.",
+  "max_actions": 5000,
+  "verdict_rule": "Qualified iff (a) PASS and (b) PASS (scripts/gs_accel_qualify.py verdict; rc 0 PASS, 1 FAIL, 2 refused). Fixed now, never changed after any result. One run; no re-test without a new owner decision.",
+  "consequence": "PASS: a PR adds the verdict's record (binary sha256, verdict sha256) to tools/openhex/goodsettler_accel_qualified.json; from its merge, scripts/openhex_arena.admit_goodsettler_accel admits plugin:tools.openhex.goodsettler_accel:make:uniform at that binary in DEV screens and it may drive GoodSettler-table data generation (docs/SCREEN_LAUNCH.md). FAIL: recorded as a result; screens keep the PyTorch seat; the accel backend stays a tool, not an opponent.",
+  "commands": {
+    "parity_admit_only": "uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- uv run --group native --with numpy --with torch==2.15.0 python scripts/gs_accel_qualify.py parity experiments/gs-accel-qualification.json --out runs/gs-accel-qual-v1/parity --admit-only",
+    "parity": "uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- uv run --group native --with numpy --with torch==2.15.0 python scripts/gs_accel_qualify.py parity experiments/gs-accel-qualification.json --out runs/gs-accel-qual-v1/parity --workers 28",
+    "equivalence": "the launch of experiments/gs-accel-equivalence.json (admission.launch there), --out runs/gs-accel-qual-v1/equivalence",
+    "verdict": "python scripts/gs_accel_qualify.py verdict experiments/gs-accel-qualification.json runs/gs-accel-qual-v1 --out runs/gs-accel-qual-v1/verdict.json"
+  },
+  "cost": "(a) 2 x 1,024 + 64 = 2,112 GS x 4 games; (b) 2 x 1,024 x 4 = 8,192 games. Total 10,304 games.",
+  "runtime_estimate": "Ultra x 28 workers when free. (a) PyTorch GS x 4 is the slow arm (four GoodSettler seats per game; GS corpus median 8.3 s per game with three seats on the loaded Mini at 2 workers): about 1,024 games in 10-20 min; accel about 4.5x faster. (b) about 4,096 PyTorch-table games at 509-988 games/min (gs-table-t18 estimate) plus the faster accel table: under 15 min.",
+  "limitations": "Both sides are the offline GoodSettler approximation (tools/openhex/GOODSETTLER.md), not the live bot. (b) measures equivalence for Release 18 only; a seat that steers GoodSettler into very different states could see a different divergence rate, which is why every screen still seals the accel identity per game. The qualification covers the 'uniform' variant and the one binary only.",
+  "note": "Predeclared 2026-12-16 before any qualification game."
+}
