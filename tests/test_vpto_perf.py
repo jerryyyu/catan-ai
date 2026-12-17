@@ -35,7 +35,8 @@ def test_offer_inputs(actor):
         assert before == [p.resources for p in world.players]
 
 
-def test_offers_match_full_oracle_and_ignore_hidden_hands():
+@pytest.mark.parametrize('rotate', [False, True])
+def test_offers_match_full_oracle_and_ignore_hidden_hands(rotate):
     from dataclasses import replace
     from types import SimpleNamespace
 
@@ -57,6 +58,7 @@ def test_offers_match_full_oracle_and_ignore_hidden_hands():
         _logits = staticmethod(logits)
 
     planner = Planner()
+    planner.offline_rotate_trades = rotate
     game = Game.new(list('abcd'), 72)
     game.players[0].resources[RESOURCES[0]] = 2
     outputs = []

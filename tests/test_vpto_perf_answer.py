@@ -29,7 +29,8 @@ def test_trade_rows(seat, owner, estimate):
 
 
 @pytest.mark.parametrize('v3', [True, False])
-def test_batches_and_restoration(v3):
+@pytest.mark.parametrize('rotate_rows', [False, True])
+def test_batches_and_restoration(v3, rotate_rows):
     world = Game.new(list('abcd'), 3)
     world.players[1].resources[Resource.ORE] = 2
     view = SimpleNamespace(trade_offer=dict(owner=0, give={'brick': 1}, receive={'ore': 2}))
@@ -48,7 +49,7 @@ def test_batches_and_restoration(v3):
         calls.append((active[-1], packed(rows)))
         return [sum(row) / 100 for row in rows]
 
-    planner = SimpleNamespace(_world=lambda v: world, _logits=logits,
+    planner = SimpleNamespace(offline_rotate_trades=rotate_rows, _world=lambda v: world, _logits=logits,
                               net=SimpleNamespace(seat_rows=rotate) if v3 else None)
     original = ta.value_answer
     expected = original(planner, view, 1)
