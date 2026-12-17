@@ -1,0 +1,57 @@
+import shutil
+
+import pytest
+
+np = pytest.importorskip('numpy')
+
+from scripts import vpto_perf_prod_norm as probe  # noqa: E402
+from test_tiles_accel_v3 import _v3_net, t3  # noqa: E402
+
+
+@pytest.fixture
+def model(monkeypatch):
+    if not shutil.which('cc'):
+        pytest.skip('offline probe requires a C compiler')
+    monkeypatch.delenv('CATAN_TILES_ACCEL', raising=False)
+    w, mean, sd, rows = _v3_net()
+    return t3.TilesValueNetV3.from_arrays(w, mean, sd), rows
+
+
+def test_intermediates_and_strides(model):
+    net, _ = model
+    local = probe.normalized_value(net)
+    x = np.random.default_rng(11).normal(size=(4, 24, 128))
+    x[0] = 1
+    x.flags.writeable = False
+    for h in (x, x[::-1], x[:, -1], x[:, ::2], x[:0]):
+        assert local._ln(h, 'norm').tobytes() == net._ln(h, 'norm').tobytes()
+    assert '_ln' not in vars(net)
+
+
+def test_refuses_wrong_layout_and_detects_drift(model, monkeypatch):
+    net, _ = model
+    local = probe.normalized_value(net)
+    for x in (np.ones((1, 127)), np.ones((2, 128), dtype=np.float32)):
+        with pytest.raises(ValueError):
+            local._ln(x, 'norm')
+    monkeypatch.setattr(net, '_ln', lambda h, name: np.full_like(h, 123.))
+    with pytest.raises(ArithmeticError, match='LayerNorm'):
+        local._ln(np.ones((1, 128)), 'norm')
+    monkeypatch.setitem(net.w, 'norm.weight', np.ones(128)[::-1])
+    with pytest.raises(ValueError):
+        local._ln(np.ones((1, 128)), 'norm')
+
+
+def test_end_to_end(model):
+    net, rows = model
+    timed = probe.normalized_value(net, verify=False)
+    checked = probe.normalized_value(net)
+    for x in (rows[:1], rows[::-3], rows[[1, 0, 1]]):
+        ref = net.logits(x)
+        got = timed.logits(x)
+        np.testing.assert_allclose(got, ref, rtol=1e-12, atol=1e-12)
+        if got.tobytes() == ref.tobytes():
+            assert checked.logits(x).tobytes() == ref.tobytes()
+        else:
+            with pytest.raises(ArithmeticError):
+                checked.logits(x)
