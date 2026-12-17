@@ -682,21 +682,33 @@ def hold_state(out):
 
 
 def play_shard(pool, tasks, out, poll=2.0):
-    """The shard's results in seed order, or None when ``HOLD`` says ``now`` before the last game ends: pending
-    games are cancelled and running ones finish into nothing (no file of the shard is written before all of its games
-    have returned, so a held shard never counts and is played again on resume)."""
-    futures = [pool.submit(play, t) for t in tasks]
-    results = []
-    for fut in futures:
-        while True:
-            try:
-                results.append(fut.result(timeout=poll))
-                break
-            except concurrent.futures.TimeoutError:
-                if hold_state(out) == 'now':
-                    for f in futures:
-                        f.cancel()
-                    return None
+    """The shard's results in seed order, or None when ``HOLD`` says ``now`` at any point before the shard is
+    accepted: before each submission, while games run (every ``poll`` seconds) and once more after the last game has
+    returned. Pending games are cancelled and running ones finish into nothing (no file of the shard is written before
+    this returns results, so a held shard never counts and is played again on resume). A worker failure propagates
+    (``result()`` is called outside the polling wait, so a game that raised, ``TimeoutError`` included, is never
+    mistaken for a game still running)."""
+    futures = []
+
+    def held():
+        if hold_state(out) != 'now':
+            return False
+        for f in futures:
+            f.cancel()
+        return True
+
+    for task in tasks:
+        if held():
+            return None
+        futures.append(pool.submit(play, task))
+    pending = set(futures)
+    while pending:
+        _done, pending = concurrent.futures.wait(pending, timeout=poll)
+        if held():
+            return None
+    results = [f.result() for f in futures]   # every future is done: a worker exception is raised here
+    if held():
+        return None
     return results
 
 

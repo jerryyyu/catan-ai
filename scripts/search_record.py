@@ -511,9 +511,23 @@ def install(bot, *, prior_fill=0.0, contested_only=True, root_row=True, offers=T
     return bot
 
 
+def declared_v3(bot):
+    """True when the seat's value export declares encoder v3 (its meta, as ``value_swap_seat.verify`` pins it)."""
+    net = getattr(bot, 'net', None)
+    meta = getattr(net, 'meta', None) or getattr(getattr(net, 'inner', None), 'meta', None) or {}
+    return meta.get('encoder') == 'v3'
+
+
 def _context(bot):
-    """The bound encoder-v3 decision context (``tiles_value_v3.V3ServingNet.rows.ctx``) as JSON, else None."""
-    ctx = getattr(getattr(getattr(bot, 'net', None), 'rows', None), 'ctx', None)
+    """The bound encoder-v3 decision context as JSON: ``net.rows.ctx`` (``tiles_value_v3.V3ServingNet``) or, for a
+    wrapper that keeps the reference mapping (the fast v3 seat's native rows), ``net.rows.reference.ctx``. None for an
+    encoder-v2 seat; a declared v3 seat without a bound context refuses (a v3 pick is never labelled v2)."""
+    rows = getattr(getattr(bot, 'net', None), 'rows', None)
+    ctx = getattr(rows, 'ctx', None)
+    if ctx is None:
+        ctx = getattr(getattr(rows, 'reference', None), 'ctx', None)
+    if ctx is None and declared_v3(bot):
+        raise ValueError('recording a declared encoder-v3 seat without its bound decision context')
     return None if ctx is None else _plain(ctx)
 
 

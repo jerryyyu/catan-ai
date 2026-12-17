@@ -414,3 +414,128 @@ def test_copy_of_install_is_instance_only():
     sr.install(bot)
     assert {k: getattr(type(bot), k) for k in cls_attrs} == cls_attrs and bot.search_recording == sr.SCHEMA
     assert all(k in vars(bot) for k in cls_attrs)   # instance hooks only: the class and its pins are untouched
+
+
+# ------------------------------------------------------------------------------------------------ Codex HOLD @bc884ff7
+def _pool_of(futures_for):
+    class Pool:
+        def __init__(self):
+            self.n = 0
+
+        def submit(self, fn, task):
+            self.n += 1
+            return futures_for(self.n, task)
+    return Pool()
+
+
+def test_hold_now_written_while_the_last_game_completes_discards_the_shard(tmp_path):
+    """Codex HOLD 1: HOLD 'now' that lands during submission / as the last game completes must still hold the shard
+    (bc884ff7 checked it only on a polling timeout and published the shard)."""
+    import concurrent.futures
+    import onpolicy_rows as op
+
+    def futures_for(n, task):
+        fut = concurrent.futures.Future()
+        if n == 3 and not (tmp_path / 'HOLD').exists():
+            (tmp_path / 'HOLD').write_text('now')
+        fut.set_result(task)
+        return fut
+    assert op.play_shard(_pool_of(futures_for), [1, 2, 3], tmp_path, poll=0.01) is None
+    (tmp_path / 'HOLD').write_text('shard')   # stop-after-shard mode never discards the shard in flight
+    assert op.play_shard(_pool_of(futures_for), [1, 2, 3], tmp_path, poll=0.01) == [1, 2, 3]
+
+
+def test_a_worker_timeout_error_propagates_instead_of_spinning(tmp_path, monkeypatch):
+    """Codex HOLD 2: a game that raised TimeoutError was read as 'still running' and polled forever."""
+    import concurrent.futures
+    import onpolicy_rows as op
+    calls = []
+    real = op.hold_state
+
+    def counted(out):
+        calls.append(1)
+        if len(calls) > 20:
+            raise AssertionError('play_shard keeps polling a failed game')
+        return real(out)
+    monkeypatch.setattr(op, 'hold_state', counted)
+
+    def futures_for(n, task):
+        fut = concurrent.futures.Future()
+        if n == 2:
+            fut.set_exception(TimeoutError('worker timeout'))
+        else:
+            fut.set_result(task)
+        return fut
+    with pytest.raises(TimeoutError, match='worker timeout'):
+        op.play_shard(_pool_of(futures_for), [1, 2, 3], tmp_path, poll=0.01)
+
+
+def test_a_declared_v3_seat_without_its_context_refuses_and_a_wrapped_context_is_read():
+    """Codex HOLD 3: a v3 pick must never be recorded as v2. ``net.rows.reference.ctx`` (the fast seat's wrapper) is
+    read; a declared v3 export with no bound context refuses."""
+    import types
+    import search_record as sr
+    ctx = types.SimpleNamespace(phase='actions')   # any bound context object
+    v3 = {'encoder': 'v3'}
+    wrapped = types.SimpleNamespace(net=types.SimpleNamespace(meta=v3, rows=types.SimpleNamespace(
+        reference=types.SimpleNamespace(ctx={'phase': 'actions'}))))
+    assert sr._context(wrapped) == {'phase': 'actions'}
+    unbound = types.SimpleNamespace(net=types.SimpleNamespace(meta=v3, rows=None))
+    with pytest.raises(ValueError, match='encoder-v3'):
+        sr._context(unbound)
+    inner_meta = types.SimpleNamespace(net=types.SimpleNamespace(inner=types.SimpleNamespace(meta=v3), rows=None))
+    with pytest.raises(ValueError, match='encoder-v3'):
+        sr._context(inner_meta)
+    v2 = types.SimpleNamespace(net=types.SimpleNamespace(meta={'value_arm': 't15c'}))
+    assert sr._context(v2) is None and ctx.phase == 'actions'
+
+
+def test_real_v3_seat_records_rows_that_rebuild_exactly_what_its_value_net_scored():
+    """Before launch: the Release 19 planner (t16v3) recorded through every seat; each recorded afterstate row,
+    extended with its record's v3 context, is bit for bit (float16) a row the v3 net actually scored."""
+    np = pytest.importorskip('numpy')
+    pytest.importorskip('torch')
+    ev3 = pytest.importorskip('encoding_v3')
+    import gzip  # noqa: F401
+    if not all((ROOT / p).is_file() for p in ('checkpoints/value-t16v3.npz', 'checkpoints/u158.npz')):
+        pytest.skip('Release 19 exports not installed')
+    import search_record as sr
+    from catan_ai.engine import Game
+    from catan_ai.observation import Observation
+    from scripts.value_swap_seat import FACTORY_BASES, make_planner
+    base = FACTORY_BASES['make_r16_vp_to_v3_seat']
+    seen = set()
+    seed = 7
+    bots = []
+    for i in range(4):
+        bot = make_planner('checkpoints/value-t16v3', random.Random(seed * 17 + i + 1), base=base)
+        inner = bot.net.inner
+        score = inner.logits
+
+        def spy(rows, score=score):
+            for r in np.asarray(rows, np.float64).astype(np.float16):
+                seen.add(r.tobytes())
+            return score(rows)
+        inner.logits = spy
+        bots.append(sr.install(bot, prior_fill=1.0, teacher=TEACHER))
+    game = Game.new([f'p{i}' for i in range(4)], seed)
+    sink = sr.SINK = sr.GameSink(seed)
+    try:
+        while game.winner is None and game.turn < 30:
+            s = game.current
+            game.apply(s, bots[s].choose(Observation.for_policy(game, s, bots[s]), s))
+    finally:
+        sr.SINK = None
+    payload = sink.payload()
+    recs = {r['decision']: r for r in map(json.loads, payload['lines'])}
+    picks = [r for r in recs.values() if r['kind'] == 'plan']
+    assert picks and all(r['encoder'] == 'v3' and r['v3_context'] for r in picks)
+    checked = 0
+    for k in range(len(payload['x'])):
+        if payload['plan'][k] == sr.ROOT_PLAN:
+            continue
+        ctx = ev3.Context(**recs[int(payload['decision'][k])]['v3_context'])
+        v3 = ev3.extend(payload['x'][k:k + 1].astype(np.float64), ctx).astype(np.float16)[0]
+        assert v3.tobytes() in seen
+        checked += 1
+    assert checked > 100
