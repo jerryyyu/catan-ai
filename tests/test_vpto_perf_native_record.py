@@ -53,9 +53,7 @@ def test_full_labels_and_menus(native):
     from test_search_record import DECL, _game
 
     def reference(seed, i, lazy):
-        make.build_dir = tmp_path
-    make.paired = paired
-    return make_record_planner('checkpoints/value-t16v3', random.Random(seed * 17 + i + 1))
+        return make_record_planner('checkpoints/value-t16v3', random.Random(seed * 17 + i + 1))
 
     options = json.loads(DECL.read_text())['search_record']
     options.pop('compresslevel')
