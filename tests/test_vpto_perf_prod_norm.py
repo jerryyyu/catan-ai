@@ -92,3 +92,45 @@ def test_prebuilt_without_compiler_and_stale_artifact(model, tmp_path, monkeypat
     with pytest.raises(FileNotFoundError):
         probe.normalized_value(net, prebuilt=(path, tag))
     assert built.logits(rows[:1]).tobytes() == ref.logits(rows[:1]).tobytes()
+
+
+def test_setup_compact_native(model, tmp_path, monkeypatch):
+    from catan_ai import tiles_value as tv
+    from scripts import vpto_perf_prod_dense as dense
+    from test_tiles_accel_v3 import _weights
+
+    rng = np.random.default_rng(1330)
+    w = _weights(rng, len(tv.tile_index()[0]), tv.PLAYER_W, tv.WIDTH - tv.G0)
+    args = w, np.zeros(tv.WIDTH), np.ones(tv.WIDTH), tv.tile_index(), rng.normal(size=(24, tv.D))
+    net = tv.TilesValueNet.from_arrays(*args, dtype='float64')
+    path = tmp_path / 'norm.so'
+    artifact = path, probe.prebuild(path)
+    checked = probe.normalized_setup(net, prebuilt=artifact)
+    timed = probe.normalized_setup(net, verify=False)
+    widths = []
+    project = dense._project
+
+    def capture(net, x, key, sep='.'):
+        if key.endswith('self_attn.out_proj'):
+            widths.append(x.shape[1])
+        return project(net, x, key, sep)
+
+    monkeypatch.setattr(dense, '_project', capture)
+    rows = rng.normal(size=(129, tv.WIDTH))
+    rows.flags.writeable = False
+    for x in (rows[:0], rows[:1], rows[:63], rows[:64], rows[:65], rows[::-1]):
+        ref = net.logits(x)
+        widths.clear()
+        got = timed.logits(x)
+        if len(x) == 129:
+            assert widths == [24, 24, 24, 1] * 2 + [24, 24, 24, 8]
+        np.testing.assert_allclose(got, ref, rtol=1e-12, atol=1e-12)
+        if got.tobytes() == ref.tobytes():
+            assert checked.logits(x).tobytes() == ref.tobytes()
+        else:
+            with pytest.raises(ArithmeticError):
+                checked.logits(x)
+    assert '_ln' not in vars(net)
+    for wrong in (checked, model[0], tv.TilesValueNet.from_arrays(*args, dtype='float32')):
+        with pytest.raises(ValueError):
+            probe.normalized_setup(wrong)

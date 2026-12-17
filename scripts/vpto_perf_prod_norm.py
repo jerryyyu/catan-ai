@@ -1,6 +1,7 @@
-"""Private offline R19 float64 LayerNorm probe on top of dense_value.
+"""Private offline R19 float64 LayerNorm probe for value and setup.
 
-Call normalized_value(net) on a pristine NumPy T16v3 net. Verify intermediate
+Call normalized_value(net) for NumPy T16v3 or normalized_setup(net) for P1.
+Verify intermediate
 and output bytes on the target machine before timing with verify=False.
 Optionally call tag = prebuild(path) once in a trusted build process, pin
 that tag independently, then supply prebuilt=(path, tag) in fresh workers.
@@ -16,7 +17,7 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
-from scripts.vpto_perf_prod_dense import dense_value
+from scripts.vpto_perf_prod_dense import dense_setup, dense_value
 
 _SOURCE = r"""
 #include <math.h>
@@ -88,6 +89,16 @@ def _kernel(blob=None):
 
 def normalized_value(net, *, verify=True, prebuilt=None):
     local = dense_value(net, compact=True, verify=verify)
+    return _install(net, local, verify, prebuilt)
+
+
+def normalized_setup(net, *, verify=True, prebuilt=None):
+    """Use the same ordered kernel on private P1 blocks, including singleton tails."""
+    local = dense_setup(net, compact=True, verify=verify)
+    return _install(net, local, verify, prebuilt)
+
+
+def _install(net, local, verify, prebuilt):
     blob = None
     if prebuilt is not None:
         path, expected = prebuilt
