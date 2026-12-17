@@ -1,0 +1,78 @@
+"""Offline kernel diagnostic. Invoke with scripts/cython_run.py -- python -m scripts.vpto_perf_tiles."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import subprocess
+import time
+
+import numpy as np
+
+from catan_ai import _tiles_accel as native, engine, tiles_value as tv
+
+
+def paired(net, x):
+    """Alternate kernel order. The interval describes timing noise on this fixed input."""
+    funcs = (native.forward_f32, native.forward_global_f32)
+    results = [np.empty(len(x), dtype='float32') for _ in funcs]
+    timings = np.empty((12, 2, 2))
+    calls = max(2, 96 // len(x))
+    for i in range(-2, len(timings)):
+        for j in (i % 2, 1 - i % 2):
+            fn, out = funcs[j], results[j]
+            wall, cpu = time.perf_counter_ns(), time.process_time_ns()
+            for _ in range(calls):
+                fn(net._native_engine, x, out, True)
+            if i >= 0:
+                timings[i, j] = (time.perf_counter_ns() - wall, time.process_time_ns() - cpu)
+        if results[0].tobytes() != results[1].tobytes():
+            raise ValueError(f'timed parity failed at {len(x)}')
+    samples = np.random.default_rng(172).integers(len(timings), size=(5000, len(timings)))
+    report = dict(batch=len(x), calls=calls, paired_ns=timings.astype(int).tolist())
+    for k, name in enumerate(('wall', 'cpu')):
+        base, fast = timings[:, :, k].sum(axis=0)
+        a, b = timings[samples, :, k].sum(axis=1).T
+        report[name] = dict(speedup=base / fast, ci95=np.quantile(a / b, [.025, .975]).tolist(),
+                            rows_s=(len(x) * calls * len(timings) * 1e9 / np.array([base, fast])).tolist())
+    return report
+
+
+def main():
+    limits = {k: os.getenv(k) for k in ('VECLIB_MAXIMUM_THREADS', 'OMP_NUM_THREADS',
+                                         'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS')}
+    if (engine.BACKEND != 'cython' or not native.HAS_ACCELERATE or set(limits.values()) != {'1'}
+            or os.getenv('CATAN_TILES_ACCEL') != '1' or subprocess.check_output(['git', 'status', '--porcelain'])):
+        raise RuntimeError('expected a clean Cython build with single-thread Accelerate')
+    record = dict(head=subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
+                  binary=hashlib.sha256(Path(native.__file__).read_bytes()).hexdigest(), backend=engine.BACKEND,
+                  kernel='accelerate', workers=1, limits=limits, platform=platform.platform(),
+                  python=platform.python_version(), numpy=np.__version__, seed=172, models={})
+    for stem in ('value-t15c', 'value_tiles_va_p1'):
+        path = Path('checkpoints') / stem
+        net = tv.TilesValueNet(path, dtype='float32')
+        if net._native_mod is not native or net.dtype_name != 'float32':
+            raise RuntimeError(f'{stem} did not bind native float32')
+        with np.load(path.with_suffix('.npz')) as data:
+            fixture = np.ascontiguousarray(data['parity_x'], dtype='float32')
+        rng = np.random.default_rng(record['seed'])
+        digest = hashlib.sha256()
+        for size in range(1, 129):
+            for raw in (True, False):
+                x = fixture[rng.integers(len(fixture), size=size)] if raw else rng.standard_normal(
+                    (size, tv.WIDTH), dtype=np.float32)
+                a = net._native_forward(x, raw)
+                b = np.full_like(a, np.nan)
+                native.forward_global_f32(net._native_engine, x, b, raw)
+                if not np.isfinite(b).all() or a.tobytes() != b.tobytes():
+                    raise ValueError(f'{stem} mismatch at {size=} {raw=}')
+                digest.update(b.tobytes())
+        record['models'][stem] = dict(dtype=net.dtype_name, weights=net.meta['npz_sha256'],
+                                      parity_sha256=digest.hexdigest(), export_error=net.parity_max_abs_diff,
+                                      timings=[paired(net, fixture[np.arange(n) % len(fixture)])
+                                               for n in (1, 4, 8, 16, 24, 64, 128)])
+    print(json.dumps(record, allow_nan=False))
+
+
+if __name__ == '__main__':
+    main()
