@@ -30,9 +30,31 @@ def test_logits(monkeypatch):
     monkeypatch.delenv('CATAN_TILES_ACCEL', raising=False)
     w, mean, sd, rows = _v3_net()
     net = t3.TilesValueNetV3.from_arrays(w, mean, sd)
-    for verify in (True, False):
-        model = probe.softmax_value(net, verify=verify)
-        for n in [1, 5, 9, 17, 24, 25]:
-            x = np.resize(rows, (n, len(mean)))
-            assert model.logits(x).tobytes() == net.logits(x).tobytes()
+    baseline = probe.normalized_value(net, verify=False)
+    timed = probe.softmax_value(net, verify=False)
+    checked = probe.softmax_value(net)
+    for n in [1, 5, 9, 17, 24, 25]:
+        x = np.resize(rows, (n, len(mean)))
+        got = timed.logits(x)
+        # Hold BLAS shapes fixed to isolate the softmax replacement.
+        assert got.tobytes() == baseline.logits(x).tobytes()
+        ref = net.logits(x)
+        np.testing.assert_allclose(got, ref, rtol=1e-12, atol=1e-12)
+        # Compact dense projections can round differently on other BLAS builds.
+        if got.tobytes() == ref.tobytes():
+            assert checked.logits(x).tobytes() == ref.tobytes()
+        else:
+            with pytest.raises(ArithmeticError, match='softmax logits'):
+                checked.logits(x)
     assert '_numpy_forward_standardized' not in vars(net)
+
+
+def test_checked_rejects_logit_drift(monkeypatch):
+    monkeypatch.delenv('CATAN_TILES_ACCEL', raising=False)
+    w, mean, sd, rows = _v3_net()
+    net = t3.TilesValueNetV3.from_arrays(w, mean, sd)
+    checked = probe.softmax_value(net)
+    original = net._numpy_forward_standardized
+    monkeypatch.setattr(net, '_numpy_forward_standardized', lambda x: original(x) + 1.)
+    with pytest.raises(ArithmeticError, match='softmax logits'):
+        checked.logits(rows[:1])
