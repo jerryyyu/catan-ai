@@ -52,7 +52,7 @@ def test_stock_order_counts_and_privacy(monkeypatch, pinned):
             calls.clear()
             bot.net.bind(obs)
             root = bot.net.rows
-            result = bot.ranked_offers(obs, seat)
+            result = bot.ranked_offers(obs, obs.seat)
             assert bot.net.rows is root
             return result, list(calls)
 
