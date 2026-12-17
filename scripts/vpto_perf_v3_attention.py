@@ -14,8 +14,8 @@ SOURCE = '78a81f75db4d4f5e35d03ca2bbe9816e52c7a5fbce29defb1e4c93624cdfe510'
 VARIANT = '46e9ff7f7bd1a14acb65bc7140f891264c4bfe15f0cf3d8247bf7af619b447f9'
 
 
-@lru_cache(maxsize=1)
-def kernel():
+@lru_cache(maxsize=2)
+def kernel(project=False):
     here = Path(__file__)
     original = here.with_name('_tiles_accel_v3.c').read_bytes()
     if hashlib.sha256(original).hexdigest() != SOURCE:
@@ -27,11 +27,15 @@ def kernel():
                        input=here.with_suffix('.diff').read_bytes())
         if hashlib.sha256(src.read_bytes()).hexdigest() != VARIANT:
             raise ValueError('unexpected attention source')
+        if project:
+            from scripts.vpto_perf_v3_project import specialize
+            src.write_bytes(specialize(src.read_bytes()))
         so = src.with_suffix('.so')
         subprocess.run(['clang', '-O3', '-DNDEBUG', '-bundle', '-undefined', 'dynamic_lookup',
                         '-I' + sysconfig.get_path('include'), str(src), '-framework', 'Accelerate',
                         '-o', str(so)], check=True)
-        spec = importlib.util.spec_from_file_location('_vpto_v3_attention', so)
+        name = '_vpto_v3_project' if project else '_vpto_v3_attention'
+        spec = importlib.util.spec_from_file_location(name, so)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         if not mod.HAS_ACCELERATE or Path(mod.__file__).resolve() != so.resolve():
@@ -40,13 +44,13 @@ def kernel():
         return mod
 
 
-def attention_copy(inner, *, verify=False):
+def attention_copy(inner, *, verify=False, project=False):
     """Pass the inner v3 net after control attestation. Use verify on warmup only."""
     if (os.getenv('CATAN_TILES_ACCEL') != '1' or inner.dtype_name != 'float32'
             or inner._native_engine is None or not inner._native_mod.HAS_ACCELERATE
             or inner._native_mod.__name__.split('.')[-1] != '_tiles_accel_v3'):
         raise ValueError('expected active float32 v3 Accelerate control')
-    mod = kernel()
+    mod = kernel(project)
     net = copy.copy(inner)
     net._build_native_engine(mod)
     if (net._native_mod is not mod or net._native_engine is None
@@ -68,6 +72,6 @@ def attention_copy(inner, *, verify=False):
     return net
 
 
-def install_attention(bot, *, verify=False):
+def install_attention(bot, *, verify=False, project=False):
     """Only on a fresh private planner. bind_planner's choose closes over bot.net."""
-    bot.net.inner = attention_copy(bot.net.inner, verify=verify)
+    bot.net.inner = attention_copy(bot.net.inner, verify=verify, project=project)
