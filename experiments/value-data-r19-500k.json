@@ -2,17 +2,18 @@
  "name": "value-data-r19-500k",
  "stage": "data generation (on-policy, as value-data-vpto-500k) from Release 19 (R16-VP + TO on the encoder-v3 t16v3 value net), with the search's decisions recorded for policy-head training, on two hosts (Ultra + Mini)",
  "status": "ready",
- "status_note": "Ready since PR #570 (Jerry 2026-12-17: data gen uses every optimization): selected_seat = r19_fast (#517 merged), GoodSettler opponents on the qualified accel backend (#564). The launch is gated on Codex PASS of #570 and its merge; scripts/launch_gen500k.sh runs each host's slice from a clean checkout at that main commit.",
+ "status_note": "Ready since PR #570; the selected seat moved to r19_record in the follow-up (claude/gen500k-record-planner) so search labels match the stock seat's. The launch is gated on that PR's Codex PASS and merge; scripts/launch_gen500k.sh runs each host's slice from a clean checkout at that main commit.",
  "producer": "scripts/onpolicy_rows.py",
  "decision": "Jerry 2026-12-17 ~00:30 ET: 'lets add search recording to 500k ... lets do the 500k first'; 00:55 ET: 'For data gen, can we use mini compute too'; 'Make ultra resumable too.' 2026-12-17 (after the data-gen audit): mix 50% self / 30% R19 + 3 GS / 20% mixed tables; one generation (all 500k on Release 19); keep the 25k test block; the policy head aims at a stronger policy than u158, so the recorder carries a deeper-search teacher hook.",
  "recipe": "shengji RT2 -> RT4 -> RT5 (~/Projects/shengji AI_POLICIES.md lines ~290-302): each generation self-plays from the SERVED model; the next net warm-starts from the served net with one joint pass over the full old mix plus every new row (full replay prevents forgetting). Catan's own t17w (#465): a 1-epoch warm start from t15c matched the from-scratch t17 at about 1/8 the training cost. The consumer is experiments/value-t19.json.",
  "seat_options": {
+  "r19_record": "plugin:scripts.vpto_perf_record_priors:make_r16_vp_to_v3_record_seat:checkpoints/value-t16v3",
   "r19_fast": "plugin:scripts.vpto_perf_v3:make_r16_vp_to_v3_fast_seat:checkpoints/value-t16v3",
   "r19": "plugin:scripts.value_swap_seat:make_r16_vp_to_v3_seat:checkpoints/value-t16v3",
   "smoke_v2": "plugin:scripts.value_swap_seat:make_r16_vp_to_seat:checkpoints/value-t15c"
  },
- "seat_options_note": "r19_fast (selected) is Release 19's seat on #517's fast v3 planner (scripts/vpto_perf_v3.make_r16_vp_to_v3_fast_seat: the stock make_r16_vp_to_v3_seat base and pinned t16v3 stem recomposed with the lazy picker, patched offer rows and forward_global_f32; admitted by openhex_arena.bind_tiles on its own float64/float32 traces and attested on its own build). Its 20-game smoke replays equal the stock r19 seat's (PR #570). r19 is the stock Release 19 seat (t16v3 sha256 eaee89eb..., PINS_V3). smoke_v2 exists only for the v2 recorder smoke; never selected.",
- "selected_seat": "plugin:scripts.vpto_perf_v3:make_r16_vp_to_v3_fast_seat:checkpoints/value-t16v3",
+ "seat_options_note": "r19_record (selected) is #517's fast v3 seat with #571's record planner (scripts/vpto_perf_record_priors.make_r16_vp_to_v3_record_seat): the fast seat's moves, and the full u158 prior on every pick, so the recorded search labels are byte-identical to the stock seat's (smoke: replays, value arrays and search files equal the stock r19 seat's; PR body). Admitted by openhex_arena.bind_tiles like the fast seat, on its own float64/float32 traces, attested on its own build, sealed in RUN.json identity.tiles. r19_fast is #517's plain fast seat (same moves; lazy-skipped priors); r19 is the stock Release 19 seat (t16v3 sha256 eaee89eb..., PINS_V3). smoke_v2 exists only for the v2 recorder smoke; never selected.",
+ "selected_seat": "plugin:scripts.vpto_perf_record_priors:make_r16_vp_to_v3_record_seat:checkpoints/value-t16v3",
  "seats": {
   "gs": "plugin:tools.openhex.goodsettler_accel:make:uniform",
   "catanrl": "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
