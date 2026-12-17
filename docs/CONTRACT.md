@@ -350,6 +350,9 @@ collecting derived statistics without written consent.
   outcomes, truncations and an interval. Incomplete runs carry no estimate.
 - Candidates rotate through all four seats on the same seed block; the control
   plays the same boards.
+- A GoodSettler result names its backend: the pinned PyTorch seat, or the
+  accel backend with its binary sha256. The accel backend is admitted only after
+  its qualification passes (`docs/SCREEN_LAUNCH.md` section 4).
 - A new idea gets a config with a numeric bar before it runs. A failed bar is a
   result. Changing the producer or the config means a new run and a new
   receipt; old receipts are preserved.

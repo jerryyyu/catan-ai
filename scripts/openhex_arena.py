@@ -27,6 +27,7 @@ import argparse
 import hashlib
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -198,22 +199,122 @@ def admit_goodsettler(config: dict) -> tuple[dict, dict]:
             raise AdmissionRefused(f'{spec}: only the validated GoodSettler seat {GOODSETTLER_ARGS} is admitted')
     if any(m['candidate'] in seats for m in config['matchups']):
         raise AdmissionRefused('a GoodSettler seat is admitted only as an opponent')
-    declared = (config.get('goodsettler_runtime') or {}).get('torch')
+    ident = probe_goodsettler((config.get('goodsettler_runtime') or {}).get('torch'), seats[0])
+    rest = dict(config, matchups=[dict(m, opponents=[o for o in m['opponents'] if o not in seats])
+                                  for m in config['matchups']])
+    return rest, {spec: {'goodsettler': dict(ident)} for spec in seats}
+
+
+def probe_goodsettler(declared, where: str) -> dict:
+    """This process's pinned PyTorch GoodSettler worker identity, refused unless complete and on the declared torch."""
     if not isinstance(declared, str) or not declared:
         raise AdmissionRefused('a config with GoodSettler seats declares goodsettler_runtime.torch')
     from tools.openhex import goodsettler
     try:
         ident = goodsettler.runtime(os.getpid()).identity   # Worker() refuses other source, weights or threads
     except (OSError, ValueError, RuntimeError, TimeoutError) as exc:
-        raise AdmissionRefused(f'{seats[0]}: {exc}') from exc
+        raise AdmissionRefused(f'{where}: {exc}') from exc
     missing = [k for k in GOODSETTLER_IDENTITY if not ident.get(k)]
     if missing:
-        raise AdmissionRefused(f'{seats[0]}: GoodSettler identity lacks {missing}')
+        raise AdmissionRefused(f'{where}: GoodSettler identity lacks {missing}')
     if ident['torch'] != declared:
-        raise AdmissionRefused(f'{seats[0]}: GoodSettler torch {ident["torch"]} is not the declared {declared}')
+        raise AdmissionRefused(f'{where}: GoodSettler torch {ident["torch"]} is not the declared {declared}')
+    return dict(ident)
+
+
+# The C++/Accelerate FP32 GoodSettler backend (#481, tools/openhex/goodsettler_accel.py) is a separately qualified
+# opponent, never an alias of the pinned PyTorch seat: its own spec, its own sealed identity (backend, binary and
+# source sha256 of the compiled library, Accelerate linked, pinned GoodSettler source/weights/engine) and its own
+# admission. A screen may seat it only once the qualification (experiments/gs-accel-qualification.json: parity
+# sample and strength equivalence vs the PyTorch seat) has passed for that exact binary, recorded in
+# GOODSETTLER_ACCEL_QUALIFIED; the qualification's own equivalence config is the one exception
+# (goodsettler_accel_runtime.purpose == 'qualification'). See docs/SCREEN_LAUNCH.md.
+GOODSETTLER_ACCEL_SEAT = 'plugin:tools.openhex.goodsettler_accel:make'
+GOODSETTLER_ACCEL_ARGS = ('uniform',)   # the stock seat's validated argument; the qualification measures only it
+GOODSETTLER_ACCEL_IDENTITY = ('backend', 'source', 'weights_sha256', 'config_sha256', 'engine_sha256',
+                              'accel_source_sha256', 'accel_binary_sha256')
+GOODSETTLER_ACCEL_QUALIFIED = ROOT / 'tools/openhex/goodsettler_accel_qualified.json'
+GOODSETTLER_ACCEL_QUALIFICATION = 'experiments/gs-accel-qualification.json'
+
+
+def _goodsettler_accel_seats(config: dict) -> list[str]:
+    specs = {spec for m in config['matchups'] for spec in [m['candidate'], *m['opponents']]}
+    return sorted(s for s in specs if s == GOODSETTLER_ACCEL_SEAT or s.startswith(GOODSETTLER_ACCEL_SEAT + ':'))
+
+
+def qualified_accel_binaries(path: Path = GOODSETTLER_ACCEL_QUALIFIED) -> dict:
+    """{binary sha256: record} of accel builds whose qualification verdict is PASS (committed records only)."""
+    records = (json.loads(path.read_text()).get('qualified') or []) if path.exists() else []
+    return {r['binary_sha256']: r for r in records if r.get('verdict') == 'PASS' and r.get('binary_sha256')}
+
+
+def probe_goodsettler_accel(block: dict, where: str) -> dict:
+    """This process's accel GoodSettler identity, refused unless complete, Accelerate-linked and the declared build.
+
+    ``block`` is the config's ``goodsettler_accel_runtime``: ``binary_sha256`` and ``source_sha256`` of the build
+    (``goodsettler_accel.verify``: the local binary and receipt match the C++ source). Pinned GoodSettler source,
+    weights and engine are verified by ``AccelRuntime`` itself (``_verify_goodsettler_home``)."""
+    declared = {k: block.get(k) for k in ('binary_sha256', 'source_sha256')}
+    if not all(isinstance(v, str) and len(v) == 64 for v in declared.values()):
+        raise AdmissionRefused('a config with accel GoodSettler seats declares goodsettler_accel_runtime.binary_sha256 '
+                               'and source_sha256')
+    from tools.openhex import goodsettler_accel
+    try:
+        ident = dict(goodsettler_accel.runtime(os.getpid()).identity)
+    except (OSError, ValueError, RuntimeError, KeyError, subprocess.CalledProcessError) as exc:
+        raise AdmissionRefused(f'{where}: {exc}') from exc
+    missing = [k for k in GOODSETTLER_ACCEL_IDENTITY if not ident.get(k)]
+    if missing:
+        raise AdmissionRefused(f'{where}: accel GoodSettler identity lacks {missing}')
+    if ident.get('accelerate') is not True:
+        raise AdmissionRefused(f'{where}: accel GoodSettler binary is not linked against Accelerate')
+    if ident['backend'] != 'accel-fp32' or ident.get('threads') != 1:
+        raise AdmissionRefused(f'{where}: accel GoodSettler backend {ident["backend"]!r} threads {ident.get("threads")}')
+    pins = {'source': goodsettler_accel.SOURCE_COMMIT, 'weights_sha256': goodsettler_accel.WEIGHTS_SHA256,
+            'config_sha256': goodsettler_accel.CONFIG_SHA256}
+    for key, pin in pins.items():
+        if ident[key] != pin:
+            raise AdmissionRefused(f'{where}: accel GoodSettler {key} {ident[key]} is not the pinned {pin}')
+    for key, got in (('binary_sha256', ident['accel_binary_sha256']), ('source_sha256', ident['accel_source_sha256'])):
+        if got != declared[key]:
+            raise AdmissionRefused(f'{where}: accel GoodSettler {key} {got} is not the declared {declared[key]}')
+    return ident
+
+
+def admit_goodsettler_accel(config: dict, qualified=qualified_accel_binaries) -> tuple[dict, dict]:
+    """(the config without the accel GoodSettler opponents, {spec: sealed policy}) for a DEV config seating them.
+
+    Mirrors ``admit_goodsettler``: only ``GOODSETTLER_ACCEL_ARGS``, only as an opponent, only after this process's
+    accel runtime reports the declared, Accelerate-linked build on the pinned source and weights; and only for a
+    binary whose qualification passed (``qualified``) unless this is the qualification's own equivalence run."""
+    seats = _goodsettler_accel_seats(config)
+    if not seats or config.get('role') != 'dev':
+        return config, {}
+    for spec in seats:
+        if spec[len(GOODSETTLER_ACCEL_SEAT) + 1:] not in GOODSETTLER_ACCEL_ARGS:
+            raise AdmissionRefused(f'{spec}: only the validated accel GoodSettler seat {GOODSETTLER_ACCEL_ARGS} '
+                                   'is admitted')
+    if any(m['candidate'] in seats for m in config['matchups']):
+        raise AdmissionRefused('an accel GoodSettler seat is admitted only as an opponent')
+    block = config.get('goodsettler_accel_runtime') or {}
+    ident = probe_goodsettler_accel(block, seats[0])
+    if block.get('purpose') == 'qualification':
+        if block.get('qualification') != GOODSETTLER_ACCEL_QUALIFICATION:
+            raise AdmissionRefused(f'a qualification run names {GOODSETTLER_ACCEL_QUALIFICATION}')
+        qual = json.loads((ROOT / GOODSETTLER_ACCEL_QUALIFICATION).read_text())
+        if qual.get('equivalence', {}).get('config') != f'experiments/{config.get("name")}.json':
+            raise AdmissionRefused(f'{config.get("name")} is not the qualification\'s equivalence config')
+        status = 'qualifying'
+    else:
+        record = qualified().get(ident['accel_binary_sha256'])
+        if record is None:
+            raise AdmissionRefused(f'{seats[0]}: accel binary {ident["accel_binary_sha256"][:12]} has no PASS '
+                                   f'qualification ({GOODSETTLER_ACCEL_QUALIFICATION}); use the PyTorch seat')
+        status = f'qualified ({record.get("verdict_sha256", "?")[:12]})'
     rest = dict(config, matchups=[dict(m, opponents=[o for o in m['opponents'] if o not in seats])
                                   for m in config['matchups']])
-    return rest, {spec: {'goodsettler': dict(ident)} for spec in seats}
+    return rest, {spec: {'goodsettler_accel': ident, 'variant': spec[len(GOODSETTLER_ACCEL_SEAT) + 1:],
+                         'qualification': status} for spec in seats}
 
 
 def check_goodsettler_rows(receipt: dict) -> None:
@@ -227,14 +328,22 @@ def check_goodsettler_rows(receipt: dict) -> None:
     from tools.openhex.arena import seat_assignment
     matchup = receipt.get('matchup') or {}
     specs = [matchup.get('candidate'), *(matchup.get('opponents') or [])]
-    gs = {s for s in specs if isinstance(s, str) and (s == GOODSETTLER_SEAT or s.startswith(GOODSETTLER_SEAT + ':'))}
+    kinds = {}   # spec -> (sealed policy key, required identity keys); the accel backend is sealed separately
+    for s in specs:
+        if isinstance(s, str) and (s == GOODSETTLER_SEAT or s.startswith(GOODSETTLER_SEAT + ':')):
+            kinds[s] = ('goodsettler', GOODSETTLER_IDENTITY)
+        elif isinstance(s, str) and (s == GOODSETTLER_ACCEL_SEAT or s.startswith(GOODSETTLER_ACCEL_SEAT + ':')):
+            kinds[s] = ('goodsettler_accel', GOODSETTLER_ACCEL_IDENTITY)
+    gs = set(kinds)
     if not gs or (receipt.get('config') or {}).get('role') != 'dev':
         return
     policies = (receipt.get('admission') or {}).get('policies') or {}
-    sealed = {s: (policies.get(s) or {}).get('goodsettler') for s in gs}
+    sealed = {s: (policies.get(s) or {}).get(kinds[s][0]) for s in gs}
     for spec, ident in sealed.items():
-        if not isinstance(ident, dict) or any(not ident.get(k) for k in GOODSETTLER_IDENTITY):
+        if not isinstance(ident, dict) or any(not ident.get(k) for k in kinds[spec][1]):
             raise PairingRefused(f'{matchup.get("name")}: no sealed GoodSettler identity for {spec}')
+        if kinds[spec][0] == 'goodsettler_accel' and ident.get('accelerate') is not True:
+            raise PairingRefused(f'{matchup.get("name")}: sealed accel GoodSettler identity lacks Accelerate')
     for row in receipt.get('per_game') or []:
         where = f'{matchup.get("name")} seed {row.get("seed")} rotation {row.get("rotation")}'
         try:
@@ -265,6 +374,8 @@ def admit_with_tiles(config: dict) -> dict | None:
     """``admit`` after ``bind_tiles``; a declaring config's record carries ``tiles`` (and its GoodSettler seats)."""
     tiles = bind_tiles(config)
     rest, goodsettler = admit_goodsettler(config)
+    rest, accel = admit_goodsettler_accel(rest)
+    goodsettler.update(accel)
     record = admit(rest)
     if record is not None and goodsettler:
         record['policies'].update(goodsettler)

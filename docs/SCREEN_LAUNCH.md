@@ -91,3 +91,33 @@ the done-line. With `--verdict`, the file must exist and record `"verdict": "PAS
 `--gate` additionally requires that gate to pass. This covers conditional
 launches. Any other outcome exits 1, so `wait-for ... && screen_launch.py run ...`
 starts the next screen only when its condition holds.
+
+## 4. GoodSettler opponents: PyTorch seat or accel backend
+
+A GoodSettler-table screen seats `plugin:tools.openhex.goodsettler:make:uniform`, the pinned PyTorch worker. The C++/
+Accelerate backend from #481 (`plugin:tools.openhex.goodsettler_accel:make:uniform`) is about 4.5x faster per game, but
+it is a different opponent with its own identity, so it is qualified on its own and never treated as an alias.
+
+**Why a paired screen can use it.** Both arms of a paired screen face the same opponent, so the gate only needs that
+opponent to be deterministic and pinned. It does not need bit-identity with the PyTorch seat. Admission
+(`scripts/openhex_arena.admit_goodsettler_accel`) seals the backend, binary and source sha256, Accelerate linkage, the
+GoodSettler source, weights and engine, and the variant. Every game row must report that sealed identity at every accel
+seat, or the receipt, pair, merge and verdict refuse. A wrong binary, a build without Accelerate, any argument other than
+`uniform`, or the seat used as a candidate is refused before any game.
+
+**When it may substitute.** Only after both parts of `experiments/gs-accel-qualification.json` pass for that exact
+binary:
+
+- (a) parity: 1,024 GS x 4 games, PyTorch vs accel, with full action-log comparison and an accel replay for determinism;
+- (b) equivalence: Release 18 + 3x accel vs + 3x PyTorch on 1,024 seeds x 4 rotations, with TOST within +-1 pp.
+
+`scripts/gs_accel_qualify.py verdict` judges the two parts. A PASS is recorded by a PR that adds the binary to
+`tools/openhex/goodsettler_accel_qualified.json`. Until that PR merges, admission refuses the accel seat in every config
+except the qualification's own equivalence run. After it merges, the accel seat may stand in for the PyTorch seat in new
+DEV screens and in GoodSettler-table data generation. A rebuilt binary with a different sha256 needs its own
+qualification. A screen declares one backend for all its arms. It never mixes backends between candidate and control.
+
+**Claims.** Any result stated against GoodSettler, and above all a claim about the 25% upload bar, names the backend that
+produced it (PyTorch seat or accel, with its binary sha256). An accel-backend result can support an upload-bar claim only
+when that binary has a PASS qualification. Even then, the claim cites the qualification verdict next to its own receipt.
+Results from before the qualification stay attached to the backend they ran on.
