@@ -79,7 +79,14 @@ def value_answer(planner, view, seat) -> dict:
     world = planner._world(view)
     after = accept_world(world, seat, offer)
     rows = [encode_world(world, seat), encode_world(after, seat), encode_world(world, owner), encode_world(after, owner)]
-    p = [_sigmoid(x) for x in planner._logits(rows)]
+    seat_rows = getattr(getattr(planner, 'net', None), 'seat_rows', None)
+    if seat_rows is None:
+        p = [_sigmoid(x) for x in planner._logits(rows)]
+    else:   # an encoder-v3 net (tiles_value_v3.V3ServingNet) needs each row's perspective for its public context
+        ours = planner._logits(rows[:2])
+        with seat_rows(owner):
+            theirs = planner._logits(rows[2:])
+        p = [_sigmoid(x) for x in [*ours, *theirs]]
     our_gain, owner_gain = p[1] - p[0], p[3] - p[2]
     return {'accept': our_gain > 0 and owner_gain <= our_gain + VALUE_MARGIN, 'ours': (p[0], p[1]),
             'owner': (p[2], p[3]), 'our_gain': our_gain, 'owner_gain': owner_gain}
