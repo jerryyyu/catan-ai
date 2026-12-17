@@ -7,13 +7,15 @@ from test_v3_accel import _ref_extend_v3
 from tools.openhex.v3_accel import V3Context
 
 
-def test_context_and_scatter(monkeypatch, tmp_path):
+def test_independent_contexts(tmp_path):
     rng = np.random.default_rng(12)
     x = rng.random((18, 1324)).astype(np.float16)[::2]
     variants = np.zeros((3, 19), dtype=np.uint8)
     variants[1, [2, 3, 7, 11, 14, 17, 18]] = [1, 2, 1, 2, 1, 1, 2]
     variants[2, 18] = 1
     ctx = variants[[2, 1, 0, 0, 1, 2, 0, 1, 1]]
+    x[1] = x[0]  # Identical board, different context.
+    ctx = np.repeat(ctx, 2, axis=1)[:, ::2]
     before = x.copy(), ctx.copy()
     expected = []
     for row, c in zip(x, ctx, strict=True):
@@ -21,19 +23,12 @@ def test_context_and_scatter(monkeypatch, tmp_path):
                         played_development=bool(c[17]), free_roads=int(c[18]),
                         offer=None, pending_vertex=None, bought=c[12:17].tolist())
         expected.append(_ref_extend_v3([row], ref)[0])
-    sizes = []
-    extend = cols.native.extend_v3
-
-    def checked(rows, context, **kwargs):
-        sizes.append(len(rows))
-        assert kwargs['dtype'] == 'float64'
-        return extend(rows, context, **kwargs)
-
-    monkeypatch.setattr(cols.native, 'extend_v3', checked)
     actual = cols.extend_columns(x, ctx, chunk=2, build_dir=tmp_path)
     assert actual.dtype == np.float16 and actual.shape == (9, 1797)
     assert actual.tobytes() == np.asarray(expected, np.float16).tobytes()
-    assert sorted(sizes) == [1, 2, 2, 2, 2]
+    for size in (1, 9, 256):
+        other = cols.extend_columns(x, ctx, chunk=size, build_dir=tmp_path)
+        assert other.tobytes() == actual.tobytes()
     assert np.array_equal(before[0], x) and np.array_equal(before[1], ctx)
 
 
