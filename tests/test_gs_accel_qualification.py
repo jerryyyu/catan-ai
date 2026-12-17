@@ -122,9 +122,6 @@ def test_screens_need_a_pass_record_for_the_exact_binary(monkeypatch, tmp_path):
     ident = _fake(monkeypatch)
     with pytest.raises(AdmissionRefused, match='no PASS qualification'):
         cli.admit_goodsettler_accel(_screen(), qualified=dict)
-    with pytest.raises(AdmissionRefused, match='no PASS qualification'):   # the committed registry is empty
-        cli.admit_goodsettler_accel(_screen())
-    assert cli.qualified_accel_binaries() == {}
     record = tmp_path / 'q.json'
     record.write_text(json.dumps({'qualified': [{'binary_sha256': 'f' * 64, 'verdict': 'PASS'},
                                                 {'binary_sha256': BIN, 'verdict': 'FAIL'}]}))
@@ -139,6 +136,27 @@ def test_screens_need_a_pass_record_for_the_exact_binary(monkeypatch, tmp_path):
     with pytest.raises(AdmissionRefused, match="not the qualification's canonical equivalence declaration"):
         cli.admit_goodsettler_accel(impostor, qualified=dict)
 
+
+
+def test_committed_registry_admits_only_the_qualified_binary(monkeypatch):
+    """The committed record (gs-accel-qual-v1 PASS) admits BIN for a non-qualification screen; any other sha is
+    still refused, even when the screen declares that other build consistently."""
+    registry = cli.qualified_accel_binaries()
+    assert set(registry) == {BIN}
+    rec = registry[BIN]
+    assert rec['verdict'] == 'PASS' and rec['accel_source_sha256'] == SRC
+    assert rec['parity_config_sha256'] == sha256(QCFG.read_bytes()).hexdigest()
+    assert all(len(h) == 64 for h in [rec['verdict_sha256'], *rec['receipts'].values()])
+    ident = _fake(monkeypatch)
+    _, sealed = cli.admit_goodsettler_accel(_screen())
+    assert sealed[ACCEL]['goodsettler_accel'] == ident
+    assert sealed[ACCEL]['qualification'] == f'qualified ({rec["verdict_sha256"][:12]})'
+    other = 'd' * 64
+    _fake(monkeypatch, accel_binary_sha256=other)
+    cfg = _screen()
+    cfg['goodsettler_accel_runtime'] = {'binary_sha256': other, 'source_sha256': SRC}
+    with pytest.raises(AdmissionRefused, match='no PASS qualification'):
+        cli.admit_goodsettler_accel(cfg)
 
 def _seeds(cfg):
     cfg['seeds'] = [cfg['seeds'][0] + 50_000, cfg['seeds'][1]]
