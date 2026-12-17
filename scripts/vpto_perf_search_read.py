@@ -22,6 +22,11 @@ def search_rows(arrays, *, context_type, build_dir=native.DEFAULT_BUILD, chunk=1
     chunk = index(chunk)
     if chunk < 1:
         raise ValueError('chunk must be positive')
+    x, ids, contexts = _prepare(arrays, context_type)
+    return _expand(x, ids, contexts, build_dir, chunk)
+
+
+def _prepare(arrays, context_type):
     x, games, decisions = (np.asarray(arrays[k]) for k in ('x', 'game', 'decision'))
     if x.ndim != 2 or x.shape[1] != native.V2_WIDTH or x.dtype != np.float16:
         raise ValueError('expected float16 v2 search rows')
@@ -38,16 +43,56 @@ def search_rows(arrays, *, context_type, build_dir=native.DEFAULT_BUILD, chunk=1
         c = rec.get('v3_context')
         contexts[key] = None if c is None else context_type(**{k: _freeze(v) for k, v in c.items()})
 
+    # Validate even rows dropped by the menu builder. Intern equal contexts
+    # once rather than keeping a Python object reference for every afterstate.
+    unique = {}
+    lookup = {key: unique.setdefault(ctx, len(unique)) for key, ctx in contexts.items() if ctx is not None}
+    ids = np.empty(len(x), np.int32)
+    for i, (game, decision) in enumerate(zip(games, decisions, strict=True)):
+        key = int(game), int(decision)
+        try:
+            ids[i] = lookup[key]
+        except KeyError:
+            raise ValueError(f'missing v3 context for {key}') from None
+    return x, ids, list(unique)
+
+
+def _expand(x, ids, contexts, build_dir, chunk):
     out = np.empty((len(x), native.WIDTH), np.float16)
     for start in range(0, len(x), chunk):
-        stop = min(start + chunk, len(x))
         groups = defaultdict(list)
-        for i in range(start, stop):
-            key = int(games[i]), int(decisions[i])
-            ctx = contexts.get(key)
-            if ctx is None:
-                raise ValueError(f'missing v3 context for {key}')
-            groups[ctx].append(i)
-        for ctx, indices in groups.items():
-            out[indices] = native.extend_v3(x[indices], ctx, dtype='float64', build_dir=build_dir)
+        for i, ctx_id in enumerate(ids[start:start + chunk].tolist(), start):
+            groups[ctx_id].append(i)
+        for ctx_id, indices in groups.items():
+            out[indices] = native.extend_v3(x[indices], contexts[ctx_id], dtype='float64', build_dir=build_dir)
     return out
+
+
+def search_features(arrays, row_x, trunk, *, context_type, build_dir=native.DEFAULT_BUILD):
+    """Pool used v3 search rows in the original Trunk.features batch order.
+
+    For verified v2 shards with full contexts and a frozen v3 trunk only.
+    Preserve the dense float16 cache layout including zero rows for unused
+    plans. The caller still owns source validation and feature cache identity.
+    """
+    if trunk.encoder != 'v3':
+        raise ValueError('expected a v3 trunk')
+    x, ids, contexts = _prepare(arrays, context_type)
+    row_x = np.asarray(row_x)
+    if row_x.ndim != 1 or row_x.dtype.kind not in 'iu':
+        raise ValueError('expected integer row indices')
+    used = np.unique(row_x)
+    if len(used) and (used[0] < 0 or used[-1] >= len(x)):
+        raise ValueError('row index outside the shard')
+    features = np.zeros((len(x), trunk.d), np.float16)
+    # Match the default trunk batch size exactly, including the tail. Changing
+    # the batch shape can change rounded features even for identical inputs.
+    for start in range(0, len(used), 8192):
+        ix = used[start:start + 8192]
+        rows = _expand(x[ix], ids[ix], contexts, build_dir, 1024)
+        pooled = trunk.features(rows)
+        if pooled.shape != (len(ix), trunk.d) or pooled.dtype != np.float16:
+            raise ValueError('unexpected pooled features')
+        features[ix] = pooled
+        del rows
+    return features
