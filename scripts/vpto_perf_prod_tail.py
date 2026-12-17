@@ -23,7 +23,7 @@ def phase_budget(samples, target_ms):
              'actions': np.array([p == 'actions' for p in phases])}
     estimates = {}
     for name, mask in masks.items():
-        def scaled(fraction):
+        def scaled(fraction, mask=mask):
             return float(np.percentile(np.where(mask, t * fraction, t), 95))
 
         floor = scaled(0)
