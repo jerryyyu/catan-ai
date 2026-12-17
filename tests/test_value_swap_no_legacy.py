@@ -176,3 +176,63 @@ def test_v3_seat_plays_move_for_move_as_before(monkeypatch):
     monkeypatch.setattr(vs, '_build', _legacy_build)
     assert vs.traces(V3, 5200001, 1, 'float64', V3_BASE) == lean
     assert vs.make_planner(V3, random.Random(3), base=V3_BASE).admission_identity() == lean_ident
+
+
+# Codex HOLD on #495 @1f60d153: the module is importable as top-level ``value_swap_seat`` (tests) and as
+# ``scripts.value_swap_seat`` (daemon, arena); both copies must defer through the one installed loader, in either order.
+ORDERS = [('value_swap_seat', 'scripts.value_swap_seat'), ('scripts.value_swap_seat', 'value_swap_seat')]
+_PRELUDE = f'''
+import importlib, sys
+sys.path[:0] = [{str(ROOT)!r}, {str(ROOT / 'scripts')!r}, {str(ROOT / 'src')!r}]
+from pathlib import Path
+ROOT = Path({str(ROOT)!r})
+'''
+
+
+def _run(code):
+    import subprocess
+    out = subprocess.run([sys.executable, '-c', _PRELUDE + code], capture_output=True, text=True, timeout=600)
+    assert out.returncode == 0 and out.stdout.strip().endswith('ok'), out.stderr[-3000:]
+
+
+@pytest.mark.parametrize('order', ORDERS)
+def test_both_import_paths_defer_in_a_fresh_process(order):
+    _run(f'''
+from catan_ai import tiles_value
+def absent_legacy(stem=None, **kw):
+    if 'value_tiles_va_t' in str(stem):
+        raise FileNotFoundError(stem)
+    return 'real'
+tiles_value.load_tiles_value_net = absent_legacy
+mods = [importlib.import_module(name) for name in {order!r}]
+assert mods[0] is not mods[1]
+for m in mods:
+    for arm in ('t9', 't12s'):
+        with m._legacy_nets_deferred():
+            net = tiles_value.load_tiles_value_net(ROOT / f'checkpoints/value_tiles_va_{{arm}}')
+        assert isinstance(net, m.DeferredNet), net
+    assert tiles_value.load_tiles_value_net(ROOT / 'checkpoints/value_tiles_va_p1') == 'real'
+print('ok')
+''')
+
+
+@pytest.mark.parametrize('order', ORDERS)
+def test_both_import_paths_build_without_t9_or_t12s_in_a_fresh_process(tmp_path, order):
+    _weights_or_skip()
+    for name in ('value_tiles_va_t9.meta.json', 'value_tiles_va_t12s.meta.json'):
+        (tmp_path / name).write_bytes((ROOT / 'checkpoints' / name).read_bytes())
+    for name in ('value_tiles_va_p1.npz', 'value_tiles_va_p1.meta.json'):
+        (tmp_path / name).symlink_to(ROOT / 'checkpoints' / name)
+    _run(f'''
+import random
+from catan_ai import value_arms_serving
+tmp = Path({str(tmp_path)!r})
+value_arms_serving.CHECKPOINTS = tmp
+mods = [importlib.import_module(name) for name in {order!r}]
+for m in mods:
+    m.LEGACY_STEMS = frozenset(str((tmp / f'value_tiles_va_{{a}}').resolve()) for a in ('t9', 't12s'))
+for m in mods:
+    bot = m.make_planner({T15C!r}, random.Random(3), base={R16!r})
+    assert bot.admission_identity()['value_arm'] == 't15c'
+print('ok')
+''')

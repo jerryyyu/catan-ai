@@ -158,10 +158,6 @@ def _base(base: str, rng):
 
 # The value nets the base constructors load and ``_build`` immediately replaces (module docstring).
 LEGACY_STEMS = frozenset(str((ROOT / 'checkpoints' / f'value_tiles_va_{arm}').resolve()) for arm in ('t9', 't12s'))
-# Set only inside ``_legacy_nets_deferred`` and only in the constructing thread/context: a ContextVar is not inherited
-# by other threads (ThreadPoolExecutor workers start from an empty context), so concurrent ordinary loads never defer.
-_DEFERRING: ContextVar[bool] = ContextVar('value_swap_defer_legacy', default=False)
-_INSTALL_LOCK = threading.Lock()
 
 
 class DeferredNet:
@@ -175,38 +171,48 @@ class DeferredNet:
         raise RuntimeError(f'{self.stem}: deferred legacy net used ({name}); the value-swap seat must replace it')
 
 
-def _install_deferring_loader():
-    """Wrap ``catan_ai.tiles_value.load_tiles_value_net`` once (the constructors import it at call time). The wrapper
-    calls the original with the same arguments unless ``_DEFERRING`` is set in the caller's own context and the stem
-    is one of LEGACY_STEMS, so any other thread, and any retained reference called outside the context, gets exactly
-    the original loader's result."""
+def _install_deferring_loader() -> ContextVar:
+    """Wrap ``catan_ai.tiles_value.load_tiles_value_net`` once per process and return the wrapper's ContextVar.
+
+    The ContextVar lives on the installed wrapper itself (the single canonical holder), so every copy of this module
+    (``value_swap_seat`` imported top-level by tests, ``scripts.value_swap_seat`` by the daemon and arena) sets the same
+    variable. Its value is None (load as the original) or ``(stems, factory)`` from the caller's own module. A ContextVar
+    is not inherited by other threads (ThreadPoolExecutor workers start from an empty context), so other threads, and any
+    retained reference to the wrapper called outside the context, get exactly the original loader's result."""
     from catan_ai import tiles_value
-    with _INSTALL_LOCK:
+    with tiles_value.__dict__.setdefault('_value_swap_install_lock', threading.Lock()):
         current = tiles_value.load_tiles_value_net
-        if getattr(current, '_value_swap_original', None) is not None:
-            return
+        deferring = getattr(current, '_value_swap_deferring', None)
+        if deferring is not None:
+            return deferring
+        deferring = ContextVar('value_swap_defer_legacy', default=None)
 
         @functools.wraps(current)
         def load(*args, **kw):
-            if _DEFERRING.get():
+            active = deferring.get()
+            if active is not None:
+                stems, factory = active
                 stem = Path(args[0] if args else kw.get('stem', tiles_value.TILES_V1)).resolve()
-                if str(stem) in LEGACY_STEMS:
-                    return DeferredNet(stem)
+                if str(stem) in stems:
+                    return factory(stem)
             return current(*args, **kw)
 
         load._value_swap_original = current
+        load._value_swap_deferring = deferring
         tiles_value.load_tiles_value_net = load
+        return deferring
 
 
 @contextmanager
 def _legacy_nets_deferred():
-    """Within this context, in this thread only, LEGACY_STEMS load as ``DeferredNet``; every other load is unchanged."""
-    _install_deferring_loader()
-    token = _DEFERRING.set(True)
+    """Within this context, in this thread only, LEGACY_STEMS load as this module's ``DeferredNet``; every other load
+    is unchanged."""
+    deferring = _install_deferring_loader()
+    token = deferring.set((LEGACY_STEMS, DeferredNet))
     try:
         yield
     finally:
-        _DEFERRING.reset(token)
+        deferring.reset(token)
 
 
 def _v3():
