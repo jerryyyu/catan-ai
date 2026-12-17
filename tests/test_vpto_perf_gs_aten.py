@@ -43,6 +43,19 @@ class Native(unittest.TestCase):
                 got = getattr(torch.ops.vpto_gs, name)(x)
                 self.assertEqual(got.numpy().tobytes(), ref.numpy().tobytes())
 
+    def test_gelu_across_blocks(self):
+        torch = self.torch
+        # Cross block and row boundaries with a nonzero storage offset.
+        gen = torch.Generator().manual_seed(554)
+        x = torch.randn(78 * 768 + 1, generator=gen)[1:].view(1, 78, 768)
+        x[0, :, 62:66] = torch.tensor([-0.0, 0.0, 2.0**-12, -(2.0**-12)])
+        x[0, -1, -4:] = torch.tensor([5.5, -5.5, 12., -12.])
+        before = x.numpy().tobytes()
+        expected = torch.nn.functional.gelu(x)
+        got = torch.ops.vpto_gs.gelu(x)
+        self.assertEqual(got.numpy().tobytes(), expected.numpy().tobytes())
+        self.assertEqual(x.numpy().tobytes(), before)
+
     def test_buffer_guards(self):
         torch = self.torch
         x = torch.empty(1, 6, 78, 78)
