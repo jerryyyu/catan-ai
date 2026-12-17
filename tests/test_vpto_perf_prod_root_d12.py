@@ -44,3 +44,33 @@ def test_decline_unknown_scorer():
 
     with pytest.raises(ValueError, match='scorer order'):
         install(object.__new__(Custom))
+
+
+def test_preserves_vpto_offer_picker_and_steal_dispatch():
+    pytest.importorskip('torch')
+    from scripts.joint_rank import ServingPlanner
+    from scripts.trade_answers_r15 import answer_class
+    from scripts.value_heuristics_r16 import vh_class
+    from scripts.value_placement import placement_class
+    from scripts.vpto_perf_picker import accelerated_class
+    from scripts.vpto_perf_v3 import fast_class
+
+    base = compose(ServingPlanner, 'D1+D2')
+    stack = placement_class(vh_class(answer_class(base, 'value'), 'to'), True)
+    for cls in (accelerated_class(stack), fast_class(stack), fast_class(stack, record_eager=True)):
+        bot = object.__new__(cls)
+        install(bot)
+        for name in ('choose', 'ranked_offers', '_pick', '_score_sequences', '_score_steals', '_argmax'):
+            assert getattr(type(bot), name) is getattr(cls, name)
+        assert bot.TA == 'value' and bot.VH == 'to' and bot.VPLACE
+
+
+def test_refuse_to_bypass_recording_hook():
+    pytest.importorskip('torch')
+    from scripts.s0_recorder import recording_class
+
+    cls = compose(recording_class(capture_extra=True), 'D1+D2')
+    bot = object.__new__(cls)
+    with pytest.raises(ValueError, match='scorer order'):
+        install(bot)
+    assert type(bot) is cls
