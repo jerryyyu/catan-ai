@@ -9,7 +9,7 @@ from types import MethodType
 
 import numpy as np
 
-from catan_ai.tiles_value import D, HEADS, LAYERS
+from catan_ai.tiles_value import D, HEADS, LAYERS, TilesValueNet, tokenize
 from scripts.value_swap_seat import _v3
 
 
@@ -44,6 +44,11 @@ def _dense(net, x):
     h = np.concatenate([net._lin(x[:, net.tidx], 'tile'), net._lin(x[:, net.pidx], 'player'),
                         net._lin(x[:, net.gidx], 'glob')[:, None]], axis=1)
     h += net.embed
+    last = _encode(net, h)
+    return net._lin(net._ln(last, 'norm'), 'head')[:, 0]
+
+
+def _encode(net, h):
     n, tokens, _ = h.shape
     for i in range(LAYERS):
         p = f'encoder.layers.{i}'
@@ -61,4 +66,35 @@ def _dense(net, x):
         f = _project(net, net._ln(h, p + '.norm2'), p + '.linear1')
         np.maximum(f, net._zero, out=f)
         h += _project(net, f, p + '.linear2')
-    return net._lin(net._ln(h[:, -1], 'norm'), 'head')[:, 0]
+    return h[:, -1]
+
+
+def dense_setup(net, *, verify=True):
+    """Offline P1 only. Bound scratch space while keeping the full batch for the head."""
+    if (type(net) is not TilesValueNet or net.dtype_name != 'float64'
+            or net._native_engine is not None
+            or any(k in vars(net) for k in ('logits', '_numpy_forward_standardized', '_lin', '_ln', '_attention'))):
+        raise ValueError('expected a pristine float64 NumPy placement net')
+    local = copy(net)
+
+    def forward(self, x):
+        last = np.empty((len(x), D), dtype=np.float64)
+        # Project global features together. A one-row tail can select GEMV
+        # instead of GEMM and change the low bits of the final score.
+        tile, player, glob = tokenize(np, x, self.tidx)
+        global_h = self._lin(glob, 'glob')
+        for start in range(0, len(x), 64):
+            block = slice(start, start + 64)
+            h = np.concatenate([self._lin(tile[block], 'tile'), self._lin(player[block], 'player'),
+                                global_h[block, None]], axis=1)
+            h += self.embed
+            last[block] = _encode(self, h)
+        y = self._lin(self._ln(last, 'norm'), 'head')[:, 0]
+        if verify:
+            ref = net._numpy_forward_standardized(x)
+            if y.shape != ref.shape or y.dtype != ref.dtype or y.tobytes() != ref.tobytes():
+                raise ArithmeticError('placement dense logits differ from reference')
+        return y
+
+    local._numpy_forward_standardized = MethodType(forward, local)
+    return local
