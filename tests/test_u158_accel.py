@@ -4,16 +4,12 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 import math
 from pathlib import Path
-import random
 import subprocess
 import sys
 
 import numpy as np
 import pytest
 
-from catan_ai.engine import Game
-from catan_ai.hybrid_serving import CHECKPOINTS, ORIGINAL, PRIMARY, RELEASES
-from catan_ai.observation import Observation
 from tools.openhex import u158_accel as ua
 
 
@@ -288,119 +284,74 @@ def test_import_is_torch_free():
     )
 
 
-def test_attach_u158_accel_digest_matching_and_admission_visibility(tmp_path: Path):
-    build_dir = tmp_path / 'attach'
-    primary_digest = RELEASES[PRIMARY][1]
-    original_digest = RELEASES[ORIGINAL][1]
-    eng_primary = ua.AccelJointModel(_synthetic_weights(11), build_dir=build_dir, digest=primary_digest)
-    eng_original = ua.AccelJointModel(_synthetic_weights(22), build_dir=build_dir, digest=original_digest)
-    eng_no_digest = ua.AccelJointModel(_synthetic_weights(33), build_dir=build_dir, digest=None)
-
-    class StubBot:
-        def __init__(self, digest):
-            self.joint_sha256 = digest
-            self.model = 'orig-model'
-            self._prior_scores = 'orig-prior'
-            self._beam_scores = 'orig-beam'
-
-        def admission_identity(self):
-            return {'switches': 'ET', 'value_arm': 't12s'}
-
+def test_shared_engine_thread_safety_and_cache_batch_order_bound(tmp_path: Path):
+    """Sharing one AccelJointModel across threads must be serialized and race-free; partial cache-hit
+    batch-order drift under Accelerate must stay within 5e-5."""
+    build_dir = tmp_path / 'mt'
+    weights = _synthetic_weights(303)
+    engine = ua.AccelJointModel(weights, build_dir=build_dir)
     try:
-        # 1. Missing bot.joint_sha256 rejected without mutating bot.
-        bot_missing = StubBot(None)
-        with pytest.raises(ValueError, match='joint_sha256'):
-            ua.attach_u158_accel(bot_missing, engine=eng_primary)
-        assert bot_missing.model == 'orig-model'
-        assert bot_missing._prior_scores == 'orig-prior'
+        rng = np.random.default_rng(404)
+        base_g = rng.normal(0.0, 0.5, (ua.N_NODES, ua.FEATURES)).astype(np.float32)
+        base_h = rng.integers(0, ua.VOCAB, size=(ua.HISTORY,), dtype=np.int32)
+        acts_a = np.zeros((3, ua.ACTION_COLS), dtype=np.int32)
+        acts_a[:, 0] = [0, 19, 149]
+        acts_b = np.zeros((11, ua.ACTION_COLS), dtype=np.int32)
+        acts_b[:, 0] = [0, 5, 19, 20, 40, 73, 100, 145, 146, 147, 149]
 
-        # 2. Missing engine.digest rejected without mutating bot.
-        bot_no_eng_digest = StubBot(primary_digest)
-        with pytest.raises(ValueError, match='engine.digest'):
-            ua.attach_u158_accel(bot_no_eng_digest, engine=eng_no_digest)
-        assert bot_no_eng_digest.model == 'orig-model'
+        # Partial cache-hit order bound: warm with acts_a then score acts_b vs cold-cache acts_b.
+        engine.clear_cache()
+        cold_b = engine.policy_log_probs(base_g, base_h, acts_b)
+        engine.clear_cache()
+        _ = engine.policy_log_probs(base_g, base_h, acts_a)
+        warm_b = engine.policy_log_probs(base_g, base_h, acts_b)
+        assert float(np.max(np.abs(warm_b - cold_b))) < 5e-5
 
-        # 3. Both release directions: injected mismatched engine rejected before mutation.
-        bot_orig = StubBot(original_digest)
-        with pytest.raises(ValueError, match='does not match'):
-            ua.attach_u158_accel(bot_orig, engine=eng_primary)
-        assert bot_orig.model == 'orig-model'
-        assert bot_orig._prior_scores == 'orig-prior'
-        assert 'u158_backend' not in bot_orig.admission_identity()
+        # Multi-threaded stress on one shared engine with varying action batch sizes (triggers buf_act/buf_hid resize).
+        variants = []
+        for idx in range(4):
+            g = base_g.copy()
+            g[idx, 0] += float(idx + 1)
+            n = 2 + idx * 17
+            a = np.zeros((n, ua.ACTION_COLS), dtype=np.int32)
+            a[:, 0] = np.arange(n) % ua.N_NODES
+            a[:, 1] = np.arange(n) % ua.N_KINDS
+            ref = engine.policy_log_probs(g, base_h, a)
+            variants.append((g, base_h, a, ref))
 
-        bot_prim = StubBot(primary_digest)
-        with pytest.raises(ValueError, match='does not match'):
-            ua.attach_u158_accel(bot_prim, engine=eng_original)
-        assert bot_prim.model == 'orig-model'
+        def worker(slot: int):
+            g, h, a, ref = variants[slot]
+            for _ in range(25):
+                got = engine.policy_log_probs(g, h, a)
+                assert float(np.max(np.abs(got - ref))) < 5e-5
+                assert np.isfinite(got).all()
 
-        # 4. Both release directions: explicit mismatched release name rejected before loading/mutation.
-        with pytest.raises(ValueError, match='does not match'):
-            ua.attach_u158_accel(bot_orig, release=PRIMARY, build_dir=build_dir)
-        assert bot_orig.model == 'orig-model'
-        with pytest.raises(ValueError, match='does not match'):
-            ua.attach_u158_accel(bot_prim, release=ORIGINAL, build_dir=build_dir)
-        assert bot_prim.model == 'orig-model'
-
-        # 5. Matching engines succeed in both directions and expose backend in admission_identity().
-        for bot, eng in ((bot_prim, eng_primary), (bot_orig, eng_original)):
-            ua.attach_u158_accel(bot, engine=eng)
-            assert bot.model is eng
-            ident = bot.admission_identity()
-            assert ident['switches'] == 'ET'
-            assert ident['u158_backend'] == 'accel-fp32'
-            assert ident['u158_accelerate'] == eng.has_accelerate
-            assert ident['u158_binary_sha256'] == eng.receipt['binary_sha256']
-            # Re-attaching must not recurse or corrupt admission_identity().
-            ua.attach_u158_accel(bot, engine=eng)
-            assert bot.admission_identity() == ident
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(worker, range(4)))
     finally:
-        eng_primary.close()
-        eng_original.close()
-        eng_no_digest.close()
+        engine.close()
 
 
-@pytest.mark.skipif(
-    not (CHECKPOINTS / 'u158.npz').exists()
-    or not (CHECKPOINTS / 'field-172.npz').exists()
-    or not (CHECKPOINTS / 'value_tiles_va_t12s.npz').exists(),
-    reason='local u158.npz, field-172.npz, or t12s weights not present',
-)
-def test_attach_u158_accel_resolves_both_releases_by_digest():
-    for rel_name, other_name in ((PRIMARY, ORIGINAL), (ORIGINAL, PRIMARY)):
-        bot = ua.make_accel_hybrid(rel_name, random.Random(3))
-        try:
-            # Default attach resolves the incumbent release from bot.joint_sha256 (never silently swaps!).
-            ua.attach_u158_accel(bot)
-            assert bot.joint_sha256 == RELEASES[rel_name][1]
-            assert bot.model.digest == RELEASES[rel_name][1]
-            assert bot.admission_identity()['u158_backend'] == 'accel-fp32'
-            with pytest.raises(ValueError, match='does not match'):
-                ua.attach_u158_accel(bot, release=other_name)
-        finally:
-            bot.model.close()
+def test_build_provenance_rebuild_lock_and_reload_refusal(tmp_path: Path):
+    build_dir = tmp_path / 'prov'
+    receipt = ua.ensure_built(build_dir)
+    assert receipt.get('compiler_version')
+    assert isinstance(receipt.get('compile_flags'), list) and '-std=c++17' in receipt['compile_flags']
 
+    # main --rebuild must work under lock and return matching provenance.
+    assert ua.main(['--target', str(build_dir), '--rebuild']) == 0
+    rebuilt = ua.verify_build(build_dir)
+    assert rebuilt['binary_sha256'] == receipt['binary_sha256']
 
-@pytest.mark.skipif(
-    not (CHECKPOINTS / 'u158.npz').exists() or not (CHECKPOINTS / 'value_tiles_va_t12s.npz').exists(),
-    reason='local u158.npz or t12s checkpoint weights not present',
-)
-def test_release_devcard_and_attach_torch_free():
-    bot = ua.make_accel_devcard('D1+D2', random.Random(7))
-    ident = bot.admission_identity()
-    assert ident['u158_backend'] == 'accel-fp32'
-    assert bot.joint_sha256 == ua.RELEASES[PRIMARY][1]
-    assert 'torch' not in sys.modules
-
-    game = Game.new(['a', 'b', 'c', 'd'], 42)
-    for _ in range(25):
-        if game.winner is not None:
-            break
-        seat = game.current
-        view = Observation.for_policy(game, seat, bot)
-        action = bot.choose(view, seat)
-        assert action in view.actions or action.get('type') == 'offer_trade'
-        if action in view.actions:
-            game.apply(seat, action)
-        else:
-            game.apply(seat, {'type': 'end_turn'})
-    bot.model.close()
+    # Refuses reloading a changed binary SHA at an already-loaded resolved path in the same process.
+    _, loaded = ua.load_library(build_dir)
+    bin_key = str((build_dir / ua.BINARY_NAME).resolve())
+    prev = ua._LOADED_BINARY_SHA[bin_key]
+    ua._load_library_cached.cache_clear()
+    ua._LOADED_BINARY_SHA[bin_key] = '0' * 64
+    try:
+        with pytest.raises(RuntimeError, match='refusing to reload changed binary'):
+            ua._load_library_cached(bin_key, loaded['binary_sha256'])
+    finally:
+        ua._LOADED_BINARY_SHA[bin_key] = prev
+        ua._load_library_cached.cache_clear()

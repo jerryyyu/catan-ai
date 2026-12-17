@@ -104,6 +104,15 @@ def _probe_binary_accelerate(binary: Path) -> bool:
     return out == '1'
 
 
+@functools.lru_cache(maxsize=1)
+def _compiler_version() -> str:
+    try:
+        out = subprocess.check_output(['c++', '--version'], text=True, stderr=subprocess.STDOUT)
+        return out.splitlines()[0].strip() if out.splitlines() else 'unknown'
+    except (OSError, subprocess.SubprocessError):
+        return 'unknown'
+
+
 def _build_unlocked(target: Path) -> dict:
     binary = target / BINARY_NAME
     receipt_path = target / 'build.json'
@@ -136,6 +145,7 @@ def _build_unlocked(target: Path) -> dict:
             'binary_sha256': sha256(staged_bin.read_bytes()).hexdigest(),
             'source_sha256': sha256(CPP_SOURCE.read_bytes()).hexdigest(),
             'has_accelerate': has_accel,
+            'compiler_version': _compiler_version(),
             'compile_flags': compile_flags,
             'platform': platform.platform(),
         }
@@ -154,13 +164,16 @@ def build_library(build_dir: Path = DEFAULT_BUILD) -> dict:
         binary = target / BINARY_NAME
         src_sha = sha256(CPP_SOURCE.read_bytes()).hexdigest()
         if receipt_path.exists() and binary.exists():
-            receipt = json.loads(receipt_path.read_text())
+            try:
+                receipt = json.loads(receipt_path.read_text())
+            except json.JSONDecodeError:
+                receipt = {}
             if (receipt.get('source_sha256') == src_sha
                     and receipt.get('binary') == BINARY_NAME
                     and sha256(binary.read_bytes()).hexdigest() == receipt.get('binary_sha256')):
                 return receipt
-            binary.unlink(missing_ok=True)
-            receipt_path.unlink(missing_ok=True)
+        binary.unlink(missing_ok=True)
+        receipt_path.unlink(missing_ok=True)
         return _build_unlocked(target)
 
 
@@ -211,7 +224,12 @@ def _bind_lib_signatures(lib: ctypes.CDLL) -> None:
 
 
 def load_library(build_dir: Path = DEFAULT_BUILD) -> tuple[ctypes.CDLL, dict]:
-    """Load and SHA-256-verify the compiled ``v3_accel`` shared library (auto-building if needed)."""
+    """Load and SHA-256-verify the compiled ``v3_accel`` shared library (auto-building if needed).
+
+    Cached per resolved build directory in ``_LIB_CACHE``; if reloaded after a cache clear (or via
+    a distinct alias to the same resolved binary), refuses any binary SHA-256 that differs from the
+    one previously loaded at that path in this process.
+    """
     key = _resolve_build_key(build_dir)
     with _LIB_LOCK:
         cached = _LIB_CACHE.get(key)
@@ -592,7 +610,6 @@ class TilesV3AccelNet:
         cls,
         stem: str | Path,
         *,
-        dtype: str = 'float64',
         expected_sha256: str | None = None,
         static_tile_cache: bool = True,
         build_dir: Path = DEFAULT_BUILD,
@@ -623,7 +640,7 @@ class TilesV3AccelNet:
             embed = w['pos'] + w['kind'][types]
             engine = cls(
                 w=w, mean=mean, sd=sd, tokens=(tidx, pidx, gidx), embed=embed,
-                dtype=dtype, meta=meta, static_tile_cache=static_tile_cache,
+                dtype='float64', meta=meta, static_tile_cache=static_tile_cache,
                 build_dir=build_dir,
             )
             got = engine.logits(data['parity_x'])
