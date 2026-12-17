@@ -1,6 +1,7 @@
 """Offline native-only serving guardrails."""
 from dataclasses import dataclass
 import math
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -65,3 +66,88 @@ def test_prior_deferred_until_second_pick_and_cleared(monkeypatch):
     assert reads == [True] and planner.prior_calls == 1
     assert planner._context is planner.prior is None
     assert planner._board_encoder.board is None
+
+
+def test_rank_parity():
+    pytest.importorskip('torch')
+    from scripts import joint_rank
+    road = {'type': 'build_road'}
+    moves = [road, {'type': 'end_turn'}]
+    scored = [([], 0.9, None), ([road], 1., None), ([road, road], 0.8, None)]
+    for scores in ([0., -1.], [-20., 0.], [0., 0.]):
+        assert lean._adjust(scored, moves, scores, lean.PICKER) == joint_rank.adjust(
+            scored, moves, scores, lean.PICKER)
+    with pytest.raises(ValueError):
+        lean._adjust(scored, moves, [math.nan, 0.], lean.PICKER)
+
+
+def test_union_matches_training_with_public_history(monkeypatch):
+    pytest.importorskip('torch')
+    from scripts import joint_union
+
+    @dataclass
+    class Obs(View):
+        phase: str = 'actions'
+        setup_index: int = 8
+
+    road = {'type': 'build_road'}
+    buy = {'type': 'buy_development'}
+    view = Obs([road, buy, {'type': 'end_turn'}], ('estimated',))
+    planner = object.__new__(lean.LeanPlanner)
+    planner.model = planner._board_encoder = None
+    planner.cfg = lean.PICKER
+    planner._context = lean.replace(view, events=('public',))
+    calls = []
+
+    def score(model, obs, moves, *, encoder):
+        calls.append((obs.setup_index, obs.events, moves))
+        return [-1., 0.]
+
+    def expand(root, moves, scores, policy, scorer, width, depth):
+        assert root is view and scorer is planner and (width, depth) == (4, 5)
+        assert moves == [road, buy] and scores == [-1., 0.]
+        policy(lean.replace(root, events=root.events + ('simulation',)), moves)
+        return None, [[], [road], [buy], [buy]], False
+
+    monkeypatch.setattr(lean.native, 'model_scores', score)
+    monkeypatch.setattr(lean, 'continuations', expand)
+    monkeypatch.setattr(joint_union, 'continuations', expand)
+    base = [[road]]
+    actual = planner._extend(view, base)
+    expected = joint_union.union_paths(view, base, ('public',), planner, planner._beam_scores, 4, 5)
+    assert actual == expected == [[road], [buy]] and base == [[road]]
+    assert calls == [(0, ('public',), [road, buy]), (0, ('public', 'simulation'), [road, buy])] * 2
+    assert view.setup_index == 8 and view.events == ('estimated',)
+
+
+@pytest.mark.skipif(sys.platform != 'darwin' or not all(
+    (Path(__file__).resolve().parents[1] / 'checkpoints' / f'{stem}.npz').exists()
+    for stem in ('u158', 'value_tiles_va_t12s', 'value_tiles_va_p1', 'value_tiles_va_t9')),
+    reason='requires local release weights and Accelerate')
+def test_native_release_choices_without_torch(tmp_path):
+    subprocess.run([sys.executable, '-c', """
+import sys
+from pathlib import Path
+from catan_ai.engine import Game
+from catan_ai.observation import Observation
+from scripts.vpto_perf_prod_lean import seat
+
+for name in ('planner_hybrid_158k', 'planner_hybrid_158k_d12'):
+    bot = seat(name, 7, build_dir=Path(sys.argv[1]))
+    assert bot.admission_identity()['u158_accelerate']
+    game = Game.new(list('abcd'), 42)
+    for _ in range(100):
+        if game.winner is not None:
+            break
+        player = game.current
+        view = Observation.for_policy(game, player, bot)
+        action = bot.choose(view, player)
+        assert action in view.actions or action['type'] == 'offer_trade'
+        game.apply(player, action)
+    assert bot.prior_calls and bot.beam_calls
+    assert 'torch' not in sys.modules
+    bot.model.close()
+""", str(tmp_path / 'native')], env={**os.environ, 'CATAN_ENGINE': 'python',
+                                       'CATAN_PARAMETER_MODEL': str(Path(__file__).resolve().parents[1]
+                                                                    / 'checkpoints/planner_parameter.json')},
+                   cwd=Path(__file__).resolve().parents[1], check=True)
