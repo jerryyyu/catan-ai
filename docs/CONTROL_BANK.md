@@ -153,6 +153,10 @@ read the rows.
    ```
 
    `scripts/check_seed_blocks.overlaps` handles the overlap. Every declaration's freshness test and the CLI call it.
+   - **Who may carry it:** the marker is honoured only on a replay-only declaration. That means
+     `kind: openhex-control-bank-pilot`, a `control_bank` block whose `sha256` equals the marker's `bank_sha256`, and
+     no `matchups`, `gates` or `role`. A marker copied onto an ordinary arena declaration is ignored, so its overlaps
+     still fail.
    - **Exempt:** only the pairing of the marked replay and the exact source it names, in either direction, and only
      while every interval the replay declares lies inside an interval of that source.
    - **Per declaration instance:** permission is decided for each distinct declaration (name plus content) on each

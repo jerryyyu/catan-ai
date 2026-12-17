@@ -456,7 +456,12 @@ def replay(pilot_path: Path, out: Path, workers: int) -> int:
         block = pilot['control_bank']
         path = Path(block['path'])
         bank = load(path if path.is_absolute() else ROOT / path, block['sha256'])
-        first, count = pilot['seeds']
+        block_seeds = pilot.get('seeds')
+        if not (isinstance(block_seeds, list) and len(block_seeds) == 2
+                and all(isinstance(x, int) and not isinstance(x, bool) for x in block_seeds)
+                and block_seeds[0] >= 0 and 1 <= block_seeds[1] <= len(bank['seeds'])):
+            raise BankRefused(f'pilot seeds must be [first, count] with 1 <= count <= {len(bank["seeds"])}')
+        first, count = block_seeds
         seeds = list(range(first, first + count))
         from scripts.check_seed_blocks import replay_source
         reuse = pilot.get('seed_reuse') or {}

@@ -149,19 +149,30 @@ def intervals(tree=None):
 # every interval it declares lies inside an interval of that source. Every other overlap, an unmarked or mislabelled one
 # included, still counts.
 REPLAY_KIND = 'control-bank-replay'
+REPLAY_DECLARATION_KIND = 'openhex-control-bank-pilot'   # scripts/control_bank.replay
 
 
 def replay_source(config):
     """The source declaration's file name a valid ``seed_reuse`` marker names, else None.
+
+    Valid only on a ``kind: openhex-control-bank-pilot`` declaration with a ``control_bank`` block whose ``sha256``
+    equals the marker's ``bank_sha256`` and no ``matchups``, ``gates`` or ``role``.
 
     The source must be exactly ``experiments/<name>.json``: a nested path (``experiments/a/b.json``) or any other
     form is rejected before it could be reduced to a basename."""
     marker = config.get('seed_reuse') if isinstance(config, dict) else None
     if not isinstance(marker, dict) or marker.get('kind') != REPLAY_KIND:
         return None
+    # Only a genuine replay-only declaration qualifies: the control-bank pilot kind, pinning the very bank the marker
+    # names, with nothing that plays a measured matchup. A marker copied onto an ordinary declaration is ignored
+    # (Codex HOLD on #573 @8962e6be).
+    bank = config.get('control_bank')
+    if (config.get('kind') != REPLAY_DECLARATION_KIND or not isinstance(bank, dict)
+            or any(k in config for k in ('matchups', 'gates', 'role'))):
+        return None
     source, sha = marker.get('source'), marker.get('bank_sha256')
     if not (isinstance(source, str) and isinstance(sha, str) and len(sha) == 64
-            and all(c in '0123456789abcdef' for c in sha)):
+            and all(c in '0123456789abcdef' for c in sha) and bank.get('sha256') == sha):
         return None
     prefix, _, name = source.partition('/')
     if prefix != 'experiments' or not name.endswith('.json') or '/' in name or '\\' in name or name == '.json':
