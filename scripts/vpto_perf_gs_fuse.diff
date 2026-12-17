@@ -1,0 +1,21 @@
+--- a/model.cpp
++++ b/model.cpp
+@@ -291 +291,2 @@
+-inline void gelu_inplace(float* __restrict__ x, int n) {
++inline void gelu_inplace(float* __restrict__ x, const float* __restrict__ bias) {
++    constexpr int n = FF;
+@@ -304,0 +306 @@
++    #pragma clang loop unroll_count(4)
+@@ -306 +308 @@
+-        float32x4_t vx = vld1q_f32(x + i);
++        float32x4_t vx = vaddq_f32(vld1q_f32(x + i), vld1q_f32(bias + i));
+@@ -323 +325 @@
+-        float v = x[i];
++        float v = x[i] + bias[i];
+@@ -328 +330 @@
+-        float v = x[i];
++        float v = x[i] + bias[i];
+@@ -899,2 +901 @@
+-            add_bias_rows(ff.data(), L.ff1_b, BT, FF);
+-            gelu_inplace(ff.data(), BT * FF);
++            for (int r = 0; r < BT; ++r) gelu_inplace(ff.data() + r * FF, L.ff1_b);
