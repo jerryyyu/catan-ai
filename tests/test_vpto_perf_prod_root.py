@@ -43,3 +43,30 @@ def test_purchase_and_install():
     with pytest.raises(ValueError):
         root.install(bot)
     assert root.oh._replay is root._replay
+
+
+def test_private_scoring_matches_original_across_roots():
+    original = object.__new__(root.LeanPlanner)
+    candidate = object.__new__(root.LeanPlanner)
+    seen = []
+
+    def logits(rows):
+        seen.append([tuple(row) for row in rows])
+        return list(range(len(rows)))
+
+    def run(bot, game, seat, seqs):
+        result = bot._score_sequences(None, seat, seqs, game)
+        return [(seq, value, w.phase, w.pending_setup_vertex) for seq, value, w in result]
+
+    original._logits = candidate._logits = logits
+    counts = root.install(candidate, verify=True)
+    for seed in (77, 88):
+        game = Game.new(list('ABCD'), seed)
+        seat = game.current
+        first, second = game.legal_actions(seat)[:2]
+        seqs = [[], [first], [second], [first, second]]
+        assert run(original, game, seat, seqs) == run(candidate, game, seat, seqs)
+        assert seen[-2] == seen[-1]
+        assert game.pending_setup_vertex is None
+    assert counts == [2, 4]
+    assert '_score_sequences' not in vars(original)
