@@ -100,3 +100,21 @@ def compact_qkv(net):
     if local._native_mod is not mod or local._native_engine is None:
         raise RuntimeError('requires the float64 Accelerate integration and active f64 scope')
     return local
+
+
+def compact_mixed(net):
+    """Keep singleton calls on LN8 and use compact QKV on larger batches.
+
+    Offline and serial only. Build both private workspaces before timing.
+    Route whole calls to preserve chunk boundaries, including a final
+    one-row chunk in a larger call. Use compact_qkv for unmixed timings.
+    """
+    local = compact_qkv(net)
+    single = ln.compact_ln8(net)._native_forward
+    batch = local._native_forward
+
+    def forward(rows, standardize):
+        return (single if len(rows) == 1 else batch)(rows, standardize)
+
+    local._native_forward = forward
+    return local
