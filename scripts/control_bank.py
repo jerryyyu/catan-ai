@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import random
 import subprocess
 import sys
@@ -389,11 +390,15 @@ def _declarations(tree: str | None):
         folder = Path(tree, 'experiments')
         if not folder.is_dir():   # a mistyped root or a missing experiments dir is never an empty count
             raise RuntimeError(f'{folder} is not a readable experiments directory')
-        for path in sorted(folder.glob('*.json')):
+        # os.scandir raises on an unreadable directory (Path.glob swallows it); every OSError reaches the CLI as rc 2.
+        with os.scandir(folder) as entries:
+            names = sorted(e.name for e in entries if e.name.endswith('.json') and e.is_file())
+        for name in names:
             try:
-                yield path.name, json.loads(path.read_text())
+                config = json.loads((folder / name).read_text())
             except ValueError:
                 continue
+            yield name, config
         return
     from scripts.check_seed_blocks import remote_configs
     for config, name in remote_configs():

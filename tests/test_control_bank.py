@@ -393,3 +393,22 @@ def test_uses_reports_a_non_integer_use_instead_of_raising(world, tmp_path):
     assert sorted(report['invalid_use_indices']) == sorted(['[1, 2]', '{"n": 1}', 'true'])
     assert report['shared_use_indices'] == []
     assert cb.main(['uses', str(world['path']), '--tree', str(root)]) == 1
+
+
+def test_uses_tree_mode_refuses_an_unreadable_experiments_directory(world, tmp_path):
+    """Codex HOLD #493 @50274ff1: chmod 000 experiments/ must refuse, not count zero uses."""
+    import os
+    root = tmp_path / 'checkout'
+    folder = root / 'experiments'
+    folder.mkdir(parents=True)
+    (folder / 'a.json').write_text(json.dumps(_bank_user(world['sha'], 1, 'a')))
+    os.chmod(folder, 0)
+    try:
+        if os.access(folder, os.R_OK):
+            pytest.skip('running with permissions that ignore chmod 000')
+        with pytest.raises(OSError):
+            cb.uses(world['sha'], 3, str(root))
+        assert cb.main(['uses', str(world['path']), '--tree', str(root)]) == 2
+    finally:
+        os.chmod(folder, 0o755)
+    assert cb.uses(world['sha'], 3, str(root))['distinct'] == 1
