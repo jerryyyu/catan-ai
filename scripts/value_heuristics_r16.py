@@ -67,7 +67,19 @@ def probs(planner, pairs):
     from catan_ai.encoding import encode_world
     if not pairs:
         return []
-    return [_sigmoid(x) for x in planner._logits([encode_world(w, s) for w, s in pairs])]
+    rows = [encode_world(w, s) for w, s in pairs]
+    seat_rows = getattr(getattr(planner, 'net', None), 'seat_rows', None)
+    if seat_rows is None:   # encoder-v2 nets (t15c): one batch, unchanged
+        return [_sigmoid(x) for x in planner._logits(rows)]
+    # An encoder-v3 net (tiles_value_v3.V3ServingNet) maps each row with its perspective's public context, as
+    # trade_answers_r15.value_answer does for the proposer: one batch per seat, the seat's rows under seat_rows(seat).
+    out = [0.0] * len(rows)
+    for s in dict.fromkeys(s for _, s in pairs):
+        idx = [i for i, (_, t) in enumerate(pairs) if t == s]
+        with seat_rows(s):
+            for i, x in zip(idx, planner._logits([rows[i] for i in idx])):
+                out[i] = _sigmoid(x)
+    return out
 
 
 # ----------------------------------------------------------------------------------------------- to: offers
