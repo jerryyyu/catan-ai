@@ -14,6 +14,14 @@
 #      then exit 0 without playing; a malformed or broken seal refuses (exit 2, nothing deleted);
 #   4. the pinned weights the generator loads match their pins (value_swap_seat.verify, u158 meta);
 #   5. the producer through scripts/cython_run.py with CATAN_TILES_ACCEL=1 (bind_tiles qualifies float32 first).
+#
+# Other declarations and hosts (experiments/value-data-r19-500k.json: search recording, two hosts):
+#   GEN_CONFIG=experiments/value-data-r19-500k.json GEN_HOST=ultra GEN_WORKERS=28 GEN_STEM=checkpoints/value-t16v3 \
+#     GEN_ARM=t16v3 nohup scripts/launch_gen500k.sh <40-hex> >> ~/catan-rank/runs/value-data-r19-500k.log 2>&1 &
+#   (the Mini: GEN_HOST=mini GEN_WORKERS=6, under nice). Each host writes its own GEN_OUT root.
+# Pause: echo shard > $OUT/HOLD (stop after the shard in flight) or echo now > $OUT/HOLD (discard the in-flight shard;
+# it is replayed on resume). A session never starts while $OUT/HOLD exists. Resume: rm $OUT/HOLD and rerun the same
+# command. GEN_HOURS bounds a session so a screen can be inserted between sessions.
 set -euo pipefail
 unset CATAN_PARAMETER_MODEL CATAN_MODEL_PATH
 
@@ -21,10 +29,14 @@ REV=${1:?usage: launch_gen500k.sh <40-hex commit>}
 [[ $REV =~ ^[0-9a-f]{40}$ ]] || { echo "commit must be a full 40-hex sha: $REV" >&2; exit 2; }
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 RANK=${CATAN_RANK:-$HOME/catan-rank}
-OUT=${GEN_OUT:-$RANK/runs/value-data-vpto-500k}
+CONFIG=${GEN_CONFIG:-experiments/value-data-vpto-500k.json}
+OUT=${GEN_OUT:-$RANK/runs/$(basename "$CONFIG" .json)}
 WORKERS=${GEN_WORKERS:-30}
 HOURS=${GEN_HOURS:-10}
-CONFIG=experiments/value-data-vpto-500k.json
+STEM=${GEN_STEM:-checkpoints/value-t15c}
+ARM=${GEN_ARM:-t15c}
+HOSTARG=()
+[[ -n ${GEN_HOST:-} ]] && HOSTARG=(--host "$GEN_HOST")
 
 log() { echo "[$(TZ=America/New_York date '+%Y-%m-%d %H:%M:%S ET')] $*"; }
 
@@ -33,11 +45,13 @@ cd "$REPO"
 [[ -z $(git status --porcelain -- src tools scripts experiments) ]] || { log "refusing: dirty tree"; exit 2; }
 PYRUN=(uv run -q --group native --with numpy --with torch==2.15.0 python)
 if [[ -e $OUT/DONE.json ]]; then   # final only if it parses and every shard file matches it
-  if "${PYRUN[@]}" scripts/onpolicy_rows.py --check-seal --config "$CONFIG" --out "$OUT"; then
+  if "${PYRUN[@]}" scripts/onpolicy_rows.py --check-seal --config "$CONFIG" ${HOSTARG[@]+"${HOSTARG[@]}"} --out "$OUT"; then
     log "sealed already: $OUT/DONE.json verified (nothing to do)"; exit 0
   fi
   log "refusing: $OUT/DONE.json exists but does not verify (malformed or broken seal; nothing deleted)"; exit 2
 fi
+
+if [[ -e $OUT/HOLD ]]; then log "held: $OUT/HOLD exists ($(cat "$OUT/HOLD")); rm it to resume"; exit 4; fi
 
 running=$(ps -Ao pid=,stat=,command= | awk -v me=$$ '
   $1 != me && $2 !~ /^[TZ]/ && $0 ~ /scripts\/(onpolicy_rows|arena_value_rows|direct_shards|reencode_v2|value_arms|openhex_arena)[.]py/ { print }')
@@ -48,7 +62,7 @@ log "guard ok at $REV; out $OUT; workers $WORKERS; hours $HOURS"
 import json, hashlib, sys
 sys.path.insert(0, 'scripts')
 from value_swap_seat import verify
-assert verify('checkpoints/value-t15c') == 't15c'
+assert verify('$STEM') == '$ARM'
 meta = json.load(open('checkpoints/u158.meta.json'))
 assert hashlib.sha256(open('checkpoints/u158.npz', 'rb').read()).hexdigest() == meta['npz_sha256']
 print('weights ok')"
@@ -57,6 +71,6 @@ export CATAN_TILES_ACCEL=1
 log "session start"
 rc=0
 CATAN_TILES_ACCEL=1 "${PYRUN[@]}" scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 "${PYRUN[@]}" \
-  scripts/onpolicy_rows.py --config "$CONFIG" --out "$OUT" --workers "$WORKERS" --hours "$HOURS" || rc=$?
+  scripts/onpolicy_rows.py --config "$CONFIG" ${HOSTARG[@]+"${HOSTARG[@]}"} --out "$OUT" --workers "$WORKERS" --hours "$HOURS" || rc=$?
 log "session end rc=$rc"
 exit $rc
