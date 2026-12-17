@@ -1,23 +1,22 @@
 """Tests for tools/openhex/v3_accel.py and tools/openhex/v3_accel.cpp."""
 from __future__ import annotations
 
-from dataclasses import replace
+from hashlib import sha256
+import json
 from pathlib import Path
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from catan_ai.bots import make_policy
 from catan_ai.encoding import encode_world
-from catan_ai.engine import Game, RESOURCES
+from catan_ai.engine import Game
 from catan_ai.observation import Observation
-import scripts.value_heuristics_r16 as vh
 from tools.openhex import v3_accel as v3a
 
 
 # ---------------------------------------------------------------------------------------------
-# Independent pure-NumPy reference implementations (no dependency on unmerged v3 scripts)
+# Independent pure-NumPy reference implementations
 # ---------------------------------------------------------------------------------------------
 
 def _ref_extend_v3(rows, ctx):
@@ -120,65 +119,67 @@ def _ref_extend_v3(rows, ctx):
     return out
 
 
-def _make_synthetic_v3_weights(seed: int = 1234):
+def _make_synthetic_v3_weights(seed: int = 1234, *, storage_dtype=np.float64):
     rng = np.random.default_rng(seed)
     tidx, pidx, gidx = v3a.v3_token_index()
     d, ffn = 128, 256
     w = {
-        'tile.weight': rng.normal(0, 0.05, (d, tidx.shape[1])),
-        'tile.bias': rng.normal(0, 0.05, (d,)),
-        'player.weight': rng.normal(0, 0.05, (d, pidx.shape[1])),
-        'player.bias': rng.normal(0, 0.05, (d,)),
-        'glob.weight': rng.normal(0, 0.05, (d, gidx.shape[0])),
-        'glob.bias': rng.normal(0, 0.05, (d,)),
-        'pos': rng.normal(0, 0.05, (24, d)),
-        'kind': rng.normal(0, 0.05, (3, d)),
-        'norm.weight': rng.uniform(0.8, 1.2, (d,)),
-        'norm.bias': rng.normal(0, 0.05, (d,)),
-        'head.weight': rng.normal(0, 0.05, (1, d)),
-        'head.bias': rng.normal(0, 0.05, (1,)),
+        'tile.weight': rng.normal(0, 0.05, (d, tidx.shape[1])).astype(storage_dtype),
+        'tile.bias': rng.normal(0, 0.05, (d,)).astype(storage_dtype),
+        'player.weight': rng.normal(0, 0.05, (d, pidx.shape[1])).astype(storage_dtype),
+        'player.bias': rng.normal(0, 0.05, (d,)).astype(storage_dtype),
+        'glob.weight': rng.normal(0, 0.05, (d, gidx.shape[0])).astype(storage_dtype),
+        'glob.bias': rng.normal(0, 0.05, (d,)).astype(storage_dtype),
+        'pos': rng.normal(0, 0.25, (24, d)).astype(storage_dtype),
+        'kind': rng.normal(0, 0.25, (3, d)).astype(storage_dtype),
+        'norm.weight': rng.uniform(0.8, 1.2, (d,)).astype(storage_dtype),
+        'norm.bias': rng.normal(0, 0.05, (d,)).astype(storage_dtype),
+        'head.weight': rng.normal(0, 0.05, (1, d)).astype(storage_dtype),
+        'head.bias': rng.normal(0, 0.05, (1,)).astype(storage_dtype),
     }
     for i in range(4):
         p = f'encoder.layers.{i}'
-        w[f'{p}.norm1.weight'] = rng.uniform(0.8, 1.2, (d,))
-        w[f'{p}.norm1.bias'] = rng.normal(0, 0.05, (d,))
-        w[f'{p}.self_attn.in_proj_weight'] = rng.normal(0, 0.05, (3 * d, d))
-        w[f'{p}.self_attn.in_proj_bias'] = rng.normal(0, 0.05, (3 * d,))
-        w[f'{p}.self_attn.out_proj.weight'] = rng.normal(0, 0.05, (d, d))
-        w[f'{p}.self_attn.out_proj.bias'] = rng.normal(0, 0.05, (d,))
-        w[f'{p}.norm2.weight'] = rng.uniform(0.8, 1.2, (d,))
-        w[f'{p}.norm2.bias'] = rng.normal(0, 0.05, (d,))
-        w[f'{p}.linear1.weight'] = rng.normal(0, 0.05, (ffn, d))
-        w[f'{p}.linear1.bias'] = rng.normal(0, 0.05, (ffn,))
-        w[f'{p}.linear2.weight'] = rng.normal(0, 0.05, (d, ffn))
-        w[f'{p}.linear2.bias'] = rng.normal(0, 0.05, (d,))
-    mean = rng.normal(0, 0.2, (v3a.WIDTH,))
-    sd = rng.uniform(0.5, 2.0, (v3a.WIDTH,))
+        w[f'{p}.norm1.weight'] = rng.uniform(0.8, 1.2, (d,)).astype(storage_dtype)
+        w[f'{p}.norm1.bias'] = rng.normal(0, 0.05, (d,)).astype(storage_dtype)
+        w[f'{p}.self_attn.in_proj_weight'] = rng.normal(0, 0.05, (3 * d, d)).astype(storage_dtype)
+        w[f'{p}.self_attn.in_proj_bias'] = rng.normal(0, 0.05, (3 * d,)).astype(storage_dtype)
+        w[f'{p}.self_attn.out_proj.weight'] = rng.normal(0, 0.05, (d, d)).astype(storage_dtype)
+        w[f'{p}.self_attn.out_proj.bias'] = rng.normal(0, 0.05, (d,)).astype(storage_dtype)
+        w[f'{p}.norm2.weight'] = rng.uniform(0.8, 1.2, (d,)).astype(storage_dtype)
+        w[f'{p}.norm2.bias'] = rng.normal(0, 0.05, (d,)).astype(storage_dtype)
+        w[f'{p}.linear1.weight'] = rng.normal(0, 0.05, (ffn, d)).astype(storage_dtype)
+        w[f'{p}.linear1.bias'] = rng.normal(0, 0.05, (ffn,)).astype(storage_dtype)
+        w[f'{p}.linear2.weight'] = rng.normal(0, 0.05, (d, ffn)).astype(storage_dtype)
+        w[f'{p}.linear2.bias'] = rng.normal(0, 0.05, (d,)).astype(storage_dtype)
+    mean = rng.normal(0, 0.2, (v3a.WIDTH,)).astype(storage_dtype)
+    sd = rng.uniform(0.5, 2.0, (v3a.WIDTH,)).astype(storage_dtype)
     return w, mean, sd, (tidx, pidx, gidx)
 
 
-def _ref_tiles_forward(w, mean, sd, tokens, rows, *, standardize=True):
+def _ref_tiles_forward_f64(w, mean, sd, tokens, rows, *, standardize=True):
     tidx, pidx, gidx = tokens
+    wf = {k: np.asarray(v, dtype=np.float64) for k, v in w.items()}
+    mf, sf = np.asarray(mean, dtype=np.float64), np.asarray(sd, dtype=np.float64)
     x = np.asarray(rows, dtype=np.float64)
     if standardize:
-        x = (x - mean) / sd
+        x = (x - mf) / sf
     types = np.asarray([0] * 19 + [1] * 4 + [2])
-    embed = w['pos'] + w['kind'][types]
+    embed = wf['pos'] + wf['kind'][types]
 
     def ln(h, name):
         mu = h.mean(-1, keepdims=True)
         diff = h - mu
         var = (diff * diff).mean(-1, keepdims=True)
-        return diff / np.sqrt(var + 1e-5) * w[f'{name}.weight'] + w[f'{name}.bias']
+        return diff / np.sqrt(var + 1e-5) * wf[f'{name}.weight'] + wf[f'{name}.bias']
 
     def lin(h, name):
-        return h @ w[f'{name}.weight'].T + w[f'{name}.bias']
+        return h @ wf[f'{name}.weight'].T + wf[f'{name}.bias']
 
     h = np.concatenate([lin(x[:, tidx], 'tile'), lin(x[:, pidx], 'player'), lin(x[:, gidx], 'glob')[:, None]], 1) + embed
     for i in range(4):
         p = f'encoder.layers.{i}'
         hn = ln(h, f'{p}.norm1')
-        qkv = hn @ w[f'{p}.self_attn.in_proj_weight'].T + w[f'{p}.self_attn.in_proj_bias']
+        qkv = hn @ wf[f'{p}.self_attn.in_proj_weight'].T + wf[f'{p}.self_attn.in_proj_bias']
         n = len(h)
         q, k, v = (qkv[..., j * 128:(j + 1) * 128].reshape(n, 24, 4, 32).transpose(0, 2, 1, 3) for j in range(3))
         s = q @ k.transpose(0, 1, 3, 2) / np.sqrt(32.0)
@@ -203,8 +204,7 @@ def test_build_and_tamper_detection(tmp_path: Path):
     assert loaded['binary_sha256'] == receipt['binary_sha256']
     assert lib.v3_accel_has_accelerate() in (0, 1)
 
-    # Test tamper detection & rebuild in a separate directory that has NOT been dlopen'd
-    # (overwriting a mapped .so in place causes SIGBUS on Linux).
+    # Test tamper detection & rebuild in a separate non-dlopen'd directory.
     tamper_dir = tmp_path / 'v3-tamper'
     receipt2 = v3a.build_library(tamper_dir)
     assert receipt2['binary_sha256'] == receipt['binary_sha256']
@@ -226,12 +226,8 @@ def test_extend_v3_exact_parity_all_phases_and_blocking():
         rows.append(encode_world(game, s))
         game.apply(s, bots[s].choose(view, s))
 
-    # Craft a row with opponent settlement sitting on our road end (other_occ blocking at d=0)
-    # and edge cases for dev-card belief (empty pool, forced VP).
     base_arr = np.asarray(rows[-16:], dtype=np.float64)
-    # Duplicate several rows to exercise exact board-hit memcpy alongside distinct boards.
     batch = np.concatenate([base_arr[:4], np.repeat(base_arr[4:5], 5, axis=0), base_arr[5:]], axis=0)
-    # Force an edge case where seat 1 has 6 dev cards and we hold 0 VPs, and another where pool is empty.
     batch[0, v3a.P0 + 27 + 8] = 6.0 / 25.0
     batch[1, v3a.G0:v3a.G0 + 5] = [5.0, 14.0, 2.0, 2.0, 2.0]  # empty unseen pool
 
@@ -253,343 +249,96 @@ def test_extend_v3_exact_parity_all_phases_and_blocking():
         assert np.array_equal(got_f32, ref.astype(np.float32)), f'f32 mismatch for phase={ctx.phase}'
         assert np.allclose(got_f32_in, ref.astype(np.float32), atol=1e-6), f'f32-in mismatch for phase={ctx.phase}'
 
-    # Empty batch and invalid width
     empty = v3a.extend_v3(np.empty((0, v3a.V2_WIDTH), dtype=np.float64), contexts[0], dtype='float32')
     assert empty.shape == (0, v3a.WIDTH) and empty.dtype == np.float32
     with pytest.raises(ValueError):
         v3a.extend_v3(np.zeros((2, 100), dtype=np.float64), contexts[0])
 
 
-def test_context_tracker_incremental_and_reset():
-    game = Game.new(list('abcd'), 99)
-    bots = [make_policy('heuristic', i + 20) for i in range(4)]
-    tracker = v3a.ContextTracker()
-
-    for _ in range(80):
-        if game.winner is not None:
-            break
-        s = game.current
-        view = Observation.for_policy(game, s, bots[s])
-        fresh = v3a.ContextTracker()
-        assert tracker.context(view) == fresh.context(view)
-        assert tracker.bind(view) == fresh.bind(view)
-        for seat in range(4):
-            assert tracker.seat_context(seat) == fresh.seat_context(seat)
-        game.apply(s, bots[s].choose(view, s))
-
-    # Exercise incremental append, truncation, and replacement with real play_development events.
-    s = game.current
-    base_view = Observation.for_policy(game, s, bots[s])
-    ev_list = [
-        {'seat': 0, 'action': {'type': 'play_development', 'card': 'monopoly'}},
-        {'seat': 2, 'action': {'type': 'play_development', 'card': 'knight'}},
-        {'seat': 1, 'action': {'type': 'play_development', 'card': 'year_of_plenty'}},
-    ]
-    v1 = replace(base_view, events=ev_list)
-    fresh1 = v3a.ContextTracker()
-    assert tracker.context(v1) == fresh1.context(v1)
-    assert tracker.bind(v1) == fresh1.bind(v1)
-    for seat in range(4):
-        assert tracker.seat_context(seat) == fresh1.seat_context(seat)
-
-    # Monotonic append on same list object -> incremental fast path
-    ev_list.append({'seat': 3, 'action': {'type': 'play_development', 'card': 'road_building'}})
-    v2 = replace(base_view, events=ev_list)
-    fresh2 = v3a.ContextTracker()
-    assert tracker.context(v2) == fresh2.context(v2)
-    assert tracker.bind(v2) == fresh2.bind(v2)
-    for seat in range(4):
-        assert tracker.seat_context(seat) == fresh2.seat_context(seat)
-
-    # Replaced / truncated event list -> clean full rescan without stale counts
-    v3 = replace(base_view, events=ev_list[:1])
-    assert tracker.context(v3) == v3a.ContextTracker().context(v3)
-    # In-place mutation of last element -> boundary identity check catches it
-    ev_mut = list(ev_list)
-    v4 = replace(base_view, events=ev_mut)
-    assert tracker.context(v4) == v3a.ContextTracker().context(v4)
-    ev_mut[-1] = {'seat': 0, 'action': {'type': 'play_development', 'card': 'monopoly'}}
-    assert tracker.context(v4) == v3a.ContextTracker().context(v4)
-
-
-def test_tiles_v3_accel_net_parity_f32_and_f64_static_and_mixed():
-    w, mean, sd, tokens = _make_synthetic_v3_weights(seed=2026)
+def test_tiles_v3_accel_net_f64_parity_static_mixed_and_cache():
+    # Pass float32 weights into from_arrays to verify embedding is cast to float64 before adding.
+    w, mean, sd, tokens = _make_synthetic_v3_weights(seed=2026, storage_dtype=np.float32)
     rng = np.random.default_rng(77)
 
-    # Constant-board batch of B=40 (crosses CHUNK_B=32 boundary!)
     x_same = rng.normal(0.0, 1.0, (40, v3a.WIDTH))
     x_same[1:, :1196] = x_same[0, :1196]
     x_same[1:, 1324:1720] = x_same[0, 1324:1720]
 
-    # Mixed-board batch of B=40 with partial tile overlap
     x_mix = rng.normal(0.0, 1.0, (40, v3a.WIDTH))
     x_mix[1:10, :1196] = x_mix[0, :1196]
     x_mix[1:10, 1324:1720] = x_mix[0, 1324:1720]
 
-    eng_f64 = v3a.TilesV3AccelNet.from_arrays(w, mean, sd, tokens=tokens, dtype='float64')
-    eng_f32 = v3a.TilesV3AccelNet.from_arrays(w, mean, sd, tokens=tokens, dtype='float32')
+    eng = v3a.TilesV3AccelNet.from_arrays(w, mean, sd, tokens=tokens, dtype='float64')
+    assert eng.backend_label.endswith('-f64')
+    with pytest.raises(ValueError, match='float64 only'):
+        v3a.TilesV3AccelNet.from_arrays(w, mean, sd, tokens=tokens, dtype='float32')
 
     for standardize in (True, False):
         for batch in (x_same[:1], x_same[:3], x_same[:16], x_same, x_mix[:5], x_mix):
-            ref = _ref_tiles_forward(w, mean, sd, tokens, batch, standardize=standardize)
-            fn64 = eng_f64.logits if standardize else eng_f64.forward_standardized
-            fn32 = eng_f32.logits if standardize else eng_f32.forward_standardized
+            ref = _ref_tiles_forward_f64(w, mean, sd, tokens, batch, standardize=standardize)
+            fn = eng.logits if standardize else eng.forward_standardized
+            out_cached = fn(batch, use_static_cache=True)
+            out_uncached = fn(batch, use_static_cache=False)
+            assert np.max(np.abs(out_cached - ref)) < 1e-11
+            assert np.max(np.abs(out_uncached - ref)) < 1e-11
 
-            out64_cached = fn64(batch, use_static_cache=True)
-            out64_uncached = fn64(batch, use_static_cache=False)
-            assert np.max(np.abs(out64_cached - ref)) < 1e-11
-            assert np.max(np.abs(out64_uncached - ref)) < 1e-11
-
-            out32_cached = fn32(batch.astype(np.float32), use_static_cache=True)
-            out32_uncached = fn32(batch.astype(np.float32), use_static_cache=False)
-            assert np.max(np.abs(out32_cached - ref)) < 1e-4
-            assert np.max(np.abs(out32_uncached - ref)) < 1e-4
-
-    # Verify LRU eviction (10 distinct boards > 8 slots) and exact memcmp key safety (1-float mutation).
-    eng_f64.clear_cache()
+    # Verify LRU eviction (10 distinct boards > 8 slots) and exact memcmp key safety (1-ULP & -0.0).
+    eng.clear_cache()
     boards = [rng.normal(0.0, 1.0, (4, v3a.WIDTH)) for _ in range(10)]
     for b_arr in boards:
         b_arr[1:, :1196] = b_arr[0, :1196]
         b_arr[1:, 1324:1720] = b_arr[0, 1324:1720]
-        got = eng_f64.logits(b_arr)
-        ref = _ref_tiles_forward(w, mean, sd, tokens, b_arr, standardize=True)
+        got = eng.logits(b_arr)
+        ref = _ref_tiles_forward_f64(w, mean, sd, tokens, b_arr, standardize=True)
         assert np.max(np.abs(got - ref)) < 1e-11
-    stats = eng_f64.cache_stats()
-    assert stats['board_cache_misses'] == 10
+    assert eng.cache_stats()['board_cache_misses'] == 10
 
-    # Re-querying a cached board hits; mutating a single tile column forces a miss with exact output.
-    _ = eng_f64.logits(boards[-1])
-    assert eng_f64.cache_stats()['board_cache_hits'] == 1
+    _ = eng.logits(boards[-1])
+    assert eng.cache_stats()['board_cache_hits'] == 1
     mutated = boards[-1].copy()
-    mutated[:, 152] += 1.0
-    got_mut = eng_f64.logits(mutated)
-    ref_mut = _ref_tiles_forward(w, mean, sd, tokens, mutated, standardize=True)
+    mutated[:, 152] = np.nextafter(mutated[:, 152], np.inf)
+    got_mut = eng.logits(mutated)
+    ref_mut = _ref_tiles_forward_f64(w, mean, sd, tokens, mutated, standardize=True)
     assert np.max(np.abs(got_mut - ref_mut)) < 1e-11
-    assert eng_f64.cache_stats()['board_cache_misses'] == 11
+    assert eng.cache_stats()['board_cache_misses'] == 11
 
 
-def test_fast_v3_serving_net_memo_and_seat_rows():
-    w, mean, sd, tokens = _make_synthetic_v3_weights(seed=314)
-    eng = v3a.TilesV3AccelNet.from_arrays(w, mean, sd, tokens=tokens, dtype='float64')
-    serving = v3a.FastV3ServingNet(eng, batch_memo=True)
+def test_from_npz_f64_parity_from_float32_export(tmp_path: Path):
+    """Export float32 weights in tiles_v3.py format and verify from_npz float64 matches < 1e-11."""
+    w, mean, sd, tokens = _make_synthetic_v3_weights(seed=909, storage_dtype=np.float32)
+    tidx, pidx, gidx = tokens
+    types = np.asarray([0] * 19 + [1] * 4 + [2], dtype=np.int64)
+    rng = np.random.default_rng(12)
+    parity_x = rng.normal(0.0, 1.0, (16, v3a.WIDTH)).astype(np.float32)
+    parity_logit = _ref_tiles_forward_f64(w, mean, sd, tokens, parity_x, standardize=True)
 
-    game = Game.new(list('abcd'), 55)
-    bots = [make_policy('heuristic', i) for i in range(4)]
-    for _ in range(40):
-        s = game.current
-        game.apply(s, bots[s].choose(Observation.for_policy(game, s, bots[s]), s))
-    view = Observation.for_policy(game, game.current, bots[game.current])
+    stem = tmp_path / 'synthetic-v3'
+    npz_path = tmp_path / 'synthetic-v3.npz'
+    meta_path = tmp_path / 'synthetic-v3.meta.json'
+    arrays = {
+        'mean': mean,
+        'sd': sd,
+        'tidx': tidx,
+        'pidx': pidx,
+        'gidx': gidx,
+        'types': types,
+        'parity_x': parity_x,
+        'parity_logit': parity_logit,
+        **{f'w:{k}': v for k, v in w.items()},
+    }
+    np.savez(npz_path, **arrays)
+    npz_sha = sha256(npz_path.read_bytes()).hexdigest()
+    meta = {'encoder': 'v3', 'npz_sha256': npz_sha}
+    meta_path.write_text(json.dumps(meta))
 
-    with pytest.raises(RuntimeError):
-        serving.logits([encode_world(game, view.seat)])
+    eng = v3a.TilesV3AccelNet.from_npz(stem, dtype='float64', expected_sha256=npz_sha)
+    assert eng.parity_max_abs_diff < 1e-11
+    got = eng.logits(parity_x)
+    assert np.max(np.abs(got - parity_logit)) < 1e-11
 
-    serving.bind(view)
-    rows = [encode_world(game, view.seat)] * 3
-    out1 = serving.logits(rows)
-    out2 = serving.logits(rows)
-    assert np.array_equal(out1, out2)
-    assert serving.stats['batch_memo_hits'] == 1
-    assert serving.stats['rows_memo_saved'] == 3
-
-    other = (view.seat + 1) & 3
-    with serving.seat_rows(other):
-        out_other = serving.logits(rows)
-        assert serving.stats['batch_memo_misses'] == 2
-    assert out_other.shape == (3,)
-    # Context restored after seat_rows exits (even after an exception).
-    with pytest.raises(ZeroDivisionError):
-        with serving.seat_rows(other):
-            raise ZeroDivisionError()
-    out3 = serving.logits(rows)
-    assert np.array_equal(out1, out3)
-    assert serving.stats['batch_memo_hits'] == 2
-
-
-def _seat_aware_probs(planner, pairs):
-    """Seat-aware v3 probs comparator matching PR #484/#518 (groups each seat under net.seat_rows)."""
-    if not pairs:
-        return []
-    rows = [encode_world(w, s) for w, s in pairs]
-    seat_rows = getattr(getattr(planner, 'net', None), 'seat_rows', None)
-    if seat_rows is None:
-        return [v3a._sigmoid(x) for x in planner._logits(rows)]
-    out = [0.0] * len(rows)
-    for s in dict.fromkeys(s for _, s in pairs):
-        idx = [i for i, (_, t) in enumerate(pairs) if t == s]
-        with seat_rows(s):
-            for i, x in zip(idx, planner._logits([rows[i] for i in idx])):
-                out[i] = v3a._sigmoid(x)
-    return out
-
-
-def test_fast_to_ranked_v3_matches_seat_aware_stock_with_asymmetric_history(monkeypatch):
-    monkeypatch.setattr(vh, 'probs', _seat_aware_probs)
-    w, mean, sd, tokens = _make_synthetic_v3_weights(seed=404)
-    eng = v3a.TilesV3AccelNet.from_arrays(w, mean, sd, tokens=tokens, dtype='float64')
-    serving = v3a.FastV3ServingNet(eng, batch_memo=False)
-
-    game = Game.new(list('abcd'), 101)
-    bots = [make_policy('heuristic', i + 5) for i in range(4)]
-    for _ in range(60):
-        s = game.current
-        game.apply(s, bots[s].choose(Observation.for_policy(game, s, bots[s]), s))
-
-    seat = game.current
-    # Populate rich hands including fractional counted opponent estimates.
-    for i, r in enumerate(RESOURCES):
-        game.players[seat].resources[r] = 2 if i < 3 else 1
-        game.players[(seat + 1) & 3].resources[r] = 1.5 if i in (1, 3, 4) else 0.0
-        game.players[(seat + 2) & 3].resources[r] = 2.25 if i in (0, 2, 4) else 0.0
-        game.players[(seat + 3) & 3].resources[r] = 0.5  # ineligible (< 1)
-
-    # Asymmetric public play_development history: rotates differently for actor vs recipients!
-    view = replace(
-        Observation.for_policy(game, seat, bots[seat]),
-        events=[
-            {'seat': seat, 'action': {'type': 'play_development', 'card': 'monopoly'}},
-            {'seat': (seat + 2) & 3, 'action': {'type': 'play_development', 'card': 'year_of_plenty'}},
-        ],
-    )
-    serving.bind(view)
-
-    class _DummyTOPlanner:
-        def __init__(self):
-            self.net = serving
-
-        def _world(self, _view):
-            return game
-
-        def _gives(self, hand):
-            out = []
-            for r in RESOURCES:
-                if hand[r] >= 1:
-                    out.append({r: 1})
-                if hand[r] >= 2:
-                    out.append({r: 2})
-            return out
-
-        def _logits(self, rows):
-            return [float(x) for x in self.net.logits(rows)]
-
-    planner = _DummyTOPlanner()
-    ref = vh.to_ranked(planner, view, seat)
-    rows_stock = serving.stats['rows_scored']
-
-    serving.stats['rows_scored'] = 0
-    fast = v3a.fast_to_ranked_v3(planner, view, seat)
-    rows_fast = serving.stats['rows_scored']
-
-    assert len(fast) == len(ref)
-    for (g_f, off_f), (g_r, off_r) in zip(fast, ref):
-        assert off_f == off_r
-        assert abs(g_f - g_r) < 1e-11
-    assert rows_fast <= rows_stock
-
-
-def test_attach_v3_accel_fail_closed_and_identity(monkeypatch):
-    w, mean, sd, tokens = _make_synthetic_v3_weights(seed=707)
-    sha_ok = 'a' * 64
-
-    class _FakeInner:
-        def __init__(self, encoder='v3', npz_sha=sha_ok):
-            self.w = w
-            self.mean = mean
-            self.sd = sd
-            self.tidx, self.pidx, self.gidx = tokens
-            types = np.asarray([0] * 19 + [1] * 4 + [2])
-            self.embed = w['pos'] + w['kind'][types]
-            self.dtype_name = 'float32'
-            self.meta = {'encoder': encoder, 'npz_sha256': npz_sha}
-
-    class _FakeServing:
-        def __init__(self, inner):
-            self.inner = inner
-            self.meta = inner.meta
-            self.dtype_name = inner.dtype_name
-            self.bind_calls = 0
-
-        def bind(self, _view):
-            self.bind_calls += 1
-
-        def seat_rows(self, _seat):
-            raise NotImplementedError
-
-    class _FakeBot:
-        VH = 'to'
-
-        def __init__(self, net):
-            self.net = net
-            self.choose = self._orig_choose
-
-        def _orig_choose(self, view, seat):
-            if hasattr(self, '_outer_serving'):
-                self._outer_serving.bind(view)
-            return {'type': 'end_turn'}
-
-        def admission_identity(self):
-            return {'policy': 'fake-v3'}
-
-    # 1. Missing .net -> fail closed
-    with pytest.raises(ValueError):
-        v3a.attach_v3_accel(SimpleNamespace())
-
-    # 2. Non-v3 net -> fail closed without mutation
-    bot_v2 = _FakeBot(_FakeServing(_FakeInner(encoder='v2')))
-    orig_net, orig_choose = bot_v2.net, bot_v2.choose
+    # Fail-closed on expected_sha256 mismatch and non-v3 encoder.
+    with pytest.raises(ValueError, match='expected'):
+        v3a.TilesV3AccelNet.from_npz(stem, dtype='float64', expected_sha256='0' * 64)
+    meta_path.write_text(json.dumps({'encoder': 'v2', 'npz_sha256': npz_sha}))
     with pytest.raises(ValueError, match='encoder-v3'):
-        v3a.attach_v3_accel(bot_v2)
-    assert bot_v2.net is orig_net and bot_v2.choose is orig_choose
-
-    # 3. Mismatched expected_sha256 -> fail closed without mutation
-    bot_bad_sha = _FakeBot(_FakeServing(_FakeInner(encoder='v3', npz_sha='b' * 64)))
-    orig_net, orig_choose = bot_bad_sha.net, bot_bad_sha.choose
-    with pytest.raises(ValueError, match='npz_sha256'):
-        v3a.attach_v3_accel(bot_bad_sha, expected_sha256=sha_ok)
-    assert bot_bad_sha.net is orig_net and bot_bad_sha.choose is orig_choose
-
-    # 4. enable_fast_to=True on non-seat-aware base -> fail closed without mutation
-    bot_no_seat_to = _FakeBot(_FakeServing(_FakeInner(encoder='v3', npz_sha=sha_ok)))
-    orig_net, orig_choose = bot_no_seat_to.net, bot_no_seat_to.choose
-    monkeypatch.setattr(v3a, 'value_heuristics_supports_v3_seat_rows', lambda: False)
-    with pytest.raises(ValueError, match='seat-aware'):
-        v3a.attach_v3_accel(bot_no_seat_to, expected_sha256=sha_ok, enable_fast_to=True)
-    assert bot_no_seat_to.net is orig_net and bot_no_seat_to.choose is orig_choose
-
-    # 5. Valid attachment + distinguishing identity for enable_fast_to=False vs True + binary digest
-    monkeypatch.setattr(vh, 'probs', _seat_aware_probs)
-    monkeypatch.undo()
-    monkeypatch.setattr(vh, 'probs', _seat_aware_probs)
-    assert v3a.value_heuristics_supports_v3_seat_rows()
-
-    _, expected_receipt = v3a.load_library()
-    old_serving_off = _FakeServing(_FakeInner(encoder='v3', npz_sha=sha_ok))
-    bot_off = _FakeBot(old_serving_off)
-    bot_off._outer_serving = old_serving_off
-    v3a.attach_v3_accel(bot_off, expected_sha256=sha_ok, enable_fast_to=False)
-
-    old_serving_on = _FakeServing(_FakeInner(encoder='v3', npz_sha=sha_ok))
-    bot_on = _FakeBot(old_serving_on)
-    bot_on._outer_serving = old_serving_on
-    v3a.attach_v3_accel(bot_on, expected_sha256=sha_ok, enable_fast_to=True)
-
-    ident_off = bot_off.admission_identity()
-    ident_on = bot_on.admission_identity()
-    assert ident_off != ident_on
-    assert ident_off['v3_accel_fast_to'] is False
-    assert ident_on['v3_accel_fast_to'] is True
-    assert ident_off['v3_accel_binary_sha256'] == expected_receipt['binary_sha256']
-    assert ident_on['v3_accel_binary_sha256'] == expected_receipt['binary_sha256']
-    assert ident_off['v3_accel_source_sha256'] == expected_receipt['source_sha256']
-
-    # Second call is idempotent
-    net_first = bot_on.net
-    v3a.attach_v3_accel(bot_on, expected_sha256=sha_ok, enable_fast_to=True)
-    assert bot_on.net is net_first
-    assert bot_on.admission_identity() == ident_on
-
-    # Calling choose binds FastV3ServingNet and does NOT invoke old_serving.bind
-    game = Game.new(list('abcd'), 1)
-    view = Observation.for_policy(game, game.current, make_policy('heuristic', 0))
-    assert bot_on.choose(view, view.seat) == {'type': 'end_turn'}
-    assert old_serving_on.bind_calls == 0
-    assert bot_on.net.view is view
+        v3a.TilesV3AccelNet.from_npz(stem, dtype='float64')

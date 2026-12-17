@@ -1,10 +1,10 @@
-// C++17 / Apple Accelerate engine for encoder-v3 observation extension and
-// TilesValueNetV3 inference (both float32 and float64).
+// C++17 / Apple Accelerate encoder-v3 observation extension and float64
+// TilesValueNetV3 inference engine.
 //
 // Features:
 //  1. 64-bit bitmask BFS extend_v3 (f64->f64, f64->f32, f32->f32) with exact
 //     board-hit memcpy of the 396 graph columns and exact scalar belief math.
-//  2. Fused TilesV3Engine<float> and TilesV3Engine<double> with:
+//  2. Fused float64 TilesV3Engine with:
 //     - 8-entry LRU static-tile online-softmax Layer-0 board cache (exact
 //       memcmp key verification, zero false hits), eliminating tile gather,
 //       standardize, tile_proj, Layer-0 tile LN1/QKV, and 19x19 tile-tile
@@ -12,8 +12,8 @@
 //     - per-tile input deduplication before projection & Layer-0 QKV on
 //       mixed-board batches;
 //     - Layer-3 last-token-only Q, attention, out_proj, LN2, FFN1, FFN2;
-//     - 4-accumulator NEON LayerNorm (on ARM64) and L2-friendly B<=32 chunking;
-//     - Apple Accelerate BLAS + vForce on macOS with portable C++17 fallback.
+//     - L2-friendly B<=32 chunking;
+//     - Apple Accelerate cblas_dgemm + vvexp on macOS with portable C++17 fallback.
 
 #include <cmath>
 #include <cstdint>
@@ -27,13 +27,6 @@
 #define V3_HAS_ACCELERATE 1
 #else
 #define V3_HAS_ACCELERATE 0
-#endif
-
-#if defined(__aarch64__)
-#include <arm_neon.h>
-#define V3_HAS_NEON 1
-#else
-#define V3_HAS_NEON 0
 #endif
 
 namespace {
@@ -60,53 +53,19 @@ constexpr int HEADS = 4;
 constexpr int HD = 32;
 constexpr int FFN_W = 256;
 constexpr int LAYERS = 4;
-constexpr int CHUNK_B = 32;    // stays inside L2 cache on Apple Silicon
+constexpr int CHUNK_B = 32;
 constexpr int BOARD_CACHE_SLOTS = 8;
 
 constexpr double DECK[5] = {5.0, 14.0, 2.0, 2.0, 2.0};
-constexpr float LN_EPS_F32 = 1e-5f;
 constexpr double LN_EPS_F64 = 1e-5;
 
 // ---------------------------------------------------------------------------
-// Portable + Accelerate BLAS / exp primitives
+// Portable + Accelerate float64 BLAS / exp primitives
 // ---------------------------------------------------------------------------
 
-inline void gemm_t(int trans_b, int M, int N, int K, float alpha,
-                   const float* A, int lda, const float* B, int ldb,
-                   float beta, float* C, int ldc) {
-#if V3_HAS_ACCELERATE
-    cblas_sgemm(CblasRowMajor, CblasNoTrans, trans_b ? CblasTrans : CblasNoTrans,
-                M, N, K, alpha, A, lda, B, ldb, beta, C, ldc);
-#else
-    for (int i = 0; i < M; ++i) {
-        float* ci = C + static_cast<size_t>(i) * ldc;
-        const float* ai = A + static_cast<size_t>(i) * lda;
-        if (beta == 0.0f) {
-            for (int j = 0; j < N; ++j) ci[j] = 0.0f;
-        } else if (beta != 1.0f) {
-            for (int j = 0; j < N; ++j) ci[j] *= beta;
-        }
-        if (!trans_b) {
-            for (int k = 0; k < K; ++k) {
-                float a = alpha * ai[k];
-                const float* bk = B + static_cast<size_t>(k) * ldb;
-                for (int j = 0; j < N; ++j) ci[j] += a * bk[j];
-            }
-        } else {
-            for (int j = 0; j < N; ++j) {
-                const float* bj = B + static_cast<size_t>(j) * ldb;
-                float s = 0.0f;
-                for (int k = 0; k < K; ++k) s += ai[k] * bj[k];
-                ci[j] += alpha * s;
-            }
-        }
-    }
-#endif
-}
-
-inline void gemm_t(int trans_b, int M, int N, int K, double alpha,
-                   const double* A, int lda, const double* B, int ldb,
-                   double beta, double* C, int ldc) {
+inline void gemm_f64(int trans_b, int M, int N, int K, double alpha,
+                     const double* A, int lda, const double* B, int ldb,
+                     double beta, double* C, int ldc) {
 #if V3_HAS_ACCELERATE
     cblas_dgemm(CblasRowMajor, CblasNoTrans, trans_b ? CblasTrans : CblasNoTrans,
                 M, N, K, alpha, A, lda, B, ldb, beta, C, ldc);
@@ -137,15 +96,7 @@ inline void gemm_t(int trans_b, int M, int N, int K, double alpha,
 #endif
 }
 
-inline void vexp_t(float* x, int n) {
-#if V3_HAS_ACCELERATE
-    vvexpf(x, x, &n);
-#else
-    for (int i = 0; i < n; ++i) x[i] = std::exp(x[i]);
-#endif
-}
-
-inline void vexp_t(double* x, int n) {
+inline void vexp_f64(double* x, int n) {
 #if V3_HAS_ACCELERATE
     vvexp(x, x, &n);
 #else
@@ -153,59 +104,8 @@ inline void vexp_t(double* x, int n) {
 #endif
 }
 
-inline void ln_t(const float* __restrict x, const float* __restrict w,
-                 const float* __restrict b, float* __restrict y, int rows) {
-    constexpr float invD = 1.0f / static_cast<float>(D_MODEL);
-    for (int r = 0; r < rows; ++r) {
-        const float* xr = x + static_cast<size_t>(r) * D_MODEL;
-        float* yr = y + static_cast<size_t>(r) * D_MODEL;
-#if V3_HAS_NEON
-        float32x4_t s0 = vdupq_n_f32(0.0f), s1 = vdupq_n_f32(0.0f);
-        float32x4_t s2 = vdupq_n_f32(0.0f), s3 = vdupq_n_f32(0.0f);
-        for (int j = 0; j < D_MODEL; j += 16) {
-            s0 = vaddq_f32(s0, vld1q_f32(xr + j));
-            s1 = vaddq_f32(s1, vld1q_f32(xr + j + 4));
-            s2 = vaddq_f32(s2, vld1q_f32(xr + j + 8));
-            s3 = vaddq_f32(s3, vld1q_f32(xr + j + 12));
-        }
-        float mu = vaddvq_f32(vaddq_f32(vaddq_f32(s0, s1), vaddq_f32(s2, s3))) * invD;
-        float32x4_t muv = vdupq_n_f32(mu);
-        float32x4_t v0 = vdupq_n_f32(0.0f), v1 = vdupq_n_f32(0.0f);
-        float32x4_t v2 = vdupq_n_f32(0.0f), v3 = vdupq_n_f32(0.0f);
-        for (int j = 0; j < D_MODEL; j += 16) {
-            float32x4_t d0 = vsubq_f32(vld1q_f32(xr + j), muv);
-            float32x4_t d1 = vsubq_f32(vld1q_f32(xr + j + 4), muv);
-            float32x4_t d2 = vsubq_f32(vld1q_f32(xr + j + 8), muv);
-            float32x4_t d3 = vsubq_f32(vld1q_f32(xr + j + 12), muv);
-            v0 = vfmaq_f32(v0, d0, d0);
-            v1 = vfmaq_f32(v1, d1, d1);
-            v2 = vfmaq_f32(v2, d2, d2);
-            v3 = vfmaq_f32(v3, d3, d3);
-        }
-        float var = vaddvq_f32(vaddq_f32(vaddq_f32(v0, v1), vaddq_f32(v2, v3))) * invD;
-        float32x4_t invv = vdupq_n_f32(1.0f / std::sqrt(var + LN_EPS_F32));
-        for (int j = 0; j < D_MODEL; j += 4) {
-            float32x4_t dv = vsubq_f32(vld1q_f32(xr + j), muv);
-            float32x4_t sc = vmulq_f32(invv, vld1q_f32(w + j));
-            vst1q_f32(yr + j, vfmaq_f32(vld1q_f32(b + j), dv, sc));
-        }
-#else
-        float mu = 0.0f;
-        for (int j = 0; j < D_MODEL; ++j) mu += xr[j];
-        mu *= invD;
-        float var = 0.0f;
-        for (int j = 0; j < D_MODEL; ++j) {
-            float d = xr[j] - mu;
-            var += d * d;
-        }
-        float inv = 1.0f / std::sqrt(var * invD + LN_EPS_F32);
-        for (int j = 0; j < D_MODEL; ++j) yr[j] = (xr[j] - mu) * inv * w[j] + b[j];
-#endif
-    }
-}
-
-inline void ln_t(const double* __restrict x, const double* __restrict w,
-                 const double* __restrict b, double* __restrict y, int rows) {
+inline void ln_f64(const double* __restrict x, const double* __restrict w,
+                   const double* __restrict b, double* __restrict y, int rows) {
     constexpr double invD = 1.0 / static_cast<double>(D_MODEL);
     for (int r = 0; r < rows; ++r) {
         const double* xr = x + static_cast<size_t>(r) * D_MODEL;
@@ -232,48 +132,14 @@ inline void ln_t(const double* __restrict x, const double* __restrict w,
     }
 }
 
-inline void add_bias_t(float* __restrict x, const float* __restrict b, int rows, int cols) {
-    for (int r = 0; r < rows; ++r) {
-        float* xr = x + static_cast<size_t>(r) * cols;
-#if V3_HAS_NEON
-        int j = 0;
-        for (; j + 4 <= cols; j += 4) {
-            vst1q_f32(xr + j, vaddq_f32(vld1q_f32(xr + j), vld1q_f32(b + j)));
-        }
-        for (; j < cols; ++j) xr[j] += b[j];
-#else
-        for (int j = 0; j < cols; ++j) xr[j] += b[j];
-#endif
-    }
-}
-
-inline void add_bias_t(double* __restrict x, const double* __restrict b, int rows, int cols) {
+inline void add_bias_f64(double* __restrict x, const double* __restrict b, int rows, int cols) {
     for (int r = 0; r < rows; ++r) {
         double* xr = x + static_cast<size_t>(r) * cols;
         for (int j = 0; j < cols; ++j) xr[j] += b[j];
     }
 }
 
-inline void bias_relu_t(float* __restrict x, const float* __restrict b, int rows, int cols) {
-#if V3_HAS_NEON
-    float32x4_t zero = vdupq_n_f32(0.0f);
-#endif
-    for (int r = 0; r < rows; ++r) {
-        float* xr = x + static_cast<size_t>(r) * cols;
-#if V3_HAS_NEON
-        for (int j = 0; j < cols; j += 4) {
-            vst1q_f32(xr + j, vmaxq_f32(vaddq_f32(vld1q_f32(xr + j), vld1q_f32(b + j)), zero));
-        }
-#else
-        for (int j = 0; j < cols; ++j) {
-            float v = xr[j] + b[j];
-            xr[j] = v > 0.0f ? v : 0.0f;
-        }
-#endif
-    }
-}
-
-inline void bias_relu_t(double* __restrict x, const double* __restrict b, int rows, int cols) {
+inline void bias_relu_f64(double* __restrict x, const double* __restrict b, int rows, int cols) {
     for (int r = 0; r < rows; ++r) {
         double* xr = x + static_cast<size_t>(r) * cols;
         for (int j = 0; j < cols; ++j) {
@@ -332,7 +198,6 @@ void extend_v3_impl(
             for (int j = 0; j < V2_WIDTH; ++j) ob[j] = static_cast<OutT>(xb[j]);
         }
 
-        // Extract 54-bit building masks and 72-bit road masks per relative seat.
         uint64_t bmask[4] = {0, 0, 0, 0};
         const InT* vb = xb + V0;
         for (int v = 0; v < N_VERTS; ++v) {
@@ -363,8 +228,6 @@ void extend_v3_impl(
             if (static_cast<double>(re[3]) > 0.0) rhi[3] |= bit;
         }
 
-        // Exact board-hit check: if all 12 bitmasks match the previous row,
-        // copy all 396 graph columns (XV0..XP0) directly.
         if (have_prev &&
             bmask[0] == prev_b[0] && bmask[1] == prev_b[1] &&
             bmask[2] == prev_b[2] && bmask[3] == prev_b[3] &&
@@ -414,7 +277,6 @@ void extend_v3_impl(
             uint64_t open_m = ALL_V & ~blocked;
             uint64_t buildable_m = is_setup ? open_m : (open_m & touch[0]);
 
-            // 5-hop road distance BFS per relative seat k=0..3.
             uint8_t dist[4][N_VERTS];
             for (int k = 0; k < 4; ++k) {
                 uint64_t other_occ = occ & ~bmask[k];
@@ -493,7 +355,6 @@ void extend_v3_impl(
             }
         }
 
-        // Player & global columns (double-precision scalar math matching NumPy rint / belief).
         double dev_c[4], knights[4], own[5];
         double sum_dev = 0.0, sum_kn = 0.0;
         for (int k = 0; k < 4; ++k) {
@@ -609,7 +470,7 @@ void extend_v3_impl(
 }
 
 // ---------------------------------------------------------------------------
-// TilesV3Engine<T> (FP32 and FP64)
+// TilesV3EngineF64
 // ---------------------------------------------------------------------------
 
 struct Span {
@@ -617,59 +478,53 @@ struct Span {
     int len;
 };
 
-template <typename T>
-struct LayerT {
-    T ln1_w[D_MODEL], ln1_b[D_MODEL];
-    T qkv_wt[D_MODEL * 3 * D_MODEL], qkv_b[3 * D_MODEL];
-    T out_wt[D_MODEL * D_MODEL], out_b[D_MODEL];
-    T ln2_w[D_MODEL], ln2_b[D_MODEL];
-    T f1_wt[D_MODEL * FFN_W], f1_b[FFN_W];
-    T f2_wt[FFN_W * D_MODEL], f2_b[D_MODEL];
+struct LayerF64 {
+    double ln1_w[D_MODEL], ln1_b[D_MODEL];
+    double qkv_wt[D_MODEL * 3 * D_MODEL], qkv_b[3 * D_MODEL];
+    double out_wt[D_MODEL * D_MODEL], out_b[D_MODEL];
+    double ln2_w[D_MODEL], ln2_b[D_MODEL];
+    double f1_wt[D_MODEL * FFN_W], f1_b[FFN_W];
+    double f2_wt[FFN_W * D_MODEL], f2_b[D_MODEL];
 };
 
-template <typename T>
-struct BoardCacheEntry {
+struct BoardCacheEntryF64 {
     bool valid = false;
     uint64_t hash = 0;
     uint64_t lru_tick = 0;
     int standardize = 1;
-    std::vector<T> key_vals;               // exact packed tile-span inputs for memcmp
-    T h0_tiles[N_TILES * D_MODEL];
-    T qkv0_tiles[N_TILES * 3 * D_MODEL];
-    T m_tt[HEADS * N_TILES];
-    T Z_tt[HEADS * N_TILES];
-    T C_tt[HEADS * N_TILES * HD];
+    std::vector<double> key_vals;
+    double h0_tiles[N_TILES * D_MODEL];
+    double qkv0_tiles[N_TILES * 3 * D_MODEL];
+    double m_tt[HEADS * N_TILES];
+    double Z_tt[HEADS * N_TILES];
+    double C_tt[HEADS * N_TILES * HD];
 };
 
-template <typename T>
-struct TilesV3Engine {
+struct TilesV3EngineF64 {
     int width = 0, tile_w = 0, player_w = 0, global_w = 0;
     std::vector<int32_t> tidx, pidx, gidx;
     std::vector<Span> tile_spans;
     int tile_span_total = 0;
 
-    std::vector<T> mean, sd;
-    T embed[T_TOKENS * D_MODEL];
-    std::vector<T> tile_wt, player_wt, glob_wt;
-    T tile_b[D_MODEL], player_b[D_MODEL], glob_b[D_MODEL];
-    LayerT<T> layers[LAYERS];
-    T norm_w[D_MODEL], norm_b[D_MODEL], head_w[D_MODEL], head_b = 0;
+    std::vector<double> mean, sd;
+    double embed[T_TOKENS * D_MODEL];
+    std::vector<double> tile_wt, player_wt, glob_wt;
+    double tile_b[D_MODEL], player_b[D_MODEL], glob_b[D_MODEL];
+    LayerF64 layers[LAYERS];
+    double norm_w[D_MODEL], norm_b[D_MODEL], head_w[D_MODEL], head_b = 0.0;
 
-    // 8-entry LRU static-tile online-softmax cache
-    BoardCacheEntry<T> board_cache[BOARD_CACHE_SLOTS];
+    BoardCacheEntryF64 board_cache[BOARD_CACHE_SLOTS];
     uint64_t cache_tick = 0;
     uint64_t cache_hits = 0;
     uint64_t cache_misses = 0;
 
-    // Reusable workspace sized for CHUNK_B
-    std::vector<T> x_std, tile_in, player_in, glob_in;
-    std::vector<T> tile_proj, player_proj, glob_proj;
-    std::vector<T> h, hn, qkv, qkv_compact, scores, attn_out, ffn;
-    std::vector<T> exp_buf1, exp_buf2, dyn_probs;
-    std::vector<T> tile_key_tmp;
+    std::vector<double> x_std, tile_in, player_in, glob_in;
+    std::vector<double> tile_proj, player_proj, glob_proj;
+    std::vector<double> h, hn, qkv, qkv_compact, scores, attn_out, ffn;
+    std::vector<double> exp_buf1, exp_buf2, dyn_probs;
+    std::vector<double> tile_key_tmp;
 
     void init_spans_and_ws() {
-        // Compute minimal sorted contiguous column spans touched by tidx.
         std::vector<uint8_t> used(static_cast<size_t>(width), 0);
         for (int32_t idx : tidx) used[static_cast<size_t>(idx)] = 1;
         tile_spans.clear();
@@ -717,14 +572,14 @@ struct TilesV3Engine {
         return hval;
     }
 
-    bool chunk_same_board(const T* xin, int B) const {
+    bool chunk_same_board(const double* xin, int B) const {
         if (B <= 1) return true;
-        const T* row0 = xin;
+        const double* row0 = xin;
         for (int b = 1; b < B; ++b) {
-            const T* rowb = xin + static_cast<size_t>(b) * width;
+            const double* rowb = xin + static_cast<size_t>(b) * width;
             for (const Span& sp : tile_spans) {
                 if (std::memcmp(row0 + sp.start, rowb + sp.start,
-                                static_cast<size_t>(sp.len) * sizeof(T)) != 0) {
+                                static_cast<size_t>(sp.len) * sizeof(double)) != 0) {
                     return false;
                 }
             }
@@ -732,20 +587,20 @@ struct TilesV3Engine {
         return true;
     }
 
-    const BoardCacheEntry<T>* lookup_or_build_board(const T* row0, int standardize) {
-        T* dst = tile_key_tmp.data();
+    const BoardCacheEntryF64* lookup_or_build_board(const double* row0, int standardize) {
+        double* dst = tile_key_tmp.data();
         for (const Span& sp : tile_spans) {
-            std::memcpy(dst, row0 + sp.start, static_cast<size_t>(sp.len) * sizeof(T));
+            std::memcpy(dst, row0 + sp.start, static_cast<size_t>(sp.len) * sizeof(double));
             dst += sp.len;
         }
-        const size_t key_bytes = static_cast<size_t>(tile_span_total) * sizeof(T);
+        const size_t key_bytes = static_cast<size_t>(tile_span_total) * sizeof(double);
         uint64_t hval = fnv1a_bytes(tile_key_tmp.data(), key_bytes);
         ++cache_tick;
 
         int victim = 0;
         uint64_t oldest = UINT64_MAX;
         for (int c = 0; c < BOARD_CACHE_SLOTS; ++c) {
-            BoardCacheEntry<T>& entry = board_cache[c];
+            BoardCacheEntryF64& entry = board_cache[c];
             if (entry.valid && entry.hash == hval && entry.standardize == standardize &&
                 std::memcmp(entry.key_vals.data(), tile_key_tmp.data(), key_bytes) == 0) {
                 entry.lru_tick = cache_tick;
@@ -762,15 +617,14 @@ struct TilesV3Engine {
         }
 
         ++cache_misses;
-        BoardCacheEntry<T>& slot = board_cache[victim];
+        BoardCacheEntryF64& slot = board_cache[victim];
         slot.valid = true;
         slot.hash = hval;
         slot.lru_tick = cache_tick;
         slot.standardize = standardize;
         std::memcpy(slot.key_vals.data(), tile_key_tmp.data(), key_bytes);
 
-        // Gather & standardize tile inputs for row 0
-        T* tin = tile_in.data();
+        double* tin = tile_in.data();
         const int n_ti = N_TILES * tile_w;
         if (standardize) {
             for (int k = 0; k < n_ti; ++k) {
@@ -781,219 +635,212 @@ struct TilesV3Engine {
             for (int k = 0; k < n_ti; ++k) tin[k] = row0[tidx[static_cast<size_t>(k)]];
         }
 
-        gemm_t(0, N_TILES, D_MODEL, tile_w, static_cast<T>(1),
-               tin, tile_w, tile_wt.data(), D_MODEL, static_cast<T>(0),
-               slot.h0_tiles, D_MODEL);
-        add_bias_t(slot.h0_tiles, tile_b, N_TILES, D_MODEL);
+        gemm_f64(0, N_TILES, D_MODEL, tile_w, 1.0,
+                 tin, tile_w, tile_wt.data(), D_MODEL, 0.0,
+                 slot.h0_tiles, D_MODEL);
+        add_bias_f64(slot.h0_tiles, tile_b, N_TILES, D_MODEL);
         for (int j = 0; j < N_TILES * D_MODEL; ++j) slot.h0_tiles[j] += embed[j];
 
-        // Layer-0 LN1 & QKV on the 19 tiles
-        const LayerT<T>& ly0 = layers[0];
-        T hn_tiles[N_TILES * D_MODEL];
-        ln_t(slot.h0_tiles, ly0.ln1_w, ly0.ln1_b, hn_tiles, N_TILES);
-        gemm_t(0, N_TILES, 3 * D_MODEL, D_MODEL, static_cast<T>(1),
-               hn_tiles, D_MODEL, ly0.qkv_wt, 3 * D_MODEL, static_cast<T>(0),
-               slot.qkv0_tiles, 3 * D_MODEL);
-        add_bias_t(slot.qkv0_tiles, ly0.qkv_b, N_TILES, 3 * D_MODEL);
+        const LayerF64& ly0 = layers[0];
+        double hn_tiles[N_TILES * D_MODEL];
+        ln_f64(slot.h0_tiles, ly0.ln1_w, ly0.ln1_b, hn_tiles, N_TILES);
+        gemm_f64(0, N_TILES, 3 * D_MODEL, D_MODEL, 1.0,
+                 hn_tiles, D_MODEL, ly0.qkv_wt, 3 * D_MODEL, 0.0,
+                 slot.qkv0_tiles, 3 * D_MODEL);
+        add_bias_f64(slot.qkv0_tiles, ly0.qkv_b, N_TILES, 3 * D_MODEL);
 
-        // Precompute exact online-softmax summaries (m_tt, Z_tt, C_tt) for the 19x19 tile block.
-        const T inv_s = static_cast<T>(1.0) / std::sqrt(static_cast<T>(HD));
-        T S[N_TILES * N_TILES];
+        const double inv_s = 1.0 / std::sqrt(static_cast<double>(HD));
+        double S[N_TILES * N_TILES];
         for (int hd = 0; hd < HEADS; ++hd) {
-            gemm_t(1, N_TILES, N_TILES, HD, inv_s,
-                   slot.qkv0_tiles + hd * HD, 3 * D_MODEL,
-                   slot.qkv0_tiles + D_MODEL + hd * HD, 3 * D_MODEL,
-                   static_cast<T>(0), S, N_TILES);
+            gemm_f64(1, N_TILES, N_TILES, HD, inv_s,
+                     slot.qkv0_tiles + hd * HD, 3 * D_MODEL,
+                     slot.qkv0_tiles + D_MODEL + hd * HD, 3 * D_MODEL,
+                     0.0, S, N_TILES);
             for (int i = 0; i < N_TILES; ++i) {
-                T* si = S + i * N_TILES;
-                T mx = si[0];
+                double* si = S + i * N_TILES;
+                double mx = si[0];
                 for (int j = 1; j < N_TILES; ++j) if (si[j] > mx) mx = si[j];
                 slot.m_tt[hd * N_TILES + i] = mx;
                 for (int j = 0; j < N_TILES; ++j) si[j] -= mx;
             }
-            vexp_t(S, N_TILES * N_TILES);
+            vexp_f64(S, N_TILES * N_TILES);
             for (int i = 0; i < N_TILES; ++i) {
-                const T* si = S + i * N_TILES;
-                T sum = static_cast<T>(0);
+                const double* si = S + i * N_TILES;
+                double sum = 0.0;
                 for (int j = 0; j < N_TILES; ++j) sum += si[j];
                 slot.Z_tt[hd * N_TILES + i] = sum;
             }
-            gemm_t(0, N_TILES, HD, N_TILES, static_cast<T>(1),
-                   S, N_TILES,
-                   slot.qkv0_tiles + 2 * D_MODEL + hd * HD, 3 * D_MODEL,
-                   static_cast<T>(0), slot.C_tt + hd * N_TILES * HD, HD);
+            gemm_f64(0, N_TILES, HD, N_TILES, 1.0,
+                     S, N_TILES,
+                     slot.qkv0_tiles + 2 * D_MODEL + hd * HD, 3 * D_MODEL,
+                     0.0, slot.C_tt + hd * N_TILES * HD, HD);
         }
         return &slot;
     }
 
-    // Run Layers 1..2 (full) and Layer 3 (global token 23 only) + final norm/head.
-    void run_layers_1_to_head(int B, T* out) {
+    void run_layers_1_to_head(int B, double* out) {
         const int N = B * T_TOKENS;
-        const T inv_s = static_cast<T>(1.0) / std::sqrt(static_cast<T>(HD));
+        const double inv_s = 1.0 / std::sqrt(static_cast<double>(HD));
         const int tot_sc = B * HEADS * T_TOKENS * T_TOKENS;
 
         for (int l = 1; l < LAYERS - 1; ++l) {
-            const LayerT<T>& ly = layers[l];
-            ln_t(h.data(), ly.ln1_w, ly.ln1_b, hn.data(), N);
-            gemm_t(0, N, 3 * D_MODEL, D_MODEL, static_cast<T>(1),
-                   hn.data(), D_MODEL, ly.qkv_wt, 3 * D_MODEL, static_cast<T>(0),
-                   qkv.data(), 3 * D_MODEL);
-            add_bias_t(qkv.data(), ly.qkv_b, N, 3 * D_MODEL);
+            const LayerF64& ly = layers[l];
+            ln_f64(h.data(), ly.ln1_w, ly.ln1_b, hn.data(), N);
+            gemm_f64(0, N, 3 * D_MODEL, D_MODEL, 1.0,
+                     hn.data(), D_MODEL, ly.qkv_wt, 3 * D_MODEL, 0.0,
+                     qkv.data(), 3 * D_MODEL);
+            add_bias_f64(qkv.data(), ly.qkv_b, N, 3 * D_MODEL);
 
             for (int b = 0; b < B; ++b) {
-                const T* base = qkv.data() + static_cast<size_t>(b) * T_TOKENS * 3 * D_MODEL;
+                const double* base = qkv.data() + static_cast<size_t>(b) * T_TOKENS * 3 * D_MODEL;
                 for (int hd = 0; hd < HEADS; ++hd) {
-                    gemm_t(1, T_TOKENS, T_TOKENS, HD, inv_s,
-                           base + hd * HD, 3 * D_MODEL,
-                           base + D_MODEL + hd * HD, 3 * D_MODEL,
-                           static_cast<T>(0),
-                           scores.data() + (static_cast<size_t>(b) * HEADS + hd) * T_TOKENS * T_TOKENS,
-                           T_TOKENS);
+                    gemm_f64(1, T_TOKENS, T_TOKENS, HD, inv_s,
+                             base + hd * HD, 3 * D_MODEL,
+                             base + D_MODEL + hd * HD, 3 * D_MODEL,
+                             0.0,
+                             scores.data() + (static_cast<size_t>(b) * HEADS + hd) * T_TOKENS * T_TOKENS,
+                             T_TOKENS);
                 }
             }
             for (int r = 0; r < B * HEADS * T_TOKENS; ++r) {
-                T* sr = scores.data() + static_cast<size_t>(r) * T_TOKENS;
-                T mx = sr[0];
+                double* sr = scores.data() + static_cast<size_t>(r) * T_TOKENS;
+                double mx = sr[0];
                 for (int j = 1; j < T_TOKENS; ++j) if (sr[j] > mx) mx = sr[j];
                 for (int j = 0; j < T_TOKENS; ++j) sr[j] -= mx;
             }
-            vexp_t(scores.data(), tot_sc);
+            vexp_f64(scores.data(), tot_sc);
             for (int r = 0; r < B * HEADS * T_TOKENS; ++r) {
-                T* sr = scores.data() + static_cast<size_t>(r) * T_TOKENS;
-                T s = static_cast<T>(0);
+                double* sr = scores.data() + static_cast<size_t>(r) * T_TOKENS;
+                double s = 0.0;
                 for (int j = 0; j < T_TOKENS; ++j) s += sr[j];
-                T inv = static_cast<T>(1.0) / s;
+                double inv = 1.0 / s;
                 for (int j = 0; j < T_TOKENS; ++j) sr[j] *= inv;
             }
             for (int b = 0; b < B; ++b) {
-                const T* base = qkv.data() + static_cast<size_t>(b) * T_TOKENS * 3 * D_MODEL;
-                T* ob = attn_out.data() + static_cast<size_t>(b) * T_TOKENS * D_MODEL;
+                const double* base = qkv.data() + static_cast<size_t>(b) * T_TOKENS * 3 * D_MODEL;
+                double* ob = attn_out.data() + static_cast<size_t>(b) * T_TOKENS * D_MODEL;
                 for (int hd = 0; hd < HEADS; ++hd) {
-                    gemm_t(0, T_TOKENS, HD, T_TOKENS, static_cast<T>(1),
-                           scores.data() + (static_cast<size_t>(b) * HEADS + hd) * T_TOKENS * T_TOKENS,
-                           T_TOKENS,
-                           base + 2 * D_MODEL + hd * HD, 3 * D_MODEL,
-                           static_cast<T>(0), ob + hd * HD, D_MODEL);
+                    gemm_f64(0, T_TOKENS, HD, T_TOKENS, 1.0,
+                             scores.data() + (static_cast<size_t>(b) * HEADS + hd) * T_TOKENS * T_TOKENS,
+                             T_TOKENS,
+                             base + 2 * D_MODEL + hd * HD, 3 * D_MODEL,
+                             0.0, ob + hd * HD, D_MODEL);
                 }
             }
-            add_bias_t(h.data(), ly.out_b, N, D_MODEL);
-            gemm_t(0, N, D_MODEL, D_MODEL, static_cast<T>(1),
-                   attn_out.data(), D_MODEL, ly.out_wt, D_MODEL, static_cast<T>(1),
-                   h.data(), D_MODEL);
+            add_bias_f64(h.data(), ly.out_b, N, D_MODEL);
+            gemm_f64(0, N, D_MODEL, D_MODEL, 1.0,
+                     attn_out.data(), D_MODEL, ly.out_wt, D_MODEL, 1.0,
+                     h.data(), D_MODEL);
 
-            ln_t(h.data(), ly.ln2_w, ly.ln2_b, hn.data(), N);
-            gemm_t(0, N, FFN_W, D_MODEL, static_cast<T>(1),
-                   hn.data(), D_MODEL, ly.f1_wt, FFN_W, static_cast<T>(0),
-                   ffn.data(), FFN_W);
-            bias_relu_t(ffn.data(), ly.f1_b, N, FFN_W);
-            add_bias_t(h.data(), ly.f2_b, N, D_MODEL);
-            gemm_t(0, N, D_MODEL, FFN_W, static_cast<T>(1),
-                   ffn.data(), FFN_W, ly.f2_wt, D_MODEL, static_cast<T>(1),
-                   h.data(), D_MODEL);
+            ln_f64(h.data(), ly.ln2_w, ly.ln2_b, hn.data(), N);
+            gemm_f64(0, N, FFN_W, D_MODEL, 1.0,
+                     hn.data(), D_MODEL, ly.f1_wt, FFN_W, 0.0,
+                     ffn.data(), FFN_W);
+            bias_relu_f64(ffn.data(), ly.f1_b, N, FFN_W);
+            add_bias_f64(h.data(), ly.f2_b, N, D_MODEL);
+            gemm_f64(0, N, D_MODEL, FFN_W, 1.0,
+                     ffn.data(), FFN_W, ly.f2_wt, D_MODEL, 1.0,
+                     h.data(), D_MODEL);
         }
 
         // Layer 3: global token (index 23) only.
         {
-            const LayerT<T>& ly = layers[LAYERS - 1];
-            ln_t(h.data(), ly.ln1_w, ly.ln1_b, hn.data(), N);
-            // KV for all N tokens [N, 2*D]
-            gemm_t(0, N, 2 * D_MODEL, D_MODEL, static_cast<T>(1),
-                   hn.data(), D_MODEL, ly.qkv_wt + D_MODEL, 3 * D_MODEL,
-                   static_cast<T>(0), qkv.data(), 2 * D_MODEL);
-            add_bias_t(qkv.data(), ly.qkv_b + D_MODEL, N, 2 * D_MODEL);
+            const LayerF64& ly = layers[LAYERS - 1];
+            ln_f64(h.data(), ly.ln1_w, ly.ln1_b, hn.data(), N);
+            gemm_f64(0, N, 2 * D_MODEL, D_MODEL, 1.0,
+                     hn.data(), D_MODEL, ly.qkv_wt + D_MODEL, 3 * D_MODEL,
+                     0.0, qkv.data(), 2 * D_MODEL);
+            add_bias_f64(qkv.data(), ly.qkv_b + D_MODEL, N, 2 * D_MODEL);
 
-            // Q for token 23 only [B, D]
-            T* g_hn = attn_out.data();
-            T* g_q = ffn.data();
+            double* g_hn = attn_out.data();
+            double* g_q = ffn.data();
             for (int b = 0; b < B; ++b) {
                 std::memcpy(g_hn + static_cast<size_t>(b) * D_MODEL,
                             hn.data() + (static_cast<size_t>(b) * T_TOKENS + (T_TOKENS - 1)) * D_MODEL,
-                            D_MODEL * sizeof(T));
+                            D_MODEL * sizeof(double));
             }
-            gemm_t(0, B, D_MODEL, D_MODEL, static_cast<T>(1),
-                   g_hn, D_MODEL, ly.qkv_wt, 3 * D_MODEL,
-                   static_cast<T>(0), g_q, D_MODEL);
-            add_bias_t(g_q, ly.qkv_b, B, D_MODEL);
+            gemm_f64(0, B, D_MODEL, D_MODEL, 1.0,
+                     g_hn, D_MODEL, ly.qkv_wt, 3 * D_MODEL,
+                     0.0, g_q, D_MODEL);
+            add_bias_f64(g_q, ly.qkv_b, B, D_MODEL);
 
             const int tot3 = B * HEADS * T_TOKENS;
             for (int b = 0; b < B; ++b) {
-                const T* kv = qkv.data() + static_cast<size_t>(b) * T_TOKENS * 2 * D_MODEL;
+                const double* kv = qkv.data() + static_cast<size_t>(b) * T_TOKENS * 2 * D_MODEL;
                 for (int hd = 0; hd < HEADS; ++hd) {
-                    const T* q = g_q + static_cast<size_t>(b) * D_MODEL + hd * HD;
-                    T* sc = scores.data() + (static_cast<size_t>(b) * HEADS + hd) * T_TOKENS;
+                    const double* q = g_q + static_cast<size_t>(b) * D_MODEL + hd * HD;
+                    double* sc = scores.data() + (static_cast<size_t>(b) * HEADS + hd) * T_TOKENS;
                     for (int t = 0; t < T_TOKENS; ++t) {
-                        const T* kt = kv + static_cast<size_t>(t) * 2 * D_MODEL + hd * HD;
-                        T dot = static_cast<T>(0);
+                        const double* kt = kv + static_cast<size_t>(t) * 2 * D_MODEL + hd * HD;
+                        double dot = 0.0;
                         for (int j = 0; j < HD; ++j) dot += q[j] * kt[j];
                         sc[t] = dot * inv_s;
                     }
-                    T mx = sc[0];
+                    double mx = sc[0];
                     for (int t = 1; t < T_TOKENS; ++t) if (sc[t] > mx) mx = sc[t];
                     for (int t = 0; t < T_TOKENS; ++t) sc[t] -= mx;
                 }
             }
-            vexp_t(scores.data(), tot3);
+            vexp_f64(scores.data(), tot3);
 
-            T* g_aout = hn.data(); // [B, D]
+            double* g_aout = hn.data();
             for (int b = 0; b < B; ++b) {
-                const T* kv = qkv.data() + static_cast<size_t>(b) * T_TOKENS * 2 * D_MODEL;
+                const double* kv = qkv.data() + static_cast<size_t>(b) * T_TOKENS * 2 * D_MODEL;
                 for (int hd = 0; hd < HEADS; ++hd) {
-                    const T* sc = scores.data() + (static_cast<size_t>(b) * HEADS + hd) * T_TOKENS;
-                    T sum = static_cast<T>(0);
+                    const double* sc = scores.data() + (static_cast<size_t>(b) * HEADS + hd) * T_TOKENS;
+                    double sum = 0.0;
                     for (int t = 0; t < T_TOKENS; ++t) sum += sc[t];
-                    T inv = static_cast<T>(1.0) / sum;
-                    T* dst = g_aout + static_cast<size_t>(b) * D_MODEL + hd * HD;
-                    std::memset(dst, 0, HD * sizeof(T));
+                    double inv = 1.0 / sum;
+                    double* dst = g_aout + static_cast<size_t>(b) * D_MODEL + hd * HD;
+                    std::memset(dst, 0, HD * sizeof(double));
                     for (int t = 0; t < T_TOKENS; ++t) {
-                        T w = sc[t] * inv;
-                        const T* vt = kv + static_cast<size_t>(t) * 2 * D_MODEL + D_MODEL + hd * HD;
+                        double w = sc[t] * inv;
+                        const double* vt = kv + static_cast<size_t>(t) * 2 * D_MODEL + D_MODEL + hd * HD;
                         for (int j = 0; j < HD; ++j) dst[j] += w * vt[j];
                     }
                 }
             }
 
-            T* g_h = attn_out.data(); // [B, D]
+            double* g_h = attn_out.data();
             for (int b = 0; b < B; ++b) {
                 std::memcpy(g_h + static_cast<size_t>(b) * D_MODEL,
                             h.data() + (static_cast<size_t>(b) * T_TOKENS + (T_TOKENS - 1)) * D_MODEL,
-                            D_MODEL * sizeof(T));
+                            D_MODEL * sizeof(double));
             }
-            add_bias_t(g_h, ly.out_b, B, D_MODEL);
-            gemm_t(0, B, D_MODEL, D_MODEL, static_cast<T>(1),
-                   g_aout, D_MODEL, ly.out_wt, D_MODEL, static_cast<T>(1),
-                   g_h, D_MODEL);
-            ln_t(g_h, ly.ln2_w, ly.ln2_b, g_aout, B);
-            gemm_t(0, B, FFN_W, D_MODEL, static_cast<T>(1),
-                   g_aout, D_MODEL, ly.f1_wt, FFN_W, static_cast<T>(0),
-                   ffn.data(), FFN_W);
-            bias_relu_t(ffn.data(), ly.f1_b, B, FFN_W);
-            add_bias_t(g_h, ly.f2_b, B, D_MODEL);
-            gemm_t(0, B, D_MODEL, FFN_W, static_cast<T>(1),
-                   ffn.data(), FFN_W, ly.f2_wt, D_MODEL, static_cast<T>(1),
-                   g_h, D_MODEL);
+            add_bias_f64(g_h, ly.out_b, B, D_MODEL);
+            gemm_f64(0, B, D_MODEL, D_MODEL, 1.0,
+                     g_aout, D_MODEL, ly.out_wt, D_MODEL, 1.0,
+                     g_h, D_MODEL);
+            ln_f64(g_h, ly.ln2_w, ly.ln2_b, g_aout, B);
+            gemm_f64(0, B, FFN_W, D_MODEL, 1.0,
+                     g_aout, D_MODEL, ly.f1_wt, FFN_W, 0.0,
+                     ffn.data(), FFN_W);
+            bias_relu_f64(ffn.data(), ly.f1_b, B, FFN_W);
+            add_bias_f64(g_h, ly.f2_b, B, D_MODEL);
+            gemm_f64(0, B, D_MODEL, FFN_W, 1.0,
+                     ffn.data(), FFN_W, ly.f2_wt, D_MODEL, 1.0,
+                     g_h, D_MODEL);
 
-            ln_t(g_h, norm_w, norm_b, g_aout, B);
+            ln_f64(g_h, norm_w, norm_b, g_aout, B);
             for (int b = 0; b < B; ++b) {
-                const T* nr = g_aout + static_cast<size_t>(b) * D_MODEL;
-                T acc = head_b;
+                const double* nr = g_aout + static_cast<size_t>(b) * D_MODEL;
+                double acc = head_b;
                 for (int j = 0; j < D_MODEL; ++j) acc += nr[j] * head_w[j];
                 out[b] = acc;
             }
         }
     }
 
-    // Fast static-board Layer-0 online-softmax path (all B rows share exact tile inputs).
-    void run_chunk_static_board(const T* xin, int B, int standardize, T* out) {
-        const BoardCacheEntry<T>* bc = lookup_or_build_board(xin, standardize);
+    void run_chunk_static_board(const double* xin, int B, int standardize, double* out) {
+        const BoardCacheEntryF64* bc = lookup_or_build_board(xin, standardize);
         const int N = B * T_TOKENS;
-        const T inv_s = static_cast<T>(1.0) / std::sqrt(static_cast<T>(HD));
+        const double inv_s = 1.0 / std::sqrt(static_cast<double>(HD));
 
-        // Gather & standardize only player (4 * player_w) and global (global_w) tokens!
         const int np = N_PLAYERS * player_w;
         for (int b = 0; b < B; ++b) {
-            const T* xr = xin + static_cast<size_t>(b) * width;
-            T* pi = player_in.data() + static_cast<size_t>(b) * np;
-            T* gi = glob_in.data() + static_cast<size_t>(b) * global_w;
+            const double* xr = xin + static_cast<size_t>(b) * width;
+            double* pi = player_in.data() + static_cast<size_t>(b) * np;
+            double* gi = glob_in.data() + static_cast<size_t>(b) * global_w;
             if (standardize) {
                 for (int k = 0; k < np; ++k) {
                     int idx = pidx[static_cast<size_t>(k)];
@@ -1009,79 +856,70 @@ struct TilesV3Engine {
             }
         }
 
-        gemm_t(0, B * N_PLAYERS, D_MODEL, player_w, static_cast<T>(1),
-               player_in.data(), player_w, player_wt.data(), D_MODEL,
-               static_cast<T>(0), player_proj.data(), D_MODEL);
-        add_bias_t(player_proj.data(), player_b, B * N_PLAYERS, D_MODEL);
-        gemm_t(0, B, D_MODEL, global_w, static_cast<T>(1),
-               glob_in.data(), global_w, glob_wt.data(), D_MODEL,
-               static_cast<T>(0), glob_proj.data(), D_MODEL);
-        add_bias_t(glob_proj.data(), glob_b, B, D_MODEL);
+        gemm_f64(0, B * N_PLAYERS, D_MODEL, player_w, 1.0,
+                 player_in.data(), player_w, player_wt.data(), D_MODEL,
+                 0.0, player_proj.data(), D_MODEL);
+        add_bias_f64(player_proj.data(), player_b, B * N_PLAYERS, D_MODEL);
+        gemm_f64(0, B, D_MODEL, global_w, 1.0,
+                 glob_in.data(), global_w, glob_wt.data(), D_MODEL,
+                 0.0, glob_proj.data(), D_MODEL);
+        add_bias_f64(glob_proj.data(), glob_b, B, D_MODEL);
 
-        // Assemble h0 [B, 24, D] and packed dynamic tokens h_dyn [B*5, D]
-        T* h_dyn = attn_out.data();
-        const T* emb_dyn = embed + N_TILES * D_MODEL;
+        double* h_dyn = attn_out.data();
+        const double* emb_dyn = embed + N_TILES * D_MODEL;
         for (int b = 0; b < B; ++b) {
-            T* hb = h.data() + static_cast<size_t>(b) * T_TOKENS * D_MODEL;
-            std::memcpy(hb, bc->h0_tiles, N_TILES * D_MODEL * sizeof(T));
-            T* hdyn_dst = hb + N_TILES * D_MODEL;
+            double* hb = h.data() + static_cast<size_t>(b) * T_TOKENS * D_MODEL;
+            std::memcpy(hb, bc->h0_tiles, N_TILES * D_MODEL * sizeof(double));
+            double* hdyn_dst = hb + N_TILES * D_MODEL;
             std::memcpy(hdyn_dst, player_proj.data() + static_cast<size_t>(b) * N_PLAYERS * D_MODEL,
-                        N_PLAYERS * D_MODEL * sizeof(T));
+                        N_PLAYERS * D_MODEL * sizeof(double));
             std::memcpy(hdyn_dst + N_PLAYERS * D_MODEL, glob_proj.data() + static_cast<size_t>(b) * D_MODEL,
-                        D_MODEL * sizeof(T));
-            T* pack_dst = h_dyn + static_cast<size_t>(b) * N_DYN * D_MODEL;
+                        D_MODEL * sizeof(double));
+            double* pack_dst = h_dyn + static_cast<size_t>(b) * N_DYN * D_MODEL;
             for (int j = 0; j < N_DYN * D_MODEL; ++j) {
-                T v = hdyn_dst[j] + emb_dyn[j];
+                double v = hdyn_dst[j] + emb_dyn[j];
                 hdyn_dst[j] = v;
                 pack_dst[j] = v;
             }
         }
 
-        // Layer 0: LN1 + QKV only for the 5 dynamic tokens per row
-        const LayerT<T>& ly0 = layers[0];
-        ln_t(h_dyn, ly0.ln1_w, ly0.ln1_b, hn.data(), B * N_DYN);
-        T* qkv_dyn = qkv.data(); // [B * 5, 3 * D]
-        gemm_t(0, B * N_DYN, 3 * D_MODEL, D_MODEL, static_cast<T>(1),
-               hn.data(), D_MODEL, ly0.qkv_wt, 3 * D_MODEL,
-               static_cast<T>(0), qkv_dyn, 3 * D_MODEL);
-        add_bias_t(qkv_dyn, ly0.qkv_b, B * N_DYN, 3 * D_MODEL);
+        const LayerF64& ly0 = layers[0];
+        ln_f64(h_dyn, ly0.ln1_w, ly0.ln1_b, hn.data(), B * N_DYN);
+        double* qkv_dyn = qkv.data();
+        gemm_f64(0, B * N_DYN, 3 * D_MODEL, D_MODEL, 1.0,
+                 hn.data(), D_MODEL, ly0.qkv_wt, 3 * D_MODEL,
+                 0.0, qkv_dyn, 3 * D_MODEL);
+        add_bias_f64(qkv_dyn, ly0.qkv_b, B * N_DYN, 3 * D_MODEL);
 
-        // Batched cross-scores across all B rows:
-        // S_tp[hd, b, 5, 19] = K_dyn @ Q_tile^T
-        // S_pt[hd, b, 5, 19] = Q_dyn @ K_tile^T
         const size_t cross_stride = static_cast<size_t>(B) * N_DYN * N_TILES;
-        T* S_tp = scores.data();
-        T* S_pt = S_tp + static_cast<size_t>(HEADS) * cross_stride;
+        double* S_tp = scores.data();
+        double* S_pt = S_tp + static_cast<size_t>(HEADS) * cross_stride;
         for (int hd = 0; hd < HEADS; ++hd) {
-            gemm_t(1, B * N_DYN, N_TILES, HD, inv_s,
-                   qkv_dyn + D_MODEL + hd * HD, 3 * D_MODEL,
-                   bc->qkv0_tiles + hd * HD, 3 * D_MODEL,
-                   static_cast<T>(0), S_tp + static_cast<size_t>(hd) * cross_stride, N_TILES);
-            gemm_t(1, B * N_DYN, N_TILES, HD, inv_s,
-                   qkv_dyn + hd * HD, 3 * D_MODEL,
-                   bc->qkv0_tiles + D_MODEL + hd * HD, 3 * D_MODEL,
-                   static_cast<T>(0), S_pt + static_cast<size_t>(hd) * cross_stride, N_TILES);
+            gemm_f64(1, B * N_DYN, N_TILES, HD, inv_s,
+                     qkv_dyn + D_MODEL + hd * HD, 3 * D_MODEL,
+                     bc->qkv0_tiles + hd * HD, 3 * D_MODEL,
+                     0.0, S_tp + static_cast<size_t>(hd) * cross_stride, N_TILES);
+            gemm_f64(1, B * N_DYN, N_TILES, HD, inv_s,
+                     qkv_dyn + hd * HD, 3 * D_MODEL,
+                     bc->qkv0_tiles + D_MODEL + hd * HD, 3 * D_MODEL,
+                     0.0, S_pt + static_cast<size_t>(hd) * cross_stride, N_TILES);
         }
 
-        // Prepare batched exponents for all (b, hd):
-        //  - exp_buf1: [B * HEADS * 19 * 5] dynamic tile-to-dyn scores (s - m)
-        //  - exp_buf2: [B * HEADS * 19]     static rescale (m_tt - m)
-        //  - dyn_probs:[HEADS * B * 5 * 24] dynamic query rows (shifted by row max)
         for (int b = 0; b < B; ++b) {
-            const T* qd_b = qkv_dyn + static_cast<size_t>(b) * N_DYN * 3 * D_MODEL;
+            const double* qd_b = qkv_dyn + static_cast<size_t>(b) * N_DYN * 3 * D_MODEL;
             for (int hd = 0; hd < HEADS; ++hd) {
-                const T* stp_b = S_tp + (static_cast<size_t>(hd) * B + b) * N_DYN * N_TILES;
-                const T* spt_b = S_pt + (static_cast<size_t>(hd) * B + b) * N_DYN * N_TILES;
-                const T* m_tt = bc->m_tt + hd * N_TILES;
-                T* e1 = exp_buf1.data() + (static_cast<size_t>(b) * HEADS + hd) * N_TILES * N_DYN;
-                T* e2 = exp_buf2.data() + (static_cast<size_t>(b) * HEADS + hd) * N_TILES;
+                const double* stp_b = S_tp + (static_cast<size_t>(hd) * B + b) * N_DYN * N_TILES;
+                const double* spt_b = S_pt + (static_cast<size_t>(hd) * B + b) * N_DYN * N_TILES;
+                const double* m_tt = bc->m_tt + hd * N_TILES;
+                double* e1 = exp_buf1.data() + (static_cast<size_t>(b) * HEADS + hd) * N_TILES * N_DYN;
+                double* e2 = exp_buf2.data() + (static_cast<size_t>(b) * HEADS + hd) * N_TILES;
                 for (int i = 0; i < N_TILES; ++i) {
-                    T s0 = stp_b[0 * N_TILES + i];
-                    T s1 = stp_b[1 * N_TILES + i];
-                    T s2 = stp_b[2 * N_TILES + i];
-                    T s3 = stp_b[3 * N_TILES + i];
-                    T s4 = stp_b[4 * N_TILES + i];
-                    T m = m_tt[i];
+                    double s0 = stp_b[0 * N_TILES + i];
+                    double s1 = stp_b[1 * N_TILES + i];
+                    double s2 = stp_b[2 * N_TILES + i];
+                    double s3 = stp_b[3 * N_TILES + i];
+                    double s4 = stp_b[4 * N_TILES + i];
+                    double m = m_tt[i];
                     if (s0 > m) m = s0;
                     if (s1 > m) m = s1;
                     if (s2 > m) m = s2;
@@ -1095,88 +933,81 @@ struct TilesV3Engine {
                     e1[i * 5 + 4] = s4 - m;
                 }
 
-                // Dynamic queries [5, 24] = [S_pt (5x19), S_dd (5x5)]
-                T* dp_h = dyn_probs.data() + (static_cast<size_t>(hd) * B + b) * N_DYN * T_TOKENS;
+                double* dp_h = dyn_probs.data() + (static_cast<size_t>(hd) * B + b) * N_DYN * T_TOKENS;
                 for (int i = 0; i < N_DYN; ++i) {
-                    T* row = dp_h + i * T_TOKENS;
-                    std::memcpy(row, spt_b + i * N_TILES, N_TILES * sizeof(T));
-                    const T* qi = qd_b + i * 3 * D_MODEL + hd * HD;
+                    double* row = dp_h + i * T_TOKENS;
+                    std::memcpy(row, spt_b + i * N_TILES, N_TILES * sizeof(double));
+                    const double* qi = qd_b + i * 3 * D_MODEL + hd * HD;
                     for (int j = 0; j < N_DYN; ++j) {
-                        const T* kj = qd_b + j * 3 * D_MODEL + D_MODEL + hd * HD;
-                        T dot = static_cast<T>(0);
+                        const double* kj = qd_b + j * 3 * D_MODEL + D_MODEL + hd * HD;
+                        double dot = 0.0;
                         for (int d = 0; d < HD; ++d) dot += qi[d] * kj[d];
                         row[N_TILES + j] = dot * inv_s;
                     }
-                    T mx = row[0];
+                    double mx = row[0];
                     for (int j = 1; j < T_TOKENS; ++j) if (row[j] > mx) mx = row[j];
                     for (int j = 0; j < T_TOKENS; ++j) row[j] -= mx;
                 }
             }
         }
 
-        // 3 batched vexp calls for the entire chunk!
-        vexp_t(exp_buf1.data(), B * HEADS * N_TILES * N_DYN);
-        vexp_t(exp_buf2.data(), B * HEADS * N_TILES);
-        vexp_t(dyn_probs.data(), B * HEADS * N_DYN * T_TOKENS);
+        vexp_f64(exp_buf1.data(), B * HEADS * N_TILES * N_DYN);
+        vexp_f64(exp_buf2.data(), B * HEADS * N_TILES);
+        vexp_f64(dyn_probs.data(), B * HEADS * N_DYN * T_TOKENS);
 
-        // Normalize dynamic query softmax rows
         for (int r = 0; r < B * HEADS * N_DYN; ++r) {
-            T* row = dyn_probs.data() + static_cast<size_t>(r) * T_TOKENS;
-            T sum = static_cast<T>(0);
+            double* row = dyn_probs.data() + static_cast<size_t>(r) * T_TOKENS;
+            double sum = 0.0;
             for (int j = 0; j < T_TOKENS; ++j) sum += row[j];
-            T inv = static_cast<T>(1.0) / sum;
+            double inv = 1.0 / sum;
             for (int j = 0; j < T_TOKENS; ++j) row[j] *= inv;
         }
 
-        // Batched dynamic-query -> tile-value contraction: [B*5, 19] @ V_tile [19, 32] -> [B*5, 32]
-        // Reuse hn [B*5, D] (contiguous per head? Store into ffn [HEADS, B*5, HD]).
-        T* dyn_tile_av = ffn.data();
+        double* dyn_tile_av = ffn.data();
         for (int hd = 0; hd < HEADS; ++hd) {
-            gemm_t(0, B * N_DYN, HD, N_TILES, static_cast<T>(1),
-                   dyn_probs.data() + static_cast<size_t>(hd) * B * N_DYN * T_TOKENS, T_TOKENS,
-                   bc->qkv0_tiles + 2 * D_MODEL + hd * HD, 3 * D_MODEL,
-                   static_cast<T>(0),
-                   dyn_tile_av + static_cast<size_t>(hd) * B * N_DYN * HD, HD);
+            gemm_f64(0, B * N_DYN, HD, N_TILES, 1.0,
+                     dyn_probs.data() + static_cast<size_t>(hd) * B * N_DYN * T_TOKENS, T_TOKENS,
+                     bc->qkv0_tiles + 2 * D_MODEL + hd * HD, 3 * D_MODEL,
+                     0.0,
+                     dyn_tile_av + static_cast<size_t>(hd) * B * N_DYN * HD, HD);
         }
 
-        // Combine tile queries (online-softmax rescale) + dynamic queries (tile_av + 5x5 dyn_av)
         for (int b = 0; b < B; ++b) {
-            const T* qd_b = qkv_dyn + static_cast<size_t>(b) * N_DYN * 3 * D_MODEL;
-            T* ob = attn_out.data() + static_cast<size_t>(b) * T_TOKENS * D_MODEL;
+            const double* qd_b = qkv_dyn + static_cast<size_t>(b) * N_DYN * 3 * D_MODEL;
+            double* ob = attn_out.data() + static_cast<size_t>(b) * T_TOKENS * D_MODEL;
             for (int hd = 0; hd < HEADS; ++hd) {
-                const T* Z_tt = bc->Z_tt + hd * N_TILES;
-                const T* C_tt = bc->C_tt + hd * N_TILES * HD;
-                const T* e1 = exp_buf1.data() + (static_cast<size_t>(b) * HEADS + hd) * N_TILES * N_DYN;
-                const T* e2 = exp_buf2.data() + (static_cast<size_t>(b) * HEADS + hd) * N_TILES;
-                const T* v0 = qd_b + 0 * 3 * D_MODEL + 2 * D_MODEL + hd * HD;
-                const T* v1 = qd_b + 1 * 3 * D_MODEL + 2 * D_MODEL + hd * HD;
-                const T* v2 = qd_b + 2 * 3 * D_MODEL + 2 * D_MODEL + hd * HD;
-                const T* v3 = qd_b + 3 * 3 * D_MODEL + 2 * D_MODEL + hd * HD;
-                const T* v4 = qd_b + 4 * 3 * D_MODEL + 2 * D_MODEL + hd * HD;
+                const double* Z_tt = bc->Z_tt + hd * N_TILES;
+                const double* C_tt = bc->C_tt + hd * N_TILES * HD;
+                const double* e1 = exp_buf1.data() + (static_cast<size_t>(b) * HEADS + hd) * N_TILES * N_DYN;
+                const double* e2 = exp_buf2.data() + (static_cast<size_t>(b) * HEADS + hd) * N_TILES;
+                const double* v0 = qd_b + 0 * 3 * D_MODEL + 2 * D_MODEL + hd * HD;
+                const double* v1 = qd_b + 1 * 3 * D_MODEL + 2 * D_MODEL + hd * HD;
+                const double* v2 = qd_b + 2 * 3 * D_MODEL + 2 * D_MODEL + hd * HD;
+                const double* v3 = qd_b + 3 * 3 * D_MODEL + 2 * D_MODEL + hd * HD;
+                const double* v4 = qd_b + 4 * 3 * D_MODEL + 2 * D_MODEL + hd * HD;
 
                 for (int i = 0; i < N_TILES; ++i) {
-                    T a = e2[i];
-                    T w0 = e1[i * 5 + 0], w1 = e1[i * 5 + 1], w2 = e1[i * 5 + 2],
-                      w3 = e1[i * 5 + 3], w4 = e1[i * 5 + 4];
-                    T invZ = static_cast<T>(1.0) / (a * Z_tt[i] + w0 + w1 + w2 + w3 + w4);
-                    T ca = a * invZ, cw0 = w0 * invZ, cw1 = w1 * invZ,
-                      cw2 = w2 * invZ, cw3 = w3 * invZ, cw4 = w4 * invZ;
-                    const T* ct = C_tt + i * HD;
-                    T* dst = ob + i * D_MODEL + hd * HD;
+                    double a = e2[i];
+                    double w0 = e1[i * 5 + 0], w1 = e1[i * 5 + 1], w2 = e1[i * 5 + 2],
+                           w3 = e1[i * 5 + 3], w4 = e1[i * 5 + 4];
+                    double invZ = 1.0 / (a * Z_tt[i] + w0 + w1 + w2 + w3 + w4);
+                    double ca = a * invZ, cw0 = w0 * invZ, cw1 = w1 * invZ,
+                           cw2 = w2 * invZ, cw3 = w3 * invZ, cw4 = w4 * invZ;
+                    const double* ct = C_tt + i * HD;
+                    double* dst = ob + i * D_MODEL + hd * HD;
                     for (int j = 0; j < HD; ++j) {
                         dst[j] = ca * ct[j] + cw0 * v0[j] + cw1 * v1[j] +
                                  cw2 * v2[j] + cw3 * v3[j] + cw4 * v4[j];
                     }
                 }
 
-                // Dynamic queries 19..23
-                const T* dp_h = dyn_probs.data() + (static_cast<size_t>(hd) * B + b) * N_DYN * T_TOKENS;
-                const T* dt_av = dyn_tile_av + (static_cast<size_t>(hd) * B + b) * N_DYN * HD;
+                const double* dp_h = dyn_probs.data() + (static_cast<size_t>(hd) * B + b) * N_DYN * T_TOKENS;
+                const double* dt_av = dyn_tile_av + (static_cast<size_t>(hd) * B + b) * N_DYN * HD;
                 for (int i = 0; i < N_DYN; ++i) {
-                    const T* w = dp_h + i * T_TOKENS + N_TILES;
-                    const T* base_av = dt_av + i * HD;
-                    T* dst = ob + (N_TILES + i) * D_MODEL + hd * HD;
-                    T w0 = w[0], w1 = w[1], w2 = w[2], w3 = w[3], w4 = w[4];
+                    const double* w = dp_h + i * T_TOKENS + N_TILES;
+                    const double* base_av = dt_av + i * HD;
+                    double* dst = ob + (N_TILES + i) * D_MODEL + hd * HD;
+                    double w0 = w[0], w1 = w[1], w2 = w[2], w3 = w[3], w4 = w[4];
                     for (int j = 0; j < HD; ++j) {
                         dst[j] = base_av[j] + w0 * v0[j] + w1 * v1[j] +
                                  w2 * v2[j] + w3 * v3[j] + w4 * v4[j];
@@ -1185,32 +1016,30 @@ struct TilesV3Engine {
             }
         }
 
-        // Layer 0 Out + LN2 + FFN
-        add_bias_t(h.data(), ly0.out_b, N, D_MODEL);
-        gemm_t(0, N, D_MODEL, D_MODEL, static_cast<T>(1),
-               attn_out.data(), D_MODEL, ly0.out_wt, D_MODEL, static_cast<T>(1),
-               h.data(), D_MODEL);
-        ln_t(h.data(), ly0.ln2_w, ly0.ln2_b, hn.data(), N);
-        gemm_t(0, N, FFN_W, D_MODEL, static_cast<T>(1),
-               hn.data(), D_MODEL, ly0.f1_wt, FFN_W, static_cast<T>(0),
-               ffn.data(), FFN_W);
-        bias_relu_t(ffn.data(), ly0.f1_b, N, FFN_W);
-        add_bias_t(h.data(), ly0.f2_b, N, D_MODEL);
-        gemm_t(0, N, D_MODEL, FFN_W, static_cast<T>(1),
-               ffn.data(), FFN_W, ly0.f2_wt, D_MODEL, static_cast<T>(1),
-               h.data(), D_MODEL);
+        add_bias_f64(h.data(), ly0.out_b, N, D_MODEL);
+        gemm_f64(0, N, D_MODEL, D_MODEL, 1.0,
+                 attn_out.data(), D_MODEL, ly0.out_wt, D_MODEL, 1.0,
+                 h.data(), D_MODEL);
+        ln_f64(h.data(), ly0.ln2_w, ly0.ln2_b, hn.data(), N);
+        gemm_f64(0, N, FFN_W, D_MODEL, 1.0,
+                 hn.data(), D_MODEL, ly0.f1_wt, FFN_W, 0.0,
+                 ffn.data(), FFN_W);
+        bias_relu_f64(ffn.data(), ly0.f1_b, N, FFN_W);
+        add_bias_f64(h.data(), ly0.f2_b, N, D_MODEL);
+        gemm_f64(0, N, D_MODEL, FFN_W, 1.0,
+                 ffn.data(), FFN_W, ly0.f2_wt, D_MODEL, 1.0,
+                 h.data(), D_MODEL);
 
         run_layers_1_to_head(B, out);
     }
 
-    // Mixed-board chunk path: per-tile deduplication before tile_proj & Layer-0 LN1/QKV + Layer-3 global only.
-    void run_chunk_mixed_board(const T* xin, int B, int standardize, T* out) {
+    void run_chunk_mixed_board(const double* xin, int B, int standardize, double* out) {
         const int N = B * T_TOKENS;
-        const T* xuse = xin;
+        const double* xuse = xin;
         if (standardize) {
             for (int b = 0; b < B; ++b) {
-                const T* xr = xin + static_cast<size_t>(b) * width;
-                T* yr = x_std.data() + static_cast<size_t>(b) * width;
+                const double* xr = xin + static_cast<size_t>(b) * width;
+                double* yr = x_std.data() + static_cast<size_t>(b) * width;
                 for (int j = 0; j < width; ++j) {
                     yr[j] = (xr[j] - mean[static_cast<size_t>(j)]) / sd[static_cast<size_t>(j)];
                 }
@@ -1218,18 +1047,17 @@ struct TilesV3Engine {
             xuse = x_std.data();
         }
 
-        // Gather & deduplicate tile tokens per position t (exact memcmp against b=0 and most recent).
         int recent[N_TILES];
         int tile_map[CHUNK_B * N_TILES];
-        int tile_pos_of[CHUNK_B * N_TILES]; // which tile position t (0..18) each unique tile belongs to
+        int tile_pos_of[CHUNK_B * N_TILES];
         int uniq_tiles = 0;
-        const size_t tile_bytes = static_cast<size_t>(tile_w) * sizeof(T);
+        const size_t tile_bytes = static_cast<size_t>(tile_w) * sizeof(double);
         const int np = N_PLAYERS * player_w;
 
         for (int b = 0; b < B; ++b) {
-            const T* xb = xuse + static_cast<size_t>(b) * width;
+            const double* xb = xuse + static_cast<size_t>(b) * width;
             for (int t = 0; t < N_TILES; ++t) {
-                T* dst = tile_in.data() + static_cast<size_t>(uniq_tiles) * tile_w;
+                double* dst = tile_in.data() + static_cast<size_t>(uniq_tiles) * tile_w;
                 const int32_t* idx = tidx.data() + static_cast<size_t>(t) * tile_w;
                 for (int k = 0; k < tile_w; ++k) dst[k] = xb[idx[k]];
                 int pos = uniq_tiles;
@@ -1248,140 +1076,134 @@ struct TilesV3Engine {
                 }
                 tile_map[b * N_TILES + t] = pos;
             }
-            T* pi = player_in.data() + static_cast<size_t>(b) * np;
+            double* pi = player_in.data() + static_cast<size_t>(b) * np;
             for (int k = 0; k < np; ++k) pi[k] = xb[pidx[static_cast<size_t>(k)]];
-            T* gi = glob_in.data() + static_cast<size_t>(b) * global_w;
+            double* gi = glob_in.data() + static_cast<size_t>(b) * global_w;
             for (int k = 0; k < global_w; ++k) gi[k] = xb[gidx[static_cast<size_t>(k)]];
         }
 
-        // Project only unique tiles + all player/global tokens.
-        gemm_t(0, uniq_tiles, D_MODEL, tile_w, static_cast<T>(1),
-               tile_in.data(), tile_w, tile_wt.data(), D_MODEL,
-               static_cast<T>(0), tile_proj.data(), D_MODEL);
-        add_bias_t(tile_proj.data(), tile_b, uniq_tiles, D_MODEL);
-        // Add position+type embedding directly into each unique tile (each unique slot has fixed tile_pos_of[u]).
+        gemm_f64(0, uniq_tiles, D_MODEL, tile_w, 1.0,
+                 tile_in.data(), tile_w, tile_wt.data(), D_MODEL,
+                 0.0, tile_proj.data(), D_MODEL);
+        add_bias_f64(tile_proj.data(), tile_b, uniq_tiles, D_MODEL);
         for (int u = 0; u < uniq_tiles; ++u) {
-            T* dst = tile_proj.data() + static_cast<size_t>(u) * D_MODEL;
-            const T* emb = embed + static_cast<size_t>(tile_pos_of[u]) * D_MODEL;
+            double* dst = tile_proj.data() + static_cast<size_t>(u) * D_MODEL;
+            const double* emb = embed + static_cast<size_t>(tile_pos_of[u]) * D_MODEL;
             for (int j = 0; j < D_MODEL; ++j) dst[j] += emb[j];
         }
 
-        gemm_t(0, B * N_PLAYERS, D_MODEL, player_w, static_cast<T>(1),
-               player_in.data(), player_w, player_wt.data(), D_MODEL,
-               static_cast<T>(0), player_proj.data(), D_MODEL);
-        add_bias_t(player_proj.data(), player_b, B * N_PLAYERS, D_MODEL);
-        gemm_t(0, B, D_MODEL, global_w, static_cast<T>(1),
-               glob_in.data(), global_w, glob_wt.data(), D_MODEL,
-               static_cast<T>(0), glob_proj.data(), D_MODEL);
-        add_bias_t(glob_proj.data(), glob_b, B, D_MODEL);
+        gemm_f64(0, B * N_PLAYERS, D_MODEL, player_w, 1.0,
+                 player_in.data(), player_w, player_wt.data(), D_MODEL,
+                 0.0, player_proj.data(), D_MODEL);
+        add_bias_f64(player_proj.data(), player_b, B * N_PLAYERS, D_MODEL);
+        gemm_f64(0, B, D_MODEL, global_w, 1.0,
+                 glob_in.data(), global_w, glob_wt.data(), D_MODEL,
+                 0.0, glob_proj.data(), D_MODEL);
+        add_bias_f64(glob_proj.data(), glob_b, B, D_MODEL);
 
-        // Pack unique tiles + B*5 dynamic tokens contiguously into attn_out [M_uniq, D] for Layer-0 LN1+QKV,
-        // and scatter h0 into h [B, 24, D].
         const int M_uniq = uniq_tiles + B * N_DYN;
-        T* uniq_h = attn_out.data();
-        std::memcpy(uniq_h, tile_proj.data(), static_cast<size_t>(uniq_tiles) * D_MODEL * sizeof(T));
-        const T* emb_dyn = embed + N_TILES * D_MODEL;
+        double* uniq_h = attn_out.data();
+        std::memcpy(uniq_h, tile_proj.data(), static_cast<size_t>(uniq_tiles) * D_MODEL * sizeof(double));
+        const double* emb_dyn = embed + N_TILES * D_MODEL;
         for (int b = 0; b < B; ++b) {
-            T* hb = h.data() + static_cast<size_t>(b) * T_TOKENS * D_MODEL;
+            double* hb = h.data() + static_cast<size_t>(b) * T_TOKENS * D_MODEL;
             for (int t = 0; t < N_TILES; ++t) {
                 std::memcpy(hb + static_cast<size_t>(t) * D_MODEL,
                             tile_proj.data() + static_cast<size_t>(tile_map[b * N_TILES + t]) * D_MODEL,
-                            D_MODEL * sizeof(T));
+                            D_MODEL * sizeof(double));
             }
-            T* hdyn = hb + N_TILES * D_MODEL;
+            double* hdyn = hb + N_TILES * D_MODEL;
             std::memcpy(hdyn, player_proj.data() + static_cast<size_t>(b) * N_PLAYERS * D_MODEL,
-                        N_PLAYERS * D_MODEL * sizeof(T));
+                        N_PLAYERS * D_MODEL * sizeof(double));
             std::memcpy(hdyn + N_PLAYERS * D_MODEL, glob_proj.data() + static_cast<size_t>(b) * D_MODEL,
-                        D_MODEL * sizeof(T));
-            T* pack_dst = uniq_h + static_cast<size_t>(uniq_tiles + b * N_DYN) * D_MODEL;
+                        D_MODEL * sizeof(double));
+            double* pack_dst = uniq_h + static_cast<size_t>(uniq_tiles + b * N_DYN) * D_MODEL;
             for (int j = 0; j < N_DYN * D_MODEL; ++j) {
-                T v = hdyn[j] + emb_dyn[j];
+                double v = hdyn[j] + emb_dyn[j];
                 hdyn[j] = v;
                 pack_dst[j] = v;
             }
         }
 
-        // Layer 0: LN1 + QKV only on M_uniq tokens, then scatter into qkv [B, 24, 3*D].
-        const LayerT<T>& ly0 = layers[0];
-        ln_t(uniq_h, ly0.ln1_w, ly0.ln1_b, hn.data(), M_uniq);
-        T* qkv_c = qkv_compact.data();
-        gemm_t(0, M_uniq, 3 * D_MODEL, D_MODEL, static_cast<T>(1),
-               hn.data(), D_MODEL, ly0.qkv_wt, 3 * D_MODEL,
-               static_cast<T>(0), qkv_c, 3 * D_MODEL);
-        add_bias_t(qkv_c, ly0.qkv_b, M_uniq, 3 * D_MODEL);
+        const LayerF64& ly0 = layers[0];
+        ln_f64(uniq_h, ly0.ln1_w, ly0.ln1_b, hn.data(), M_uniq);
+        double* qkv_c = qkv_compact.data();
+        gemm_f64(0, M_uniq, 3 * D_MODEL, D_MODEL, 1.0,
+                 hn.data(), D_MODEL, ly0.qkv_wt, 3 * D_MODEL,
+                 0.0, qkv_c, 3 * D_MODEL);
+        add_bias_f64(qkv_c, ly0.qkv_b, M_uniq, 3 * D_MODEL);
 
         for (int b = 0; b < B; ++b) {
-            T* qb = qkv.data() + static_cast<size_t>(b) * T_TOKENS * 3 * D_MODEL;
+            double* qb = qkv.data() + static_cast<size_t>(b) * T_TOKENS * 3 * D_MODEL;
             for (int t = 0; t < N_TILES; ++t) {
                 std::memcpy(qb + static_cast<size_t>(t) * 3 * D_MODEL,
                             qkv_c + static_cast<size_t>(tile_map[b * N_TILES + t]) * 3 * D_MODEL,
-                            3 * D_MODEL * sizeof(T));
+                            3 * D_MODEL * sizeof(double));
             }
             std::memcpy(qb + static_cast<size_t>(N_TILES) * 3 * D_MODEL,
                         qkv_c + static_cast<size_t>(uniq_tiles + b * N_DYN) * 3 * D_MODEL,
-                        static_cast<size_t>(N_DYN) * 3 * D_MODEL * sizeof(T));
+                        static_cast<size_t>(N_DYN) * 3 * D_MODEL * sizeof(double));
         }
 
-        // Layer 0 full attention + Out + LN2 + FFN
-        const T inv_s = static_cast<T>(1.0) / std::sqrt(static_cast<T>(HD));
+        const double inv_s = 1.0 / std::sqrt(static_cast<double>(HD));
         const int tot_sc = B * HEADS * T_TOKENS * T_TOKENS;
         for (int b = 0; b < B; ++b) {
-            const T* base = qkv.data() + static_cast<size_t>(b) * T_TOKENS * 3 * D_MODEL;
+            const double* base = qkv.data() + static_cast<size_t>(b) * T_TOKENS * 3 * D_MODEL;
             for (int hd = 0; hd < HEADS; ++hd) {
-                gemm_t(1, T_TOKENS, T_TOKENS, HD, inv_s,
-                       base + hd * HD, 3 * D_MODEL,
-                       base + D_MODEL + hd * HD, 3 * D_MODEL,
-                       static_cast<T>(0),
-                       scores.data() + (static_cast<size_t>(b) * HEADS + hd) * T_TOKENS * T_TOKENS,
-                       T_TOKENS);
+                gemm_f64(1, T_TOKENS, T_TOKENS, HD, inv_s,
+                         base + hd * HD, 3 * D_MODEL,
+                         base + D_MODEL + hd * HD, 3 * D_MODEL,
+                         0.0,
+                         scores.data() + (static_cast<size_t>(b) * HEADS + hd) * T_TOKENS * T_TOKENS,
+                         T_TOKENS);
             }
         }
         for (int r = 0; r < B * HEADS * T_TOKENS; ++r) {
-            T* sr = scores.data() + static_cast<size_t>(r) * T_TOKENS;
-            T mx = sr[0];
+            double* sr = scores.data() + static_cast<size_t>(r) * T_TOKENS;
+            double mx = sr[0];
             for (int j = 1; j < T_TOKENS; ++j) if (sr[j] > mx) mx = sr[j];
             for (int j = 0; j < T_TOKENS; ++j) sr[j] -= mx;
         }
-        vexp_t(scores.data(), tot_sc);
+        vexp_f64(scores.data(), tot_sc);
         for (int r = 0; r < B * HEADS * T_TOKENS; ++r) {
-            T* sr = scores.data() + static_cast<size_t>(r) * T_TOKENS;
-            T s = static_cast<T>(0);
+            double* sr = scores.data() + static_cast<size_t>(r) * T_TOKENS;
+            double s = 0.0;
             for (int j = 0; j < T_TOKENS; ++j) s += sr[j];
-            T inv = static_cast<T>(1.0) / s;
+            double inv = 1.0 / s;
             for (int j = 0; j < T_TOKENS; ++j) sr[j] *= inv;
         }
         for (int b = 0; b < B; ++b) {
-            const T* base = qkv.data() + static_cast<size_t>(b) * T_TOKENS * 3 * D_MODEL;
-            T* ob = attn_out.data() + static_cast<size_t>(b) * T_TOKENS * D_MODEL;
+            const double* base = qkv.data() + static_cast<size_t>(b) * T_TOKENS * 3 * D_MODEL;
+            double* ob = attn_out.data() + static_cast<size_t>(b) * T_TOKENS * D_MODEL;
             for (int hd = 0; hd < HEADS; ++hd) {
-                gemm_t(0, T_TOKENS, HD, T_TOKENS, static_cast<T>(1),
-                       scores.data() + (static_cast<size_t>(b) * HEADS + hd) * T_TOKENS * T_TOKENS,
-                       T_TOKENS,
-                       base + 2 * D_MODEL + hd * HD, 3 * D_MODEL,
-                       static_cast<T>(0), ob + hd * HD, D_MODEL);
+                gemm_f64(0, T_TOKENS, HD, T_TOKENS, 1.0,
+                         scores.data() + (static_cast<size_t>(b) * HEADS + hd) * T_TOKENS * T_TOKENS,
+                         T_TOKENS,
+                         base + 2 * D_MODEL + hd * HD, 3 * D_MODEL,
+                         0.0, ob + hd * HD, D_MODEL);
             }
         }
-        add_bias_t(h.data(), ly0.out_b, N, D_MODEL);
-        gemm_t(0, N, D_MODEL, D_MODEL, static_cast<T>(1),
-               attn_out.data(), D_MODEL, ly0.out_wt, D_MODEL, static_cast<T>(1),
-               h.data(), D_MODEL);
-        ln_t(h.data(), ly0.ln2_w, ly0.ln2_b, hn.data(), N);
-        gemm_t(0, N, FFN_W, D_MODEL, static_cast<T>(1),
-               hn.data(), D_MODEL, ly0.f1_wt, FFN_W, static_cast<T>(0),
-               ffn.data(), FFN_W);
-        bias_relu_t(ffn.data(), ly0.f1_b, N, FFN_W);
-        add_bias_t(h.data(), ly0.f2_b, N, D_MODEL);
-        gemm_t(0, N, D_MODEL, FFN_W, static_cast<T>(1),
-               ffn.data(), FFN_W, ly0.f2_wt, D_MODEL, static_cast<T>(1),
-               h.data(), D_MODEL);
+        add_bias_f64(h.data(), ly0.out_b, N, D_MODEL);
+        gemm_f64(0, N, D_MODEL, D_MODEL, 1.0,
+                 attn_out.data(), D_MODEL, ly0.out_wt, D_MODEL, 1.0,
+                 h.data(), D_MODEL);
+        ln_f64(h.data(), ly0.ln2_w, ly0.ln2_b, hn.data(), N);
+        gemm_f64(0, N, FFN_W, D_MODEL, 1.0,
+                 hn.data(), D_MODEL, ly0.f1_wt, FFN_W, 0.0,
+                 ffn.data(), FFN_W);
+        bias_relu_f64(ffn.data(), ly0.f1_b, N, FFN_W);
+        add_bias_f64(h.data(), ly0.f2_b, N, D_MODEL);
+        gemm_f64(0, N, D_MODEL, FFN_W, 1.0,
+                 ffn.data(), FFN_W, ly0.f2_wt, D_MODEL, 1.0,
+                 h.data(), D_MODEL);
 
         run_layers_1_to_head(B, out);
     }
 
-    void forward(const T* xin, int B, int standardize, int use_static_cache, T* out) {
+    void forward(const double* xin, int B, int standardize, int use_static_cache, double* out) {
         for (int s = 0; s < B; s += CHUNK_B) {
             int c = (B - s < CHUNK_B) ? (B - s) : CHUNK_B;
-            const T* xchunk = xin + static_cast<size_t>(s) * width;
+            const double* xchunk = xin + static_cast<size_t>(s) * width;
             if (use_static_cache && chunk_same_board(xchunk, c)) {
                 run_chunk_static_board(xchunk, c, standardize, out + s);
             } else {
@@ -1391,76 +1213,11 @@ struct TilesV3Engine {
     }
 };
 
-template <typename T>
-TilesV3Engine<T>* create_engine_impl(
-    int width, int tile_w, int player_w, int global_w,
-    const int32_t* tidx, const int32_t* pidx, const int32_t* gidx,
-    const T* mean, const T* sd, const T* embed,
-    const T* tile_wt, const T* tile_b,
-    const T* player_wt, const T* player_b,
-    const T* glob_wt, const T* glob_b,
-    const T* const* ln1_w, const T* const* ln1_b,
-    const T* const* qkv_wt, const T* const* qkv_b,
-    const T* const* out_wt, const T* const* out_b,
-    const T* const* ln2_w, const T* const* ln2_b,
-    const T* const* f1_wt, const T* const* f1_b,
-    const T* const* f2_wt, const T* const* f2_b,
-    const T* norm_w, const T* norm_b,
-    const T* head_w, T head_b
-) {
-    if (width <= 0 || tile_w <= 0 || player_w <= 0 || global_w <= 0) return nullptr;
-    auto* e = new TilesV3Engine<T>();
-    e->width = width;
-    e->tile_w = tile_w;
-    e->player_w = player_w;
-    e->global_w = global_w;
-    e->tidx.assign(tidx, tidx + N_TILES * tile_w);
-    e->pidx.assign(pidx, pidx + N_PLAYERS * player_w);
-    e->gidx.assign(gidx, gidx + global_w);
-    for (int32_t idx : e->tidx) if (idx < 0 || idx >= width) { delete e; return nullptr; }
-    for (int32_t idx : e->pidx) if (idx < 0 || idx >= width) { delete e; return nullptr; }
-    for (int32_t idx : e->gidx) if (idx < 0 || idx >= width) { delete e; return nullptr; }
-
-    e->mean.assign(mean, mean + width);
-    e->sd.assign(sd, sd + width);
-    std::memcpy(e->embed, embed, sizeof(e->embed));
-    e->tile_wt.assign(tile_wt, tile_wt + static_cast<size_t>(tile_w) * D_MODEL);
-    std::memcpy(e->tile_b, tile_b, sizeof(e->tile_b));
-    e->player_wt.assign(player_wt, player_wt + static_cast<size_t>(player_w) * D_MODEL);
-    std::memcpy(e->player_b, player_b, sizeof(e->player_b));
-    e->glob_wt.assign(glob_wt, glob_wt + static_cast<size_t>(global_w) * D_MODEL);
-    std::memcpy(e->glob_b, glob_b, sizeof(e->glob_b));
-
-    for (int l = 0; l < LAYERS; ++l) {
-        LayerT<T>& ly = e->layers[l];
-        std::memcpy(ly.ln1_w, ln1_w[l], sizeof(ly.ln1_w));
-        std::memcpy(ly.ln1_b, ln1_b[l], sizeof(ly.ln1_b));
-        std::memcpy(ly.qkv_wt, qkv_wt[l], sizeof(ly.qkv_wt));
-        std::memcpy(ly.qkv_b, qkv_b[l], sizeof(ly.qkv_b));
-        std::memcpy(ly.out_wt, out_wt[l], sizeof(ly.out_wt));
-        std::memcpy(ly.out_b, out_b[l], sizeof(ly.out_b));
-        std::memcpy(ly.ln2_w, ln2_w[l], sizeof(ly.ln2_w));
-        std::memcpy(ly.ln2_b, ln2_b[l], sizeof(ly.ln2_b));
-        std::memcpy(ly.f1_wt, f1_wt[l], sizeof(ly.f1_wt));
-        std::memcpy(ly.f1_b, f1_b[l], sizeof(ly.f1_b));
-        std::memcpy(ly.f2_wt, f2_wt[l], sizeof(ly.f2_wt));
-        std::memcpy(ly.f2_b, f2_b[l], sizeof(ly.f2_b));
-    }
-    std::memcpy(e->norm_w, norm_w, sizeof(e->norm_w));
-    std::memcpy(e->norm_b, norm_b, sizeof(e->norm_b));
-    std::memcpy(e->head_w, head_w, sizeof(e->head_w));
-    e->head_b = head_b;
-
-    e->init_spans_and_ws();
-    return e;
-}
-
 }  // namespace
 
 extern "C" {
 
 int v3_accel_has_accelerate() { return V3_HAS_ACCELERATE; }
-int v3_accel_has_neon() { return V3_HAS_NEON; }
 
 void v3_extend_f64_to_f64(
     const double* x2, int n,
@@ -1522,30 +1279,6 @@ void v3_extend_f32_to_f32(
         has_offer, offer_prop, offer_rec, offer_give, offer_want, out);
 }
 
-void* v3_engine_create_f32(
-    int width, int tile_w, int player_w, int global_w,
-    const int32_t* tidx, const int32_t* pidx, const int32_t* gidx,
-    const float* mean, const float* sd, const float* embed,
-    const float* tile_wt, const float* tile_b,
-    const float* player_wt, const float* player_b,
-    const float* glob_wt, const float* glob_b,
-    const float* const* ln1_w, const float* const* ln1_b,
-    const float* const* qkv_wt, const float* const* qkv_b,
-    const float* const* out_wt, const float* const* out_b,
-    const float* const* ln2_w, const float* const* ln2_b,
-    const float* const* f1_wt, const float* const* f1_b,
-    const float* const* f2_wt, const float* const* f2_b,
-    const float* norm_w, const float* norm_b,
-    const float* head_w, float head_b
-) {
-    return create_engine_impl<float>(
-        width, tile_w, player_w, global_w, tidx, pidx, gidx,
-        mean, sd, embed, tile_wt, tile_b, player_wt, player_b, glob_wt, glob_b,
-        ln1_w, ln1_b, qkv_wt, qkv_b, out_wt, out_b,
-        ln2_w, ln2_b, f1_wt, f1_b, f2_wt, f2_b,
-        norm_w, norm_b, head_w, head_b);
-}
-
 void* v3_engine_create_f64(
     int width, int tile_w, int player_w, int global_w,
     const int32_t* tidx, const int32_t* pidx, const int32_t* gidx,
@@ -1562,55 +1295,71 @@ void* v3_engine_create_f64(
     const double* norm_w, const double* norm_b,
     const double* head_w, double head_b
 ) {
-    return create_engine_impl<double>(
-        width, tile_w, player_w, global_w, tidx, pidx, gidx,
-        mean, sd, embed, tile_wt, tile_b, player_wt, player_b, glob_wt, glob_b,
-        ln1_w, ln1_b, qkv_wt, qkv_b, out_wt, out_b,
-        ln2_w, ln2_b, f1_wt, f1_b, f2_wt, f2_b,
-        norm_w, norm_b, head_w, head_b);
-}
+    if (width <= 0 || tile_w <= 0 || player_w <= 0 || global_w <= 0) return nullptr;
+    auto* e = new TilesV3EngineF64();
+    e->width = width;
+    e->tile_w = tile_w;
+    e->player_w = player_w;
+    e->global_w = global_w;
+    e->tidx.assign(tidx, tidx + N_TILES * tile_w);
+    e->pidx.assign(pidx, pidx + N_PLAYERS * player_w);
+    e->gidx.assign(gidx, gidx + global_w);
+    for (int32_t idx : e->tidx) if (idx < 0 || idx >= width) { delete e; return nullptr; }
+    for (int32_t idx : e->pidx) if (idx < 0 || idx >= width) { delete e; return nullptr; }
+    for (int32_t idx : e->gidx) if (idx < 0 || idx >= width) { delete e; return nullptr; }
 
-void v3_engine_destroy_f32(void* handle) {
-    delete static_cast<TilesV3Engine<float>*>(handle);
+    e->mean.assign(mean, mean + width);
+    e->sd.assign(sd, sd + width);
+    std::memcpy(e->embed, embed, sizeof(e->embed));
+    e->tile_wt.assign(tile_wt, tile_wt + static_cast<size_t>(tile_w) * D_MODEL);
+    std::memcpy(e->tile_b, tile_b, sizeof(e->tile_b));
+    e->player_wt.assign(player_wt, player_wt + static_cast<size_t>(player_w) * D_MODEL);
+    std::memcpy(e->player_b, player_b, sizeof(e->player_b));
+    e->glob_wt.assign(glob_wt, glob_wt + static_cast<size_t>(global_w) * D_MODEL);
+    std::memcpy(e->glob_b, glob_b, sizeof(e->glob_b));
+
+    for (int l = 0; l < LAYERS; ++l) {
+        LayerF64& ly = e->layers[l];
+        std::memcpy(ly.ln1_w, ln1_w[l], sizeof(ly.ln1_w));
+        std::memcpy(ly.ln1_b, ln1_b[l], sizeof(ly.ln1_b));
+        std::memcpy(ly.qkv_wt, qkv_wt[l], sizeof(ly.qkv_wt));
+        std::memcpy(ly.qkv_b, qkv_b[l], sizeof(ly.qkv_b));
+        std::memcpy(ly.out_wt, out_wt[l], sizeof(ly.out_wt));
+        std::memcpy(ly.out_b, out_b[l], sizeof(ly.out_b));
+        std::memcpy(ly.ln2_w, ln2_w[l], sizeof(ly.ln2_w));
+        std::memcpy(ly.ln2_b, ln2_b[l], sizeof(ly.ln2_b));
+        std::memcpy(ly.f1_wt, f1_wt[l], sizeof(ly.f1_wt));
+        std::memcpy(ly.f1_b, f1_b[l], sizeof(ly.f1_b));
+        std::memcpy(ly.f2_wt, f2_wt[l], sizeof(ly.f2_wt));
+        std::memcpy(ly.f2_b, f2_b[l], sizeof(ly.f2_b));
+    }
+    std::memcpy(e->norm_w, norm_w, sizeof(e->norm_w));
+    std::memcpy(e->norm_b, norm_b, sizeof(e->norm_b));
+    std::memcpy(e->head_w, head_w, sizeof(e->head_w));
+    e->head_b = head_b;
+
+    e->init_spans_and_ws();
+    return e;
 }
 
 void v3_engine_destroy_f64(void* handle) {
-    delete static_cast<TilesV3Engine<double>*>(handle);
-}
-
-void v3_engine_forward_f32(void* handle, const float* xin, int B,
-                           int standardize, int use_static_cache, float* out) {
-    if (!handle || B <= 0) return;
-    static_cast<TilesV3Engine<float>*>(handle)->forward(xin, B, standardize, use_static_cache, out);
+    delete static_cast<TilesV3EngineF64*>(handle);
 }
 
 void v3_engine_forward_f64(void* handle, const double* xin, int B,
                            int standardize, int use_static_cache, double* out) {
     if (!handle || B <= 0) return;
-    static_cast<TilesV3Engine<double>*>(handle)->forward(xin, B, standardize, use_static_cache, out);
-}
-
-void v3_engine_cache_stats_f32(void* handle, uint64_t* hits, uint64_t* misses) {
-    auto* e = static_cast<TilesV3Engine<float>*>(handle);
-    if (hits) *hits = e ? e->cache_hits : 0;
-    if (misses) *misses = e ? e->cache_misses : 0;
+    static_cast<TilesV3EngineF64*>(handle)->forward(xin, B, standardize, use_static_cache, out);
 }
 
 void v3_engine_cache_stats_f64(void* handle, uint64_t* hits, uint64_t* misses) {
-    auto* e = static_cast<TilesV3Engine<double>*>(handle);
+    auto* e = static_cast<TilesV3EngineF64*>(handle);
     if (hits) *hits = e ? e->cache_hits : 0;
     if (misses) *misses = e ? e->cache_misses : 0;
 }
 
-void v3_engine_clear_cache_f32(void* handle) {
-    auto* e = static_cast<TilesV3Engine<float>*>(handle);
-    if (!e) return;
-    for (int c = 0; c < BOARD_CACHE_SLOTS; ++c) e->board_cache[c].valid = false;
-    e->cache_hits = e->cache_misses = 0;
-}
-
 void v3_engine_clear_cache_f64(void* handle) {
-    auto* e = static_cast<TilesV3Engine<double>*>(handle);
+    auto* e = static_cast<TilesV3EngineF64*>(handle);
     if (!e) return;
     for (int c = 0; c < BOARD_CACHE_SLOTS; ++c) e->board_cache[c].valid = false;
     e->cache_hits = e->cache_misses = 0;
