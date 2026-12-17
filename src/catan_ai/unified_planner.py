@@ -225,40 +225,36 @@ class UnifiedPlanner(ParameterPlanner):
                 if not legal_roads:
                     roads = []
                 else:
-                    player = state.players[seat]
+                    players = state.players
+                    player = players[seat]
                     holder = state.longest_road_holder
-                    can_flip_lr = holder != seat and len(player.roads) + 1 >= 5
-                    occ_other = None
-                    lr_threshold = 0
-                    if can_flip_lr:
-                        occ_other = set()
-                        for s, pl in enumerate(state.players):
-                            if s != seat:
-                                occ_other.update(pl.settlements)
-                                occ_other.update(pl.cities)
-                        if holder is None:
-                            lr_threshold = 5
-                        else:
-                            holder_blocked = set()
-                            for s, pl in enumerate(state.players):
-                                if s != holder:
-                                    holder_blocked.update(pl.settlements)
-                                    holder_blocked.update(pl.cities)
-                            lr_threshold = longest_road(state.players[holder].roads, holder_blocked) + 1
+                    occupied = state.occupied()
+                    fresh = [
+                        longest_road(p.roads, {v for v, owner in occupied.items() if owner != s})
+                        for s, p in enumerate(players)
+                    ]
                     node_parts = node.parts
+                    fast_ok = (
+                        node_parts is not None
+                        and award_holder(fresh, 5, holder) == holder
+                        and player.longest_road_award == (seat == holder)
+                    )
+                    seat_blocked = {v for v, owner in occupied.items() if owner != seat} if fast_ok else None
                     w3 = self.weights[3]
                     use_race = getattr(self, 'race', False)
                     best_const = None
                     by_key = {}
                     for edge in legal_roads:
-                        if node_parts is None:
+                        if not fast_ok:
                             child = state.clone()
                             child.apply_trusted(seat, {'type': 'build_road', 'edge': list(edge)})
                             rp, rc = self._seat_hand_parts(child, seat)
                         else:
                             player.roads.add(edge)
                             try:
-                                flipped = can_flip_lr and longest_road(player.roads, occ_other) >= lr_threshold
+                                post = list(fresh)
+                                post[seat] = longest_road(player.roads, seat_blocked)
+                                flipped = award_holder(post, 5, holder) != holder
                                 if not flipped:
                                     t3 = w3 * self._geometry(state, seat)
                                     race_bonus = self._race_value(state, seat) if use_race else 0.0

@@ -32,7 +32,7 @@ from catan_ai.unified_graph_features import (
     static_features,
 )
 from catan_ai.unified_history import HISTORY, VOCAB, history_ids
-from catan_ai.unified_planner import SharedScorePlanner
+from catan_ai.unified_planner import AcceptanceOfferPlanner, SharedScorePlanner
 
 
 @pytest.fixture(autouse=True)
@@ -388,3 +388,76 @@ def test_eval_plan_node_longest_road_flip_and_race_value_exact_parity():
         view = Observation.from_game(game, seat)
         game.apply(seat, bots[seat].choose(view, seat))
     assert checked_nodes >= 20
+
+
+def test_eval_plan_node_reconciles_inconsistent_openhex_longest_road_holder():
+    """An unreconciled longest_road_holder (as on OpenHex states) must match clone+apply_trusted bit-for-bit."""
+    base = Game.new(['a', 'b', 'c', 'd'], seed=314)
+    # Place initial settlements/roads to reach actions phase
+    rng = random.Random(314)
+    while base.phase != 'actions':
+        s = base.current
+        acts = base.legal_actions(s)
+        base.apply(s, rng.choice(acts))
+
+    # Build a 5-road chain for seat 1 and a 6-road chain for seat 2 directly on the board
+    def _build_chain(game, seat, target_len):
+        p = game.players[seat]
+        for _ in range(target_len):
+            legal = game._legal_roads(seat)
+            if not legal:
+                break
+            p.roads.add(legal[0])
+
+    _build_chain(base, 1, 5)
+    _build_chain(base, 2, 6)
+    base.players[0].resources[Resource.BRICK] = 2
+    base.players[0].resources[Resource.LUMBER] = 2
+    assert base._legal_roads(0)
+
+    def _ref_road_plan_value(planner, g, seat):
+        parts, const_val = planner._seat_hand_parts(g, seat)
+        res = g.players[seat].resources
+        rb, rl, rw, rg, ro = (
+            res[Resource.BRICK], res[Resource.LUMBER], res[Resource.WOOL],
+            res[Resource.GRAIN], res[Resource.ORE],
+        )
+        best = planner._eval_hand_parts_tuple(parts, const_val, rb, rl, rw, rg, ro)
+        start = g.clone()
+        start.phase, start.current, start.rolled = 'actions', seat, 6
+        start.players[seat].resources = {r: 10 for r in RESOURCES}
+        for edge in start._legal_roads(seat):
+            ch = start.clone()
+            ch.apply_trusted(seat, {'type': 'build_road', 'edge': list(edge)})
+            rp, rc = planner._seat_hand_parts(ch, seat)
+            v = planner._eval_hand_parts_tuple(rp, rc, rb - 1, rl - 1, rw, rg, ro)
+            if v > best:
+                best = v
+        return best
+
+    # Four inconsistent states that OpenHex server snapshots can present:
+    # (1) seat 0 marked holder despite < 5 roads, (2) holder None despite >= 5 road on opp,
+    # (3) holder seat 1 despite seat 2 having strictly longer road, (4) mismatched award flag.
+    scenarios = [
+        (0, [True, False, False, False]),
+        (None, [False, False, False, False]),
+        (1, [False, True, False, False]),
+        (2, [True, False, False, False]),
+    ]
+    for planner_cls in (AcceptanceOfferPlanner, SharedScorePlanner):
+        planner = planner_cls(random.Random(7))
+        for holder, awards in scenarios:
+            g = base.clone()
+            g.longest_road_holder = holder
+            for s, flag in enumerate(awards):
+                g.players[s].longest_road_award = flag
+            # Simulate OpenHex snapshot where _road_lengths_synced is unset
+            g.__dict__.pop('_road_lengths_synced', None)
+            planner._scoring = True
+            try:
+                node = planner._make_plan_node(g, 0)
+                got = planner._plan_value(g, 0, _plan_node=node)
+                want = _ref_road_plan_value(planner, g, 0)
+                assert got == want, f'{planner_cls.__name__} holder={holder} awards={awards}: {got!r} != {want!r}'
+            finally:
+                planner._scoring = False

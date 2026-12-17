@@ -172,7 +172,12 @@ def served_sequences(planner, view, seat):
                 if nodes >= 128:
                     break
                 nodes += 1
-                own_only = buy or kind == 'bank_trade' or kind == 'build_city' or kind == 'play_development'
+                own_only = (
+                    buy
+                    or kind == 'bank_trade'
+                    or kind == 'build_city'
+                    or (kind == 'play_development' and action['card'] in {'year_of_plenty', 'road_building'})
+                )
                 child = game.clone(copy_seats=(seat,)) if own_only else game.clone()
                 if buy:
                     child.players[seat].pay('development')
