@@ -19,10 +19,11 @@ from tools.openhex import goodsettler_accel as gs
 
 SOURCE = '1aa679051fced52b59e7b12f898f4224fca43d9b57acc29b896fc991a691b5a8'
 VARIANT = 'dcbe23d98af6a593c9061db251f25962293da137c5a0912d628080f0643b7668'
+PACKED = '19fbb7cfcbeee1caf546c33c8d09e1df9746191a296c59dbbab3701a7b2030d3'
 FIXTURE = 'cfa71b083e7ec045db2377346f61aa519e506d86cb206942758842ec517215b7'
 
 
-def isolated_module(root):
+def isolated_module(root, *, pack=False):
     src = gs.CPP_SOURCE.read_bytes()
     if sha256(src).hexdigest() != SOURCE:
         raise ValueError('requalify changed GoodSettler source')
@@ -32,6 +33,12 @@ def isolated_module(root):
                    input=Path(__file__).with_suffix('.diff').read_bytes(), cwd=root, check=True)
     if sha256(target.read_bytes()).hexdigest() != VARIANT:
         raise ValueError('unexpected patched source')
+    if pack:
+        patch = Path(__file__).with_name('vpto_perf_gs_pack.diff')
+        subprocess.run(['git', 'apply', '--no-index', '--unidiff-zero', '-'],
+                       input=patch.read_bytes(), cwd=root, check=True)
+        if sha256(target.read_bytes()).hexdigest() != PACKED:
+            raise ValueError('unexpected packed source')
     spec = importlib.util.spec_from_file_location('tools.openhex._probe', gs.__file__)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -94,6 +101,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('home', type=Path)
     parser.add_argument('fixture', type=Path)
+    parser.add_argument('--pack', action='store_true',
+                        help='compare pretransposed weights against the same exact batch implementation')
     args = parser.parse_args()
     threads = ('VECLIB_MAXIMUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS', 'OMP_NUM_THREADS')
     if engine.BACKEND != 'cython' or any(os.environ.get(k) != '1' for k in threads):
@@ -119,6 +128,20 @@ def main():
             measure(candidate, rows, width)
             measure(candidate, tuple(x[::-1].copy() for x in rows), width)
         arms = [('main', rt.policy, 1), ('batch', candidate, 4)]
+        if args.pack:
+            packed_root = root / 'packed'
+            packed_root.mkdir()
+            packed_mod = isolated_module(packed_root, pack=True)
+            packed = packed_mod.AccelPolicy(weights / 'model.safetensors', packed_root / 'build')
+            stack.callback(packed.close)
+            if (not packed.build_receipt['accelerate'] or not packed.lib.gs_accel_has_accelerate()
+                    or packed.build_receipt['source_sha256'] != PACKED):
+                raise RuntimeError('unexpected packed kernel')
+            for width in (1, 2, 4, 8, 16):
+                measure(packed, rows, width)
+                measure(packed, tuple(x[::-1].copy() for x in rows), width)
+            arms = [('serial', candidate, 1), ('prepacked', packed, 1),
+                    ('batch', candidate, 4), ('batch_prepacked', packed, 4)]
         trials = [dict((name, measure(policy, rows, width))
                        for name, policy, width in arms[::(-1)**i]) for i in range(8)]
         print(json.dumps(dict(rows=len(rows[0]), fixture=FIXTURE, weights=gs.WEIGHTS_SHA256,

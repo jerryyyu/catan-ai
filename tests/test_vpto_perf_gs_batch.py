@@ -4,9 +4,12 @@ np = pytest.importorskip('numpy')
 from scripts import vpto_perf_gs_batch as probe  # noqa: E402
 
 
-def test_isolated_build(tmp_path):
+@pytest.mark.parametrize('pack', [False, True])
+def test_isolated_build(tmp_path, pack):
     original = probe.gs.CPP_SOURCE
-    mod = probe.isolated_module(tmp_path)
+    mod = probe.isolated_module(tmp_path, pack=pack)
+    digest = probe.PACKED if pack else probe.VARIANT
+    assert probe.sha256(mod.CPP_SOURCE.read_bytes()).hexdigest() == digest
     assert mod.CPP_SOURCE.parent == tmp_path
     assert mod.AccelPolicy is not probe.gs.AccelPolicy
     assert probe.gs.CPP_SOURCE == original
