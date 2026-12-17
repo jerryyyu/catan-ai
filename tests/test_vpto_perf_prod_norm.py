@@ -64,3 +64,31 @@ def test_end_to_end(model):
         else:
             with pytest.raises(ArithmeticError):
                 checked.logits(x)
+
+
+def test_prebuilt_without_compiler_and_stale_artifact(model, tmp_path, monkeypatch):
+    net, rows = model
+    path = tmp_path / 'offline.so'
+    tag = probe.prebuild(path)
+    ref = probe.normalized_value(net, verify=False)
+    with pytest.raises(FileExistsError):
+        probe.prebuild(path)
+
+    def unavailable(*args):
+        pytest.fail('unexpected compiler invocation')
+
+    monkeypatch.setattr(probe, '_compile', unavailable)
+    built = probe.normalized_value(net, prebuilt=(path, tag), verify=False)
+    for x in (rows[:1], rows[::-3]):
+        assert built.logits(x).tobytes() == ref.logits(x).tobytes()
+    with monkeypatch.context() as patch:
+        patch.setattr(probe, '_SOURCE', probe._SOURCE + ' ')
+        with pytest.raises(ValueError, match='unqualified'):
+            probe.normalized_value(net, prebuilt=(path, tag))
+    path.write_bytes(b'changed')
+    with pytest.raises(ValueError, match='unqualified'):
+        probe.normalized_value(net, prebuilt=(path, tag))
+    path.unlink()
+    with pytest.raises(FileNotFoundError):
+        probe.normalized_value(net, prebuilt=(path, tag))
+    assert built.logits(rows[:1]).tobytes() == ref.logits(rows[:1]).tobytes()

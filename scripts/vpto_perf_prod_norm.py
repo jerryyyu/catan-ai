@@ -2,9 +2,12 @@
 
 Call normalized_value(net) on a pristine NumPy T16v3 net. Verify intermediate
 and output bytes on the target machine before timing with verify=False.
-The shared object lives only for this process. No serving registration.
+Optionally call tag = prebuild(path) once in a trusted build process, pin
+that tag independently, then supply prebuilt=(path, tag) in fresh workers.
+Only use trusted local native code. No serving registration.
 """
 import ctypes
+import hashlib
 import subprocess
 import sys
 from functools import lru_cache
@@ -44,13 +47,38 @@ void normalize(size_t n, const double *x, const double *w, const double *b,
 """
 
 
-@lru_cache(maxsize=1)
-def _kernel():
+_FLAGS = ('-O3', '-fPIC', '-fno-fast-math', '-ffp-contract=off',
+          '-dynamiclib' if sys.platform == 'darwin' else '-shared', '-x', 'c', '-')
+
+
+def _compile(path):
+    subprocess.run(['cc', *_FLAGS, '-o', str(path), '-lm'], input=_SOURCE, text=True, check=True)
+
+
+def _tag(blob):
+    return hashlib.sha256(repr((_FLAGS, _SOURCE)).encode() + b'\0' + blob).hexdigest()
+
+
+def prebuild(path):
+    """Create a new offline artifact. Record the returned source, flags and binary digest."""
+    with TemporaryDirectory() as directory:
+        tmp = Path(directory) / 'norm.so'
+        _compile(tmp)
+        blob = tmp.read_bytes()
+    with Path(path).open('xb') as stream:
+        stream.write(blob)
+    return _tag(blob)
+
+
+@lru_cache(maxsize=2)
+def _kernel(blob=None):
     with TemporaryDirectory() as directory:
         path = Path(directory) / 'norm.so'
-        link = '-dynamiclib' if sys.platform == 'darwin' else '-shared'
-        subprocess.run(['cc', '-O3', '-fPIC', '-fno-fast-math', '-ffp-contract=off',
-                        link, '-x', 'c', '-', '-o', str(path), '-lm'], input=_SOURCE, text=True, check=True)
+        if blob is None:
+            _compile(path)
+        else:
+            # Load the exact verified bytes, never reopen a mutable input path.
+            path.write_bytes(blob)
         fn = ctypes.CDLL(str(path)).normalize
     ptr = ctypes.c_void_p
     fn.argtypes = [ctypes.c_size_t, ptr, ptr, ptr, ctypes.c_double, ptr]
@@ -58,9 +86,15 @@ def _kernel():
     return fn
 
 
-def normalized_value(net, *, verify=True):
+def normalized_value(net, *, verify=True, prebuilt=None):
     local = dense_value(net, compact=True, verify=verify)
-    fn = _kernel()
+    blob = None
+    if prebuilt is not None:
+        path, expected = prebuilt
+        blob = Path(path).read_bytes()
+        if _tag(blob) != expected:
+            raise ValueError('unqualified LayerNorm artifact')
+    fn = _kernel(blob)
 
     def norm(h, name):
         w, b = net.w[name + '.weight'], net.w[name + '.bias']
