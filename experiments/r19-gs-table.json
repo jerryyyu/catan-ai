@@ -1,0 +1,165 @@
+{
+  "kind": "openhex-arena",
+  "name": "r19-gs-table",
+  "role": "dev",
+  "role_note": "role 'dev' is the arena's mechanism for a gated, admitted, power-checked declaration (tools/openhex/arena.py refuses gates under any other role; scripts/openhex_arena.bind_tiles admits float32 only for it). The stage is a DEV strength screen at the GoodSettler table: fresh seeds disjoint from every declared block, a fixed bar declared before any game, one run, no re-test without a new owner decision.",
+  "status": "ready",
+  "status_note": "Declared for Codex review. Jerry's standing rule (2026-12-13) lets a declared screen start after Codex PASS; Ultra is idle at declaration, so launch on PASS. The arena refuses any status but 'ready'. Not run.",
+  "stage": "DEV screen (paired OpenHex arena STRENGTH check at the GoodSettler table, accel backend; control = Release 18): Release 19 (make_r16_vp_to_v3_seat on the encoder-v3 value net t16v3) vs Release 18 (make_r16_vp_to_seat on t15c), each as one seat against three qualified C++ Accelerate GoodSettler seats",
+  "declared": "2026-12-17, before any game of this declaration. Only unit/declaration tests (tests/test_r19_gs_table_declaration.py: no games) and the admission trace qualification were played. The bar, power and seeds were fixed before any game.",
+  "amendments": [],
+  "decision": "Jerry 2026-12-16: after saturating catanrl-greedy, shift the gate to GoodSettler (GS); his upload bar is a 25% win share against three GS seats. Release 19 (#529, a542fc2) is Release 18 with t16v3 in place of t15c; it passed its held-out confirmation at the catanrl table (v3-heldout-r18), but encoder v3 has not been tested at the GS table. This screen answers (a) the gated question 'does encoder v3 help at the GS table?' and (b) Release 19's raw win share against 3x GS next to the 25% bar.",
+  "dev_evidence": {
+    "gs-accel-qualification (#564)": "Binary 7602641203b7fe9c... PASS (tools/openhex/goodsettler_accel_qualified.json, verdict 278a1ce39fc1bcc8...): parity 0/1,024 divergent, equivalence +0.00 pp, TOST 90% CI [-0.51, +0.51] pp; Release 18 (make_r16_vp_to_seat on t15c) won 0.1543 of 4,096 games against 3x accel and against 3x PyTorch GS (seeds 18904096+1024 x 4 rotations).",
+    "Release 18 vs stock GS": "15.04% win share against 3x the PyTorch GoodSettler seat (as recorded by the owner for this screen's decision).",
+    "v3-heldout-r18 (#529)": "Release 18 on t16v3 vs Release 18: PASS at F-crl (3x catanrl-greedy); this is the first GS-table test of the v3 net."
+  },
+  "hypothesis": "At the GoodSettler table (3x the qualified accel GS seat), Release 19 wins at least +1.0 pp more often than Release 18 (paired, one-sided 95% LB > 0).",
+  "candidate": "plugin:scripts.value_swap_seat:make_r16_vp_to_v3_seat:checkpoints/value-t16v3 (Release 19: openhex_daemon --release r19 builds LADDER_SWAP_BASE['r19'] = planner_hybrid_158k_d12_ta_value_vh_to_vplace on LADDER_VALUE_SWAP['r19'] = t16v3; the v3-heldout-r18 candidate, unchanged). value_swap_seat._build sees a PINS_V3 stem and binds the v3 net (tiles_value_v3.bind_planner), so every value-net use (plan scoring, trade answers, TO offers, vplace end-of-setup scores) reads t16v3; the P1 placement net is unchanged.",
+  "control": "plugin:scripts.value_swap_seat:make_r16_vp_to_seat:checkpoints/value-t15c (Release 18: LADDER_SWAP_BASE['r18'] on LADDER_VALUE_SWAP['r18'] = t15c; the v3-heldout-r18 control and the gs-accel-equivalence seat, unchanged)",
+  "policy_identity_note": "Arena admission seals plugin seats by artifact pin; the factory name fixes the base (value_swap_seat.FACTORY_BASES: make_r16_vp_to_v3_seat and make_r16_vp_to_seat -> planner_hybrid_158k_d12_ta_value_vh_to_vplace) and value_swap_seat.PINS / PINS_V3 fix the net. The accel GoodSettler seat is admitted by scripts/openhex_arena.admit_goodsettler_accel: argument 'uniform' only, opponents only, the declared binary and source sha256, Accelerate linked, one thread, the pinned GoodSettler source, weights and config, and a PASS record for the binary in tools/openhex/goodsettler_accel_qualified.json; its identity is sealed and checked at every accel position of every game (check_goodsettler_rows). Code: origin/main e3d2249 (Release 19 #529 + the accel qualification record #564); no seat code, pinned file or arena code changes.",
+  "bridge": {
+    "choice": "the qualified C++/Accelerate GoodSettler backend (tools/openhex/goodsettler_accel.py, #481), binary 7602641203b7fe9c... (docs/SCREEN_LAUNCH.md section 4). One backend for both arms; never mixed.",
+    "seat": "plugin:tools.openhex.goodsettler_accel:make:uniform. Results are labelled as against the accel backend of the offline GoodSettler approximation (binary sha256 7602641203b7fe9ce372a3a79c40401eb80a80ae5f6a3f2b1f49024cb6692981), citing the qualification verdict 278a1ce39fc1bcc8... next to this receipt; not the live bot."
+  },
+  "family": {
+    "multiplicity_note": "Family of one: the F-gs gate is the only gate (alpha .05 one-sided). The two raw win shares (win_share_report) are descriptive and never gate.",
+    "siblings": [
+      "r19-gs-table"
+    ]
+  },
+  "multiplicity": 1,
+  "seeds": [
+    19000000,
+    1024
+  ],
+  "seed_check": "Batched scan after git fetch origin 2026-12-17 (scripts/check_seed_blocks.remote_configs over every refs/remotes/* :experiments/*.json, one read per unique blob, parsed with check_seed_blocks.declared; each openhex-arena seeds block also widened to 4 rotations): 795 remote refs, 496 config blobs, 745 intervals, 0 overlaps with 19000000-19004103 (arena block 19000000+1024 x 4 rotations to 19004095, plus the tiles qualification block 19004096+8). scripts/check_seed_blocks.py 19000000 19004103 (remote refs, unwidened): 631 intervals, 0 overlaps, rc 0. Nearest declared: 18908203 (gs-accel-qualification) below, 19200000 (r19-kworld-gs-dev) above. Rerun immediately before launch.",
+  "tiles_dtype": "float32",
+  "tiles_accel": true,
+  "tiles_qualification": {
+    "seed": 19004096,
+    "games": 8,
+    "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles, run by admission and --admit-only): both value-swap plugin seats (make_r16_vp_to_v3_seat on checkpoints/value-t16v3 and make_r16_vp_to_seat on checkpoints/value-t15c) play 8 seeded native self-play games under float64 NumPy and float32 Accelerate; identical traces or admission refuses. Each is then built float32 and attested (the v3 net on catan_ai._tiles_accel_v3, t15c and P1 on catan_ai._tiles_accel) and sealed into admission.tiles with both kernel binaries; every worker builds both under use_tiles_dtype + attest. Seeds 19004096-19004103: adjacent to and disjoint from the arena block; free on all remote refs (seed_check).",
+    "preflight": "--admit-only on the Mini 2026-12-17 (cython_run, CATAN_TILES_ACCEL=1, nice 19, single-core math threads; /tmp/catan-review.lock was held for over 15 min, so run without it; origin/main e3d2249 + this declaration; weights cloned from the vpto and v3vpto trees and sha-verified against their metas; accel GoodSettler built by python -m tools.openhex.goodsettler_accel into runs/goodsettler-accel-v1: binary 7602641203b7fe9c..., source 1aa679051fced52b..., Accelerate linked, matching the qualified record): rc 0 in 9.0 min. make_r16_vp_to_v3_seat:checkpoints/value-t16v3 float64/float32 traces 5457bdc5... identical on 19004096+8; make_r16_vp_to_seat:checkpoints/value-t15c f08d69c5... identical (the two differ, as expected); both attest float32 Accelerate tiles and setup nets (local kernels tiles_binary 32b108a0..., tiles_v3_binary 36647a86...); accel GoodSettler sealed (backend accel-fp32, one thread, qualification 'qualified (278a1ce39fc1)'); power joint 0.8338 at 1,024 seeds (point threshold 0.01285). No game played. Ultra rebuilds its kernels, so its binary hashes are sealed at launch admission."
+  },
+  "goodsettler_accel_runtime": {
+    "binary_sha256": "7602641203b7fe9ce372a3a79c40401eb80a80ae5f6a3f2b1f49024cb6692981",
+    "source_sha256": "1aa679051fced52b59e7b12f898f4224fca43d9b57acc29b896fc991a691b5a8",
+    "purpose": "screen",
+    "qualification": "tools/openhex/goodsettler_accel_qualified.json (PASS, verdict_sha256 278a1ce39fc1bcc8a09aaf2c0bf5980cdf1fbd829e26cee2a80c503047817f7b)",
+    "rule": "scripts/openhex_arena.admit_goodsettler_accel: argument 'uniform' only, opponents only; this process's accel runtime must report backend accel-fp32, one thread, Accelerate linked, the declared binary and source sha256 and the pinned GoodSettler source, weights and config, and the binary must have a PASS record, or admission refuses. The identity is sealed as admission.policies[<spec>].goodsettler_accel and checked at every accel position of every game (check_goodsettler_rows)."
+  },
+  "max_actions": 5000,
+  "ladder_config": {
+    "victory_points": 10,
+    "discard_limit": 7,
+    "num_players": 4,
+    "robber_mode": "normal",
+    "dice_mode": "random"
+  },
+  "fields": {
+    "F-gs": "3x accel GoodSettler (plugin:tools.openhex.goodsettler_accel:make:uniform, qualified binary 7602641203b7fe9c...). PRIMARY, gated; our seat rotates through all four turn-order positions on every seed."
+  },
+  "artifacts": {
+    "value_t16v3": {
+      "stem": "checkpoints/value-t16v3",
+      "npz_sha256": "eaee89ebbf4c752d225b81736cd5b0549e16aaef57bfa03895d2b4d0b65f27be",
+      "meta_sha256": "f702b8c4d0184396b6dc8226d50f354da46cd314cddb0d5d89633a0503bc8c2a"
+    },
+    "value": {
+      "stem": "checkpoints/value-t15c",
+      "npz_sha256": "e4781540472d6ea5e830e7102cd00ebe7688455c78af0157fd9269680ebee5a9",
+      "meta_sha256": "745958bcd440dd44420fc6a1c473c6c46c57ec639027918ef41413d1e0a77a96"
+    },
+    "r13": {
+      "stem": "checkpoints/u158",
+      "npz_sha256": "0f60c29f02fcf25a9c4444062bb6394ca7e14bf879ae4e3652a20c18e653c7b4",
+      "meta_sha256": "00453f286a71ed2fb2d01a4b2bac16487a4b6b763ea1414fc328ed5c0092181a"
+    }
+  },
+  "matchups": [
+    {
+      "name": "gs-r19",
+      "candidate": "plugin:scripts.value_swap_seat:make_r16_vp_to_v3_seat:checkpoints/value-t16v3",
+      "opponents": [
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform"
+      ]
+    },
+    {
+      "name": "gs-r18",
+      "candidate": "plugin:scripts.value_swap_seat:make_r16_vp_to_seat:checkpoints/value-t15c",
+      "opponents": [
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform"
+      ]
+    }
+  ],
+  "analysis": {
+    "alpha": 0.05,
+    "variance_floor": 0.25
+  },
+  "pairing": "scripts/openhex_arena.py --verdict: seed-clustered paired normal per field (<field>-arm vs <field>-ctl), one-sided alpha .05, SD floor .25, identical seeds, lineups, source and backend; clean tree required (gate_eligible)",
+  "gates": [
+    {
+      "field": "F-gs",
+      "candidate": "gs-r19",
+      "control": "gs-r18",
+      "min_lcb": 0.0,
+      "min_point": 0.01,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.02,
+      "planning_sigma": 0.236,
+      "meaning": "R19 GS GATE (Release 19 vs Release 18) in F-gs: paired point lift >= +1.0 pp and paired LCB > 0 at one-sided alpha .05 (family of one), 0 rejected actions, per-decision p95 <= 2 s."
+    }
+  ],
+  "bar_justification": "Declared 2026-12-17 before any game. The bar is the standard DEV bar of the value-swap screens (#467, gs-table-t18, v3-on-vpto-dev: point >= +1.0 pp, LB > 0): the net swap has to show a real lift at the table it targets, not only non-inferiority. Fixed now and never changed after any result.",
+  "reported": [],
+  "win_share_report": {
+    "rule": "Reported for both arms (gs-r19 and gs-r18), descriptive only, never gating: the raw win share of our seat over all 4,096 games of the arm with (i) a seed-clustered 95% normal CI (per-seed mean over the 4 rotations, SD over the 1,024 seeds) and (ii) a Wilson 95% interval over games for reference, each set beside Jerry's 25% upload bar (state whether the CI lies below, straddles or lies above 0.25). Computed from the sealed receipts' per_game rows (winner == our seat; truncated games count as non-wins and are counted separately).",
+    "upload_bar": 0.25,
+    "claim_rule": "Any statement about the 25% bar names the accel backend and binary 7602641203b7fe9c... and cites the qualification verdict 278a1ce39fc1bcc8... next to this receipt (docs/SCREEN_LAUNCH.md section 4). This is a DEV measurement against the offline approximation, not an upload decision."
+  },
+  "gate_rule": "PASS only if the F-gs gate passes. The win-share report never gates. Fixed now, never changed after any result. One run; no re-test without a new owner decision.",
+  "power": {
+    "power": 0.8,
+    "alternative_effect": 0.02,
+    "planning_sigma": 0.236,
+    "pass_probability_at_alternative": 0.8338,
+    "pass_probability_at_+0.015": 0.6147,
+    "pass_probability_at_bar_+0.01": 0.3496,
+    "pass_probability_at_zero": 0.0407,
+    "pass_probability_at_alternative_sigma_0.30": 0.6874,
+    "point_threshold_at_1024": 0.01285,
+    "point_threshold_note": "At 1,024 seeds the LCB binds, not the +1.0 pp point bar: LCB > 0 at one-sided alpha .05 with the arena's SD floor .25 needs a point above 1.645 x .25 / sqrt(1024) = +1.285 pp.",
+    "alternative_source": "+2 pp, as gs-table-t18 and the value-swap screens (#467). Release 18 is at about 15% against 3x GS and the bar is 25%, so +2 pp is a modest share of that gap.",
+    "planning_sigma_source": "0.236: the measured paired per-seed SD at the GoodSettler table (owner-provided for this screen). scripts/screen_power.py reads evaluator receipts (panel cluster SDs), not arena summaries, so the SD is taken as measured; the arena's 0.25 floor still sets the LCB threshold.",
+    "sizing": "1,024 seeds (16 x 64): 0.8338 at +2 pp and sigma .236; the exact minimum for 0.8 is 930 seeds, and 960 gives 0.8115. 2 matchups x 1,024 x 4 rotations = 8,192 games.",
+    "required_seeds_for_0.8_at_alternative": 930,
+    "method": "catan_ai.power.family_pass_probability, paired_normal, one gate, multiplicity 1 (alpha .05), gates {minimum_paired_win_lift 0.01, minimum_paired_lcb 0} at true lift 0.02, sigma 0.236, variance floor .25; enforced at admission by tools/openhex/arena.check_power"
+  },
+  "precision": "float32 on Apple Accelerate in both our seats: the t16v3 value net on the native encoder-v3 kernel catan_ai._tiles_accel_v3, t15c and the P1 placement net on catan_ai._tiles_accel, including the vplace rollout batches and the trade-answer and trade-offer value batches. Bound by this declaration (tiles_dtype/tiles_accel), qualified by the matched trace control for both plugin seats and attested in admission and each worker. The Release 13 joint policy prior (torch) is unchanged. The GoodSettler seats run the qualified accel-fp32 forward (one thread). Candidate and control share precision and backend.",
+  "transfer_check": "Arena results are OpenHex-bridge results against the accel backend of the offline GoodSettler approximation; no native or live-bot transfer check is run by this declaration. Whether one is needed is Jerry's call.",
+  "admission": {
+    "enforced_by": "scripts/openhex_arena.py -> bind_tiles, admit_goodsettler_accel, then tools/openhex/arena.admit on the lineups without the GoodSettler opponents (rc 2 on refusal)",
+    "checks": "artifacts.value_t16v3 matches checkpoints/value-t16v3 (and value_swap_seat.PINS_V3), artifacts.value matches checkpoints/value-t15c and artifacts.r13 matches checkpoints/u158; both plugin seats build planner_hybrid_158k_d12 through devcard_planner.make with TradeAnswerMixin (TA=value), ValueHeuristicMixin (arm to) and ValuePlacementMixin; the candidate binds the v3 net and the v3 kernel is sealed; the accel GoodSettler seat is admitted only as above (goodsettler_accel_runtime); the seed count reaches power.power; bind_tiles qualifies and attests both value-swap seats.",
+    "admit_only": "CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_arena.py --admit-only experiments/r19-gs-table.json",
+    "launch": "CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_arena.py --config experiments/r19-gs-table.json --out runs/r19-gs-table-v1 --workers 28",
+    "verdict": "python scripts/openhex_arena.py --verdict experiments/r19-gs-table.json runs/r19-gs-table-v1 --out runs/r19-gs-table-v1/verdict.json",
+    "local_install": "the launching tree needs checkpoints/u158, value-t15c, value-t16v3, value_tiles_va_t12s, value_tiles_va_p1 and value_tiles_va_t9 (npz + meta; t9 for scripts/cython_run.py's parity bind), the v3 kernel built in place (cython_run builds it), the local OpenHex reference (runs/external/openhex), the GoodSettler install (runs/external/good-settler: src 4242928e, weights) and the accel build in runs/goodsettler-accel-v1 (PYTHONPATH=src:. python -m tools.openhex.goodsettler_accel; its binary_sha256 must be 7602641203b7fe9c...), or admission refuses.",
+    "host": "Ultra x 28 workers (idle at declaration), after Codex PASS. Worker count does not change seeds or games."
+  },
+  "source": "Runs from a clean checkout of the commit carrying this declaration (gate_eligible requires a clean tree).",
+  "latency": {
+    "gate": "per-decision p95 <= 2000 ms for the gated candidate (arena.verdict)",
+    "reference": "Release 19 is the v3-heldout-r18 candidate, which met the same 2 s p95 gate at the catanrl table; the accel GoodSettler seats do not count toward our seat's latency."
+  },
+  "cost": "2 matchups x 1024 seeds x 4 rotations = 8,192 games.",
+  "runtime": "Ultra x 28 workers. Estimate about 3.3 s per game for gs-r19 and 2.9 s for gs-r18 per worker (accel GS about 0.25 s per seat per game): 4,096 x 3.3 / 28 = about 8 min and 4,096 x 2.9 / 28 = about 7 min, so about 15 min in all; at twice the estimate about 30 min. Read the first matchup's games_per_minute before scheduling anything after it.",
+  "limitations": "GoodSettler here is the accel backend of the offline approximation (uniform dev-deck observation, build-aware trade rule), not the live bot. Counted history covers resources only. The swapped net does not replace the P1 placement net. The win-share report is descriptive and not an upload decision.",
+  "consequence": "PASS: encoder v3 helps at the GS table; Release 19 is the base for further GS-table work. FAIL: recorded as a result (encoder v3 not shown to help at the GS table); Release 19 stays as served; no re-test without a new owner decision. Either way the two win shares place Release 19 and Release 18 against the 25% upload bar.",
+  "note": "Predeclared 2026-12-17 before any game."
+}
