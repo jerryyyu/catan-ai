@@ -132,10 +132,16 @@ VH_BASES = {f'{R16_BASE}_vh_{arm}': arm for arm in ('to', 'rb', 'dc')}
 # ValueHeuristicMixin arm 'to') with ValuePlacementMixin composed in front, exactly as VPLACE_BASES composes it on
 # Release 16. Kept apart from VPLACE_BASES, which openhex_daemon.value_net reads as a trade-answer release base.
 STACK_BASES = {f'{R16_BASE}_vh_to_vplace': f'{R16_BASE}_vh_to'}
-BASES = (R13_BASE, R14_BASE, *TA_BASES, *VPLACE_BASES, *VH_BASES, *STACK_BASES)
+# Release 19 + the two-turn planning horizon (scripts/horizon_h2.py, experiments/r19-h2-gs-dev.json): the stacked
+# base (Release 19's policy on an encoder-v3 export) with horizon_h2.H2Mixin composed in front after it is built.
+H2_BASES = {f'{R16_BASE}_vh_to_vplace_h2': f'{R16_BASE}_vh_to_vplace'}
+BASES = (R13_BASE, R14_BASE, *TA_BASES, *VPLACE_BASES, *VH_BASES, *STACK_BASES, *H2_BASES)
 
 
 def _base(base: str, rng):
+    if base in H2_BASES:
+        from scripts.horizon_h2 import attach as attach_h2
+        return attach_h2(_base(H2_BASES[base], rng))
     if base in VPLACE_BASES or base in STACK_BASES:
         from scripts.value_placement import attach as attach_vplace
         return attach_vplace(_base(VPLACE_BASES.get(base) or STACK_BASES[base], rng))
@@ -326,7 +332,8 @@ FACTORY_BASES = {'make': R13_BASE, 'make_r15_seat': R14_BASE, 'make_r15_ta_rule_
                  'make_r16_vplace_seat': 'planner_hybrid_158k_d12_ta_value_vplace',
                  **{f'make_r16_vh_{arm}_seat': base for base, arm in VH_BASES.items()},
                  'make_r16_vp_to_seat': f'{R16_BASE}_vh_to_vplace',
-                 'make_r16_vp_to_v3_seat': f'{R16_BASE}_vh_to_vplace'}
+                 'make_r16_vp_to_v3_seat': f'{R16_BASE}_vh_to_vplace',
+                 'make_r19_h2_seat': f'{R16_BASE}_vh_to_vplace_h2'}
 
 
 def make_r15_seat(*, client, color, seed, arg, counting: bool = True, base: str = R14_BASE):
@@ -409,3 +416,14 @@ def make_r16_vp_to_v3_seat(*, client, color, seed, arg, counting: bool = True):
         raise ValueError(f'make_r16_vp_to_v3_seat serves an encoder-v3 export only, not {arg!r}')
     return make_r15_seat(client=client, color=color, seed=seed, arg=arg, counting=counting,
                          base=FACTORY_BASES['make_r16_vp_to_v3_seat'])
+
+
+def make_r19_h2_seat(*, client, color, seed, arg, counting: bool = True):
+    """Arena plugin factory for the two-turn horizon (experiments/r19-h2-gs-dev.json): Release 19
+    (``make_r16_vp_to_v3_seat``) with ``horizon_h2.H2Mixin`` in front of every per-game policy (base
+    ``..._vh_to_vplace_h2``): actions-phase plans at expansion decisions and TO offers are valued after our next turn
+    (scripts/horizon_h2.py). Same counted bridge, seat seed, derived seeds and v3 net; an encoder-v2 stem is refused."""
+    if arg not in PINS_V3:
+        raise ValueError(f'make_r19_h2_seat serves an encoder-v3 export only (Release 19: t16v3), not {arg!r}')
+    return make_r15_seat(client=client, color=color, seed=seed, arg=arg, counting=counting,
+                         base=FACTORY_BASES['make_r19_h2_seat'])
