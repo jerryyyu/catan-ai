@@ -165,3 +165,14 @@ def test_train_on_frozen_trunk_then_gate(tmp_path):
     with pytest.raises(FileExistsError):
         sh.main(['--config', str(hpath), '--arm', 'h', '--runs', '/', '--search-records', str(dirs[0]),
                  '--trunk-run', str(tmp_path / 'value'), '--out', str(tmp_path / 'head')])
+
+
+def test_loop_entry_points_expose_the_required_flags():
+    """#532's runner greps each tool's --help for its requires_flags."""
+    import subprocess
+    for script, flags in (('value_arms.py', ('--stream', '--pin-root', '--require-all-rows')),
+                          ('value_v3_gate.py', ('--candidate-run',)),
+                          ('train_tiles_policy.py', ('--search-records', '--trunk-run', '--gate'))):
+        out = subprocess.run([sys.executable, str(ROOT / 'scripts' / script), '--help'], capture_output=True,
+                             text=True, check=True).stdout
+        assert all(f in out for f in flags), script

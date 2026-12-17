@@ -237,8 +237,9 @@ def test_candidate_run_gate_streams_test_rows_against_the_init_net(tmp_path):
     with pytest.raises(ValueError, match='smoke'):   # --epochs makes a smoke checkpoint; the gate refuses it
         gate.main(['--config', str(cpath), '--runs', '/', '--candidate-run', str(tmp_path / 'smk'),
                    '--out', str(tmp_path / 'g0.json'), '--device', 'cpu'])
-    out = gate.main(['--config', str(cpath), '--runs', '/', '--candidate-run', str(tmp_path / 'run'),
-                     '--out', str(tmp_path / 'g.json'), '--device', 'cpu'])
+    import value_v3_gate   # the loop's argv: value_v3_gate.py --candidate-run delegates to value_stream_gate
+    out = value_v3_gate.main(['--config', str(cpath), '--runs', '/', '--candidate-run', str(tmp_path / 'run'),
+                              '--out', str(tmp_path / 'g.json'), '--device', 'cpu'])
     assert set(out['parts']) == {'new_test', 'gs_table', 'fixed'} and out['pass'] in (True, False)
     assert json.loads((tmp_path / 'g.json').read_text())['pass'] == out['pass']
     assert out['parts']['new_test']['rows'] == 3 * 8 and out['parts']['fixed']['rows'] == 3 * 8

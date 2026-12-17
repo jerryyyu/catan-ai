@@ -13,6 +13,9 @@ resamples, seed 31, one-sided 1st percentile) pairs them. Checks:
 (``--max-rows``) never passes.
 
     value_v3_gate.py --config experiments/value-t16v3.json --runs runs --out runs/value-t16v3-v1/t16v3-gate.json
+
+``--candidate-run RUN`` (the learning loop's gate_value stage, #532) is ``value_stream_gate.py``: the run dir's
+streamed checkpoint against the declaration's pinned init net on every test row of the gated roots.
 """
 import argparse
 import json
@@ -61,7 +64,14 @@ def main(argv=None):
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--device', default='auto')
     parser.add_argument('--max-rows', type=int, default=None, help='smoke only')
+    parser.add_argument('--candidate-run', type=Path, default=None,
+                        help='learning loop: gate this value_arms --stream run dir against the declaration\'s init '
+                             'net, streaming test rows (scripts/value_stream_gate.py; takes --max-shards, not --max-rows)')
+    parser.add_argument('--max-shards', type=int, default=None, help='--candidate-run smoke only')
     args = parser.parse_args(argv)
+    if args.candidate_run is not None:
+        import value_stream_gate
+        return value_stream_gate.main(argv)
     cfg = json.loads(args.config.read_text())
     gate, smoke = cfg['gate'], bool(args.max_rows)
     device = ab.device_of(torch, args.device)
