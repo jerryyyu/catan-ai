@@ -1,0 +1,66 @@
+--- a/model.cpp
++++ b/model.cpp
+@@ -802,4 +802,4 @@
+-        // We project into temporary slices (or directly per-batch for B=1 to avoid scatter).
+-        if (B == 1) {
+-            float* tb = t.data();
+-            gemm_nt(N_NODE, D, 26, 1.0f, node_in.data(), 26, in_node_w, 26, 0.0f, tb, D);
++        // Keep batch-one BLAS shapes here and at readout/GRU. Batch the transformer only.
++        for (int b = 0; b < B; ++b) {
++            float* tb = t.data() + size_t(b) * N_TOK * D;
++            gemm_nt(N_NODE, D, 26, 1.0f, node_in.data() + size_t(b) * N_NODE * 26, 26, in_node_w, 26, 0.0f, tb, D);
+@@ -807 +807 @@
+-            gemm_nt(N_HEX, D, 8, 1.0f, hex_in.data(), 8, in_hex_w, 8, 0.0f, tb + N_NODE * D, D);
++            gemm_nt(N_HEX, D, 8, 1.0f, hex_in.data() + size_t(b) * N_HEX * 8, 8, in_hex_w, 8, 0.0f, tb + N_NODE * D, D);
+@@ -809 +809 @@
+-            gemm_nt(N_SEAT, D, 32, 1.0f, seat_in.data(), 32, in_seat_w, 32, 0.0f, tb + (N_NODE + N_HEX) * D, D);
++            gemm_nt(N_SEAT, D, 32, 1.0f, seat_in.data() + size_t(b) * N_SEAT * 32, 32, in_seat_w, 32, 0.0f, tb + (N_NODE + N_HEX) * D, D);
+@@ -811 +811 @@
+-            gemv_n(D, 141, 1.0f, in_glob_w, 141, glob_in.data(), 0.0f, tb + (N_TOK - 1) * D);
++            gemv_n(D, 141, 1.0f, in_glob_w, 141, glob_in.data() + size_t(b) * 141, 0.0f, tb + (N_TOK - 1) * D);
+@@ -815,28 +814,0 @@
+-        } else {
+-            // Batched projections into S.u, then scatter into S.t + pos.
+-            gemm_nt(B * N_NODE, D, 26, 1.0f, node_in.data(), 26, in_node_w, 26, 0.0f, u.data(), D);
+-            for (int b = 0; b < B; ++b) {
+-                float* dst = t.data() + size_t(b) * N_TOK * D;
+-                std::memcpy(dst, u.data() + size_t(b) * N_NODE * D, N_NODE * D * sizeof(float));
+-                add_bias_rows(dst, in_node_b, N_NODE, D);
+-            }
+-            gemm_nt(B * N_HEX, D, 8, 1.0f, hex_in.data(), 8, in_hex_w, 8, 0.0f, u.data(), D);
+-            for (int b = 0; b < B; ++b) {
+-                float* dst = t.data() + (size_t(b) * N_TOK + N_NODE) * D;
+-                std::memcpy(dst, u.data() + size_t(b) * N_HEX * D, N_HEX * D * sizeof(float));
+-                add_bias_rows(dst, in_hex_b, N_HEX, D);
+-            }
+-            gemm_nt(B * N_SEAT, D, 32, 1.0f, seat_in.data(), 32, in_seat_w, 32, 0.0f, u.data(), D);
+-            for (int b = 0; b < B; ++b) {
+-                float* dst = t.data() + (size_t(b) * N_TOK + N_NODE + N_HEX) * D;
+-                std::memcpy(dst, u.data() + size_t(b) * N_SEAT * D, N_SEAT * D * sizeof(float));
+-                add_bias_rows(dst, in_seat_b, N_SEAT, D);
+-            }
+-            gemm_nt(B, D, 141, 1.0f, glob_in.data(), 141, in_glob_w, 141, 0.0f, u.data(), D);
+-            for (int b = 0; b < B; ++b) {
+-                float* dst = t.data() + (size_t(b) * N_TOK + N_TOK - 1) * D;
+-                std::memcpy(dst, u.data() + size_t(b) * D, D * sizeof(float));
+-                add_bias_rows(dst, in_glob_b, 1, D);
+-                float* tb = t.data() + size_t(b) * N_TOK * D;
+-                for (int i = 0; i < N_TOK * D; ++i) tb[i] += pos[i];
+-            }
+@@ -951,4 +923,2 @@
+-        if (B == 1) {
+-            gemv_n(READ_W, READ_W, 1.0f, readout_w, READ_W, pooled.data(), 0.0f, z_pre.data());
+-        } else {
+-            gemm_nt(B, READ_W, READ_W, 1.0f, pooled.data(), READ_W, readout_w, READ_W, 0.0f, z_pre.data(), READ_W);
++        for (int b = 0; b < B; ++b) {
++            gemv_n(READ_W, READ_W, 1.0f, readout_w, READ_W, pooled.data() + size_t(b) * READ_W, 0.0f, z_pre.data() + size_t(b) * READ_W);
+@@ -966,6 +936,3 @@
+-        if (B == 1) {
+-            gemv_n(3 * GRU_H, READ_W, 1.0f, gru_w_ih, READ_W, z.data(), 0.0f, gi.data());
+-            gemv_n(3 * GRU_H, GRU_H, 1.0f, gru_w_hh, GRU_H, h_in, 0.0f, gh.data());
+-        } else {
+-            gemm_nt(B, 3 * GRU_H, READ_W, 1.0f, z.data(), READ_W, gru_w_ih, READ_W, 0.0f, gi.data(), 3 * GRU_H);
+-            gemm_nt(B, 3 * GRU_H, GRU_H, 1.0f, h_in, GRU_H, gru_w_hh, GRU_H, 0.0f, gh.data(), 3 * GRU_H);
++        for (int b = 0; b < B; ++b) {
++            gemv_n(3 * GRU_H, READ_W, 1.0f, gru_w_ih, READ_W, z.data() + size_t(b) * READ_W, 0.0f, gi.data() + size_t(b) * 3 * GRU_H);
++            gemv_n(3 * GRU_H, GRU_H, 1.0f, gru_w_hh, GRU_H, h_in + size_t(b) * GRU_H, 0.0f, gh.data() + size_t(b) * 3 * GRU_H);
