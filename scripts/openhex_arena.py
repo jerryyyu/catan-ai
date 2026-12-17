@@ -135,6 +135,11 @@ def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
     keyed by their seat spec."""
     from catan_ai.arena_tiles import ENV, identity
     environ.pop(ENV, None)
+    # Direct timing probes have their own paired replay checks. They cannot stand in for a qualified screen.
+    for matchup in config.get('matchups', ()):
+        for spec in [matchup.get('candidate'), *matchup.get('opponents', ())]:
+            if isinstance(spec, str) and spec.split(':', 3)[:3] == ['plugin', 'scripts.vpto_perf', 'make']:
+                raise AdmissionRefused(f'{spec}: benchmark-only seat, no arena Tiles qualification')
     declared = [k for k in TILES_FIELDS if k in config]
     if not declared:
         return None
