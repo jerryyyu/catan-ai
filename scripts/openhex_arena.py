@@ -122,7 +122,10 @@ def _attested(policy: str):
     if swap and _fast_v3(policy):
         import random
         from scripts.vpto_perf_v3 import make_fast_planner
-        return make_fast_planner(swap[0], random.Random(0), horizon=_fast_v3_horizon(policy))   # attests (bound dtype)
+        # attests under the bound dtype, global kernel bound; the H2 fast seat alone passes horizon (the fast seat's
+        # call is unchanged)
+        extra = {'horizon': True} if _fast_v3_horizon(policy) else {}
+        return make_fast_planner(swap[0], random.Random(0), **extra)
     if swap:
         import random
         from scripts.value_swap_seat import make_planner
@@ -135,7 +138,8 @@ def _traces(policy: str, seed: int, games: int, dtype: str) -> list[str]:
     swap = _swap_seat(policy)
     if swap and _fast_v3(policy):
         from scripts.vpto_perf_v3 import traces as fast_traces
-        return fast_traces(swap[0], seed, games, dtype, horizon=_fast_v3_horizon(policy))
+        extra = {'horizon': True} if _fast_v3_horizon(policy) else {}
+        return fast_traces(swap[0], seed, games, dtype, **extra)
     if swap:
         from scripts.value_swap_seat import traces as seat_traces
         return seat_traces(swap[0], seed, games, dtype, base=swap[1])
