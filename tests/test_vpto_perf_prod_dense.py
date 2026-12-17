@@ -63,3 +63,43 @@ def test_local_r19_exact():
         x = data['parity_x']
     for n in (1, 2, 3, 7, 8, 17, 31, 32, 63, 64, 127, 128, 129, 257):
         probe.logits(x[np.arange(n) % len(x)])
+
+
+def test_placement_blocks_and_guard(monkeypatch, model):
+    from catan_ai import tiles_value as tv
+    from test_tiles_accel_v3 import _weights
+
+    rng = np.random.default_rng(778)
+    w = _weights(rng, len(tv.tile_index()[0]), tv.PLAYER_W, tv.WIDTH - tv.G0)
+    args = w, np.zeros(tv.WIDTH), np.ones(tv.WIDTH), tv.tile_index(), rng.normal(size=(24, tv.D))
+    net = tv.TilesValueNet.from_arrays(*args, dtype='float64')
+    checked, timed = dense.dense_setup(net), dense.dense_setup(net, verify=False)
+    rows = rng.normal(size=(257, tv.WIDTH))
+    rows.flags.writeable = False
+    for x in (rows[:0], rows[:1], rows[:63], rows[:64], rows[:65], rows[::-1]):
+        ref = net.logits(x)
+        got = timed.logits(x)
+        np.testing.assert_allclose(got, ref, atol=1e-12, rtol=1e-12)
+        if got.tobytes() == ref.tobytes():
+            assert checked.logits(x).tobytes() == ref.tobytes()
+        else:
+            with pytest.raises(ArithmeticError):
+                checked.logits(x)
+    assert '_numpy_forward_standardized' not in vars(net)
+    for wrong in (checked, model[0], tv.TilesValueNet.from_arrays(*args, dtype='float32')):
+        with pytest.raises(ValueError):
+            dense.dense_setup(wrong)
+    monkeypatch.setattr(dense, '_encode', lambda net, h: np.zeros_like(h[:, -1]))
+    with pytest.raises(ArithmeticError):
+        checked.logits(rows[:1])
+
+
+def test_local_placement_exact():
+    stem = 'checkpoints/value_tiles_va_p1'
+    if not Path(stem + '.npz').exists():
+        pytest.skip('local P1 checkpoint required')
+    probe = dense.dense_setup(dense.TilesValueNet(stem, dtype='float64'))
+    with np.load(stem + '.npz') as data:
+        x = data['parity_x']
+    for n in (12, 65, 144, 257, 512):
+        probe.logits(x[np.arange(n) % len(x)])
