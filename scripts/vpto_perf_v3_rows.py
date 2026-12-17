@@ -23,6 +23,11 @@ def make_native_planner(arg, rng, *, build_dir, verify=False):
         def __init__(self, reference):
             self.reference = reference
 
+        @property
+        def ctx(self):
+            """Expose the current seat's context to search recorders without caching it."""
+            return self.reference.ctx
+
         def __call__(self, rows):
             out = extend_v3(rows, self.reference.ctx, dtype='float64', build_dir=build_dir)
             if verify:

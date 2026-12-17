@@ -46,6 +46,7 @@ def test_native_decision_and_nested_seats(tmp_path, monkeypatch):
             rows = np.asarray([encode_world(world, other)], dtype=np.float64)
             with opt.net.seat_rows(other), ref.net.seat_rows(other):
                 outer = opt.net.rows
+                assert outer.ctx == ref.net.rows.ctx
                 assert outer(rows).tobytes() == ref.net.rows(rows).tobytes()
                 assert opt.net.logits(rows).tobytes() == ref.net.logits(rows).tobytes()
                 with pytest.raises(ArithmeticError), opt.net.seat_rows(seat):
@@ -158,10 +159,13 @@ def test_extension_fails_closed_and_restores_after_error(monkeypatch, tmp_path):
     net = make_native_planner('fixture', random.Random(1), build_dir=tmp_path, verify=True).net
     assert net is original
     net.bind(SimpleNamespace(seat=1))
+    assert net.rows.ctx == 1
     x = np.zeros((1, 1))
     with pytest.raises(ValueError, match='feature mismatch'), net.seat_rows(2):
+        assert net.rows.ctx == 2
         net.rows(x)
     assert net.rows(x).item() == 1
+    assert net.rows.ctx == 1
     with pytest.raises(AttributeError):
         net.bind(object())
     assert net.rows is None and net.view is None
