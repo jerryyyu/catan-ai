@@ -100,7 +100,6 @@ def verdict(tests, parts):
 
 
 def main(argv=None):
-    import torch
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     parser.add_argument('--config', type=Path, required=True)
     parser.add_argument('--runs', type=Path, required=True)
@@ -109,6 +108,7 @@ def main(argv=None):
     parser.add_argument('--device', default='auto')
     parser.add_argument('--max-shards', type=int, default=None, help='smoke only (per root); never passes')
     args = parser.parse_args(argv)
+    import torch
     cfg = json.loads(args.config.read_text())
     smoke = bool(args.max_shards)
     tests = (cfg.get('gate') or {}).get('tests') or {}

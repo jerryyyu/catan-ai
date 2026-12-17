@@ -58,13 +58,21 @@ def extend_grouped(x, ctx):
     return out
 
 
-def extend_columns(x, ctx):
+CHUNK = 8192   # rows per extend call: bounds the float64 temporaries (~0.3 GB) per shard in flight
+
+
+def extend_columns(x, ctx, chunk=CHUNK):
     """[n, 1324] float16 v2 rows + [n, 19] contexts -> [n, 1797] float16 v3 rows (vectorized over contexts)."""
-    import encoding_v3 as e
     x, ctx = _check(x, ctx)
+    out = np.empty((len(x), V3_WIDTH), np.float16)
+    for lo in range(0, len(x), chunk):
+        out[lo:lo + chunk] = _extend_block(x[lo:lo + chunk], ctx[lo:lo + chunk])
+    return out
+
+
+def _extend_block(x, ctx):
+    import encoding_v3 as e
     n = len(x)
-    if not n:
-        return np.empty((0, V3_WIDTH), np.float16)
     out = np.asarray(e.extend(x, context_of([0] * CTX_WIDTH)), np.float64)   # geometry + context-free columns
     xf = np.asarray(x, np.float64)
     c = ctx.astype(np.float64)

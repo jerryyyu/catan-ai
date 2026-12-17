@@ -57,7 +57,6 @@ def verdict(gate, parts):
 
 
 def main(argv=None):
-    import torch
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     parser.add_argument('--config', type=Path, required=True)
     parser.add_argument('--runs', type=Path, required=True)
@@ -72,6 +71,7 @@ def main(argv=None):
     if args.candidate_run is not None:
         import value_stream_gate
         return value_stream_gate.main(argv)
+    import torch   # after parsing: --help needs no torch (the loop's prerequisite check)
     cfg = json.loads(args.config.read_text())
     gate, smoke = cfg['gate'], bool(args.max_rows)
     device = ab.device_of(torch, args.device)

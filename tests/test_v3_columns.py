@@ -82,7 +82,7 @@ def test_vectorized_contexts_equal_the_per_context_reference_on_random_contexts(
     ctx[:, 12:17] = rng.integers(0, 2, (len(x2), 5))
     ctx[:, 17] = rng.integers(0, 2, len(x2))
     ctx[:, 18] = rng.integers(0, 3, len(x2))
-    a, b = v3_columns.extend_columns(x2, ctx), v3_columns.extend_grouped(x2, ctx)
+    a, b = v3_columns.extend_columns(x2, ctx, chunk=37), v3_columns.extend_grouped(x2, ctx)   # chunked too
     assert len(np.unique(ctx, axis=0)) > len(x2) // 2
     assert np.array_equal(a.view(np.uint16), b.view(np.uint16))
 
