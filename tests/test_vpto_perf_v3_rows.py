@@ -165,3 +165,52 @@ def test_extension_fails_closed_and_restores_after_error(monkeypatch, tmp_path):
     with pytest.raises(AttributeError):
         net.bind(object())
     assert net.rows is None and net.view is None
+
+
+def test_trade_key_and_offer_bookkeeping(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from catan_ai.engine import BACKEND, Resource
+    if BACKEND != 'cython' or not Path('checkpoints/value-t16v3.npz').exists():
+        pytest.skip('requires local Cython and t16v3')
+    pytest.importorskip('tools.openhex.v3_accel')
+    pytest.importorskip('tools.openhex.fast_encode')
+    from scripts.vpto_perf_v3_rows import make_trade_planner
+    from scripts.vpto_perf_v3 import ranked
+    from test_vpto_perf_v3 import _offers, _inject
+
+    bot = None
+    for _, s, view, _, _, _ in _offers([31], 50, 1):
+        if bot is None:
+            with monkeypatch.context() as env:
+                env.setenv('CATAN_ARENA_TILES_DTYPE', 'float32')
+                bot = make_trade_planner('checkpoints/value-t16v3', random.Random(0),
+                                         build_dir=tmp_path, verify=True)
+        bot.net.bind(view)
+        expected = ranked(bot, view, s)
+        if len(expected) >= 2:
+            break
+    else:
+        pytest.fail('no multi-offer fixture')
+    first = bot.ranked_offers(view, s)
+    assert first == expected
+    first[0][1]['give'].clear()
+    fake = _inject(view, s, random.Random(5))
+    bot.net.bind(fake)
+    assert bot.ranked_offers(fake, s) == expected
+    assert bot.rank_hits == 1
+    bot.net.bind(view)
+    end = {'type': 'end_turn'}
+    assert bot._end_of_turn_offer(view, s, end) == expected[0][1]
+    assert bot._end_of_turn_offer(view, s, end) == expected[1][1]
+    assert bot.rank_hits == 3 and bot._vh_state()['offer_calls'] == 4
+    players = list(view.players)
+    hand = players[s].resources.copy()
+    hand[next(iter(Resource))] += 1
+    players[s] = replace(players[s], resources=hand)
+    changed = replace(view, players=tuple(players))
+    bot.net.bind(changed)
+    assert bot.ranked_offers(changed, s) == ranked(bot, changed, s)
+    assert bot.rank_hits == 3
+    bot.net.bind(replace(changed, played_development=not changed.played_development))
+    bot.ranked_offers(bot.net.view, s)
+    assert bot.rank_hits == 3

@@ -99,3 +99,53 @@ def make_setup_planner(arg, rng, *, build_dir, verify=False):
 
     bot.choose = choose
     return attest(bot)
+
+
+def make_trade_planner(arg, rng, *, build_dir, verify=False):
+    """Reuse one complete ranking within a seat-game on identical model inputs.
+
+    A rejected offer can change counted hands. Snapshot the entire projected
+    player state including hand iteration order, never the private game or a
+    reference to mutable hands. Board and v3 root context are immutable. The
+    serving model, picker and offer rules are fixed for this planner's life.
+    """
+    import pickle
+    import time
+    from copy import deepcopy
+    from types import SimpleNamespace
+
+    from scripts.vpto_perf_v3 import ranked
+
+    bot = make_setup_planner(arg, rng, build_dir=build_dir, verify=verify)
+    net = bot.net
+    previous = result = None
+    bot.rank_hits = 0
+
+    def ranked_offers(view, seat):
+        nonlocal previous, result
+        if view is not net.view or seat != view.seat or bot.VH != 'to':
+            raise ValueError('expected the bound VP+TO observer')
+        started = time.perf_counter()
+        world = bot._world(view)
+        key = (seat, world.board, world.turn, world.robber_tile, world.longest_road_holder,
+               world.largest_army_holder, net.rows.reference.ctx, pickle.dumps(world.players, protocol=5))
+        if previous == key:
+            offers = deepcopy(result)
+            bot.rank_hits += 1
+        else:
+            # ranked consumes only these three planner attributes. Keep its
+            # exact candidate order, batching, sigmoid and tie breaking.
+            snapshot = SimpleNamespace(net=net, _gives=bot._gives, _world=lambda _: world)
+            offers = ranked(snapshot, view, seat)
+            result = deepcopy(offers)
+            previous = key
+        if verify and offers != ranked(bot, view, seat):
+            raise ValueError('offer ranking mismatch')
+        stats = bot._vh_state()
+        stats['offer_calls'] += 1
+        stats['ms'].append(1000 * (time.perf_counter() - started))
+        return offers
+
+    # The caller still filters previous offers and owns all trade bookkeeping.
+    bot.ranked_offers = ranked_offers
+    return bot
