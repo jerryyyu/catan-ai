@@ -100,3 +100,27 @@ def test_native_reference_and_single_scan(monkeypatch, tmp_path):
     view.seat = 3
     with pytest.raises(RuntimeError), net.seat_rows(1):
         pass
+
+
+def test_native_installer_keeps_float64_inner_and_requires_fresh_wrapper(tmp_path, monkeypatch):
+    from scripts.vpto_perf_v3_rows import install_native_rows
+    from tools.openhex import v3_accel
+
+    monkeypatch.setattr(v3_accel, 'load_library', lambda path: None)
+    inner = SimpleNamespace(meta={}, dtype_name='float64')
+    net = _v3().V3ServingNet(inner)
+    install_native_rows(net, build_dir=tmp_path)
+    assert net.inner is inner and net.inner.dtype_name == 'float64'
+    with pytest.raises(TypeError):
+        install_native_rows(net, build_dir=tmp_path)
+    install(net)
+    net.bind(_view(1))
+    with net.seat_rows(3):
+        assert net.rows.ctx.root_own is net.rows.ctx.root_knights is None
+        assert not any(net.rows.ctx.bought)
+    assert net.rows.ctx.root_own is not None
+    for prepare in (lambda n: n.bind(_view(0)), install):
+        other = _net()
+        prepare(other)
+        with pytest.raises(TypeError):
+            install_native_rows(other, build_dir=tmp_path)
