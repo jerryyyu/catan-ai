@@ -235,14 +235,36 @@ def combined_setup(net, *, verify=True, prebuilt=None):
     return _setup(net, verify, lambda model: _bind_encoder(model, net, verify, prebuilt))
 
 
-def combined_value(net, *, verify=True, prebuilt=None, share_tiles=False):
+def _blocked_encoder(encode):
+    """Bound per-layer scratch without splitting the projection or scoring head."""
+
+    def blocked(h, share=False):
+        n = len(h)
+        if n < 32:
+            return encode(h, share)
+        # Balance the slices so the last one never takes a singleton path.
+        blocks = (n + 15) // 16
+        return np.concatenate([
+            encode(h[i * n // blocks:(i + 1) * n // blocks], share)
+            for i in range(blocks)
+        ])
+
+    return blocked
+
+
+def combined_value(net, *, verify=True, prebuilt=None, share_tiles=False, block_encoder=False):
     """Optionally supply (trusted local path, independently pinned prebuild tag).
 
     share_tiles projects identical standardized tile rows once within a batch.
+    block_encoder splits batches of 32+ retained rows into at most 16 rows per
+    encoder call, on the same thread. Projection and head shapes are unchanged.
     Requalify on the target BLAS before timing with verification disabled.
     """
     model = dense_value(net, compact=True, verify=verify)
     encode = _bind_encoder(model, net, verify, prebuilt)
+
+    if block_encoder:
+        encode = _blocked_encoder(encode)
 
     def project(x):
         n = len(x)
