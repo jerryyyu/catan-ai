@@ -7,11 +7,13 @@ candidate, not a guarantee that Accelerate uses identical arithmetic across size
 """
 
 
-def balanced_forward(net, rows, *, standardize=True, verify=True):
+def balanced_forward(net, rows, *, standardize=True, verify=True, qk8=False):
     """Return logits without changing the model or its dispatch.
 
     Leave verification on until the exact build and workload have passed
-    byte and replay checks. Both paths call the same global-token kernel.
+    byte and replay checks. The optional QK8 entry
+    requires a private engine built by the module from #546. Check even
+    unsplit QK8 calls against the original global-token kernel.
     """
     mod = net._native_mod
     engine = net._native_engine
@@ -22,7 +24,10 @@ def balanced_forward(net, rows, *, standardize=True, verify=True):
     if x.ndim != 2 or x.shape[1] != len(net.mean):
         raise ValueError('expected a matrix matching the model width')
     out = net.np.empty(len(x), dtype=net.np.float32)
-    forward = mod.forward_global_f32
+    reference = mod.forward_global_f32
+    forward = getattr(mod, 'forward_qk8_f32', None) if qk8 else reference
+    if not callable(forward):
+        raise ValueError('QK8 requires a native forward_qk8_f32 kernel')
     for start in range(0, len(x), 128):
         end = min(start + 128, len(x))
         pos = start
@@ -30,9 +35,9 @@ def balanced_forward(net, rows, *, standardize=True, verify=True):
             forward(engine, x[pos:pos + 32], out[pos:pos + 32], standardize)
             pos += 32
         forward(engine, x[pos:end], out[pos:end], standardize)
-        if verify and pos != start:
+        if verify and (qk8 or pos != start):
             ref = net.np.empty(end - start, dtype=net.np.float32)
-            forward(engine, x[start:end], ref, standardize)
+            reference(engine, x[start:end], ref, standardize)
             if ref.tobytes() != out[start:end].tobytes():
                 raise ArithmeticError(f'global logits differ in rows [{start}, {end})')
     return out

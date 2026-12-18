@@ -68,3 +68,29 @@ def test_checkpoint_global_bytes(monkeypatch, name):
             expected = net._native_forward(x[:n], standardize)
             actual = balanced_forward(net, x[:n], standardize=standardize)
             assert actual.tobytes() == expected.tobytes()
+
+
+def test_qk8_requires_explicit_kernel_and_checks_unsplit_tail():
+    calls = []
+
+    def global_kernel(engine, x, out, standardize):
+        calls.append(('global', len(x)))
+        out[:] = x[:, 0]
+
+    def qk8(engine, x, out, standardize):
+        calls.append(('qk8', len(x)))
+        out[:] = x[:, 0]
+        if len(x) == 1:
+            out[:] = -0.
+
+    net = _model(global_kernel)
+    rows = np.zeros((129, 2))
+    with pytest.raises(ValueError, match='forward_qk8_f32'):
+        balanced_forward(net, rows, qk8=True, verify=False)
+    net._native_mod.forward_qk8_f32 = qk8
+    with pytest.raises(ArithmeticError, match='128, 129'):
+        balanced_forward(net, rows, qk8=True)
+    assert calls == [('qk8', 32)] * 4 + [('global', 128), ('qk8', 1), ('global', 1)]
+    calls.clear()
+    balanced_forward(net, rows[:1])
+    assert calls == [('global', 1)]
