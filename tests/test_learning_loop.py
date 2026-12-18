@@ -94,19 +94,21 @@ def set_params(tree, params, cycle=1):
     (tree / render.params_path(cycle)).write_text(json.dumps(params, indent=1) + '\n')
 
 
-def test_committed_templates_match_the_lock_and_cycle1_renders_as_draft():
+def test_committed_templates_match_the_lock_and_cycle1_renders_as_committed():
+    """Cycle 1 is a template (draft render only) until its cycle-open commit declares it; either way the committed
+    files are byte-identical to their render."""
     render.check_lock(ROOT)
-    out = render.render(ROOT, 1, 'open', draft=True)
+    declared = read_json(ROOT / render.params_path(1))['status'] == 'declared'
+    out = render.render(ROOT, 1, 'open', draft=not declared)
     plan = out['experiments/loop/c01/loop-c01-plan.json']
-    assert plan['status'] == 'template'
-    assert render.check(ROOT, 1, 'open')['draft'] is True  # the committed draft is byte-identical to its render
+    assert plan['status'] == ('ready' if declared else 'template')
+    assert render.check(ROOT, 1, 'open')['draft'] is (not declared)
     # cycle 1 generates no data: it trains on the existing 500k as two pinned host roots (tests/test_host_roots.py)
     assert 'experiments/loop/c01/loop-c01-datagen.json' not in out and 'datagen' not in plan['stages']
     assert out['experiments/loop/c01/loop-c01-value.json']['new_root'] is None
-    with pytest.raises(LoopError, match='template'):
-        render.render(ROOT, 1, 'open')  # the cycle-1 params are a template: nothing launchable renders
-    generic = render.render(ROOT, 1, 'open', draft=True)   # unchanged for a generating cycle (below, fake params)
-    assert generic == out
+    if not declared:
+        with pytest.raises(LoopError, match='template'):
+            render.render(ROOT, 1, 'open')  # the cycle-1 params are a template: nothing launchable renders
 
 
 def test_cycle_without_datagen_renders_and_refuses_bad_inputs(tree):
@@ -974,3 +976,44 @@ def test_review_open_refuses_a_missing_source_repo(tmp_path):
     run.bind('open', 101)
     assert run.run() == 'stopped' and 'source_repo has no' in lines(run)[-2]
     assert run.executor.started == [] and not (run.dir / 'plan.json').exists()
+
+
+def test_git_tree_fetch_verifies_the_pr_head_not_main(tmp_path):
+    """Codex HOLD on #618: a combined fetch put main first in FETCH_HEAD. Real local Git, distinct main and PR tips."""
+    import subprocess
+
+    def git(cwd, *args):
+        return subprocess.run(['git', '-C', str(cwd), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(repo, name):
+        (repo / name).write_text(name)
+        git(repo, 'add', name)
+        git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', name)
+        return git(repo, 'rev-parse', 'HEAD')
+
+    work, origin, clone = tmp_path / 'work', tmp_path / 'origin.git', tmp_path / 'clone'
+    work.mkdir()
+    git(work, 'init', '-q', '-b', 'main')
+    base = commit(work, 'base')
+    git(tmp_path, 'init', '-q', '--bare', str(origin))
+    git(work, 'push', '-q', str(origin), 'main')
+    git(tmp_path, 'clone', '-q', str(origin), str(clone))
+    git(work, 'checkout', '-q', '-b', 'pr')
+    pr_head = commit(work, 'declaration')
+    git(work, 'push', '-q', str(origin), f'{pr_head}:refs/pull/7/head')
+    git(work, 'checkout', '-q', 'main')
+    main_head = commit(work, 'later main')
+    git(work, 'push', '-q', str(origin), 'main')
+    assert len({base, pr_head, main_head}) == 3
+    tree = runner.GitTree(clone)
+    tree.fetch(7, pr_head)                                                      # the PR head, not main
+    assert git(clone, 'rev-parse', 'origin/main') == main_head
+    assert tree.changed(pr_head) == ['declaration']
+    with pytest.raises(LoopError, match='differs'):
+        tree.fetch(7, main_head)
+    git(work, 'checkout', '-q', 'pr')
+    newer = commit(work, 'pushed after review')
+    git(work, 'push', '-q', '-f', str(origin), f'{newer}:refs/pull/7/head')
+    with pytest.raises(LoopError, match='differs'):
+        tree.fetch(7, pr_head)                                                  # stale head still refuses
+    tree.fetch(7, newer)
