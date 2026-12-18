@@ -59,16 +59,19 @@ def _patch(rows, hands, perspective, seats):
         rows[BANK + j] = (19 - total) / 19 if total < 19 else 0.
 
 
-def offer_batches(world, actor, cands, extend_for):
+def offer_batches(world, actor, cands, extend_for, *, perspectives=None):
     """[(seat, [n, 1797] float64 v3 rows)] in ``probs`` batch order: ``actor`` (base row, then one row per candidate),
     then each recipient ascending (base row, then its candidates' rows). ``extend_for(seat, v2 rows)`` is the v3
-    mapping under that seat's context (``V3ServingNet.seat_rows``)."""
+    mapping under that seat's context (``V3ServingNet.seat_rows``).
+    Optional perspectives restrict whole batches only, preserving every member and its index."""
     import numpy as np
 
     recs = sorted({rec for _, _, rec in cands})
     if len(world.players) != 4 or actor in recs:
         raise ValueError('expected four seats and distinct trade partners')
     seats = [actor, *recs]
+    if perspectives is not None:
+        seats = [s for s in seats if s in perspectives]
     members = {s: [i for i, c in enumerate(cands) if s == actor or c[2] == s] for s in seats}
     out = []
     base_hands = [p.resources for p in world.players]
