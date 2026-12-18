@@ -52,10 +52,13 @@ def _c01(hashes):
 def test_c01_declares_two_pinned_host_roots_and_no_datagen():
     cfg = json.loads(C01_VALUE.read_text())
     assert cfg['new_root'] is None and 'r19_500k' not in cfg['roots']
+    declared = cfg['status'] == 'ready'
     for name, host in zip(NAMES, ('ultra', 'mini')):
         spec = cfg['roots'][name]
+        pin = spec['pin']['done_sha256']   # null in the template; the cycle-open commit fills each sealed digest
         assert spec == {'shards': f'value-data-r19-500k-{host}', 'declaration': 'value-data-r19-500k.json',
-                        'host': host, 'pin': {'done_sha256': None}}   # the cycle-open commit fills each digest
+                        'host': host, 'pin': {'done_sha256': pin}}
+        assert (isinstance(pin, str) and len(pin) == 64) if declared else pin is None
     assert {t: cfg['gate']['tests'][t]['roots'] for t in ('new_test', 'gs_table')} == {'new_test': NAMES,
                                                                                        'gs_table': NAMES}
     assert cfg['seeds'] == {n: R19['hosts'][n.rsplit('_', 1)[1]]['split'] for n in NAMES}

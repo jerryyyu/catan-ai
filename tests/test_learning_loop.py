@@ -94,19 +94,21 @@ def set_params(tree, params, cycle=1):
     (tree / render.params_path(cycle)).write_text(json.dumps(params, indent=1) + '\n')
 
 
-def test_committed_templates_match_the_lock_and_cycle1_renders_as_draft():
+def test_committed_templates_match_the_lock_and_cycle1_renders_as_committed():
+    """Cycle 1 is a template (draft render only) until its cycle-open commit declares it; either way the committed
+    files are byte-identical to their render."""
     render.check_lock(ROOT)
-    out = render.render(ROOT, 1, 'open', draft=True)
+    declared = read_json(ROOT / render.params_path(1))['status'] == 'declared'
+    out = render.render(ROOT, 1, 'open', draft=not declared)
     plan = out['experiments/loop/c01/loop-c01-plan.json']
-    assert plan['status'] == 'template'
-    assert render.check(ROOT, 1, 'open')['draft'] is True  # the committed draft is byte-identical to its render
+    assert plan['status'] == ('ready' if declared else 'template')
+    assert render.check(ROOT, 1, 'open')['draft'] is (not declared)
     # cycle 1 generates no data: it trains on the existing 500k as two pinned host roots (tests/test_host_roots.py)
     assert 'experiments/loop/c01/loop-c01-datagen.json' not in out and 'datagen' not in plan['stages']
     assert out['experiments/loop/c01/loop-c01-value.json']['new_root'] is None
-    with pytest.raises(LoopError, match='template'):
-        render.render(ROOT, 1, 'open')  # the cycle-1 params are a template: nothing launchable renders
-    generic = render.render(ROOT, 1, 'open', draft=True)   # unchanged for a generating cycle (below, fake params)
-    assert generic == out
+    if not declared:
+        with pytest.raises(LoopError, match='template'):
+            render.render(ROOT, 1, 'open')  # the cycle-1 params are a template: nothing launchable renders
 
 
 def test_cycle_without_datagen_renders_and_refuses_bad_inputs(tree):
