@@ -298,7 +298,7 @@ def combined_value(net, *, verify=True, prebuilt=None, share_tiles=False):
         share a cache between seats. Callers route each result by input order.
 
         For sparse trade ranking, pass one increasing index list per menu,
-        each starting with the baseline. Select only after projection and
+        each starting with the baseline. Preserve each global projection and
         restore the original head shape independently for each recipient.
         """
         groups = tuple(groups)
@@ -314,15 +314,35 @@ def combined_value(net, *, verify=True, prebuilt=None, share_tiles=False):
         if len(groups) == 1:
             return [forward(model.standardize(groups[0]), picks[0])]
         xs = [model.standardize(g) for g in groups]
-        blocks = []
-        for x, ids in zip(xs, picks, strict=True):
-            h, _ = project(x)
-            blocks.append(h if ids is None else h[ids])
-        last = encode(np.concatenate(blocks))
+        sizes = [len(x) if ids is None else len(ids) for x, ids in zip(xs, picks, strict=True)]
+        if selections is None or share_tiles:
+            blocks = []
+            for x, ids in zip(xs, picks, strict=True):
+                h, _ = project(x)
+                blocks.append(h if ids is None else h[ids])
+            last = encode(np.concatenate(blocks))
+        else:
+            # Tile and player matmuls are batched over independent rows.
+            # The global projection reduces a 2-D matrix, so keep its
+            # original GEMM shape even when a recipient has one survivor.
+            selected = []
+            globals_ = []
+            for x, ids in zip(xs, picks, strict=True):
+                glob = model._lin(x[:, model.gidx], 'glob')
+                globals_.append(glob if ids is None else glob[ids])
+                selected.append(x if ids is None else x[ids])
+            joined = np.concatenate(selected)
+            h = np.concatenate([
+                model._lin(joined[:, model.tidx], 'tile'),
+                model._lin(joined[:, model.pidx], 'player'),
+                np.concatenate(globals_)[:, None],
+            ], axis=1)
+            h += model.embed
+            last = encode(h)
         results = []
         start = 0
-        for x, ids, block in zip(xs, picks, blocks, strict=True):
-            stop = start + len(block)
+        for x, ids, size in zip(xs, picks, sizes, strict=True):
+            stop = start + size
             results.append(finish(x, last[start:stop], ids))
             start = stop
         return results
