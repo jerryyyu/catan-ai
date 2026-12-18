@@ -178,3 +178,43 @@ def test_grouped_logits_keep_game_boundaries(fixture, share, monkeypatch):
     monkeypatch.setattr(net, '_numpy_forward_standardized', lambda x: np.nextafter(original(x), np.inf))
     with pytest.raises(ArithmeticError):
         checked.grouped_logits(groups)
+
+
+def test_balanced_encoder_preserves_order_and_share_flag():
+    from scripts.vpto_perf_prod_combined import _blocked_encoder
+
+    calls = []
+
+    def encode(h, share):
+        assert share
+        calls.append(len(h))
+        return h
+
+    blocked = _blocked_encoder(encode)
+    for n in (1, 31, 32, 33, 47, 48, 49, 244, 1024):
+        calls.clear()
+        rows = np.arange(n)
+        np.testing.assert_array_equal(blocked(rows, True), rows)
+        if n < 32:
+            assert calls == [n]
+        else:
+            assert 2 <= min(calls) <= max(calls) <= 16
+            assert max(calls) - min(calls) <= 1
+
+
+@pytest.mark.skipif(sys.platform != 'darwin' or not shutil.which('cc'), reason='Apple Accelerate required')
+@pytest.mark.parametrize('verify', [True, False])
+def test_blocked_full_selected_and_grouped(fixture, verify):
+    net, rows = fixture
+    model = combined_value(net, verify=verify, share_tiles=True, block_encoder=True)
+    x = rows[np.arange(67) % len(rows)].copy()
+    x[:, net.tidx] = x[:1, net.tidx]
+    x.flags.writeable = False
+    for n in (31, 32, 33, 67):
+        assert model.logits(x[:n]).tobytes() == net.logits(x[:n]).tobytes()
+    ids = list(range(0, 67, 2))
+    assert model.selected_logits(x, ids).tobytes() == net.logits(x)[ids].tobytes()
+    groups = [x[:1], x[1:32], x[32:]]
+    result = model.grouped_logits(groups)
+    assert [y.tobytes() for y in result] == [net.logits(g).tobytes() for g in groups]
+    assert '_numpy_forward_standardized' not in vars(net)
