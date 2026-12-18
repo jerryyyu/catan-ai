@@ -31,6 +31,7 @@ class Scenario:
     unsealed_sessions: dict = field(default_factory=dict)
     unreadable: set = field(default_factory=set)        # (host, path): exists but cannot be read
     bad_slices: set = field(default_factory=set)        # slice paths whose producer --check-seal refuses  # (stage, step): producer sessions ending before the seal
+    missing_paths: set = field(default_factory=set)     # paths a host check (test -f) finds absent
 
 
 class FakeExecutor:
@@ -118,6 +119,8 @@ class FakeExecutor:
         return self.files.get((host, path))
 
     def run_check(self, host, cwd, argv):
+        if any(a in self.scenario.missing_paths for a in argv):
+            return 1, 'fake: missing'
         out = argv[argv.index('--out') + 1] if '--out' in argv else None
         return (1, 'fake: seal refuses') if out in self.scenario.bad_slices else (0, 'ok')
 
@@ -151,8 +154,8 @@ class FakeExecutor:
         return True
 
     def output(self, host, cwd, argv):
-        flags = ['--check-seal', '--host', '--stream', '--pin-root', '--candidate-run', '--search-records', '--trunk-run', '--gate',
-                 '--merge-hosts']
+        flags = ['--check-seal', '--host', '--stream', '--pin-root', '--buffer-rows', '--require-all-rows',
+                 '--candidate-run', '--search-records', '--trunk-run', '--gate', '--merge-hosts']
         return ' '.join(f for f in flags if f not in self.scenario.missing_flags)
 
 
@@ -239,6 +242,9 @@ class FakeTree:
                     rel = Path('experiments') / spec['declaration']
                     (tmp / rel).parent.mkdir(parents=True, exist_ok=True)
                     shutil.copyfile(self.source / rel, tmp / rel)
+            rel = render.GS_ACCEL_QUALIFIED   # render reads the qualified accel builds
+            (tmp / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(self.source / rel, tmp / rel)
             render.write(tmp, render.render(tmp, self.cycle, 'open'))
             if pins:
                 render.write(tmp, render.render(tmp, self.cycle, 'pins'))
@@ -258,7 +264,9 @@ def pins_from_state(runner):
         tag = f'loop-c{cycle:02d}'
         pins = {'composition': comp,
                 'value': {'stem': f'checkpoints/{tag}-value', 'npz_sha256': '1' * 64, 'meta_sha256': '2' * 64,
-                          'pt': f'{tag}-value-a1/{tag}_value.pt', 'pt_sha256': '4' * 64,
+                          'pt': f'{tag}-value-a{state["stages"]["train_value"]["attempt"]}/'
+                                f'{(state.get("params_open") or {}).get("train", {}).get("value_arm", "")}.pt',
+                          'pt_sha256': '5' * 64,   # the fake value DONE.json's model_sha256
                           'train_seal_sha256': state['stages']['train_value']['seal_sha256']},
                 'head': None,
                 'artifacts': {'value': {'stem': f'checkpoints/{tag}-value', 'npz_sha256': '1' * 64,

@@ -2,15 +2,15 @@
  "name": "loop-c01",
  "cycle": 1,
  "status": "template",
- "template_lock": 2,
- "note": "First cycle, templated (status 'template': render --draft only; nothing launches). It becomes 'declared' in its cycle-open PR once its prerequisites have merged (docs/LEARNING_LOOP.md section 7): Release 19 (#529) for the v3 generator seat, the search-recording two-host producer (claude/gen500k-search-rec), the streaming v3 trainer and the loop gate flags. null marks a value that commit fills; everything else is the proposed cycle-1 setting. Cycle 1 generates no data (datagen null; Codex preflight blocker, board #1 issuecomment-7831661472): it trains on the existing 500k (value-data-r19-500k.json) as its two independently sealed host roots r19_500k_ultra and r19_500k_mini (train.cycle_roots), each bound to its host, that host's exact split and its own DONE.json sha256 (pin.done_sha256, filled by the cycle-open commit after both hosts seal). The Mini root is copied byte for byte (rsync -a --checksum) to the Ultra rank dir under its own name before that commit; the trainers re-verify every shard against the pinned DONE.json.",
+ "template_lock": 4,
+ "note": "First cycle, templated (status 'template': render --draft only; nothing launches). It becomes 'declared' in its cycle-open PR once its prerequisites have merged (docs/LEARNING_LOOP.md section 7): Release 19 (#529) for the v3 generator seat, the search-recording two-host producer (claude/gen500k-search-rec), the streaming v3 trainer and the loop gate flags. null marks a value that commit fills; everything else is the proposed cycle-1 setting. Cycle 1 generates no data (datagen null; Codex preflight blocker, board #1 issuecomment-7831661472): it trains on the existing 500k (value-data-r19-500k.json) as its two independently sealed host roots r19_500k_ultra and r19_500k_mini (train.cycle_roots), each bound to its host, that host's exact split and its own DONE.json sha256 (pin.done_sha256, filled by the cycle-open commit after both hosts seal). The Mini root is copied byte for byte (rsync -a --checksum) to the Ultra rank dir under its own name before that commit; the trainers re-verify every shard against the pinned DONE.json. Screens use the qualified accel GoodSettler comparator (gs_backend accel, binary 7602641203b7fe9c, the #564 PASS record; Jerry/coordinator decision 2026-12-18), declared here and fixed for the cycle. hosts.ultra.source_repo is a dedicated clone (/Users/jeryyu/Projects/catan-ai-loop, never the live catan-ai-gen500k) that the cycle-open step creates; the runner refuses review_open unless each host's source_repo holds scripts/prepare_screen_clone.py.",
  "hosts": {
   "runner": "mini",
   "ultra": {
    "ssh": "ultra",
    "tmux": "/opt/homebrew/bin/tmux",
    "home": "/Users/jeryyu",
-   "source_repo": "/Users/jeryyu/Projects/catan-ai",
+   "source_repo": "/Users/jeryyu/Projects/catan-ai-loop",
    "clone_root": "/Users/jeryyu/Projects",
    "artifact_source": null,
    "rank": "/Users/jeryyu/catan-rank/runs",
@@ -148,7 +148,8 @@
   "dev_seeds": 1024,
   "heldout_seeds": 2048,
   "workers": 28,
-  "gs_backend": "pytorch",
+  "gs_backend": "accel",
+  "gs_accel_binary_sha256": "7602641203b7fe9ce372a3a79c40401eb80a80ae5f6a3f2b1f49024cb6692981",
   "control_bank": null
  },
  "pins": null

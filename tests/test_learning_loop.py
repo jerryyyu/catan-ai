@@ -85,6 +85,8 @@ def test_fail_close_still_carries_data_and_keeps_best():
 def tree(tmp_path):
     shutil.copytree(ROOT / render.LOOP_DIR, tmp_path / render.LOOP_DIR, ignore=shutil.ignore_patterns('c[0-9][0-9]'))
     shutil.copyfile(ROOT / 'experiments' / 'value-data-r19-500k.json', tmp_path / 'experiments' / 'value-data-r19-500k.json')
+    (tmp_path / render.GS_ACCEL_QUALIFIED).parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(ROOT / render.GS_ACCEL_QUALIFIED, tmp_path / render.GS_ACCEL_QUALIFIED)
     return tmp_path
 
 
@@ -171,7 +173,12 @@ def test_render_refusals(tree):
     pins = {'composition': {'value': True, 'head': False}, 'head': None, 'artifacts': {},
             'value': {'stem': 'checkpoints/loop-c01-value', 'train_seal_sha256': 'x'}}
     refuses({**fake.fake_params(ROOT, 1, pins), 'screens': {**good['screens'], 'dev_seeds': 256}}, 'underpowered', 'pins')
-    refuses({**fake.fake_params(ROOT, 1, pins), 'screens': {**good['screens'], 'gs_backend': 'accel'}}, 'qualified', 'pins')
+    refuses({**fake.fake_params(ROOT, 1, pins), 'screens': {**good['screens'], 'gs_accel_binary_sha256': '1' * 64}},
+            'no PASS record', 'pins')
+    refuses({**fake.fake_params(ROOT, 1, pins), 'screens': {**{k: v for k, v in good['screens'].items()
+                                                             if k != 'gs_accel_binary_sha256'}}}, 'gs_accel_binary', 'pins')
+    refuses({**fake.fake_params(ROOT, 1, pins), 'screens': {**good['screens'], 'gs_backend': 'pytorch'}},
+            'only for gs_backend accel', 'pins')
     refuses({**fake.fake_params(ROOT, 1, pins), 'screens': {**good['screens'], 'control_bank': {'bank': 'b1'}}},
             'control_bank', 'pins')
     refuses(fake.fake_params(ROOT, 1, {**pins, 'composition': {'value': True, 'head': True}}), 'pins.head is empty', 'pins')
@@ -906,3 +913,64 @@ def test_recovery_recomputes_the_merge_before_sealing_datagen(tmp_path):
     assert run.load()['stages']['datagen']['status'] == 'refused'
     assert ('ultra', f'{rank}/loop-c01-datagen/MERGED.json') not in run.executor.files
     assert not any(s['stage'] == 'train_value' for s in run.executor.started)
+
+
+# ---------------------------------------------------- pin-fill review: sealed checkpoint, params identity, source repo
+
+def _pins_stop(run, match):
+    assert drive(run) == 'stopped'
+    assert match in '\n'.join(lines(run)[-3:]), lines(run)[-3:]
+    assert not any(s['stage'] in ('dev', 'heldout') for s in run.executor.started)
+
+
+@pytest.mark.parametrize('edit,match', [
+    (lambda p: dict(p, pt_sha256='a' * 64), 'is not the sealed DONE.json model_sha256'),
+    (lambda p: {k: v for k, v in p.items() if k != 'pt_sha256'}, 'is not the sealed DONE.json model_sha256'),
+    (lambda p: dict(p, pt=p['pt'].replace('-value-a1/', '-value-a2/')), "is not the sealed attempt's checkpoint"),
+])
+def test_pin_fill_value_checkpoint_must_be_the_sealed_model(tmp_path, edit, match):
+    """Codex board issuecomment-7841553515: pins.value.pt and pt_sha256 must be what the sealed train_value DONE binds."""
+    run = make_runner(tmp_path, fake.Scenario())
+    honest = run.tree.pins_for
+    run.tree.pins_for = lambda c: (lambda p: p and dict(p, value=edit(p['value'])))(honest(c))
+    _pins_stop(run, match)
+
+
+def test_pin_fill_refuses_when_the_sealed_done_bytes_changed(tmp_path):
+    run = make_runner(tmp_path, fake.Scenario())
+    run.bind('open', 101)
+    assert run.run() == 'await'
+    receipt = read_json(run.dir / 'train_value.json')
+    host = run.plan(run.load())['stages']['train_value']['seal']['host']
+    run.executor.files[(host, receipt['result_path'])] += ' '
+    run.bind('pins', 102)
+    assert run.run() == 'stopped' and 'bytes differ from the sealed train_value' in '\n'.join(lines(run)[-3:])
+    del run.executor.files[(host, receipt['result_path'])]
+    assert run.run() == 'stopped' and 'is missing or its bytes differ' in '\n'.join(lines(run)[-3:])
+    assert not any(s['stage'] == 'dev' for s in run.executor.started)
+
+
+@pytest.mark.parametrize('opened,filled', [('pytorch', 'accel'), ('accel', 'pytorch')])
+def test_pin_fill_cannot_change_the_comparator_or_any_open_param(tmp_path, opened, filled):
+    """Codex board issuecomment-7842307806: only top-level pins may change between the two reviews."""
+    def backend(params, name):
+        sc = {k: v for k, v in params['screens'].items() if k != 'gs_accel_binary_sha256'}
+        if name == 'accel':
+            sc['gs_accel_binary_sha256'] = fake.fake_params(ROOT, 1, None)['screens']['gs_accel_binary_sha256']
+        return dict(params, screens=dict(sc, gs_backend=name))
+
+    def params_for(c, pins):
+        return backend(fake.fake_params(ROOT, c, pins), filled if pins else opened)
+    run = make_runner(tmp_path, fake.Scenario(), params_for=params_for)
+    _pins_stop(run, "change ['screens'] outside pins")
+    same = make_runner(tmp_path / 'control', fake.Scenario(),
+                       params_for=lambda c, pins: backend(fake.fake_params(ROOT, c, pins), opened))
+    assert drive(same) == 'closed'
+
+
+def test_review_open_refuses_a_missing_source_repo(tmp_path):
+    path = '/Users/jeryyu/Projects/catan-ai-loop/scripts/prepare_screen_clone.py'
+    run = make_runner(tmp_path, fake.Scenario(missing_paths={path}))
+    run.bind('open', 101)
+    assert run.run() == 'stopped' and 'source_repo has no' in lines(run)[-2]
+    assert run.executor.started == [] and not (run.dir / 'plan.json').exists()

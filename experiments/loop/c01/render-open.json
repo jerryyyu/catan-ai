@@ -3,20 +3,20 @@
  "cycle": 1,
  "phase": "open",
  "draft": true,
- "template_lock_version": 2,
+ "template_lock_version": 4,
  "template_sha256": {
-  "templates/plan.template.json": "d9cc7074d807c80c1c3e99f06dfeae766e517afd3275b695d818d5f0b64989c5",
+  "templates/plan.template.json": "382f177098c21683a4c08233496fbe378dde8ff0dcc53d6547b5afc578156aff",
   "templates/datagen.template.json": "6e69ea05bb6afb494dc6e222a633674c7727cde113c8ca0430a33b7ddd5ff592",
-  "templates/value.template.json": "2201b9031f68d28a66fd78c864e540ed7370f3c91c44c10350281fa769adb1d0",
-  "templates/head.template.json": "c31dd25ff160eec97e4b6a8f8f40349789cd18fda9b607be01112bdde545a550",
-  "templates/dev.template.json": "5e8336b7c6acfe8bca70f65245459ec806d11e7d01f1ff1340571c8af3d972fa",
-  "templates/heldout.template.json": "b56b20c16e473af45745b9a12d859fe76c6a445da64757294af1e772409848e0",
+  "templates/value.template.json": "24c5380cce491c66f75a29cf28e1afd8ac4b9a86b64808adac2cb5aff40489da",
+  "templates/head.template.json": "59d785879a857c5ccb9235164395fc4de4cbc63b696fd2c0ca1b1e526e008dd0",
+  "templates/dev.template.json": "8237a49c09e11f1ae0a315ae44b70cfcb4c1dc332dbcf840d813660cf79fe4bb",
+  "templates/heldout.template.json": "83d914c49cb0879e0a01079994d3be28d8b248e6c8620115a39641595bfe9389",
   "seed-plan.json": "e5fc73b3776082bb24dac0ba1d828c9c96dba631fbb77837ffea72e2d4ae4265"
  },
- "params_sha256": "ff385094854861b451afe4c3f14b0cbb202ba524dee9091028986b5f180870f2",
+ "params_sha256": "e9345263e862fc77955e61680b6a6488199025df8fcda3f9eefaa12a9f29057c",
  "outputs_sha256": {
-  "experiments/loop/c01/loop-c01-plan.json": "ce4c67f6116449cbab982e6af2fdf703883cd0edcc4f0c832e421c037a124eb0",
-  "experiments/loop/c01/loop-c01-value.json": "01b1eccd325f6a59fbf16ba10346fef247e15c32cc07f3e2566779cebd5a3390",
-  "experiments/loop/c01/loop-c01-head.json": "56d669b84be7f5ab1259650907ca2d1a3a2625b9cd5f4956ee2c536b900250ca"
+  "experiments/loop/c01/loop-c01-plan.json": "b4280d152b8e44671fab2ff88f66d48229a6765e2ff0536c6a1f1f9d42680a6d",
+  "experiments/loop/c01/loop-c01-value.json": "44e7bb408bcd0dfc9af14bb3d35b2712b187eeccaf36d9b5d60e1f9aee31c901",
+  "experiments/loop/c01/loop-c01-head.json": "6165ebc05d0fddf225dd6f8a189b660759e6be113391046a4127220351ee5b67"
  }
 }

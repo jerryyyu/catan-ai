@@ -39,6 +39,9 @@ ALWAYS_REQUIRED = ('value_tiles_va_t9', 'value_tiles_va_t12s', 'u158')
 CATANRL_DEFAULT_VARIANT = 'openhex-v2-tight-batch'
 CATANRL_SEAT = 'plugin:tools.openhex.catanrl:make'
 GOODSETTLER_SEAT = 'plugin:tools.openhex.goodsettler:make'
+GOODSETTLER_ACCEL_SEAT = 'plugin:tools.openhex.goodsettler_accel:make'
+ACCEL_QUALIFIED = 'tools/openhex/goodsettler_accel_qualified.json'
+ACCEL_BUILD = 'runs/goodsettler-accel-v1'   # tools/openhex/goodsettler_accel.DEFAULT_BUILD, relative to the clone
 STEM_RE = re.compile(r'checkpoints/([A-Za-z0-9_.-]+?)(?:\.npz|\.meta\.json)?(?=["\s:,)]|$)')
 
 
@@ -102,7 +105,54 @@ def catanrl_variants(config) -> list[str]:
 
 
 def uses_goodsettler(config) -> bool:
-    return any(s == GOODSETTLER_SEAT or s.startswith(GOODSETTLER_SEAT + ':') for s in seat_specs(config))
+    """Any GoodSettler seat, PyTorch or accel: both need the pinned GoodSettler home in runs/external."""
+    return any(s == seat or s.startswith(seat + ':') for s in seat_specs(config)
+               for seat in (GOODSETTLER_SEAT, GOODSETTLER_ACCEL_SEAT))
+
+
+def uses_goodsettler_accel(config) -> bool:
+    return any(s == GOODSETTLER_ACCEL_SEAT or s.startswith(GOODSETTLER_ACCEL_SEAT + ':') for s in seat_specs(config))
+
+
+def accel_build(clone: Path, source: Path | None, config) -> dict:
+    """Link (``source`` given) or verify the accel GoodSettler build a config seats: the declared
+    ``goodsettler_accel_runtime`` binary must have a PASS record in the clone's goodsettler_accel_qualified.json with the
+    declared C++ source, that source must be the clone's goodsettler_accel.cpp, and the build's binary and receipt must
+    be exactly those digests."""
+    block = config.get('goodsettler_accel_runtime') or {}
+    want_bin, want_src = block.get('binary_sha256'), block.get('source_sha256')
+    if not all(isinstance(v, str) and len(v) == 64 for v in (want_bin, want_src)):
+        raise PrepareError('an accel GoodSettler config declares goodsettler_accel_runtime binary_sha256 and source_sha256')
+    records = json.loads((clone / ACCEL_QUALIFIED).read_text()).get('qualified') or []
+    rec = next((r for r in records if r.get('binary_sha256') == want_bin and r.get('verdict') == 'PASS'), None)
+    if rec is None or rec.get('accel_source_sha256') != want_src:
+        raise PrepareError(f'accel GoodSettler binary {want_bin[:16]} with source {want_src[:16]} has no PASS record in '
+                           f'{ACCEL_QUALIFIED}')
+    cpp = sha256(clone / 'tools/openhex/goodsettler_accel.cpp')
+    if cpp != want_src:
+        raise PrepareError(f'the clone\'s goodsettler_accel.cpp {cpp[:16]} is not the qualified source {want_src[:16]}')
+    dst = clone / ACCEL_BUILD
+    action = 'present'
+    if source is not None:
+        src = source / ACCEL_BUILD
+        if not src.exists():
+            raise PrepareError(f'{src} is missing (build the qualified accel GoodSettler in the source first)')
+        if dst.exists() or dst.is_symlink():
+            if dst.resolve() != src.resolve():
+                raise PrepareError(f'{dst} resolves to {dst.resolve()}, not {src.resolve()}')
+        else:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            os.symlink(src.resolve(), dst)
+            action = 'linked'
+    elif not dst.exists():
+        raise PrepareError(f'{dst} is missing')
+    binary = dst / ('libgoodsettler_accel.dylib' if sys.platform == 'darwin' else 'libgoodsettler_accel.so')
+    receipt = json.loads((dst / 'build.json').read_text()) if (dst / 'build.json').exists() else {}
+    got = sha256(binary) if binary.exists() else None
+    if got != want_bin or receipt.get('binary_sha256') != want_bin or receipt.get('source_sha256') != want_src:
+        raise PrepareError(f'{dst}: binary {str(got)[:16]} / receipt {str(receipt.get("binary_sha256"))[:16]} is not '
+                           f'the declared qualified build {want_bin[:16]}')
+    return {'build': str(dst.resolve()), 'binary_sha256': got, 'source_sha256': want_src, 'action': action}
 
 
 def required_stems(config) -> list[str]:
@@ -278,10 +328,15 @@ def goodsettler_identity(clone: Path) -> dict:
 
 
 def prepare(clone: Path, source: Path | None, config_path: str | None, ref: str | None = None,
-            python=sys.executable, write=True) -> dict:
-    """Copy, link and verify (``source`` given), or only verify what the clone already holds (``source=None``)."""
+            python=sys.executable, write=True, externals_source: Path | None = None) -> dict:
+    """Copy, link and verify (``source`` given), or only verify what the clone already holds (``source=None``).
+
+    ``externals_source`` (default ``source``): where the critics, external installs and the accel GoodSettler build
+    come from, so a clone made ``--from`` an earlier stage's clone (its trained checkpoints) still takes every
+    verified dependency from the artifact source, whatever the earlier stage's config needed."""
     clone = Path(clone).absolute()
     source = Path(source).absolute() if source else None
+    ext = Path(externals_source).absolute() if externals_source else source
     if source and clone.resolve() == source.resolve():
         raise PrepareError('--from must be a different worktree than the clone')
     if source:
@@ -302,9 +357,12 @@ def prepare(clone: Path, source: Path | None, config_path: str | None, ref: str 
         'schema': 'screen-clone-v1', 'clone': str(clone), 'source': str(source), 'head': head,
         'config': config_path, 'catanrl_variants': variants, 'goodsettler': goodsettler,
         'checkpoints': checkpoints(clone, source, config),
-        'critics': critics(clone, source, variants),
-        'externals': externals(clone, source, variants, goodsettler),
+        'externals_source': str(ext),
+        'critics': critics(clone, ext, variants),
+        'externals': externals(clone, ext, variants, goodsettler),
     }
+    if uses_goodsettler_accel(config):
+        manifest['goodsettler_accel'] = accel_build(clone, ext, config)
     manifest['identity'] = identities(clone, variants, goodsettler, python)
     status = git(clone, 'status', '--porcelain')
     if status:
@@ -324,9 +382,11 @@ def main(argv=None) -> int:
     ap.add_argument('--from', dest='source', type=Path, required=True, help='worktree holding verified artifacts')
     ap.add_argument('--config', help='experiments/<name>.json in the clone (selects seats and stems)')
     ap.add_argument('--ref', help='full 40-hex head the clone must be at (created there if absent)')
+    ap.add_argument('--externals-from', dest='externals_source', type=Path, default=None,
+                    help='worktree holding the verified critics, external installs and accel build (default --from)')
     args = ap.parse_args(argv)
     try:
-        manifest = prepare(args.clone, args.source, args.config, args.ref)
+        manifest = prepare(args.clone, args.source, args.config, args.ref, externals_source=args.externals_source)
     except (PrepareError, OSError, ValueError, KeyError) as error:
         print(f'prepare_screen_clone: REFUSED: {error}', file=sys.stderr)
         return 1

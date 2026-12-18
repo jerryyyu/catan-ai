@@ -23,6 +23,8 @@
  "control": "{{derived.best_seat_plugin}}",
  "goodsettler_backend": "{{screens.gs_backend}}",
  "goodsettler_backend_note": "pytorch = plugin:tools.openhex.goodsettler:make:uniform; accel = the C++ backend, refused by render unless tools/openhex/goodsettler_accel_qualified.json lists a qualified binary (docs/SCREEN_LAUNCH.md section 4). One backend for both arms.",
+ "goodsettler_accel_runtime": "{{derived.gs_accel_runtime}}",
+ "goodsettler_accel_runtime_note": "null for the pytorch backend. accel: the declared build (params screens.gs_accel_binary_sha256 and its PASS record's C++ source in tools/openhex/goodsettler_accel_qualified.json); openhex_arena.admit_goodsettler_accel and prepare_screen_clone.accel_build refuse any other binary.",
  "family": {
   "multiplicity_note": "Family of one per screen: the F-gs gate is the only gate.",
   "siblings": [

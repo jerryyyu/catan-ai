@@ -222,6 +222,7 @@ def context(root: Path, params: dict, plan_template: dict, phase: str, draft: bo
             raise LoopError(f'datagen.lineup_shares {shares}: one-seat GoodSettler tables (gs3) must be >= 25% of games')
         derived.update(lineup_cycle=sum(shares.values()), datagen_seat_plugin=seat_plugin(gen, factories, 'datagen'))
     derived.update(data_inputs(root, params, tag, cc, seeds, draft))
+    derived.update(recipes(params['train']))
     if phase == 'pins':
         pins = params.get('pins')
         if not pins:
@@ -231,15 +232,43 @@ def context(root: Path, params: dict, plan_template: dict, phase: str, draft: bo
         backend = sc.get('gs_backend', 'pytorch')
         if backend not in GS_SEATS:
             raise LoopError(f'gs_backend {backend!r} not in {sorted(GS_SEATS)}')
-        if backend == 'accel':
-            qual = root / GS_ACCEL_QUALIFIED
-            records = read_json(qual).get('qualified') if qual.exists() else None
-            if not records:
-                raise LoopError('gs_backend accel: no qualified binary in tools/openhex/goodsettler_accel_qualified.json')
         derived['gs_seat'] = GS_SEATS[backend]
+        derived['gs_accel_runtime'] = accel_runtime(root, sc) if backend == 'accel' else None
         if sc.get('control_bank') is not None and not (root / 'scripts' / 'control_bank.py').exists():
             raise LoopError('control_bank requested but scripts/control_bank.py (#493) is not on this tree')
     return {**params, 'seeds': seeds, 'derived': derived}
+
+
+def accel_runtime(root: Path, screens: dict) -> dict:
+    """The declared accel GoodSettler build: ``screens.gs_accel_binary_sha256`` must have a PASS record in
+    tools/openhex/goodsettler_accel_qualified.json; its C++ source digest comes from that record."""
+    want = screens.get('gs_accel_binary_sha256')
+    if not (isinstance(want, str) and HEX64.fullmatch(want)):
+        raise LoopError('gs_backend accel needs screens.gs_accel_binary_sha256 (the full qualified binary sha256)')
+    qual = root / GS_ACCEL_QUALIFIED
+    records = read_json(qual).get('qualified') if qual.exists() else None
+    rec = next((r for r in records or () if r.get('binary_sha256') == want and r.get('verdict') == 'PASS'), None)
+    if rec is None:
+        raise LoopError(f'gs_backend accel: binary {want[:16]} has no PASS record in {GS_ACCEL_QUALIFIED}')
+    return {'binary_sha256': want, 'source_sha256': rec['accel_source_sha256']}
+
+
+def recipes(train: dict) -> dict:
+    """The trainers' recipes with the cycle's one seed: ``train.seed`` becomes ``common.seed`` (value_stream seeds
+    torch, the epoch plan and the row shuffle from it) and the head recipe's ``seed``. A recipe that names its own
+    seed is a second, conflicting source and refuses."""
+    seed = train.get('seed')
+    if not isinstance(seed, int) or isinstance(seed, bool) or seed < 0:
+        raise LoopError(f'train.seed must be a non-negative integer, not {seed!r}')
+    out = {}
+    for key, name in (('recipe', 'common'), ('head_recipe', 'head_recipe')):
+        recipe = train.get(key)
+        if not isinstance(recipe, dict):
+            raise LoopError(f'train.{key} must be an object')
+        if 'seed' in recipe:
+            raise LoopError(f'train.{key}.seed conflicts with train.seed (the cycle declares one seed, train.seed)')
+        out[name] = {**copy.deepcopy(recipe), 'seed': seed}
+    return out
 
 
 def data_inputs(root: Path, params: dict, tag: str, cc: str, seeds: dict, draft: bool) -> dict:
@@ -311,8 +340,14 @@ def render(root, cycle: int, phase: str, draft: bool = False) -> dict:
     for name in DERIVED_FROM:
         if datagen or not name.startswith('datagen.'):
             mark(used, name, lookup(params, name))
+    if 'gs_accel_binary_sha256' in (params.get('screens') or {}):   # read by accel_runtime (pins phase)
+        if params['screens'].get('gs_backend') != 'accel':
+            raise LoopError('screens.gs_accel_binary_sha256 is only for gs_backend accel')
+        mark(used, 'screens.gs_accel_binary_sha256', params['screens']['gs_accel_binary_sha256'])
     if not datagen:
         used.add('datagen')
+    for name in ('train.recipe', 'train.head_recipe', 'train.seed'):   # consumed by recipes()
+        mark(used, name, lookup(params, name))
     if params['train'].get('cycle_roots') is not None:
         mark(used, 'train.cycle_roots', params['train']['cycle_roots'])
     for key, (name, when) in TEMPLATES.items():

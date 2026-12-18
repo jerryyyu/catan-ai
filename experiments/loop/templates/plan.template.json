@@ -304,11 +304,16 @@
         "--device",
         "mps",
         "--stream",
+        "--buffer-rows",
+        "{{train.stream_window_rows}}",
+        "--require-all-rows",
         "{{derived.value_pin_args}}"
        ],
        "requires_flags": [
         "--stream",
-        "--pin-root"
+        "--pin-root",
+        "--buffer-rows",
+        "--require-all-rows"
        ],
        "help_argv": [
         "{{hosts.ultra.uv_python}}",
@@ -482,11 +487,14 @@
         "{{hosts.ultra.clone_root}}/{{derived.tag}}-pins",
         "--from",
         "{{hosts.ultra.clone_root}}/{{derived.tag}}-open",
+        "--externals-from",
+        "{{hosts.ultra.artifact_source}}",
         "--config",
         "experiments/loop/{{derived.cc}}/{{derived.tag}}-dev.json",
         "--ref",
         "{{run.head}}"
-       ]
+       ],
+       "note": "Checkpoints (the cycle's trained value net) come --from the open clone; critics, external installs (GoodSettler home) and the accel build come --externals-from the artifact source, since the open clone was prepared for the value config only."
       }
      ]
     },

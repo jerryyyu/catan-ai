@@ -38,7 +38,9 @@ Gate (fixed before any result; ``head.template.json``): ``value_identity`` (the 
 unchanged and probe logits equal the training-time probe bit for bit) and ``search_agreement`` (top-1 first move
 of the head vs the search's choice on test-split decisions minus the u158 prior's top-1 on the same decisions;
 game-clustered percentile bootstrap, 4,000 draws, seed 17207; PASS when point >= 0 and the two-sided 95% lower
-bound > 0). Teacher agreement is reported.
+bound > 0). Both the head and the prior are scored over the original searched plans only: teacher plans contribute
+nothing, also inside a first-move group they share with searched plans (``group_logits(searched_only=True)``).
+Teacher targets still train the head; teacher agreement and the full-menu search agreement are reported separately.
 """
 import argparse
 import gzip
@@ -201,7 +203,7 @@ class Menus:
 
     FIELDS = ('row_x', 'row_plan', 'row_w', 'plan_group', 'group_decision', 'group_target', 'game', 'dkey',
               'chosen_group', 'teacher_group', 'prior_group', 'source', 'row_start', 'row_len', 'plan_start',
-              'plan_len', 'group_start', 'group_len')
+              'plan_len', 'group_start', 'group_len', 'plan_teacher')
 
     def __init__(self, **kw):
         for f in self.FIELDS:
@@ -233,7 +235,8 @@ class Menus:
                      teacher_group=np.where(self.teacher_group[dec] >= 0, self.teacher_group[dec] - self.group_start[dec] + new_gs, -1),
                      prior_group=np.where(self.prior_group[dec] >= 0, self.prior_group[dec] - self.group_start[dec] + new_gs, -1),
                      source=self.source[dec], row_start=new_rs, row_len=self.row_len[dec], plan_start=new_ps,
-                     plan_len=self.plan_len[dec], group_start=new_gs, group_len=self.group_len[dec])
+                     plan_len=self.plan_len[dec], group_start=new_gs, group_len=self.group_len[dec],
+                     plan_teacher=self.plan_teacher[plans])
 
     @staticmethod
     def concat(parts):
@@ -247,7 +250,7 @@ class Menus:
             acc['plan_group'].append(m.plan_group + off['g'])
             acc['group_decision'].append(m.group_decision + sum(len(a) for a in acc['game']))
             acc['group_target'].append(m.group_target)
-            for f in ('game', 'dkey', 'source', 'row_len', 'plan_len', 'group_len'):
+            for f in ('game', 'dkey', 'source', 'row_len', 'plan_len', 'group_len', 'plan_teacher'):
                 acc[f].append(getattr(m, f))
             for f in ('chosen_group', 'teacher_group', 'prior_group'):
                 v = getattr(m, f)
@@ -370,7 +373,8 @@ def build_menus(arrays, temperature):
                  game=(dk[kept_dec] >> 16), dkey=dk[kept_dec], chosen_group=chosen_group,
                  teacher_group=teacher_group, prior_group=prior_group, source=source[kept_dec],
                  row_start=np.cumsum(row_len) - row_len, row_len=row_len, plan_start=np.cumsum(plan_len) - plan_len,
-                 plan_len=plan_len, group_start=np.cumsum(group_len) - group_len, group_len=group_len, stats=stats)
+                 plan_len=plan_len, group_start=np.cumsum(group_len) - group_len, group_len=group_len,
+                 plan_teacher=teacher[plans], stats=stats)
 
 
 # ------------------------------------------------------------------------------------------------ trunk
@@ -462,8 +466,12 @@ def make_head(torch, d):
     return nn.Sequential(nn.Linear(d, d), nn.GELU(), nn.Linear(d, 1))
 
 
-def group_logits(torch, head, feats, m, device):
-    """First-move logits of menus ``m`` (plan score = weighted mean row score; group = logsumexp of its plans)."""
+def group_logits(torch, head, feats, m, device, searched_only=False):
+    """First-move logits of menus ``m`` (plan score = weighted mean row score; group = logsumexp of its plans).
+
+    ``searched_only``: the logsumexp runs over the original searched plans only (teacher plans contribute nothing,
+    also inside a group they share with searched plans; a teacher-only group is -inf). The gate's paired search
+    agreement scores the head this way, on the same plan sets as the u158 prior; training uses the full menu."""
     scores = head(torch.from_numpy(np.asarray(feats[m.row_x], np.float32)).to(device)).squeeze(-1)
     rp = torch.from_numpy(m.row_plan).to(device)
     w = torch.from_numpy(m.row_w).to(device)
@@ -473,6 +481,13 @@ def group_logits(torch, head, feats, m, device):
     plan = num / den
     pg = torch.from_numpy(m.plan_group).to(device)
     n_groups = len(m.group_target)
+    if searched_only:
+        keep = torch.from_numpy(~np.asarray(m.plan_teacher, bool)).to(device)
+        plan = torch.where(keep, plan, torch.full_like(plan, -torch.inf))
+        peak = torch.full((n_groups,), -torch.inf, device=device).scatter_reduce(0, pg, plan, reduce='amax').detach()
+        safe = torch.where(torch.isfinite(peak), peak, torch.zeros_like(peak))
+        acc = torch.zeros(n_groups, device=device).index_add(0, pg, (plan - safe[pg]).exp())
+        return acc.log() + safe
     peak = torch.full((n_groups,), -torch.inf, device=device).scatter_reduce(0, pg, plan, reduce='amax').detach()
     acc = torch.zeros(n_groups, device=device).index_add(0, pg, (plan - peak[pg]).exp())
     return acc.log() + peak
@@ -715,7 +730,7 @@ def evaluate(torch, head, store, keys, device, select):
     """CE and top-1 agreements over the decisions ``select(menus)`` of ``keys``; per-decision hits for the gate."""
     head.eval()
     ce = n = 0.
-    hits = {k: [] for k in ('game', 'search', 'teacher', 'prior', 'head_prior')}
+    hits = {k: [] for k in ('game', 'search', 'search_full_menu', 'teacher', 'prior', 'head_prior')}
     with torch.no_grad():
         for rk in keys:
             m, feats = store.get(rk)
@@ -728,16 +743,19 @@ def evaluate(torch, head, store, keys, device, select):
                 lg = group_logits(torch, head, feats, c, device)
                 ce += float(soft_ce(torch, lg, c, device)) * len(c)
                 n += len(c)
-                pick = top1(lg.cpu().numpy(), c)
+                pick = top1(lg.cpu().numpy(), c)   # full menu (teacher plans included): diagnostics
+                searched = top1(group_logits(torch, head, feats, c, device, searched_only=True).cpu().numpy(), c)
                 hits['game'].append(c.game)
-                hits['search'].append(pick == c.chosen_group)
+                hits['search'].append(searched == c.chosen_group)
+                hits['search_full_menu'].append(pick == c.chosen_group)
                 hits['teacher'].append(np.where(c.teacher_group >= 0, pick == c.teacher_group, -1))
                 hits['prior'].append(np.where(c.prior_group >= 0, (c.prior_group == c.chosen_group), -1))
-                hits['head_prior'].append(np.where(c.prior_group >= 0, pick == c.chosen_group, -1))
+                hits['head_prior'].append(np.where(c.prior_group >= 0, searched == c.chosen_group, -1))
     head.train()
     cat = {k: np.concatenate(v) if v else np.zeros(0) for k, v in hits.items()}
     teach = cat['teacher'][cat['teacher'] >= 0]
     return {'ce': ce / max(1, n), 'decisions': int(n), 'top1_search': float(cat['search'].mean()) if n else None,
+            'top1_search_full_menu': float(cat['search_full_menu'].mean()) if n else None,
             'top1_teacher': float(teach.mean()) if len(teach) else None, 'teacher_decisions': int(len(teach)),
             'hits': cat}
 
@@ -799,7 +817,8 @@ def gate(args, cfg):
     paired = h['head_prior'] >= 0
     diff = h['head_prior'][paired].astype(float) - h['prior'][paired].astype(float)
     boot = cluster_bootstrap(diff, h['game'][paired]) if len(diff) else None
-    agreement = {'metric': 'top-1 first move vs the search choice, head minus u158 prior, on decisions with a prior',
+    agreement = {'metric': 'top-1 first move vs the search choice, head minus u158 prior, on decisions with a prior; both '
+                           'scored over the original searched plans only (teacher plans excluded, also within groups)',
                  'head_top1': float(h['head_prior'][paired].mean()) if len(diff) else None,
                  'prior_top1': float(h['prior'][paired].mean()) if len(diff) else None,
                  'prior_masked_decisions': int((~paired).sum()), **(boot or {})}
