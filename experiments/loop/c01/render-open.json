@@ -3,21 +3,20 @@
  "cycle": 1,
  "phase": "open",
  "draft": true,
- "template_lock_version": 1,
+ "template_lock_version": 2,
  "template_sha256": {
-  "templates/plan.template.json": "1a5a93bf82eb17e31057530e1b74dca953edbb77a5f4645b8258eaef297ea55b",
+  "templates/plan.template.json": "d9cc7074d807c80c1c3e99f06dfeae766e517afd3275b695d818d5f0b64989c5",
   "templates/datagen.template.json": "6e69ea05bb6afb494dc6e222a633674c7727cde113c8ca0430a33b7ddd5ff592",
-  "templates/value.template.json": "6e05c75c06db5ac9a4398f886c97c20499d8b3c43cca224fa889ff2d57d1d640",
-  "templates/head.template.json": "76a014f311a34dcbaeb3132091c0de82937f1f7b080707822439ed63b9b95663",
+  "templates/value.template.json": "2201b9031f68d28a66fd78c864e540ed7370f3c91c44c10350281fa769adb1d0",
+  "templates/head.template.json": "c31dd25ff160eec97e4b6a8f8f40349789cd18fda9b607be01112bdde545a550",
   "templates/dev.template.json": "5e8336b7c6acfe8bca70f65245459ec806d11e7d01f1ff1340571c8af3d972fa",
   "templates/heldout.template.json": "b56b20c16e473af45745b9a12d859fe76c6a445da64757294af1e772409848e0",
   "seed-plan.json": "e5fc73b3776082bb24dac0ba1d828c9c96dba631fbb77837ffea72e2d4ae4265"
  },
- "params_sha256": "5747bdff938d425f8f8c0f1542b9bf3bc0b8e6bd6a68720aa445dff44f96b7ba",
+ "params_sha256": "ff385094854861b451afe4c3f14b0cbb202ba524dee9091028986b5f180870f2",
  "outputs_sha256": {
-  "experiments/loop/c01/loop-c01-plan.json": "3ac507346ddbaed3bd0ea22894156f8d893f0561b7d6c861d14a02092cdd36b4",
-  "experiments/loop/c01/loop-c01-datagen.json": "eded67ca793e0e891732b8043df6f33f4e29049b83666b22f51cca232870263c",
-  "experiments/loop/c01/loop-c01-value.json": "f0fee488412c14056d0b38cdb0e010f3928f00d7ab915e3bbe9f5b017f34a397",
-  "experiments/loop/c01/loop-c01-head.json": "1cf961445dcb403c9e2f372ecf32bfcb252c389a2fc1f924eed1363125e9a10e"
+  "experiments/loop/c01/loop-c01-plan.json": "ce4c67f6116449cbab982e6af2fdf703883cd0edcc4f0c832e421c037a124eb0",
+  "experiments/loop/c01/loop-c01-value.json": "01b1eccd325f6a59fbf16ba10346fef247e15c32cc07f3e2566779cebd5a3390",
+  "experiments/loop/c01/loop-c01-head.json": "56d669b84be7f5ab1259650907ca2d1a3a2625b9cd5f4956ee2c536b900250ca"
  }
 }

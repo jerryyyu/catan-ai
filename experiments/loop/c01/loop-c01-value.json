@@ -33,18 +33,25 @@
    "declaration": "value-data-v3-catanrl-tiles-all.json",
    "validation_games": 0
   },
-  "r19_500k": {
-   "shards": "value-data-r19-500k",
+  "r19_500k_ultra": {
+   "shards": "value-data-r19-500k-ultra",
    "declaration": "value-data-r19-500k.json",
-   "pin": null
+   "host": "ultra",
+   "pin": {
+    "done_sha256": null
+   }
+  },
+  "r19_500k_mini": {
+   "shards": "value-data-r19-500k-mini",
+   "declaration": "value-data-r19-500k.json",
+   "host": "mini",
+   "pin": {
+    "done_sha256": null
+   }
   }
  },
- "new_root": {
-  "name": "loop-c01",
-  "shards": "loop-c01-datagen",
-  "declaration": "loop/c01/loop-c01-datagen.json",
-  "pin": "bound at launch: --pin-root loop-c01=<sha256 of the sealed MERGED.json> (the runner reads it from the sealed datagen receipt; the trainer refuses any other)"
- },
+ "new_root": null,
+ "new_root_note": "This cycle's generated root (loop-c01-datagen, bound at launch by --pin-root to the sealed MERGED.json), or null when the cycle generates no data (params datagen null: it trains on train.roots, its cycle_roots standing in for the new data in the gate).",
  "roots_note": "Every sealed root of every earlier loop cycle (whatever its cycle's verdict: a FAILed candidate's data still feeds the next cycle) plus the pre-loop v3 roots, each pinned by arrays/DONE sha256 in params.train.roots.",
  "storage": "compact-u8f16",
  "streaming": {
@@ -78,20 +85,22 @@
   "tests": {
    "new_test": {
     "roots": [
-     "loop-c01"
+     "r19_500k_ultra",
+     "r19_500k_mini"
     ],
     "auc_lcb_gt": -0.005,
-    "note": "this cycle's test split (seeds.datagen_split.test), every seat and lineup"
+    "note": "this cycle's data (the new root, or params train.cycle_roots), test split, every seat and lineup"
    },
    "gs_table": {
     "roots": [
-     "loop-c01"
+     "r19_500k_ultra",
+     "r19_500k_mini"
     ],
     "lineups": [
      "gs3"
     ],
     "auc_point_gt": 0.0,
-    "note": "this cycle's one-seat GoodSettler tables (lineup gs3) of the test split, every seat"
+    "note": "this cycle's data (the new root, or params train.cycle_roots): one-seat GoodSettler tables (lineup gs3) of the test split, every seat"
    },
    "fixed": {
     "roots": [
@@ -111,14 +120,26 @@
   "tests_note": "Machine-readable for value_stream_gate.py (#540): roots (root names; the new root is new_root.name), optional lineups (producer lineup names), and auc_lcb_gt (paired AUC difference, one-sided 1st-percentile lower bound must exceed it) or auc_point_gt (the point difference must exceed it)."
  },
  "seeds": {
-  "train": [
-   40000000,
-   95000
-  ],
-  "test": [
-   40285000,
-   5000
-  ]
+  "r19_500k_ultra": {
+   "train": [
+    22000000,
+    418000
+   ],
+   "test": [
+    22418000,
+    22000
+   ]
+  },
+  "r19_500k_mini": {
+   "train": [
+    22440000,
+    57000
+   ],
+   "test": [
+    22497000,
+    3000
+   ]
+  }
  },
  "memory": "Streaming: resident memory bounded by the shuffle window and the model, not the corpus (t16v3 in memory peaked ~66.5 GB on 28M rows).",
  "note": "Weights stay local; only metadata and sha256 are committed (pin-fill commit)."

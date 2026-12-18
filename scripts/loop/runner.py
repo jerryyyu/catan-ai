@@ -326,6 +326,10 @@ class Runner:
     def head_enabled(self, state) -> bool:
         return bool(state.get('head_enabled'))
 
+    def datagen_enabled(self, state) -> bool:
+        """False only for a cycle whose sealed plan has no datagen stage (it trains on its declared roots)."""
+        return state.get('datagen_enabled', True)
+
     # ---------------------------------------------------------------------------------------- review
     def bind(self, gate: str, pr: int):
         state = self.load()
@@ -366,6 +370,7 @@ class Runner:
             if hasattr(self.executor, 'set_hosts'):
                 self.executor.set_hosts(plan['hosts'])
             state['head_enabled'] = bool(params['train']['head'])
+            state['datagen_enabled'] = 'datagen' in plan['stages']
             state['head_screen'] = bool(params['train']['head_screen'])
             state['params_open_sha256'] = manifest['params_sha256']
             state['best'] = {'arm': params['best']['arm'], 'seat': params['best']['seat'],
@@ -826,7 +831,7 @@ class Runner:
         if verdict.outcome == 'PASS':
             candidate = dict(state['candidate'], release=str(self.dir / 'release.json'))
         record = machine.close_record(self.cycle, outcomes, self.head_enabled(state), state.get('best'), candidate,
-                                      data_root)
+                                      data_root, self.datagen_enabled(state))
         write_new(self.dir / 'closed.json', record)
         if state.get('params_open'):
             proposal = propose.propose(state['params_open'], record, candidate)
@@ -852,7 +857,7 @@ class Runner:
             while True:
                 if self.held():
                     raise Held(f'hold file {self.root / "hold"}')
-                step = machine.decide(self.outcomes(state), self.head_enabled(state))
+                step = machine.decide(self.outcomes(state), self.head_enabled(state), self.datagen_enabled(state))
                 if isinstance(step, machine.Close):
                     self.close(state, step)
                     self.log(f'QUEUE DONE {self.tag}')

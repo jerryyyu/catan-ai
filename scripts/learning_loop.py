@@ -9,7 +9,7 @@
     learning_loop.py status  --root R [--stale-min M]
     learning_loop.py pause   --root R [--now]                                  # stop at the next boundary / shard
     learning_loop.py resume  --root R --cycle K                                # lift our holds, then rerun `run`
-    learning_loop.py dry-run [--root DIR] [--cycles N] [--outcomes dev=FAIL,...] [--no-head]
+    learning_loop.py dry-run [--root DIR] [--cycles N] [--outcomes dev=FAIL,...] [--no-head] [--no-datagen]
 
 Exit codes: 0 closed or dry run ok, 3 awaiting a review, 4 held, 1 stopped (refusal), 2 usage.
 The log's terminal lines are ``QUEUE DONE loop-cKK`` (cycle closed) or ``QUEUE STOPPED loop-cKK``.
@@ -65,8 +65,8 @@ def cmd_seeds(args):
         print(json.dumps({'reserved': [plan['range_first'], plan['range_last']], 'intrusions': bad}, indent=1))
         return 1 if bad else 0
     params = read_json(ROOT / render.params_path(args.cycle))
-    dg, sc = params['datagen'], params['screens']
-    print(json.dumps(seedplan.assign(plan, args.cycle, train_games=dg['train_games'], test_games=dg['test_games'],
+    dg, sc = params['datagen'] or {}, params['screens']
+    print(json.dumps(seedplan.assign(plan, args.cycle, train_games=dg.get('train_games'), test_games=dg.get('test_games'),
                                      dev_seeds=sc['dev_seeds'], heldout_seeds=sc['heldout_seeds']), indent=1))
     return 0
 
@@ -142,7 +142,11 @@ def cmd_dry_run(args):
         proposal = root / 'cycles' / f'c{cycle - 1:02d}' / f'proposed-c{cycle:02d}.params.json'
         if cycle > 1 and proposal.exists():  # the next cycle declares exactly what the last one proposed
             declared = read_json(proposal)
+            if declared.get('datagen') is None:   # after a cycle without datagen, the next PR declares one
+                declared['datagen'] = json.loads(json.dumps(fake.GENERIC_DATAGEN))
             tree.params_for = lambda c, pins, declared=declared: dict(declared, pins=pins)
+        if args.no_datagen and cycle == 1:   # cycle 1 as declared: trains on its pinned host roots
+            tree.params_for = lambda c, pins: fake.fake_params(ROOT, c, pins, datagen=False)
         if args.no_head:
             base = tree.params_for
             tree.params_for = lambda c, pins, base=base: _no_head(base(c, pins))
@@ -204,6 +208,7 @@ def parser():
     s.add_argument('--cycles', type=int, default=2)
     s.add_argument('--outcomes', default='')
     s.add_argument('--no-head', action='store_true')
+    s.add_argument('--no-datagen', action='store_true', help='cycle 1 as declared (no datagen stage)')
     return p
 
 

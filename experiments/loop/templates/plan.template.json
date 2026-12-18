@@ -261,6 +261,27 @@
    "review": "open",
    "steps": [
     {
+     "name": "prepare",
+     "jobs": [
+      {
+       "host": "ultra",
+       "cwd": "{{hosts.ultra.home}}",
+       "argv": [
+        "{{hosts.ultra.uv_python}}",
+        "{{hosts.ultra.source_repo}}/scripts/prepare_screen_clone.py",
+        "{{hosts.ultra.clone_root}}/{{derived.tag}}-open",
+        "--from",
+        "{{hosts.ultra.artifact_source}}",
+        "--config",
+        "experiments/loop/{{derived.cc}}/{{derived.tag}}-value.json",
+        "--ref",
+        "{{run.head}}"
+       ]
+      }
+     ],
+     "note": "Idempotent (prepare_screen_clone requires HEAD == --ref when the clone exists): a datagen cycle made the clone already; a cycle without datagen makes it here."
+    },
+    {
      "name": "train",
      "jobs": [
       {
@@ -283,8 +304,7 @@
         "--device",
         "mps",
         "--stream",
-        "--pin-root",
-        "{{derived.tag}}={{run.datagen_pin}}"
+        "{{derived.value_pin_args}}"
        ],
        "requires_flags": [
         "--stream",
@@ -364,7 +384,7 @@
         "--runs",
         "{{hosts.ultra.rank}}",
         "--search-records",
-        "{{hosts.ultra.rank}}/{{derived.tag}}-datagen",
+        "{{derived.search_records}}",
         "--trunk-run",
         "{{hosts.ultra.rank}}/{{derived.tag}}-value-a{{run.train_value_attempt}}",
         "--out",

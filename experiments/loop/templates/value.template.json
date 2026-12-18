@@ -9,12 +9,8 @@
  "init": "{{train.init}}",
  "init_note": "The served/best value net of params best.seat (shengji RT2 -> RT4 -> RT5: each generation warm-starts from the model that produced the new rows). The trainer refuses an init whose sha256 differs from init.pt_sha256.",
  "roots": "{{train.roots}}",
- "new_root": {
-  "name": "{{derived.tag}}",
-  "shards": "{{derived.tag}}-datagen",
-  "declaration": "loop/{{derived.cc}}/{{derived.tag}}-datagen.json",
-  "pin": "bound at launch: --pin-root {{derived.tag}}=<sha256 of the sealed MERGED.json> (the runner reads it from the sealed datagen receipt; the trainer refuses any other)"
- },
+ "new_root": "{{derived.new_root}}",
+ "new_root_note": "This cycle's generated root ({{derived.tag}}-datagen, bound at launch by --pin-root to the sealed MERGED.json), or null when the cycle generates no data (params datagen null: it trains on train.roots, its cycle_roots standing in for the new data in the gate).",
  "roots_note": "Every sealed root of every earlier loop cycle (whatever its cycle's verdict: a FAILed candidate's data still feeds the next cycle) plus the pre-loop v3 roots, each pinned by arrays/DONE sha256 in params.train.roots.",
  "storage": "compact-u8f16",
  "streaming": {
@@ -36,21 +32,17 @@
   "control": "{{train.init.arm}} (the init net, i.e. the best seat's value net, on the same rows)",
   "tests": {
    "new_test": {
-    "roots": [
-     "{{derived.tag}}"
-    ],
+    "roots": "{{derived.cycle_roots}}",
     "auc_lcb_gt": -0.005,
-    "note": "this cycle's test split (seeds.datagen_split.test), every seat and lineup"
+    "note": "this cycle's data (the new root, or params train.cycle_roots), test split, every seat and lineup"
    },
    "gs_table": {
-    "roots": [
-     "{{derived.tag}}"
-    ],
+    "roots": "{{derived.cycle_roots}}",
     "lineups": [
      "gs3"
     ],
     "auc_point_gt": 0.0,
-    "note": "this cycle's one-seat GoodSettler tables (lineup gs3) of the test split, every seat"
+    "note": "this cycle's data (the new root, or params train.cycle_roots): one-seat GoodSettler tables (lineup gs3) of the test split, every seat"
    },
    "fixed": {
     "roots": "{{train.gate_fixed_roots}}",
@@ -66,7 +58,7 @@
   "bar_justification": "Non-inferiority on every test root at the T15/T16/v3 margin (-0.005 AUC) plus a positive point lift on the GS-table rows: the loop's target table. A FAIL closes the cycle (no screen); its data still carries.",
   "tests_note": "Machine-readable for value_stream_gate.py (#540): roots (root names; the new root is new_root.name), optional lineups (producer lineup names), and auc_lcb_gt (paired AUC difference, one-sided 1st-percentile lower bound must exceed it) or auc_point_gt (the point difference must exceed it)."
  },
- "seeds": "{{seeds.datagen_split}}",
+ "seeds": "{{derived.data_seeds}}",
  "memory": "{{train.memory_note}}",
  "note": "Weights stay local; only metadata and sha256 are committed (pin-fill commit)."
 }

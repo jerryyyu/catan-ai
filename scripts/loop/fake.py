@@ -172,8 +172,19 @@ class FakeReview:
         return [f'Codex {verdict} at {self.heads[pr]}']
 
 
-def fake_params(source_root: Path, cycle: int, pins: dict | None) -> dict:
-    """The templated cycle-1 params made launchable for the dry run: status declared and every null filled."""
+# A generic generating cycle's datagen block (cycle 1 as first templated, before it was declared to train on the
+# existing 500k instead): the dry run and the machinery tests exercise the datagen path with it.
+GENERIC_DATAGEN = {
+    'train_games': 95000, 'test_games': 5000, 'shard_games': 5000, 'stride': 1,
+    'lineup_shares': {'self': 5, 'gs3': 3, 'mix_gs2': 1, 'mix_crl2': 1}, 'search': {'kind': 'default'},
+    'session_hours': 10, 'host_cycle': 9,
+    'hosts': {'ultra': {'slots': [0, 1, 2, 3, 4, 5, 6], 'workers': 28}, 'mini': {'slots': [7, 8], 'workers': 6}}}
+
+
+def fake_params(source_root: Path, cycle: int, pins: dict | None, datagen: bool = True) -> dict:
+    """The templated cycle-1 params made launchable for the dry run: status declared and every null filled.
+    ``datagen`` True: a generating cycle (``GENERIC_DATAGEN``, no ``cycle_roots``); False: cycle 1 as declared
+    (no datagen; it trains on its pinned host roots)."""
     params = read_json(source_root / render.params_path(1))
     params.update(name=f'loop-c{cycle:02d}', cycle=cycle, status='declared')
     for host in ('ultra', 'mini'):
@@ -182,6 +193,11 @@ def fake_params(source_root: Path, cycle: int, pins: dict | None) -> dict:
     for root in params['train']['roots'].values():
         if 'pin' in root and root['pin'] is None:
             root['pin'] = {'arrays_sha256': 'd' * 64, 'done_sha256': 'c' * 64}
+        elif isinstance(root.get('pin'), dict) and root['pin'].get('done_sha256', 0) is None:
+            root['pin']['done_sha256'] = 'c' * 64
+    if datagen:
+        params['datagen'] = json.loads(json.dumps(GENERIC_DATAGEN))
+        params['train'].pop('cycle_roots', None)
     params['pins'] = pins
     return params
 
@@ -218,6 +234,11 @@ class FakeTree:
             pins = self.pins_for(self.cycle)
             params = self.params_for(self.cycle, pins)
             (tmp / render.params_path(self.cycle)).write_text(json.dumps(params, indent=1) + '\n')
+            for spec in params['train']['roots'].values():   # host roots' declarations (render reads their splits)
+                if spec.get('host'):
+                    rel = Path('experiments') / spec['declaration']
+                    (tmp / rel).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(self.source / rel, tmp / rel)
             render.write(tmp, render.render(tmp, self.cycle, 'open'))
             if pins:
                 render.write(tmp, render.render(tmp, self.cycle, 'pins'))

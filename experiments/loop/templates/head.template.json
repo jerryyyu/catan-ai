@@ -8,10 +8,26 @@
  "enabled": "{{train.head}}",
  "screened": "{{train.head_screen}}",
  "screened_note": "When false the head trains and is gated offline (evidence), but the candidate seat never carries it: no reviewed seat factory serves a prior yet (plan template seat_factories). The state machine's composition rule reads the same flag.",
- "arms": {"{{train.head_arm}}": {"trunk": "frozen", "trunk_from": "{{train.value_arm}} of this cycle", "data": "{{derived.tag}}-datagen search records (train split)", "recipe": "{{train.head_recipe}}"}},
+ "search_roots": "{{derived.search_roots}}",
+ "search_roots_note": "null for a cycle that generates its data (one MERGED root). Otherwise the cycle's per-host roots {name: {shards, declaration, host, pin}}: search_head binds each (host identity, exact host split, pinned DONE.json, disjoint seeds, stems per root) and refuses any other --search-records.",
+ "arms": {
+  "{{train.head_arm}}": {
+   "trunk": "frozen",
+   "trunk_from": "{{train.value_arm}} of this cycle",
+   "data": "this cycle's search records (plan train_head --search-records: the new root, or the declared search_roots), train split",
+   "recipe": "{{train.head_recipe}}"
+  }
+ },
  "gate": {
-  "value_identity": {"metric": "every value parameter torch.equal to the trunk and probe logits bit-identical", "pass": "parameters_equal and probe_logits_equal"},
-  "search_agreement": {"metric": "top-1 first move of the head vs the search's final choice on contested test-split decisions, minus the current prior's top-1 on the same sets", "cluster": "game, percentile bootstrap 4,000 draws seed 17207", "pass": "point >= 0 and two-sided 95% lower bound > 0"},
+  "value_identity": {
+   "metric": "every value parameter torch.equal to the trunk and probe logits bit-identical",
+   "pass": "parameters_equal and probe_logits_equal"
+  },
+  "search_agreement": {
+   "metric": "top-1 first move of the head vs the search's final choice on contested test-split decisions, minus the current prior's top-1 on the same sets",
+   "cluster": "game, percentile bootstrap 4,000 draws seed 17207",
+   "pass": "point >= 0 and two-sided 95% lower bound > 0"
+  },
   "rule": "PASS only if both pass. Fixed now, never changed after any result.",
   "on_fail": "the cycle's candidate is the value net alone (composition); recorded as a result"
  },

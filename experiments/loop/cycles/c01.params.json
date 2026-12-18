@@ -2,8 +2,8 @@
  "name": "loop-c01",
  "cycle": 1,
  "status": "template",
- "template_lock": 1,
- "note": "First cycle, templated (status 'template': render --draft only; nothing launches). It becomes 'declared' in its cycle-open PR once its prerequisites have merged (docs/LEARNING_LOOP.md section 7): Release 19 (#529) for the v3 generator seat, the search-recording two-host producer (claude/gen500k-search-rec), the streaming v3 trainer and the loop gate flags. null marks a value that commit fills; everything else is the proposed cycle-1 setting.",
+ "template_lock": 2,
+ "note": "First cycle, templated (status 'template': render --draft only; nothing launches). It becomes 'declared' in its cycle-open PR once its prerequisites have merged (docs/LEARNING_LOOP.md section 7): Release 19 (#529) for the v3 generator seat, the search-recording two-host producer (claude/gen500k-search-rec), the streaming v3 trainer and the loop gate flags. null marks a value that commit fills; everything else is the proposed cycle-1 setting. Cycle 1 generates no data (datagen null; Codex preflight blocker, board #1 issuecomment-7831661472): it trains on the existing 500k (value-data-r19-500k.json) as its two independently sealed host roots r19_500k_ultra and r19_500k_mini (train.cycle_roots), each bound to its host, that host's exact split and its own DONE.json sha256 (pin.done_sha256, filled by the cycle-open commit after both hosts seal). The Mini root is copied byte for byte (rsync -a --checksum) to the Ultra rank dir under its own name before that commit; the trainers re-verify every shard against the pinned DONE.json.",
  "hosts": {
   "runner": "mini",
   "ultra": {
@@ -62,44 +62,7 @@
   },
   "source": "Release 19 candidate (R18 on t16v3): v3 held-out #518 PASS +2.67 pp F-crl; Jerry approved the release 2026-12-16 ~23:40 ET (#529, opt-in). GS-table baseline: Release 18 15.04% vs 3x GS (gs-table-t18 control, n=8,192)."
  },
- "datagen": {
-  "train_games": 95000,
-  "test_games": 5000,
-  "shard_games": 5000,
-  "stride": 1,
-  "lineup_shares": {
-   "self": 5,
-   "gs3": 3,
-   "mix_gs2": 1,
-   "mix_crl2": 1
-  },
-  "search": {
-   "kind": "default"
-  },
-  "session_hours": 10,
-  "host_cycle": 9,
-  "hosts": {
-   "ultra": {
-    "slots": [
-     0,
-     1,
-     2,
-     3,
-     4,
-     5,
-     6
-    ],
-    "workers": 28
-   },
-   "mini": {
-    "slots": [
-     7,
-     8
-    ],
-    "workers": 6
-   }
-  }
- },
+ "datagen": null,
  "train": {
   "value_arm": "loop_c01_value",
   "head_arm": "loop_c01_head",
@@ -135,12 +98,27 @@
     "declaration": "value-data-v3-catanrl-tiles-all.json",
     "validation_games": 0
    },
-   "r19_500k": {
-    "shards": "value-data-r19-500k",
+   "r19_500k_ultra": {
+    "shards": "value-data-r19-500k-ultra",
     "declaration": "value-data-r19-500k.json",
-    "pin": null
+    "host": "ultra",
+    "pin": {
+     "done_sha256": null
+    }
+   },
+   "r19_500k_mini": {
+    "shards": "value-data-r19-500k-mini",
+    "declaration": "value-data-r19-500k.json",
+    "host": "mini",
+    "pin": {
+     "done_sha256": null
+    }
    }
   },
+  "cycle_roots": [
+   "r19_500k_ultra",
+   "r19_500k_mini"
+  ],
   "gate_fixed_roots": [
    "t13_v3",
    "t14b_v3"

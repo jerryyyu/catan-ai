@@ -6,11 +6,30 @@
  "enabled": true,
  "screened": false,
  "screened_note": "When false the head trains and is gated offline (evidence), but the candidate seat never carries it: no reviewed seat factory serves a prior yet (plan template seat_factories). The state machine's composition rule reads the same flag.",
+ "search_roots": {
+  "r19_500k_ultra": {
+   "shards": "value-data-r19-500k-ultra",
+   "declaration": "value-data-r19-500k.json",
+   "host": "ultra",
+   "pin": {
+    "done_sha256": null
+   }
+  },
+  "r19_500k_mini": {
+   "shards": "value-data-r19-500k-mini",
+   "declaration": "value-data-r19-500k.json",
+   "host": "mini",
+   "pin": {
+    "done_sha256": null
+   }
+  }
+ },
+ "search_roots_note": "null for a cycle that generates its data (one MERGED root). Otherwise the cycle's per-host roots {name: {shards, declaration, host, pin}}: search_head binds each (host identity, exact host split, pinned DONE.json, disjoint seeds, stems per root) and refuses any other --search-records.",
  "arms": {
   "loop_c01_head": {
    "trunk": "frozen",
    "trunk_from": "loop_c01_value of this cycle",
-   "data": "loop-c01-datagen search records (train split)",
+   "data": "this cycle's search records (plan train_head --search-records: the new root, or the declared search_roots), train split",
    "recipe": {
     "optimizer": "adamw",
     "learning_rate": 0.001,

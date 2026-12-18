@@ -51,17 +51,20 @@ def check_outcome(stage: str, outcome: str) -> None:
         raise ValueError(f'{stage}: outcome {outcome!r} not in {OUTCOMES[KIND[stage]]}')
 
 
-def decide(outcomes: dict, head_enabled: bool) -> Step | Close:
+def decide(outcomes: dict, head_enabled: bool, datagen_enabled: bool = True) -> Step | Close:
     """The next stage to run, or the cycle's closing verdict, from the sealed outcomes so far.
 
     ``outcomes`` maps stage -> sealed outcome. Outcomes of stages that cannot have run yet (a gap) are refused,
-    so a corrupted state file never skips a stage.
+    so a corrupted state file never skips a stage. ``datagen_enabled`` False: the cycle generates no data (its
+    sealed plan has no datagen stage; it trains on declared roots only, e.g. cycle 1 on the two-host 500k).
     """
     for stage, outcome in outcomes.items():
         check_outcome(stage, outcome)
         if stage in HEAD_STAGES and not head_enabled:
             raise ValueError(f'{stage} sealed but the policy head is disabled for this cycle')
-    order = [s for s in STAGES if head_enabled or s not in HEAD_STAGES]
+        if stage == 'datagen' and not datagen_enabled:
+            raise ValueError('datagen sealed but this cycle generates no data')
+    order = [s for s in STAGES if (head_enabled or s not in HEAD_STAGES) and (datagen_enabled or s != 'datagen')]
     for i, stage in enumerate(order):
         if stage not in outcomes:
             later = [s for s in order[i + 1:] if s in outcomes]
@@ -90,10 +93,10 @@ def composition(outcomes: dict, head_enabled: bool, head_screen: bool = True) ->
 
 
 def close_record(cycle: int, outcomes: dict, head_enabled: bool, best_before: dict, candidate: dict | None,
-                 data_root: dict | None) -> dict:
+                 data_root: dict | None, datagen_enabled: bool = True) -> dict:
     """The cycle's closing record. PASS: the candidate becomes the best seat (a release candidate; promotion is
     Jerry's). FAIL: the best seat is unchanged. Either way, a sealed data root is added to the training pool."""
-    verdict = decide(outcomes, head_enabled)
+    verdict = decide(outcomes, head_enabled, datagen_enabled)
     if not isinstance(verdict, Close):
         raise ValueError(f'cycle {cycle} is not finished: next stage {verdict.stage}')
     if verdict.outcome == 'PASS' and not candidate:

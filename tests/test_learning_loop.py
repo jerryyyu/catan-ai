@@ -84,6 +84,7 @@ def test_fail_close_still_carries_data_and_keeps_best():
 @pytest.fixture
 def tree(tmp_path):
     shutil.copytree(ROOT / render.LOOP_DIR, tmp_path / render.LOOP_DIR, ignore=shutil.ignore_patterns('c[0-9][0-9]'))
+    shutil.copyfile(ROOT / 'experiments' / 'value-data-r19-500k.json', tmp_path / 'experiments' / 'value-data-r19-500k.json')
     return tmp_path
 
 
@@ -97,11 +98,41 @@ def test_committed_templates_match_the_lock_and_cycle1_renders_as_draft():
     plan = out['experiments/loop/c01/loop-c01-plan.json']
     assert plan['status'] == 'template'
     assert render.check(ROOT, 1, 'open')['draft'] is True  # the committed draft is byte-identical to its render
-    data = out['experiments/loop/c01/loop-c01-datagen.json']
-    assert data['split'] == {'train': [40000000, 95000], 'test': [40285000, 5000]}
-    assert data['selected_seat'] == 'plugin:scripts.value_swap_seat:make_r16_vp_to_v3_seat:checkpoints/value-t16v3'
+    # cycle 1 generates no data: it trains on the existing 500k as two pinned host roots (tests/test_host_roots.py)
+    assert 'experiments/loop/c01/loop-c01-datagen.json' not in out and 'datagen' not in plan['stages']
+    assert out['experiments/loop/c01/loop-c01-value.json']['new_root'] is None
     with pytest.raises(LoopError, match='template'):
         render.render(ROOT, 1, 'open')  # the cycle-1 params are a template: nothing launchable renders
+    generic = render.render(ROOT, 1, 'open', draft=True)   # unchanged for a generating cycle (below, fake params)
+    assert generic == out
+
+
+def test_cycle_without_datagen_renders_and_refuses_bad_inputs(tree):
+    good = fake.fake_params(ROOT, 1, None, datagen=False)
+    set_params(tree, good)
+    out = render.render(tree, 1, 'open')
+    value = out['experiments/loop/c01/loop-c01-value.json']
+    assert value['new_root'] is None and value['gate']['tests']['new_test']['roots'] == good['train']['cycle_roots']
+    assert out['experiments/loop/c01/loop-c01-head.json']['search_roots'] == {
+        n: good['train']['roots'][n] for n in good['train']['cycle_roots']}
+    with_dg = fake.fake_params(ROOT, 1, None)
+    set_params(tree, with_dg)
+    data = render.render(tree, 1, 'open')['experiments/loop/c01/loop-c01-datagen.json']
+    assert data['split'] == {'train': [40000000, 95000], 'test': [40285000, 5000]}
+    assert data['selected_seat'] == 'plugin:scripts.value_swap_seat:make_r16_vp_to_v3_seat:checkpoints/value-t16v3'
+
+    def refuses(params, match):
+        set_params(tree, params)
+        with pytest.raises(LoopError, match=match):
+            render.render(tree, 1, 'open')
+
+    train = good['train']
+    refuses({**good, 'train': {k: v for k, v in train.items() if k != 'cycle_roots'}}, 'cycle_roots must list')
+    refuses({**good, 'train': {**train, 'cycle_roots': ['t13_v3']}}, 'must be a host root')
+    unpinned = json.loads(json.dumps(good))
+    unpinned['train']['roots']['r19_500k_mini']['pin'] = {'done_sha256': None}
+    refuses(unpinned, 'pin.done_sha256')
+    refuses({**with_dg, 'train': {**with_dg['train'], 'cycle_roots': train['cycle_roots']}}, 'only for a cycle without')
 
 
 def test_strict_render_and_pins_phase(tree):
@@ -280,7 +311,7 @@ def test_fail_path_carries_data_into_the_next_cycle(tmp_path):
     # cycle 2 renders from exactly that proposal and runs
     run2 = make_runner(tmp_path, fake.Scenario(), cycle=2, params_for=lambda c, pins: dict(proposal, pins=pins))
     assert drive(run2) == 'closed'
-    value = [s['argv'] for s in run2.executor.started if s['stage'] == 'train_value'][0]
+    value = [s['argv'] for s in run2.executor.started if (s['stage'], s['step']) == ('train_value', 'train')][0]
     assert '--pin-root' in value
 
 
@@ -332,7 +363,7 @@ def test_resume_reattaches_instead_of_restarting(tmp_path):
     run.sleep = crash
     with pytest.raises(Interrupted):
         run.run()  # the runner dies while training runs
-    starts = [s for s in run.executor.started if s['stage'] == 'train_value']
+    starts = [s for s in run.executor.started if (s['stage'], s['step']) == ('train_value', 'train')]
     assert len(starts) == 1 and run.load()['stages']['train_value']['status'] == 'running'
     run.sleep = lambda s: None
     executor = run.executor
@@ -341,7 +372,7 @@ def test_resume_reattaches_instead_of_restarting(tmp_path):
     assert run2.run() == 'await'  # review_open stays sealed; the pin-fill PR is next
     run2.bind('pins', 102)
     assert run2.run() == 'closed'
-    assert len([s for s in executor.started if s['stage'] == 'train_value']) == 1
+    assert len([s for s in executor.started if (s['stage'], s['step']) == ('train_value', 'train')]) == 1
 
 
 def test_operational_failure_retries_once_then_refuses(tmp_path):
@@ -354,7 +385,7 @@ def test_operational_failure_retries_once_then_refuses(tmp_path):
     assert run.run() == 'stopped'
     assert run.run() == 'stopped'
     assert 'attempts used' in lines(run)[-2]
-    argvs = [s['argv'] for s in run.executor.started if s['stage'] == 'train_value']
+    argvs = [s['argv'] for s in run.executor.started if (s['stage'], s['step']) == ('train_value', 'train')]
     assert len(argvs) == 2 and any(a.endswith('-a1') for a in argvs[0]) and any(a.endswith('-a2') for a in argvs[1])
 
 
@@ -381,7 +412,7 @@ def test_missing_prerequisite_flag_stops(tmp_path):
     run.bind('open', 101)
     assert run.run() == 'stopped'
     assert 'prerequisite missing' in lines(run)[-2]
-    assert not any(s['stage'] == 'train_value' for s in run.executor.started)
+    assert not any((s['stage'], s['step']) == ('train_value', 'train') for s in run.executor.started)
 
 
 def test_hold_pauses_datagen_after_its_shard_and_resume_lifts_only_our_marker(tmp_path):
@@ -403,6 +434,40 @@ def test_hold_pauses_datagen_after_its_shard_and_resume_lifts_only_our_marker(tm
     run.release_producer_holds(run.load())
     assert run.executor.files.get(other) == 'manual hold by Jerry'
     assert sum(1 for k in run.executor.files if k[1].endswith('/HOLD')) == 1
+
+
+def test_cycle_one_as_declared_trains_on_the_host_roots_without_datagen(tmp_path):
+    run = make_runner(tmp_path, fake.Scenario(), params_for=lambda c, pins: fake.fake_params(ROOT, c, pins, datagen=False))
+    assert drive(run) == 'closed'
+    state = run.load()
+    assert state['closed']['outcome'] == 'PASS' and 'datagen' not in state['stages']
+    assert state['datagen_enabled'] is False and state['closed']['data_root'] is None
+    starts = {(s['stage'], s['step']): s['argv'] for s in run.executor.started}
+    assert not any(stage == 'datagen' for stage, _ in starts)
+    assert ('train_value', 'prepare') in starts and '--pin-root' not in starts[('train_value', 'train')]
+    head = starts[('train_head', 'train')]
+    i = head.index('--search-records')
+    assert head[i + 1:i + 3] == ['/Users/jeryyu/catan-rank/runs/value-data-r19-500k-ultra',
+                                 '/Users/jeryyu/catan-rank/runs/value-data-r19-500k-mini'] and head[i + 3] == '--trunk-run'
+    assert read_json(run.root / 'loop.json')['data_roots'] == []
+    proposal = read_json(run.dir / 'proposed-c02.params.json')
+    assert proposal['datagen'] is None and 'cycle_roots' not in proposal['train']
+    assert {'r19_500k_ultra', 'r19_500k_mini'} <= set(proposal['train']['roots'])
+
+
+def test_machine_skips_datagen_only_when_disabled():
+    step = machine.decide({'review_open': 'PASS'}, True, datagen_enabled=False)
+    assert step.stage == 'train_value'
+    assert machine.decide({'review_open': 'PASS'}, True).stage == 'datagen'
+    with pytest.raises(ValueError, match='generates no data'):
+        machine.decide({'review_open': 'PASS', 'datagen': 'DONE'}, True, datagen_enabled=False)
+
+
+def test_dry_run_cli_without_datagen_in_cycle_one(tmp_path):
+    assert learning_loop.main(['dry-run', '--root', str(tmp_path / 'dry'), '--cycles', '2', '--no-datagen']) == 0
+    loop = read_json(tmp_path / 'dry' / 'loop.json')
+    assert [c['outcome'] for c in loop['closed']] == ['PASS', 'PASS']
+    assert [r['name'] for r in loop['data_roots']] == ['loop-c02']
 
 
 def test_dry_run_cli(tmp_path, capsys):
@@ -611,7 +676,7 @@ def test_malformed_seal_in_the_recovery_path_refuses(tmp_path):
     scenario.rc.clear()
     assert run.run() == 'stopped'
     assert run.load()['stages']['train_value']['status'] == 'refused'
-    assert len([s for s in run.executor.started if s['stage'] == 'train_value']) == 1
+    assert len([s for s in run.executor.started if (s['stage'], s['step']) == ('train_value', 'train')]) == 1
 
 
 @pytest.mark.parametrize('gates', [{'F-gs': {}}, None, {'F-gs': None}, {'F-gs': {'pass': 'false'}},
