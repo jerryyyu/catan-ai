@@ -65,6 +65,9 @@ def test_combined_prebuild(fixture, tmp_path, monkeypatch):
     net, rows = fixture
     artifact = tmp_path / 'local.dylib'
     tag = probe.prebuild(artifact)
+    second = tmp_path / 'rebuilt.dylib'
+    assert probe.prebuild(second) == tag
+    assert second.read_bytes() == artifact.read_bytes()
     with pytest.raises(FileExistsError):
         probe.prebuild(artifact)
 
