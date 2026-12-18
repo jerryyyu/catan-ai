@@ -178,3 +178,22 @@ def test_grouped_logits_keep_game_boundaries(fixture, share, monkeypatch):
     monkeypatch.setattr(net, '_numpy_forward_standardized', lambda x: np.nextafter(original(x), np.inf))
     with pytest.raises(ArithmeticError):
         checked.grouped_logits(groups)
+
+
+@pytest.mark.skipif(sys.platform != 'darwin' or not shutil.which('cc'), reason='Apple Accelerate required')
+@pytest.mark.parametrize('verify', [False, True])
+def test_grouped_recipient_subsets(fixture, verify):
+    net, rows = fixture
+    model = combined_value(net, verify=verify)
+    rows.flags.writeable = False
+    groups = [rows[::-1], rows[:2], rows[:1], rows[:4]]
+    ids = [[0, 2, len(rows) - 1], [0], [0], [0, 1, 2, 3]]
+    for n in (1, 2, 4):
+        expected = [net.logits(g)[pick].tobytes() for g, pick in zip(groups[:n], ids[:n], strict=True)]
+        scores = model.grouped_logits(iter(groups[:n]), selections=map(iter, ids[:n]))
+        assert [v.tobytes() for v in scores] == expected
+    other = model.grouped_logits([rows[:1], *groups[1:]], selections=[[0], *ids[1:]])
+    assert [v.tobytes() for v in other[1:]] == expected[1:]
+    for bad in ([], ids[:-1], ids + [[0]], [[], *ids[1:]], [[0, 0], *ids[1:]], [*ids[:2], [0, 1], ids[3]]):
+        with pytest.raises(ValueError):
+            model.grouped_logits(groups, selections=bad)
