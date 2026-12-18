@@ -222,6 +222,7 @@ def context(root: Path, params: dict, plan_template: dict, phase: str, draft: bo
             raise LoopError(f'datagen.lineup_shares {shares}: one-seat GoodSettler tables (gs3) must be >= 25% of games')
         derived.update(lineup_cycle=sum(shares.values()), datagen_seat_plugin=seat_plugin(gen, factories, 'datagen'))
     derived.update(data_inputs(root, params, tag, cc, seeds, draft))
+    derived.update(recipes(params['train']))
     if phase == 'pins':
         pins = params.get('pins')
         if not pins:
@@ -240,6 +241,24 @@ def context(root: Path, params: dict, plan_template: dict, phase: str, draft: bo
         if sc.get('control_bank') is not None and not (root / 'scripts' / 'control_bank.py').exists():
             raise LoopError('control_bank requested but scripts/control_bank.py (#493) is not on this tree')
     return {**params, 'seeds': seeds, 'derived': derived}
+
+
+def recipes(train: dict) -> dict:
+    """The trainers' recipes with the cycle's one seed: ``train.seed`` becomes ``common.seed`` (value_stream seeds
+    torch, the epoch plan and the row shuffle from it) and the head recipe's ``seed``. A recipe that names its own
+    seed is a second, conflicting source and refuses."""
+    seed = train.get('seed')
+    if not isinstance(seed, int) or isinstance(seed, bool) or seed < 0:
+        raise LoopError(f'train.seed must be a non-negative integer, not {seed!r}')
+    out = {}
+    for key, name in (('recipe', 'common'), ('head_recipe', 'head_recipe')):
+        recipe = train.get(key)
+        if not isinstance(recipe, dict):
+            raise LoopError(f'train.{key} must be an object')
+        if 'seed' in recipe:
+            raise LoopError(f'train.{key}.seed conflicts with train.seed (the cycle declares one seed, train.seed)')
+        out[name] = {**copy.deepcopy(recipe), 'seed': seed}
+    return out
 
 
 def data_inputs(root: Path, params: dict, tag: str, cc: str, seeds: dict, draft: bool) -> dict:
@@ -313,6 +332,8 @@ def render(root, cycle: int, phase: str, draft: bool = False) -> dict:
             mark(used, name, lookup(params, name))
     if not datagen:
         used.add('datagen')
+    for name in ('train.recipe', 'train.head_recipe', 'train.seed'):   # consumed by recipes()
+        mark(used, name, lookup(params, name))
     if params['train'].get('cycle_roots') is not None:
         mark(used, 'train.cycle_roots', params['train']['cycle_roots'])
     for key, (name, when) in TEMPLATES.items():

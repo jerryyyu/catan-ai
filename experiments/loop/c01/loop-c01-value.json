@@ -68,7 +68,8 @@
   "batch": 4096,
   "augment": "one of the 12 hex symmetries per row per batch (encoding_v3.symmetry_permutations)",
   "validation_games": 5000,
-  "epoch_selection": "single joint pass (t17w: 1 epoch warm at lr 3e-4 matched scratch at 1/8 the cost)"
+  "epoch_selection": "single joint pass (t17w: 1 epoch warm at lr 3e-4 matched scratch at 1/8 the cost)",
+  "seed": 0
  },
  "arms": {
   "loop_c01_value": {

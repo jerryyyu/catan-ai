@@ -2,7 +2,7 @@
  "name": "loop-c01",
  "cycle": 1,
  "status": "template",
- "template_lock": 2,
+ "template_lock": 3,
  "note": "First cycle, templated (status 'template': render --draft only; nothing launches). It becomes 'declared' in its cycle-open PR once its prerequisites have merged (docs/LEARNING_LOOP.md section 7): Release 19 (#529) for the v3 generator seat, the search-recording two-host producer (claude/gen500k-search-rec), the streaming v3 trainer and the loop gate flags. null marks a value that commit fills; everything else is the proposed cycle-1 setting. Cycle 1 generates no data (datagen null; Codex preflight blocker, board #1 issuecomment-7831661472): it trains on the existing 500k (value-data-r19-500k.json) as its two independently sealed host roots r19_500k_ultra and r19_500k_mini (train.cycle_roots), each bound to its host, that host's exact split and its own DONE.json sha256 (pin.done_sha256, filled by the cycle-open commit after both hosts seal). The Mini root is copied byte for byte (rsync -a --checksum) to the Ultra rank dir under its own name before that commit; the trainers re-verify every shard against the pinned DONE.json.",
  "hosts": {
   "runner": "mini",

@@ -304,11 +304,16 @@
         "--device",
         "mps",
         "--stream",
+        "--buffer-rows",
+        "{{train.stream_window_rows}}",
+        "--require-all-rows",
         "{{derived.value_pin_args}}"
        ],
        "requires_flags": [
         "--stream",
-        "--pin-root"
+        "--pin-root",
+        "--buffer-rows",
+        "--require-all-rows"
        ],
        "help_argv": [
         "{{hosts.ultra.uv_python}}",

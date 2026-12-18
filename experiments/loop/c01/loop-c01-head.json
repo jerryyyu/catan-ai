@@ -35,7 +35,8 @@
     "learning_rate": 0.001,
     "epochs": 4,
     "target": "soft search scores (temperature 1) over the recorded candidate plans",
-    "epoch_selection": "lowest validation CE on the last 5,000 train games"
+    "epoch_selection": "lowest validation CE on the last 5,000 train games",
+    "seed": 0
    }
   }
  },

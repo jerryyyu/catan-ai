@@ -17,7 +17,7 @@
   "loader": "shard-streaming, every row of every root, shuffled within a window of {{train.stream_window_rows}} rows, seed {{train.seed}}",
   "rows": "every row (no subsampling)"
  },
- "common": "{{train.recipe}}",
+ "common": "{{derived.common}}",
  "arms": {
   "{{train.value_arm}}": {
    "purpose": "cycle {{cycle}} candidate value net",

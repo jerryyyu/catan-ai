@@ -151,8 +151,8 @@ class FakeExecutor:
         return True
 
     def output(self, host, cwd, argv):
-        flags = ['--check-seal', '--host', '--stream', '--pin-root', '--candidate-run', '--search-records', '--trunk-run', '--gate',
-                 '--merge-hosts']
+        flags = ['--check-seal', '--host', '--stream', '--pin-root', '--buffer-rows', '--require-all-rows',
+                 '--candidate-run', '--search-records', '--trunk-run', '--gate', '--merge-hosts']
         return ' '.join(f for f in flags if f not in self.scenario.missing_flags)
 
 

@@ -192,11 +192,16 @@
         "--device",
         "mps",
         "--stream",
+        "--buffer-rows",
+        4000000,
+        "--require-all-rows",
         []
        ],
        "requires_flags": [
         "--stream",
-        "--pin-root"
+        "--pin-root",
+        "--buffer-rows",
+        "--require-all-rows"
        ],
        "help_argv": [
         [

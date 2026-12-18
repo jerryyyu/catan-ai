@@ -15,7 +15,7 @@
    "trunk": "frozen",
    "trunk_from": "{{train.value_arm}} of this cycle",
    "data": "this cycle's search records (plan train_head --search-records: the new root, or the declared search_roots), train split",
-   "recipe": "{{train.head_recipe}}"
+   "recipe": "{{derived.head_recipe}}"
   }
  },
  "gate": {
