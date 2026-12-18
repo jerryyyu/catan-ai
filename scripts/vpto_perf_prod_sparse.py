@@ -4,15 +4,17 @@ Only the actor's gain decides which recipient scores can affect the ranking.
 Qualify retained bytes on each NumPy/BLAS build before timing without checks.
 """
 from collections import OrderedDict
+import pickle
 from time import perf_counter
 
 import numpy as np
 
+from catan_ai import encoding as enc
 from scripts.value_heuristics_r16 import TO_MARGIN, probs
 from scripts.value_swap_seat import _v3
 from scripts.vpto_perf_prod_dense import _encode
 from scripts.vpto_perf_prod_norm import normalized_value
-from scripts.vpto_perf_v3 import _sigmoid, candidates, offer_batches, ranked
+from scripts.vpto_perf_v3 import _expand_offers, _sigmoid, candidates, offer_batches, ranked
 
 
 def _selected(model, rows, ids):
@@ -79,7 +81,25 @@ def _winners(cands, gains, recipient_gains):
     return sorted((v for v in best.values() if v is not None), key=lambda v: -v[0])
 
 
-def _score(planner, view, seat, model, verify, memo, defer=False):
+def _copy_offers(offers):
+    return [(gain, dict(action, give=action['give'].copy(), receive=action['receive'].copy()))
+            for gain, action in offers]
+
+
+def _ranking_key(seat, templates, world, cands):
+    # The template covers each perspective's unchanged v3 inputs. _patch
+    # also reads the original counted hands (including summation order).
+    # Use exact bytes, never rounded template hands or a digest alone.
+    # No deserialization. This key never leaves the private game seat.
+    features = []
+    for s, t in templates.items():
+        if t.shape != (1, 1797) or t.dtype != np.float64:
+            raise ValueError('unexpected v3 template')
+        features.append((s, t.tobytes()))
+    return seat, tuple(features), pickle.dumps(([p.resources for p in world.players], cands), protocol=5)
+
+
+def _score(planner, view, seat, model, verify, memo, defer=False, rankings=None):
     net = planner.net
     world = planner._world(view)
     cands = candidates(planner, world, seat)
@@ -91,7 +111,19 @@ def _score(planner, view, seat, model, verify, memo, defer=False):
         with net.seat_rows(s):
             return net.rows(rows)
 
-    actor, *others = offer_batches(world, seat, cands, extend, perspectives={seat} if defer else None)
+    if rankings is not None and len(cands) < 128:
+        seats = [seat, *sorted({c[2] for c in cands})]
+        if len(world.players) != 4 or seat in seats[1:]:
+            raise ValueError('expected four seats and distinct trade partners')
+        templates = {s: extend(s, [enc.encode_world(world, s)]) for s in seats}
+        key = _ranking_key(seat, templates, world, cands)
+        if key in rankings:
+            rankings.move_to_end(key)
+            return _copy_offers(rankings[key])
+        actor, *others = _expand_offers(world, seat, cands, seats, templates.__getitem__)
+    else:
+        rankings = None
+        actor, *others = offer_batches(world, seat, cands, extend, perspectives={seat} if defer else None)
     actor_rows = actor[1]
     if memo is None:
         logits = model.logits(actor_rows)
@@ -118,17 +150,27 @@ def _score(planner, view, seat, model, verify, memo, defer=False):
         base = _sigmoid(float(values[0]))
         for j, value in zip(keep, values[1:], strict=True):
             theirs[members[j - 1]] = _sigmoid(float(value)) - base
-    return _winners(cands, gains, theirs)
+    winners = _winners(cands, gains, theirs)
+    if rankings is not None:
+        if len(rankings) == 8:
+            rankings.popitem(last=False)
+        rankings[key] = _copy_offers(winners)
+    return winners
 
 
-def install_sparse(planner, *, verify=True, prebuilt=None, cache=False, defer=False):
+def install_sparse(planner, *, verify=True, prebuilt=None, cache=False, defer=False, cache_rankings=False):
     """Install before binding a fresh float64 v3 TO planner with immutable weights.
 
     Uses a private normalized model for offers, outside any planner memo.
     cache=True adds an independent eight-entry menu cache for this seat.
     defer=True builds recipient templates only after the actor margin test.
+    cache_rankings=True caches eight complete rankings for this game seat.
+    It requires all perspectives up front and can combine with cache=True.
     Does not implement the full recipient-logit interface for training labels.
     """
+    if cache_rankings and defer:
+        raise ValueError('ranking cache requires eager recipient templates')
+    rankings = OrderedDict() if cache_rankings else None
     net = planner.net
     if (planner.VH != 'to' or type(net) is not _v3().V3ServingNet or net.view is not None
             or 'ranked_offers' in vars(planner)):
@@ -143,7 +185,7 @@ def install_sparse(planner, *, verify=True, prebuilt=None, cache=False, defer=Fa
                 or net.view is not view or view.seat != seat):
             raise ValueError('changed model, policy or actor')
         start = perf_counter()
-        offers = _score(planner, view, seat, model, verify, memo, defer)
+        offers = _score(planner, view, seat, model, verify, memo, defer, rankings)
         if verify and offers != ranked(planner, view, seat):
             raise ArithmeticError('offer ranking differs')
         stats = planner._vh_state()

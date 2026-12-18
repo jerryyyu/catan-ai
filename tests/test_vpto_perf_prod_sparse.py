@@ -31,14 +31,14 @@ def test_ties_keep_first_key_and_first_eligible_recipient():
 
 
 @pytest.mark.parametrize('pinned', [False, True])
-@pytest.mark.parametrize('defer', [False, True])
-def test_rank_and_privacy(pinned, defer):
+@pytest.mark.parametrize('defer,full', [(False, False), (True, False), (False, True)])
+def test_rank_and_privacy(pinned, defer, full):
     if pinned and not Path('checkpoints/value-t16v3.npz').exists():
         pytest.skip('requires local checkpoint')
     model = t3.TilesValueNetV3('checkpoints/value-t16v3', dtype='float64') if pinned else _random_v3(7, 'float64')
     stock, fast, timed = [Seat(t3.V3ServingNet(model)) for _ in range(3)]
-    sparse.install_sparse(fast, defer=defer)
-    sparse.install_sparse(timed, verify=False, defer=defer)
+    sparse.install_sparse(fast, defer=defer, cache_rankings=full)
+    sparse.install_sparse(timed, verify=False, defer=defer, cache_rankings=full)
     rng = random.Random(10)
     seen = 0
     for _, seat, view, _, _, _ in islice(_offers([51], 160, 3), 12):
@@ -127,8 +127,8 @@ def test_exact_selection_lru_and_private_results(monkeypatch):
 
 
 @pytest.mark.parametrize('verify', [True, False])
-@pytest.mark.parametrize('defer', [False, True])
-def test_repeated_ranking_restores_offers_and_context(verify, monkeypatch, defer):
+@pytest.mark.parametrize('defer,full', [(False, False), (True, False), (False, True)])
+def test_repeated_ranking_restores_offers_and_context(verify, monkeypatch, defer, full):
     inner = _random_v3(7, 'float64')
     bot = Seat(t3.V3ServingNet(inner))
     calls = []
@@ -139,7 +139,7 @@ def test_repeated_ranking_restores_offers_and_context(verify, monkeypatch, defer
         return selected(model, rows, ids)
 
     monkeypatch.setattr(sparse, '_selected', count)
-    sparse.install_sparse(bot, verify=verify, cache=True, defer=defer)
+    sparse.install_sparse(bot, verify=verify, cache=True, defer=defer, cache_rankings=full)
     _, seat, view, *_ = next(_offers([51], 160, 3))
     bot.net.bind(view)
     root = bot.net.rows
@@ -191,3 +191,39 @@ def test_defer_preserves_full_surviving_batch_and_strict_margin(monkeypatch, one
     kept = [seat, recipients[-1]] if one_wins else [seat]
     assert batches == {s: eager[s] for s in kept}
     assert bot.net.rows is root
+
+
+def test_ranking_key_and_private_copies():
+    from types import SimpleNamespace
+
+    templates = {0: np.zeros((1, 1797)), 2: np.zeros((1, 1797))}
+    world = SimpleNamespace(players=[SimpleNamespace(resources={R.ORE: 1., R.WOOL: 2.}) for _ in range(4)])
+    cands = [({R.WOOL: 1}, R.ORE, 2), ({R.WOOL: 2}, R.ORE, 2)]
+    key = sparse._ranking_key(0, templates, world, cands)
+    assert key != sparse._ranking_key(0, templates, world, cands[::-1])
+    templates[2][0, -1] = -0.
+    assert key != sparse._ranking_key(0, templates, world, cands)
+    templates[2][0, -1] = 0.
+    assert key == sparse._ranking_key(0, templates, world, cands)
+    world.players[2].resources = {R.WOOL: 2., R.ORE: 1.}
+    assert key != sparse._ranking_key(0, templates, world, cands)
+    offers = sparse._winners(cands, [.3, .4], [.1, .1])
+    result = sparse._copy_offers(offers)
+    result[0][1]['give'].clear()
+    result[0][1]['receive'].clear()
+    result[0][1]['recipient'] = 3
+    assert offers == sparse._winners(cands, [.3, .4], [.1, .1])
+
+
+def test_full_cache_skips_expansion_and_keeps_stats(monkeypatch):
+    bot = Seat(t3.V3ServingNet(_random_v3(7, 'float64')))
+    with pytest.raises(ValueError, match='eager'):
+        sparse.install_sparse(bot, defer=True, cache_rankings=True)
+    sparse.install_sparse(bot, verify=False, cache_rankings=True)
+    _, seat, view, *_ = next(_offers([51], 160, 3))
+    bot.net.bind(view)
+    expected = vh.to_ranked(bot, view, seat)
+    assert bot.ranked_offers(view, seat) == expected
+    monkeypatch.setattr(sparse, '_expand_offers', lambda *args: pytest.fail('expected a ranking hit'))
+    assert bot.ranked_offers(view, seat) == expected
+    assert bot.vh_stats['offer_calls'] == 2
