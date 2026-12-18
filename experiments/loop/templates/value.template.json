@@ -12,6 +12,8 @@
  "new_root": "{{derived.new_root}}",
  "new_root_note": "This cycle's generated root ({{derived.tag}}-datagen, bound at launch by --pin-root to the sealed MERGED.json), or null when the cycle generates no data (params datagen null: it trains on train.roots, its cycle_roots standing in for the new data in the gate).",
  "roots_note": "Every sealed root of every earlier loop cycle (whatever its cycle's verdict: a FAILed candidate's data still feeds the next cycle) plus the pre-loop v3 roots, each pinned by arrays/DONE sha256 in params.train.roots.",
+ "selection": "{{derived.cycle_roots}}",
+ "selection_note": "Validation (epoch-selection) rows come from these roots only (value_stream Prepass): this cycle's data, i.e. the new root, or params train.cycle_roots (cycle 1: the two 500k host roots; research decision 2026-12-18). Each holds out the last common.validation_games games of its own train block.",
  "storage": "compact-u8f16",
  "streaming": {
   "loader": "shard-streaming, every row of every root, shuffled within a window of {{train.stream_window_rows}} rows, seed {{train.seed}}",

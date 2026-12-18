@@ -224,3 +224,29 @@ def test_a_duplicated_host_directory_or_overlapping_roots_refuse(tmp_path):
     with pytest.raises(ValueError, match='same search digest|overlap'):
         sh.check_disjoint([sh.SearchRoot(dirs[1]), sh.SearchRoot(dirs[0]), sh.SearchRoot(copy)])
     sh.check_disjoint([sh.SearchRoot(dirs[0]), sh.SearchRoot(dirs[1])])          # hosts as two roots: fine
+
+
+@pytest.mark.parametrize('teacher_move', [2, 1])
+def test_gate_agreement_ignores_teacher_plans_even_within_groups(teacher_move):
+    """Codex board issuecomment-7838818598: a teacher plan (a new first move, or one sharing a searched move's group)
+    must not change the head's paired search pick; it still enters training targets and the teacher diagnostic."""
+    torch = pytest.importorskip('torch')
+    import search_head as sh
+    searched = [(0, 1., -.1, True, False, 1), (1, 0., -2., False, False, 1)]
+    for plans, head_hit in ((searched, True), (searched + [(teacher_move, 2., NAN, False, True, 1)], True)):
+        arrays = _arrays([plans])
+        feats = np.zeros((len(arrays['game']), 1), np.float32)
+        for r, plan in enumerate(arrays['plan']):   # row score = 1, 0, 2 for plans 0, 1 and the teacher
+            feats[r, 0] = (1., 0., 2.)[plan] if plan >= 0 else 0.
+        m = sh.build_menus(arrays, 1.)
+        assert len(m) == 1 and m.prior_group[0] == m.chosen_group[0]
+
+        store = type('Store', (), {'get': lambda self, rk, out=(m, feats): out})()
+        ev = sh.evaluate(torch, torch.nn.Identity(), store, [0], 'cpu', lambda mm: np.ones(len(mm), bool))
+        h = ev['hits']
+        assert h['head_prior'].tolist() == [int(head_hit)] and h['prior'].tolist() == [1]
+        assert h['search'].tolist() == [True]
+        if len(plans) == 3:   # the full menu (teacher included) would have missed: reported, never gated
+            assert h['search_full_menu'].tolist() == [False] and ev['top1_search_full_menu'] == 0.
+            assert ev['teacher_decisions'] == 1 and h['teacher'].tolist() == [1]
+            assert m.source[0] == 0 and m.plan_teacher.sum() == 1               # teacher targets still train

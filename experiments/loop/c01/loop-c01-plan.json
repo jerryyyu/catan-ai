@@ -8,7 +8,7 @@
    "ssh": "ultra",
    "tmux": "/opt/homebrew/bin/tmux",
    "home": "/Users/jeryyu",
-   "source_repo": "/Users/jeryyu/Projects/catan-ai",
+   "source_repo": "/Users/jeryyu/Projects/catan-ai-loop",
    "clone_root": "/Users/jeryyu/Projects",
    "artifact_source": null,
    "rank": "/Users/jeryyu/catan-rank/runs",
@@ -134,7 +134,7 @@
          "torch==2.15.0",
          "python"
         ],
-        "/Users/jeryyu/Projects/catan-ai/scripts/prepare_screen_clone.py",
+        "/Users/jeryyu/Projects/catan-ai-loop/scripts/prepare_screen_clone.py",
         "/Users/jeryyu/Projects/loop-c01-open",
         "--from",
         null,
@@ -462,15 +462,18 @@
          "torch==2.15.0",
          "python"
         ],
-        "/Users/jeryyu/Projects/catan-ai/scripts/prepare_screen_clone.py",
+        "/Users/jeryyu/Projects/catan-ai-loop/scripts/prepare_screen_clone.py",
         "/Users/jeryyu/Projects/loop-c01-pins",
         "--from",
         "/Users/jeryyu/Projects/loop-c01-open",
+        "--externals-from",
+        null,
         "--config",
         "experiments/loop/c01/loop-c01-dev.json",
         "--ref",
         "{{run.head}}"
-       ]
+       ],
+       "note": "Checkpoints (the cycle's trained value net) come --from the open clone; critics, external installs (GoodSettler home) and the accel build come --externals-from the artifact source, since the open clone was prepared for the value config only."
       }
      ]
     },

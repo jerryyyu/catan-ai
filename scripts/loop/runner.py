@@ -366,9 +366,10 @@ class Runner:
         if outside:
             raise LoopError(f'#{info["pr"]} changes paths outside the {gate} delta {allow}: {outside}')
         if gate == 'open':
-            write_new(self.dir / 'plan.json', plan)
             if hasattr(self.executor, 'set_hosts'):
                 self.executor.set_hosts(plan['hosts'])
+            self.check_source_repos(plan)
+            write_new(self.dir / 'plan.json', plan)
             state['head_enabled'] = bool(params['train']['head'])
             state['datagen_enabled'] = 'datagen' in plan['stages']
             state['head_screen'] = bool(params['train']['head_screen'])
@@ -392,8 +393,26 @@ class Runner:
         state['reviews'][gate].update(info, sealed=True)
         return 'PASS', sha
 
+    def check_source_repos(self, plan):
+        """Every host's declared source_repo must exist (its prepare_screen_clone.py runs every clone step)."""
+        for host, h in plan['hosts'].items():
+            if not isinstance(h, dict) or not h.get('source_repo'):
+                continue
+            path = f'{h["source_repo"].rstrip("/")}/scripts/prepare_screen_clone.py'
+            rc, out = self.executor.run_check(host, h.get('home') or '/', ['test', '-f', path])
+            if rc:
+                raise LoopError(f'{host}: hosts.{host}.source_repo has no {path} (create that clone before declaring)')
+
     def check_pins(self, state, params):
-        """The pin-fill must name this cycle's sealed value (and head) artifacts and the gated composition."""
+        """The pin-fill must change nothing but ``pins``, and name this cycle's sealed value (and head) artifacts, the
+        gated composition and, for the value net, the checkpoint the sealed train_value DONE.json binds."""
+        opened = state.get('params_open')
+        if opened is not None:
+            changed = sorted(k for k in set(opened) | set(params) if k != 'pins' and opened.get(k) != params.get(k))
+            if changed or canonical({k: v for k, v in params.items() if k != 'pins'}) != \
+                    canonical({k: v for k, v in opened.items() if k != 'pins'}):
+                raise LoopError(f'the pin-fill params change {changed} outside pins (the reviewed cycle-open params '
+                                'are fixed; a changed declaration, comparator included, needs its own review)')
         pins = params.get('pins') or {}
         comp = machine.composition(self.outcomes(state), self.head_enabled(state), state.get('head_screen', False))
         if (pins.get('composition') or {}) != comp:
@@ -401,8 +420,23 @@ class Runner:
         for part in ('value', 'head') if comp['head'] else ('value',):
             receipt = read_json(self.dir / f'train_{part}.json')
             want = receipt.get('seal_sha256')
-            if (pins.get(part) or {}).get('train_seal_sha256') != want:
+            pin = pins.get(part) or {}
+            if pin.get('train_seal_sha256') != want:
                 raise LoopError(f'pins.{part}.train_seal_sha256 does not name the sealed train_{part} receipt {want}')
+            host = self.plan(state)['stages'][f'train_{part}']['seal']['host']
+            text = self.executor.read(host, receipt['result_path'])
+            if text is None or sha256_bytes(text.encode()) != want:
+                raise LoopError(f'{host}:{receipt["result_path"]} is missing or its bytes differ from the sealed '
+                                f'train_{part} sha256 {want}')
+            if part == 'value':
+                done = json.loads(text)
+                arm = params['train']['value_arm']
+                expect = f'{self.tag}-value-a{receipt["attempt"]}/{arm}.pt'
+                if not pin.get('pt_sha256') or pin['pt_sha256'] != done.get('model_sha256'):
+                    raise LoopError(f'pins.value.pt_sha256 {pin.get("pt_sha256")} is not the sealed DONE.json '
+                                    f'model_sha256 {done.get("model_sha256")}')
+                if pin.get('pt') != expect:
+                    raise LoopError(f'pins.value.pt {pin.get("pt")!r} is not the sealed attempt\'s checkpoint {expect!r}')
 
     # ---------------------------------------------------------------------------------------- guards
     def guards(self, state, stage):

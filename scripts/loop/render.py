@@ -232,15 +232,25 @@ def context(root: Path, params: dict, plan_template: dict, phase: str, draft: bo
         backend = sc.get('gs_backend', 'pytorch')
         if backend not in GS_SEATS:
             raise LoopError(f'gs_backend {backend!r} not in {sorted(GS_SEATS)}')
-        if backend == 'accel':
-            qual = root / GS_ACCEL_QUALIFIED
-            records = read_json(qual).get('qualified') if qual.exists() else None
-            if not records:
-                raise LoopError('gs_backend accel: no qualified binary in tools/openhex/goodsettler_accel_qualified.json')
         derived['gs_seat'] = GS_SEATS[backend]
+        derived['gs_accel_runtime'] = accel_runtime(root, sc) if backend == 'accel' else None
         if sc.get('control_bank') is not None and not (root / 'scripts' / 'control_bank.py').exists():
             raise LoopError('control_bank requested but scripts/control_bank.py (#493) is not on this tree')
     return {**params, 'seeds': seeds, 'derived': derived}
+
+
+def accel_runtime(root: Path, screens: dict) -> dict:
+    """The declared accel GoodSettler build: ``screens.gs_accel_binary_sha256`` must have a PASS record in
+    tools/openhex/goodsettler_accel_qualified.json; its C++ source digest comes from that record."""
+    want = screens.get('gs_accel_binary_sha256')
+    if not (isinstance(want, str) and HEX64.fullmatch(want)):
+        raise LoopError('gs_backend accel needs screens.gs_accel_binary_sha256 (the full qualified binary sha256)')
+    qual = root / GS_ACCEL_QUALIFIED
+    records = read_json(qual).get('qualified') if qual.exists() else None
+    rec = next((r for r in records or () if r.get('binary_sha256') == want and r.get('verdict') == 'PASS'), None)
+    if rec is None:
+        raise LoopError(f'gs_backend accel: binary {want[:16]} has no PASS record in {GS_ACCEL_QUALIFIED}')
+    return {'binary_sha256': want, 'source_sha256': rec['accel_source_sha256']}
 
 
 def recipes(train: dict) -> dict:
@@ -330,6 +340,10 @@ def render(root, cycle: int, phase: str, draft: bool = False) -> dict:
     for name in DERIVED_FROM:
         if datagen or not name.startswith('datagen.'):
             mark(used, name, lookup(params, name))
+    if 'gs_accel_binary_sha256' in (params.get('screens') or {}):   # read by accel_runtime (pins phase)
+        if params['screens'].get('gs_backend') != 'accel':
+            raise LoopError('screens.gs_accel_binary_sha256 is only for gs_backend accel')
+        mark(used, 'screens.gs_accel_binary_sha256', params['screens']['gs_accel_binary_sha256'])
     if not datagen:
         used.add('datagen')
     for name in ('train.recipe', 'train.head_recipe', 'train.seed'):   # consumed by recipes()
