@@ -1,4 +1,4 @@
-"""Offline-only Apple Accelerate v3 encoder. Fresh immutable float64 serving nets.
+"""Offline-only Apple Accelerate v3 and P1 encoders. Fresh immutable float64 serving nets.
 
 Keep NumPy exp on the original score shape and use the same reduction trees
 as the ordered LayerNorm and 24-key softmax probes. Check every score by
@@ -16,7 +16,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 
 from scripts import vpto_perf_prod_norm as norm
-from scripts.vpto_perf_prod_dense import dense_value
+from scripts.vpto_perf_prod_dense import _setup, dense_value
 
 _CORE = r"""
 #include <stddef.h>
@@ -165,15 +165,13 @@ def _layer(net, i):
                 or not a.flags.c_contiguous
                 or not a.flags.aligned
             ):
-                raise ValueError('expected aligned contiguous float64 v3 weights')
+                raise ValueError('expected aligned contiguous float64 encoder weights')
             arrays.append(a)
     # Retain owners even if the original parameter dictionary is replaced.
     return arrays, (c.c_void_p * 12)(*(a.ctypes.data for a in arrays))
 
 
-def combined_value(net, *, verify=True, prebuilt=None):
-    """Optionally supply (trusted local path, independently pinned prebuild tag)."""
-    model = dense_value(net, compact=True, verify=verify)
+def _bind_encoder(model, net, verify, prebuilt):
     layers = [_layer(net, i) for i in range(4)]
     blob = None
     if prebuilt is not None:
@@ -184,6 +182,36 @@ def combined_value(net, *, verify=True, prebuilt=None):
     lib = _kernel(blob)
     # The combined library already exports the ordered normalization used by the head.
     norm._bind_norm(model, net, norm._configure(lib.normalize), verify)
+
+    def encode(h):
+        n = len(h)
+        if not 0 < n <= 1024 or h.dtype != np.float64 or h.shape != (n, 24, 128):
+            raise ValueError('expected 1 to 1024 float64 token blocks')
+        h = np.require(h, requirements=['C', 'A', 'W', 'E']).reshape(-1)
+        q, s, t, a, y, f = [np.empty(n * 24 * k) for k in [384, 96, 128, 128, 128, 256]]
+        qp, sp, tp, ap, fp = [z.ctypes.data for z in (q, s, t, a, f)]
+        for i, (_, w) in enumerate(layers):
+            width = 8 if i == 3 else 24
+            keep = 1 if i == 3 and n > 1 else width
+            lib.before(n, width, h.ctypes.data, w, qp, sp, tp, model._sqrt_hd, model._ln_eps)
+            z = s[: n * 4 * width * 24]
+            np.exp(z, out=z)
+            lib.after(n, width, keep, h.ctypes.data, w, qp, sp, tp, ap, y.ctypes.data, fp, model._ln_eps)
+            h, y = y, h
+        return h[: n * keep * 128].reshape(n, keep, 128)[:, -1]
+
+    return encode
+
+
+def combined_setup(net, *, verify=True, prebuilt=None):
+    """Offline P1. Preserve dense_setup's 64-row blocks and full global projection and head."""
+    return _setup(net, verify, lambda model: _bind_encoder(model, net, verify, prebuilt))
+
+
+def combined_value(net, *, verify=True, prebuilt=None):
+    """Optionally supply (trusted local path, independently pinned prebuild tag)."""
+    model = dense_value(net, compact=True, verify=verify)
+    encode = _bind_encoder(model, net, verify, prebuilt)
 
     def forward(x, ids=None):
         n = len(x)
@@ -204,19 +232,7 @@ def combined_value(net, *, verify=True, prebuilt=None):
         # projection may use GEMV and change the last bits of the score.
         if ids is not None:
             h = h[ids]
-            n = len(ids)
-        h = np.require(h, requirements=['C', 'A', 'W', 'E']).reshape(-1)
-        q, s, t, a, y, f = [np.empty(n * 24 * k) for k in [384, 96, 128, 128, 128, 256]]
-        qp, sp, tp, ap, fp = [z.ctypes.data for z in (q, s, t, a, f)]
-        for i, (_, w) in enumerate(layers):
-            width = 8 if i == 3 else 24
-            keep = 1 if i == 3 and n > 1 else width
-            lib.before(n, width, h.ctypes.data, w, qp, sp, tp, model._sqrt_hd, model._ln_eps)
-            z = s[: n * 4 * width * 24]
-            np.exp(z, out=z)
-            lib.after(n, width, keep, h.ctypes.data, w, qp, sp, tp, ap, y.ctypes.data, fp, model._ln_eps)
-            h, y = y, h
-        last = h[: n * keep * 128].reshape(n, keep, 128)[:, -1]
+        last = encode(h)
         if ids is not None:
             # Restore the original head shape for the same reason. No
             # omitted score is returned or exposed to the caller.

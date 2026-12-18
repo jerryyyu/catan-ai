@@ -93,3 +93,34 @@ def test_combined_prebuild(fixture, tmp_path, monkeypatch):
         combined_value(net, prebuilt=pin)
     assert built.logits(rows[:1]).tobytes() == compiled.logits(rows[:1]).tobytes()
     assert built.selected_logits(rows, [0, 2]).tobytes() == net.logits(rows)[[0, 2]].tobytes()
+
+
+@pytest.mark.skipif(sys.platform != 'darwin' or not shutil.which('cc'), reason='Apple Accelerate required')
+def test_combined_setup_blocks(fixture, tmp_path, monkeypatch):
+    from catan_ai import tiles_value as tv
+    from scripts import vpto_perf_prod_combined as probe
+    from test_tiles_accel_v3 import _weights
+
+    rng = np.random.default_rng(1831)
+    w = _weights(rng, len(tv.tile_index()[0]), tv.PLAYER_W, tv.WIDTH - tv.G0)
+    args = w, np.zeros(tv.WIDTH), np.ones(tv.WIDTH), tv.tile_index(), rng.normal(size=(24, tv.D))
+    net = tv.TilesValueNet.from_arrays(*args, dtype='float64')
+    lib = tmp_path / 'setup.dylib'
+    pin = (lib, probe.prebuild(lib))
+    checked = probe.combined_setup(net, prebuilt=pin)
+    timed = probe.combined_setup(net, verify=False, prebuilt=pin)
+    rows = rng.normal(size=(129, tv.WIDTH))
+    rows.flags.writeable = False
+    for x in (rows[:0], rows[:1], rows[:63], rows[:64], rows[:65], rows[::-1]):
+        expected = net.logits(x).tobytes()
+        assert checked.logits(x).tobytes() == timed.logits(x).tobytes() == expected
+    assert '_numpy_forward_standardized' not in vars(net)
+    for wrong in (checked, fixture[0], tv.TilesValueNet.from_arrays(*args, dtype='float32')):
+        with pytest.raises(ValueError):
+            probe.combined_setup(wrong)
+    with pytest.raises(ValueError, match='unqualified'):
+        probe.combined_setup(net, prebuilt=(lib, 'wrong'))
+    original = net._numpy_forward_standardized
+    monkeypatch.setattr(net, '_numpy_forward_standardized', lambda x: np.nextafter(original(x), np.inf))
+    with pytest.raises(ArithmeticError):
+        checked.logits(rows[:1])
