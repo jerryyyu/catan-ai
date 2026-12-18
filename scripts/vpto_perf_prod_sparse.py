@@ -79,7 +79,7 @@ def _winners(cands, gains, recipient_gains):
     return sorted((v for v in best.values() if v is not None), key=lambda v: -v[0])
 
 
-def _score(planner, view, seat, model, verify, memo):
+def _score(planner, view, seat, model, verify, memo, defer=False):
     net = planner.net
     world = planner._world(view)
     cands = candidates(planner, world, seat)
@@ -91,7 +91,7 @@ def _score(planner, view, seat, model, verify, memo):
         with net.seat_rows(s):
             return net.rows(rows)
 
-    actor, *others = offer_batches(world, seat, cands, extend)
+    actor, *others = offer_batches(world, seat, cands, extend, perspectives={seat} if defer else None)
     actor_rows = actor[1]
     if memo is None:
         logits = model.logits(actor_rows)
@@ -101,6 +101,12 @@ def _score(planner, view, seat, model, verify, memo):
             raise ArithmeticError('actor logits differ')
     us = [_sigmoid(float(x)) for x in logits]
     gains = [p - us[0] for p in us[1:]]
+    if defer:
+        # Never shrink the candidate list. Even unused rows affect the BLAS
+        # shape and memo key for a recipient with at least one surviving gain.
+        needed = {c[2] for c, gain in zip(cands, gains, strict=True) if gain > TO_MARGIN}
+        if needed:
+            others = offer_batches(world, seat, cands, extend, perspectives=needed)
     theirs = [None] * len(cands)
     for recipient, rows in others:
         members = [i for i, c in enumerate(cands) if c[2] == recipient]
@@ -115,11 +121,12 @@ def _score(planner, view, seat, model, verify, memo):
     return _winners(cands, gains, theirs)
 
 
-def install_sparse(planner, *, verify=True, prebuilt=None, cache=False):
+def install_sparse(planner, *, verify=True, prebuilt=None, cache=False, defer=False):
     """Install before binding a fresh float64 v3 TO planner with immutable weights.
 
     Uses a private normalized model for offers, outside any planner memo.
     cache=True adds an independent eight-entry menu cache for this seat.
+    defer=True builds recipient templates only after the actor margin test.
     Does not implement the full recipient-logit interface for training labels.
     """
     net = planner.net
@@ -136,7 +143,7 @@ def install_sparse(planner, *, verify=True, prebuilt=None, cache=False):
                 or net.view is not view or view.seat != seat):
             raise ValueError('changed model, policy or actor')
         start = perf_counter()
-        offers = _score(planner, view, seat, model, verify, memo)
+        offers = _score(planner, view, seat, model, verify, memo, defer)
         if verify and offers != ranked(planner, view, seat):
             raise ArithmeticError('offer ranking differs')
         stats = planner._vh_state()
