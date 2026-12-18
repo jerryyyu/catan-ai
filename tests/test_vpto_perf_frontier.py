@@ -96,3 +96,52 @@ def test_distinct_first_moves_and_improved_continuations(monkeypatch):
     assert len(want) == 3 and any(len(seq) == 3 for _, seq in want)
     with probe.local_frontier():
         assert pv.served_sequences(bot, view, 0) == want
+
+
+def test_trade_offer_survives_search_and_hidden_hand_changes():
+    from contextlib import nullcontext
+
+    from catan_ai.engine import Resource
+
+    def exercise(active, has_ore, answer):
+        game, bot = _state(25)
+        for resource in Resource:
+            game.players[0].resources[resource] = {Resource.GRAIN: 3, Resource.ORE: 2}.get(resource, 0)
+        # Change the recipient's private composition without changing its public size.
+        hand = game.players[3].resources
+        assert hand[Resource.ORE] == 0 and hand[Resource.LUMBER] > 0
+        if has_ore:
+            hand[Resource.LUMBER] -= 1
+            hand[Resource.ORE] += 1
+        with probe.local_frontier() if active else nullcontext():
+            view = Observation.for_policy(game, 0, bot)
+            bot._served_tree = None
+            plans = pv.candidate_sequences(bot, view, 0, 4)
+            assert len(plans) == 5 and all(p[0]['type'] == 'bank_trade' for p in plans[1:])
+            offer = bot.choose(view, 0)
+            assert offer == {'type': 'offer_trade', 'recipient': 3, 'give': {'grain': 1}, 'receive': {'ore': 1}}
+            assert bot.last_offer_turn == view.turn
+            game.apply(0, offer)
+            assert game.current == 3
+            legal = game.legal_actions(3)
+            assert ({'type': 'accept_trade'} in legal) == has_ore
+            game.apply(3, {'type': answer})
+            assert game.current == 0 and game.phase == 'actions'
+            after = Observation.for_policy(game, 0, bot)
+            rates = bot.acceptance_rates(after)
+            before = bot.acceptance_rates(view)
+            assert rates[:3] == before[:3]
+            if answer == 'reject_trade':
+                assert rates[3] < before[3]
+            else:
+                assert rates[3] > before[3]
+            again = bot.choose(after, 0)
+            assert again['type'] != 'offer_trade'
+            game.apply(0, again)
+            return plans, offer, rates, again
+
+    baseline = exercise(False, False, 'reject_trade')
+    for has_ore, answer in [(False, 'reject_trade'), (True, 'reject_trade'), (True, 'accept_trade')]:
+        expected = exercise(False, has_ore, answer)
+        assert expected[:2] == baseline[:2]
+        assert exercise(True, has_ore, answer) == expected
