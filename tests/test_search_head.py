@@ -292,7 +292,8 @@ def test_gate_agreement_ignores_teacher_plans_even_within_groups(teacher_move):
 
 
 @pytest.mark.parametrize('device', ['cpu', 'mps'])
-def test_compact_v3_workers_preserve_used_bytes(tmp_path, device):
+@pytest.mark.parametrize('native', [False, True])
+def test_compact_v3_workers_preserve_used_bytes(tmp_path, device, native):
     torch = pytest.importorskip('torch')
     import search_head as sh
     import stream_synth
@@ -312,11 +313,32 @@ def test_compact_v3_workers_preserve_used_bytes(tmp_path, device):
     (tmp_path / 'v-train.json').write_text(json.dumps({'model_sha256': sh.rs.sha256_file(pt)}))
     trunk = sh.Trunk(torch, tmp_path, torch.device(device))
     serial = sh.FeatureStore(roots, trunk, 1., None, 'train')
-    compact = sh.FeatureStore(roots, trunk, 1., tmp_path / 'compact', 'train', compact=True)
+    compact = sh.FeatureStore(roots, trunk, 1., tmp_path / 'compact', 'train', compact=True,
+                              native_build=tmp_path / 'build' if native else None)
     stats = compact.precompute(keys, 2)
+    if native:
+        assert stats['native_reader']['binary_sha256'] == sh.rs.sha256_file(
+            tmp_path / 'build' / stats['native_reader']['binary'])
     assert list(stats['shards']) == [sh._feature_name(k) for k in keys]
     for key in keys:
         old, full = serial.get(key)
         new, packed = compact.get(key)
         assert full[old.row_x].tobytes() == packed[new.row_x].tobytes()
         assert len(packed) == len(np.unique(old.row_x)) < len(full)
+
+    if native and device == 'cpu':
+        config = tmp_path / 'head.json'
+        config.write_text(json.dumps({'arms': {'h': {'trunk': 'frozen', 'recipe': {
+            'epochs': 1, 'validation_games': 1, 'probe_rows': 7, 'decisions_per_step': 8}}}}))
+        checkpoints = []
+        for name, flags in [('base', []), ('native', ['--feature-workers', '2', '--native-search-build',
+                                                      str(tmp_path / 'build')])]:
+            output = tmp_path / name
+            sh.main(['--config', str(config), '--arm', 'h', '--search-records', str(dirs[0]),
+                     '--trunk-run', str(tmp_path), '--out', str(output), '--device', device, *flags])
+            checkpoints.append(torch.load(output / 'h.pt', map_location='cpu', weights_only=False))
+        a, b = checkpoints
+        for field in ('probe_sha256', 'probe_logits_sha256', 'val_ce'):
+            assert a[field] == b[field]
+        for k, value in a['head_state'].items():
+            assert value.numpy().tobytes() == b['head_state'][k].numpy().tobytes()

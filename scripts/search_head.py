@@ -40,6 +40,10 @@ Workers precompute used rows only, then exit before optimization. The parent ver
 trains in the original group order. The receipt records wall time separately from worker timings.
 Interrupted compact caches are never reused.
 
+For v2 recordings with v3 decision contexts and a frozen v3 trunk, add --native-search-build DIR
+to expand only used rows with the full-context C++ reader. This bounds the expanded input to one
+8192-row batch per worker. No identical-input reuse or change to Torch batch shapes.
+
 Gate (fixed before any result; ``head.template.json``): ``value_identity`` (the trunk checkpoint's sha256 is
 unchanged and probe logits equal the training-time probe bit for bit) and ``search_agreement`` (top-1 first move
 of the head vs the search's choice on test-split decisions minus the u158 prior's top-1 on the same decisions;
@@ -571,7 +575,16 @@ def _feature_name(rk):
     return f'{ri}-{i}-{stem}'
 
 
-def _init_extractor(roots, run, arm, sha, device, temperature, cache):
+def _native_reader():
+    # The CLI runs from scripts/ and tools/ is outside the installed package.
+    root = str(Path(__file__).resolve().parents[1])
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    import vpto_perf_search_read
+    return vpto_perf_search_read
+
+
+def _init_extractor(roots, run, arm, sha, device, temperature, cache, build, identity):
     global _extractor
     import torch
     torch.set_num_threads(1)
@@ -579,7 +592,9 @@ def _init_extractor(roots, run, arm, sha, device, temperature, cache):
     trunk = Trunk(torch, run, torch.device(device), arm)
     if trunk.sha != sha:
         raise ValueError('worker trunk differs from parent')
-    _extractor = FeatureStore(roots, trunk, temperature, cache, 'train', compact=True)
+    if build is not None and _native_reader().native.load_library(build)[1] != identity:
+        raise ValueError('native search reader differs from parent')
+    _extractor = FeatureStore(roots, trunk, temperature, cache, 'train', compact=True, native_build=build)
 
 
 def _extract(rk):
@@ -593,7 +608,10 @@ def _extract(rk):
 class FeatureStore:
     """Per-shard (menus, features): computed by the trunk, optionally cached to disk (float16 .npy + sha256)."""
 
-    def __init__(self, roots, trunk, temperature, cache, split, *, compact=False):
+    def __init__(self, roots, trunk, temperature, cache, split, *, compact=False, native_build=None):
+        if native_build is not None and (not compact or trunk.encoder != 'v3'):
+            raise ValueError('native search reader requires compact extraction with a v3 trunk')
+        self.native_build = native_build
         self.compact = compact
         self.roots, self.trunk, self.temperature, self.cache, self.split = roots, trunk, temperature, cache, split
         self.digests, self.seconds = {}, {'features': 0., 'menus': 0., 'cache_read': 0.}
@@ -607,11 +625,15 @@ class FeatureStore:
         Set math limits before spawn so even import-time pools see them.
         """
         trunk = self.trunk
-        init = (self.roots, trunk.run, trunk.arm, trunk.sha, str(trunk.device), self.temperature, self.cache)
+        start = time.monotonic()
+        identity = None
+        if self.native_build is not None:
+            identity = _native_reader().native.load_library(self.native_build)[1]
+        init = (self.roots, trunk.run, trunk.arm, trunk.sha, str(trunk.device), self.temperature, self.cache,
+                self.native_build, identity)
         limits = dict.fromkeys(('OMP_NUM_THREADS', 'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS',
                                 'VECLIB_MAXIMUM_THREADS', 'NUMEXPR_NUM_THREADS'), '1')
         before = {k: os.environ.get(k) for k in limits}
-        start = time.monotonic()
         records = {}
         os.environ.update(limits)
         try:
@@ -628,7 +650,7 @@ class FeatureStore:
                     os.environ.pop(k, None)
                 else:
                     os.environ[k] = v
-        return dict(workers=workers, threads=1, limits=limits, device=str(trunk.device),
+        return dict(workers=workers, threads=1, limits=limits, device=str(trunk.device), native_reader=identity,
                     seconds=time.monotonic() - start, shards=records)
 
     def get(self, rk):
@@ -655,10 +677,16 @@ class FeatureStore:
             feats = np.load(path, mmap_mode='r')
             self.seconds['cache_read'] += time.monotonic() - t1
         else:
-            rows = self.trunk.rows(arrays)
-            if self.compact:
-                feats = self.trunk.features(rows, indices=used)
+            if self.native_build is not None:
+                from encoding_v3 import Context
+                # Pass original, not remapped, row indices. The reader validates
+                # all contexts and gathers the same sorted unique 8192-row batches.
+                feats = _native_reader().search_features(
+                    arrays, used, self.trunk, context_type=Context, build_dir=self.native_build)[used]
+            elif self.compact:
+                feats = self.trunk.features(self.trunk.rows(arrays), indices=used)
             else:
+                rows = self.trunk.rows(arrays)
                 used = np.unique(m.row_x)
                 feats = np.zeros((len(arrays['game']), self.trunk.d), np.float16)
                 feats[used] = self.trunk.features(rows[used])
@@ -694,7 +722,8 @@ def train(args, cfg):
         cache = cache / 'compact'
         if cache.exists() and any(cache.iterdir()):
             raise ValueError(f'{cache}: compact cache needs a fresh directory')
-    store = FeatureStore(roots, trunk, r['temperature'], cache, 'train', compact=bool(workers))
+    store = FeatureStore(roots, trunk, r['temperature'], cache, 'train', compact=bool(workers),
+                         native_build=getattr(args, 'native_search_build', None))
     started = time.monotonic()
     # scan: per-shard fit/validation decision counts, target stats; the first shard's probe rows
     counts, stats, probe = {}, {'decisions': 0, 'kept': 0, 'dropped': dict.fromkeys(DROPS, 0),
@@ -703,7 +732,13 @@ def train(args, cfg):
         arrays = read_search_shard(roots[rk[0]], rk[1], 'train', with_x=probe is None,
                                    with_lines=probe is None and trunk.encoder == 'v3')
         if probe is None:   # the trunk's own input rows (v3: rebuilt from the record contexts)
-            probe = np.asarray(trunk.rows(arrays)[:r['probe_rows']]).copy()
+            if store.native_build is not None:
+                # Keep the probe independent of the native implementation without
+                # materializing an entire expanded shard in the parent.
+                prefix = {k: arrays[k][:r['probe_rows']] for k in ('x', 'game', 'decision')}
+                probe = trunk.rows(dict(prefix, lines=arrays['lines'])).copy()
+            else:
+                probe = np.asarray(trunk.rows(arrays)[:r['probe_rows']]).copy()
         m = build_menus(arrays, r['temperature'])
         held = is_val(m.game)
         counts[rk] = (int((~held).sum()), int(held.sum()))
@@ -945,12 +980,16 @@ def main(argv=None):
     p.add_argument('--feature-workers', type=int, default=0,
                    help='precompute only used train rows in a fresh compact cache with N spawned trunks '
                         'on the selected device (several GiB per worker, 0 keeps serial full rows)')
+    p.add_argument('--native-search-build', type=Path,
+                   help='opt into bounded native v2 to v3 search expansion with --feature-workers (build directory)')
     p.add_argument('--shards-per-group', type=int, default=16)
     p.add_argument('--max-shards', type=int, default=None, help='smoke only')
     p.add_argument('--epochs', type=int, default=None, help='smoke only')
     p.add_argument('--gate', action='store_true', help='evaluate a trained head (--run) on the test split')
     p.add_argument('--run', type=Path, default=None)
     args = p.parse_args(argv)
+    if args.native_search_build is not None and not args.feature_workers:
+        p.error('--native-search-build requires --feature-workers')
     if args.feature_workers < 0 or (args.feature_workers and (args.gate or args.feature_cache == 'none')):
         p.error('--feature-workers must be nonnegative and requires training with a disk cache')
     cfg = json.loads(args.config.read_text())
