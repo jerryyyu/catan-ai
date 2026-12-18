@@ -64,19 +64,23 @@ def offer_batches(world, actor, cands, extend_for, *, perspectives=None):
     then each recipient ascending (base row, then its candidates' rows). ``extend_for(seat, v2 rows)`` is the v3
     mapping under that seat's context (``V3ServingNet.seat_rows``).
     Optional perspectives restrict whole batches only, preserving every member and its index."""
-    import numpy as np
-
     recs = sorted({rec for _, _, rec in cands})
     if len(world.players) != 4 or actor in recs:
         raise ValueError('expected four seats and distinct trade partners')
     seats = [actor, *recs]
     if perspectives is not None:
         seats = [s for s in seats if s in perspectives]
+    return _expand_offers(world, actor, cands, seats, lambda s: extend_for(s, [enc.encode_world(world, s)]))
+
+
+def _expand_offers(world, actor, cands, seats, template_for):
+    import numpy as np
+
     members = {s: [i for i, c in enumerate(cands) if s == actor or c[2] == s] for s in seats}
     out = []
     base_hands = [p.resources for p in world.players]
     for s in seats:
-        template = extend_for(s, [enc.encode_world(world, s)])
+        template = template_for(s)
         if template.shape != (1, enc.size() + 473) or template.dtype != np.float64:
             raise ValueError('unexpected v3 template')
         rows = np.repeat(template, 1 + len(members[s]), axis=0)
