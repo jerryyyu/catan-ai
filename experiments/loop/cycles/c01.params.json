@@ -3,7 +3,7 @@
  "cycle": 1,
  "status": "template",
  "template_lock": 4,
- "note": "First cycle, templated (status 'template': render --draft only; nothing launches). It becomes 'declared' in its cycle-open PR once its prerequisites have merged (docs/LEARNING_LOOP.md section 7): Release 19 (#529) for the v3 generator seat, the search-recording two-host producer (claude/gen500k-search-rec), the streaming v3 trainer and the loop gate flags. null marks a value that commit fills; everything else is the proposed cycle-1 setting. Cycle 1 generates no data (datagen null; Codex preflight blocker, board #1 issuecomment-7831661472): it trains on the existing 500k (value-data-r19-500k.json) as its two independently sealed host roots r19_500k_ultra and r19_500k_mini (train.cycle_roots), each bound to its host, that host's exact split and its own DONE.json sha256 (pin.done_sha256, filled by the cycle-open commit after both hosts seal). The Mini root is copied byte for byte (rsync -a --checksum) to the Ultra rank dir under its own name before that commit; the trainers re-verify every shard against the pinned DONE.json. Screens use the qualified accel GoodSettler comparator (gs_backend accel, binary 7602641203b7fe9c, the #564 PASS record; Jerry/coordinator decision 2026-12-18), declared here and fixed for the cycle. hosts.ultra.source_repo is a dedicated clone (/Users/jeryyu/Projects/catan-ai-loop, never the live catan-ai-gen500k) that the cycle-open step creates; the runner refuses review_open unless each host's source_repo holds scripts/prepare_screen_clone.py.",
+ "note": "First cycle, templated (status 'template': render --draft only; nothing launches). It becomes 'declared' in its cycle-open PR once its prerequisites have merged (docs/LEARNING_LOOP.md section 7): Release 19 (#529) for the v3 generator seat, the search-recording two-host producer (claude/gen500k-search-rec), the streaming v3 trainer and the loop gate flags. null marks a value that commit fills; everything else is the proposed cycle-1 setting. Cycle 1 generates no data (datagen null; Codex preflight blocker, board #1 issuecomment-7831661472): it trains on the existing 500k (value-data-r19-500k.json) as its two independently sealed host roots r19_500k_ultra and r19_500k_mini (train.cycle_roots), each bound to its host, that host's exact split and its own DONE.json sha256 (pin.done_sha256, filled by the cycle-open commit after both hosts seal). The Mini root is copied byte for byte (rsync -a --checksum) to the Ultra rank dir under its own name before that commit; the trainers re-verify every shard against the pinned DONE.json. Screens use the qualified accel GoodSettler comparator (gs_backend accel, binary 7602641203b7fe9c, the #564 PASS record; Jerry/coordinator decision 2026-12-18), declared here and fixed for the cycle. hosts.ultra.source_repo is a dedicated clone (/Users/jeryyu/Projects/catan-ai-loop, never the live catan-ai-gen500k) that the cycle-open step creates; the runner refuses review_open unless each host's source_repo holds scripts/prepare_screen_clone.py. Cycle-open fill (2026-12-18): artifact_source ultra = /Users/jeryyu/Projects/screen-r19gs (clean at 175e1380; t16v3/u158/va_t9/va_t12s npz equal their committed metas; runs/external/good-settler at the pinned source 4242928e, weights 3750c35b, config f1ebb4b7, .venv engine present; runs/goodsettler-accel-v1 binary 7602641203b7fe9c with receipt source 1aa67905 = the qualified record and main's goodsettler_accel.cpp). mini = /Users/jerryyu/Projects/catan-ai-r19gs (no c01 job runs on the Mini). init.pt_sha256 = checkpoints/value-t16v3.meta.json pt_sha256, equal to Ultra's runs/value-t16v3-v1/t16v3.pt. The two done_sha256 pins and status declared are filled when both hosts seal.",
  "hosts": {
   "runner": "mini",
   "ultra": {
@@ -12,7 +12,7 @@
    "home": "/Users/jeryyu",
    "source_repo": "/Users/jeryyu/Projects/catan-ai-loop",
    "clone_root": "/Users/jeryyu/Projects",
-   "artifact_source": null,
+   "artifact_source": "/Users/jeryyu/Projects/screen-r19gs",
    "rank": "/Users/jeryyu/catan-rank/runs",
    "uv_python": [
     "/opt/homebrew/bin/uv",
@@ -33,7 +33,7 @@
    "home": "/Users/jerryyu",
    "source_repo": "/Users/jerryyu/Projects/catan-ai",
    "clone_root": "/Users/jerryyu/Projects",
-   "artifact_source": null,
+   "artifact_source": "/Users/jerryyu/Projects/catan-ai-r19gs",
    "rank": "/Users/jerryyu/catan-rank/runs",
    "push_alias": "ultra",
    "uv_python": [
@@ -74,7 +74,7 @@
    "arm": "t16v3",
    "declaration": "value-t16v3.json",
    "pt": "value-t16v3-v1/t16v3.pt",
-   "pt_sha256": null
+   "pt_sha256": "bf71cb92dcb3243de31910923611738c7bdd4c84df573eb16a5d89e32e98f827"
   },
   "roots": {
    "t13_v3": {
