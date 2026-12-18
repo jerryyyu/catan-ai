@@ -56,7 +56,7 @@ def test_ties_cap_and_unread_menus(monkeypatch, branches, expected):
     assert len(menus) < old
 
 
-def test_consumption_and_cleanup(monkeypatch):
+def test_consumption_and_cleanup():
     view = object()
     memo = (id(view), 0, {'x': (1., ['x']), 'y': (1., ['y'])})
     bot = SimpleNamespace(_served_tree=memo)
@@ -66,9 +66,17 @@ def test_consumption_and_cleanup(monkeypatch):
         with probe.local_frontier():
             pytest.fail('nested context')
     assert pv.served_sequences is probe._ORIGINAL
-    monkeypatch.setattr(probe, '_SOURCE', 'obsolete')
-    with pytest.raises(RuntimeError, match='requalify'), probe.local_frontier():
+
+
+@pytest.mark.parametrize('module', [pv, probe.planner])
+def test_changed_search_or_memo_source_fails_before_patch(module, tmp_path, monkeypatch):
+    changed = tmp_path / 'changed.py'
+    changed.write_text('# different source')
+    monkeypatch.setattr(module, '__file__', str(changed))
+    name = module.__name__.split('.')[-1]
+    with pytest.raises(RuntimeError, match=f'{name} source changed, requalify'), probe.local_frontier():
         pytest.fail('source mismatch')
+    assert pv.served_sequences is probe._ORIGINAL
 
 
 def test_distinct_first_moves_and_improved_continuations(monkeypatch):

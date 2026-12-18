@@ -6,9 +6,10 @@ from pathlib import Path
 from threading import current_thread, main_thread
 from unittest.mock import patch
 
-from catan_ai import pv_search as pv
+from catan_ai import planner, pv_search as pv
 
 _ORIGINAL = pv.served_sequences
+_PLANNER_SOURCE = '1150c60d9c8c0545ebc3f3c6b6cab08da6b93985a5e246be4979241640f831e8'
 _SOURCE = '7204415317e66519a0541ffb70c502d9bd1469ffa0ba26e3ef8db806cdfd6e89'
 
 
@@ -69,5 +70,8 @@ def local_frontier():
         raise RuntimeError('requires an isolated serial worker')
     if sha256(Path(pv.__file__).read_bytes()).hexdigest() != _SOURCE:
         raise RuntimeError('pv_search source changed, requalify before use')
+    # Planner supplies the memo consumed by the original served_sequences.
+    if sha256(Path(planner.__file__).read_bytes()).hexdigest() != _PLANNER_SOURCE:
+        raise RuntimeError('planner source changed, requalify before use')
     with patch.object(pv, 'served_sequences', _served):
         yield
