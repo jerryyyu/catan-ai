@@ -290,31 +290,44 @@ def combined_value(net, *, verify=True, prebuilt=None, share_tiles=False):
         h, share = project(x)
         return finish(x, encode(h if ids is None else h[ids], share), ids)
 
-    def grouped_logits(groups):
+    def grouped_logits(groups, *, selections=None):
         """Score independent, already available menus for this one immutable net.
 
         Preserve each game's projection and head shapes. Combining raw rows
         can change GEMV/GEMM reduction order. Never wait for another game or
         share a cache between seats. Callers route each result by input order.
+
+        For sparse trade ranking, pass one increasing index list per menu,
+        each starting with the baseline. Select only after projection and
+        restore the original head shape independently for each recipient.
         """
         groups = tuple(groups)
         if not groups or any(len(g) == 0 for g in groups) or sum(map(len, groups)) > 1024:
             raise ValueError('expected nonempty groups totaling 1 to 1024 rows')
+        if selections is None:
+            picks = [None] * len(groups)
+        else:
+            selections = tuple(selections)
+            if len(selections) != len(groups):
+                raise ValueError('expected one selection per group')
+            picks = [selection(g, ids) for g, ids in zip(groups, selections, strict=True)]
         if len(groups) == 1:
-            return [forward(model.standardize(groups[0]))]
+            return [forward(model.standardize(groups[0]), picks[0])]
         xs = [model.standardize(g) for g in groups]
-        # Tile sharing stays local to each projection. Different games do
-        # not need to have identical tiles or any other common features.
-        last = encode(np.concatenate([project(x)[0] for x in xs]))
+        blocks = []
+        for x, ids in zip(xs, picks, strict=True):
+            h, _ = project(x)
+            blocks.append(h if ids is None else h[ids])
+        last = encode(np.concatenate(blocks))
         results = []
         start = 0
-        for x in xs:
-            results.append(finish(x, last[start:start + len(x)]))
-            start += len(x)
+        for x, ids, block in zip(xs, picks, blocks, strict=True):
+            stop = start + len(block)
+            results.append(finish(x, last[start:stop], ids))
+            start = stop
         return results
 
-    def selected_logits(rows, indices):
-        """Score the baseline and a sorted subset of this recipient's trade rows."""
+    def selection(rows, indices):
         ids = list(indices)
         if (
             not ids
@@ -324,7 +337,12 @@ def combined_value(net, *, verify=True, prebuilt=None, share_tiles=False):
             or any(a >= b for a, b in zip(ids, ids[1:]))
         ):
             raise ValueError('expected increasing row indices starting at zero')
-        return forward(model.standardize(rows), None if len(ids) == len(rows) else ids)
+        return None if len(ids) == len(rows) else ids
+
+    def selected_logits(rows, indices):
+        """Score the baseline and a sorted subset of this recipient's trade rows."""
+        ids = selection(rows, indices)
+        return forward(model.standardize(rows), ids)
 
     model.grouped_logits = grouped_logits
     model.selected_logits = selected_logits
