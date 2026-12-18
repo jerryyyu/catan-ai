@@ -124,3 +124,30 @@ def test_combined_setup_blocks(fixture, tmp_path, monkeypatch):
     monkeypatch.setattr(net, '_numpy_forward_standardized', lambda x: np.nextafter(original(x), np.inf))
     with pytest.raises(ArithmeticError):
         checked.logits(rows[:1])
+
+
+@pytest.mark.skipif(sys.platform != 'darwin' or not shutil.which('cc'), reason='Apple Accelerate required')
+def test_shared_tiles_are_call_local_and_preserve_selected_scores(fixture):
+    net, rows = fixture
+    model = combined_value(net, share_tiles=True)
+    timed = combined_value(net, share_tiles=True, verify=False)
+    seen = []
+    linear = timed._lin
+
+    def capture(x, name):
+        if name == 'tile':
+            seen.append(len(x))
+        return linear(x, name)
+
+    timed._lin = capture
+    menu = rows[:17].copy()
+    menu[:, net.tidx] = menu[:1, net.tidx]
+    mixed = menu.copy()
+    mixed[-1, net.tidx[0, 0]] += 1
+    for x, width in ((menu[:3], 3), (menu[:4], 1), (menu, 1), (mixed, 17), (menu[::-1], 1)):
+        x.flags.writeable = False
+        expected = net.logits(x)
+        for ids in ([0], list(range(0, len(x), 2)), list(range(len(x)))):
+            for arm in (model, timed):
+                assert arm.selected_logits(x, ids).tobytes() == expected[ids].tobytes()
+            assert seen[-1] == width
