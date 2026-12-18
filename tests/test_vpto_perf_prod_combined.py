@@ -151,3 +151,30 @@ def test_shared_tiles_are_call_local_and_preserve_selected_scores(fixture):
             for arm in (model, timed):
                 assert arm.selected_logits(x, ids).tobytes() == expected[ids].tobytes()
             assert seen[-1] == width
+
+
+@pytest.mark.skipif(sys.platform != 'darwin' or not shutil.which('cc'), reason='Apple Accelerate required')
+@pytest.mark.parametrize('share', [False, True])
+def test_grouped_logits_keep_game_boundaries(fixture, share, monkeypatch):
+    net, rows = fixture
+    checked = combined_value(net, share_tiles=share)
+    timed = combined_value(net, share_tiles=share, verify=False)
+    shared = rows[:4].copy()
+    shared[:, net.tidx] = shared[:1, net.tidx]
+    rows.flags.writeable = shared.flags.writeable = False
+    groups = [rows[:1], rows[2:4], shared, rows[::-3], rows[-1:]]
+    for menus in (groups[:1], groups[:2], groups, groups[::-1], [rows[:1]] * 8):
+        expected = [net.logits(g).tobytes() for g in menus]
+        for model in (checked, timed):
+            got = model.grouped_logits(iter(menus))
+            assert [v.tobytes() for v in got] == expected
+    before = timed.grouped_logits(groups)
+    after = timed.grouped_logits([rows[1:2], *groups[1:]])
+    assert [v.tobytes() for v in before[1:]] == [v.tobytes() for v in after[1:]]
+    for bad in ([], [rows[:0]], [rows[:1], rows[:0]], [rows[:1]] * 1025):
+        with pytest.raises(ValueError, match='groups'):
+            checked.grouped_logits(bad)
+    original = net._numpy_forward_standardized
+    monkeypatch.setattr(net, '_numpy_forward_standardized', lambda x: np.nextafter(original(x), np.inf))
+    with pytest.raises(ArithmeticError):
+        checked.grouped_logits(groups)

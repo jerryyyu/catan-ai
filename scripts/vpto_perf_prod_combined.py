@@ -244,7 +244,7 @@ def combined_value(net, *, verify=True, prebuilt=None, share_tiles=False):
     model = dense_value(net, compact=True, verify=verify)
     encode = _bind_encoder(model, net, verify, prebuilt)
 
-    def forward(x, ids=None):
+    def project(x):
         n = len(x)
         if not 0 < n <= 1024:
             raise ValueError('expected 1 to 1024 serving rows')
@@ -265,11 +265,9 @@ def combined_value(net, *, verify=True, prebuilt=None, share_tiles=False):
         h += model.embed
         if h.dtype != np.float64 or h.shape != (n, 24, 128):
             raise ValueError('invalid v3 token layout')
-        # Preserve batch shape through the global projection. A one-row
-        # projection may use GEMV and change the last bits of the score.
-        if ids is not None:
-            h = h[ids]
-        last = encode(h, share)
+        return h, share
+
+    def finish(x, last, ids=None):
         if ids is not None:
             # Restore the original head shape for the same reason. No
             # omitted score is returned or exposed to the caller.
@@ -287,6 +285,34 @@ def combined_value(net, *, verify=True, prebuilt=None, share_tiles=False):
                 raise ArithmeticError('combined v3 score bytes differ')
         return scores
 
+    def forward(x, ids=None):
+        # Preserve the global projection shape even for a selected subset.
+        h, share = project(x)
+        return finish(x, encode(h if ids is None else h[ids], share), ids)
+
+    def grouped_logits(groups):
+        """Score independent, already available menus for this one immutable net.
+
+        Preserve each game's projection and head shapes. Combining raw rows
+        can change GEMV/GEMM reduction order. Never wait for another game or
+        share a cache between seats. Callers route each result by input order.
+        """
+        groups = tuple(groups)
+        if not groups or any(len(g) == 0 for g in groups) or sum(map(len, groups)) > 1024:
+            raise ValueError('expected nonempty groups totaling 1 to 1024 rows')
+        if len(groups) == 1:
+            return [forward(model.standardize(groups[0]))]
+        xs = [model.standardize(g) for g in groups]
+        # Tile sharing stays local to each projection. Different games do
+        # not need to have identical tiles or any other common features.
+        last = encode(np.concatenate([project(x)[0] for x in xs]))
+        results = []
+        start = 0
+        for x in xs:
+            results.append(finish(x, last[start:start + len(x)]))
+            start += len(x)
+        return results
+
     def selected_logits(rows, indices):
         """Score the baseline and a sorted subset of this recipient's trade rows."""
         ids = list(indices)
@@ -300,6 +326,7 @@ def combined_value(net, *, verify=True, prebuilt=None, share_tiles=False):
             raise ValueError('expected increasing row indices starting at zero')
         return forward(model.standardize(rows), None if len(ids) == len(rows) else ids)
 
+    model.grouped_logits = grouped_logits
     model.selected_logits = selected_logits
     model._numpy_forward_standardized = lambda x: forward(x)
     return model
