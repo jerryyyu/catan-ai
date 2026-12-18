@@ -203,6 +203,11 @@ def test_a_repeated_root_or_slice_refuses(tmp_path):
     import row_stream as rs
     cfg, _ = _synth_cfg(tmp_path, roots=(('a', ('ultra',)),))
     cfg['roots']['b'] = dict(cfg['roots']['a'])
+    with pytest.raises(ValueError, match='same directory'):
+        rs.bind_roots(cfg, '/', ['a', 'b'], {})
+    import shutil
+    shutil.copytree(cfg['roots']['a']['shards'], tmp_path / 'copy')
+    cfg['roots']['b'] = dict(cfg['roots']['a'], shards=str(tmp_path / 'copy'))
     with pytest.raises(ValueError, match='repeats'):
         rs.bind_roots(cfg, '/', ['a', 'b'], {})
     with pytest.raises(ValueError, match='distinct'):

@@ -163,6 +163,41 @@ def write_root(out, name, *, train_games, test_games, shard_games, rows_per_game
     return dirs, decl_path
 
 
+def write_host_roots(out, name, *, hosts, shard_games, rows_per_game=8, width=1324, search=None, seed=0,
+                     lo=10_000_000, decl_dir=None):
+    """The ``onpolicy_rows`` two-host layout (value-data-r19-500k): one declaration whose ``hosts.<h>.split`` blocks
+    are disjoint (no top-level split) and one independently sealed root per host at ``out/<name>-<h>``, each with its
+    own stems from ``train-0000``, ``DONE.config.split`` specialized to that host, and the host named in ``DONE.host``,
+    its identity and its declaration. ``hosts``: {host: (train_games, test_games)}. Returns ({host: dir}, decl path)."""
+    out = Path(out)
+    scratch = out / f'.{name}-decls'
+    dirs, split, at = {}, {}, lo
+    for i, (h, (train, test)) in enumerate(hosts.items()):
+        got, _ = write_root(out, f'{name}-{h}', train_games=train, test_games=test, shard_games=shard_games,
+                            rows_per_game=rows_per_game, width=width, search=search, seed=seed + i, lo=at,
+                            decl_dir=scratch)
+        dirs[h], split[h] = got[0], {'train': [at, train], 'test': [at + train, test]}
+        at += train + test
+    decl = {k: v for k, v in declaration(name, 1, 1, shard_games, lo).items() if k != 'split'}
+    decl['hosts'] = {h: {'split': sp} for h, sp in split.items()}
+    if search:
+        decl['search_record'] = {'contested_only': True, 'root_row': True}
+    for h, d in dirs.items():
+        done = json.loads((d / 'DONE.json').read_text())
+        done['config'] = {**{k: decl[k] for k in ('roots', 'point', 'stride', 'max_turns', 'shard_games')},
+                          'split': split[h]}
+        done.update(host=h, identity={'host': h, 'hostname': f'{h}.synthetic', 'split': split[h]},
+                    declaration={**decl, 'host': h, 'split': split[h]})
+        (d / 'DONE.json').write_text(json.dumps(done))
+    for f in scratch.glob('*.decl.json'):
+        f.unlink()
+    scratch.rmdir()
+    decl_path = Path(decl_dir or out) / f'{name}.decl.json'
+    decl_path.parent.mkdir(parents=True, exist_ok=True)
+    decl_path.write_text(json.dumps(decl))
+    return dirs, decl_path
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     p.add_argument('--out', type=Path, required=True)

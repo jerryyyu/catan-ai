@@ -11,6 +11,12 @@ left for the runner (values that only exist at launch: the reviewed head, the li
 Rendering refuses an unknown placeholder, a parameter that no template of the phase consumes, a template whose
 sha256 differs from the lock, an underpowered screen, an unqualified GoodSettler backend and a control bank
 before its support has merged. ``check`` re-renders and compares bytes, so a reviewer only reads the params diff.
+
+``datagen: null`` declares a cycle that generates no data (cycle 1 trains on the existing two-host 500k): the
+datagen template is not rendered, the plan has no datagen stage (the runner skips it), the value declaration has no
+``new_root``, and ``train.cycle_roots`` names the declared per-host roots that stand in for the cycle's new data (the
+gate's new-data tests and the head's ``search_roots``). Each must be a host root of ``train.roots`` (``host`` and a
+``pin.done_sha256``, filled before the cycle is declared).
 """
 from __future__ import annotations
 
@@ -36,6 +42,7 @@ PHASE_PARAMS = {'open': ('cycle', 'name', 'hosts', 'best', 'datagen', 'train', '
 # parameters consumed by render's own derivations rather than by a placeholder
 DERIVED_FROM = ('name', 'datagen.train_games', 'datagen.test_games', 'datagen.lineup_shares', 'datagen.search',
                 'screens.dev_seeds', 'screens.heldout_seeds', 'screens.gs_backend', 'screens.control_bank')
+HEX64 = re.compile(r'[0-9a-f]{64}')
 PLACEHOLDER = re.compile(r'\{\{([a-z_][a-z0-9_.]*)\}\}')
 WHOLE = re.compile(r'^\{\{([a-z_][a-z0-9_.]*)\}\}$')
 LINEUPS = ('self', 'gs3', 'mix_gs2', 'mix_crl2')  # value-data-r19-500k's lineups
@@ -192,26 +199,29 @@ def context(root: Path, params: dict, plan_template: dict, phase: str, draft: bo
     plan = seedplan.load_plan(root / LOOP_DIR / 'seed-plan.json')
     cycle = params['cycle']
     dg, sc = params['datagen'], params.get('screens') or {}
-    seeds = seedplan.assign(plan, cycle, train_games=dg['train_games'], test_games=dg['test_games'],
+    seeds = seedplan.assign(plan, cycle, train_games=dg['train_games'] if dg else None,
+                            test_games=dg['test_games'] if dg else None,
                             dev_seeds=sc.get('dev_seeds') or 2, heldout_seeds=sc.get('heldout_seeds') or 2)
     factories = plan_template['seat_factories']
     best = params['best']['seat']
-    gen = dict(best, search=dg.get('search') or best.get('search') or {'kind': 'default'})
-    shares = dg.get('lineup_shares') or {}
-    if not (isinstance(shares, dict) and set(shares) == set(LINEUPS)
-            and all(isinstance(v, int) and v >= 0 for v in shares.values()) and sum(shares.values()) > 0):
-        raise LoopError(f'datagen.lineup_shares must be non-negative integers for {LINEUPS}')
-    if shares['gs3'] * 4 < sum(shares.values()):
-        raise LoopError(f'datagen.lineup_shares {shares}: one-seat GoodSettler tables (gs3) must be >= 25% of games')
+    tag, cc = f'loop-c{cycle:02d}', f'c{cycle:02d}'
     derived = {
         'status': 'template' if draft else 'ready',
-        'tag': f'loop-c{cycle:02d}',
-        'cc': f'c{cycle:02d}',
-        'lineup_cycle': sum(shares.values()),
+        'tag': tag,
+        'cc': cc,
         'best_seat_plugin': seat_plugin(best, factories, 'best'),
-        'datagen_seat_plugin': seat_plugin(gen, factories, 'datagen'),
         'gs_seat': GS_SEATS['pytorch'],
     }
+    if dg is not None:
+        gen = dict(best, search=dg.get('search') or best.get('search') or {'kind': 'default'})
+        shares = dg.get('lineup_shares') or {}
+        if not (isinstance(shares, dict) and set(shares) == set(LINEUPS)
+                and all(isinstance(v, int) and v >= 0 for v in shares.values()) and sum(shares.values()) > 0):
+            raise LoopError(f'datagen.lineup_shares must be non-negative integers for {LINEUPS}')
+        if shares['gs3'] * 4 < sum(shares.values()):
+            raise LoopError(f'datagen.lineup_shares {shares}: one-seat GoodSettler tables (gs3) must be >= 25% of games')
+        derived.update(lineup_cycle=sum(shares.values()), datagen_seat_plugin=seat_plugin(gen, factories, 'datagen'))
+    derived.update(data_inputs(root, params, tag, cc, seeds, draft))
     if phase == 'pins':
         pins = params.get('pins')
         if not pins:
@@ -230,6 +240,41 @@ def context(root: Path, params: dict, plan_template: dict, phase: str, draft: bo
         if sc.get('control_bank') is not None and not (root / 'scripts' / 'control_bank.py').exists():
             raise LoopError('control_bank requested but scripts/control_bank.py (#493) is not on this tree')
     return {**params, 'seeds': seeds, 'derived': derived}
+
+
+def data_inputs(root: Path, params: dict, tag: str, cc: str, seeds: dict, draft: bool) -> dict:
+    """What the cycle trains and gates on: its generated root, or (datagen null) its declared per-host roots."""
+    train, rank = params['train'], params['hosts']['ultra']['rank']
+    names = train.get('cycle_roots')
+    if params['datagen'] is not None:
+        if names is not None:
+            raise LoopError('train.cycle_roots is only for a cycle without datagen (its new root is the generated one)')
+        return {
+            'new_root': {'name': tag, 'shards': f'{tag}-datagen', 'declaration': f'loop/{cc}/{tag}-datagen.json',
+                         'pin': f'bound at launch: --pin-root {tag}=<sha256 of the sealed MERGED.json> (the runner reads '
+                                'it from the sealed datagen receipt; the trainer refuses any other)'},
+            'cycle_roots': [tag], 'data_seeds': seeds['datagen_split'],
+            'value_pin_args': ['--pin-root', f'{tag}={{{{run.datagen_pin}}}}'],
+            'search_records': [f'{rank}/{tag}-datagen'], 'search_roots': None}
+    roots = train.get('roots') or {}
+    if not (isinstance(names, list) and names and len(set(names)) == len(names)):
+        raise LoopError('datagen null: train.cycle_roots must list the declared roots that are this cycle\'s data')
+    split, specs = {}, {}
+    for name in names:
+        spec = roots.get(name)
+        if not isinstance(spec, dict) or not spec.get('host'):
+            raise LoopError(f'train.cycle_roots: {name} must be a host root of train.roots (with "host")')
+        pin = (spec.get('pin') or {}).get('done_sha256') if isinstance(spec.get('pin'), dict) else None
+        if not draft and not (isinstance(pin, str) and HEX64.fullmatch(pin)):
+            raise LoopError(f'train.roots.{name}.pin.done_sha256 must be the sealed DONE.json sha256 before the cycle '
+                            'is declared')
+        decl = read_json(root / 'experiments' / spec['declaration'])
+        host_split = ((decl.get('hosts') or {}).get(spec['host']) or {}).get('split')
+        if not host_split:
+            raise LoopError(f'train.roots.{name}: {spec["declaration"]} declares no hosts.{spec["host"]}.split')
+        split[name], specs[name] = host_split, copy.deepcopy(spec)
+    return {'new_root': None, 'cycle_roots': list(names), 'data_seeds': split, 'value_pin_args': [],
+            'search_records': [f'{rank}/{roots[n]["shards"]}' for n in names], 'search_roots': specs}
 
 
 def render(root, cycle: int, phase: str, draft: bool = False) -> dict:
@@ -256,21 +301,31 @@ def render(root, cycle: int, phase: str, draft: bool = False) -> dict:
         raise LoopError(f'{params_path(cycle)}: fields {sorted(extra)} are not cycle parameters')
     if not draft:
         nulls = [leaf for leaf in leaves({k: params[k] for k in PHASE_PARAMS[phase] if k in params})
-                 if lookup(params, leaf) is None and leaf.rsplit('.', 1)[-1] not in NULLABLE]
+                 if lookup(params, leaf) is None and leaf.rsplit('.', 1)[-1] not in NULLABLE and leaf != 'datagen']
         if nulls:
             raise LoopError(f'unfilled parameters for phase {phase}: {nulls}')
     plan_template = read_json(root / LOOP_DIR / 'templates' / TEMPLATES['plan'][0])
     ctx = context(root, params, plan_template, phase, draft)
     used, out = set(), {}
+    datagen = params['datagen'] is not None
     for name in DERIVED_FROM:
-        mark(used, name, lookup(params, name))
+        if datagen or not name.startswith('datagen.'):
+            mark(used, name, lookup(params, name))
+    if not datagen:
+        used.add('datagen')
+    if params['train'].get('cycle_roots') is not None:
+        mark(used, 'train.cycle_roots', params['train']['cycle_roots'])
     for key, (name, when) in TEMPLATES.items():
-        if when != phase:
+        if when != phase or (key == 'datagen' and not datagen):
             continue
         template = read_json(root / LOOP_DIR / 'templates' / name)
         if template.get('status') != 'template':
             raise LoopError(f'{name}: status must be "template"')
         body = {k: v for k, v in template.items() if k not in ('status', 'template_note')}
+        if key == 'plan' and not datagen:   # no generation stage; review_open covers what remains
+            body['stages'] = {k: v for k, v in body['stages'].items() if k != 'datagen'}
+            body['stages']['review_open'] = dict(body['stages']['review_open'], covers=[
+                c for c in body['stages']['review_open']['covers'] if c != 'datagen'])
         rendered = substitute(body, ctx, used)
         if 'status_rendered' not in rendered:
             raise LoopError(f'{name}: needs status_rendered (the rendered file\'s status)')

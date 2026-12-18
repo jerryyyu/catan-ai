@@ -10,6 +10,15 @@ Roots
     or, for historical roots without that map, the shards its declaration implies (``train_value_v2.expected_shards``).
     Stems must be unique across the slices of a root and no npz digest may appear twice across all roots.
 
+    A *host root* (``host`` in the root spec) is one host's independently sealed directory of a two-host declaration
+    (``hosts.<host>.split``; ``onpolicy_rows`` specializes ``DONE.config.split`` per host and writes no merge): it is
+    one directory with its own ``DONE.json``, whose ``host`` and identity host must name that host and whose config
+    must equal the declaration's data keys with the split replaced by exactly ``hosts.<host>.split``. A host root
+    trains only when its ``DONE.json`` digest is pinned (committed ``pin.done_sha256`` or ``--pin-root``). Two host
+    roots of one declaration are two roots, so each keeps its own stems (``train-0000`` in both is fine; a stem twice
+    within one root still refuses). Across all bound roots: no two roots may resolve to one directory, no npz digest
+    may repeat and no two shards' seed blocks may overlap.
+
     A root is *pinned* by ``--pin-root NAME=SHA``: SHA is the sha256 of the root's seal (``DONE.json`` of a
     one-directory root, ``MERGED.json`` when present, else the sha256 of the comma-joined slice ``DONE.json``
     digests in listed order). That is how an uncommitted local root (a loop cycle's fresh data) is bound: by hash,
@@ -131,8 +140,8 @@ def declared_roots(cfg):
 def arm_roots(cfg, spec):
     """The arm's root names in order. ``data`` is a list, or the loop template's ``all roots + new_root``."""
     data = spec['data']
-    if data == 'all roots + new_root':
-        data = [*(cfg.get('roots') or {}), cfg['new_root']['name']]
+    if data == 'all roots + new_root':   # a cycle that generates no data (new_root null) trains on its roots
+        data = [*(cfg.get('roots') or {}), *([cfg['new_root']['name']] if cfg.get('new_root') else [])]
     if not isinstance(data, list) or len(set(data)) != len(data):
         raise ValueError('arm data must be a list of distinct root names')
     return data
@@ -155,11 +164,15 @@ def bind_roots(cfg, runs, names, pins):
         where = [Path(runs) / s for s in shards] if isinstance(shards, list) else Path(runs) / shards
         dirs, seal, kind = root_slices(where)
         decl = json.loads((ROOT / 'experiments' / root['declaration']).read_text())
+        want = host_config(name, root, decl)
+        if root.get('host') is not None:
+            check_host_root(name, root, dirs, kind, seal, pins)
         for d in dirs:
             made = json.loads((d / 'DONE.json').read_text())['config']
-            differ = [k for k in DATA_KEYS if made.get(k) != decl.get(k)]
+            differ = [k for k in DATA_KEYS if made.get(k) != want.get(k)]
             if differ:
-                raise ValueError(f'{name}: {d} not made under {root["declaration"]} (differs on {differ})')
+                raise ValueError(f'{name}: {d} not made under {root["declaration"]}'
+                                 f'{" host " + root["host"] if root.get("host") else ""} (differs on {differ})')
         if name in pins and pins[name] != seal:
             raise ValueError(f'{name}: seal {kind} sha256 {seal} differs from --pin-root {pins[name]}')
         if root.get('new_root') and name not in pins:
@@ -170,15 +183,71 @@ def bind_roots(cfg, runs, names, pins):
         if committed.get('arrays_sha256') and len(dirs) == 1:
             if json.loads((dirs[0] / 'DONE.json').read_text()).get('arrays_sha256') != committed['arrays_sha256']:
                 raise ValueError(f'{name}: shard arrays differ from the pinned dataset digest')
-        out[name] = Root(name, dirs, decl['split'], seal, kind, pinned=name in pins)
-    seen = {}
-    for r in out.values():
-        for s in r.shards('train') + r.shards('test'):
-            key = r.npz_sha(s)
-            if key is not None and key in seen:
-                raise ValueError(f'shard {s} of {r.name} repeats {seen[key]} (same npz digest)')
-            seen[key] = f'{r.name}/{s}'
+        out[name] = Root(name, dirs, want['split'], seal, kind, pinned=name in pins)
+    check_disjoint_roots(out)
     return out
+
+
+def host_config(name, root, decl):
+    """The data keys a root's DONE.json config must equal: the declaration's, with a host root's split replaced by
+    exactly ``hosts.<host>.split``. A two-host declaration bound without naming the host refuses."""
+    host, hosts = root.get('host'), decl.get('hosts')
+    if host is None:
+        if hosts:
+            raise ValueError(f'{name}: {root["declaration"]} declares per-host roots {sorted(hosts)}; '
+                             'bind each as its own root with "host"')
+        return decl
+    if not isinstance(hosts, dict) or host not in hosts:
+        raise ValueError(f'{name}: host {host!r} is not one of {root["declaration"]} hosts '
+                         f'{sorted(hosts) if isinstance(hosts, dict) else []}')
+    split = hosts[host].get('split')
+    if not isinstance(split, dict) or not split:
+        raise ValueError(f'{name}: {root["declaration"]} hosts.{host} declares no split')
+    return {**decl, 'split': split}
+
+
+def check_host_root(name, root, dirs, kind, seal, pins):
+    """A host root: one sealed directory written by that host, its DONE.json digest pinned."""
+    host = root['host']
+    if kind != 'DONE.json' or len(dirs) != 1:
+        raise ValueError(f'{name}: a host root is one directory sealed by its own DONE.json (not {kind})')
+    done = json.loads((dirs[0] / 'DONE.json').read_text())
+    named = {'DONE.host': done.get('host'), 'DONE.identity.host': (done.get('identity') or {}).get('host'),
+             'DONE.declaration.host': (done.get('declaration') or {}).get('host')}
+    wrong = {k: v for k, v in named.items() if v != host}
+    if wrong:
+        raise ValueError(f'{name}: {dirs[0]} was not sealed by host {host} ({wrong})')
+    committed = (root.get('pin') or {}).get('done_sha256')
+    if not committed and name not in pins:
+        raise ValueError(f'{name}: a host root trains only with its DONE.json digest pinned '
+                         f'(pin.done_sha256 or --pin-root {name}=<sha256>)')
+    if committed and committed != seal:
+        raise ValueError(f'{name}: DONE.json sha256 {seal} differs from the declared pin {committed}')
+
+
+def check_disjoint_roots(roots):
+    """Across every bound root: no directory bound twice (aliases resolved), no npz digest twice, no two shards
+    (any root, any split) with overlapping seed blocks."""
+    where = {}
+    for r in roots.values():
+        for d in r.dirs:
+            real = str(Path(d).resolve())
+            if real in where:
+                raise ValueError(f'{r.name}: {d} is the same directory as {where[real]} (one root bound twice)')
+            where[real] = f'{r.name}:{d}'
+    seen, blocks = {}, []
+    for r in roots.values():
+        for split in ('train', 'test'):
+            for s, (lo, hi) in r.inventory(split).items():
+                key = r.npz_sha(s)
+                if key is not None and key in seen:
+                    raise ValueError(f'shard {s} of {r.name} repeats {seen[key]} (same npz digest)')
+                seen[key] = f'{r.name}/{s}'
+                blocks.append((lo, hi, f'{r.name}/{s[1]}'))
+    blocks.sort()
+    for (_, hi, a), (lo, _, b) in zip(blocks, blocks[1:]):
+        if lo <= hi:
+            raise ValueError(f'{b}: seed block overlaps {a} (games would count twice)')
 
 
 class Root:

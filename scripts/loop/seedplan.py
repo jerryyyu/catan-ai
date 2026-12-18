@@ -65,11 +65,15 @@ def block(plan: dict, cycle: int, name: str) -> tuple[int, int]:
 
 def assign(plan: dict, cycle: int, *, train_games: int, test_games: int, dev_seeds: int, heldout_seeds: int,
            qual_games: int = 8, smoke_games: int = 8) -> dict:
-    """The concrete seed fields of one cycle. Arena counts are widened by the 4 rotations against capacity."""
-    want = {'datagen_train': train_games, 'datagen_test': test_games, 'datagen_smoke': smoke_games,
-            'datagen_qual': qual_games, 'dev': dev_seeds * ROTATIONS, 'dev_qual': qual_games,
+    """The concrete seed fields of one cycle. Arena counts are widened by the 4 rotations against capacity.
+    ``train_games`` and ``test_games`` None: the cycle generates no data (its datagen seed fields are None; the
+    reserved blocks stay unused)."""
+    datagen = train_games is not None or test_games is not None
+    want = {**({'datagen_train': train_games, 'datagen_test': test_games, 'datagen_smoke': smoke_games,
+                'datagen_qual': qual_games} if datagen else {}),
+            'dev': dev_seeds * ROTATIONS, 'dev_qual': qual_games,
             'heldout': heldout_seeds * ROTATIONS, 'heldout_qual': qual_games}
-    out = {}
+    out = dict.fromkeys(('datagen_train', 'datagen_test', 'datagen_smoke', 'datagen_qual'))
     for name, slots in want.items():
         first, cap = block(plan, cycle, name)
         if not isinstance(slots, int) or slots <= 0:
@@ -78,7 +82,8 @@ def assign(plan: dict, cycle: int, *, train_games: int, test_games: int, dev_see
             raise LoopError(f'{name}: {slots} seed slots exceed the planned {cap} for cycle {cycle}')
         out[name] = first
     return {
-        'datagen_split': {'train': [out['datagen_train'], train_games], 'test': [out['datagen_test'], test_games]},
+        'datagen_split': ({'train': [out['datagen_train'], train_games], 'test': [out['datagen_test'], test_games]}
+                          if datagen else None),
         'datagen_smoke_seed': out['datagen_smoke'], 'datagen_qual_seed': out['datagen_qual'],
         'dev_seeds': [out['dev'], dev_seeds], 'dev_qual_seed': out['dev_qual'],
         'heldout_seeds': [out['heldout'], heldout_seeds], 'heldout_qual_seed': out['heldout_qual'],

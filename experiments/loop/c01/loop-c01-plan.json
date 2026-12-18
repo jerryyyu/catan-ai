@@ -82,18 +82,9 @@
  },
  "seat_factories_note": "The seat spec interface (cycle params best.seat and datagen.search): {factory, value_stem, prior_stem, search: {kind, ...}}. A factory entry lists the search kinds it serves; the K-world test-time-scaling seat (claude/test-time-scaling) joins as a new entry, e.g. search_kinds ['default', 'kworld'] with plugin '...:{value_stem}:k={search_k}', through one template review. Serve-time compute is then a per-cycle parameter (best.seat.search for screens, datagen.search for a lighter generator) and never a template edit.",
  "seeds": {
-  "datagen_split": {
-   "train": [
-    40000000,
-    95000
-   ],
-   "test": [
-    40285000,
-    5000
-   ]
-  },
-  "datagen_smoke_seed": 40300000,
-  "datagen_qual_seed": 40300016,
+  "datagen_split": null,
+  "datagen_smoke_seed": null,
+  "datagen_qual_seed": null,
   "dev_seeds": [
    40310000,
    1024
@@ -110,7 +101,6 @@
    "kind": "review",
    "gate": "open",
    "covers": [
-    "datagen",
     "train_value",
     "gate_value",
     "train_head",
@@ -121,7 +111,7 @@
     "experiments/loop/c01/"
    ]
   },
-  "datagen": {
+  "train_value": {
    "kind": "seal",
    "review": "open",
    "steps": [
@@ -149,283 +139,14 @@
         "--from",
         null,
         "--config",
-        "experiments/loop/c01/loop-c01-datagen.json",
+        "experiments/loop/c01/loop-c01-value.json",
         "--ref",
         "{{run.head}}"
        ]
-      },
-      {
-       "host": "mini",
-       "cwd": "/Users/jerryyu",
-       "argv": [
-        [
-         "uv",
-         "run",
-         "-q",
-         "--group",
-         "native",
-         "--with",
-         "numpy",
-         "--with",
-         "torch==2.15.0",
-         "python"
-        ],
-        "/Users/jerryyu/Projects/catan-ai/scripts/prepare_screen_clone.py",
-        "/Users/jerryyu/Projects/loop-c01-open",
-        "--from",
-        null,
-        "--config",
-        "experiments/loop/c01/loop-c01-datagen.json",
-        "--ref",
-        "{{run.head}}"
-       ]
-      }
-     ]
-    },
-    {
-     "name": "generate",
-     "jobs": [
-      {
-       "host": "ultra",
-       "cwd": "/Users/jeryyu/Projects/loop-c01-open",
-       "session_seal": "/Users/jeryyu/catan-rank/runs/loop-c01-datagen-ultra/DONE.json",
-       "max_sessions": 8,
-       "hold_file": "/Users/jeryyu/catan-rank/runs/loop-c01-datagen-ultra/HOLD",
-       "argv": [
-        "env",
-        "GEN_CONFIG=experiments/loop/c01/loop-c01-datagen.json",
-        "GEN_HOST=ultra",
-        "GEN_WORKERS=28",
-        "GEN_HOURS=10",
-        "GEN_OUT=/Users/jeryyu/catan-rank/runs/loop-c01-datagen-ultra",
-        "GEN_STEM=checkpoints/value-t16v3",
-        "GEN_ARM=t16v3",
-        "scripts/launch_gen500k.sh",
-        "{{run.head}}"
-       ]
-      },
-      {
-       "host": "mini",
-       "cwd": "/Users/jerryyu/Projects/loop-c01-open",
-       "session_seal": "/Users/jerryyu/catan-rank/runs/loop-c01-datagen-mini/DONE.json",
-       "max_sessions": 8,
-       "hold_file": "/Users/jerryyu/catan-rank/runs/loop-c01-datagen-mini/HOLD",
-       "nice": 19,
-       "argv": [
-        "env",
-        "GEN_CONFIG=experiments/loop/c01/loop-c01-datagen.json",
-        "GEN_HOST=mini",
-        "GEN_WORKERS=6",
-        "GEN_HOURS=10",
-        "GEN_OUT=/Users/jerryyu/catan-rank/runs/loop-c01-datagen-mini",
-        "GEN_STEM=checkpoints/value-t16v3",
-        "GEN_ARM=t16v3",
-        "scripts/launch_gen500k.sh",
-        "{{run.head}}"
-       ]
-      }
-     ]
-    },
-    {
-     "name": "sync",
-     "jobs": [
-      {
-       "host": "mini",
-       "cwd": "/Users/jerryyu",
-       "argv": [
-        "rsync",
-        "-a",
-        "--checksum",
-        "/Users/jerryyu/catan-rank/runs/loop-c01-datagen-mini/",
-        "ultra:/Users/jeryyu/catan-rank/runs/loop-c01-datagen-mini/"
-       ]
-      }
-     ]
-    },
-    {
-     "name": "check",
-     "jobs": [
-      {
-       "host": "ultra",
-       "cwd": "/Users/jeryyu/Projects/loop-c01-open",
-       "argv": [
-        [
-         "/opt/homebrew/bin/uv",
-         "run",
-         "-q",
-         "--group",
-         "native",
-         "--with",
-         "numpy",
-         "--with",
-         "torch==2.15.0",
-         "python"
-        ],
-        "scripts/onpolicy_rows.py",
-        "--check-seal",
-        "--config",
-        "experiments/loop/c01/loop-c01-datagen.json",
-        "--host",
-        "ultra",
-        "--out",
-        "/Users/jeryyu/catan-rank/runs/loop-c01-datagen-ultra"
-       ],
-       "requires_flags": [
-        "--check-seal",
-        "--host"
-       ],
-       "help_argv": [
-        [
-         "/opt/homebrew/bin/uv",
-         "run",
-         "-q",
-         "--group",
-         "native",
-         "--with",
-         "numpy",
-         "--with",
-         "torch==2.15.0",
-         "python"
-        ],
-        "scripts/onpolicy_rows.py",
-        "--help"
-       ]
-      },
-      {
-       "host": "mini",
-       "cwd": "/Users/jerryyu/Projects/loop-c01-open",
-       "nice": 19,
-       "argv": [
-        [
-         "uv",
-         "run",
-         "-q",
-         "--group",
-         "native",
-         "--with",
-         "numpy",
-         "--with",
-         "torch==2.15.0",
-         "python"
-        ],
-        "scripts/onpolicy_rows.py",
-        "--check-seal",
-        "--config",
-        "experiments/loop/c01/loop-c01-datagen.json",
-        "--host",
-        "mini",
-        "--out",
-        "/Users/jerryyu/catan-rank/runs/loop-c01-datagen-mini"
-       ],
-       "requires_flags": [
-        "--check-seal",
-        "--host"
-       ],
-       "help_argv": [
-        [
-         "uv",
-         "run",
-         "-q",
-         "--group",
-         "native",
-         "--with",
-         "numpy",
-         "--with",
-         "torch==2.15.0",
-         "python"
-        ],
-        "scripts/onpolicy_rows.py",
-        "--help"
-       ]
-      }
-     ]
-    },
-    {
-     "name": "merge",
-     "internal": "write_merged",
-     "host": "ultra",
-     "out": "/Users/jeryyu/catan-rank/runs/loop-c01-datagen/MERGED.json",
-     "slices": [
-      {
-       "path": "/Users/jeryyu/catan-rank/runs/loop-c01-datagen-ultra",
-       "origin": {
-        "host": "ultra",
-        "path": "/Users/jeryyu/catan-rank/runs/loop-c01-datagen-ultra"
-       },
-       "check": {
-        "cwd": "/Users/jeryyu/Projects/loop-c01-open",
-        "argv": [
-         [
-          "/opt/homebrew/bin/uv",
-          "run",
-          "-q",
-          "--group",
-          "native",
-          "--with",
-          "numpy",
-          "--with",
-          "torch==2.15.0",
-          "python"
-         ],
-         "scripts/onpolicy_rows.py",
-         "--check-seal",
-         "--config",
-         "experiments/loop/c01/loop-c01-datagen.json",
-         "--host",
-         "ultra",
-         "--out",
-         "/Users/jeryyu/catan-rank/runs/loop-c01-datagen-ultra"
-        ]
-       }
-      },
-      {
-       "path": "/Users/jeryyu/catan-rank/runs/loop-c01-datagen-mini",
-       "origin": {
-        "host": "mini",
-        "path": "/Users/jerryyu/catan-rank/runs/loop-c01-datagen-mini"
-       },
-       "check": {
-        "cwd": "/Users/jeryyu/Projects/loop-c01-open",
-        "argv": [
-         [
-          "/opt/homebrew/bin/uv",
-          "run",
-          "-q",
-          "--group",
-          "native",
-          "--with",
-          "numpy",
-          "--with",
-          "torch==2.15.0",
-          "python"
-         ],
-         "scripts/onpolicy_rows.py",
-         "--check-seal",
-         "--config",
-         "experiments/loop/c01/loop-c01-datagen.json",
-         "--host",
-         "mini",
-         "--out",
-         "/Users/jeryyu/catan-rank/runs/loop-c01-datagen-mini"
-        ]
-       }
       }
      ],
-     "note": "Runner-internal (no tool). For each slice in this order, on Ultra: the producer's own --check-seal against this cycle's declaration and that slice's host must pass (shards, inventory, workload), the DONE.json must be the producer's seal, and the Mini mirror's DONE.json must equal the Mini original's byte for byte. Then MERGED.json is written once (noclobber) in row_stream.root_slices form. Every later seal check recomputes this exact file from the locked step (ordered slices, origins, digests) and runs main's row_stream on Ultra."
-    }
-   ],
-   "seal": {
-    "host": "ultra",
-    "path": "/Users/jeryyu/catan-rank/runs/loop-c01-datagen/MERGED.json",
-    "cwd": "/Users/jeryyu/Projects/loop-c01-open"
-   },
-   "pause": "a loop hold writes 'shard' into each generate job's hold_file (the producer stops after the shard in flight, nothing lost); resume removes them and relaunches the same command (only unsealed shards play).",
-   "seal_note": "Sealed only if main's scripts/row_stream.root_slices accepts the root when run on the artifact host from the reviewed clone (resolved, alias-free slices, each DONE.json bound): the trainer reads exactly what the loop sealed."
-  },
-  "train_value": {
-   "kind": "seal",
-   "review": "open",
-   "steps": [
+     "note": "Idempotent (prepare_screen_clone requires HEAD == --ref when the clone exists): a datagen cycle made the clone already; a cycle without datagen makes it here."
+    },
     {
      "name": "train",
      "jobs": [
@@ -471,8 +192,7 @@
         "--device",
         "mps",
         "--stream",
-        "--pin-root",
-        "loop-c01={{run.datagen_pin}}"
+        []
        ],
        "requires_flags": [
         "--stream",
@@ -596,7 +316,10 @@
         "--runs",
         "/Users/jeryyu/catan-rank/runs",
         "--search-records",
-        "/Users/jeryyu/catan-rank/runs/loop-c01-datagen",
+        [
+         "/Users/jeryyu/catan-rank/runs/value-data-r19-500k-ultra",
+         "/Users/jeryyu/catan-rank/runs/value-data-r19-500k-mini"
+        ],
         "--trunk-run",
         "/Users/jeryyu/catan-rank/runs/loop-c01-value-a{{run.train_value_attempt}}",
         "--out",

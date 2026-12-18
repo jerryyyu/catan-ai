@@ -13,6 +13,12 @@ here) and per-plan arrays ``p_game, p_decision, p_plan, p_first_move, p_raw, p_l
 plus ``search/<split>-NNNN.jsonl.gz`` (one record per decision; read only for encoder-v3 contexts). Both files are
 verified against the slice's ``DONE.json`` ``shard_files_sha256`` before use; malformed shards refuse.
 
+Roots: a head declaration may name ``search_roots`` ({name: {shards, declaration, host, pin}}, the loop's two
+independently pinned host roots of one generation); ``--search-records`` must then be exactly those directories and
+each is bound by ``row_stream.bind_roots`` (host identity and exact host split, pinned DONE.json, aliases, digests,
+disjoint seed blocks). Shard keys are per root, so both hosts' ``train-0000`` coexist. Validation holds out the last
+``validation_games`` games of each root's own train block.
+
 Targets per decision (``build_menus``), over the plans that carry afterstate rows, grouped by first move:
 
 1. ``teacher``: the decision has teacher plans (``p_teacher``, the off-path wider set): softmax(raw / T) over the
@@ -64,8 +70,8 @@ RECIPE = {'optimizer': 'adamw', 'learning_rate': 1e-3, 'weight_decay': 0.01, 'sc
 class SearchRoot:
     """One recording root (its slices) with the search files of every sealed shard."""
 
-    def __init__(self, path):
-        self.path = path
+    def __init__(self, path, name=None):
+        self.path, self.name = path, name
         self.dirs, self.seal, self.kind = rs.root_slices(path)
         self.done = [json.loads((d / 'DONE.json').read_text()) for d in self.dirs]
 
@@ -93,7 +99,48 @@ class SearchRoot:
 
     def record(self):
         path = [str(p) for p in self.path] if isinstance(self.path, (list, tuple)) else str(self.path)
-        return {'path': path, 'slices': [str(d) for d in self.dirs], 'seal_kind': self.kind, 'seal_sha256': self.seal}
+        return {'path': path, 'name': self.name, 'slices': [str(d) for d in self.dirs], 'seal_kind': self.kind,
+                'seal_sha256': self.seal}
+
+
+def open_roots(cfg, runs, paths):
+    """SearchRoots for ``--search-records``. When the head declaration names ``search_roots`` (the loop's per-host
+    roots: {name: {shards, declaration, host, pin}}), the given paths must be exactly those roots' directories under
+    ``runs`` in declared order, and each is bound first by ``row_stream.bind_roots`` (host identity, the exact host
+    split, the pinned DONE.json digest, aliases, npz digests and seed blocks across roots); each host root keeps its
+    own stems. Without ``search_roots`` the paths are used as given (``A,B`` = slices of one root)."""
+    declared = cfg.get('search_roots')
+    if not declared:
+        return [SearchRoot([Path(q) for q in p.split(',')] if ',' in p else Path(p)) for p in paths]
+    if runs is None:
+        raise ValueError('a head declaring search_roots needs --runs (the roots resolve under it)')
+    names = list(declared)
+    want = [(Path(runs) / declared[n]['shards']).resolve() for n in names]
+    got = [Path(p).resolve() for p in paths]
+    if got != want:
+        raise ValueError(f'--search-records {[str(p) for p in paths]} must be exactly the declared search_roots '
+                         f'{names} at {[str(w) for w in want]}')
+    bound = rs.bind_roots({'roots': declared}, runs, names, {})
+    return [SearchRoot(bound[n].dirs[0] if len(bound[n].dirs) == 1 else bound[n].dirs, n) for n in names]
+
+
+def validation_of(roots, games_held):
+    """Per root, the last ``games_held`` games of its own train block; returns ``is_validation(game array)``.
+    Roots may have different train blocks (two host roots of one declaration); seed blocks never overlap."""
+    spans = []
+    for rt in roots:
+        for i in range(len(rt.dirs)):
+            lo, n = rt.done[i]['config']['split']['train']
+            spans.append((lo + n - games_held, lo + n))
+    spans = sorted(set(spans))
+
+    def is_val(games):
+        games = np.asarray(games)
+        out = np.zeros(games.shape, bool)
+        for a, b in spans:
+            out |= (games >= a) & (games < b)
+        return out
+    return is_val
 
 
 def read_search_shard(root, key, split, with_x=True, with_lines=False):
@@ -537,14 +584,11 @@ def train(args, cfg):
     r = recipe_of(cfg, args.arm, args)
     torch.manual_seed(r['seed'])
     device = torch.device(args.device if args.device != 'auto' else ('mps' if torch.backends.mps.is_available() else 'cpu'))
-    roots = [SearchRoot([Path(q) for q in p.split(',')] if ',' in p else Path(p)) for p in args.search_records]
+    roots = open_roots(cfg, args.runs, args.search_records)
     check_disjoint(roots)
     trunk = Trunk(torch, args.trunk_run, device)
     keys = shard_inputs(roots, 'train', args.max_shards)
-    lo, n = roots[0].train_range()
-    if any(rt.train_range() != [lo, n] for rt in roots):
-        raise ValueError('search roots declare different train splits')
-    hold = lo + n - r['validation_games']
+    is_val = validation_of(roots, r['validation_games'])
     cache = None if args.feature_cache == 'none' else Path(args.feature_cache or args.out / 'features')
     store = FeatureStore(roots, trunk, r['temperature'], cache, 'train')
     started = time.monotonic()
@@ -557,7 +601,8 @@ def train(args, cfg):
         if probe is None:   # the trunk's own input rows (v3: rebuilt from the record contexts)
             probe = np.asarray(trunk.rows(arrays)[:r['probe_rows']])
         m = build_menus(arrays, r['temperature'])
-        counts[rk] = (int((m.game < hold).sum()), int((m.game >= hold).sum()))
+        held = is_val(m.game)
+        counts[rk] = (int((~held).sum()), int(held.sum()))
         for k in ('decisions', 'kept', 'prior_masked'):
             stats[k] += m.stats[k]
         for k in ('dropped', 'sources'):
@@ -593,7 +638,7 @@ def train(args, cfg):
             parts = [store.get(rk) for rk in group]
             m = Menus.concat([(mm, len(f)) for mm, f in parts])
             feats = np.concatenate([np.asarray(f) for _, f in parts]) if parts else None
-            fit = np.flatnonzero(m.game < hold)
+            fit = np.flatnonzero(~is_val(m.game))
             t1 = time.monotonic()
             for idx in torch.randperm(len(fit), generator=gen).split(dps):
                 b = m.subset(fit[np.sort(idx.numpy())])
@@ -617,7 +662,7 @@ def train(args, cfg):
         coverage.append({'exactly_once': True, 'decisions': int(len(seen)),
                          'digest': hashlib.sha256(seen.tobytes()).hexdigest(),
                          'groups': [[f'{roots[ri].dirs[k[0]].name}/{k[1]}' for ri, k in g] for g in groups]})
-        val = evaluate(torch, head, store, val_keys, device, lambda mm: mm.game >= hold)
+        val = evaluate(torch, head, store, val_keys, device, lambda mm: is_val(mm.game))
         entry = {'epoch': epoch, 'train_ce': sums[0] / max(1, sums[1]), 'val_ce': val['ce'],
                  'val_top1_search': val['top1_search'], 'seconds': time.monotonic() - started}
         history.append(entry)
@@ -637,7 +682,8 @@ def train(args, cfg):
             'val_ce': best[0], 'config': cfg, 'recipe': r, 'smoke': smoke,
             'trunk': {'run': str(trunk.run), 'arm': trunk.arm, 'pt_sha256': trunk.sha, 'encoder': trunk.encoder,
                       'smoke': bool(trunk.saved.get('smoke'))},
-            'search_roots': [rt.record() for rt in roots], 'probe_rows': int(len(probe)),
+            'search_roots': [rt.record() for rt in roots], 'runs': str(args.runs) if args.runs else None,
+            'probe_rows': int(len(probe)),
             'probe_sha256': hashlib.sha256(probe.tobytes()).hexdigest(),
             'probe_logits_sha256': hashlib.sha256(probe_after.tobytes()).hexdigest()}
     from artifact_guard import producer_provenance, publish
@@ -724,8 +770,15 @@ def gate(args, cfg):
     smoke = bool(blob.get('smoke') or (blob.get('trunk') or {}).get('smoke', True))
     device = torch.device(args.device if args.device != 'auto' else ('mps' if torch.backends.mps.is_available() else 'cpu'))
     trunk = Trunk(torch, blob['trunk']['run'], device, blob['trunk']['arm'])
-    roots = [SearchRoot([Path(p) for p in s['path']] if isinstance(s['path'], list) else Path(s['path']))
-             for s in blob['search_roots']]
+    if cfg.get('search_roots'):   # re-bind the declared roots (host, split, pins) exactly as training did
+        if [s.get('name') for s in blob['search_roots']] != list(cfg['search_roots']):
+            raise ValueError(f'{pt} was trained on {[s.get("name") for s in blob["search_roots"]]}, '
+                             f'not the declared search_roots {list(cfg["search_roots"])}')
+        runs = args.runs or (Path(blob['runs']) if blob.get('runs') else None)
+        roots = open_roots(cfg, runs, [s['path'] for s in blob['search_roots']])
+    else:
+        roots = [SearchRoot([Path(p) for p in s['path']] if isinstance(s['path'], list) else Path(s['path']))
+                 for s in blob['search_roots']]
     for rt, s in zip(roots, blob['search_roots']):
         if rt.seal != s['seal_sha256']:
             raise ValueError(f'{rt.dirs[0]}: search root seal changed since training')
@@ -767,7 +820,8 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     p.add_argument('--config', type=Path, required=True)
     p.add_argument('--arm', required=True)
-    p.add_argument('--runs', type=Path, default=None, help='accepted for the loop argv; paths are used as given')
+    p.add_argument('--runs', type=Path, default=None,
+                   help='where declared search_roots resolve (required with them); otherwise paths are used as given')
     p.add_argument('--search-records', nargs='+', default=None, help='sealed recording roots; host slices of one root as A,B')
     p.add_argument('--trunk-run', type=Path, default=None, help='value_arms run dir holding the frozen trunk')
     p.add_argument('--out', type=Path, required=True, help='train: output dir; --gate: the verdict file')
