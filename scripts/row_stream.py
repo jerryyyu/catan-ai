@@ -237,7 +237,9 @@ def check_disjoint_roots(roots):
             where[real] = f'{r.name}:{d}'
     seen, blocks = {}, []
     for r in roots.values():
-        for split in ('train', 'test'):
+        if 'train' not in r.split:
+            raise ValueError(f'{r.name}: declares no train split')
+        for split in [x for x in ('train', 'test') if x in r.split]:   # every declared split, train always
             for s, (lo, hi) in r.inventory(split).items():
                 key = r.npz_sha(s)
                 if key is not None and key in seen:
@@ -264,6 +266,8 @@ class Root:
             return self._inv[split]
         inv, stems = {}, {}
         for i, (d, done) in enumerate(zip(self.dirs, self.done)):
+            if split not in (done['config'].get('split') or {}):   # train-only roots (t14a, catanrl_all): no test
+                raise ValueError(f'{self.name}: {d.name} declares no {split} split')
             expected = expected_shards(done['config'], split)
             sealed = done.get('shards') if isinstance(done.get('shards'), dict) else None
             names = sorted(s for s in sealed if s.startswith(f'{split}-')) if sealed is not None else sorted(expected)

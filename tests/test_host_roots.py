@@ -244,3 +244,61 @@ def test_value_stream_and_search_head_train_on_two_host_roots(tmp_path):
     g = sh.main(['--config', str(hpath), '--arm', 'h', '--gate', '--run', str(tmp_path / 'head'),
                  '--out', str(tmp_path / 'gate.json'), '--device', 'cpu'])
     assert g['search_agreement']['decisions'] + g['search_agreement']['prior_masked_decisions'] == (6 + 3) * 5
+
+
+def _earlier_roots(runs, cfg, names):
+    """Codex HOLD @3556ad97 repro: metadata of every non-host root of the arm, sealed with only its declared splits
+    (t14a_v3 and catanrl_all_v3 are train-only)."""
+    import row_stream as rs
+    for name in names:
+        spec = cfg['roots'][name]
+        if 'host' in spec:
+            continue
+        decl = json.loads((ROOT / 'experiments' / spec['declaration']).read_text())
+        d = Path(runs) / spec['shards']
+        d.mkdir()
+        shards = {s: rs.sha256_text(name + s) for split in decl['split'] for s in rs.expected_shards(decl, split)}
+        for s in shards:
+            (d / f'{s}.npz').touch()
+        (d / 'DONE.json').write_text(json.dumps({'config': decl, 'shards': shards}))
+
+
+def test_the_full_c01_arm_binds_including_train_only_roots(tmp_path):
+    import row_stream as rs
+    _, hashes = _metadata_roots(tmp_path)
+    cfg = _c01(hashes)
+    names = rs.arm_roots(cfg, cfg['arms']['loop_c01_value'])
+    assert names == ['t13_v3', 't14a_v3', 't14b_v3', 'catanrl_v3', 'catanrl_all_v3', *NAMES]
+    _earlier_roots(tmp_path, cfg, names)
+    roots = rs.bind_roots(cfg, tmp_path, names, {})
+    assert list(roots) == names
+    for train_only in ('t14a_v3', 'catanrl_all_v3'):
+        assert 'test' not in roots[train_only].split and roots[train_only].inventory('train')
+        with pytest.raises(ValueError, match='declares no test split'):   # a gated test input fails closed
+            roots[train_only].inventory('test')
+    gated = ['t13_v3', 't14b_v3', *NAMES]                                 # the c01 gate's test roots all have tests
+    assert all(rs.bind_roots(cfg, tmp_path, gated, {})[n].inventory('test') for n in gated)
+
+
+def test_train_is_required_and_overlap_checks_cover_every_declared_split(tmp_path):
+    import row_stream as rs
+    _, hashes = _metadata_roots(tmp_path)
+    cfg = _c01(hashes)
+    names = rs.arm_roots(cfg, cfg['arms']['loop_c01_value'])
+    _earlier_roots(tmp_path, cfg, names)
+    done_path = tmp_path / cfg['roots']['t14a_v3']['shards'] / 'DONE.json'
+    done = json.loads(done_path.read_text())
+    lo, n = json.loads((ROOT / 'experiments' / 'value-data-v3-t14b.json').read_text())['split']['test']
+    done['config'] = {**done['config'], 'split': {**done['config']['split'], 'test': [lo, 5000]}}
+    done['shards']['test-0000'] = rs.sha256_text('t14a-test')
+    (tmp_path / cfg['roots']['t14a_v3']['shards'] / 'test-0000.npz').touch()
+    done_path.write_text(json.dumps(done))
+    decl = tmp_path / 't14a-with-test.json'                           # a test split overlapping t14b's test block
+    decl.write_text(json.dumps({**json.loads((ROOT / 'experiments' / 'value-data-v3-t14a.json').read_text()),
+                                'split': done['config']['split']}))
+    cfg['roots']['t14a_v3']['declaration'] = str(decl)
+    with pytest.raises(ValueError, match='seed block overlaps'):
+        rs.bind_roots(cfg, tmp_path, names, {})
+    root = rs.Root('x', [tmp_path / cfg['roots']['t14a_v3']['shards']], {'test': [lo, 5000]}, '', 'DONE.json')
+    with pytest.raises(ValueError, match='declares no train split'):
+        rs.check_disjoint_roots({'x': root})
