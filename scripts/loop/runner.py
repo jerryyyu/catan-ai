@@ -247,9 +247,15 @@ class GitTree:
         return out.stdout.strip()
 
     def fetch(self, pr: int, head: str) -> None:
-        self.git('fetch', '-q', 'origin', 'main', f'pull/{pr}/head')
-        if self.git('rev-parse', 'FETCH_HEAD') != head:
-            raise LoopError(f'fetched PR #{pr} head differs from {head}')
+        """Fetch origin main and the PR head into explicit refs and require the PR ref to be exactly ``head``.
+
+        Never ``rev-parse FETCH_HEAD``: a combined fetch lists main first there, so the old check compared main with the
+        PR head (Codex HOLD on #618). A head the PR has moved past (stale) still refuses."""
+        ref = f'refs/loop/pr-{int(pr)}'
+        self.git('fetch', '-q', 'origin', '+refs/heads/main:refs/remotes/origin/main', f'+refs/pull/{int(pr)}/head:{ref}')
+        got = self.git('rev-parse', '--verify', '--quiet', f'{ref}^{{commit}}')
+        if got != head:
+            raise LoopError(f'fetched PR #{pr} head {got[:12]} differs from {head}')
 
     def changed(self, head: str) -> list[str]:
         base = self.git('merge-base', 'origin/main', head)

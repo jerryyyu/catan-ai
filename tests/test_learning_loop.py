@@ -976,3 +976,44 @@ def test_review_open_refuses_a_missing_source_repo(tmp_path):
     run.bind('open', 101)
     assert run.run() == 'stopped' and 'source_repo has no' in lines(run)[-2]
     assert run.executor.started == [] and not (run.dir / 'plan.json').exists()
+
+
+def test_git_tree_fetch_verifies_the_pr_head_not_main(tmp_path):
+    """Codex HOLD on #618: a combined fetch put main first in FETCH_HEAD. Real local Git, distinct main and PR tips."""
+    import subprocess
+
+    def git(cwd, *args):
+        return subprocess.run(['git', '-C', str(cwd), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(repo, name):
+        (repo / name).write_text(name)
+        git(repo, 'add', name)
+        git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', name)
+        return git(repo, 'rev-parse', 'HEAD')
+
+    work, origin, clone = tmp_path / 'work', tmp_path / 'origin.git', tmp_path / 'clone'
+    work.mkdir()
+    git(work, 'init', '-q', '-b', 'main')
+    base = commit(work, 'base')
+    git(tmp_path, 'init', '-q', '--bare', str(origin))
+    git(work, 'push', '-q', str(origin), 'main')
+    git(tmp_path, 'clone', '-q', str(origin), str(clone))
+    git(work, 'checkout', '-q', '-b', 'pr')
+    pr_head = commit(work, 'declaration')
+    git(work, 'push', '-q', str(origin), f'{pr_head}:refs/pull/7/head')
+    git(work, 'checkout', '-q', 'main')
+    main_head = commit(work, 'later main')
+    git(work, 'push', '-q', str(origin), 'main')
+    assert len({base, pr_head, main_head}) == 3
+    tree = runner.GitTree(clone)
+    tree.fetch(7, pr_head)                                                      # the PR head, not main
+    assert git(clone, 'rev-parse', 'origin/main') == main_head
+    assert tree.changed(pr_head) == ['declaration']
+    with pytest.raises(LoopError, match='differs'):
+        tree.fetch(7, main_head)
+    git(work, 'checkout', '-q', 'pr')
+    newer = commit(work, 'pushed after review')
+    git(work, 'push', '-q', '-f', str(origin), f'{newer}:refs/pull/7/head')
+    with pytest.raises(LoopError, match='differs'):
+        tree.fetch(7, pr_head)                                                  # stale head still refuses
+    tree.fetch(7, newer)
