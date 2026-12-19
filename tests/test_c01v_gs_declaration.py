@@ -1,6 +1,6 @@
 """The cycle-1 value-net GoodSettler-table DEV declaration (experiments/c01v-gs-dev.json).
 
-* both arms are Release 19's fast v3 seat (make_r16_vp_to_v3_fast_seat), identical except for the value net: the
+* both arms are Release 19's stock v3 seat (make_r16_vp_to_v3_seat, float64: no tiles precision declared), identical except for the value net: the
   candidate on the learning-loop cycle-1 export checkpoints/value-c01v, the control on t16v3, each against three
   qualified accel GoodSettler seats;
 * value-c01v is a PINS_V3 stem whose pins match the committed meta (the npz itself stays local);
@@ -26,8 +26,8 @@ EXP = ROOT / 'experiments'
 NAME = 'c01v-gs-dev.json'
 C01V = 'checkpoints/value-c01v'
 T16V3 = 'checkpoints/value-t16v3'
-CAND = f'{cli.FAST_V3_MODULE}make_r16_vp_to_v3_fast_seat:{C01V}'
-CTL = f'{cli.FAST_V3_MODULE}make_r16_vp_to_v3_fast_seat:{T16V3}'
+CAND = f'{cli.SWAP_MODULE}make_r16_vp_to_v3_seat:{C01V}'
+CTL = f'{cli.SWAP_MODULE}make_r16_vp_to_v3_seat:{T16V3}'
 GSA = f'{cli.GOODSETTLER_ACCEL_SEAT}:uniform'
 
 
@@ -71,10 +71,9 @@ def test_mirrors_the_gs_table_template_with_the_dev_bar():
     for key in ('kind', 'role', 'role_note', 'analysis', 'pairing', 'source', 'multiplicity', 'max_actions',
                 'ladder_config'):
         assert cfg[key] == t18[key], key
-    for key in ('tiles_dtype', 'tiles_accel'):
-        assert cfg[key] == held[key], key
+    assert not set(cli.TILES_FIELDS) & set(cfg) and cli.bind_tiles(cfg, environ={}) is None   # float64
     assert {k: v for k, v in cfg['artifacts'].items() if k != 'value_c01v'} == held['artifacts']
-    assert cfg['status'] == 'held' and 'Codex PASS' in cfg['status_note'] and 'REFUSED' in cfg['tiles_qualification']['preflight']
+    assert cfg['status'] == 'ready' and 'Codex PASS' in cfg['status_note'] and 'REFUSED' in cfg['float32_refusal_finding']
     (gate,), (t18_gate,) = cfg['gates'], t18['gates']
     assert (gate['field'], gate['candidate'], gate['control']) == ('F-gs', 'gs-c01v', 'gs-t16v3')
     assert (gate['min_point'], gate['min_lcb'], gate['max_p95_ms'], gate['max_rejected']) == (0.01, 0.0, 2000, 0)
@@ -92,9 +91,8 @@ def test_seeds_are_fresh_outside_the_loop_and_powered():
     from tools.openhex.arena import check_power
     cfg = _load(NAME)
     first, n = cfg['seeds']
-    qual = cfg['tiles_qualification']
-    last = qual['seed'] + qual['games'] - 1
-    assert (first, n) == (19700000, 1024) and qual['seed'] == first + 4 * n and qual['games'] == 8
+    last = first + 4 * n + 8 - 1   # the arena block x 4 rotations plus the float32 draft's qualification seeds
+    assert (first, n) == (19700000, 1024)
     _, hits = check_seed_blocks.overlaps(first, last, tree=ROOT, own=(NAME,))
     assert hits == []
     plan = json.loads((EXP / 'loop' / 'seed-plan.json').read_text())
