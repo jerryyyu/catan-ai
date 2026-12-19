@@ -1,6 +1,6 @@
 {
  "name": "loop-c01-head",
- "status": "template",
+ "status": "ready",
  "stage": "loop cycle 1 policy head on the frozen trunk and its predeclared offline gate",
  "producer": "scripts/train_tiles_policy.py --search-records --trunk-run (prerequisite: v3 frozen trunk + onpolicy search-record loader, docs/LEARNING_LOOP.md section 7)",
  "enabled": true,
@@ -12,7 +12,7 @@
    "declaration": "value-data-r19-500k.json",
    "host": "ultra",
    "pin": {
-    "done_sha256": null
+    "done_sha256": "0229c48c1e2455925dd0181c8c6d8d31ec54fd0dc5d0d79709c07207872045bc"
    }
   },
   "r19_500k_mini": {
@@ -20,7 +20,7 @@
    "declaration": "value-data-r19-500k.json",
    "host": "mini",
    "pin": {
-    "done_sha256": null
+    "done_sha256": "4e587d4892826c807faec3001b45d41f9aa3cf7b3579fb14b58ddf17b69cb59e"
    }
   }
  },

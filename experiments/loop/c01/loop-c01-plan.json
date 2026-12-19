@@ -10,7 +10,7 @@
    "home": "/Users/jeryyu",
    "source_repo": "/Users/jeryyu/Projects/catan-ai-loop",
    "clone_root": "/Users/jeryyu/Projects",
-   "artifact_source": null,
+   "artifact_source": "/Users/jeryyu/Projects/screen-r19gs",
    "rank": "/Users/jeryyu/catan-rank/runs",
    "uv_python": [
     "/opt/homebrew/bin/uv",
@@ -31,7 +31,7 @@
    "home": "/Users/jerryyu",
    "source_repo": "/Users/jerryyu/Projects/catan-ai",
    "clone_root": "/Users/jerryyu/Projects",
-   "artifact_source": null,
+   "artifact_source": "/Users/jerryyu/Projects/catan-ai-r19gs",
    "rank": "/Users/jerryyu/catan-rank/runs",
    "push_alias": "ultra",
    "uv_python": [
@@ -61,7 +61,7 @@
   },
   "source": "Release 19 candidate (R18 on t16v3): v3 held-out #518 PASS +2.67 pp F-crl; Jerry approved the release 2026-12-16 ~23:40 ET (#529, opt-in). GS-table baseline: Release 18 15.04% vs 3x GS (gs-table-t18 control, n=8,192)."
  },
- "status": "template",
+ "status": "ready",
  "seat_factories": {
   "make_r16_vp_to_v3_seat": {
    "plugin": "plugin:scripts.value_swap_seat:make_r16_vp_to_v3_seat:{value_stem}",
@@ -137,7 +137,7 @@
         "/Users/jeryyu/Projects/catan-ai-loop/scripts/prepare_screen_clone.py",
         "/Users/jeryyu/Projects/loop-c01-open",
         "--from",
-        null,
+        "/Users/jeryyu/Projects/screen-r19gs",
         "--config",
         "experiments/loop/c01/loop-c01-value.json",
         "--ref",
@@ -467,7 +467,7 @@
         "--from",
         "/Users/jeryyu/Projects/loop-c01-open",
         "--externals-from",
-        null,
+        "/Users/jeryyu/Projects/screen-r19gs",
         "--config",
         "experiments/loop/c01/loop-c01-dev.json",
         "--ref",
