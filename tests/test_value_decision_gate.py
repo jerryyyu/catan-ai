@@ -109,3 +109,76 @@ def test_stream_x_reads_only_the_kept_rows(monkeypatch):
     assert np.array_equal(f1.stream_x(buf.getvalue(), keep), x[keep])
     with pytest.raises(ValueError, match='float16'):
         f1.stream_x(buf.getvalue(), keep, width_check=10)
+
+
+class _Root:
+    """A stand-in search root: {path: {stem: (lo, hi)}}."""
+    BLOCKS = {}
+
+    def __init__(self, path):
+        self.blocks = self.BLOCKS[str(path)]
+
+    def shards(self, split):
+        return [(0, s) for s in sorted(self.blocks)]
+
+    def seeds(self, key, split):
+        return self.blocks[key[1]]
+
+
+@pytest.fixture
+def roots(tmp_path, monkeypatch):
+    import search_head
+    a, b, c = (tmp_path / n for n in ('mini', 'ultra', 'clash'))
+    for d in (a, b, c):
+        d.mkdir()
+    _Root.BLOCKS = {str(a.resolve()): {'test-0000': (100, 109), 'test-0001': (110, 119)},
+                    str(b.resolve()): {'test-0000': (200, 209)},
+                    str(c.resolve()): {'test-0000': (105, 114)}}
+    monkeypatch.setattr(search_head, 'SearchRoot', _Root)
+    return a, b, c
+
+
+def _tasks(roots, shards=None):
+    return f1.tasks_of([str(r) for r in roots], 'test', shards, None, 5, 'A', 'B', 'float32', 'rev')
+
+
+def test_equal_stems_in_distinct_disjoint_roots_are_valid(roots):
+    a, b, _ = roots
+    tasks, names = _tasks((a, b), {'test-0000'})
+    assert names == ['mini/test-0000', 'ultra/test-0000']
+    assert [(t[3], t[4]) for t in tasks] == [(100, 105), (105, 110), (200, 205), (205, 210)]
+    assert all(t[-1] == 'rev' for t in tasks)
+
+
+def test_a_repeated_root_refuses(roots):
+    a, _, _ = roots
+    with pytest.raises(ValueError, match='duplicate root'):
+        _tasks((a, a), {'test-0000'})
+    with pytest.raises(ValueError, match='duplicate root'):
+        _tasks((a, a.parent / '.' / a.name))
+
+
+def test_a_missing_explicit_stem_refuses(roots):
+    a, b, _ = roots
+    with pytest.raises(ValueError, match=r"test-9999"):
+        _tasks((a, b), {'test-0000', 'test-9999'})
+
+
+def test_overlapping_game_ranges_refuse(roots):
+    a, _, c = roots
+    with pytest.raises(ValueError, match='overlapping'):
+        _tasks((a, c))
+
+
+def test_revision_drift_fails_closed(monkeypatch):
+    monkeypatch.setattr(f1, 'revision', lambda: 'b' * 40)
+    f1.check_revision('b' * 40)
+    with pytest.raises(ValueError, match='drifted'):
+        f1.check_revision('a' * 40)
+    with pytest.raises(ValueError, match='drifted'):   # a worker task re-checks before any work
+        f1.run_task(('root', (0, 'test-0000'), 'test', 0, 1, 'A', 'B', 'float32', 'a' * 40))
+
+
+def test_prior_sources_are_counted():
+    s = f1.summarize(_table(), ['self', 'gs3'], draws=0)
+    assert s['prior_source_counts'] == {'search': 60, 'recorder': 0, 'None': 0}

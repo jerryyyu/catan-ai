@@ -22,6 +22,14 @@ default. Every contested ranked plan pick of the recorded (R19) seat is rescored
 4. the pick is the first maximum (the planner's ``_argmax``). Its first move is compared across nets and with the
    served R19 pick (``chosen``).
 
+Scope: the road-race term and the u158 penalty are the recorded ones, fixed per plan. Where a lazy picker skipped
+the prior (``prior_source`` ``recorder`` or null) the candidate is scored without it too, although with its own
+scores it might have needed the prior; the report counts decisions per prior source
+(``prior_source_counts``), and claims hold for the fixed recorded adjustments only.
+
+Provenance: the clean producer revision (HEAD of a tree without tracked changes) is captured before any work, every
+worker task re-checks it, and it is checked again before the report is written; drift refuses the run.
+
 Not rescored: the expansion override (``openhex_tuned._expansion``) and uncontested decisions are not recorded; teacher
 plans are ignored (searched plans only). Rows are the recorded float16 rows, so A = the recording net reproduces the
 recorded raw scores to ~1e-3, not bit for bit (reported as ``reproduction``).
@@ -60,6 +68,7 @@ TYPES = ('end_turn', 'build_road', 'build_settlement', 'build_city', 'buy_develo
 TURN_BINS = ((0, 10, 'T<10'), (10, 25, 'T10-24'), (25, 40, 'T25-39'), (40, 60, 'T40-59'), (60, 10 ** 6, 'T60+'))
 PHASES = ('actions', 'other')
 NEAR_TIE = 0.05
+PRIOR_SOURCES = ('search', 'recorder', None)
 STREAM_ROWS = 65_536
 
 
@@ -136,7 +145,7 @@ def spread(values):
 
 FIELDS = ('game', 'decision', 'turn', 'seat', 'lineup', 'phase', 'plans', 'pick_a', 'pick_b', 'chosen', 'fm_a',
           'fm_b', 'fm_served', 'type_a', 'type_b', 'type_served', 'margin_a', 'margin_b', 'sd_a', 'sd_b',
-          'repro_a', 'rec_ok')
+          'repro_a', 'rec_ok', 'prior')
 
 
 def decision_row(record, row_plan, row_weight, logits_a, logits_b, lineup):
@@ -166,7 +175,8 @@ def decision_row(record, row_plan, row_weight, logits_a, logits_b, lineup):
             PHASES.index(record['phase']) if record['phase'] in PHASES else 1, len(plans),
             -1 if pa is None else pa, -1 if pb is None else pb, -1 if chosen is None else chosen,
             fm(pa), fm(pb), fm(chosen), tb(pa), tb(pb), tb(chosen),
-            group_margin(fin_a, fms), group_margin(fin_b, fms), spread(fin_a), spread(fin_b), repro, rec_ok)
+            group_margin(fin_a, fms), group_margin(fin_b, fms), spread(fin_a), spread(fin_b), repro, rec_ok,
+            PRIOR_SOURCES.index(record.get('prior_source')) if record.get('prior_source') in PRIOR_SOURCES else 2)
 
 
 # ------------------------------------------------------------------------------------------------ reading
@@ -236,7 +246,8 @@ def run_task(task):
     """One (root, shard, game block): the comparison rows of its contested plan decisions, in record order."""
     from encoding_v3 import Context, extend
     from search_head import _tuples
-    root_path, key, split, lo, hi, a, b, dtype = task
+    root_path, key, split, lo, hi, a, b, dtype, rev = task
+    check_revision(rev)
     net_a, net_b = _nets(a, b, dtype)
     arrays, raw, lineup, _ = _shard(root_path, key, split)
     games, plan = arrays['game'], arrays['plan']
@@ -266,21 +277,36 @@ def run_task(task):
     return np.asarray(out, np.float64).reshape(-1, len(FIELDS))
 
 
-def tasks_of(roots, split, shards, max_shards, games_per_task, a, b, dtype):
+def tasks_of(roots, split, shards, max_shards, games_per_task, a, b, dtype, rev=None):
+    """Tasks for the selected shards. Refuses a repeated root, an explicit stem that no root holds, and any two
+    selected shards whose game ranges overlap (a repeated or overlapping selection would overweight games; a missing
+    stem would silently shrink the study). Equal stems in distinct roots with disjoint seed blocks are fine."""
     import search_head as sh
-    out, names = [], []
-    for path in roots:
+    resolved = [str(Path(p).resolve()) for p in roots]
+    if len(set(resolved)) != len(resolved):
+        raise ValueError(f'duplicate root in {roots}')
+    out, names, spans, found = [], [], [], set()
+    for path in resolved:
         root = sh.SearchRoot(Path(path))
         keys = root.shards(split)
         if shards:
             keys = [k for k in keys if k[1] in shards]
+            found |= {k[1] for k in keys}
         if max_shards:
             keys = keys[:max_shards]
         for key in keys:
             lo, hi = root.seeds(key, split)
             names.append(f'{Path(path).name}/{key[1]}')
+            spans.append((lo, hi, names[-1]))
             for g0 in range(lo, hi + 1, games_per_task):
-                out.append((str(path), key, split, g0, min(hi + 1, g0 + games_per_task), a, b, dtype))
+                out.append((path, key, split, g0, min(hi + 1, g0 + games_per_task), a, b, dtype, rev))
+    missing = sorted(set(shards or ()) - found)
+    if missing:
+        raise ValueError(f'explicit stems held by no root: {missing}')
+    spans.sort()
+    for (lo0, hi0, n0), (lo1, hi1, n1) in zip(spans, spans[1:]):
+        if lo1 <= hi0:
+            raise ValueError(f'overlapping game ranges: {n0} [{lo0}, {hi0}] and {n1} [{lo1}, {hi1}]')
     return out, names
 
 
@@ -381,6 +407,7 @@ def summarize(table, lineups, draws=1000, seed=31):
                          'median_max_abs': round(float(np.median(t['repro_a'])), 6),
                          'p99_max_abs': round(float(np.percentile(t['repro_a'], 99)), 6),
                          'max_abs': round(float(t['repro_a'].max()), 6)},
+        'prior_source_counts': {str(ps): int((t['prior'] == i).sum()) for i, ps in enumerate(PRIOR_SOURCES)},
         'flip_rate': boot.mean(flip), 'plan_flip_rate': boot.mean(flip_plan),
         'flip_rate_by_a_pick_type': by(np.asarray([tname(c) for c in ta])),
         'flip_rate_by_turn': by(bins, [b[2] for b in TURN_BINS]),
@@ -404,11 +431,23 @@ def summarize(table, lineups, draws=1000, seed=31):
 
 # ------------------------------------------------------------------------------------------------ main
 def revision():
+    """The producer revision: HEAD of a clean tracked tree (untracked files allowed); refuses a dirty tree."""
+    git = lambda *a: subprocess.run(['git', '-C', str(ROOT), *a], capture_output=True, text=True,  # noqa: E731
+                                    check=True).stdout.strip()
     try:
-        return subprocess.run(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], capture_output=True, text=True,
-                              check=True).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        return None
+        head, dirty = git('rev-parse', 'HEAD'), git('status', '--porcelain', '--untracked-files=no')
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise ValueError(f'no git revision for the producer ({exc})') from None
+    if dirty:
+        raise ValueError(f'producer tree has uncommitted tracked changes:\n{dirty}')
+    return head
+
+
+def check_revision(rev):
+    """Fail closed when the producer moved since ``rev`` was captured (parent before work and before publishing,
+    every worker task)."""
+    if rev is not None and revision() != rev:
+        raise ValueError(f'producer revision drifted from {rev} during the run (result refused)')
 
 
 def net_record(stem):
@@ -431,7 +470,8 @@ def compare(args):
     roots = [str(Path(r).resolve()) for r in args.root]
     a, b = str(Path(args.a).resolve()), str(Path(args.b).resolve())
     shards = set(args.shards.split(',')) if args.shards else None
-    tasks, names = tasks_of(roots, args.split, shards, args.max_shards, args.games_per_task, a, b, args.dtype)
+    rev = revision()   # captured before any work; every task and the publish step re-check it
+    tasks, names = tasks_of(roots, args.split, shards, args.max_shards, args.games_per_task, a, b, args.dtype, rev)
     if not tasks:
         raise ValueError('no shards selected')
     os.environ.setdefault('VECLIB_MAXIMUM_THREADS', '1')
@@ -443,7 +483,7 @@ def compare(args):
         with ProcessPoolExecutor(args.workers, mp_context=multiprocessing.get_context('spawn')) as pool:
             parts = list(pool.map(run_task, tasks, chunksize=1))
     table = np.concatenate(parts) if parts else np.zeros((0, len(FIELDS)))
-    report = {'schema': SCHEMA, 'a': net_record(a), 'b': net_record(b), 'dtype': args.dtype, 'split': args.split,
+    report = {'schema': SCHEMA, 'source_revision': rev, 'a': net_record(a), 'b': net_record(b), 'dtype': args.dtype, 'split': args.split,
               'kernel': kernel_record(a, args.dtype),
               'shards': names,
               'bootstrap': {'draws': args.boot, 'seed': args.boot_seed, 'cluster': 'game'},
@@ -469,7 +509,7 @@ def main(argv=None):
     if args.out.exists():
         raise SystemExit(f'{args.out} exists (results are never overwritten)')
     report, table, elapsed = compare(args)
-    report['source_revision'] = revision()
+    check_revision(report['source_revision'])   # before publishing
     args.out.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps(report, indent=1, sort_keys=True) + '\n'
     args.out.write_text(text)
