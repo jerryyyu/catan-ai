@@ -737,6 +737,7 @@ def train(args, cfg):
                 # materializing an entire expanded shard in the parent.
                 prefix = {k: arrays[k][:r['probe_rows']] for k in ('x', 'game', 'decision')}
                 probe = trunk.rows(dict(prefix, lines=arrays['lines'])).copy()
+                del prefix  # Release views of the full first shard before spawning workers.
             else:
                 probe = np.asarray(trunk.rows(arrays)[:r['probe_rows']]).copy()
         m = build_menus(arrays, r['temperature'])

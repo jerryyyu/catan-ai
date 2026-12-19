@@ -3,6 +3,7 @@ shard-wise training on a frozen trunk with exactly-once coverage, the feature ca
 import json
 import math
 import sys
+import weakref
 from pathlib import Path
 
 import pytest
@@ -293,7 +294,7 @@ def test_gate_agreement_ignores_teacher_plans_even_within_groups(teacher_move):
 
 @pytest.mark.parametrize('device', ['cpu', 'mps'])
 @pytest.mark.parametrize('native', [False, True])
-def test_compact_v3_workers_preserve_used_bytes(tmp_path, device, native):
+def test_compact_v3_workers_preserve_used_bytes(tmp_path, device, native, monkeypatch):
     torch = pytest.importorskip('torch')
     import search_head as sh
     import stream_synth
@@ -330,9 +331,29 @@ def test_compact_v3_workers_preserve_used_bytes(tmp_path, device, native):
         config = tmp_path / 'head.json'
         config.write_text(json.dumps({'arms': {'h': {'trunk': 'frozen', 'recipe': {
             'epochs': 1, 'validation_games': 1, 'probe_rows': 7, 'decisions_per_step': 8}}}}))
+        inputs = []
+        read, precompute = sh.read_search_shard, sh.FeatureStore.precompute
+
+        def track_input(*args, **kwargs):
+            arrays = read(*args, **kwargs)
+            if 'x' in arrays:
+                x = arrays['x']
+                while isinstance(x.base, np.ndarray):
+                    x = x.base
+                inputs.append(weakref.ref(x))
+            return arrays
+
+        def check_release(*args, **kwargs):
+            # A tiny NumPy view can pin the entire first shard in the parent.
+            assert inputs and all(ref() is None for ref in inputs)
+            return precompute(*args, **kwargs)
+
         checkpoints = []
         for name, flags in [('base', []), ('native', ['--feature-workers', '2', '--native-search-build',
                                                       str(tmp_path / 'build')])]:
+            if flags:
+                monkeypatch.setattr(sh, 'read_search_shard', track_input)
+                monkeypatch.setattr(sh.FeatureStore, 'precompute', check_release)
             output = tmp_path / name
             sh.main(['--config', str(config), '--arm', 'h', '--search-records', str(dirs[0]),
                      '--trunk-run', str(tmp_path), '--out', str(output), '--device', device, *flags])
