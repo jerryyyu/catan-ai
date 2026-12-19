@@ -1076,6 +1076,11 @@ def test_the_real_value_gate_record_is_a_computed_pass():
     head = {'kind': 'search-head-gate', 'checks': {'value_identity': True, 'search_agreement': False},
             'pass': False, 'smoke': False}   # search_head.py --gate's shape
     assert runner.gate_verdict('gate_head', 'g', head) == 'FAIL'
+    partial = dict(head, checks={'value_identity': True}, **{'pass': True})   # search_agreement omitted
+    with pytest.raises(runner.Ambiguous, match='not the declared set'):
+        runner.gate_verdict('gate_head', 'g', partial)
+    tests = read_json(ROOT / render.LOOP_DIR / 'templates' / 'value.template.json')['gate']['tests']
+    assert runner.GATE_CHECKS['gate_value'] == set(tests)                    # the locked template's tests
 
 
 @pytest.mark.parametrize('edit,match', [
@@ -1085,6 +1090,8 @@ def test_the_real_value_gate_record_is_a_computed_pass():
     (lambda d: dict(d, checks=dict(d['checks'], fixed=False)), 'disagrees with its checks'),
     (lambda d: dict(d, checks=dict(d['checks'], fixed=None)), 'object of booleans'),
     (lambda d: dict(d, checks={}), 'object of booleans'),
+    (lambda d: dict(d, checks={'new_test': True, 'gs_table': True}), 'not the declared set'),
+    (lambda d: dict(d, checks=dict(d['checks'], extra=True)), 'not the declared set'),
     (lambda d: dict(d, smoke=True), 'smoke'),
     (lambda d: {k: v for k, v in d.items() if k != 'smoke'}, 'smoke'),
     (lambda d: dict(d, kind='search-head-gate'), 'is not gate_value'),
@@ -1162,3 +1169,35 @@ def test_fake_gates_write_the_real_record_shapes(tmp_path):
         rec = read_json(run.dir / f'{stage}.json')['verdict']
         assert 'verdict' not in rec and rec['kind'] == kind and rec['pass'] is (outcome == 'PASS')
         assert rec['smoke'] is False and all(isinstance(v, bool) for v in rec['checks'].values())
+
+
+def test_a_recovered_gate_seals_only_its_recorded_bytes(tmp_path, monkeypatch):
+    """Codex HOLD on #623: between resume and run, a replaced (still valid) record or a deleted one must not seal or
+    fall back to a retry; only the recovered sha256 seals."""
+    for change in ('fail', 'gone'):
+        run = _refused_by_the_old_parser(tmp_path / change, monkeypatch)
+        (_, _, digest), = run.recover_old_gate_refusals()
+        loc = run.load()['stages']['gate_value']['results']['1']
+        key = (loc['host'], loc['path'])
+        if change == 'fail':
+            rec = json.loads(run.executor.files[key])
+            rec['checks']['fixed'] = False
+            rec['pass'] = False
+            run.executor.files[key] = json.dumps(rec)
+        else:
+            del run.executor.files[key]
+        assert run.run() == 'stopped'
+        entry = run.load()['stages']['gate_value']
+        assert entry['status'] == 'refused' and 'recovered record' in entry['reason'] and digest in entry['reason']
+        assert not (run.dir / 'gate_value.json').exists()
+        assert len([s for s in run.executor.started if s['stage'] == 'gate_value']) == 1   # never retried
+
+
+def test_an_uncomputed_stopped_gate_still_retries(tmp_path):
+    scenario = fake.Scenario(rc={('gate_value', 'gate'): 1})
+    run = make_runner(tmp_path, scenario)
+    run.bind('open', 101)
+    assert run.run() == 'stopped' and run.load()['stages']['gate_value']['status'] == 'stopped'
+    scenario.rc.clear()
+    assert run.run() == 'await'
+    assert read_json(run.dir / 'gate_value.json')['attempt'] == 2

@@ -80,9 +80,12 @@ class FakeExecutor:
                 outcome = self.scenario.outcomes.get(meta['stage'], 'PASS')
                 body = {'verdict': outcome}
                 if result.get('rule') == 'gate':   # the offline gates' own record shape (runner.gate_verdict)
-                    from .runner import GATE_KINDS
+                    from .runner import GATE_CHECKS, GATE_KINDS
                     ident = self.gate_identity(meta['stage']) if self.gate_identity else {}
-                    body = {'kind': GATE_KINDS[meta['stage']], 'checks': {'fake': outcome == 'PASS'},
+                    checks = dict.fromkeys(sorted(GATE_CHECKS[meta['stage']]), True)
+                    if outcome != 'PASS':
+                        checks[sorted(checks)[-1]] = False
+                    body = {'kind': GATE_KINDS[meta['stage']], 'checks': checks,
                             'pass': outcome == 'PASS', 'smoke': False,
                             'declaration_sha256': ident.get('declaration_sha256')}
                     if meta['stage'] == 'gate_value':

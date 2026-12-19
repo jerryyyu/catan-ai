@@ -42,6 +42,8 @@ MERGED_KIND = 'loop-merged-hosts'
 # The offline gates' own verdict records (rule 'gate'): scripts/value_stream_gate.py (via value_v3_gate.py
 # --candidate-run) and scripts/search_head.py --gate. Neither writes a 'verdict' key: the outcome is their 'pass'.
 GATE_KINDS = {'gate_value': 'value-candidate-run-gate', 'gate_head': 'search-head-gate'}
+# The exact check sets: the locked value template's gate.tests, and search_head's gate checks.
+GATE_CHECKS = {'gate_value': {'new_test', 'gs_table', 'fixed'}, 'gate_head': {'value_identity', 'search_agreement'}}
 # Executed on a host to read one result path: exit 44 only on FileNotFoundError from lstat.
 READ_CHECK = (
     "import os, stat, sys\n"
@@ -573,6 +575,12 @@ class Runner:
                 if found is not None:
                     raise Ambiguous(f'{stage}: results from more than one attempt ({found[0]} and {attempt})')
                 found = (attempt, got)
+        want = entry.get('recovered_sha256')
+        if want:   # recovered from an old-parser refusal: only those exact bytes may seal (never a retry instead)
+            attempt = str(entry.get('attempt'))
+            if found is None or found[0] != attempt or sha256_bytes(found[1][2]) != want:
+                got = 'absent' if found is None else f'attempt {found[0]} sha256 {sha256_bytes(found[1][2])}'
+                raise Ambiguous(f'{stage}: recovered record attempt {attempt} sha256 {want} is {got}')
         if found is None:
             return None
         entry['attempt'] = int(found[0])
@@ -1041,6 +1049,8 @@ def gate_verdict(stage, path, data) -> str:
         raise Ambiguous(f'verdict {path}: pass is not a boolean (no computed PASS/FAIL)')
     if not (isinstance(checks, dict) and checks and all(isinstance(v, bool) for v in checks.values())):
         raise Ambiguous(f'verdict {path}: checks must be a non-empty object of booleans')
+    if set(checks) != GATE_CHECKS[stage]:
+        raise Ambiguous(f'verdict {path}: checks {sorted(checks)} are not the declared set {sorted(GATE_CHECKS[stage])}')
     if all(checks.values()) != passed:
         raise Ambiguous(f'verdict {path}: pass {passed} disagrees with its checks {checks}')
     verdict = 'PASS' if passed else 'FAIL'
