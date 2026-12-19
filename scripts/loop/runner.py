@@ -110,6 +110,18 @@ def fill_run(obj, run: dict):
 
 # ============================================================================================ executors
 
+SESSION_NAME = re.compile(r'[A-Za-z0-9_.-]+')
+
+
+def exact_target(session: str) -> str:
+    """tmux's exact-match target ``=NAME``, always single-quoted. ``shlex.quote`` leaves ``=NAME`` bare, and a zsh
+    login shell (Ultra's, over ssh) expands a leading ``=`` as a command path (EQUALS), so every has-session check
+    failed there and every running job read as lost (c01 train_value, 2026-12-19)."""
+    if not SESSION_NAME.fullmatch(session):
+        raise LoopError(f'tmux session name {session!r} is not [A-Za-z0-9_.-]+')
+    return f"'={session}'"
+
+
 class TmuxExecutor:
     """Jobs as tmux sessions on local or ssh hosts; rc and log files under ``<home>/.cache/catan-loop``."""
 
@@ -141,7 +153,7 @@ class TmuxExecutor:
     def start(self, host, session, cwd, argv, nice=None, meta=None) -> dict:
         tmux = self._host(host).get('tmux', 'tmux')
         base, log, rc = self.files(host, session)
-        if self.sh(host, f'{tmux} has-session -t {shlex.quote("=" + session)}', check=False).returncode == 0:
+        if self.sh(host, f'{tmux} has-session -t {exact_target(session)}', check=False).returncode == 0:
             raise LoopError(f'{host}: tmux session {session} already exists')
         prefix = f'nice -n {int(nice)} ' if nice else ''
         inner = f'cd {shlex.quote(cwd)} && {prefix}{shlex.join(argv)} > {shlex.quote(log)} 2>&1; echo $? > {shlex.quote(rc)}'
@@ -163,7 +175,7 @@ class TmuxExecutor:
         if text is not None:
             return rc_of(text)
         tmux = self._host(handle['host']).get('tmux', 'tmux')
-        alive = self.sh(handle['host'], f'{tmux} has-session -t {shlex.quote("=" + handle["session"])}',
+        alive = self.sh(handle['host'], f'{tmux} has-session -t {exact_target(handle["session"])}',
                         check=False).returncode == 0
         if alive:
             return None
