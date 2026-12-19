@@ -125,6 +125,8 @@ def cmd_resume(args):
     state = run.load()
     if (run.dir / 'plan.json').exists():
         run.release_producer_holds(state)
+        for stage, verdict, digest in run.recover_old_gate_refusals():
+            print(f'{stage}: recovered the computed {verdict} (sha256 {digest}) refused by the old gate parser')
     print('holds lifted; rerun `learning_loop.py run` (or let the queue wrapper do it)')
     return 0
 
