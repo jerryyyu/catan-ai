@@ -598,7 +598,7 @@ def train(args):
             loss.backward()
             opt.step()
             sched.step()
-            tot += float(loss) * len(mb)
+            tot += float(loss.detach()) * len(mb)
         head.eval()
         with torch.no_grad():
             lg = group_logits(torch, head, feats, va, 'cpu')
@@ -630,7 +630,7 @@ def load_head(torch, path, d):
     from search_head import make_head
     saved = torch.load(path, map_location='cpu', weights_only=False)
     head = make_head(torch, d)
-    head.load_state_dict(saved['state_dict'] if 'state_dict' in saved else saved.get('head', saved))
+    head.load_state_dict(saved['state_dict'] if 'state_dict' in saved else saved['head_state'])
     head.eval()
     return head
 
@@ -685,26 +685,76 @@ def evaluate(args):
     full_hit = top1(lg_full, menus) == info['gs_group']
     out['gs']['gs_head_full_menu_top1'] = {'all_labelled': float(full_hit.mean()), 'n': int(len(menus)),
                                            'menu_only': float(full_hit[~searched].mean()) if (~searched).any() else None}
+    out['gs']['kind_table'] = kind_table(data, args.test_shards)
     if args.ours_root:
         out['ours'] = ours_eval(args, heads, torch)
     Path(args.out).write_text(json.dumps(out, indent=1))
     print(json.dumps(out, indent=1))
 
 
+def read_prefix(root: Path, stem: str, n_games: int):
+    """The first ``n_games`` games of one sealed search shard (rows are written game by game, so their rows are a
+    prefix of ``x``): streamed from the archive, never the whole float16 matrix. The file is verified against the
+    root's DONE.json ``shard_files_sha256`` first."""
+    import zipfile
+    from search_head import PLAN_KEYS
+    done = json.loads((root / 'DONE.json').read_text())
+    path = root / 'search' / f'{stem}.npz'
+    if sha256_file(path) != done['shard_files_sha256'][stem]['search.npz']:
+        raise ValueError(f'{path} differs from the sealed sha256')
+    with np.load(path) as z:
+        small = {k: z[k] for k in (*PLAN_KEYS, 'game', 'decision', 'plan', 'weight')}
+    if (np.diff(small['game']) < 0).any():
+        raise ValueError('search rows are not ordered by game')
+    games = np.unique(small['p_game'])[:n_games]
+    k = int(np.searchsorted(small['game'], games[-1], side='right'))
+    with zipfile.ZipFile(path) as zf, zf.open('x.npy') as f:
+        version = np.lib.format.read_magic(f)
+        read = np.lib.format.read_array_header_1_0 if version == (1, 0) else np.lib.format.read_array_header_2_0
+        shape, fortran, dtype = read(f)
+        if fortran or dtype != np.float16 or len(shape) != 2:
+            raise ValueError('unexpected x layout')
+        x = np.frombuffer(f.read(k * shape[1] * 2), np.float16).reshape(k, shape[1])
+    keep_p = np.isin(small['p_game'], games)
+    out = {key: small[key][keep_p] for key in PLAN_KEYS}
+    for key in ('game', 'decision', 'plan', 'weight'):
+        out[key] = small[key][:k]
+    out['x'] = x
+    want = set(int(g) for g in games)
+    lines = []
+    with gzip.open(root / 'search' / f'{stem}.jsonl.gz', 'rt') as f:
+        for line in f:
+            if int(json.loads(line)['game']) in want:
+                lines.append(line.rstrip('\n'))
+    return out, lines, games
+
+
+def kind_table(data: Path, shards) -> dict:
+    """GS's move type vs our search's chosen first-move type on the same GS decisions (all recorded reasons), and
+    the label outcome counts per GS action type."""
+    conf, reasons = {}, {}
+    for shard in shards:
+        with gzip.open(data / f'{shard}.jsonl.gz', 'rt') as f:
+            for line in f:
+                r = json.loads(line)
+                g = r.get('gs')
+                if not g:
+                    continue
+                t = g['gs_action']['type']
+                reasons.setdefault(t, dict.fromkeys(REASONS, 0))[g['gs_reason']] += 1
+                if g['gs_reason'] != 'searched':
+                    continue
+                ours = r['plans'][r['chosen']]['plan'] if r.get('chosen') is not None else []
+                k = f"{g['gs_kind']}|{engine_kind(ours[0] if ours else None)}"
+                conf[k] = conf.get(k, 0) + 1
+    return {'gs_kind|search_kind': dict(sorted(conf.items(), key=lambda kv: -kv[1])),
+            'reason_by_gs_action': reasons}
+
+
 def ours_eval(args, heads, torch):
     """Our seat's recorded decisions (test split): expansion share of each scorer's top-1 and the flip table."""
-    from search_head import SearchRoot, Trunk, build_menus, group_logits, read_search_shard, top1
-    root = SearchRoot(Path(args.ours_root))
-    key = next(k for k in root.shards('test') if k[1] == args.ours_shard)
-    arrays = read_search_shard(root, key, 'test', with_x=True, with_lines=True)
-    games = np.unique(arrays['p_game'])[:args.ours_games]
-    keep_p = np.isin(arrays['p_game'], games)
-    keep_r = np.isin(arrays['game'], games)
-    sub = {k: arrays[k][keep_p] for k in arrays if k.startswith('p_')}
-    for k in ('x', 'game', 'decision', 'plan', 'weight'):
-        sub[k] = arrays[k][keep_r]
-    lines = [ln for ln in arrays['lines'] if json.loads(ln)['game'] in set(games.tolist())]
-    del arrays
+    from search_head import Trunk, build_menus, group_logits, top1
+    sub, lines, games = read_prefix(Path(args.ours_root), args.ours_shard, args.ours_games)
     sub['lines'] = lines
     trunk = Trunk(torch, args.trunk_run, 'cpu')
     used = np.flatnonzero(sub['plan'] >= 0)
@@ -716,7 +766,7 @@ def ours_eval(args, heads, torch):
     kind_of = {}
     for ln in lines:
         r = json.loads(ln)
-        for p in r['plans'] + ((r.get('teacher') or {}).get('plans') or []):
+        for p in r.get('plans', []) + ((r.get('teacher') or {}).get('plans') or []):
             kind_of[(r['game'], r['decision'], p['first_move'])] = KINDS.index(
                 engine_kind(p['plan'][0] if p['plan'] else None))
     gfm = group_first_moves(m, sub)
