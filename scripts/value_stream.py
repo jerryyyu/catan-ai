@@ -9,6 +9,19 @@ Byte identity: with ``--stream-groups 1 --no-group-shuffle``, no stride and no d
 standardization (same 100,000-row float64 chunks) and validation rows equal the in-RAM path, so the history and the
 checkpoint are bit-identical (tests/test_value_stream.py).
 
+Optional, stream-only arm keys (absent: the recipe above, unchanged):
+
+* ``aux`` (C, multi-target value): auxiliary heads on the pooled token (the ``norm`` output the win head reads),
+  trained jointly and never served. ``margin`` (``{"weight": w, "scale": s}``): Huber regression of (our final VP
+  minus the best opponent's) / s; ``rank`` (``{"weight": w}``): 4-way finishing rank (``rank`` column, 1 = most
+  points). Targets come from the producer's ``final_vp`` / ``rank`` columns; rows without them (pre-loop roots) carry
+  no auxiliary loss. The loss is BCE(win) + sum of w x aux, each term weighted by the row weight. The checkpoint's
+  ``state`` stays the win net alone (serving format and ``tiles_v3.py export`` unchanged); the heads are saved
+  beside it as ``aux_state``.
+* ``seat_weight`` (D, our-seat weighting): ``{"ours": a, "other": b, "roots": {root: "ours" | "other" | "bot"},
+  "bot_ours": [codes]}`` multiplies each row's root weight by ``a`` or ``b``. ``bot``: the row's ``bot`` column
+  decides (codes in ``bot_ours`` are ours); every trained root must be named.
+
 ``--require-all-rows`` (or ``require_all_rows: true`` in the declaration or the arm) refuses ``sample``,
 ``--max-rows``, ``--max-shards``, a stride above 1 and dedup, and the receipt proves per root that
 ``rows_fit + rows_validation == rows_sealed`` and that every fit row was visited exactly once in every epoch.
@@ -28,6 +41,9 @@ import value_arms as va  # noqa: E402
 from artifact_guard import producer_provenance as provenance, publish  # noqa: E402
 from train_value_v2 import make_optimizer, symmetry_index  # noqa: E402
 
+STREAM_KEYS = ('require_all_rows', 'aux', 'seat_weight')
+AUX_KEYS = {'margin': {'weight', 'scale'}, 'rank': {'weight'}}
+RANKS = 4
 STD_CHUNK = 100_000   # arch_bakeoff.standardization's chunk: equal chunks give equal float64 sums
 
 
@@ -58,9 +74,93 @@ def stream_spec(cfg, arm):
     names = rs.arm_roots(cfg, raw)
     view = {**{k: v for k, v in cfg.items() if k != 'new_root'}, 'roots': rs.declared_roots(cfg),
             'arms': {**cfg['arms'], arm: {**raw, 'data': names}}}
-    view['arms'][arm].pop('require_all_rows', None)   # stream-only key
+    for k in STREAM_KEYS:   # stream-only keys
+        view['arms'][arm].pop(k, None)
     common, spec = va.arm_spec(view, arm)
-    return common, {**spec, **{k: raw[k] for k in ('require_all_rows',) if k in raw}}, names, view
+    spec = {**spec, **{k: raw[k] for k in STREAM_KEYS if k in raw}}
+    check_options(spec, names)
+    return common, spec, names, view
+
+
+def check_options(spec, names):
+    """Validate the optional ``aux`` / ``seat_weight`` blocks (module docstring)."""
+    aux = spec.get('aux')
+    if aux is not None:
+        if not aux or set(aux) - set(AUX_KEYS):
+            raise ValueError(f'aux names unknown or no heads: {sorted(aux or {})} (known {sorted(AUX_KEYS)})')
+        for head, opt in aux.items():
+            if set(opt) != AUX_KEYS[head] or not float(opt['weight']) > 0 or float(opt.get('scale', 1)) <= 0:
+                raise ValueError(f'aux.{head} needs exactly {sorted(AUX_KEYS[head])} with positive values')
+    sw = spec.get('seat_weight')
+    if sw is not None:
+        if set(sw) - {'ours', 'other', 'roots', 'bot_ours'} or not all(float(sw[k]) > 0 for k in ('ours', 'other')):
+            raise ValueError('seat_weight needs positive ours / other, roots and (for "bot" roots) bot_ours')
+        roots = sw.get('roots') or {}
+        if sorted(roots) != sorted(names) or set(roots.values()) - {'ours', 'other', 'bot'}:
+            raise ValueError(f'seat_weight.roots must classify every trained root {sorted(names)} as ours/other/bot')
+        if 'bot' in roots.values() and not sw.get('bot_ours'):
+            raise ValueError('seat_weight: a "bot" root needs bot_ours (the producer bot codes of our seat)')
+
+
+def seat_multiplier(sw, root, arrays, local):
+    """Per fit row: the seat-type weight multiplier (1.0 without ``seat_weight``)."""
+    if sw is None:
+        return np.ones(len(local), np.float32)
+    kind = sw['roots'][root]
+    if kind != 'bot':
+        return np.full(len(local), float(sw[kind]), np.float32)
+    if 'bot' not in arrays:
+        raise ValueError(f'{root}: seat_weight "bot" needs the shard\'s bot column')
+    ours = np.isin(arrays['bot'][local], np.asarray(sw['bot_ours']))
+    return np.where(ours, float(sw['ours']), float(sw['other'])).astype(np.float32)
+
+
+def aux_targets(arrays, local):
+    """(margin, rank index) per fit row: our final VP minus the best opponent's (NaN without ``final_vp``) and rank
+    - 1 (-1 without ``rank``)."""
+    if 'final_vp' in arrays:
+        fv = arrays['final_vp'][local].astype(np.float32)
+        margin = fv[:, 0] - fv[:, 1:].max(1)
+    else:
+        margin = np.full(len(local), np.nan, np.float32)
+    rank = (arrays['rank'][local].astype(np.int8) - 1) if 'rank' in arrays else np.full(len(local), -1, np.int8)
+    if ((rank < -1) | (rank >= RANKS)).any():
+        raise ValueError('rank outside 1..4')
+    return margin, rank
+
+
+def make_aux(torch, d, aux):
+    """The auxiliary heads (on the pooled ``d``-wide token)."""
+    heads = torch.nn.ModuleDict()
+    if 'margin' in aux:
+        heads['margin'] = torch.nn.Linear(d, 1)
+    if 'rank' in aux:
+        heads['rank'] = torch.nn.Linear(d, RANKS)
+    return heads
+
+
+def aux_loss(torch, heads, aux, pooled, margin, rank, w):
+    """(sum of weighted auxiliary losses, {head: (loss sum, weight sum)}) over the rows that carry targets."""
+    F = torch.nn.functional
+    total, parts = pooled.new_zeros(()), {}
+    if 'margin' in aux:
+        m = torch.isfinite(margin)
+        if bool(m.any()):
+            pred = heads['margin'](pooled[m])[:, 0]
+            per = F.huber_loss(pred, margin[m] / float(aux['margin']['scale']), reduction='none')
+            ws = w[m]
+            loss = (per * ws).sum() / ws.sum()
+            total = total + float(aux['margin']['weight']) * loss
+            parts['margin'] = (float((per * ws).detach().sum()), float(ws.sum()))
+    if 'rank' in aux:
+        m = rank >= 0
+        if bool(m.any()):
+            per = F.cross_entropy(heads['rank'](pooled[m]), rank[m].long(), reduction='none')
+            ws = w[m]
+            loss = (per * ws).sum() / ws.sum()
+            total = total + float(aux['rank']['weight']) * loss
+            parts['rank'] = (float((per * ws).detach().sum()), float(ws.sum()))
+    return total, parts
 
 
 def check_request(args, cfg, spec, selection):
@@ -151,11 +251,16 @@ def identities(roots, plans):
     return out
 
 
-def fill_group(roots, group, view, int_cols, compact, phase_of, weight_of, workers, encoder='v2', processes=0):
-    """One group's fit rows in a fresh buffer: (x, y, phase, weight, [(plan, local fit rows, buffer slice)])."""
+def fill_group(roots, group, view, int_cols, compact, phase_of, weight_of, workers, encoder='v2', processes=0,
+               seat_weight=None, targets=None):
+    """One group's fit rows in a fresh buffer: (x, y, phase, weight, [(plan, local fit rows, buffer slice)]).
+    ``seat_weight``: multiply each row's weight by its seat type's. ``targets``: a dict filled with the buffer's
+    auxiliary ``margin`` / ``rank`` columns."""
     total = sum(int(p.fit.sum()) for p in group)
     x = None
     y, ph, wt = np.empty(total, np.uint8), np.empty(total, np.float32), np.empty(total, np.float32)
+    if targets is not None:
+        targets.update(margin=np.empty(total, np.float32), rank=np.empty(total, np.int8))
     spans, at = [], 0
     for plan, arrays in rs.read_group(roots, group, workers, None, encoder, processes):
         local = np.flatnonzero(plan.fit)
@@ -168,7 +273,10 @@ def fill_group(roots, group, view, int_cols, compact, phase_of, weight_of, worke
         else:
             x[at:at + k] = rows
         y[at:at + k] = arrays['y'][local]
-        ph[at:at + k], wt[at:at + k] = phase_of[plan.root], weight_of[plan.root]
+        ph[at:at + k] = phase_of[plan.root]
+        wt[at:at + k] = weight_of[plan.root] * seat_multiplier(seat_weight, plan.root, arrays, local)
+        if targets is not None:
+            targets['margin'][at:at + k], targets['rank'][at:at + k] = aux_targets(arrays, local)
         spans.append((plan, local, slice(at, at + k)))
         at += k
     return x, y, ph, wt, spans
@@ -224,7 +332,14 @@ def train_stream(args, cfg):
     steps = sum(math.ceil(sum(int(p.fit.sum()) for p in g) / batch) for ep in schedule for g in ep)
     perms, dmean, dsd = perms_cpu.to(device), mean.to(device), sd.to(device)
     params = sum(p.numel() for p in net.parameters())
-    opt, sched = make_optimizer(torch, net, common, steps)
+    aux = spec.get('aux')
+    heads, pooled = None, {}
+    if aux:
+        heads = make_aux(torch, net.norm.normalized_shape[0], aux).to(device)
+        net.norm.register_forward_hook(lambda _m, _i, out: pooled.__setitem__('h', out))
+        opt, sched = make_optimizer(torch, torch.nn.ModuleList([net, heads]), common, steps)
+    else:
+        opt, sched = make_optimizer(torch, net, common, steps)
     gen = torch.Generator().manual_seed(common['seed'])
     bce = torch.nn.functional.binary_cross_entropy_with_logits
     phase_of = {n: spec.get('phase', {}).get(n, 0) for n in names}
@@ -239,10 +354,15 @@ def train_stream(args, cfg):
         net.train()
         cov = rs.Coverage(plans)
         loss_sum = w_sum = 0.
+        aux_sums = {}
         for group in plan_groups:
             t0 = time.monotonic()
+            tg = {} if aux else None
             x, y, ph, wt, spans = fill_group(roots, group, view, int_cols, compact, phase_of, weight_of,
-                                             args.read_workers, encoder_of(spec), args.view_workers)
+                                             args.read_workers, encoder_of(spec), args.view_workers,
+                                             spec.get('seat_weight'), tg)
+            if aux:
+                mt, rt_ = torch.from_numpy(tg['margin']), torch.from_numpy(tg['rank'])
             max_group_rows = max(max_group_rows, len(y))
             t1 = time.monotonic()
             yt, pt_, wtt = (torch.from_numpy(a.astype(np.float32)) for a in (y, ph, wt))
@@ -257,8 +377,16 @@ def train_stream(args, cfg):
                 out = net(xb, pt_[rt].to(device)) if use_phase else net(xb)
                 w = wtt[rt].to(device)
                 loss = (bce(out, yt[rt].to(device), reduction='none') * w).sum() / w.sum()
+                total = loss
+                if aux:
+                    extra, parts = aux_loss(torch, heads, aux, pooled.pop('h'), mt[rt].to(device),
+                                            rt_[rt].to(device), w)
+                    total = loss + extra
+                    for k, (a, b) in parts.items():
+                        s0 = aux_sums.setdefault(k, [0., 0.])
+                        s0[0], s0[1] = s0[0] + a, s0[1] + b
                 opt.zero_grad()
-                loss.backward()
+                total.backward()
                 opt.step()
                 if sched is not None:
                     sched.step()
@@ -269,17 +397,19 @@ def train_stream(args, cfg):
             timing['load_s'] += t1 - t0
             timing['train_s'] += time.monotonic() - t1
             timing['rows'] += len(y)
-            del x, y, ph, wt, yt, pt_, wtt
+            del x, y, ph, wt, yt, pt_, wtt, tg
         proof = cov.close(require)
         proof['groups'] = [[p.label for p in g] for g in plan_groups]
         coverage.append(proof)
         p, _ = ab.score(torch, net, 'tiles', vx, val_rows, dmean, dsd, device)
         entry = {'epoch': epoch, 'train_loss': loss_sum / w_sum, 'val_bce': ab.log_loss(p, vy),
-                 'val_auc': ab.fast_auc(p, vy), 'seconds': time.monotonic() - started}
+                 'val_auc': ab.fast_auc(p, vy), 'seconds': time.monotonic() - started,
+                 **({'train_aux': {k: a / b for k, (a, b) in sorted(aux_sums.items())}} if aux else {})}
         history.append(entry)
         print(json.dumps({**entry, 'visited_digest': proof['visited_digest']}), flush=True)
         if best is None or entry['val_bce'] < best[0]:
-            best = (entry['val_bce'], epoch, {k: v.detach().cpu().clone() for k, v in net.state_dict().items()})
+            best = (entry['val_bce'], epoch, {k: v.detach().cpu().clone() for k, v in net.state_dict().items()},
+                    {k: v.detach().cpu().clone() for k, v in heads.state_dict().items()} if aux else None)
     smoke = bool(args.epochs or args.max_shards)
     ident = identities(roots, plans)
     storage = {'storage': va.storage_record(vx, {n: m for n, m in pre.int_mask.items()})} if compact else {}
@@ -298,12 +428,13 @@ def train_stream(args, cfg):
     path = args.out / f'{args.arm}.pt'
     publish(path, lambda tmp: torch.save({
         'arm': 'tiles', 'value_arm': args.arm, **({'encoder': 'v3'} if encoder_of(spec) == 'v3' else {}),
-        'state': best[2], 'mean': mean, 'sd': sd, 'size': size, 'epoch': best[1], 'val_bce': best[0],
+        'state': best[2], **({'aux': aux, 'aux_state': best[3]} if aux else {}),
+        **({'seat_weight': spec['seat_weight']} if spec.get('seat_weight') else {}), 'mean': mean, 'sd': sd, 'size': size, 'epoch': best[1], 'val_bce': best[0],
         'config': cfg, 'train': ident, 'params': params, 'smoke': smoke,
         'init_from_sha256': va.init_sha256(cfg, spec) if reference is not None else None,
         'step0_parity': parity, 'peak_rss_bytes': va.peak_rss(), 'stream': stream,
         'provenance': provenance(), **storage}, tmp))
-    return {'arm': args.arm, 'fit_rows': n_fit, 'selection_val_rows': len(vy), 'chosen_epoch': best[1],
+    return {'arm': args.arm, **{k: spec[k] for k in ('aux', 'seat_weight') if spec.get(k)}, 'fit_rows': n_fit, 'selection_val_rows': len(vy), 'chosen_epoch': best[1],
             'chosen_val_bce': best[0], 'history': history, 'params': params, 'device': str(device), 'smoke': smoke,
             'train': ident, 'model_sha256': va.sha256(path), 'seconds': time.monotonic() - started,
             'step0_parity': parity, 'peak_rss_bytes': va.peak_rss(), 'stream': stream,

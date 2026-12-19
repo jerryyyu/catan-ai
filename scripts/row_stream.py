@@ -69,7 +69,7 @@ from train_value_v2 import ARRAYS, DATA_KEYS, check_shard, expected_shards  # no
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BUFFER_ROWS = 10_000_000   # ~22 GB of v3 compact rows (2,160 B) + validation + overhead: < 40 GB on Ultra
-OPTIONAL = ('turn', 'seat', 'lineup', 'ctx')
+OPTIONAL = ('turn', 'seat', 'lineup', 'ctx', 'bot', 'final_vp', 'rank')   # the last three: value_stream aux / seat_weight
 
 
 def sha256_file(path):
