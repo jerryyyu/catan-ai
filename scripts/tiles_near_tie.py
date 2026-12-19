@@ -36,8 +36,11 @@ def offer_table(planner, view, seat) -> list[tuple[dict, float, float]]:
     return out
 
 
-def near_tie(stem: str, seed: int, tolerance: float) -> dict:
+def near_tie(stem: str, seed: int, tolerance: float, make=None) -> dict:
     """Why the float64 and float32 traces of ``seed`` (``vpto_perf_v3.traces``) diverge, judged at the first diverging decision.
+
+    ``make``: the seat's planner builder ``make(stem, rng, dtype)`` (default ``make_fast_planner``; the head-prior seat
+    passes ``vpto_head_prior.make_head_planner`` so the probe replays that seat's own traces).
 
     Both games are played in lockstep until the actions differ. The divergence is a near-tie (``accepted``) only when
     it is a TO offer decision explained by rounding: every candidate whose offer predicate (``ranked``: our gain >
@@ -56,7 +59,7 @@ def near_tie(stem: str, seed: int, tolerance: float) -> dict:
     games, bots = {}, {}
     for dtype in ('float64', 'float32'):
         games[dtype] = Game.new([f'value-swap-{i}' for i in range(4)], seed)
-        bots[dtype] = [make_fast_planner(stem, random.Random(seed * 17 + i + 1), dtype) for i in range(4)]
+        bots[dtype] = [(make or make_fast_planner)(stem, random.Random(seed * 17 + i + 1), dtype) for i in range(4)]
     g64, g32 = games['float64'], games['float32']
     index = 0
     while g64.winner is None and g64.turn < 1000:

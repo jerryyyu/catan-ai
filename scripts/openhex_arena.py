@@ -84,7 +84,12 @@ FAST_V3_FACTORY = 'make_r16_vp_to_v3_fast_seat'
 # on every pick so search labels equal the stock seat's. Admitted exactly as the fast seat, on its own traces.
 RECORD_V3_MODULE = 'plugin:scripts.vpto_perf_record_priors:'
 RECORD_V3_FACTORY = 'make_r16_vp_to_v3_record_seat'
-FAST_SEATS = {FAST_V3_MODULE: FAST_V3_FACTORY, RECORD_V3_MODULE: RECORD_V3_FACTORY}
+# The fast seat with the learning loop's search head as its capped re-rank prior (scripts/vpto_head_prior.py): the
+# u158 nudge replaced by the pinned head on its frozen c01v trunk; menu, beam and value net unchanged. Admitted exactly
+# as the fast seat, on its own traces; the head identity is sealed with its tiles identity.
+HEAD_V3_MODULE = 'plugin:scripts.vpto_head_prior:'
+HEAD_V3_FACTORY = 'make_r16_vp_to_v3_head_seat'
+FAST_SEATS = {FAST_V3_MODULE: FAST_V3_FACTORY, RECORD_V3_MODULE: RECORD_V3_FACTORY, HEAD_V3_MODULE: HEAD_V3_FACTORY}
 
 
 def _fast_v3(spec: str) -> bool:
@@ -93,6 +98,10 @@ def _fast_v3(spec: str) -> bool:
 
 def _record_v3(spec: str) -> bool:
     return spec.startswith(RECORD_V3_MODULE)
+
+
+def _head_v3(spec: str) -> bool:
+    return spec.startswith(HEAD_V3_MODULE)
 
 
 def _swap_seat(spec: str) -> tuple[str, str] | None:
@@ -122,6 +131,10 @@ def _attested(policy: str):
     """The float32-attested seat of ``policy`` (an ``ours`` policy name or a value-swap seat spec)."""
     from catan_ai.arena_tiles import attest
     swap = _swap_seat(policy)
+    if swap and _head_v3(policy):
+        import random
+        from scripts.vpto_head_prior import make_head_planner
+        return make_head_planner(swap[0], random.Random(0))   # the fast planner's attestation, then the head class
     if swap and _record_v3(policy):
         import random
         from scripts.vpto_perf_record_priors import make_record_planner
@@ -140,6 +153,9 @@ def _attested(policy: str):
 
 def _traces(policy: str, seed: int, games: int, dtype: str) -> list[str]:
     swap = _swap_seat(policy)
+    if swap and _head_v3(policy):
+        from scripts.vpto_head_prior import traces as head_traces
+        return head_traces(swap[0], seed, games, dtype)
     if swap and _record_v3(policy):
         from scripts.vpto_perf_record_priors import traces as record_traces
         return record_traces(swap[0], seed, games, dtype)
@@ -201,6 +217,9 @@ def _near_tie_policy(q: dict, games: int) -> tuple[float, int]:
 def near_tie(policy: str, seed: int, tolerance: float) -> dict:
     """The first-divergence near-tie record of a fast v3 seat (``tiles_near_tie.near_tie``) on qualification ``seed``."""
     from scripts.tiles_near_tie import near_tie as probe
+    if _head_v3(policy):
+        from scripts.vpto_head_prior import make_head_planner
+        return probe(_swap_seat(policy)[0], seed, tolerance, make=make_head_planner)
     return probe(_swap_seat(policy)[0], seed, tolerance)
 
 
@@ -263,7 +282,10 @@ def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
     identities = {}
     for policy in seats:
         try:
-            identities[policy] = identity(_attested(policy))
+            bot = _attested(policy)
+            identities[policy] = identity(bot)
+            if _head_v3(policy):
+                identities[policy]['search_head_prior'] = dict(bot.search_head.identity)
         except ValueError as exc:
             environ.pop(ENV, None)
             raise AdmissionRefused(f'{policy if _swap_seat(policy) else "ours:" + policy}: {exc}') from exc
