@@ -82,6 +82,13 @@ PINS_V3: dict[str, tuple[str, str, str, str]] = {
     'checkpoints/value-t16v3': ('t16v3', 'eaee89ebbf4c752d225b81736cd5b0549e16aaef57bfa03895d2b4d0b65f27be',
                                 'f702b8c4d0184396b6dc8226d50f354da46cd314cddb0d5d89633a0503bc8c2a',
                                 'bf71cb92dcb3243de31910923611738c7bdd4c84df573eb16a5d89e32e98f827'),
+    # c01v: learning-loop cycle 1 value net (offline gate PASS, Ultra runs/loop-c01-value-a2/loop_c01_value.pt,
+    # DONE.json model_sha256 e9e49933..., gate-a1.json c9416435...). DEV screen only: experiments/c01v-gs-dev.json.
+    # uv run --with numpy --with torch==2.15.0 python scripts/tiles_v3.py export --pt loop_c01_value.pt
+    #   --npz checkpoints/value-c01v.npz --meta checkpoints/value-c01v.meta.json --source-run 'runs/loop-c01-value-a2 (ultra)'
+    'checkpoints/value-c01v': ('loop_c01_value', '3b2aa7502c8bda245fc2d7638d4bdc8104a67c37e372ced169c6e3c215623cfe',
+                               'ee1dd91a663e7785fd2f4ee056633690f4ca42df892c6c8d45e7ebdc45c1cd17',
+                               'e9e499332feffa5fd9c39e601367c5ff65cf5eff4bd3f716cd4b2a13cc4d727d'),
 }
 
 
