@@ -1,0 +1,171 @@
+{
+ "name": "loop-c01-c01vm",
+ "status": "ready",
+ "stage": "out-of-loop experiment on the cycle-1 data (Jerry 2026-12-19: no new data gen, extract value from the current 500k): C: multi-target value. c01v plus auxiliary heads on the pooled token: final VP margin (our final VP minus the best opponent's, Huber on margin/5, weight 0.5) and finishing rank (4-way CE, weight 0.25), on rows that carry final_vp/rank (the two 500k roots); the win head is the only served output (state unchanged, heads saved as aux_state).",
+ "producer": "scripts/value_arms.py --stream (value_stream optional arm keys aux / seat_weight)",
+ "encoder": "v3",
+ "init": {
+  "arm": "t16v3",
+  "declaration": "value-t16v3.json",
+  "pt": "value-t16v3-v1/t16v3.pt",
+  "pt_sha256": "bf71cb92dcb3243de31910923611738c7bdd4c84df573eb16a5d89e32e98f827"
+ },
+ "init_note": "The served/best value net of params best.seat (shengji RT2 -> RT4 -> RT5: each generation warm-starts from the model that produced the new rows). The trainer refuses an init whose sha256 differs from init.pt_sha256.",
+ "roots": {
+  "t13_v3": {
+   "shards": "value-data-v3-t13-shards",
+   "declaration": "value-data-v3-t13.json"
+  },
+  "t14a_v3": {
+   "shards": "value-data-v3-t14a-shards",
+   "declaration": "value-data-v3-t14a.json"
+  },
+  "t14b_v3": {
+   "shards": "value-data-v3-t14b-shards",
+   "declaration": "value-data-v3-t14b.json"
+  },
+  "catanrl_v3": {
+   "shards": "value-data-v3-catanrl-tiles",
+   "declaration": "value-data-v3-catanrl-tiles.json"
+  },
+  "catanrl_all_v3": {
+   "shards": "value-data-v3-catanrl-tiles-all",
+   "declaration": "value-data-v3-catanrl-tiles-all.json",
+   "validation_games": 0
+  },
+  "r19_500k_ultra": {
+   "shards": "value-data-r19-500k-ultra",
+   "declaration": "value-data-r19-500k.json",
+   "host": "ultra",
+   "pin": {
+    "done_sha256": "0229c48c1e2455925dd0181c8c6d8d31ec54fd0dc5d0d79709c07207872045bc"
+   }
+  },
+  "r19_500k_mini": {
+   "shards": "value-data-r19-500k-mini",
+   "declaration": "value-data-r19-500k.json",
+   "host": "mini",
+   "pin": {
+    "done_sha256": "4e587d4892826c807faec3001b45d41f9aa3cf7b3579fb14b58ddf17b69cb59e"
+   }
+  }
+ },
+ "new_root": null,
+ "new_root_note": "This cycle's generated root (loop-c01-datagen, bound at launch by --pin-root to the sealed MERGED.json), or null when the cycle generates no data (params datagen null: it trains on train.roots, its cycle_roots standing in for the new data in the gate).",
+ "roots_note": "Every sealed root of every earlier loop cycle (whatever its cycle's verdict: a FAILed candidate's data still feeds the next cycle) plus the pre-loop v3 roots, each pinned by arrays/DONE sha256 in params.train.roots.",
+ "selection": [
+  "r19_500k_ultra",
+  "r19_500k_mini"
+ ],
+ "selection_note": "Validation (epoch-selection) rows come from these roots only (value_stream Prepass): this cycle's data, i.e. the new root, or params train.cycle_roots (cycle 1: the two 500k host roots; research decision 2026-12-18). Each holds out the last common.validation_games games of its own train block.",
+ "storage": "compact-u8f16",
+ "streaming": {
+  "loader": "shard-streaming, every row of every root, shuffled within a window of 4000000 rows, seed 0",
+  "rows": "every row (no subsampling)"
+ },
+ "common": {
+  "optimizer": "adamw",
+  "learning_rate": 0.0003,
+  "weight_decay": 0.05,
+  "schedule": "cosine",
+  "warmup_fraction": 0.03,
+  "epochs": 1,
+  "batch": 4096,
+  "augment": "one of the 12 hex symmetries per row per batch (encoding_v3.symmetry_permutations)",
+  "validation_games": 5000,
+  "epoch_selection": "single joint pass (t17w: 1 epoch warm at lr 3e-4 matched scratch at 1/8 the cost)",
+  "seed": 0
+ },
+ "arms": {
+  "c01vm": {
+   "purpose": "C: multi-target value. c01v plus auxiliary heads on the pooled token: final VP margin (our final VP minus the best opponent's, Huber on margin/5, weight 0.5) and finishing rank (4-way CE, weight 0.25), on rows that carry final_vp/rank (the two 500k roots); the win head is the only served output (state unchanged, heads saved as aux_state).",
+   "encoder": "v3",
+   "init_from": "init",
+   "data": "all roots + new_root",
+   "aux": {
+    "margin": {
+     "weight": 0.5,
+     "scale": 5.0
+    },
+    "rank": {
+     "weight": 0.25
+    }
+   }
+  }
+ },
+ "gate": {
+  "script": "scripts/value_v3_gate.py --candidate-run (game-clustered paired bootstrap, 1,000 resamples, seed 31, one-sided 1st-percentile lower bound)",
+  "candidate": "c01vm",
+  "control": "t16v3 (the init net, i.e. the best seat's value net, on the same rows)",
+  "tests": {
+   "new_test": {
+    "roots": [
+     "r19_500k_ultra",
+     "r19_500k_mini"
+    ],
+    "auc_lcb_gt": -0.005,
+    "note": "this cycle's data (the new root, or params train.cycle_roots), test split, every seat and lineup"
+   },
+   "gs_table": {
+    "roots": [
+     "r19_500k_ultra",
+     "r19_500k_mini"
+    ],
+    "lineups": [
+     "gs3"
+    ],
+    "auc_point_gt": 0.0,
+    "note": "this cycle's data (the new root, or params train.cycle_roots): one-seat GoodSettler tables (lineup gs3) of the test split, every seat"
+   },
+   "fixed": {
+    "roots": [
+     "t13_v3",
+     "t14b_v3"
+    ],
+    "auc_lcb_gt": -0.005,
+    "note": "the test splits of the pre-loop roots named here (non-inferiority across cycles)"
+   }
+  },
+  "reported": [
+   "calibration at the GS table: predicted vs realised win rate per seat label (the R18 red team's seat-level over-optimism, 22% predicted vs 14.5% won)",
+   "Brier and log loss per test root"
+  ],
+  "rule": "PASS only if every test passes. Fixed now, never changed after any result.",
+  "bar_justification": "Non-inferiority on every test root at the T15/T16/v3 margin (-0.005 AUC) plus a positive point lift on the GS-table rows: the loop's target table. A FAIL closes the cycle (no screen); its data still carries.",
+  "tests_note": "Machine-readable for value_stream_gate.py (#540): roots (root names; the new root is new_root.name), optional lineups (producer lineup names), and auc_lcb_gt (paired AUC difference, one-sided 1st-percentile lower bound must exceed it) or auc_point_gt (the point difference must exceed it)."
+ },
+ "seeds": {
+  "r19_500k_ultra": {
+   "train": [
+    22000000,
+    418000
+   ],
+   "test": [
+    22418000,
+    22000
+   ]
+  },
+  "r19_500k_mini": {
+   "train": [
+    22440000,
+    57000
+   ],
+   "test": [
+    22497000,
+    3000
+   ]
+  }
+ },
+ "memory": "Streaming: resident memory bounded by the shuffle window and the model, not the corpus (t16v3 in memory peaked ~66.5 GB on 28M rows).",
+ "note": "Weights stay local; only metadata and sha256 are committed (pin-fill commit).",
+ "decision_gate": {
+  "script": "scripts/value_decision_gate.py (F1)",
+  "compare": [
+   "t16v3 -> c01vm",
+   "c01v -> c01vm"
+  ],
+  "data": "test split of r19_500k_mini and r19_500k_ultra search recordings",
+  "reported": "flip rate and direction vs t16v3 and c01v; not a pass bar (screens are declared separately)"
+ },
+ "same_as": "loop-c01-value.json (c01v): same roots, pins, seeds, init, recipe, symmetry draws and batch order (--buffer-rows 4000000 --require-all-rows); only the arm keys above differ"
+}
