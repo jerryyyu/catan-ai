@@ -527,12 +527,17 @@ def load_data(data: Path, shards, *, blend=0.0, temperature=0.03):
             if not (np.array_equal(soft.dkey, m.dkey) and np.array_equal(soft.plan_group, m.plan_group)):
                 raise ValueError('hard and soft menus differ in structure')
             m.group_target = ((1 - blend) * m.group_target + blend * soft.group_target).astype(np.float32)
-        # per kept decision: GS group, searched group flags, decision kind
-        info.append(decision_info(m, sub, a))
+        # per kept decision: GS group (shard-local; offset below by the groups of the shards before it), kind, reason
+        d_info = decision_info(m, sub, a)
+        d_info['gs_group'] = d_info['gs_group'] + sum(len(q.group_target) for q, _ in parts)
+        info.append(d_info)
         parts.append((m, len(feat)))
         feats.append(feat)
     menus = Menus.concat(parts)
-    return menus, np.concatenate(feats), {k: np.concatenate([d[k] for d in info]) for k in info[0]}
+    info = {k: np.concatenate([d[k] for d in info]) for k in info[0]}
+    if not np.array_equal(menus.group_decision[info['gs_group']], np.arange(len(menus))):
+        raise ValueError('a GS label points at another decision')
+    return menus, np.concatenate(feats), info
 
 
 def decision_info(m, sub, a):
@@ -705,6 +710,9 @@ def read_prefix(root: Path, stem: str, n_games: int):
     path = root / 'search' / f'{stem}.npz'
     if sha256_file(path) != done['shard_files_sha256'][stem]['search.npz']:
         raise ValueError(f'{path} differs from the sealed sha256')
+    sidecar = root / 'search' / f'{stem}.jsonl.gz'
+    if sha256_file(sidecar) != done['shard_files_sha256'][stem]['search.jsonl.gz']:
+        raise ValueError(f'{sidecar} differs from the sealed sha256')
     with np.load(path) as z:
         small = {k: z[k] for k in (*PLAN_KEYS, 'game', 'decision', 'plan', 'weight')}
     if (np.diff(small['game']) < 0).any():

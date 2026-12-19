@@ -5,6 +5,22 @@ serve as (or blend into) the search prior and push us toward GS's faster expansi
 Mini root only (read-only), no new data generation. Code: `scripts/gs_imitation.py`, tests
 `tests/test_gs_imitation.py`.
 
+## Codex HOLD @f9ec9f2 and re-run (results unchanged)
+
+`load_data` concatenated each shard's GS label groups (`info['gs_group']`) without offsetting them by the groups of
+the shards before it, so on a multi-shard load the GS label of most decisions after the first shard pointed at
+another decision; `read_prefix` read the search sidecar without checking its sealed digest. Both are fixed
+(`load_data` now offsets and refuses unless every label's group belongs to its own decision; `read_prefix` checks
+`search.jsonl.gz` against DONE.json) with regression tests (two synthetic shards; a sidecar with a wrong seal).
+
+Which runs were exposed: only `info['gs_group']` was wrong, and only `eval` reads it; training targets come from
+`Menus.group_target`, which `Menus.concat` keeps aligned. The three training arms (4 shards) never read `info`; the
+pilot trained on one shard; the pilot and final evaluations loaded `test-0000` alone (offset 0). The prior results
+were therefore not corrupted. Confirmed by re-running on the fixed code with the same recipe: all three heads are
+byte-identical (sha256 `c2f574fa…`, `03fa7b53…`, `5f3c799a…`; `train-*-v2.json`), and `eval-v2.json` equals
+`eval.json` in every GS and our-seat number. `eval.json` and `train-{hard,blend50,search003}.json` are superseded
+by the `-v2` receipts (kept unchanged).
+
 ## Data and the match rate
 
 GS-seat `actions` decisions (rolled, main phase) of every game with a GS seat (gs3, mix_gs2, mix_crl2 lineups) in
@@ -73,5 +89,6 @@ road on 5,859 of them, ours agrees on 752) and multi-turn plan value rather than
 ## Receipts
 
 `extract.json` (per-shard counts, sha256 of every output, refused games with reasons, source revision 22ae8f9),
-`train-*.json`, `eval.json`, `pilot-eval-train0000.json`. Local artifacts: `~/catan-rank/runs/gs-imitation-v1/` on
+`train-*-v2.json` and `eval-v2.json` (current; fixed code), `train-{hard,blend50,search003}.json` and `eval.json`
+(superseded, identical numbers), `pilot-eval-train0000.json`. Local artifacts: `~/catan-rank/runs/gs-imitation-v1/` on
 the Mini.
