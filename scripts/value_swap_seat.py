@@ -89,6 +89,18 @@ PINS_V3: dict[str, tuple[str, str, str, str]] = {
     'checkpoints/value-c01v': ('loop_c01_value', '3b2aa7502c8bda245fc2d7638d4bdc8104a67c37e372ced169c6e3c215623cfe',
                                'ee1dd91a663e7785fd2f4ee056633690f4ca42df892c6c8d45e7ebdc45c1cd17',
                                'e9e499332feffa5fd9c39e601367c5ff65cf5eff4bd3f716cd4b2a13cc4d727d'),
+    # vt3: value-target nets of #625 (experiments/valtargets/c01vm, c01vs, c01vms; init t16v3, cycle-1 data), trained and
+    # exported by the Ultra value queue (~/catan-rank/runs/vt-<arm>/<arm>.pt, DONE.json model_sha256 = pt pin;
+    # scripts/tiles_v3.py export -> runs/vt-nets/value-<arm>.{npz,meta.json}). DEV screen only: experiments/vt3-gs-dev.json.
+    'checkpoints/value-c01vm': ('c01vm', '4d53cac20f6771eccc898867ff2ba6063ce3d7f3e0cbb646351f3e197e406fdd',
+                                'f0891a7215a308d4e082e998e8b9cdea3d58b888692eeecaba378816bbcc01d6',
+                                '4773d3c9387e452ba0d3c2a55deebcd07253343820cc676140a36d1ed005d3ab'),
+    'checkpoints/value-c01vs': ('c01vs', 'a4dd4b55be234cb282725422438f24146ab0e68071c51cee2b5c4433197704a5',
+                                'ceaa45fa986ea02c5471db8fd27267192b400828f95fefd3eed1a813f8973d04',
+                                'a13f4195f4563090188c57aa6c03d358e2fb60ae5a1e19aec09dc669f78c9668'),
+    'checkpoints/value-c01vms': ('c01vms', 'fa46f38f483c7817143fb13ae0e77cd37380cee9bd9a70f2acbd266a619e6517',
+                                 '095abe8e45df3915d31d250f0819825abeb4f93f7921581016f22eee93dde2a3',
+                                 'afb1517c7821025b55431dc5b1965258d3bd0aeffa35dc0bcdd77ca1b6c514c9'),
 }
 
 
