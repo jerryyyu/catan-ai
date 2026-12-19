@@ -1,0 +1,364 @@
+{
+ "kind": "gs-imitation-eval-v1",
+ "run": "/Users/jerryyu/catan-rank/runs/gs-imitation-v1/run2-hard",
+ "test_shards": [
+  "test-0000"
+ ],
+ "gs": {
+  "decisions_searched": 21556,
+  "top1": {
+   "gs_head": 0.7058359621451105,
+   "blend50": 0.6574967526442754,
+   "search003": 0.5821580998329932,
+   "c01p": 0.39381146780478754,
+   "u158_prior": 0.6597235108554462,
+   "search_choice": 0.6522082018927445
+  },
+  "gs_head_minus_u158": {
+   "point": 0.04611245128966413,
+   "lower": 0.03927261256078251,
+   "upper": 0.05342197291510167,
+   "decisions": 21556,
+   "games": 491
+  },
+  "gs_head_minus_search": {
+   "point": 0.05362776025236593,
+   "lower": 0.04591950659366626,
+   "upper": 0.061023989664232545,
+   "decisions": 21556,
+   "games": 491
+  },
+  "by_kind": {
+   "road": {
+    "gs_head": 0.46565774155995343,
+    "blend50": 0.469848661233993,
+    "search003": 0.46565774155995343,
+    "c01p": 0.3653084982537835,
+    "u158_prior": 0.47264260768335276,
+    "search_choice": 0.520139697322468,
+    "n": 4295
+   },
+   "settlement": {
+    "gs_head": 0.42857142857142855,
+    "blend50": 0.2619047619047619,
+    "search003": 0.047619047619047616,
+    "c01p": 0.023809523809523808,
+    "u158_prior": 0.5952380952380952,
+    "search_choice": 0.023809523809523808,
+    "n": 84
+   },
+   "city": {
+    "gs_head": 0.772169167803547,
+    "blend50": 0.7592087312414734,
+    "search003": 0.723055934515689,
+    "c01p": 0.4686221009549795,
+    "u158_prior": 0.8035470668485676,
+    "search_choice": 0.7858117326057299,
+    "n": 1466
+   },
+   "dev_buy": {
+    "gs_head": 0.9406458596427927,
+    "blend50": 0.896987191051777,
+    "search003": 0.7992062060256179,
+    "c01p": 0.5013530579108786,
+    "u158_prior": 0.9352336279992783,
+    "search_choice": 0.8897708821937579,
+    "n": 5543
+   },
+   "dev_play": {
+    "gs_head": 0.5390851187029531,
+    "blend50": 0.5506658946149392,
+    "search003": 0.5437174290677476,
+    "c01p": 0.7295888824551245,
+    "u158_prior": 0.30920671685002893,
+    "search_choice": 0.485813549507817,
+    "n": 1727
+   },
+   "bank_trade": {
+    "gs_head": 0.5455635491606715,
+    "blend50": 0.5869304556354916,
+    "search003": 0.6052158273381295,
+    "c01p": 0.3827937649880096,
+    "u158_prior": 0.4457434052757794,
+    "search_choice": 0.584832134292566,
+    "n": 3336
+   },
+   "end_turn": {
+    "gs_head": 0.7996082272282077,
+    "blend50": 0.6148873653281097,
+    "search003": 0.4107737512242899,
+    "c01p": 0.1792360430950049,
+    "u158_prior": 0.7361410381978453,
+    "search_choice": 0.5776689520078354,
+    "n": 5105
+   }
+  },
+  "gs_head_full_menu_top1": {
+   "all_labelled": 0.7008689221667591,
+   "n": 21636,
+   "menu_only": 0.0875
+  },
+  "kind_table": {
+   "gs_kind|search_kind": {
+    "end_turn|end_turn": 5010,
+    "dev_buy|dev_buy": 4933,
+    "road|road": 3503,
+    "bank_trade|bank_trade": 2862,
+    "city|city": 1429,
+    "end_turn|dev_play": 1229,
+    "dev_play|dev_play": 1021,
+    "road|bank_trade": 406,
+    "end_turn|dev_buy": 324,
+    "dev_buy|bank_trade": 323,
+    "end_turn|bank_trade": 322,
+    "end_turn|road": 281,
+    "dev_play|bank_trade": 280,
+    "road|end_turn": 262,
+    "bank_trade|end_turn": 257,
+    "dev_play|end_turn": 184,
+    "dev_play|dev_buy": 161,
+    "dev_buy|dev_play": 118,
+    "road|dev_play": 117,
+    "bank_trade|road": 114,
+    "bank_trade|dev_buy": 101,
+    "bank_trade|dev_play": 95,
+    "dev_play|road": 89,
+    "city|bank_trade": 81,
+    "road|city": 75,
+    "dev_buy|city": 70,
+    "road|dev_buy": 67,
+    "settlement|road": 63,
+    "dev_buy|end_turn": 57,
+    "dev_buy|road": 42,
+    "city|dev_buy": 34,
+    "dev_play|city": 20,
+    "city|dev_play": 14,
+    "bank_trade|city": 13,
+    "settlement|bank_trade": 9,
+    "settlement|dev_buy": 8,
+    "city|end_turn": 6,
+    "road|settlement": 2,
+    "settlement|settlement": 2,
+    "city|road": 2,
+    "city|settlement": 1,
+    "settlement|dev_play": 1,
+    "settlement|city": 1,
+    "settlement|end_turn": 1,
+    "dev_buy|settlement": 1
+   },
+   "reason_by_gs_action": {
+    "buyDevCard": {
+     "searched": 5544,
+     "menu_only": 0,
+     "player_trade": 0,
+     "not_in_menu": 0
+    },
+    "tradeWithBank": {
+     "searched": 3442,
+     "menu_only": 82,
+     "player_trade": 0,
+     "not_in_menu": 0
+    },
+    "buildRoad": {
+     "searched": 4432,
+     "menu_only": 0,
+     "player_trade": 0,
+     "not_in_menu": 0
+    },
+    "endTurn": {
+     "searched": 7166,
+     "menu_only": 0,
+     "player_trade": 0,
+     "not_in_menu": 0
+    },
+    "proposeTrade": {
+     "searched": 0,
+     "menu_only": 0,
+     "player_trade": 1780,
+     "not_in_menu": 0
+    },
+    "confirmTrade": {
+     "searched": 0,
+     "menu_only": 0,
+     "player_trade": 1080,
+     "not_in_menu": 0
+    },
+    "playRoadBuilding": {
+     "searched": 331,
+     "menu_only": 0,
+     "player_trade": 0,
+     "not_in_menu": 0
+    },
+    "playKnight": {
+     "searched": 804,
+     "menu_only": 0,
+     "player_trade": 0,
+     "not_in_menu": 0
+    },
+    "buildCity": {
+     "searched": 1567,
+     "menu_only": 3,
+     "player_trade": 0,
+     "not_in_menu": 0
+    },
+    "playYearOfPlenty": {
+     "searched": 327,
+     "menu_only": 0,
+     "player_trade": 0,
+     "not_in_menu": 0
+    },
+    "cancelTrade": {
+     "searched": 0,
+     "menu_only": 0,
+     "player_trade": 256,
+     "not_in_menu": 0
+    },
+    "playMonopoly": {
+     "searched": 293,
+     "menu_only": 0,
+     "player_trade": 0,
+     "not_in_menu": 0
+    },
+    "buildSettlement": {
+     "searched": 85,
+     "menu_only": 0,
+     "player_trade": 0,
+     "not_in_menu": 0
+    }
+   }
+  }
+ },
+ "ours": {
+  "decisions": 21726,
+  "games": 300,
+  "expansion_share": {
+   "u158_prior": 0.13702476295682592,
+   "search_choice": 0.13297431648715824,
+   "gs_head": 0.115990057995029,
+   "blend50": 0.13191567706894963,
+   "search003": 0.15741507870753935,
+   "c01p": 0.1332965110927
+  },
+  "top1_kind_share": {
+   "u158_prior": {
+    "road": 0.13481542851882536,
+    "settlement": 0.0022093344380005524,
+    "city": 0.046534106600386635,
+    "dev_buy": 0.20275246248734236,
+    "dev_play": 0.10471324680106785,
+    "bank_trade": 0.06420878210439106,
+    "end_turn": 0.4447666390499862,
+    "other": 0.0
+   },
+   "search_choice": {
+    "road": 0.1324219828776581,
+    "settlement": 0.0005523336095001381,
+    "city": 0.04538341158059468,
+    "dev_buy": 0.1775752554542944,
+    "dev_play": 0.0790757617601031,
+    "bank_trade": 0.09228574058731474,
+    "end_turn": 0.47270551413053485,
+    "other": 0.0
+   },
+   "gs_head": {
+    "road": 0.11516155758077878,
+    "settlement": 0.0008285004142502071,
+    "city": 0.04225352112676056,
+    "dev_buy": 0.1788180060756697,
+    "dev_play": 0.12091503267973856,
+    "bank_trade": 0.08128509619810366,
+    "end_turn": 0.4607382859246985,
+    "other": 0.0
+   },
+   "blend50": {
+    "road": 0.13104114885390777,
+    "settlement": 0.0008745282150418853,
+    "city": 0.04372641075209426,
+    "dev_buy": 0.16873791770229218,
+    "dev_play": 0.1343091227101169,
+    "bank_trade": 0.09923593850685815,
+    "end_turn": 0.42207493325968887,
+    "other": 0.0
+   },
+   "search003": {
+    "road": 0.15704685630120593,
+    "settlement": 0.0003682224063334254,
+    "city": 0.042943938138635736,
+    "dev_buy": 0.15041885298720428,
+    "dev_play": 0.16381294301758262,
+    "bank_trade": 0.13237595507686642,
+    "end_turn": 0.3530332320721716,
+    "other": 0.0
+   },
+   "c01p": {
+    "road": 0.13260609408082483,
+    "settlement": 0.0006904170118751726,
+    "city": 0.02899751449875725,
+    "dev_buy": 0.08823529411764706,
+    "dev_play": 0.3355426677713339,
+    "bank_trade": 0.23520206204547547,
+    "end_turn": 0.17872595047408635,
+    "other": 0.0
+   }
+  },
+  "flips_u158_to_gs_head": {
+   "end_turn->dev_play": 1056,
+   "road->end_turn": 904,
+   "dev_play->end_turn": 805,
+   "road->road": 565,
+   "end_turn->road": 489,
+   "end_turn->bank_trade": 481,
+   "dev_buy->end_turn": 387,
+   "bank_trade->end_turn": 283,
+   "dev_buy->dev_play": 238,
+   "dev_play->dev_buy": 182,
+   "bank_trade->bank_trade": 173,
+   "dev_play->dev_play": 170,
+   "city->city": 143,
+   "road->dev_play": 137,
+   "road->bank_trade": 135,
+   "dev_buy->road": 117,
+   "dev_play->bank_trade": 114,
+   "dev_play->road": 77,
+   "dev_buy->bank_trade": 75,
+   "bank_trade->dev_play": 67,
+   "bank_trade->road": 62,
+   "bank_trade->dev_buy": 52,
+   "city->dev_buy": 49,
+   "city->dev_play": 39,
+   "city->bank_trade": 29,
+   "dev_buy->city": 27,
+   "end_turn->dev_buy": 19,
+   "city->end_turn": 13,
+   "dev_play->city": 12,
+   "settlement->dev_buy": 12,
+   "road->dev_buy": 11,
+   "settlement->road": 8,
+   "city->road": 7,
+   "settlement->dev_play": 5,
+   "settlement->bank_trade": 3,
+   "settlement->end_turn": 2,
+   "bank_trade->city": 2,
+   "end_turn->city": 2,
+   "dev_buy->settlement": 1,
+   "settlement->settlement": 1,
+   "settlement->city": 1
+  },
+  "flip_rate": 0.32012335450612167,
+  "gs_head_ranks_expansion_higher": {
+   "point": -0.021034704961796925,
+   "lower": -0.027710306429848577,
+   "upper": -0.01430271577036418,
+   "decisions": 21726,
+   "games": 300
+  },
+  "agree_with_search": {
+   "u158_prior": 0.7431648715824358,
+   "search_choice": 1.0,
+   "gs_head": 0.7648899935561079,
+   "blend50": 0.775890637945319,
+   "search003": 0.7273313081100985,
+   "c01p": 0.45065819755132097
+  }
+ }
+}

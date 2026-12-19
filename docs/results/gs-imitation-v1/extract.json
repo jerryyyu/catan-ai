@@ -1,0 +1,591 @@
+{
+ "done_json_sha256": "4e587d4892826c807faec3001b45d41f9aa3cf7b3579fb14b58ddf17b69cb59e",
+ "kind": "gs-imitation-extract-v1",
+ "root": "/Users/jerryyu/catan-rank/runs/value-data-r19-500k-mini",
+ "run_json_sha256": "ae2db6a8629a789e86ba04c942f3ffca47aeb64b892d40243e9a408b35d6511d",
+ "shards": {
+  "test-0000": {
+   "counts": {
+    "decisions": 50607,
+    "menu_only": 85,
+    "not_in_menu": 0,
+    "player_trade": 3116,
+    "recorded": 27192,
+    "searched": 23991,
+    "unrecorded": 23415,
+    "unrecorded_by_gs_type": {
+     "buildCity": [
+      95,
+      3
+     ],
+     "buildRoad": [
+      1155,
+      134
+     ],
+     "buildSettlement": [
+      2343,
+      2004
+     ],
+     "buyDevCard": [
+      269,
+      0
+     ],
+     "cancelTrade": [
+      290,
+      0
+     ],
+     "confirmTrade": [
+      1111,
+      0
+     ],
+     "endTurn": [
+      12653,
+      0
+     ],
+     "playKnight": [
+      112,
+      0
+     ],
+     "playMonopoly": [
+      121,
+      0
+     ],
+     "playRoadBuilding": [
+      96,
+      0
+     ],
+     "playYearOfPlenty": [
+      99,
+      0
+     ],
+     "proposeTrade": [
+      2579,
+      480
+     ],
+     "tradeWithBank": [
+      2492,
+      690
+     ]
+    }
+   },
+   "games": 491,
+   "jsonl_sha256": "c6a10ce26a9c1bf9f21d9d5d414c876cd71f2f9a4f51cb06458dac065b2a9df3",
+   "npz_sha256": "52a2a77e87f0169027a9e176bd0fe9371bae81eda6012202343e84d7fecdc0dc",
+   "records": 27192,
+   "refused": [
+    {
+     "error": "ValueError: 22497118: action 109 proposeTrade success False differs from the log",
+     "seed": 22497118
+    },
+    {
+     "error": "ValueError: 22497208: action 360 buildSettlement success False differs from the log",
+     "seed": 22497208
+    },
+    {
+     "error": "ValueError: 22497248: action 552 buildRoad success False differs from the log",
+     "seed": 22497248
+    },
+    {
+     "error": "ValueError: 22497549: action 405 proposeTrade success False differs from the log",
+     "seed": 22497549
+    },
+    {
+     "error": "ValueError: 22497568: action 179 proposeTrade success False differs from the log",
+     "seed": 22497568
+    },
+    {
+     "error": "ValueError: 22497807: action 158 acceptTrade success False differs from the log",
+     "seed": 22497807
+    },
+    {
+     "error": "ValueError: 22497869: action 156 acceptTrade success False differs from the log",
+     "seed": 22497869
+    },
+    {
+     "error": "ValueError: 22497955: action 289 buildRoad success False differs from the log",
+     "seed": 22497955
+    },
+    {
+     "error": "ValueError: 22497989: action 78 buildRoad success False differs from the log",
+     "seed": 22497989
+    }
+   ],
+   "replays_scanned": 1000,
+   "rows": 662872,
+   "seconds": 417.0,
+   "source_revision": {
+    "dirty": false,
+    "head": "22ae8f99498d5847a0340af815f6e22a269d9c8e"
+   },
+   "trunk_sha256": "e9e499332feffa5fd9c39e601367c5ff65cf5eff4bd3f716cd4b2a13cc4d727d",
+   "worker_peak_rss": 1393868800,
+   "workers": 5
+  },
+  "train-0000": {
+   "counts": {
+    "decisions": 50709,
+    "menu_only": 72,
+    "not_in_menu": 0,
+    "player_trade": 3111,
+    "recorded": 26836,
+    "searched": 23653,
+    "unrecorded": 23873,
+    "unrecorded_by_gs_type": {
+     "buildCity": [
+      106,
+      1
+     ],
+     "buildRoad": [
+      1159,
+      155
+     ],
+     "buildSettlement": [
+      2376,
+      2008
+     ],
+     "buyDevCard": [
+      357,
+      0
+     ],
+     "cancelTrade": [
+      301,
+      0
+     ],
+     "confirmTrade": [
+      1194,
+      0
+     ],
+     "endTurn": [
+      12627,
+      0
+     ],
+     "playKnight": [
+      151,
+      0
+     ],
+     "playMonopoly": [
+      136,
+      0
+     ],
+     "playRoadBuilding": [
+      97,
+      0
+     ],
+     "playYearOfPlenty": [
+      104,
+      0
+     ],
+     "proposeTrade": [
+      2730,
+      491
+     ],
+     "tradeWithBank": [
+      2535,
+      708
+     ]
+    }
+   },
+   "games": 490,
+   "jsonl_sha256": "09c2a0da10195b105cba8dba80524ad29e03186833be39bd9c4a410df637f5c5",
+   "npz_sha256": "2ec2673483f0ce073f33101a07f699d7683c68c875d208c7d36fa3fffee5c829",
+   "records": 26836,
+   "refused": [
+    {
+     "error": "ValueError: 22440068: action 202 buildSettlement success False differs from the log",
+     "seed": 22440068
+    },
+    {
+     "error": "ValueError: 22440088: action 314 buyDevCard success False differs from the log",
+     "seed": 22440088
+    },
+    {
+     "error": "ValueError: 22440188: action 343 buildRoad success False differs from the log",
+     "seed": 22440188
+    },
+    {
+     "error": "ValueError: 22440219: action 519 buildRoad success False differs from the log",
+     "seed": 22440219
+    },
+    {
+     "error": "ValueError: 22440359: action 115 acceptTrade success False differs from the log",
+     "seed": 22440359
+    },
+    {
+     "error": "ValueError: 22440487: action 269 buyDevCard success False differs from the log",
+     "seed": 22440487
+    },
+    {
+     "error": "ValueError: 22440528: action 159 acceptTrade success False differs from the log",
+     "seed": 22440528
+    },
+    {
+     "error": "ValueError: 22440668: action 270 proposeTrade success False differs from the log",
+     "seed": 22440668
+    },
+    {
+     "error": "ValueError: 22440779: action 396 proposeTrade success False differs from the log",
+     "seed": 22440779
+    },
+    {
+     "error": "ValueError: 22440829: action 348 buildCity success False differs from the log",
+     "seed": 22440829
+    }
+   ],
+   "replays_scanned": 1000,
+   "rows": 650643,
+   "seconds": 560.9,
+   "source_revision": {
+    "dirty": false,
+    "head": "22ae8f99498d5847a0340af815f6e22a269d9c8e"
+   },
+   "trunk_sha256": "e9e499332feffa5fd9c39e601367c5ff65cf5eff4bd3f716cd4b2a13cc4d727d",
+   "worker_peak_rss": 1110867968,
+   "workers": 5
+  },
+  "train-0001": {
+   "counts": {
+    "decisions": 51269,
+    "menu_only": 68,
+    "not_in_menu": 0,
+    "player_trade": 3128,
+    "recorded": 27222,
+    "searched": 24026,
+    "unrecorded": 24047,
+    "unrecorded_by_gs_type": {
+     "buildCity": [
+      105,
+      5
+     ],
+     "buildRoad": [
+      1085,
+      150
+     ],
+     "buildSettlement": [
+      2410,
+      2075
+     ],
+     "buyDevCard": [
+      282,
+      0
+     ],
+     "cancelTrade": [
+      276,
+      0
+     ],
+     "confirmTrade": [
+      1190,
+      0
+     ],
+     "endTurn": [
+      12939,
+      0
+     ],
+     "playKnight": [
+      147,
+      0
+     ],
+     "playMonopoly": [
+      133,
+      0
+     ],
+     "playRoadBuilding": [
+      97,
+      0
+     ],
+     "playYearOfPlenty": [
+      93,
+      0
+     ],
+     "proposeTrade": [
+      2746,
+      471
+     ],
+     "tradeWithBank": [
+      2544,
+      681
+     ]
+    }
+   },
+   "games": 494,
+   "jsonl_sha256": "babbaef402fe2cf325a565ba050cef9b64fd95f6ff60ac2ed32b95d79b00e15b",
+   "npz_sha256": "a7a9066e78c1e2af18796787a1d5033bb0f190e335fcafc927ee4e2bcb8ea5dd",
+   "records": 27222,
+   "refused": [
+    {
+     "error": "ValueError: 22441048: action 489 discardResources success False differs from the log",
+     "seed": 22441048
+    },
+    {
+     "error": "ValueError: 22441448: action 221 buyDevCard success False differs from the log",
+     "seed": 22441448
+    },
+    {
+     "error": "ValueError: 22441459: action 168 proposeTrade success False differs from the log",
+     "seed": 22441459
+    },
+    {
+     "error": "ValueError: 22441647: action 264 buildSettlement success False differs from the log",
+     "seed": 22441647
+    },
+    {
+     "error": "ValueError: 22441746: action 252 discardResources success False differs from the log",
+     "seed": 22441746
+    },
+    {
+     "error": "ValueError: 22441809: action 220 buyDevCard success False differs from the log",
+     "seed": 22441809
+    }
+   ],
+   "replays_scanned": 1000,
+   "rows": 661322,
+   "seconds": 431.5,
+   "source_revision": {
+    "dirty": false,
+    "head": "22ae8f99498d5847a0340af815f6e22a269d9c8e"
+   },
+   "trunk_sha256": "e9e499332feffa5fd9c39e601367c5ff65cf5eff4bd3f716cd4b2a13cc4d727d",
+   "worker_peak_rss": 1236664320,
+   "workers": 5
+  },
+  "train-0002": {
+   "counts": {
+    "decisions": 49775,
+    "menu_only": 67,
+    "not_in_menu": 0,
+    "player_trade": 3024,
+    "recorded": 26341,
+    "searched": 23250,
+    "unrecorded": 23434,
+    "unrecorded_by_gs_type": {
+     "buildCity": [
+      99,
+      0
+     ],
+     "buildRoad": [
+      1221,
+      150
+     ],
+     "buildSettlement": [
+      2339,
+      1957
+     ],
+     "buyDevCard": [
+      281,
+      0
+     ],
+     "cancelTrade": [
+      285,
+      0
+     ],
+     "confirmTrade": [
+      1098,
+      0
+     ],
+     "endTurn": [
+      12663,
+      0
+     ],
+     "playKnight": [
+      122,
+      0
+     ],
+     "playMonopoly": [
+      115,
+      0
+     ],
+     "playRoadBuilding": [
+      82,
+      0
+     ],
+     "playYearOfPlenty": [
+      84,
+      0
+     ],
+     "proposeTrade": [
+      2638,
+      463
+     ],
+     "tradeWithBank": [
+      2407,
+      691
+     ]
+    }
+   },
+   "games": 488,
+   "jsonl_sha256": "8139c3b8a400a8ff3c23c2b8118a0692030760510ef7ffb68acc7aa72731793c",
+   "npz_sha256": "d2d41cfd2f544ff2bb3ed780e2fb5f87546a2201762aad6158490ef6bf3d9a87",
+   "records": 26341,
+   "refused": [
+    {
+     "error": "ValueError: 22442189: action 73 buildSettlement success False differs from the log",
+     "seed": 22442189
+    },
+    {
+     "error": "ValueError: 22442186: action 275 proposeTrade success False differs from the log",
+     "seed": 22442186
+    },
+    {
+     "error": "ValueError: 22442258: action 460 buildRoad success False differs from the log",
+     "seed": 22442258
+    },
+    {
+     "error": "ValueError: 22442268: action 315 proposeTrade success False differs from the log",
+     "seed": 22442268
+    },
+    {
+     "error": "ValueError: 22442568: action 186 discardResources success False differs from the log",
+     "seed": 22442568
+    },
+    {
+     "error": "ValueError: 22442567: action 194 buildSettlement success False differs from the log",
+     "seed": 22442567
+    },
+    {
+     "error": "ValueError: 22442569: action 528 tradeWithBank success False differs from the log",
+     "seed": 22442569
+    },
+    {
+     "error": "ValueError: 22442609: action 191 proposeTrade success False differs from the log",
+     "seed": 22442609
+    },
+    {
+     "error": "ValueError: 22442676: action 199 buildRoad success False differs from the log",
+     "seed": 22442676
+    },
+    {
+     "error": "ValueError: 22442805: action 360 proposeTrade success False differs from the log",
+     "seed": 22442805
+    },
+    {
+     "error": "ValueError: 22442848: action 442 proposeTrade success False differs from the log",
+     "seed": 22442848
+    },
+    {
+     "error": "ValueError: 22442959: action 401 buyDevCard success False differs from the log",
+     "seed": 22442959
+    }
+   ],
+   "replays_scanned": 1000,
+   "rows": 640347,
+   "seconds": 330.2,
+   "source_revision": {
+    "dirty": false,
+    "head": "22ae8f99498d5847a0340af815f6e22a269d9c8e"
+   },
+   "trunk_sha256": "e9e499332feffa5fd9c39e601367c5ff65cf5eff4bd3f716cd4b2a13cc4d727d",
+   "worker_peak_rss": 1446477824,
+   "workers": 5
+  },
+  "train-0003": {
+   "counts": {
+    "decisions": 50610,
+    "menu_only": 75,
+    "not_in_menu": 0,
+    "player_trade": 3107,
+    "recorded": 27096,
+    "searched": 23914,
+    "unrecorded": 23514,
+    "unrecorded_by_gs_type": {
+     "buildCity": [
+      105,
+      1
+     ],
+     "buildRoad": [
+      1239,
+      163
+     ],
+     "buildSettlement": [
+      2396,
+      2030
+     ],
+     "buyDevCard": [
+      306,
+      0
+     ],
+     "cancelTrade": [
+      307,
+      0
+     ],
+     "confirmTrade": [
+      1109,
+      0
+     ],
+     "endTurn": [
+      12533,
+      0
+     ],
+     "playKnight": [
+      119,
+      0
+     ],
+     "playMonopoly": [
+      128,
+      0
+     ],
+     "playRoadBuilding": [
+      88,
+      0
+     ],
+     "playYearOfPlenty": [
+      99,
+      0
+     ],
+     "proposeTrade": [
+      2616,
+      420
+     ],
+     "tradeWithBank": [
+      2469,
+      687
+     ]
+    }
+   },
+   "games": 495,
+   "jsonl_sha256": "863a6e7d552f72c6da6c3b06b32b3bb330f1d63d62c380a190d6c3296d87988e",
+   "npz_sha256": "dd62bc231388227c2ed93dd6814d51da8477933d069e5f6b68dbe19c7f7c8a88",
+   "records": 27096,
+   "refused": [
+    {
+     "error": "ValueError: 22443089: action 358 buildRoad success False differs from the log",
+     "seed": 22443089
+    },
+    {
+     "error": "ValueError: 22443276: action 98 buildSettlement success False differs from the log",
+     "seed": 22443276
+    },
+    {
+     "error": "ValueError: 22443656: action 328 acceptTrade success False differs from the log",
+     "seed": 22443656
+    },
+    {
+     "error": "ValueError: 22443799: action 442 buildSettlement success False differs from the log",
+     "seed": 22443799
+    },
+    {
+     "error": "ValueError: 22443948: action 385 tradeWithBank success False differs from the log",
+     "seed": 22443948
+    }
+   ],
+   "replays_scanned": 1000,
+   "rows": 670629,
+   "seconds": 309.4,
+   "source_revision": {
+    "dirty": false,
+    "head": "22ae8f99498d5847a0340af815f6e22a269d9c8e"
+   },
+   "trunk_sha256": "e9e499332feffa5fd9c39e601367c5ff65cf5eff4bd3f716cd4b2a13cc4d727d",
+   "worker_peak_rss": 1557200896,
+   "workers": 5
+  }
+ },
+ "stem": "checkpoints/value-t16v3",
+ "teacher": {
+  "depth": 5,
+  "fraction": 1.0,
+  "full_menu": true,
+  "kind": "wide_beam",
+  "width": 12
+ },
+ "trunk_run": "/Users/jerryyu/catan-rank/runs/gs-imitation-v1/trunk",
+ "trunk_sha256": "e9e499332feffa5fd9c39e601367c5ff65cf5eff4bd3f716cd4b2a13cc4d727d"
+}
