@@ -1060,3 +1060,105 @@ def test_tmux_session_checks_survive_a_zsh_login_shell(tmp_path, monkeypatch):
     assert log.read_text().splitlines() == ['has-session -t =live-s1', 'has-session -t =gone-s1']
     with pytest.raises(LoopError, match='not'):
         runner.exact_target("x'; rm -rf /")
+
+
+# ------------------------------------------------- offline gate verdict records (c01 gate_value stop, 2026-12-19)
+
+GATE_A1 = json.loads((ROOT / 'tests' / 'fixtures' / 'loop-c01-gate-value-a1.json').read_text())
+
+
+def test_the_real_value_gate_record_is_a_computed_pass():
+    """Ultra's loop-c01-value-a2/gate-a1.json (value_stream_gate's record: pass + checks, no 'verdict' key)."""
+    assert 'verdict' not in GATE_A1 and GATE_A1['kind'] == 'value-candidate-run-gate'
+    assert runner.gate_verdict('gate_value', 'gate-a1.json', GATE_A1) == 'PASS'
+    failed = dict(GATE_A1, checks=dict(GATE_A1['checks'], fixed=False), **{'pass': False})
+    assert runner.gate_verdict('gate_value', 'g', failed) == 'FAIL'
+    head = {'kind': 'search-head-gate', 'checks': {'value_identity': True, 'search_agreement': False},
+            'pass': False, 'smoke': False}   # search_head.py --gate's shape
+    assert runner.gate_verdict('gate_head', 'g', head) == 'FAIL'
+
+
+@pytest.mark.parametrize('edit,match', [
+    (lambda d: dict(d, **{'pass': 'true'}), 'pass is not a boolean'),
+    (lambda d: dict(d, **{'pass': None}), 'pass is not a boolean'),
+    (lambda d: {k: v for k, v in d.items() if k != 'pass'}, 'pass is not a boolean'),
+    (lambda d: dict(d, checks=dict(d['checks'], fixed=False)), 'disagrees with its checks'),
+    (lambda d: dict(d, checks=dict(d['checks'], fixed=None)), 'object of booleans'),
+    (lambda d: dict(d, checks={}), 'object of booleans'),
+    (lambda d: dict(d, smoke=True), 'smoke'),
+    (lambda d: {k: v for k, v in d.items() if k != 'smoke'}, 'smoke'),
+    (lambda d: dict(d, kind='search-head-gate'), 'is not gate_value'),
+    (lambda d: dict(d, verdict='FAIL'), 'disagrees with pass'),
+])
+def test_tampered_gate_records_refuse(edit, match):
+    with pytest.raises(runner.Ambiguous, match=match):
+        runner.gate_verdict('gate_value', 'g', edit(GATE_A1))
+
+
+def _refused_by_the_old_parser(tmp_path, monkeypatch):
+    run = make_runner(tmp_path, fake.Scenario())
+    real = runner.gate_verdict
+
+    def old(stage, path, data):   # the validator that stopped c01: it required a 'verdict' key
+        raise runner.Ambiguous(f'verdict {path}: no computed PASS/FAIL')
+    monkeypatch.setattr(runner, 'gate_verdict', old)
+    run.bind('open', 101)
+    assert run.run() == 'stopped'
+    entry = run.load()['stages']['gate_value']
+    assert entry['status'] == 'refused' and entry['reason'].endswith(': no computed PASS/FAIL')
+    assert run.run() == 'stopped' and 'refused for good' in lines(run)[-2]   # terminal until recovered
+    monkeypatch.setattr(runner, 'gate_verdict', real)
+    return run
+
+
+def test_resume_recovers_a_gate_refused_only_by_the_old_parser_without_rerunning(tmp_path, monkeypatch):
+    run = _refused_by_the_old_parser(tmp_path, monkeypatch)
+    gates = [s for s in run.executor.started if s['stage'] == 'gate_value']
+    loc = run.load()['stages']['gate_value']['results']['1']
+    digest = runner.sha256_bytes(run.executor.files[(loc['host'], loc['path'])].encode())
+    assert run.recover_old_gate_refusals() == [('gate_value', 'PASS', digest)]
+    entry = run.load()['stages']['gate_value']
+    assert entry['status'] == 'stopped' and entry['recovered_sha256'] == digest
+    assert run.recover_old_gate_refusals() == []                               # once
+    assert run.run() == 'await'                                                 # sealed, head trained, review_pins next
+    assert [s for s in run.executor.started if s['stage'] == 'gate_value'] == gates   # the gate never re-ran
+    receipt = read_json(run.dir / 'gate_value.json')
+    assert receipt['outcome'] == 'PASS' and receipt['preserved_from_stopped_attempt']
+    assert receipt['seal_sha256'] == digest and 'recovered attempt 1' in '\n'.join(lines(run))
+
+
+@pytest.mark.parametrize('tamper,why', [
+    (lambda d: dict(d, candidate={'model_sha256': '0' * 64}), 'model'),
+    (lambda d: dict(d, declaration_sha256='0' * 64), 'declaration'),
+    (lambda d: dict(d, candidate_run='/elsewhere'), 'run dir'),
+    (lambda d: dict(d, smoke=None, **{'pass': None}), 'smoke run'),
+])
+def test_recovery_refuses_a_record_that_is_not_this_cycles_computed_gate(tmp_path, monkeypatch, tamper, why):
+    run = _refused_by_the_old_parser(tmp_path, monkeypatch)
+    loc = run.load()['stages']['gate_value']['results']['1']
+    key = (loc['host'], loc['path'])
+    run.executor.files[key] = json.dumps(tamper(json.loads(run.executor.files[key])))
+    with pytest.raises(runner.Ambiguous):
+        run.recover_old_gate_refusals()
+    assert run.load()['stages']['gate_value']['status'] == 'refused', why
+
+
+def test_other_refusals_stay_terminal(tmp_path, monkeypatch):
+    run = _refused_by_the_old_parser(tmp_path, monkeypatch)
+    state = run.load()
+    state['stages']['gate_value']['reason'] = 'verdict /somewhere/else.json: no computed PASS/FAIL'
+    run.save(state)
+    assert run.recover_old_gate_refusals() == [] and run.load()['stages']['gate_value']['status'] == 'refused'
+    state['stages']['gate_value']['reason'] = '/x unreadable: bad json'
+    run.save(state)
+    assert run.recover_old_gate_refusals() == [] and run.load()['stages']['gate_value']['status'] == 'refused'
+
+
+def test_fake_gates_write_the_real_record_shapes(tmp_path):
+    run = make_runner(tmp_path, fake.Scenario(outcomes={'gate_head': 'FAIL'}))
+    assert drive(run) == 'closed'
+    for stage, kind, outcome in (('gate_value', 'value-candidate-run-gate', 'PASS'),
+                                 ('gate_head', 'search-head-gate', 'FAIL')):
+        rec = read_json(run.dir / f'{stage}.json')['verdict']
+        assert 'verdict' not in rec and rec['kind'] == kind and rec['pass'] is (outcome == 'PASS')
+        assert rec['smoke'] is False and all(isinstance(v, bool) for v in rec['checks'].values())

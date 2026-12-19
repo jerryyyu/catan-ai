@@ -39,6 +39,9 @@ import screen_launch  # noqa: E402
 MAX_ATTEMPTS = 2
 PRODUCER_DONE_KIND = 'onpolicy-arena-value-shards-v1'  # scripts/onpolicy_rows.DONE_KIND
 MERGED_KIND = 'loop-merged-hosts'
+# The offline gates' own verdict records (rule 'gate'): scripts/value_stream_gate.py (via value_v3_gate.py
+# --candidate-run) and scripts/search_head.py --gate. Neither writes a 'verdict' key: the outcome is their 'pass'.
+GATE_KINDS = {'gate_value': 'value-candidate-run-gate', 'gate_head': 'search-head-gate'}
 # Executed on a host to read one result path: exit 44 only on FileNotFoundError from lstat.
 READ_CHECK = (
     "import os, stat, sys\n"
@@ -779,6 +782,10 @@ class Runner:
         if kind == 'seal':
             self.validate_seal(state or {}, stage, loc, data, text.encode())
             return 'DONE', loc['path'], text.encode()
+        if loc.get('rule') == 'gate':
+            verdict = gate_verdict(stage, loc['path'], data)
+            self.check_gate_identity(stage, loc['path'], data)
+            return verdict, loc['path'], text.encode()
         verdict = data.get('verdict')
         if verdict not in ('PASS', 'FAIL'):
             raise Ambiguous(f'verdict {loc["path"]}: no computed PASS/FAIL')
@@ -878,6 +885,64 @@ class Runner:
                 rec.pop('handle', None)
                 rec.pop('rc', None)
 
+    def gate_identity(self, stage) -> dict:
+        """What an offline gate's record must name: the sealed train stage's model and run dir, and the reviewed
+        declaration's sha256 (the review_open render manifest)."""
+        part = {'gate_value': 'value', 'gate_head': 'head'}[stage]
+        receipt = read_json(self.dir / f'train_{part}.json')
+        host = read_json(self.dir / 'plan.json')['stages'][f'train_{part}']['seal']['host']
+        text = self.executor.read(host, receipt['result_path'])
+        if text is None or sha256_bytes(text.encode()) != receipt.get('seal_sha256'):
+            raise Ambiguous(f'{stage}: the sealed train_{part} DONE.json is missing or changed')
+        decl = f'experiments/loop/c{self.cycle:02d}/{self.tag}-{part}.json'
+        manifest = read_json(self.dir / 'review_open.json')['render_manifest']['outputs_sha256']
+        return {'model_sha256': json.loads(text).get('model_sha256'), 'run': receipt['result_path'].rsplit('/', 1)[0],
+                'declaration_sha256': manifest.get(decl)}
+
+    def check_gate_identity(self, stage, path, data):
+        """The gate record must be about this cycle's sealed candidate under its reviewed declaration."""
+        want = self.gate_identity(stage)
+        if stage == 'gate_value':
+            got = {'model_sha256': (data.get('candidate') or {}).get('model_sha256'), 'run': data.get('candidate_run'),
+                   'declaration_sha256': data.get('declaration_sha256')}
+        else:
+            got = {'model_sha256': data.get('model_sha256'), 'run': data.get('run'),
+                   'declaration_sha256': data.get('declaration_sha256')}
+        bad = {k: (got[k], want[k]) for k in want if not want[k] or got[k] != want[k]}
+        if bad:
+            raise Ambiguous(f'verdict {path}: not this cycle\'s candidate/declaration: {bad}')
+
+    OLD_GATE_PARSER = 'no computed PASS/FAIL'   # the pre-fix refusal of every offline gate record (runner < #623)
+
+    def recover_old_gate_refusals(self) -> list:
+        """On resume: a gate stage refused only because the old validator wanted a 'verdict' key becomes 'stopped' if
+        its single recorded attempt's file now validates (kind, smoke false, typed pass, consistent checks, sealed
+        model, run dir and reviewed declaration). The next ``run`` seals that preserved record (no gate re-run).
+        The refusal reason must be exactly the old parser's message for that recorded path; every other refusal
+        stays terminal."""
+        state = self.load()
+        done = []
+        for stage in GATE_KINDS:
+            entry = state['stages'].get(stage) or {}
+            results = entry.get('results') or {}
+            if entry.get('status') != 'refused' or len(results) != 1:
+                continue
+            (attempt, loc), = results.items()
+            if entry.get('reason') != f'verdict {loc["path"]}: {self.OLD_GATE_PARSER}' or int(attempt) != entry.get('attempt'):
+                continue
+            got = self.result_at(machine.KIND[stage], loc, stage=stage, state=state)   # Ambiguous: stays refused
+            if got is None:
+                continue
+            digest = sha256_bytes(got[2])
+            old = entry['reason']
+            entry.update(status='stopped', reason=f'recovered attempt {attempt} ({got[0]}, sha256 {digest}) '
+                                                  f'refused by the old gate parser: {old}', recovered_sha256=digest)
+            self.save(state)
+            self.log(f'NOTE {self.tag}-{stage}: recovered attempt {attempt}: computed {got[0]} in {loc["path"]} '
+                     f'(sha256 {digest[:16]}), refused only by the old gate parser; the next run seals it')
+            done.append((stage, got[0], digest))
+        return done
+
     # ---------------------------------------------------------------------------------------- close
     def close(self, state, verdict: machine.Close):
         loop = self.loop_state()
@@ -960,6 +1025,28 @@ class Runner:
             self.log(f'STOP {self.tag}: {error}')
             self.log(f'QUEUE STOPPED {self.tag}')
             return 'stopped'
+
+
+def gate_verdict(stage, path, data) -> str:
+    """PASS or FAIL of an offline gate's own record: its stage's ``kind``, ``smoke`` false, ``pass`` a real bool and
+    ``checks`` a non-empty dict of bools whose all() is ``pass`` (and a ``verdict`` key, if any, agreeing). Anything
+    else is Ambiguous (a smoke, an incomplete gate with None checks, a tampered or foreign record)."""
+    want = GATE_KINDS.get(stage)
+    if want is None or data.get('kind') != want:
+        raise Ambiguous(f'verdict {path}: kind {data.get("kind")!r} is not {stage}\'s gate record {want!r}')
+    if data.get('smoke') is not False:
+        raise Ambiguous(f'verdict {path}: a smoke (or unmarked) gate record never seals')
+    passed, checks = data.get('pass'), data.get('checks')
+    if not isinstance(passed, bool):
+        raise Ambiguous(f'verdict {path}: pass is not a boolean (no computed PASS/FAIL)')
+    if not (isinstance(checks, dict) and checks and all(isinstance(v, bool) for v in checks.values())):
+        raise Ambiguous(f'verdict {path}: checks must be a non-empty object of booleans')
+    if all(checks.values()) != passed:
+        raise Ambiguous(f'verdict {path}: pass {passed} disagrees with its checks {checks}')
+    verdict = 'PASS' if passed else 'FAIL'
+    if 'verdict' in data and data['verdict'] != verdict:
+        raise Ambiguous(f'verdict {path}: verdict {data["verdict"]!r} disagrees with pass {passed}')
+    return verdict
 
 
 class AwaitReview(LoopError):

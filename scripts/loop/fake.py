@@ -37,6 +37,7 @@ class Scenario:
 class FakeExecutor:
     def __init__(self, scenario: Scenario):
         self.scenario, self.files, self.started, self.handles = scenario, {}, [], {}
+        self.gate_identity = None   # Runner.gate_identity, wired by the harness: gate records name the sealed run
 
     def start(self, host, session, cwd, argv, nice=None, meta=None):
         meta = meta or {}
@@ -78,6 +79,16 @@ class FakeExecutor:
             else:
                 outcome = self.scenario.outcomes.get(meta['stage'], 'PASS')
                 body = {'verdict': outcome}
+                if result.get('rule') == 'gate':   # the offline gates' own record shape (runner.gate_verdict)
+                    from .runner import GATE_KINDS
+                    ident = self.gate_identity(meta['stage']) if self.gate_identity else {}
+                    body = {'kind': GATE_KINDS[meta['stage']], 'checks': {'fake': outcome == 'PASS'},
+                            'pass': outcome == 'PASS', 'smoke': False,
+                            'declaration_sha256': ident.get('declaration_sha256')}
+                    if meta['stage'] == 'gate_value':
+                        body.update(candidate={'model_sha256': ident.get('model_sha256')}, candidate_run=ident.get('run'))
+                    else:
+                        body.update(model_sha256=ident.get('model_sha256'), run=ident.get('run'))
                 if result.get('rule') == 'screen':
                     body['gates'] = {result['gate']: {'pass': outcome == 'PASS', 'point': 0.0, 'lcb': 0.0}}
                 self.files[(result['host'], result['path'])] = json.dumps(body)
@@ -255,6 +266,8 @@ class FakeTree:
 
 def pins_from_state(runner):
     """What an honest pin-fill commit would carry, read from the runner's sealed state (dry run only)."""
+    runner.executor.gate_identity = runner.gate_identity
+
     def pins_for(cycle):
         state = runner.load()
         outcomes = runner.outcomes(state)
