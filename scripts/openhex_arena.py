@@ -178,6 +178,30 @@ def _accel_binary_v3(seats: list[str]) -> dict:
     return kernel
 
 
+NEAR_TIE_MAX_TOLERANCE = 1e-6   # tiles_qualification.near_tie: the widest rounding tie an opt-in may accept
+NEAR_TIE_GAMES_PER_TIE = 8      # and at most one accepted near-tie game per 8 qualification games
+
+
+def _near_tie_policy(q: dict, games: int) -> tuple[float, int]:
+    """(tolerance, cap) of the declaration's opt-in ``tiles_qualification.near_tie`` {tolerance, max_games}; (0, 0)
+    when absent, which keeps the strict rule (any differing trace refuses)."""
+    spec = q.get('near_tie')
+    if spec is None:
+        return 0.0, 0
+    tol, cap = (spec.get('tolerance'), spec.get('max_games')) if isinstance(spec, dict) else (None, None)
+    if (set(spec) != {'tolerance', 'max_games'} or not isinstance(tol, float) or not 0 < tol <= NEAR_TIE_MAX_TOLERANCE
+            or not isinstance(cap, int) or isinstance(cap, bool) or not 1 <= cap <= games // NEAR_TIE_GAMES_PER_TIE):
+        raise AdmissionRefused(f'tiles_qualification.near_tie must be {{tolerance in (0, {NEAR_TIE_MAX_TOLERANCE}], '
+                               f'max_games in [1, games // {NEAR_TIE_GAMES_PER_TIE}]}}')
+    return tol, cap
+
+
+def near_tie(policy: str, seed: int, tolerance: float) -> dict:
+    """The first-divergence near-tie record of a fast v3 seat (``vpto_perf_v3.near_tie``) on qualification ``seed``."""
+    from scripts.vpto_perf_v3 import near_tie as probe
+    return probe(_swap_seat(policy)[0], seed, tolerance)
+
+
 def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
     """The declared tiles precision, applied before admission and inherited by every spawned worker.
 
@@ -188,7 +212,10 @@ def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
     identical. Then ``ENV`` is set, so ``catan_ai.bots.make_policy`` builds each seat float32 and refuses unless the
     T12s and P1 nets attest float32 + Accelerate (in admission and in each worker). The record is sealed into every
     receipt as ``admission.tiles``. Value-swap plugin seats (``SWAP_MODULE``) and the fast v3 seat (``FAST_V3_MODULE``)
-    are qualified and attested the same way, keyed by their seat spec."""
+    are qualified and attested the same way, keyed by their seat spec. A declaration may opt in to accepting rounding
+    near-ties of the fast v3 seat (``tiles_qualification.near_tie``, ``_near_tie_policy``): a differing seed passes only
+    when ``vpto_perf_v3.near_tie`` accepts its first divergence and at most ``max_games`` seeds differ; every probe
+    record is sealed in the qualification. Without the opt-in any differing seed refuses."""
     from catan_ai.arena_tiles import ENV, identity
     environ.pop(ENV, None)
     # Direct timing probes have their own paired replay checks. They cannot stand in for a qualified screen.
@@ -212,6 +239,7 @@ def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
     binary = _accel_binary()
     seats = _ours_policies(config) + _swap_seats(config)
     binary.update(_accel_binary_v3(seats))
+    tolerance, cap = _near_tie_policy(q, games)
     qualification = {}
     for policy in seats:
         control, candidate = trace(policy, seed, games, 'float64'), trace(policy, seed, games, 'float32')
@@ -219,7 +247,14 @@ def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
         qualification[policy] = {'seed': seed, 'games': games, 'differing_seeds': differ, 'pass': not differ,
                                  'float64_sha256': hashlib.sha256(''.join(control).encode()).hexdigest(),
                                  'float32_sha256': hashlib.sha256(''.join(candidate).encode()).hexdigest()}
-        if differ:
+        if differ and cap:
+            ties = [near_tie(policy, s, tolerance) for s in differ] if _fast_v3(policy) and len(differ) <= cap else []
+            qualification[policy]['near_ties'] = ties
+            if ties and len(ties) == len(differ) and all(t['accepted'] for t in ties):
+                qualification[policy]['pass'] = True
+                print(json.dumps({policy: qualification[policy]}), file=sys.stderr)   # accepted near-ties, sealed
+                continue
+        if not qualification[policy]['pass']:
             print(json.dumps({policy: qualification[policy]}), file=sys.stderr)   # a failed bar is a result
             raise AdmissionRefused(f'{policy}: float32 Accelerate traces differ from float64 on seeds {differ}')
     environ[ENV] = 'float32'
