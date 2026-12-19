@@ -123,7 +123,7 @@ def test_search_shard_tampering_and_format_refuse(tmp_path):
 
 
 @pytest.mark.parametrize('held', [3, 2])
-def test_train_on_frozen_trunk_then_gate(tmp_path, held):
+def test_train_on_frozen_trunk_then_gate(tmp_path, held, monkeypatch):
     # Preserve the original whole-shard case and exercise a mixed final shard.
     pytest.importorskip('torch')
     import row_stream as rs
@@ -145,6 +145,22 @@ def test_train_on_frozen_trunk_then_gate(tmp_path, held):
                                                          'decisions_per_step': 8}}}}
     hpath = tmp_path / 'head.json'
     hpath.write_text(json.dumps(head))
+    # Fail before publishing a shard or starting a pool on a full cache volume.
+    from types import SimpleNamespace
+    cache = tmp_path / 'external-cache'
+    flags = ['--feature-workers', '2'] if held == 2 else []
+
+    def no_space(path):
+        assert path == (cache / 'compact' if flags else cache)
+        return SimpleNamespace(free=0)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sh, 'shutil', SimpleNamespace(disk_usage=no_space))
+        with pytest.raises(ValueError, match='feature cache needs .* only 0 free'):
+            sh.main(['--config', str(hpath), '--arm', 'h', '--runs', '/', '--search-records',
+                     ','.join(str(d) for d in dirs), '--trunk-run', str(tmp_path / 'value'),
+                     '--out', str(tmp_path / 'low'), '--device', 'cpu', '--feature-cache', str(cache), *flags])
+    assert not list(cache.rglob('*.npy')) and not (tmp_path / 'low' / 'DONE.json').exists()
     out = sh.main(['--config', str(hpath), '--arm', 'h', '--runs', '/', '--search-records',
                    ','.join(str(d) for d in dirs), '--trunk-run', str(tmp_path / 'value'),
                    '--out', str(tmp_path / 'head'), '--device', 'cpu', '--shards-per-group', '3'])

@@ -33,6 +33,8 @@ dropped and counted per reason.
 Memory: one group of ``--shards-per-group`` shards' menus and trunk features (float16, d per row) plus the
 validation decisions' features. Features are computed by the frozen trunk on the fly (eval, identity orientation)
 and cached per shard under ``--feature-cache`` (default ``OUTDIR/features``) for later epochs.
+Before extraction or optimization, check free space on the cache volume against the scanned
+row count plus header and allocation overhead. This is a snapshot, not a disk reservation.
 
 Opt in with --feature-workers N and a fresh cache. N spawned processes share the selected device,
 each with a frozen trunk and one math thread. Budget for several GiB per worker plus device allocations.
@@ -63,6 +65,7 @@ import json
 import math
 from pathlib import Path
 import random
+import shutil
 import sys
 import time
 
@@ -725,6 +728,7 @@ def train(args, cfg):
     store = FeatureStore(roots, trunk, r['temperature'], cache, 'train', compact=bool(workers),
                          native_build=getattr(args, 'native_search_build', None))
     started = time.monotonic()
+    cache_rows = 0
     # scan: per-shard fit/validation decision counts, target stats; the first shard's probe rows
     counts, stats, probe = {}, {'decisions': 0, 'kept': 0, 'dropped': dict.fromkeys(DROPS, 0),
                                 'sources': dict.fromkeys(SOURCES, 0), 'prior_masked': 0}, None
@@ -741,6 +745,9 @@ def train(args, cfg):
             else:
                 probe = np.asarray(trunk.rows(arrays)[:r['probe_rows']]).copy()
         m = build_menus(arrays, r['temperature'])
+        if cache is not None:
+            # build_menus selects each original row at most once (flatnonzero + permutation).
+            cache_rows += len(m.row_x) if workers else len(arrays['game'])
         held = is_val(m.game)
         counts[rk] = (int((~held).sum()), int(held.sum()))
         for k in ('decisions', 'kept', 'prior_masked'):
@@ -753,6 +760,15 @@ def train(args, cfg):
     if not sum(c[0] for c in counts.values()) or not val_keys:
         raise ValueError('empty fit or validation decisions')
     del arrays, m
+    if cache is not None:
+        # One .npy per shard. Allow an extra block for its small header and round up.
+        block = os.statvfs(cache).f_frsize or 4096
+        payload = cache_rows * trunk.d * np.dtype(np.float16).itemsize
+        required = payload + len(keys) * (block + 256)
+        free = shutil.disk_usage(cache).free
+        if free < required:
+            raise ValueError(f'{cache}: feature cache needs {required} bytes, only {free} free')
+        print(json.dumps(dict(feature_cache_bytes=payload, required_bytes=required, free_bytes=free)), flush=True)
     extraction = store.precompute(keys, workers) if workers else None
     per_group = args.shards_per_group
     schedule = []
