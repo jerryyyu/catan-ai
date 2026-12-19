@@ -74,7 +74,7 @@ def test_mirrors_the_gs_table_template_with_the_dev_bar():
     for key in ('tiles_dtype', 'tiles_accel'):
         assert cfg[key] == held[key], key
     assert {k: v for k, v in cfg['artifacts'].items() if k != 'value_c01v'} == held['artifacts']
-    assert cfg['status'] == 'ready' and 'Codex PASS' in cfg['status_note']
+    assert cfg['status'] == 'held' and 'Codex PASS' in cfg['status_note'] and 'REFUSED' in cfg['tiles_qualification']['preflight']
     (gate,), (t18_gate,) = cfg['gates'], t18['gates']
     assert (gate['field'], gate['candidate'], gate['control']) == ('F-gs', 'gs-c01v', 'gs-t16v3')
     assert (gate['min_point'], gate['min_lcb'], gate['max_p95_ms'], gate['max_rejected']) == (0.01, 0.0, 2000, 0)
