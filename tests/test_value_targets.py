@@ -98,7 +98,7 @@ def test_c01_variant_declarations_differ_from_c01v_only_in_the_arm_keys():
     base = json.loads((ROOT / 'experiments/loop/c01/loop-c01-value.json').read_text())
     want = {'c01vm': {'aux'}, 'c01vs': {'seat_weight'}, 'c01vms': {'aux', 'seat_weight'}}
     for arm, keys in want.items():
-        cfg = json.loads((ROOT / f'experiments/loop/c01/{arm}.json').read_text())
+        cfg = json.loads((ROOT / f'experiments/valtargets/{arm}.json').read_text())
         for k in ('roots', 'init', 'common', 'seeds', 'selection', 'storage', 'streaming'):
             assert cfg[k] == base[k], (arm, k)
         spec, ref = cfg['arms'][arm], base['arms']['loop_c01_value']

@@ -417,6 +417,16 @@ def net_record(stem):
             'value_arm': meta.get('value_arm')}
 
 
+def kernel_record(stem, dtype):
+    """Which forward scored the rows (NumPy or the native accel; set by the environment, e.g. CATAN_TILES_ACCEL):
+    compare reports only across runs with the same kernel."""
+    from tiles_value_v3 import load_tiles_value_net_v3
+    net = load_tiles_value_net_v3(stem, dtype=dtype)
+    native = getattr(net, '_native_engine', None) is not None
+    return {'dtype': net.dtype_name, 'native': native,
+            'env': {k: os.environ.get(k) for k in ('CATAN_TILES_ACCEL', 'VECLIB_MAXIMUM_THREADS') if k in os.environ}}
+
+
 def compare(args):
     roots = [str(Path(r).resolve()) for r in args.root]
     a, b = str(Path(args.a).resolve()), str(Path(args.b).resolve())
@@ -434,6 +444,7 @@ def compare(args):
             parts = list(pool.map(run_task, tasks, chunksize=1))
     table = np.concatenate(parts) if parts else np.zeros((0, len(FIELDS)))
     report = {'schema': SCHEMA, 'a': net_record(a), 'b': net_record(b), 'dtype': args.dtype, 'split': args.split,
+              'kernel': kernel_record(a, args.dtype),
               'shards': names,
               'bootstrap': {'draws': args.boot, 'seed': args.boot_seed, 'cluster': 'game'},
               'summary': summarize(table, lineup_names(roots), args.boot, args.boot_seed)}
