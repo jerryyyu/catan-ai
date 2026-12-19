@@ -434,7 +434,7 @@ def compare(args):
             parts = list(pool.map(run_task, tasks, chunksize=1))
     table = np.concatenate(parts) if parts else np.zeros((0, len(FIELDS)))
     report = {'schema': SCHEMA, 'a': net_record(a), 'b': net_record(b), 'dtype': args.dtype, 'split': args.split,
-              'shards': names, 'games_per_task': args.games_per_task,
+              'shards': names,
               'bootstrap': {'draws': args.boot, 'seed': args.boot_seed, 'cluster': 'game'},
               'summary': summarize(table, lineup_names(roots), args.boot, args.boot_seed)}
     return report, table, time.monotonic() - started
@@ -463,7 +463,7 @@ def main(argv=None):
     text = json.dumps(report, indent=1, sort_keys=True) + '\n'
     args.out.write_text(text)
     run = {'report_sha256': hashlib.sha256(text.encode()).hexdigest(), 'elapsed_s': round(elapsed, 1),
-           'workers': args.workers, 'argv': sys.argv if argv is None else argv, 'host': os.uname().nodename}
+           'workers': args.workers, 'games_per_task': args.games_per_task, 'argv': sys.argv if argv is None else argv, 'host': os.uname().nodename}
     Path(str(args.out)[:-5] + '.run.json' if str(args.out).endswith('.json') else f'{args.out}.run.json').write_text(
         json.dumps(run, indent=1, sort_keys=True) + '\n')
     s = report['summary']
