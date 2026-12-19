@@ -1036,3 +1036,27 @@ def test_tmux_poll_rereads_the_rc_after_the_session_ends(monkeypatch):
     monkeypatch.setattr(ex, 'read', lambda host, path: None)               # still running
     monkeypatch.setattr(ex, 'sh', lambda host, cmd, check=True: subprocess.CompletedProcess(cmd, 0, '', ''))
     assert ex.poll(handle) is None
+
+
+def test_tmux_session_checks_survive_a_zsh_login_shell(tmp_path, monkeypatch):
+    """c01 2026-12-19: Ultra's ssh shell is zsh, which expands a bare ``=NAME`` (EQUALS), so has-session always failed
+    and a running training job read as lost. Run the executor's own commands through zsh with a recording tmux."""
+    import shutil
+    import subprocess
+    if not shutil.which('zsh'):
+        pytest.skip('zsh not installed')
+    fake = tmp_path / 'tmux'
+    log = tmp_path / 'argv'
+    fake.write_text(f'#!/bin/sh\necho "$@" >> {log}\n[ "$1 $2 $3" = "has-session -t =live-s1" ]\n')
+    fake.chmod(0o755)
+    ex = runner.TmuxExecutor({'ultra': {'ssh': None, 'home': str(tmp_path), 'tmux': str(fake)}}, 'mini')
+
+    def zsh(host, command, check=True):   # the remote login shell, as ssh runs it on Ultra
+        return subprocess.run(['zsh', '-c', command], capture_output=True, text=True)
+    monkeypatch.setattr(ex, 'sh', zsh)
+    monkeypatch.setattr(ex, 'read', lambda host, path: None)
+    assert ex.poll({'host': 'ultra', 'session': 'live-s1', 'rc_file': str(tmp_path / 'live-s1.rc')}) is None
+    assert ex.poll({'host': 'ultra', 'session': 'gone-s1', 'rc_file': str(tmp_path / 'gone-s1.rc')}) == 'lost'
+    assert log.read_text().splitlines() == ['has-session -t =live-s1', 'has-session -t =gone-s1']
+    with pytest.raises(LoopError, match='not'):
+        runner.exact_target("x'; rm -rf /")
