@@ -150,17 +150,25 @@ class TmuxExecutor:
         return {'host': host, 'session': session, 'rc_file': rc, 'log': log}
 
     def poll(self, handle):
-        """rc (int) when finished, None while running, 'lost' when the session ended without an rc."""
-        text = self.read(handle['host'], handle['rc_file'])
-        if text is not None:
+        """rc (int) when finished, None while running, 'lost' when the session ended without an rc.
+
+        The rc file is read again after the session is seen gone: a job that writes its rc and exits between the
+        first read and the session check (a fast step, e.g. an idempotent clone prep) is finished, not lost."""
+        def rc_of(text):
             try:
                 return int(text.strip())
             except ValueError:
                 return 'lost'
+        text = self.read(handle['host'], handle['rc_file'])
+        if text is not None:
+            return rc_of(text)
         tmux = self._host(handle['host']).get('tmux', 'tmux')
         alive = self.sh(handle['host'], f'{tmux} has-session -t {shlex.quote("=" + handle["session"])}',
                         check=False).returncode == 0
-        return None if alive else 'lost'
+        if alive:
+            return None
+        text = self.read(handle['host'], handle['rc_file'])
+        return 'lost' if text is None else rc_of(text)
 
     def read(self, host, path) -> str | None:
         """File text; None only when ``lstat`` on the host raises FileNotFoundError (the path is confirmed absent).
