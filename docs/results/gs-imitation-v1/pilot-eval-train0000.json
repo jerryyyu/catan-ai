@@ -1,0 +1,216 @@
+{
+ "kind": "gs-imitation-eval-v1",
+ "run": "/Users/jerryyu/catan-rank/runs/gs-imitation-v1/pilot-hard",
+ "test_shards": [
+  "test-0000"
+ ],
+ "gs": {
+  "decisions_searched": 21556,
+  "top1": {
+   "gs_head": 0.6881610688439413,
+   "c01p": 0.39381146780478754,
+   "u158_prior": 0.6597235108554462,
+   "search_choice": 0.6522082018927445
+  },
+  "gs_head_minus_u158": {
+   "point": 0.028437557988495083,
+   "lower": 0.020995481138844425,
+   "upper": 0.03615649964560527,
+   "decisions": 21556,
+   "games": 491
+  },
+  "gs_head_minus_search": {
+   "point": 0.035952866951196885,
+   "lower": 0.028661564960133654,
+   "upper": 0.04355538697778622,
+   "decisions": 21556,
+   "games": 491
+  },
+  "by_kind": {
+   "road": {
+    "gs_head": 0.45541327124563447,
+    "c01p": 0.3653084982537835,
+    "u158_prior": 0.47264260768335276,
+    "search_choice": 0.520139697322468,
+    "n": 4295
+   },
+   "settlement": {
+    "gs_head": 0.36904761904761907,
+    "c01p": 0.023809523809523808,
+    "u158_prior": 0.5952380952380952,
+    "search_choice": 0.023809523809523808,
+    "n": 84
+   },
+   "city": {
+    "gs_head": 0.7462482946793997,
+    "c01p": 0.4686221009549795,
+    "u158_prior": 0.8035470668485676,
+    "search_choice": 0.7858117326057299,
+    "n": 1466
+   },
+   "dev_buy": {
+    "gs_head": 0.9285585423056106,
+    "c01p": 0.5013530579108786,
+    "u158_prior": 0.9352336279992783,
+    "search_choice": 0.8897708821937579,
+    "n": 5543
+   },
+   "dev_play": {
+    "gs_head": 0.4823393167342212,
+    "c01p": 0.7295888824551245,
+    "u158_prior": 0.30920671685002893,
+    "search_choice": 0.485813549507817,
+    "n": 1727
+   },
+   "bank_trade": {
+    "gs_head": 0.5473621103117506,
+    "c01p": 0.3827937649880096,
+    "u158_prior": 0.4457434052757794,
+    "search_choice": 0.584832134292566,
+    "n": 3336
+   },
+   "end_turn": {
+    "gs_head": 0.7731635651322233,
+    "c01p": 0.1792360430950049,
+    "u158_prior": 0.7361410381978453,
+    "search_choice": 0.5776689520078354,
+    "n": 5105
+   }
+  },
+  "gs_head_full_menu_top1": {
+   "all_labelled": 0.6819652431133296,
+   "n": 21636,
+   "menu_only": 0.1
+  },
+  "kind_table": {
+   "gs_kind|search_kind": {
+    "end_turn|end_turn": 5010,
+    "dev_buy|dev_buy": 4933,
+    "road|road": 3503,
+    "bank_trade|bank_trade": 2862,
+    "city|city": 1429,
+    "end_turn|dev_play": 1229,
+    "dev_play|dev_play": 1021,
+    "road|bank_trade": 406,
+    "end_turn|dev_buy": 324,
+    "dev_buy|bank_trade": 323,
+    "end_turn|bank_trade": 322,
+    "end_turn|road": 281,
+    "dev_play|bank_trade": 280,
+    "road|end_turn": 262,
+    "bank_trade|end_turn": 257,
+    "dev_play|end_turn": 184,
+    "dev_play|dev_buy": 161,
+    "dev_buy|dev_play": 118,
+    "road|dev_play": 117,
+    "bank_trade|road": 114,
+    "bank_trade|dev_buy": 101,
+    "bank_trade|dev_play": 95,
+    "dev_play|road": 89,
+    "city|bank_trade": 81,
+    "road|city": 75,
+    "dev_buy|city": 70,
+    "road|dev_buy": 67,
+    "settlement|road": 63,
+    "dev_buy|end_turn": 57,
+    "dev_buy|road": 42,
+    "city|dev_buy": 34,
+    "dev_play|city": 20,
+    "city|dev_play": 14,
+    "bank_trade|city": 13,
+    "settlement|bank_trade": 9,
+    "settlement|dev_buy": 8,
+    "city|end_turn": 6,
+    "road|settlement": 2,
+    "settlement|settlement": 2,
+    "city|road": 2,
+    "city|settlement": 1,
+    "settlement|dev_play": 1,
+    "settlement|city": 1,
+    "settlement|end_turn": 1,
+    "dev_buy|settlement": 1
+   },
+   "reason_by_gs_action": {
+    "buyDevCard": {
+     "searched": 5544,
+     "menu_only": 0,
+     "player_trade": 0,
+     "not_in_menu": 0
+    },
+    "tradeWithBank": {
+     "searched": 3442,
+     "menu_only": 82,
+     "player_trade": 0,
+     "not_in_menu": 0
+    },
+    "buildRoad": {
+     "searched": 4432,
+     "menu_only": 0,
+     "player_trade": 0,
+     "not_in_menu": 0
+    },
+    "endTurn": {
+     "searched": 7166,
+     "menu_only": 0,
+     "player_trade": 0,
+     "not_in_menu": 0
+    },
+    "proposeTrade": {
+     "searched": 0,
+     "menu_only": 0,
+     "player_trade": 1780,
+     "not_in_menu": 0
+    },
+    "confirmTrade": {
+     "searched": 0,
+     "menu_only": 0,
+     "player_trade": 1080,
+     "not_in_menu": 0
+    },
+    "playRoadBuilding": {
+     "searched": 331,
+     "menu_only": 0,
+     "player_trade": 0,
+     "not_in_menu": 0
+    },
+    "playKnight": {
+     "searched": 804,
+     "menu_only": 0,
+     "player_trade": 0,
+     "not_in_menu": 0
+    },
+    "buildCity": {
+     "searched": 1567,
+     "menu_only": 3,
+     "player_trade": 0,
+     "not_in_menu": 0
+    },
+    "playYearOfPlenty": {
+     "searched": 327,
+     "menu_only": 0,
+     "player_trade": 0,
+     "not_in_menu": 0
+    },
+    "cancelTrade": {
+     "searched": 0,
+     "menu_only": 0,
+     "player_trade": 256,
+     "not_in_menu": 0
+    },
+    "playMonopoly": {
+     "searched": 293,
+     "menu_only": 0,
+     "player_trade": 0,
+     "not_in_menu": 0
+    },
+    "buildSettlement": {
+     "searched": 85,
+     "menu_only": 0,
+     "player_trade": 0,
+     "not_in_menu": 0
+    }
+   }
+  }
+ },
+ "ours": {}
+}

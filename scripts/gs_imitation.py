@@ -63,7 +63,10 @@ import subprocess
 import sys
 import time
 
-import numpy as np
+try:   # the label helpers are numpy-free (CI runs without numpy)
+    import numpy as np
+except ImportError:  # pragma: no cover
+    np = None
 
 ROOT = Path(__file__).resolve().parents[1]
 for _p in (ROOT, ROOT / 'src', ROOT / 'scripts'):
