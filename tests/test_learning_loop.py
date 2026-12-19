@@ -1017,3 +1017,22 @@ def test_git_tree_fetch_verifies_the_pr_head_not_main(tmp_path):
     with pytest.raises(LoopError, match='differs'):
         tree.fetch(7, pr_head)                                                  # stale head still refuses
     tree.fetch(7, newer)
+
+
+def test_tmux_poll_rereads_the_rc_after_the_session_ends(monkeypatch):
+    """c01 launch 2026-12-19 03:50 ET: a fast prepare wrote its rc and exited between the runner's rc read and its
+    has-session check, and was recorded lost. The rc is read again once the session is gone."""
+    import subprocess
+    ex = runner.TmuxExecutor({'ultra': {'ssh': None, 'home': '/h', 'tmux': 'tmux'}}, 'mini')
+    handle = {'host': 'ultra', 'session': 's', 'rc_file': '/h/.cache/catan-loop/s.rc'}
+    gone = lambda host, cmd, check=True: subprocess.CompletedProcess(cmd, 1, '', '')  # noqa: E731
+    monkeypatch.setattr(ex, 'sh', gone)
+    reads = iter([None, '0\n'])                                             # rc written just after the first read
+    monkeypatch.setattr(ex, 'read', lambda host, path: next(reads))
+    assert ex.poll(handle) == 0
+    reads2 = iter([None, None])                                             # truly gone without an rc: lost
+    monkeypatch.setattr(ex, 'read', lambda host, path: next(reads2))
+    assert ex.poll(handle) == 'lost'
+    monkeypatch.setattr(ex, 'read', lambda host, path: None)               # still running
+    monkeypatch.setattr(ex, 'sh', lambda host, cmd, check=True: subprocess.CompletedProcess(cmd, 0, '', ''))
+    assert ex.poll(handle) is None
