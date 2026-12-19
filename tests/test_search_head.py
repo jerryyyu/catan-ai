@@ -3,6 +3,7 @@ shard-wise training on a frozen trunk with exactly-once coverage, the feature ca
 import json
 import math
 import sys
+import weakref
 from pathlib import Path
 
 import pytest
@@ -100,6 +101,37 @@ def _roots(tmp):
     return dirs, decl
 
 
+def test_search_shard_checks_partial_final_batch(tmp_path, monkeypatch):
+    import search_head as sh
+    dirs, _ = _roots(tmp_path)
+    root = sh.SearchRoot(list(dirs))
+    key = i, stem = root.shards('train')[0]
+    arrays = sh.read_search_shard(root, key, 'train')
+    for field in sh.ROW_KEYS:
+        arrays[field] = np.resize(arrays[field], (8193,) if field != 'x' else (8193, 2))
+    path = root.dirs[i] / 'search' / f'{stem}.npz'
+    finite = np.isfinite
+    batches = []
+
+    def track(x):
+        if x.ndim == 2:
+            batches.append(len(x))
+        return finite(x)
+
+    monkeypatch.setattr(sh.np, 'isfinite', track)
+    for last in (0., np.nan, np.inf):
+        arrays['x'][-1, -1] = last
+        np.savez(path, **arrays)
+        root.done[i]['shard_files_sha256'][stem]['search.npz'] = sh.rs.sha256_file(path)
+        batches.clear()
+        if last == 0.:
+            assert sh.read_search_shard(root, key, 'train')['x'].tobytes() == arrays['x'].tobytes()
+        else:
+            with pytest.raises(ValueError, match='finite float16'):
+                sh.read_search_shard(root, key, 'train')
+        assert batches == [8192, 1]
+
+
 def test_search_shard_tampering_and_format_refuse(tmp_path):
     import search_head as sh
     dirs, _ = _roots(tmp_path)
@@ -121,7 +153,9 @@ def test_search_shard_tampering_and_format_refuse(tmp_path):
         sh.SearchRoot(list(dirs)).shards('train')
 
 
-def test_train_on_frozen_trunk_then_gate(tmp_path):
+@pytest.mark.parametrize('held', [3, 2])
+def test_train_on_frozen_trunk_then_gate(tmp_path, held, monkeypatch):
+    # Preserve the original whole-shard case and exercise a mixed final shard.
     pytest.importorskip('torch')
     import row_stream as rs
     import search_head as sh
@@ -138,15 +172,31 @@ def test_train_on_frozen_trunk_then_gate(tmp_path):
              '--stream', '--require-all-rows'])
     assert json.loads((tmp_path / 'value' / 'DONE.json').read_text())['model_sha256'] == \
         rs.sha256_file(tmp_path / 'value' / 'v.pt')
-    head = {'arms': {'h': {'trunk': 'frozen', 'recipe': {'epochs': 2, 'validation_games': 3,
+    head = {'arms': {'h': {'trunk': 'frozen', 'recipe': {'epochs': 2, 'validation_games': held,
                                                          'decisions_per_step': 8}}}}
     hpath = tmp_path / 'head.json'
     hpath.write_text(json.dumps(head))
+    # Fail before publishing a shard or starting a pool on a full cache volume.
+    from types import SimpleNamespace
+    cache = tmp_path / 'external-cache'
+    flags = ['--feature-workers', '2'] if held == 2 else []
+
+    def no_space(path):
+        assert path == (cache / 'compact' if flags else cache)
+        return SimpleNamespace(free=0)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sh, 'shutil', SimpleNamespace(disk_usage=no_space))
+        with pytest.raises(ValueError, match='feature cache needs .* only 0 free'):
+            sh.main(['--config', str(hpath), '--arm', 'h', '--runs', '/', '--search-records',
+                     ','.join(str(d) for d in dirs), '--trunk-run', str(tmp_path / 'value'),
+                     '--out', str(tmp_path / 'low'), '--device', 'cpu', '--feature-cache', str(cache), *flags])
+    assert not list(cache.rglob('*.npy')) and not (tmp_path / 'low' / 'DONE.json').exists()
     out = sh.main(['--config', str(hpath), '--arm', 'h', '--runs', '/', '--search-records',
                    ','.join(str(d) for d in dirs), '--trunk-run', str(tmp_path / 'value'),
                    '--out', str(tmp_path / 'head'), '--device', 'cpu', '--shards-per-group', '3'])
     assert not out['smoke'] and len(out['coverage']) == 2
-    fit = 9 * 5 - out['targets']['dropped']['single_first_move'] * 0   # 9 fit games x 5 decisions (none dropped)
+    fit = (12 - held) * 5
     assert out['targets']['decisions'] == 12 * 5 and out['targets']['kept'] == 12 * 5
     for c in out['coverage']:
         assert c['exactly_once'] and c['decisions'] == fit
@@ -156,6 +206,43 @@ def test_train_on_frozen_trunk_then_gate(tmp_path):
     assert len(list((tmp_path / 'head' / 'features').glob('*.f16.npy'))) == 4
     assert out['targets']['sources']['teacher'] > 0 and out['value_identity']['probe_logits_equal']
     assert json.loads((tmp_path / 'head' / 'DONE.json').read_text())['model_sha256'] == out['model_sha256']
+    # Same seeded training, including validation, across sliced roots and a short final group.
+    parallel = sh.main(['--config', str(hpath), '--arm', 'h', '--runs', '/', '--search-records',
+                        ','.join(str(d) for d in dirs), '--trunk-run', str(tmp_path / 'value'),
+                        '--out', str(tmp_path / 'parallel'), '--device', 'cpu', '--shards-per-group', '3',
+                        '--feature-workers', '2'])
+    for field in ('coverage', 'targets', 'chosen_epoch', 'value_identity'):
+        assert parallel[field] == out[field]
+    for a, b in zip(parallel['history'], out['history']):
+        # The original whole-shard case has an empty fit group in epoch 2
+        # (board #1, comment 7850196180). Compare bytes even for that NaN.
+        for k in ('train_ce', 'val_ce', 'val_top1_search'):
+            assert np.float64(a[k]).tobytes() == np.float64(b[k]).tobytes()
+            if held == 2:
+                assert math.isfinite(b[k])
+    import torch
+
+    def state(run):
+        return torch.load(tmp_path / run / 'h.pt', map_location='cpu', weights_only=False)['head_state']
+
+    serial, pooled = state('head'), state('parallel')
+    assert all(serial[k].numpy().tobytes() == pooled[k].numpy().tobytes() for k in serial)
+    root = sh.SearchRoot(list(dirs))
+    compact = Path(parallel['feature_cache'])
+    for key in root.shards('train'):
+        name = sh._feature_name((0, key))
+        path = compact / f'{name}.f16.npy'
+        assert rs.sha256_file(path) == parallel['feature_extraction']['shards'][name]['sha256']
+        full = np.load(Path(out['feature_cache']) / path.name)
+        menu = sh.build_menus(sh.read_search_shard(root, key, 'train'), 1.)
+        used = np.unique(menu.row_x)
+        assert len(used) < len(full)
+        assert np.load(path).tobytes() == full[used].tobytes()
+    store = sh.FeatureStore([root], type('T', (), {'encoder': 'v2'})(), 1., compact, 'train', compact=True)
+    store.digests[name] = rs.sha256_file(path)
+    path.write_bytes(b'broken')
+    with pytest.raises(ValueError, match='feature cache changed'):
+        store.get((0, key))
     g = sh.main(['--config', str(hpath), '--arm', 'h', '--gate', '--run', str(tmp_path / 'head'),
                  '--out', str(tmp_path / 'head' / 'gate.json'), '--device', 'cpu'])
     assert g['checks']['value_identity'] is True and g['pass'] in (True, False)
@@ -250,3 +337,76 @@ def test_gate_agreement_ignores_teacher_plans_even_within_groups(teacher_move):
             assert h['search_full_menu'].tolist() == [False] and ev['top1_search_full_menu'] == 0.
             assert ev['teacher_decisions'] == 1 and h['teacher'].tolist() == [1]
             assert m.source[0] == 0 and m.plan_teacher.sum() == 1               # teacher targets still train
+
+
+@pytest.mark.parametrize('device', ['cpu', 'mps'])
+@pytest.mark.parametrize('native', [False, True])
+def test_compact_v3_workers_preserve_used_bytes(tmp_path, device, native, monkeypatch):
+    torch = pytest.importorskip('torch')
+    import search_head as sh
+    import stream_synth
+    import tiles_v3
+    if device == 'mps' and not torch.backends.mps.is_available():
+        pytest.skip('MPS unavailable')
+
+    dirs, _ = stream_synth.write_root(tmp_path, 'v3', train_games=6, test_games=3, shard_games=3,
+                                      rows_per_game=8, seed=42, lo=5000,
+                                      search={'decisions_per_game': 5, 'plans_per_decision': 5, 'v3': True})
+    roots = [sh.SearchRoot(dirs)]
+    keys = sh.shard_inputs(roots, 'train')
+    size = dict(d=16, heads=2, mlp=32, layers=1)
+    pt = tmp_path / 'v.pt'
+    torch.save(dict(encoder='v3', size=size, state=tiles_v3.make_net_v3(torch, size).state_dict(),
+                    mean=torch.zeros(1797), sd=torch.ones(1797)), pt)
+    (tmp_path / 'v-train.json').write_text(json.dumps({'model_sha256': sh.rs.sha256_file(pt)}))
+    trunk = sh.Trunk(torch, tmp_path, torch.device(device))
+    serial = sh.FeatureStore(roots, trunk, 1., None, 'train')
+    compact = sh.FeatureStore(roots, trunk, 1., tmp_path / 'compact', 'train', compact=True,
+                              native_build=tmp_path / 'build' if native else None)
+    stats = compact.precompute(keys, 2)
+    if native:
+        assert stats['native_reader']['binary_sha256'] == sh.rs.sha256_file(
+            tmp_path / 'build' / stats['native_reader']['binary'])
+    assert list(stats['shards']) == [sh._feature_name(k) for k in keys]
+    for key in keys:
+        old, full = serial.get(key)
+        new, packed = compact.get(key)
+        assert full[old.row_x].tobytes() == packed[new.row_x].tobytes()
+        assert len(packed) == len(np.unique(old.row_x)) < len(full)
+
+    if native and device == 'cpu':
+        config = tmp_path / 'head.json'
+        config.write_text(json.dumps({'arms': {'h': {'trunk': 'frozen', 'recipe': {
+            'epochs': 1, 'validation_games': 1, 'probe_rows': 7, 'decisions_per_step': 8}}}}))
+        inputs = []
+        read, precompute = sh.read_search_shard, sh.FeatureStore.precompute
+
+        def track_input(*args, **kwargs):
+            arrays = read(*args, **kwargs)
+            if 'x' in arrays:
+                x = arrays['x']
+                while isinstance(x.base, np.ndarray):
+                    x = x.base
+                inputs.append(weakref.ref(x))
+            return arrays
+
+        def check_release(*args, **kwargs):
+            # A tiny NumPy view can pin the entire first shard in the parent.
+            assert inputs and all(ref() is None for ref in inputs)
+            return precompute(*args, **kwargs)
+
+        checkpoints = []
+        for name, flags in [('base', []), ('native', ['--feature-workers', '2', '--native-search-build',
+                                                      str(tmp_path / 'build')])]:
+            if flags:
+                monkeypatch.setattr(sh, 'read_search_shard', track_input)
+                monkeypatch.setattr(sh.FeatureStore, 'precompute', check_release)
+            output = tmp_path / name
+            sh.main(['--config', str(config), '--arm', 'h', '--search-records', str(dirs[0]),
+                     '--trunk-run', str(tmp_path), '--out', str(output), '--device', device, *flags])
+            checkpoints.append(torch.load(output / 'h.pt', map_location='cpu', weights_only=False))
+        a, b = checkpoints
+        for field in ('probe_sha256', 'probe_logits_sha256', 'val_ce'):
+            assert a[field] == b[field]
+        for k, value in a['head_state'].items():
+            assert value.numpy().tobytes() == b['head_state'][k].numpy().tobytes()

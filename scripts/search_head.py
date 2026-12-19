@@ -33,6 +33,18 @@ dropped and counted per reason.
 Memory: one group of ``--shards-per-group`` shards' menus and trunk features (float16, d per row) plus the
 validation decisions' features. Features are computed by the frozen trunk on the fly (eval, identity orientation)
 and cached per shard under ``--feature-cache`` (default ``OUTDIR/features``) for later epochs.
+Before extraction or optimization, check free space on the cache volume against the scanned
+row count plus header and allocation overhead. This is a snapshot, not a disk reservation.
+
+Opt in with --feature-workers N and a fresh cache. N spawned processes share the selected device,
+each with a frozen trunk and one math thread. Budget for several GiB per worker plus device allocations.
+Workers precompute used rows only, then exit before optimization. The parent verifies cache hashes and
+trains in the original group order. The receipt records wall time separately from worker timings.
+Interrupted compact caches are never reused.
+
+For v2 recordings with v3 decision contexts and a frozen v3 trunk, add --native-search-build DIR
+to expand only used rows with the full-context C++ reader. This bounds the expanded input to one
+8192-row batch per worker. No identical-input reuse or change to Torch batch shapes.
 
 Gate (fixed before any result; ``head.template.json``): ``value_identity`` (the trunk checkpoint's sha256 is
 unchanged and probe logits equal the training-time probe bit for bit) and ``search_agreement`` (top-1 first move
@@ -43,6 +55,9 @@ nothing, also inside a first-move group they share with searched plans (``group_
 Teacher targets still train the head; teacher agreement and the full-menu search agreement are reported separately.
 """
 import argparse
+from concurrent.futures import ProcessPoolExecutor
+import multiprocessing
+import os
 import gzip
 import hashlib
 import io
@@ -50,6 +65,7 @@ import json
 import math
 from pathlib import Path
 import random
+import shutil
 import sys
 import time
 
@@ -163,6 +179,7 @@ def read_search_shard(root, key, split, with_x=True, with_lines=False):
         if 'malformed' in str(exc):
             raise
         raise ValueError(f'{stem}: malformed search shard ({exc})') from exc
+    del raw  # The loaded arrays own their data. Release archive bytes before validation.
     n_rows = len(arrays['game'])
     if any(len(arrays[k]) != n_rows for k in ROW_KEYS if k in arrays):
         raise ValueError(f'{stem}: malformed search shard, row arrays of unequal length')
@@ -170,7 +187,9 @@ def read_search_shard(root, key, split, with_x=True, with_lines=False):
         raise ValueError(f'{stem}: malformed search shard, plan arrays of unequal length')
     if with_x:
         x = arrays['x']
-        if x.dtype != np.float16 or x.ndim != 2 or (n_rows and not np.isfinite(x).all()):
+        # A whole-shard isfinite mask costs ~1.8 GiB per worker at 1.4M x 1324.
+        if x.dtype != np.float16 or x.ndim != 2 or not all(
+                np.isfinite(x[i:i + 8192]).all() for i in range(0, n_rows, 8192)):
             raise ValueError(f'{stem}: malformed search shard, x must be finite float16 rows')
     w, root_row = arrays['weight'], arrays['plan'] < 0   # the root row (plan -1) is written with weight 0
     if not (np.isfinite(w).all() and (w[~root_row] > 0).all() and (w[root_row] >= 0).all()):
@@ -407,12 +426,14 @@ class Trunk:
         self.mean, self.sd = self.saved['mean'].float().to(device), self.saved['sd'].float().to(device)
         self.encoder = self.saved.get('encoder', 'v2')
 
-    def features(self, x, chunk=8192, dtype=np.float16):
+    def features(self, x, chunk=8192, dtype=np.float16, *, indices=None):
         torch = self.torch
-        out = np.empty((len(x), self.d), dtype)
+        n = len(x) if indices is None else len(indices)
+        out = np.empty((n, self.d), dtype)
         with torch.no_grad():
-            for lo in range(0, len(x), chunk):
-                xb = (torch.from_numpy(np.asarray(x[lo:lo + chunk], np.float32)).to(self.device) - self.mean) / self.sd
+            for lo in range(0, n, chunk):
+                batch = x[lo:lo + chunk] if indices is None else x[indices[lo:lo + chunk]]
+                xb = (torch.from_numpy(np.asarray(batch, np.float32)).to(self.device) - self.mean) / self.sd
                 self.net(xb)
                 out[lo:lo + chunk] = self._pooled.float().cpu().numpy().astype(dtype)
                 self._pooled = None
@@ -555,25 +576,105 @@ def shard_inputs(roots, split, max_shards=None):
     return keys
 
 
+def _feature_name(rk):
+    ri, (i, stem) = rk
+    return f'{ri}-{i}-{stem}'
+
+
+def _native_reader():
+    # The CLI runs from scripts/ and tools/ is outside the installed package.
+    root = str(Path(__file__).resolve().parents[1])
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    import vpto_perf_search_read
+    return vpto_perf_search_read
+
+
+def _init_extractor(roots, run, arm, sha, device, temperature, cache, build, identity):
+    global _extractor
+    import torch
+    torch.set_num_threads(1)
+    torch.set_num_interop_threads(1)
+    trunk = Trunk(torch, run, torch.device(device), arm)
+    if trunk.sha != sha:
+        raise ValueError('worker trunk differs from parent')
+    if build is not None and _native_reader().native.load_library(build)[1] != identity:
+        raise ValueError('native search reader differs from parent')
+    _extractor = FeatureStore(roots, trunk, temperature, cache, 'train', compact=True, native_build=build)
+
+
+def _extract(rk):
+    store = _extractor
+    name = _feature_name(rk)
+    start = time.monotonic()
+    m, feats = store.get(rk)
+    return name, store.digests[name], len(feats), feats.nbytes, time.monotonic() - start, os.getpid()
+
+
 class FeatureStore:
     """Per-shard (menus, features): computed by the trunk, optionally cached to disk (float16 .npy + sha256)."""
 
-    def __init__(self, roots, trunk, temperature, cache, split):
+    def __init__(self, roots, trunk, temperature, cache, split, *, compact=False, native_build=None):
+        if native_build is not None and (not compact or trunk.encoder != 'v3'):
+            raise ValueError('native search reader requires compact extraction with a v3 trunk')
+        self.native_build = native_build
+        self.compact = compact
         self.roots, self.trunk, self.temperature, self.cache, self.split = roots, trunk, temperature, cache, split
         self.digests, self.seconds = {}, {'features': 0., 'menus': 0., 'cache_read': 0.}
         if cache is not None:
             cache.mkdir(parents=True, exist_ok=True)
 
+    def precompute(self, keys, workers):
+        """Spawn before training. Pass sealed inventories to children, return only metadata in key order.
+
+        A cold v3 shard holds several GiB of rows plus device buffers per process.
+        Set math limits before spawn so even import-time pools see them.
+        """
+        trunk = self.trunk
+        start = time.monotonic()
+        identity = None
+        if self.native_build is not None:
+            identity = _native_reader().native.load_library(self.native_build)[1]
+        init = (self.roots, trunk.run, trunk.arm, trunk.sha, str(trunk.device), self.temperature, self.cache,
+                self.native_build, identity)
+        limits = dict.fromkeys(('OMP_NUM_THREADS', 'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS',
+                                'VECLIB_MAXIMUM_THREADS', 'NUMEXPR_NUM_THREADS'), '1')
+        before = {k: os.environ.get(k) for k in limits}
+        records = {}
+        os.environ.update(limits)
+        try:
+            with ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context('spawn'),
+                                     initializer=_init_extractor, initargs=init) as pool:
+                for name, digest, n, size, elapsed, pid in pool.map(_extract, keys):
+                    self.digests[name] = digest
+                    records[name] = dict(sha256=digest, rows=n, bytes=size, seconds=elapsed, pid=pid)
+                    print(json.dumps(dict(feature_shards=len(records), total=len(keys), shard=name,
+                                          seconds=time.monotonic() - start)), flush=True)
+        finally:
+            for k, v in before.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        return dict(workers=workers, threads=1, limits=limits, device=str(trunk.device), native_reader=identity,
+                    seconds=time.monotonic() - start, shards=records)
+
     def get(self, rk):
         ri, key = rk
         root = self.roots[ri]
         t0 = time.monotonic()
-        name = f'{ri}-{key[0]}-{key[1]}'
+        name = _feature_name(rk)
         path = self.cache / f'{name}.f16.npy' if self.cache is not None else None
         cached = path is not None and path.exists() and name in self.digests
+        if self.compact and name in self.digests and not cached:
+            raise ValueError(f'{path}: feature cache missing')
         arrays = read_search_shard(root, key, self.split, with_x=not cached,
                                    with_lines=not cached and self.trunk.encoder == 'v3')
         m = build_menus(arrays, self.temperature)
+        if self.compact:
+            # Keep exactly the original sorted unique input order and 8192-row batch boundaries.
+            used, inverse = np.unique(m.row_x, return_inverse=True)
+            m.row_x = inverse.ravel().astype(m.row_x.dtype, copy=False)
         self.seconds['menus'] += time.monotonic() - t0
         t1 = time.monotonic()
         if cached:
@@ -582,13 +683,30 @@ class FeatureStore:
             feats = np.load(path, mmap_mode='r')
             self.seconds['cache_read'] += time.monotonic() - t1
         else:
-            used = np.unique(m.row_x)
-            rows = self.trunk.rows(arrays)
-            feats = np.zeros((len(arrays['game']), self.trunk.d), np.float16)
-            feats[used] = self.trunk.features(rows[used])
+            if self.native_build is not None:
+                from encoding_v3 import Context
+                # Pass original, not remapped, row indices. The reader validates
+                # all contexts and gathers the same sorted unique 8192-row batches.
+                feats = _native_reader().search_features(
+                    arrays, used, self.trunk, context_type=Context, build_dir=self.native_build)[used]
+            elif self.compact:
+                feats = self.trunk.features(self.trunk.rows(arrays), indices=used)
+            else:
+                rows = self.trunk.rows(arrays)
+                used = np.unique(m.row_x)
+                feats = np.zeros((len(arrays['game']), self.trunk.d), np.float16)
+                feats[used] = self.trunk.features(rows[used])
             self.seconds['features'] += time.monotonic() - t1
             if path is not None:
-                np.save(path, feats)
+                if self.compact:
+                    from artifact_guard import publish
+
+                    def write(tmp):
+                        with tmp.open('wb') as f:
+                            np.save(f, feats)
+                    publish(path, write)
+                else:
+                    np.save(path, feats)
                 self.digests[name] = rs.sha256_file(path)
         return m, feats
 
@@ -605,8 +723,15 @@ def train(args, cfg):
     keys = shard_inputs(roots, 'train', args.max_shards)
     is_val = validation_of(roots, r['validation_games'])
     cache = None if args.feature_cache == 'none' else Path(args.feature_cache or args.out / 'features')
-    store = FeatureStore(roots, trunk, r['temperature'], cache, 'train')
+    workers = getattr(args, 'feature_workers', 0)
+    if workers:
+        cache = cache / 'compact'
+        if cache.exists() and any(cache.iterdir()):
+            raise ValueError(f'{cache}: compact cache needs a fresh directory')
+    store = FeatureStore(roots, trunk, r['temperature'], cache, 'train', compact=bool(workers),
+                         native_build=getattr(args, 'native_search_build', None))
     started = time.monotonic()
+    cache_rows = 0
     # scan: per-shard fit/validation decision counts, target stats; the first shard's probe rows
     counts, stats, probe = {}, {'decisions': 0, 'kept': 0, 'dropped': dict.fromkeys(DROPS, 0),
                                 'sources': dict.fromkeys(SOURCES, 0), 'prior_masked': 0}, None
@@ -614,8 +739,18 @@ def train(args, cfg):
         arrays = read_search_shard(roots[rk[0]], rk[1], 'train', with_x=probe is None,
                                    with_lines=probe is None and trunk.encoder == 'v3')
         if probe is None:   # the trunk's own input rows (v3: rebuilt from the record contexts)
-            probe = np.asarray(trunk.rows(arrays)[:r['probe_rows']])
+            if store.native_build is not None:
+                # Keep the probe independent of the native implementation without
+                # materializing an entire expanded shard in the parent.
+                prefix = {k: arrays[k][:r['probe_rows']] for k in ('x', 'game', 'decision')}
+                probe = trunk.rows(dict(prefix, lines=arrays['lines'])).copy()
+                del prefix  # Release views of the full first shard before spawning workers.
+            else:
+                probe = np.asarray(trunk.rows(arrays)[:r['probe_rows']]).copy()
         m = build_menus(arrays, r['temperature'])
+        if cache is not None:
+            # build_menus selects each original row at most once (flatnonzero + permutation).
+            cache_rows += len(m.row_x) if workers else len(arrays['game'])
         held = is_val(m.game)
         counts[rk] = (int((~held).sum()), int(held.sum()))
         for k in ('decisions', 'kept', 'prior_masked'):
@@ -627,6 +762,17 @@ def train(args, cfg):
     val_keys = [rk for rk in keys if counts[rk][1]]
     if not sum(c[0] for c in counts.values()) or not val_keys:
         raise ValueError('empty fit or validation decisions')
+    del arrays, m
+    if cache is not None:
+        # One .npy per shard. Allow an extra block for its small header and round up.
+        block = os.statvfs(cache).f_frsize or 4096
+        payload = cache_rows * trunk.d * np.dtype(np.float16).itemsize
+        required = payload + len(keys) * (block + 256)
+        free = shutil.disk_usage(cache).free
+        if free < required:
+            raise ValueError(f'{cache}: feature cache needs {required} bytes, only {free} free')
+        print(json.dumps(dict(feature_cache_bytes=payload, required_bytes=required, free_bytes=free)), flush=True)
+    extraction = store.precompute(keys, workers) if workers else None
     per_group = args.shards_per_group
     schedule = []
     for e in range(r['epochs']):
@@ -653,6 +799,7 @@ def train(args, cfg):
             parts = [store.get(rk) for rk in group]
             m = Menus.concat([(mm, len(f)) for mm, f in parts])
             feats = np.concatenate([np.asarray(f) for _, f in parts]) if parts else None
+            del parts
             fit = np.flatnonzero(~is_val(m.game))
             t1 = time.monotonic()
             for idx in torch.randperm(len(fit), generator=gen).split(dps):
@@ -670,6 +817,7 @@ def train(args, cfg):
             timing['load_s'] += t1 - t0
             timing['train_s'] += time.monotonic() - t1
             timing['decisions'] += len(fit)
+            del feats, m
         seen = np.sort(np.concatenate(visited.get('dkeys', [np.zeros(0, np.int64)])))
         expected = sum(c[0] for c in counts.values())
         if len(seen) != expected or (len(seen) > 1 and (np.diff(seen) == 0).any()):
@@ -713,6 +861,8 @@ def train(args, cfg):
               'timing': {**timing, 'decisions_per_s': timing['decisions'] / max(1e-9, timing['load_s'] + timing['train_s']),
                          'rows_per_s': timing['rows'] / max(1e-9, timing['load_s'] + timing['train_s'])},
               'seconds': elapsed, 'peak_rss_bytes': rs_peak(), 'provenance': producer_provenance()}
+    if extraction is not None:
+        result['feature_extraction'] = extraction
     publish(out / f'{args.arm}-train.json', lambda tmp: tmp.write_text(json.dumps(result, indent=1)))
     seal = {'kind': 'search-head-done', 'arm': args.arm, 'model_sha256': result['model_sha256'],
             'receipt_sha256': rs.sha256_file(out / f'{args.arm}-train.json'), 'smoke': smoke}
@@ -847,12 +997,21 @@ def main(argv=None):
     p.add_argument('--device', default='auto')
     p.add_argument('--temperature', type=float, default=None, help='softmax temperature over raw scores')
     p.add_argument('--feature-cache', default=None, help="dir for per-shard trunk features (default OUT/features); 'none'")
+    p.add_argument('--feature-workers', type=int, default=0,
+                   help='precompute only used train rows in a fresh compact cache with N spawned trunks '
+                        'on the selected device (several GiB per worker, 0 keeps serial full rows)')
+    p.add_argument('--native-search-build', type=Path,
+                   help='opt into bounded native v2 to v3 search expansion with --feature-workers (build directory)')
     p.add_argument('--shards-per-group', type=int, default=16)
     p.add_argument('--max-shards', type=int, default=None, help='smoke only')
     p.add_argument('--epochs', type=int, default=None, help='smoke only')
     p.add_argument('--gate', action='store_true', help='evaluate a trained head (--run) on the test split')
     p.add_argument('--run', type=Path, default=None)
     args = p.parse_args(argv)
+    if args.native_search_build is not None and not args.feature_workers:
+        p.error('--native-search-build requires --feature-workers')
+    if args.feature_workers < 0 or (args.feature_workers and (args.gate or args.feature_cache == 'none')):
+        p.error('--feature-workers must be nonnegative and requires training with a disk cache')
     cfg = json.loads(args.config.read_text())
     if args.gate:
         if args.run is None:
