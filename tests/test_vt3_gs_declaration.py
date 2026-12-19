@@ -74,7 +74,7 @@ def test_family_of_three_with_the_dev_bar_per_arm():
     assert cfg['status'] == 'ready' and cfg['amendments'] == [] and cfg['reported'] == []
     assert cfg['multiplicity'] == 3 and cfg['analysis'] == {'alpha': 0.05 / 3, 'variance_floor': 0.25}
     assert cfg['family']['siblings'] == [f'vt3-gs-dev:{a}' for a in ARMS]
-    assert cfg['tiles_qualification']['near_tie'] == {'tolerance': 1e-6, 'max_games': 1}
+    assert 'near_tie' not in cfg['tiles_qualification'] and 'near_tie_rule' not in cfg['tiles_qualification']
     assert [(g['field'], g['candidate'], g['control']) for g in cfg['gates']] == [
         (f'F-gs-{a}', f'gs-{a}', 'gs-t16v3') for a in ARMS]
     (ref,) = c01v['gates']
@@ -84,7 +84,7 @@ def test_family_of_three_with_the_dev_bar_per_arm():
         assert g['planning_sigma'] == cfg['power']['planning_sigma'] == 0.248
     adm = cfg['admission']
     assert all(NAME in adm[k] for k in ('admit_only', 'launch', 'verdict')) and 'runs/vt3-gs-dev-v1' in adm['launch']
-    assert 'qwait-vt3' in adm['launch'] and 'QUEUE DONE vt-v4' in adm['launch']
+    assert 'qwait-vt3' in adm['launch'] and 'QUEUE DONE vt-v4' in adm['launch'] and 'qwait-vt3-gate' in adm['launch']
     assert 'PLACEHOLDER' not in json.dumps(cfg)
 
 
