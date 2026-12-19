@@ -1,5 +1,5 @@
 """The opt-in float32/float64 near-tie rule of the arena tiles qualification (scripts/openhex_arena._near_tie_policy,
-scripts/vpto_perf_v3.near_tie / judge; rule to-offer-near-tie-v1).
+scripts/tiles_near_tie.near_tie / judge; rule to-offer-near-tie-v1).
 
 * strict by default: without ``tiles_qualification.near_tie`` any differing seed refuses and nothing is probed;
 * opted in, a differing seed passes only when the probe accepts its first divergence, and the record is sealed;
@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'src'))
 
 from scripts import openhex_arena as cli  # noqa: E402
-from scripts import vpto_perf_v3 as fast  # noqa: E402
+from scripts import tiles_near_tie as fast  # noqa: E402
 from tools.openhex.arena import AdmissionRefused  # noqa: E402
 
 SPEC = f'{cli.FAST_V3_MODULE}make_r16_vp_to_v3_fast_seat:checkpoints/value-t16v3'
@@ -92,7 +92,7 @@ def test_cap_refuses_without_probing(stubbed):
 
 @pytest.mark.parametrize('spec', [{'tolerance': 1e-5, 'max_games': 1}, {'tolerance': 0.0, 'max_games': 1},
                                   {'tolerance': 1e-6, 'max_games': 2}, {'tolerance': 1e-6, 'max_games': 0},
-                                  {'tolerance': 1e-6}, {'tolerance': 1e-6, 'max_games': 1, 'x': 1}])
+                                  {'tolerance': 1e-6}, {'tolerance': 1e-6, 'max_games': 1, 'x': 1}, True, [1e-6, 1]])
 def test_opt_in_bounds(stubbed, spec):
     with pytest.raises(AdmissionRefused, match='near_tie'):
         cli.bind_tiles(_config(spec), environ=dict(ENV), trace=_trace(set()))
@@ -128,6 +128,19 @@ def test_judge_refuses_a_real_divergence():
     assert not _judge(2e-6, -1e-9)['accepted']
     assert not _judge(9e-10, -2e-9, acts={'float64': END, 'float32': {'type': 'roll'}})['accepted']
     assert not _judge(9e-10, -2e-9, acts={'float64': OTHER, 'float32': END})['accepted']
+
+
+@pytest.mark.parametrize('move', [{'type': 'build_road', 'edge': 3}, {'type': 'build_settlement', 'vertex': 7},
+                                  {'type': 'buy_development'}])
+def test_judge_refuses_a_build_against_an_offer_in_both_directions(move):
+    # Codex HOLD #624: the TO predicate only replaces end_turn; a build on the other side already diverged.
+    assert not _judge(9.534418e-10, -2.781418e-09, acts={'float64': TIE, 'float32': move})['accepted']
+    tables = {'float64': [(OTHER, 4.1e-6, 8.4e-2), (TIE, -2.781418e-09, -2.5e-5)],
+              'float32': [(OTHER, 4.1e-6, 8.4e-2), (TIE, 9.534418e-10, -2.5e-5)]}
+    out = fast.judge({'accepted': False}, {'float64': move, 'float32': TIE}, tables, 1e-6, 0.0)
+    assert not out['accepted'] and 'end_turn' in out['reason']
+    mirrored = fast.judge({'accepted': False}, {'float64': END, 'float32': TIE}, tables, 1e-6, 0.0)
+    assert mirrored['accepted']
 
 
 def test_only_c01v_opts_in():

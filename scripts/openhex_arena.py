@@ -188,7 +188,9 @@ def _near_tie_policy(q: dict, games: int) -> tuple[float, int]:
     spec = q.get('near_tie')
     if spec is None:
         return 0.0, 0
-    tol, cap = (spec.get('tolerance'), spec.get('max_games')) if isinstance(spec, dict) else (None, None)
+    if not isinstance(spec, dict):
+        spec = {}
+    tol, cap = spec.get('tolerance'), spec.get('max_games')
     if (set(spec) != {'tolerance', 'max_games'} or not isinstance(tol, float) or not 0 < tol <= NEAR_TIE_MAX_TOLERANCE
             or not isinstance(cap, int) or isinstance(cap, bool) or not 1 <= cap <= games // NEAR_TIE_GAMES_PER_TIE):
         raise AdmissionRefused(f'tiles_qualification.near_tie must be {{tolerance in (0, {NEAR_TIE_MAX_TOLERANCE}], '
@@ -197,8 +199,8 @@ def _near_tie_policy(q: dict, games: int) -> tuple[float, int]:
 
 
 def near_tie(policy: str, seed: int, tolerance: float) -> dict:
-    """The first-divergence near-tie record of a fast v3 seat (``vpto_perf_v3.near_tie``) on qualification ``seed``."""
-    from scripts.vpto_perf_v3 import near_tie as probe
+    """The first-divergence near-tie record of a fast v3 seat (``tiles_near_tie.near_tie``) on qualification ``seed``."""
+    from scripts.tiles_near_tie import near_tie as probe
     return probe(_swap_seat(policy)[0], seed, tolerance)
 
 
@@ -214,7 +216,7 @@ def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
     receipt as ``admission.tiles``. Value-swap plugin seats (``SWAP_MODULE``) and the fast v3 seat (``FAST_V3_MODULE``)
     are qualified and attested the same way, keyed by their seat spec. A declaration may opt in to accepting rounding
     near-ties of the fast v3 seat (``tiles_qualification.near_tie``, ``_near_tie_policy``): a differing seed passes only
-    when ``vpto_perf_v3.near_tie`` accepts its first divergence and at most ``max_games`` seeds differ; every probe
+    when ``tiles_near_tie.near_tie`` accepts its first divergence and at most ``max_games`` seeds differ; every probe
     record is sealed in the qualification. Without the opt-in any differing seed refuses."""
     from catan_ai.arena_tiles import ENV, identity
     environ.pop(ENV, None)
