@@ -101,6 +101,37 @@ def _roots(tmp):
     return dirs, decl
 
 
+def test_search_shard_checks_partial_final_batch(tmp_path, monkeypatch):
+    import search_head as sh
+    dirs, _ = _roots(tmp_path)
+    root = sh.SearchRoot(list(dirs))
+    key = i, stem = root.shards('train')[0]
+    arrays = sh.read_search_shard(root, key, 'train')
+    for field in sh.ROW_KEYS:
+        arrays[field] = np.resize(arrays[field], (8193,) if field != 'x' else (8193, 2))
+    path = root.dirs[i] / 'search' / f'{stem}.npz'
+    finite = np.isfinite
+    batches = []
+
+    def track(x):
+        if x.ndim == 2:
+            batches.append(len(x))
+        return finite(x)
+
+    monkeypatch.setattr(sh.np, 'isfinite', track)
+    for last in (0., np.nan, np.inf):
+        arrays['x'][-1, -1] = last
+        np.savez(path, **arrays)
+        root.done[i]['shard_files_sha256'][stem]['search.npz'] = sh.rs.sha256_file(path)
+        batches.clear()
+        if last == 0.:
+            assert sh.read_search_shard(root, key, 'train')['x'].tobytes() == arrays['x'].tobytes()
+        else:
+            with pytest.raises(ValueError, match='finite float16'):
+                sh.read_search_shard(root, key, 'train')
+        assert batches == [8192, 1]
+
+
 def test_search_shard_tampering_and_format_refuse(tmp_path):
     import search_head as sh
     dirs, _ = _roots(tmp_path)

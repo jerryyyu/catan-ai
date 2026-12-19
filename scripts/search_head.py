@@ -179,6 +179,7 @@ def read_search_shard(root, key, split, with_x=True, with_lines=False):
         if 'malformed' in str(exc):
             raise
         raise ValueError(f'{stem}: malformed search shard ({exc})') from exc
+    del raw  # The loaded arrays own their data. Release archive bytes before validation.
     n_rows = len(arrays['game'])
     if any(len(arrays[k]) != n_rows for k in ROW_KEYS if k in arrays):
         raise ValueError(f'{stem}: malformed search shard, row arrays of unequal length')
@@ -186,7 +187,9 @@ def read_search_shard(root, key, split, with_x=True, with_lines=False):
         raise ValueError(f'{stem}: malformed search shard, plan arrays of unequal length')
     if with_x:
         x = arrays['x']
-        if x.dtype != np.float16 or x.ndim != 2 or (n_rows and not np.isfinite(x).all()):
+        # A whole-shard isfinite mask costs ~1.8 GiB per worker at 1.4M x 1324.
+        if x.dtype != np.float16 or x.ndim != 2 or not all(
+                np.isfinite(x[i:i + 8192]).all() for i in range(0, n_rows, 8192)):
             raise ValueError(f'{stem}: malformed search shard, x must be finite float16 rows')
     w, root_row = arrays['weight'], arrays['plan'] < 0   # the root row (plan -1) is written with weight 0
     if not (np.isfinite(w).all() and (w[~root_row] > 0).all() and (w[root_row] >= 0).all()):
