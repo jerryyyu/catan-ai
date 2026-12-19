@@ -1,6 +1,6 @@
 {
  "name": "loop-c01-value",
- "status": "template",
+ "status": "ready",
  "stage": "loop cycle 1 value net (encoder v3, warm start, every row) and its predeclared offline gate",
  "producer": "scripts/value_arms.py --stream (prerequisite: streaming loader, docs/LEARNING_LOOP.md section 7)",
  "encoder": "v3",
@@ -38,7 +38,7 @@
    "declaration": "value-data-r19-500k.json",
    "host": "ultra",
    "pin": {
-    "done_sha256": null
+    "done_sha256": "0229c48c1e2455925dd0181c8c6d8d31ec54fd0dc5d0d79709c07207872045bc"
    }
   },
   "r19_500k_mini": {
@@ -46,7 +46,7 @@
    "declaration": "value-data-r19-500k.json",
    "host": "mini",
    "pin": {
-    "done_sha256": null
+    "done_sha256": "4e587d4892826c807faec3001b45d41f9aa3cf7b3579fb14b58ddf17b69cb59e"
    }
   }
  },

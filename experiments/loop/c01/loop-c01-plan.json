@@ -61,7 +61,7 @@
   },
   "source": "Release 19 candidate (R18 on t16v3): v3 held-out #518 PASS +2.67 pp F-crl; Jerry approved the release 2026-12-16 ~23:40 ET (#529, opt-in). GS-table baseline: Release 18 15.04% vs 3x GS (gs-table-t18 control, n=8,192)."
  },
- "status": "template",
+ "status": "ready",
  "seat_factories": {
   "make_r16_vp_to_v3_seat": {
    "plugin": "plugin:scripts.value_swap_seat:make_r16_vp_to_v3_seat:{value_stem}",

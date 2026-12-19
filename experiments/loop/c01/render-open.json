@@ -2,7 +2,7 @@
  "name": "loop-c01-render_open",
  "cycle": 1,
  "phase": "open",
- "draft": true,
+ "draft": false,
  "template_lock_version": 4,
  "template_sha256": {
   "templates/plan.template.json": "382f177098c21683a4c08233496fbe378dde8ff0dcc53d6547b5afc578156aff",
@@ -13,10 +13,10 @@
   "templates/heldout.template.json": "83d914c49cb0879e0a01079994d3be28d8b248e6c8620115a39641595bfe9389",
   "seed-plan.json": "e5fc73b3776082bb24dac0ba1d828c9c96dba631fbb77837ffea72e2d4ae4265"
  },
- "params_sha256": "0175bfb95bbcba12a683dfb45401e3e0057ad32f323890de43de5f789aad5dec",
+ "params_sha256": "a2ce48d592fdf08aa93376bc4ccdbdf618bb7ff1cf3963c3fdc390ba3038d8ff",
  "outputs_sha256": {
-  "experiments/loop/c01/loop-c01-plan.json": "508c9da787f5ab5217956e5d3787178d114fb087411931b83a38027bab120252",
-  "experiments/loop/c01/loop-c01-value.json": "2d05b25bc45b5221d5e1eda99ec0b11befa05748f62fd740700bda32224bbabc",
-  "experiments/loop/c01/loop-c01-head.json": "6165ebc05d0fddf225dd6f8a189b660759e6be113391046a4127220351ee5b67"
+  "experiments/loop/c01/loop-c01-plan.json": "1052a634f606ef4cc6dd9f010425036ca2289c5e89c6ddfa5f5aa851a97f2a14",
+  "experiments/loop/c01/loop-c01-value.json": "7a6538526221f3e9d2786e8ef2b1537211efc4b18cc52e6a042af6ac94be5207",
+  "experiments/loop/c01/loop-c01-head.json": "ef87c7464f04f647ea15fb38247c0eed9602a17227153177ecbe1901b82d026b"
  }
 }
