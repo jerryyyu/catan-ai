@@ -42,7 +42,7 @@ sys.path.insert(0, str(ROOT / 'src'))
 
 from scripts.artifact_guard import publish, refuse_existing  # noqa: E402
 from tools.openhex.arena import (AdmissionRefused, PairingRefused, admit, load_config, merge, pair,  # noqa: E402
-                                 resolve_workers, row_healthy, run_matchup, summarize, verdict)
+                                 resolve_workers, row_healthy, run_matchup, verdict)
 
 SUMMARY_KEYS = ('games', 'truncated', 'crashes', 'unhealthy', 'healthy', 'rejected_actions', 'bridge_errors',
                 'fallbacks', 'defaults', 'candidate', 'opponent_wins_by_slot', 'mean_turns', 'elapsed_s',
@@ -630,12 +630,19 @@ def check_totals(receipt: dict, name: str) -> dict:
     """Refuse a receipt whose summary totals differ from its per-game rows (health recomputed from the raw fields,
     as ``arena.row_healthy``). ``arena.verdict`` reads ``rejected_actions`` from the summary and ``verify_inventory``
     re-checks only ``unhealthy``, so a contradictory summary could otherwise pass the zero-rejection gate (Codex HOLD
-    on #636 @ff7c116 and on #637 @ad4c974; ported from #636's check). Run by ``--verdict`` on every receipt."""
+    on #636 @ff7c116). Run by ``--verdict`` on every receipt before either family is judged."""
     rows = receipt.get('per_game') or []
-    got = summarize([{**row, 'healthy': row_healthy(row)} for row in rows])
-    want = {**{k: got[k] for k in TOTAL_KEYS}, 'candidate_wins': got['candidate']['wins']}
-    have = {**{k: receipt.get(k) for k in TOTAL_KEYS}, 'candidate_wins': (receipt.get('candidate') or {}).get('wins')}
-    differ = sorted(k for k in want if have[k] != want[k])
+    count = lambda key: sum(sum(r.get(key) or []) for r in rows)  # noqa: E731
+    want = {'games': len(rows), 'truncated': sum(1 for r in rows if r.get('truncated')),
+            'crashes': sum(1 for r in rows if r.get('crash')),
+            'unhealthy': sum(1 for r in rows if not row_healthy(r)),
+            'rejected_actions': count('rejected'), 'bridge_errors': count('bridge_errors'),
+            'fallbacks': count('fallbacks'), 'defaults': count('defaults'),
+            'candidate_wins': sum(1 for r in rows if r.get('candidate_won'))}
+    have = {**{k: receipt[k] for k in TOTAL_KEYS if k in receipt},
+            **({'candidate_wins': receipt['candidate']['wins']}
+               if isinstance(receipt.get('candidate'), dict) and 'wins' in receipt['candidate'] else {})}
+    differ = sorted(k for k in have if have[k] != want[k])
     if differ:
         raise PairingRefused(f'{name}: summary totals differ from the per-game rows in {differ} '
                              f'(summary {[have[k] for k in differ]}, rows {[want[k] for k in differ]})')
