@@ -95,6 +95,11 @@ HEAD_V3_FACTORY = 'make_r16_vp_to_v3_head_seat'
 TRADE_V3_MODULE = 'plugin:scripts.vpto_trade_rules:'
 TRADE_V3_FACTORIES = ('make_r16_vp_to_v3_trade_a_seat', 'make_r16_vp_to_v3_trade_ab_seat',
                       'make_r16_vp_to_v3_trade_abc_seat')
+# Release 20's fast seat (the c01vm stem) with the opt-in closer / denial / belief / stop8 / dc flags of the combo
+# screen (scripts/r20_closer_dc.py): one factory per arm (A, B, C). Admitted exactly as the fast seat, on its own
+# traces; the arm's flags are sealed in its admission identity.
+CLOSER_V3_MODULE = 'plugin:scripts.r20_closer_dc:'
+CLOSER_V3_FACTORIES = ('make_r20_closer_seat', 'make_r20_dc_seat', 'make_r20_closer_dc_seat')
 # The fast seat with the c01 search head in u158's roles (scripts/vpto_head_beam.py): beam proposals and/or the re-rank
 # prior, one factory per arm (vpto_head_beam.ARMS); the full-replacement arms never load u158. Admitted exactly as the
 # fast seat, on its own traces; the arm, scales and head identity are sealed in its admission identity.
@@ -102,7 +107,8 @@ HEAD_BEAM_MODULE = 'plugin:scripts.vpto_head_beam:'
 HEAD_BEAM_FACTORIES = ('make_r20_head_full_cal_seat', 'make_r20_head_full_raw_seat', 'make_r20_head_noprior_seat',
                        'make_r20_head_prior_cal_seat')
 FAST_SEATS = {FAST_V3_MODULE: FAST_V3_FACTORY, RECORD_V3_MODULE: RECORD_V3_FACTORY, HEAD_V3_MODULE: HEAD_V3_FACTORY,
-              TRADE_V3_MODULE: TRADE_V3_FACTORIES, HEAD_BEAM_MODULE: HEAD_BEAM_FACTORIES}
+              TRADE_V3_MODULE: TRADE_V3_FACTORIES, HEAD_BEAM_MODULE: HEAD_BEAM_FACTORIES,
+              CLOSER_V3_MODULE: CLOSER_V3_FACTORIES}
 
 
 def _fast_v3(spec: str) -> bool:
@@ -139,6 +145,17 @@ def _trade_rules(spec: str) -> str | None:
     return FACTORIES[factory]
 
 
+def _closer_arm(spec: str) -> str | None:
+    """The arm ('A', 'B', 'C') of a closer/dc fast seat spec; None for any other spec."""
+    if not spec.startswith(CLOSER_V3_MODULE):
+        return None
+    from scripts.r20_closer_dc import FACTORIES
+    factory = spec[len(CLOSER_V3_MODULE):].partition(':')[0]
+    if factory not in FACTORIES:
+        raise AdmissionRefused(f'{spec}: unknown closer/dc seat')
+    return FACTORIES[factory]
+
+
 def _swap_seat(spec: str) -> tuple[str, str] | None:
     """(value stem, base policy) of a value-swap (or fast v3) plugin seat spec; None for any other spec."""
     if _fast_v3(spec):
@@ -148,6 +165,10 @@ def _swap_seat(spec: str) -> tuple[str, str] | None:
         allowed = FAST_SEATS[module]
         if (factory != allowed if isinstance(allowed, str) else factory not in allowed) or stem not in PINS_V3:
             raise AdmissionRefused(f'{spec}: unknown fast v3 seat')
+        if module == CLOSER_V3_MODULE:
+            from scripts.r20_closer_dc import STEM
+            if stem != STEM:
+                raise AdmissionRefused(f'{spec}: the closer/dc seats serve Release 20 ({STEM}) only')
         return stem, FACTORY_BASES['make_r16_vp_to_v3_seat']
     if not spec.startswith(SWAP_MODULE):
         return None
@@ -172,6 +193,10 @@ def _attested(policy: str):
         from scripts.vpto_head_beam import make_head_beam_planner
         beam, prior = _head_beam(policy)
         return make_head_beam_planner(swap[0], random.Random(0), beam=beam, prior=prior)   # fast attestation first
+    if swap and _closer_arm(policy):
+        import random
+        from scripts.r20_closer_dc import make_closer_planner
+        return make_closer_planner(swap[0], random.Random(0), arm=_closer_arm(policy))   # fast attestation first
     if swap and _trade_rules(policy):
         import random
         from scripts.vpto_trade_rules import make_trade_planner
@@ -201,6 +226,9 @@ def _traces(policy: str, seed: int, games: int, dtype: str) -> list[str]:
     if swap and _head_beam(policy):
         from scripts.vpto_head_beam import traces as head_beam_traces
         return head_beam_traces(swap[0], seed, games, dtype, *_head_beam(policy))
+    if swap and _closer_arm(policy):
+        from scripts.r20_closer_dc import traces as closer_traces
+        return closer_traces(swap[0], seed, games, dtype, _closer_arm(policy))
     if swap and _trade_rules(policy):
         from scripts.vpto_trade_rules import traces as trade_traces
         return trade_traces(swap[0], seed, games, dtype, _trade_rules(policy))
@@ -277,6 +305,11 @@ def near_tie(policy: str, seed: int, tolerance: float) -> dict:
         beam, prior = _head_beam(policy)
         return probe(_swap_seat(policy)[0], seed, tolerance,
                      make=functools.partial(make_head_beam_planner, beam=beam, prior=prior))
+    if _closer_arm(policy):
+        import functools
+        from scripts.r20_closer_dc import make_closer_planner
+        return probe(_swap_seat(policy)[0], seed, tolerance,
+                     make=functools.partial(make_closer_planner, arm=_closer_arm(policy)))
     if _trade_rules(policy):
         import functools
         from scripts.vpto_trade_rules import make_trade_planner
@@ -352,6 +385,8 @@ def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
                 identities[policy]['trade_rules'] = bot.admission_identity()['trade_rules']
             if _head_beam(policy):
                 identities[policy]['head_beam'] = bot.admission_identity()['head_beam']
+            if _closer_arm(policy):
+                identities[policy]['closer_dc'] = bot.admission_identity()['closer_dc']
         except ValueError as exc:
             environ.pop(ENV, None)
             raise AdmissionRefused(f'{policy if _swap_seat(policy) else "ours:" + policy}: {exc}') from exc
