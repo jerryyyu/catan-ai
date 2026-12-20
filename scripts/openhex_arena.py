@@ -89,7 +89,14 @@ RECORD_V3_FACTORY = 'make_r16_vp_to_v3_record_seat'
 # as the fast seat, on its own traces; the head identity is sealed with its tiles identity.
 HEAD_V3_MODULE = 'plugin:scripts.vpto_head_prior:'
 HEAD_V3_FACTORY = 'make_r16_vp_to_v3_head_seat'
-FAST_SEATS = {FAST_V3_MODULE: FAST_V3_FACTORY, RECORD_V3_MODULE: RECORD_V3_FACTORY, HEAD_V3_MODULE: HEAD_V3_FACTORY}
+# The fast seat with the opt-in trade/expansion rules of trade-rules-gs-dev (scripts/vpto_trade_rules.py): one
+# factory per cumulative rule set (A, AB, ABC); value net, menu and prior unchanged. Admitted exactly as the fast seat,
+# on its own traces; the rule set is sealed in its admission identity.
+TRADE_V3_MODULE = 'plugin:scripts.vpto_trade_rules:'
+TRADE_V3_FACTORIES = ('make_r16_vp_to_v3_trade_a_seat', 'make_r16_vp_to_v3_trade_ab_seat',
+                      'make_r16_vp_to_v3_trade_abc_seat')
+FAST_SEATS = {FAST_V3_MODULE: FAST_V3_FACTORY, RECORD_V3_MODULE: RECORD_V3_FACTORY, HEAD_V3_MODULE: HEAD_V3_FACTORY,
+              TRADE_V3_MODULE: TRADE_V3_FACTORIES}
 
 
 def _fast_v3(spec: str) -> bool:
@@ -104,13 +111,25 @@ def _head_v3(spec: str) -> bool:
     return spec.startswith(HEAD_V3_MODULE)
 
 
+def _trade_rules(spec: str) -> str | None:
+    """The rule set ('A', 'AB', 'ABC') of a trade-rules fast seat spec; None for any other spec."""
+    if not spec.startswith(TRADE_V3_MODULE):
+        return None
+    from scripts.vpto_trade_rules import FACTORIES
+    factory = spec[len(TRADE_V3_MODULE):].partition(':')[0]
+    if factory not in FACTORIES:
+        raise AdmissionRefused(f'{spec}: unknown trade-rules seat')
+    return FACTORIES[factory]
+
+
 def _swap_seat(spec: str) -> tuple[str, str] | None:
     """(value stem, base policy) of a value-swap (or fast v3) plugin seat spec; None for any other spec."""
     if _fast_v3(spec):
         from scripts.value_swap_seat import FACTORY_BASES, PINS_V3
         module = next(m for m in FAST_SEATS if spec.startswith(m))
         factory, _, stem = spec[len(module):].partition(':')
-        if factory != FAST_SEATS[module] or stem not in PINS_V3:
+        allowed = FAST_SEATS[module]
+        if (factory != allowed if isinstance(allowed, str) else factory not in allowed) or stem not in PINS_V3:
             raise AdmissionRefused(f'{spec}: unknown fast v3 seat')
         return stem, FACTORY_BASES['make_r16_vp_to_v3_seat']
     if not spec.startswith(SWAP_MODULE):
@@ -131,6 +150,10 @@ def _attested(policy: str):
     """The float32-attested seat of ``policy`` (an ``ours`` policy name or a value-swap seat spec)."""
     from catan_ai.arena_tiles import attest
     swap = _swap_seat(policy)
+    if swap and _trade_rules(policy):
+        import random
+        from scripts.vpto_trade_rules import make_trade_planner
+        return make_trade_planner(swap[0], random.Random(0), rules=_trade_rules(policy))   # fast attestation first
     if swap and _head_v3(policy):
         import random
         from scripts.vpto_head_prior import make_head_planner
@@ -153,6 +176,9 @@ def _attested(policy: str):
 
 def _traces(policy: str, seed: int, games: int, dtype: str) -> list[str]:
     swap = _swap_seat(policy)
+    if swap and _trade_rules(policy):
+        from scripts.vpto_trade_rules import traces as trade_traces
+        return trade_traces(swap[0], seed, games, dtype, _trade_rules(policy))
     if swap and _head_v3(policy):
         from scripts.vpto_head_prior import traces as head_traces
         return head_traces(swap[0], seed, games, dtype)
@@ -220,6 +246,11 @@ def near_tie(policy: str, seed: int, tolerance: float) -> dict:
     if _head_v3(policy):
         from scripts.vpto_head_prior import make_head_planner
         return probe(_swap_seat(policy)[0], seed, tolerance, make=make_head_planner)
+    if _trade_rules(policy):
+        import functools
+        from scripts.vpto_trade_rules import make_trade_planner
+        return probe(_swap_seat(policy)[0], seed, tolerance,
+                     make=functools.partial(make_trade_planner, rules=_trade_rules(policy)))
     return probe(_swap_seat(policy)[0], seed, tolerance)
 
 
@@ -286,6 +317,8 @@ def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
             identities[policy] = identity(bot)
             if _head_v3(policy):
                 identities[policy]['search_head_prior'] = dict(bot.search_head.identity)
+            if _trade_rules(policy):
+                identities[policy]['trade_rules'] = bot.admission_identity()['trade_rules']
         except ValueError as exc:
             environ.pop(ENV, None)
             raise AdmissionRefused(f'{policy if _swap_seat(policy) else "ours:" + policy}: {exc}') from exc
