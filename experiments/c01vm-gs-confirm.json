@@ -37,7 +37,7 @@
     "seed": 24031488,
     "games": 8,
     "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles, run by admission and --admit-only): both fast v3 seats (make_r16_vp_to_v3_fast_seat on checkpoints/value-c01vm and value-t16v3, vpto_perf_v3.traces) play 8 seeded native self-play games under float64 NumPy and float32 Accelerate; identical traces or admission refuses (strict: no near-tie opt-in). Each is then built float32 and attested and sealed into admission.tiles. Seeds 24031488-24031495: adjacent to and disjoint from the arena block.",
-    "prior": "#628's admission qualified both seats strictly on seeds 23708192-23708199 (float64 == float32 traces, differing_seeds [] for value-c01vm and value-t16v3). This screen re-qualifies on its own block before any game."
+    "preflight": "--admit-only on Ultra 2026-12-19 21:00-21:04 ET (cython_run, CATAN_TILES_ACCEL=1, nice 10, single-thread math, clean clone ~/Projects/screen-c01vmC-pre at review head 172b8d7, prepared by prepare_screen_clone --from ~/Projects/screen-vt3; Ultra idle after #629 ended): rc 0 in 245 s, peak RSS 2.28 GB; both seats float64 == float32 traces on seeds 24031488-24031495 (differing_seeds [] each), strict; power 0.8013 at 7,872 seeds. No game played. The arena's own admission repeats this before any game."
   },
   "goodsettler_accel_runtime": {
     "binary_sha256": "7602641203b7fe9ce372a3a79c40401eb80a80ae5f6a3f2b1f49024cb6692981",
