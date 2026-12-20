@@ -1,0 +1,238 @@
+{
+ "name": "gen500k-c2 producer perf qualification",
+ "date": "2026-12-20",
+ "pr": 632,
+ "qualification": {
+  "seat": "r20_record (value-c01vm)",
+  "seeds": [
+   23500000,
+   20
+  ],
+  "workers": 4,
+  "host": "mini (nice 5, lockf /tmp/catan-review.lock)",
+  "stock": {
+   "tree": "ad60aaf544e5def9546fe3bcbc9a452d805acb40",
+   "config_sha256": "66b586016ef994c6f686736c737a8df8e603df4ec47010bae1df2b3ba70d0053",
+   "shard_wall_s": 32.2
+  },
+  "arms": {
+   "q_vc": {
+    "perf": [
+     "view_context"
+    ],
+    "tree": "65728a1545ed7dfb2703adc14eb6d5fcd9519382",
+    "config_sha256": "26370d427ea065c5d571b66921e2c2caae1bb6b16d90855dacb0bb7ea8b0d006",
+    "decoded_identical": true,
+    "archive_bytes_differ": [],
+    "games": 20,
+    "game_s_stock": 99.2,
+    "game_s_arm": 100.1,
+    "recorded_decisions": 3462,
+    "shard_wall_s": 32.8
+   },
+   "q_lr": {
+    "perf": [
+     "local_record"
+    ],
+    "tree": "65728a1545ed7dfb2703adc14eb6d5fcd9519382",
+    "config_sha256": "c0bdf68957eef89b63a4630318b450c0011cc0dd981a9256477acc2387bc5d1b",
+    "decoded_identical": true,
+    "archive_bytes_differ": [],
+    "games": 20,
+    "game_s_stock": 99.2,
+    "game_s_arm": 95.1,
+    "recorded_decisions": 3462,
+    "shard_wall_s": 30.6
+   },
+   "q_rd": {
+    "perf": [
+     "reuse_deflate"
+    ],
+    "tree": "65728a1545ed7dfb2703adc14eb6d5fcd9519382",
+    "config_sha256": "08160b040535e267fbfb79346176c5af1fdacddddd4edc0c458de1ad909b7395",
+    "decoded_identical": true,
+    "archive_bytes_differ": [
+     "search_npz_raw"
+    ],
+    "games": 20,
+    "game_s_stock": 99.2,
+    "game_s_arm": 99.9,
+    "recorded_decisions": 3462,
+    "shard_wall_s": 32.6
+   },
+   "q_all": {
+    "perf": [
+     "view_context",
+     "local_record",
+     "reuse_deflate"
+    ],
+    "tree": "65728a1545ed7dfb2703adc14eb6d5fcd9519382",
+    "config_sha256": "4e046463dc64f89053aad3ab709bdea68bcec77df00d85e873f065df3ee01439",
+    "decoded_identical": true,
+    "archive_bytes_differ": [
+     "search_npz_raw"
+    ],
+    "games": 20,
+    "game_s_stock": 99.2,
+    "game_s_arm": 97.1,
+    "recorded_decisions": 3462,
+    "shard_wall_s": 31.1
+   },
+   "q_final2": {
+    "perf": [
+     "view_context",
+     "local_record",
+     "reuse_deflate"
+    ],
+    "tree": "c3b8dd1fc2c23e05d4e6613cf85c95489ac8a034",
+    "config_sha256": "38b6ce080ebac70903da46a59c085b286a8ae9ca8d48a51e5a85ed4ccdca85f7",
+    "decoded_identical": true,
+    "archive_bytes_differ": [
+     "search_npz_raw"
+    ],
+    "games": 20,
+    "game_s_stock": 99.2,
+    "game_s_arm": 95.1,
+    "recorded_decisions": 3462,
+    "shard_wall_s": 30.4
+   }
+  },
+  "note": "Compared per shard: replays.jsonl.gz decoded sha256, every value npz member, games.jsonl.gz records minus timing fields, every search.npz member decoded, search.jsonl.gz decoded. q_vc..q_all ran an earlier wiring (65728a1, view_context through a module option); q_final2 is the final head (view_context game-scoped from the producer). 20 games x 4 workers cannot resolve a few-% speed difference; the paired benchmark below does."
+ },
+ "benchmark": {
+  "seat": "r19_record (value-t16v3) in every arm: code speed only",
+  "seeds": [
+   23500200,
+   100
+  ],
+  "workers": 1,
+  "lineup": "the cycle-2 mix (40 self / 40 gs3 / 20 mix_2v2) in every arm",
+  "order": "b_a, b_b, b_c, b_d back to back, then b_final",
+  "arms": {
+   "b_a": {
+    "what": "cycle-1 producer as launched (catan-ai-gen500k HEAD, PR #574 merge)",
+    "tree": "af10bd699e8ed2013a78a2fb3cf7c6e72aef92cd",
+    "perf": [],
+    "games": 100,
+    "game_s": 341.4,
+    "shard_wall_s": 357.9,
+    "games_per_hour_game_s": 1054,
+    "games_per_hour_wall": 1006,
+    "ms_per_recorded_decision": 19.42,
+    "recorded_decisions": 17585,
+    "by_lineup_s_per_game": {
+     "self": 5.4,
+     "gs3": 1.72,
+     "mix_2v2": 2.84
+    }
+   },
+   "b_b": {
+    "what": "current main stock record seat",
+    "tree": "ad60aaf544e5def9546fe3bcbc9a452d805acb40",
+    "perf": [],
+    "games": 100,
+    "game_s": 341.4,
+    "shard_wall_s": 358.0,
+    "games_per_hour_game_s": 1054,
+    "games_per_hour_wall": 1006,
+    "ms_per_recorded_decision": 19.42,
+    "recorded_decisions": 17585,
+    "by_lineup_s_per_game": {
+     "self": 5.4,
+     "gs3": 1.72,
+     "mix_2v2": 2.84
+    },
+    "decoded_identical_to_b_a": true,
+    "archive_bytes_differ": []
+   },
+   "b_c": {
+    "what": "all three flags, earlier wiring",
+    "tree": "65728a1545ed7dfb2703adc14eb6d5fcd9519382",
+    "perf": [
+     "view_context",
+     "local_record",
+     "reuse_deflate"
+    ],
+    "games": 100,
+    "game_s": 318.7,
+    "shard_wall_s": 334.1,
+    "games_per_hour_game_s": 1130,
+    "games_per_hour_wall": 1078,
+    "ms_per_recorded_decision": 18.12,
+    "recorded_decisions": 17585,
+    "by_lineup_s_per_game": {
+     "self": 5.05,
+     "gs3": 1.6,
+     "mix_2v2": 2.65
+    },
+    "decoded_identical_to_b_a": true,
+    "archive_bytes_differ": [
+     "search_npz_raw"
+    ]
+   },
+   "b_d": {
+    "what": "local_record + reuse_deflate",
+    "tree": "65728a1545ed7dfb2703adc14eb6d5fcd9519382",
+    "perf": [
+     "local_record",
+     "reuse_deflate"
+    ],
+    "games": 100,
+    "game_s": 330.9,
+    "shard_wall_s": 348.5,
+    "games_per_hour_game_s": 1088,
+    "games_per_hour_wall": 1033,
+    "ms_per_recorded_decision": 18.82,
+    "recorded_decisions": 17585,
+    "by_lineup_s_per_game": {
+     "self": 5.24,
+     "gs3": 1.67,
+     "mix_2v2": 2.73
+    },
+    "decoded_identical_to_b_a": true,
+    "archive_bytes_differ": [
+     "search_npz_raw"
+    ]
+   },
+   "b_final": {
+    "what": "final head, all three flags (the declared producer)",
+    "tree": "c3b8dd1fc2c23e05d4e6613cf85c95489ac8a034",
+    "perf": [
+     "view_context",
+     "local_record",
+     "reuse_deflate"
+    ],
+    "games": 100,
+    "game_s": 318.5,
+    "shard_wall_s": 333.7,
+    "games_per_hour_game_s": 1130,
+    "games_per_hour_wall": 1079,
+    "ms_per_recorded_decision": 18.11,
+    "recorded_decisions": 17585,
+    "by_lineup_s_per_game": {
+     "self": 5.04,
+     "gs3": 1.6,
+     "mix_2v2": 2.64
+    },
+    "decoded_identical_to_b_a": true,
+    "archive_bytes_differ": [
+     "search_npz_raw"
+    ]
+   }
+  },
+  "speedup_vs_cycle1_game_s": {
+   "b_a": 1.0,
+   "b_b": 1.0,
+   "b_c": 1.0712,
+   "b_d": 1.0317,
+   "b_final": 1.0719
+  },
+  "speedup_vs_cycle1_wall": {
+   "b_a": 1.0,
+   "b_b": 0.9997,
+   "b_c": 1.0712,
+   "b_d": 1.027,
+   "b_final": 1.0725
+  }
+ }
+}
