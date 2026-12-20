@@ -17,8 +17,9 @@ Flags (``FLAGS``) and arms (``ARMS``):
   ``tactical.public_projection``; no development buys, no player trades), extended in three ways: (1) a Monopoly
   counts only at its lower-bound yield: the projection's opponent hands are set to the per-resource lower bounds
   that public history proves (``monopoly_lower_bounds``), so the engine's Monopoly moves exactly those cards;
-  (2) a knight that does not end the game continues through a robber move to a tile with no victim (so no random
-  steal is assumed; the real robber move is the stock seat's), so Largest Army can combine with builds; (3) one
+  (2) a knight counts only as the plan's last move, when it wins by itself (Largest Army reaches the target); a knight
+  that does not end the game is never expanded, so no plan depends on a robber move or a steal (Codex HOLD
+  @98b68b7: a continuation through the projection's robber could certify an illegal path); (3) one
   node cap over the whole search, ``NODE_CAP`` (2,000 engine applications), after an admissible VP bound
   (``gain_bound``) has ruled the root in. Hitting the cap, or no win, falls through to the stock seat. On a win the
   first move is played; every later decision re-searches, and if that search fails (cap) the cached plan's next
@@ -347,17 +348,9 @@ def gain_bound(view, seat) -> int:
     return gain
 
 
-def _quiet_robber(game, seat):
-    """A legal robber move to a tile where no opponent with cards can be robbed (None if there is none)."""
-    occupied = game.occupied()
-    for action in game.legal_actions(seat):
-        if action['type'] != 'move_robber':
-            continue
-        verts = game.board.tiles[action['tile']].vertices
-        if not any(v in occupied and occupied[v] != seat and sum(game.players[occupied[v]].resources.values())
-                   for v in verts):
-            return action
-    return None
+def _apply(game, seat, action):
+    """The search's only engine application (one per node; tests count them through this hook)."""
+    game.apply(seat, action)
 
 
 def closer_plan(view, seat, node_cap: int = NODE_CAP, depth: int = DEPTH) -> tuple:
@@ -372,6 +365,7 @@ def closer_plan(view, seat, node_cap: int = NODE_CAP, depth: int = DEPTH) -> tup
     if true_vp(view, seat) + gain_bound(view, seat) < WIN_POINTS:
         return [], 0, 'bound'
     root = public_projection(view)
+    root.robber_tile = view.robber_tile
     mono = _playable(view, seat, 'monopoly')
     low = None
     if mono:
@@ -414,16 +408,12 @@ def closer_plan(view, seat, node_cap: int = NODE_CAP, depth: int = DEPTH) -> tup
                 return []
             nodes += 1
             child = game.clone()
-            child.apply(seat, action)
+            _apply(child, seat, action)
             plan = path + [action]
             if child.winner == seat:
                 return plan
-            if child.phase == 'robber':   # a knight short of the win: a robber move that steals nothing
-                quiet = _quiet_robber(child, seat)
-                if quiet is None:
-                    continue
-                child.apply(seat, quiet)
-                plan.append(quiet)
+            if action['type'] == 'play_development' and action['card'] == 'knight':
+                continue   # a knight short of the win: never expanded (no robber-move or steal dependency)
             if len(plan) >= depth or child.phase not in ('actions', 'free_roads'):
                 continue
             p = child.players[seat]

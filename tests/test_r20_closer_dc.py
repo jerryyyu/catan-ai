@@ -362,13 +362,61 @@ def test_closer_finds_every_finish_win_and_its_plans_replay_legally():
         if not plan:
             continue
         found += 1
-        real = game.clone(copy_rng=True)
-        for action in plan:   # engine legality on the real game (real bank, real opponent hands)
-            if real.phase == 'steal':
-                real.apply(seat, real.legal_actions(seat)[0])
-            real.apply(seat, action)
-        assert real.winner == seat
+        _assert_replays(game, seat, plan)
     assert finish_found >= 3 and found >= finish_found
+
+
+def _assert_replays(game, seat, plan):
+    """Every step of ``plan`` is legal at its turn on the real game (real bank, hands, robber) and the last wins."""
+    real = game.clone(copy_rng=True)
+    for i, action in enumerate(plan):
+        assert real.winner is None and action in real.legal_actions(seat), (i, action, real.phase)
+        real.apply(seat, action)
+    assert real.winner == seat
+    knights = [i for i, a in enumerate(plan) if a.get('card') == 'knight']
+    assert knights in ([], [len(plan) - 1])   # a knight only as the winning move
+    assert not any(a['type'] in ('move_robber', 'steal') for a in plan)
+
+
+def _codex_repro():
+    """Codex HOLD @98b68b7: a non-winning knight line through the projection's robber (tile 0, empty hands)."""
+    game, seat = _settled_state(11)
+    occupied = game.occupied()
+    v = next(v for v in range(54) if v not in occupied and not any(n in occupied for n in game.board.neighbors[v]))
+    game.players[seat].settlements.add(v)   # 9 true VP
+    game.turn = max(game.turn, 1)
+    game.players[seat].development.append(('knight', 0))
+    _hand(game, seat, grain=2, ore=2, wool=4)
+    game.robber_tile = 1
+    return game, seat
+
+
+def test_codex_repro_no_knight_robber_continuation():
+    game, seat = _codex_repro()
+    view = _obs(game, seat)
+    for cap in (3, cd.NODE_CAP):
+        plan, nodes, status = cd.closer_plan(view, seat, node_cap=cap)
+        assert nodes <= cap
+        assert not any(a.get('card') == 'knight' for a in plan)
+        if plan:
+            _assert_replays(game, seat, plan)
+    plan, _, status = cd.closer_plan(view, seat)
+    assert status == 'win' and plan[-1]['type'] == 'build_city'
+
+
+def test_closer_engine_applications_never_exceed_the_cap(monkeypatch):
+    calls = []
+    real_apply = cd._apply
+    monkeypatch.setattr(cd, '_apply', lambda g, s, a: calls.append(a) or real_apply(g, s, a))
+    states = [_codex_repro()] + _boosted_states(range(70, 80), per_game=3)
+    for game, seat in states:
+        view = _obs(game, seat)
+        for cap in (1, 3, 17, cd.NODE_CAP):
+            calls.clear()
+            plan, nodes, status = cd.closer_plan(view, seat, node_cap=cap)
+            assert len(calls) == nodes <= cap
+            if status == 'cap':
+                assert plan == [] and nodes == cap
 
 
 # ------------------------------------------------------------------------------------------------ mixin
