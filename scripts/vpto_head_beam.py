@@ -394,11 +394,11 @@ def scales():
 def make_head_beam_planner(arg, rng, dtype=None, *, beam='head', prior='head-cal', record=False):
     """``vpto_perf_v3.make_fast_planner(arg, rng, dtype)`` (same build, float32 attestation and global kernel) with
     u158's roles given to the head as ``beam`` x ``prior``. Without u158 in either role it is never loaded."""
+    if beam not in BEAMS or prior not in PRIORS:   # before any torch import: the refusal needs no torch
+        raise ValueError(f'unknown head-beam arm {beam!r} x {prior!r}')
     import torch
     from scripts.vpto_head_prior import load_head
     from scripts.vpto_perf_v3 import make_fast_planner
-    if beam not in BEAMS or prior not in PRIORS:
-        raise ValueError(f'unknown head-beam arm {beam!r} x {prior!r}')
     torch.set_num_threads(1)   # as hybrid_serving._model; the u158-free seat never runs it
     defer = beam != 'u158' and prior != 'u158'
 
