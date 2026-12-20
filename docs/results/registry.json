@@ -96,31 +96,6 @@
    "stage": null
   },
   {
-   "bytes": 2101,
-   "candidate": null,
-   "checkpoint_sha256": null,
-   "control": null,
-   "games": null,
-   "host": null,
-   "kind": "other",
-   "name": "c01vm-gs-confirm-v1",
-   "panels": {
-    "summary": {
-     "config": "experiments/c01vm-gs-confirm.json",
-     "config_sha256": "6dfe6178bc0e7416c3a364619c51342d2f13c4090bf182bfd70572c4c2b89f7d",
-     "engine_backend": "cython",
-     "workers": 28
-    }
-   },
-   "pass": null,
-   "path": "runs/c01vm-gs-confirm-v1/summary.json",
-   "process_cap": null,
-   "sha256": "5c473024bee7d1ede9fdeca703a5ff3fa4814d9ad35f8586734cea3762b41a95",
-   "source_hash": null,
-   "source_revision": null,
-   "stage": null
-  },
-  {
    "bytes": 6323611,
    "candidate": "planner_card_timing",
    "checkpoint_sha256": null,
@@ -431,6 +406,47 @@
    "process_cap": 2,
    "sha256": "9b1d4969b657f3e6eb31220b85e00c4866ec467ae4944f854df3a79dcc80b22d",
    "source_hash": "8ac320ee84952b83",
+   "source_revision": null,
+   "stage": "dev"
+  },
+  {
+   "bytes": 94384278,
+   "candidate": "planner_parameter",
+   "checkpoint_sha256": "b1785ccb5920c236794b3fa0549ae7835f2cb46776c3d8a8a8a56348e9f9e5a1",
+   "control": "external",
+   "games": 1024,
+   "host": "Jerrys-Mac-mini.local",
+   "kind": "search_eval",
+   "name": "economic-parameters-v13-external-dev-v1",
+   "panels": {
+    "mixed": {
+     "cluster_sd": 0.3464912009615107,
+     "external_faults": 0,
+     "match_truncations": 0,
+     "p95_seconds": 0.009042708203196526,
+     "paired_seed_lcb": -0.1442128789351549,
+     "paired_win_lift": 0.1953125,
+     "pairs": 256,
+     "pass": true,
+     "zero_null_mde_80": 0.12134057835249727
+    },
+    "tactical": {
+     "cluster_sd": 0.3509325954131897,
+     "external_faults": 0,
+     "match_truncations": 0,
+     "p95_seconds": 0.00949879176914692,
+     "paired_seed_lcb": -0.2574941289351549,
+     "paired_win_lift": 0.08203125,
+     "pairs": 256,
+     "pass": true,
+     "zero_null_mde_80": 0.12289594648295138
+    }
+   },
+   "pass": true,
+   "path": "runs/economic-parameters-v13-external-dev-v1.json",
+   "process_cap": 4,
+   "sha256": "c70921083d49d16125b0cb31b5e4f1e4a46d21acf87920d22bb99a88fbd6555a",
+   "source_hash": "4c51c3d9cd55b1f6",
    "source_revision": null,
    "stage": "dev"
   },
@@ -974,6 +990,47 @@
    "stage": "dev"
   },
   {
+   "bytes": 406486664,
+   "candidate": "planner_finish",
+   "checkpoint_sha256": null,
+   "control": "planner_robber",
+   "games": 8192,
+   "host": "Jerrys-Mac-mini.local",
+   "kind": "search_eval",
+   "name": "finish-powered-dev-v2",
+   "panels": {
+    "mixed": {
+     "cluster_sd": 0.07063727078134814,
+     "external_faults": 0,
+     "match_truncations": 0,
+     "p95_seconds": 0.01582370698451996,
+     "paired_seed_lcb": -0.10050909891499009,
+     "paired_win_lift": 0.01953125,
+     "pairs": 2048,
+     "pass": false,
+     "zero_null_mde_80": 0.008745864969325765
+    },
+    "tactical": {
+     "cluster_sd": 0.08022090928872207,
+     "external_faults": 0,
+     "match_truncations": 0,
+     "p95_seconds": 0.014755625277757645,
+     "paired_seed_lcb": -0.09464972391499009,
+     "paired_win_lift": 0.025390625,
+     "pairs": 2048,
+     "pass": false,
+     "zero_null_mde_80": 0.009932451135144266
+    }
+   },
+   "pass": false,
+   "path": "runs/finish-powered-dev-v2.json",
+   "process_cap": 4,
+   "sha256": "d0dda6066175a5decc63653301e86cefa2d55e83461aea775b751a0ceba42e9d",
+   "source_hash": "4a64b697769ff475",
+   "source_revision": null,
+   "stage": "dev"
+  },
+  {
    "bytes": 4605,
    "candidate": null,
    "checkpoint_sha256": null,
@@ -993,24 +1050,6 @@
    "path": "runs/full-solver-dev-v1/summary.json",
    "process_cap": null,
    "sha256": "5fe17503d93c571760e2ae65bf2afe1f000031f24658138bee057d1fec381b1c",
-   "source_hash": null,
-   "source_revision": null,
-   "stage": null
-  },
-  {
-   "bytes": 711,
-   "candidate": null,
-   "checkpoint_sha256": null,
-   "control": null,
-   "games": null,
-   "host": null,
-   "kind": "other",
-   "name": "handwritten-leaf-auc-v1",
-   "panels": {},
-   "pass": null,
-   "path": "runs/handwritten-leaf-auc-v1.json",
-   "process_cap": null,
-   "sha256": "2ae5d27dc322c97d862e6dd561994348073d0e271b45c399d5e71e291dd947bc",
    "source_hash": null,
    "source_revision": null,
    "stage": null
@@ -1209,6 +1248,57 @@
    "stage": "dev"
   },
   {
+   "bytes": 232737083,
+   "candidate": "learned",
+   "checkpoint_sha256": "1b724b8e718cb8a3a78d9320751e6da29b95d1fdeb5082de136a5b24ca17fa45",
+   "control": "tactical",
+   "games": 4096,
+   "host": "Jerrys-Mac-mini.local",
+   "kind": "search_eval",
+   "name": "learned-regression-holdout-v1",
+   "panels": {
+    "builders": {
+     "match_truncations": 0,
+     "p95_seconds": 0.00011654198169708252,
+     "paired_seed_lcb": -0.2995284708768588,
+     "paired_win_lift": -0.25,
+     "pairs": 512,
+     "pass": false
+    },
+    "expanders": {
+     "match_truncations": 0,
+     "p95_seconds": 0.00010220706462860107,
+     "paired_seed_lcb": -0.5466549930830162,
+     "paired_win_lift": -0.490234375,
+     "pairs": 512,
+     "pass": false
+    },
+    "mixed": {
+     "match_truncations": 1,
+     "p95_seconds": 0.00011337362229824066,
+     "paired_seed_lcb": null,
+     "paired_win_lift": null,
+     "pairs": 512,
+     "pass": false
+    },
+    "tactical": {
+     "match_truncations": 0,
+     "p95_seconds": 0.00011320970952510834,
+     "paired_seed_lcb": -0.2995284708768588,
+     "paired_win_lift": -0.25,
+     "pairs": 512,
+     "pass": false
+    }
+   },
+   "pass": false,
+   "path": "runs/learned-regression-holdout-v1.json",
+   "process_cap": 1,
+   "sha256": "20eac21a37c4c60caabedabd60d2e4a4b65eb901fa197ae51895e221b2a39b79",
+   "source_hash": "8c7bee344e67040d",
+   "source_revision": null,
+   "stage": "regression_audit"
+  },
+  {
    "bytes": 1874,
    "candidate": null,
    "checkpoint_sha256": null,
@@ -1279,42 +1369,6 @@
    "source_hash": null,
    "source_revision": null,
    "stage": null
-  },
-  {
-   "bytes": 196741,
-   "candidate": "planner_offer_accept",
-   "checkpoint_sha256": null,
-   "control": "planner_offer_guard",
-   "games": null,
-   "host": null,
-   "kind": "other",
-   "name": "loss-attribution-offer-accept-dev-v1",
-   "panels": {},
-   "pass": null,
-   "path": "runs/loss-attribution-offer-accept-dev-v1.json",
-   "process_cap": null,
-   "sha256": "d0e23df4f5a0f08e499db18456a4d9f512a510fd00c6637142264f33021e1e77",
-   "source_hash": "0b6dcbe509dacfdd",
-   "source_revision": null,
-   "stage": "dev"
-  },
-  {
-   "bytes": 95350,
-   "candidate": "planner_offer_accept",
-   "checkpoint_sha256": null,
-   "control": "planner_offer_guard",
-   "games": null,
-   "host": null,
-   "kind": "other",
-   "name": "loss-attribution-offer-accept-heldout-v1",
-   "panels": {},
-   "pass": null,
-   "path": "runs/loss-attribution-offer-accept-heldout-v1.json",
-   "process_cap": null,
-   "sha256": "bfcfdaf1652a266f0a6203ba1040abcbc65b6b3fd80fd422f57fc379be6c1203",
-   "source_hash": "0b6dcbe509dacfdd",
-   "source_revision": null,
-   "stage": "heldout"
   },
   {
    "bytes": 46341,
@@ -1574,33 +1628,6 @@
    "source_hash": "018a2e1517b6da4e",
    "source_revision": null,
    "stage": "dev"
-  },
-  {
-   "bytes": 219545,
-   "candidate": null,
-   "checkpoint_sha256": null,
-   "control": null,
-   "games": null,
-   "host": null,
-   "kind": "other",
-   "name": "native-10000-v1",
-   "panels": {
-    "summary": {
-     "elapsed_seconds": 36677.74775975011,
-     "pass": true,
-     "passed_seed_pairs": 10000,
-     "scope": "Native correctness verification only; no strength, posterior calibration, or production throughput claim",
-     "source_unchanged": true,
-     "uncertainty_interval": null
-    }
-   },
-   "pass": true,
-   "path": "runs/native-10000-v1/summary.json",
-   "process_cap": null,
-   "sha256": "e357ea81ea4db259ad548e88db31b03595bb7fc0c13589ec46be22e1d356e144",
-   "source_hash": null,
-   "source_revision": null,
-   "stage": null
   },
   {
    "bytes": 354,
@@ -2106,76 +2133,45 @@
    "stage": null
   },
   {
-   "bytes": 5457,
-   "candidate": null,
+   "bytes": 412106242,
+   "candidate": "planner_offer",
    "checkpoint_sha256": null,
-   "control": null,
-   "games": null,
-   "host": null,
-   "kind": "other",
-   "name": "offer-accept-calibration-v1",
-   "panels": {},
-   "pass": null,
-   "path": "runs/offer-accept-calibration-v1.json",
-   "process_cap": null,
-   "sha256": "05099270a46b2317f34416721cb6d736dce3e94ca75661bce1671625f3e9c2bb",
-   "source_hash": "0b6dcbe509dacfdd",
+   "control": "planner_robber",
+   "games": 8192,
+   "host": "Jerrys-Mac-mini.local",
+   "kind": "search_eval",
+   "name": "offer-powered-dev-v1",
+   "panels": {
+    "mixed": {
+     "cluster_sd": 0.256000974653296,
+     "external_faults": 0,
+     "match_truncations": 0,
+     "p95_seconds": 0.009686291217803955,
+     "paired_seed_lcb": -0.07707159891499009,
+     "paired_win_lift": 0.04296875,
+     "pairs": 2048,
+     "pass": false,
+     "zero_null_mde_80": 0.03169643916826855
+    },
+    "tactical": {
+     "cluster_sd": 0.2969259920999607,
+     "external_faults": 0,
+     "match_truncations": 0,
+     "p95_seconds": 0.010592956095933914,
+     "paired_seed_lcb": 0.03572136983500991,
+     "paired_win_lift": 0.15576171875,
+     "pairs": 2048,
+     "pass": true,
+     "zero_null_mde_80": 0.036763518806208643
+    }
+   },
+   "pass": false,
+   "path": "runs/offer-powered-dev-v1.json",
+   "process_cap": 4,
+   "sha256": "2e587c6d85cbdf39caab923f61691e015d32104f41cdc987ebcb0731be76b80d",
+   "source_hash": "4a64b697769ff475",
    "source_revision": null,
-   "stage": null
-  },
-  {
-   "bytes": 8028,
-   "candidate": null,
-   "checkpoint_sha256": null,
-   "control": null,
-   "games": null,
-   "host": null,
-   "kind": "other",
-   "name": "offer-accept-diagnostics-v1",
-   "panels": {},
-   "pass": null,
-   "path": "runs/offer-accept-diagnostics-v1.json",
-   "process_cap": null,
-   "sha256": "497030a88a99931a69c75aa2ff74f7e34b61074cdea51ccecf0bf47a57f8a593",
-   "source_hash": "0b6dcbe509dacfdd",
-   "source_revision": null,
-   "stage": null
-  },
-  {
-   "bytes": 5469,
-   "candidate": null,
-   "checkpoint_sha256": null,
-   "control": null,
-   "games": null,
-   "host": null,
-   "kind": "other",
-   "name": "offer-accept-tables-calibration-v1",
-   "panels": {},
-   "pass": null,
-   "path": "runs/offer-accept-tables-calibration-v1.json",
-   "process_cap": null,
-   "sha256": "8d49952008c6bf8d08a429907cb10f74c940a579fb2a768fef3e09a5a2b4ba7d",
-   "source_hash": "0b6dcbe509dacfdd",
-   "source_revision": null,
-   "stage": null
-  },
-  {
-   "bytes": 9901,
-   "candidate": null,
-   "checkpoint_sha256": null,
-   "control": null,
-   "games": null,
-   "host": null,
-   "kind": "other",
-   "name": "offer-diagnostics-v1",
-   "panels": {},
-   "pass": null,
-   "path": "runs/offer-diagnostics-v1.json",
-   "process_cap": null,
-   "sha256": "26bf527081862a80ac55d64bc746a817fc6e193b3771501edffc0fa2f2af50cf",
-   "source_hash": "4874c31110ab40ae",
-   "source_revision": null,
-   "stage": null
+   "stage": "dev"
   },
   {
    "bytes": 3240,
@@ -2266,6 +2262,47 @@
    "process_cap": 1,
    "sha256": "d63f99eb21f12a3d25ac4ddc5795c840ad3a9dfd5b5ffb82fd9198ac2157735c",
    "source_hash": "e8c65335d3a164d0",
+   "source_revision": null,
+   "stage": "dev"
+  },
+  {
+   "bytes": 404998671,
+   "candidate": "planner_opening",
+   "checkpoint_sha256": null,
+   "control": "planner_robber",
+   "games": 8192,
+   "host": "Jerrys-Mac-mini.local",
+   "kind": "search_eval",
+   "name": "opening-search-powered-dev-v1",
+   "panels": {
+    "mixed": {
+     "cluster_sd": 0.3190203399152836,
+     "external_faults": 0,
+     "match_truncations": 0,
+     "p95_seconds": 0.019997000694274902,
+     "paired_seed_lcb": -0.09025519266499009,
+     "paired_win_lift": 0.02978515625,
+     "pairs": 2048,
+     "pass": false,
+     "zero_null_mde_80": 0.03949910273294716
+    },
+    "tactical": {
+     "cluster_sd": 0.30440214439468877,
+     "external_faults": 0,
+     "match_truncations": 0,
+     "p95_seconds": 0.021169457584619522,
+     "paired_seed_lcb": -0.07072394266499009,
+     "paired_win_lift": 0.04931640625,
+     "pairs": 2048,
+     "pass": false,
+     "zero_null_mde_80": 0.037689169213374035
+    }
+   },
+   "pass": false,
+   "path": "runs/opening-search-powered-dev-v1.json",
+   "process_cap": 4,
+   "sha256": "c2c9b3ef7a04651cd8f9d6d3fec826a8cbb406370403b97b1d562060ce67322d",
+   "source_hash": "4a64b697769ff475",
    "source_revision": null,
    "stage": "dev"
   },
@@ -2730,6 +2767,58 @@
    "stage": "dev"
   },
   {
+   "bytes": 276638075,
+   "candidate": "planner_devfix",
+   "checkpoint_sha256": "6b91c5fa44d0a434a66b18eb47f9bd8a3d97d119228237f1a6d0dafe96d814ca",
+   "control": "planner_parameter",
+   "games": 6144,
+   "host": "Jerrys-Mac-mini.local",
+   "kind": "search_eval",
+   "name": "planner-devfix-dev-v1",
+   "panels": {
+    "mixed": {
+     "cluster_sd": 0.24110614183562262,
+     "external_faults": 0,
+     "match_truncations": 0,
+     "p95_seconds": 0.012032166123390198,
+     "paired_seed_lcb": -0.15736491041193604,
+     "paired_win_lift": 0.021484375,
+     "pairs": 1024,
+     "pass": true,
+     "zero_null_mde_80": 0.04475030153623301
+    },
+    "self": {
+     "cluster_sd": 0.1847123502740139,
+     "external_faults": 0,
+     "match_truncations": 0,
+     "p95_seconds": 0.013783209025859833,
+     "paired_seed_lcb": -0.18666178541193604,
+     "paired_win_lift": -0.0078125,
+     "pairs": 1024,
+     "pass": true,
+     "zero_null_mde_80": 0.03428337954934315
+    },
+    "tactical": {
+     "cluster_sd": 0.21659222815775234,
+     "external_faults": 0,
+     "match_truncations": 0,
+     "p95_seconds": 0.01249016635119915,
+     "paired_seed_lcb": -0.20521647291193604,
+     "paired_win_lift": -0.0263671875,
+     "pairs": 1024,
+     "pass": true,
+     "zero_null_mde_80": 0.040200417321065315
+    }
+   },
+   "pass": true,
+   "path": "runs/planner-devfix-dev-v1.json",
+   "process_cap": 4,
+   "sha256": "dd537304fba5d9d2c0d4ac8dd20bc8c85f4aab33a9555d91be70f7867dd5261a",
+   "source_hash": "4e96ef591346bab3",
+   "source_revision": null,
+   "stage": "dev"
+  },
+  {
    "bytes": 1496,
    "candidate": null,
    "checkpoint_sha256": null,
@@ -2768,6 +2857,58 @@
    "source_hash": null,
    "source_revision": null,
    "stage": null
+  },
+  {
+   "bytes": 172503501,
+   "candidate": "planner_discard",
+   "checkpoint_sha256": "ac2f8de4e1762cb9b4d333a9019d90663f67268a4ffa70413540803802bd5134",
+   "control": "planner_parameter",
+   "games": 3840,
+   "host": "Jerrys-Mac-mini.local",
+   "kind": "search_eval",
+   "name": "planner-discard-dev-v1",
+   "panels": {
+    "mixed": {
+     "cluster_sd": 0.24593869122964365,
+     "external_faults": 0,
+     "match_truncations": 0,
+     "p95_seconds": 0.009085165336728096,
+     "paired_seed_lcb": -0.23404093991809752,
+     "paired_win_lift": -0.0078125,
+     "pairs": 640,
+     "pass": false,
+     "zero_null_mde_80": 0.05773970243571586
+    },
+    "self": {
+     "cluster_sd": 0.16564710937336033,
+     "external_faults": 0,
+     "match_truncations": 0,
+     "p95_seconds": 0.010112626478075981,
+     "paired_seed_lcb": -0.2434159399180975,
+     "paired_win_lift": -0.0171875,
+     "pairs": 640,
+     "pass": false,
+     "zero_null_mde_80": 0.03888942710369876
+    },
+    "tactical": {
+     "cluster_sd": 0.2599532334743117,
+     "external_faults": 0,
+     "match_truncations": 0,
+     "p95_seconds": 0.0096360445022583,
+     "paired_seed_lcb": -0.2277909399180975,
+     "paired_win_lift": -0.0015625,
+     "pairs": 640,
+     "pass": false,
+     "zero_null_mde_80": 0.06102993503366168
+    }
+   },
+   "pass": false,
+   "path": "runs/planner-discard-dev-v1.json",
+   "process_cap": 4,
+   "sha256": "373d84d8f1165d1ad84ffa459ac8586b4acbb19ddce18a1bdea4988cad8e62d8",
+   "source_hash": "c72438021ffc8079",
+   "source_revision": null,
+   "stage": "dev"
   },
   {
    "bytes": 4941040,
@@ -2840,78 +2981,6 @@
    "sha256": "d359035e529dc580c170ea13d2a7d7b861aa16a5893ecd42154e1b2f58f792bd",
    "source_hash": "000f5ac9c6facc9e",
    "source_revision": null,
-   "stage": null
-  },
-  {
-   "bytes": 5470,
-   "candidate": null,
-   "checkpoint_sha256": null,
-   "control": null,
-   "games": null,
-   "host": null,
-   "kind": "other",
-   "name": "planner-offer-calibration-v1",
-   "panels": {},
-   "pass": null,
-   "path": "runs/planner-offer-calibration-v1.json",
-   "process_cap": null,
-   "sha256": "df17b29916ecc5df0e573c2f654f497a1fdf9bd3ffe10cb29b8495784ce148d3",
-   "source_hash": "5cf402ff868038f9",
-   "source_revision": null,
-   "stage": null
-  },
-  {
-   "bytes": 775,
-   "candidate": null,
-   "checkpoint_sha256": null,
-   "control": null,
-   "games": null,
-   "host": null,
-   "kind": "other",
-   "name": "planner-offer-dev-independent-audit-v1",
-   "panels": {},
-   "pass": null,
-   "path": "runs/planner-offer-dev-independent-audit-v1.json",
-   "process_cap": null,
-   "sha256": "19d3d7611ba80dd2aa40c18643397adca80115a6bf66d1aa01f5cdec85124735",
-   "source_hash": null,
-   "source_revision": "14e7ab3acffb0959a413a5bf5801b63010965e9c",
-   "stage": null
-  },
-  {
-   "bytes": 906,
-   "candidate": null,
-   "checkpoint_sha256": null,
-   "control": null,
-   "games": null,
-   "host": null,
-   "kind": "other",
-   "name": "planner-offer-heldout-independent-audit-v1",
-   "panels": {},
-   "pass": null,
-   "path": "runs/planner-offer-heldout-independent-audit-v1.json",
-   "process_cap": null,
-   "sha256": "c467ca906e9e71e8149b5a880d8daca7b3d31288510e40a234cec4694e5a5826",
-   "source_hash": null,
-   "source_revision": null,
-   "stage": null
-  },
-  {
-   "bytes": 739,
-   "candidate": null,
-   "checkpoint_sha256": null,
-   "control": null,
-   "games": null,
-   "host": null,
-   "kind": "other",
-   "name": "planner-race-dev-independent-audit-v1",
-   "panels": {},
-   "pass": null,
-   "path": "runs/planner-race-dev-independent-audit-v1.json",
-   "process_cap": null,
-   "sha256": "9223c36ad761a528f8485950b6d84b79f81560cfddd784403411336fe5868e63",
-   "source_hash": null,
-   "source_revision": "14e7ab3acffb0959a413a5bf5801b63010965e9c",
    "stage": null
   },
   {
@@ -3174,24 +3243,6 @@
    "stage": "dev"
   },
   {
-   "bytes": 758,
-   "candidate": null,
-   "checkpoint_sha256": null,
-   "control": null,
-   "games": null,
-   "host": null,
-   "kind": "other",
-   "name": "planner-shared-dev-independent-audit-v1",
-   "panels": {},
-   "pass": null,
-   "path": "runs/planner-shared-dev-independent-audit-v1.json",
-   "process_cap": null,
-   "sha256": "565ab2e1777f6fc085557e0dda184e4c1041516aa41fdf90e463a8850725e2dd",
-   "source_hash": null,
-   "source_revision": "14e7ab3acffb0959a413a5bf5801b63010965e9c",
-   "stage": null
-  },
-  {
    "bytes": 5470,
    "candidate": null,
    "checkpoint_sha256": null,
@@ -3210,22 +3261,56 @@
    "stage": null
   },
   {
-   "bytes": 689,
-   "candidate": null,
-   "checkpoint_sha256": null,
-   "control": null,
-   "games": null,
-   "host": null,
-   "kind": "other",
-   "name": "planner-unified-heldout-independent-audit-v1",
-   "panels": {},
-   "pass": null,
-   "path": "runs/planner-unified-heldout-independent-audit-v1.json",
-   "process_cap": null,
-   "sha256": "05de631dc6bd602dae4c60be9550fc5af30ae397a0709cafed58415e07a516ea",
-   "source_hash": null,
+   "bytes": 137948031,
+   "candidate": "planner_unified",
+   "checkpoint_sha256": "6b91c5fa44d0a434a66b18eb47f9bd8a3d97d119228237f1a6d0dafe96d814ca",
+   "control": "planner_parameter",
+   "games": 3072,
+   "host": "Jerrys-Mac-mini.local",
+   "kind": "search_eval",
+   "name": "planner-unified-dev-v1",
+   "panels": {
+    "mixed": {
+     "cluster_sd": 0.2644086927222881,
+     "external_faults": 0,
+     "match_truncations": 0,
+     "p95_seconds": 0.024370793253183365,
+     "paired_seed_lcb": -0.1650404600502965,
+     "paired_win_lift": 0.087890625,
+     "pairs": 512,
+     "pass": true,
+     "zero_null_mde_80": 0.0694030280726732
+    },
+    "self": {
+     "cluster_sd": 0.19175470514008092,
+     "external_faults": 0,
+     "match_truncations": 0,
+     "p95_seconds": 0.028058955445885658,
+     "paired_seed_lcb": -0.2001967100502965,
+     "paired_win_lift": 0.052734375,
+     "pairs": 512,
+     "pass": true,
+     "zero_null_mde_80": 0.0503325251786716
+    },
+    "tactical": {
+     "cluster_sd": 0.31522251565362525,
+     "external_faults": 0,
+     "match_truncations": 0,
+     "p95_seconds": 0.0229586660861969,
+     "paired_seed_lcb": -0.1748060850502965,
+     "paired_win_lift": 0.078125,
+     "pairs": 512,
+     "pass": true,
+     "zero_null_mde_80": 0.0827408391070763
+    }
+   },
+   "pass": true,
+   "path": "runs/planner-unified-dev-v1.json",
+   "process_cap": 4,
+   "sha256": "402b4361a892f0ae753e43c47d11dee624c7be4779a21a885e8db87d4283851c",
+   "source_hash": "4e96ef591346bab3",
    "source_revision": null,
-   "stage": null
+   "stage": "dev"
   },
   {
    "bytes": 3344,
@@ -3292,24 +3377,6 @@
    "path": "runs/resource-solver-dev-v2/summary.json",
    "process_cap": null,
    "sha256": "a7031e534adbe8b0bff1e6d3156ee813c74a4c160b3a20e5d9f3490f2a38aa16",
-   "source_hash": null,
-   "source_revision": null,
-   "stage": null
-  },
-  {
-   "bytes": 2679,
-   "candidate": null,
-   "checkpoint_sha256": null,
-   "control": null,
-   "games": null,
-   "host": null,
-   "kind": "other",
-   "name": "restart-drain-20261103",
-   "panels": {},
-   "pass": null,
-   "path": "runs/restart-drain-20261103.json",
-   "process_cap": null,
-   "sha256": "50d83031992416f06355bf1611778a727bc3b70a53da962469e60086a2235673",
    "source_hash": null,
    "source_revision": null,
    "stage": null
@@ -3570,64 +3637,6 @@
    "stage": null
   },
   {
-   "bytes": 607209,
-   "candidate": null,
-   "checkpoint_sha256": null,
-   "control": null,
-   "games": null,
-   "host": null,
-   "kind": "diagnostic",
-   "name": "selfplay-features-v1",
-   "panels": {
-    "summary": {}
-   },
-   "pass": null,
-   "path": "runs/selfplay-features-v1.json",
-   "process_cap": null,
-   "sha256": "8fdee137f233fde9397b7fa3392c2ce9d0183776f7422c8259d75f49c8ef71c9",
-   "source_hash": "0b6dcbe509dacfdd",
-   "source_revision": null,
-   "stage": null
-  },
-  {
-   "bytes": 8154,
-   "candidate": null,
-   "checkpoint_sha256": null,
-   "control": null,
-   "games": null,
-   "host": null,
-   "kind": "other",
-   "name": "selfplay-features-v1.amended",
-   "panels": {
-    "summary": {}
-   },
-   "pass": null,
-   "path": "runs/selfplay-features-v1.amended.json",
-   "process_cap": null,
-   "sha256": "478a2e7a3c42b7198c7a67f0edbcc1007c6d258fbf9d60fc300de5ce57fca751",
-   "source_hash": null,
-   "source_revision": null,
-   "stage": null
-  },
-  {
-   "bytes": 1141,
-   "candidate": null,
-   "checkpoint_sha256": null,
-   "control": null,
-   "games": null,
-   "host": null,
-   "kind": "other",
-   "name": "selfplay-features-v1.provenance",
-   "panels": {},
-   "pass": null,
-   "path": "runs/selfplay-features-v1.provenance.json",
-   "process_cap": null,
-   "sha256": "fce3b191c9d219782d8dc6aefd21941c6b8aad8ab63a84838409aa761c70c999",
-   "source_hash": null,
-   "source_revision": "ff82193784d38da3e7178d3f5dfdf35c8e9c26fa (runs/offer-accept-source-v1/COMMIT; PYTHONPATH pointed at that snapshot)",
-   "stage": null
-  },
-  {
    "bytes": 14606,
    "candidate": null,
    "checkpoint_sha256": null,
@@ -3815,150 +3824,28 @@
    "source_hash": "8a474268eb06693f",
    "source_revision": null,
    "stage": "dev"
-  },
-  {
-   "bytes": 9871,
-   "candidate": null,
-   "checkpoint_sha256": null,
-   "control": null,
-   "games": null,
-   "host": null,
-   "kind": "other",
-   "name": "value-gate-end-v1",
-   "panels": {},
-   "pass": null,
-   "path": "runs/value-gate-end-v1.json",
-   "process_cap": null,
-   "sha256": "e62f96dd5083388dc2a7c161a6b28e0e69d011e5e98fb6dbb4097b9953dc415e",
-   "source_hash": "9292ad1474db50d6",
-   "source_revision": null,
-   "stage": "offline-prediction"
-  },
-  {
-   "bytes": 1139,
-   "candidate": null,
-   "checkpoint_sha256": null,
-   "control": null,
-   "games": null,
-   "host": null,
-   "kind": "other",
-   "name": "value-gate-end-v1.provenance",
-   "panels": {},
-   "pass": null,
-   "path": "runs/value-gate-end-v1.provenance.json",
-   "process_cap": null,
-   "sha256": "ed624e1a5f7d39ee504103819e6e2779bb9fa67ae231aba10281da1147ba14bc",
-   "source_hash": null,
-   "source_revision": "0f08a98310f6e7c4694020869882b535546ecc63 (value-gate-end-source-v1/COMMIT)",
-   "stage": null
-  },
-  {
-   "bytes": 9440,
-   "candidate": null,
-   "checkpoint_sha256": null,
-   "control": null,
-   "games": null,
-   "host": null,
-   "kind": "other",
-   "name": "value-gate-v1",
-   "panels": {},
-   "pass": null,
-   "path": "runs/value-gate-v1.json",
-   "process_cap": null,
-   "sha256": "6a52f5a25776038f330344071c64e939c06d03fefe43c3437e467576f383e3d2",
-   "source_hash": "2c7175d17a994448",
-   "source_revision": null,
-   "stage": "offline-prediction"
-  },
-  {
-   "bytes": 1138,
-   "candidate": null,
-   "checkpoint_sha256": null,
-   "control": null,
-   "games": null,
-   "host": null,
-   "kind": "other",
-   "name": "value-gate-v1.provenance",
-   "panels": {},
-   "pass": null,
-   "path": "runs/value-gate-v1.provenance.json",
-   "process_cap": null,
-   "sha256": "768ead08bde6c595bd40618ecf9c83746a239fbdcaad5e47da648ee0a111a773",
-   "source_hash": null,
-   "source_revision": "75bea90cdde6553edf73ea771c5fad5e11913807 (value-gate-source-v1/COMMIT)",
-   "stage": null
   }
  ],
  "schema": 1,
  "skipped": [
   {
-   "bytes": 94384278,
-   "path": "runs/economic-parameters-v13-external-dev-v1.json",
+   "bytes": 2377799673,
+   "path": "runs/economic-parameters-external-heldout-v1.json",
    "reason": "config or over size cap"
   },
   {
-   "bytes": 129856424,
-   "path": "runs/finish-next-dev-v2.json",
+   "bytes": 1337116883,
+   "path": "runs/economic-parameters-tactical-heldout-v1.json",
    "reason": "config or over size cap"
   },
   {
-   "bytes": 134243371,
-   "path": "runs/handwritten-leaf-dev-v1.json",
+   "bytes": 2381731815,
+   "path": "runs/economic-parameters-v13-external-heldout-v1.json",
    "reason": "config or over size cap"
   },
   {
-   "bytes": 180343653,
-   "path": "runs/offer-accept-mixed-dev-v1.json",
-   "reason": "config or over size cap"
-  },
-  {
-   "bytes": 76435205,
-   "path": "runs/offer-strict-dev-v1.json",
-   "reason": "config or over size cap"
-  },
-  {
-   "bytes": 128527259,
-   "path": "runs/opening-pair-dev-v1.json",
-   "reason": "config or over size cap"
-  },
-  {
-   "bytes": 172503501,
-   "path": "runs/planner-discard-dev-v1.json",
-   "reason": "config or over size cap"
-  },
-  {
-   "bytes": 135112098,
-   "path": "runs/planner-offer-dev-v1.json",
-   "reason": "config or over size cap"
-  },
-  {
-   "bytes": 138714886,
-   "path": "runs/planner-race-dev-v1.json",
-   "reason": "config or over size cap"
-  },
-  {
-   "bytes": 137404619,
-   "path": "runs/planner-shared-dev-v1.json",
-   "reason": "config or over size cap"
-  },
-  {
-   "bytes": 137948031,
-   "path": "runs/planner-unified-dev-v1.json",
-   "reason": "config or over size cap"
-  },
-  {
-   "bytes": 144936839,
-   "path": "runs/value-leaf-dev-v1.json",
-   "reason": "config or over size cap"
-  },
-  {
-   "bytes": 139605752,
-   "path": "runs/value-leaf-end-dev-v1.json",
-   "reason": "config or over size cap"
-  },
-  {
-   "bytes": 143601202,
-   "path": "runs/value-leaf-scaled-dev-v1.json",
+   "bytes": 640032288,
+   "path": "runs/planner-unified-heldout-v1.json",
    "reason": "config or over size cap"
   }
  ]

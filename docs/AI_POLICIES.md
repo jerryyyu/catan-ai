@@ -733,8 +733,10 @@ rejected actions, bridge errors or fallbacks. Receipts are on Ultra in
 `5c473024bee7d1ed…`, config sha256 `6dfe6178bc0e7416…`.
 
 **Latency.** From the confirmation receipts (float32, fast seat): our decision p50 / p95 / max 5.61 / 30.43 / 1,373 ms
-for c01vm against 5.33 / 29.73 / 1,385 ms for t16v3; worker time per matchup 3,971 s vs 3,873 s (+2.5%). Same
-architecture and shapes as t16v3, so served float64 cost matches Release 19.
+for c01vm against 5.33 / 29.73 / 1,385 ms for t16v3; worker time per matchup 3,971 s vs 3,873 s (+2.5%). These are
+float32 arena latencies of the fast seat only. c01vm has the same architecture and tensor shapes as t16v3, so each
+served float64 forward should cost about the same as Release 19's, but decision counts and tail latencies can differ
+and served float64 latency was not measured for Release 20.
 
 **Precision.** As for Release 19: the confirmation ran float32 Accelerate on the fast seat; the daemon serves the stock
 construction at float64. The admission found float64 and float32 traces identical on 8 native self-play games per seat
