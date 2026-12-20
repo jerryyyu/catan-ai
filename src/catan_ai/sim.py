@@ -40,10 +40,12 @@ class GameResult:
         }
 
 
-def play_game(policy_names: list[str], seed: int, max_turns: int = 2000) -> GameResult:
+def play_game(policy_names: list[str], seed: int, max_turns: int = 2000, *,
+              public_discards: bool = False) -> GameResult:
     if len(policy_names) != 4:
         raise ValueError("four policy names are required")
-    game = Game.new([f"{name}-{seat}" for seat, name in enumerate(policy_names)], seed)
+    game = Game.new([f"{name}-{seat}" for seat, name in enumerate(policy_names)], seed,
+                    public_discards=public_discards)
     policies = [make_policy(name, seed * 17 + seat + 1) for seat, name in enumerate(policy_names)]
     decisions = 0
     decision_seconds = [[] for _ in range(4)]
