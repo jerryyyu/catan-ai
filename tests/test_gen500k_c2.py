@@ -118,3 +118,18 @@ def test_perf_options_default_off_and_set_per_game():
     src = (ROOT / 'scripts' / 'onpolicy_rows.py').read_text()
     assert rp.OPTIONS == {'view_context': False}
     assert "vpto_perf_record_priors.OPTIONS['view_context'] = bool(perf.get('view_context'))" in src
+
+
+def test_r20_record_seat_is_release_20s_own_definition():
+    """The generator is Release 20 as served (scripts/openhex_daemon.py ``--release r20``): the same value stem, the
+    same planner base and the same counted R14 bridge policy; only the record planner (#571) wraps it."""
+    import openhex_daemon as daemon
+    from value_swap_seat import FACTORY_BASES, R14_BASE
+    raw = json.loads(DECL.read_text())
+    stem = raw['selected_seat'].rsplit(':', 1)[1]
+    assert stem == daemon.LADDER_VALUE_SWAP['r20']
+    assert FACTORY_BASES['make_r16_vp_to_v3_seat'] == daemon.LADDER_SWAP_BASE['r20']
+    assert daemon.LADDER_SEATS['r20'][0] == R14_BASE
+    src = (ROOT / 'scripts' / 'vpto_perf_v3.py').read_text()
+    assert "make_planner(arg, rng, dtype, base=FACTORY_BASES['make_r16_vp_to_v3_seat'])" in src
+    assert 'policy_seat(R14_POLICY' in (ROOT / 'scripts' / 'vpto_perf_record_priors.py').read_text()
