@@ -34,6 +34,10 @@ def _fold(hands, event):
 def resource_estimates(events):
     """Card-counted hands from public history: a left fold over ``events``.
 
+    An event's ``resource_deltas`` fold exactly; a steal or discard without them (hidden from this
+    viewer) moves one card's worth proportionally. Under ``Game.public_discards`` (the OpenHex rule)
+    every discard carries its ``resource_deltas``, so discards fold exactly for every viewer.
+
     Performance only: when ``events`` extends a sequence seen before — every folded
     event is the identical object, in order (``Game.observed_view_events`` returns
     read-only shared events) — the fold resumes from the stored state instead of

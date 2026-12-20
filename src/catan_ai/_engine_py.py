@@ -378,6 +378,10 @@ class Game:
     trade_offer: dict | None = None
     events: list[dict] = field(default_factory=list)
     record_events: bool = True
+    # Rules flag (OpenHex rule): a discard's card is public. OpenHex emits one ``resourcesDiscarded``
+    # event with the discarded cards and its per-seat event filter keeps them for every seat. Off (the
+    # original rules, every recorded game): only the discarder sees which card it discarded.
+    public_discards: bool = False
 
     def clone(self, *, copy_rng: bool = False, copy_events: bool = False, copy_seats=None) -> "Game":
         """Fast shallow-board clone for search/planning without ``copy.deepcopy`` or RNG copy overhead."""
@@ -420,6 +424,7 @@ class Game:
         result.trade_offer = deepcopy(self.trade_offer) if self.trade_offer is not None else None
         result.events = self.events.copy() if copy_events else []
         result.record_events = self.record_events
+        result.public_discards = self.public_discards
         if self.__dict__.get('_road_lengths_synced'):
             result._road_lengths_synced = True
         return result
@@ -458,7 +463,7 @@ class Game:
         return state
 
     @classmethod
-    def new(cls, names: list[str], seed: int) -> "Game":
+    def new(cls, names: list[str], seed: int, *, public_discards: bool = False) -> "Game":
         if len(names) != 4:
             raise ValueError("exactly four players are required")
         rng = random.Random(seed)
@@ -466,7 +471,8 @@ class Game:
         robber = next(i for i, tile in enumerate(board.tiles) if tile.resource == DESERT)
         deck = ["knight"] * 14 + ["victory_point"] * 5 + ["monopoly", "year_of_plenty", "road_building"] * 2
         rng.shuffle(deck)
-        game = cls(board, [Player(name) for name in names], rng, robber_tile=robber, deck=deck)
+        game = cls(board, [Player(name) for name in names], rng, robber_tile=robber, deck=deck,
+                   public_discards=public_discards)
         game._road_lengths_synced = True
         return game
 
@@ -626,6 +632,8 @@ class Game:
         kind = action['type']
         visible_action = _copy_action(action)
         if kind == 'discard':
+            # Under ``public_discards`` the card is published as public ``resource_deltas``; the action
+            # itself stays resource-free either way, so history tokens and encoders see the same action.
             visible_action.pop('resource')
         deltas = [{_RESOURCE_NAME[r]: p.resources[r] - old[r] for r in RESOURCES
                    if p.resources[r] != old[r]} for p, old in zip(self.players, before)]
@@ -636,7 +644,7 @@ class Game:
                   'turn_owner': (self.trade_offer['owner'] if self.trade_offer else
                                  self.robber_actor if self.phase == 'discard' else self.current)}
         private = {}
-        if kind in {'discard', 'steal'}:
+        if kind == 'steal' or (kind == 'discard' and not self.public_discards):
             informed = {seat}
             if kind == 'steal':
                 informed.add(action['victim'])
