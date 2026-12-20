@@ -81,6 +81,20 @@ registered (no OpenHex upload until we beat GoodSettler) and the default ladder 
 `--release r18`. Releases 15, 16, R16-VP, 18 and 19 are the opt-in seats; solo games stay on Release 13. See
 [Release 19](AI_POLICIES.md#release-19).
 
+**Current production release: Release 20** (owner promotion 2026-12-19 ~23:45 ET, "Let's promote and update
+documentation", on the confirmation PASS #630). Release 20 is Release 19 with only its value net changed: the local
+c01vm export (`scripts/value_swap_seat.PINS_V3`, npz 4d53cac2…; never committed) in place of t16v3 at every value-net
+use. c01vm is t16v3 warm-started and trained one epoch on 59.4M cycle-1 rows with auxiliary final-VP-margin and
+finishing-rank heads (#625); only the win head is served. Confirmation vs Release 19 at the 3× accel GoodSettler table
+on 7,872 fresh seeds × 4 rotations (62,976 games): 16.92% vs 16.11%, **+0.81 pp, LCB +0.35** (bar point > 0 and LCB > 0
+at one-sided α .05; Jerry's 2026-12-19 GS-table rule, no +1 pp point bar); p95 30.4 ms; 0 rejected actions, crashes or
+truncations (verdict sha256 e77baa25…). Disclosed: the earlier DEV #628 had c01vm at +0.71 pp, LCB −0.47 (α .05/3),
+a FAIL on its +1.0 pp bar that stands, and #624 had the aux-free c01v at −0.81 pp (FAIL). It is served by
+`scripts/openhex_daemon.py --release r20` (opt-in, non-strict counted bridge, float64). **The OpenHex ladder is not
+changed:** the default ladder seat stays `--release r14` and `catanai-r14` keeps playing; no bot is registered for
+Releases 15–20, and adding or renaming a ladder bot needs Jerry's separate approval. Rollback is `--release r19`. Solo
+games stay on Release 13. See [Release 20](AI_POLICIES.md#release-20).
+
 ## Previous solo default
 
 - **Policy:** `planner_pv2_tiles_va_p1_oh_et_t12s` (P1+E+T+t12s) for new solo web and API games, promoted by the owner
