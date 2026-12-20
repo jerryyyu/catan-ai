@@ -49,7 +49,7 @@
     "seed": 25065536,
     "games": 8,
     "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles, run by admission and --admit-only): all five seats play 8 seeded native self-play games under float64 NumPy and float32 Accelerate (the closer/dc seats via r20_closer_dc.traces, the head-beam seat via vpto_head_beam.traces, the control via vpto_perf_v3.traces); identical traces or admission refuses (strict: no near-tie opt-in). Each is then built float32, attested and sealed into admission.tiles. Seeds 25,065,536-25,065,543: adjacent to and disjoint from the arena block.",
-    "preflight": "PENDING (an --admit-only on the merged code before arming; recorded here before the waiters are armed)."
+    "preflight": "--admit-only on Ultra 2026-12-20 10:41-11:01 ET (cython_run, CATAN_TILES_ACCEL=1, nice 15, one process, single-thread math, during the cycle-2 data generation; local tree ~/Projects/screen-combo-pre = origin/main 2840ee0 + #634 @8a028b13 + #635 @98b68b7d (pre-HOLD-fix) + this PR, prepared by prepare_screen_clone --from ~/Projects/screen-c01vmC, c01 head/trunk sha-verified): rc 0 in 1,186 s, peak RSS 2.59 GB; all five seats float64 == float32 traces on seeds 25,065,536-25,065,543 (differing_seeds [] each, strict); D sealed u158_loaded false; power joint A-C 0.8015 (each 0.9289), D 0.8219 at its own alpha (admission.power_outside_family). No game played. #635 is being fixed after a Codex HOLD (closer knight continuation), so the qualification is REPEATED on the merged main before the waiters are armed; the arena's own admission repeats it again before any game."
   },
   "goodsettler_accel_runtime": {
     "binary_sha256": "7602641203b7fe9ce372a3a79c40401eb80a80ae5f6a3f2b1f49024cb6692981",
