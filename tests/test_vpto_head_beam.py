@@ -78,14 +78,15 @@ def test_arena_routes_the_head_beam_seats():
 
 # ------------------------------------------------------------------------------------------------ native
 def _native_ready():
+    import importlib.util
     from scripts import vpto_head_prior as hp
-    return (os.environ.get('CATAN_ENGINE') == 'cython'
+    return (os.environ.get('CATAN_ENGINE') == 'cython' and importlib.util.find_spec('torch') is not None
             and all((hp.ROOT / rel).exists() for rel in hp.PINS)
             and (ROOT / f'{STEM}.npz').exists() and (ROOT / 'checkpoints' / 'u158.npz').exists()
             and hb.PRIOR_SCALE is not None)
 
 
-native = pytest.mark.skipif(not _native_ready(), reason='requires CATAN_ENGINE=cython, the local pinned c01h '
+native = pytest.mark.skipif(not _native_ready(), reason='requires CATAN_ENGINE=cython, torch, the local pinned c01h '
                             'checkpoints, value-c01vm, u158 and the calibration constants')
 
 
