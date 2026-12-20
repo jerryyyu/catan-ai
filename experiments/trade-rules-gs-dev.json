@@ -1,0 +1,308 @@
+{
+  "kind": "openhex-arena",
+  "name": "trade-rules-gs-dev",
+  "role": "dev",
+  "role_note": "role 'dev' is the arena's mechanism for a gated, admitted, power-checked declaration (tools/openhex/arena.py refuses gates under any other role; scripts/openhex_arena.bind_tiles admits float32 only for it). The stage is a DEV strength screen at the GoodSettler table: fresh seeds disjoint from every declared block, a fixed bar declared before any game, one run, no re-test without a new owner decision.",
+  "status": "ready",
+  "status_note": "Declared for Codex review; runs on Ultra (28 workers) from a tmux waiter (qwait-trA) that fires only after the running vt3-gs-dev screen ends (runs/vt3-gs-dev-v1/verdict.json in ~/Projects/screen-vt3, or 'QUEUE STOPPED' in its queue log) and after the Mini gate (qwait-trA-gate) confirms Codex PASS on the head, green CI, no hold and the main/CONTRACT pins (Jerry pre-approved declared screens). Float32 Accelerate, strict trace qualification (no near-tie opt-in). The arena refuses any status but 'ready'. Not run.",
+  "stage": "DEV screen (paired OpenHex arena STRENGTH check at the GoodSettler table, accel backend), family of three cumulative trade/expansion rule variants of Release 19: the fast v3 seat on t16v3 with rule set A, A+B and A+B+C (scripts/vpto_trade_rules.py, each an explicit seat factory) vs the same seat with no rule (Release 19 as served, #517 fast path), one shared control, each arm identical to the control except for its rules, each as one seat against three qualified C++ Accelerate GoodSettler seats",
+  "declared": "2026-12-19, before any arena game of this declaration. No gated game with a trade-rules seat has been played; the only games with these seats are the descriptive 64-game-per-arm smoke below (seeds 23808200-23808263, rule fire counts and health only, win shares not read for any decision). The bar, power, family and seeds were fixed before any screen game.",
+  "amendments": [],
+  "decision": "Coordinator 2026-12-19, from the expansion diagnosis (R19 vs GoodSettler, 30,000 GS-table games + 2,458 shadowed games): screen three cumulative rule variants that keep lumber and brick in R19's hand while it expands (A), stop the served-first end-of-turn offer from pre-empting the ranked planner (B) and add the one-road-to-a-spot step (C), as a family of three against R19 as served at the GS table on Ultra after vt3-gs-dev. All three are screened; none is selected or dropped on other evidence.",
+  "dev_evidence": {
+    "diagnosis": "2026-12-19 expansion diagnosis (scratch clone at ce88066; analysis only): at gs3 tables (18,000 games, 1 R19 vs 3 GS, 0 truncated) R19 wins 16.6% vs GS 27.8%, reaches its 3rd settlement at median turn 29 vs 24 and builds 4.30 vs 5.35 roads per game. Per seat-game, player trades net R19 -1.28 lumber and -0.83 brick (+1.22 ore, +0.43 grain) while GS nets +0.43 lumber and +0.28 brick. R19 makes 39.2 trade offers per game vs GS 10.5. The served-first gate (purchase_scoring.py:121-127 -> openhex_tuned.py:446-462, R2+R3) returns the heuristic end-of-turn offer unranked on 41.8% of R19's action decisions; 51.8% of R19's offers give lumber or brick and 49.0% (18.7 per game) do so while expansion is live (the A definition).",
+    "measured_change_rates": "Re-deciding R19's own chair on 1,968 GS-table games (logged move reproduced 92.9%): A changes the content of ~18.7 offers per game; B: the ranked planner acts instead on 9.5% of offer decisions (3.14 per game: bank trade 5.3%, road 2.2%, dev plays 2.5%), 1.54 per game of those offers give away lumber/brick the ranked planner wanted to spend; C: 0.80 turn ends per game with a road affordable, a settlement not and an open spot one road away.",
+    "prior_gs_table_reads": "c01v-gs-dev (#624, same control, same table): FAIL, point -0.81 pp. No rule-level change of R19 has been screened at the GS table before.",
+    "gs-accel-qualification (#564)": "Binary 7602641203b7fe9c... PASS (tools/openhex/goodsettler_accel_qualified.json, verdict 278a1ce39fc1bcc8...): parity 0/1,024 divergent, equivalence +0.00 pp, TOST 90% CI [-0.51, +0.51] pp; Release 18 (make_r16_vp_to_seat on t15c) won 0.1543 of 4,096 games against 3x accel and against 3x PyTorch GS (seeds 18904096+1024 x 4 rotations)."
+  },
+  "rules": {
+    "code": "scripts/vpto_trade_rules.py (TradeRulesMixin in front of the fast v3 planner class; rule set from the seat factory; the empty set is the stock seat move for move)",
+    "expansion_live": "We have < 5 settlements on the board and some open spot (openhex_tuned.open_spots: empty and the distance rule) is reachable: openhex_tuned.road_distances 1 or 2, or 0 with one of our roads touching it. The diagnosis' definition (shadow2/pass2_agg: S < 5 and a legal settlement or an open spot at 0-2 roads).",
+    "A": "Keep lumber and brick while expanding. While expansion_live: (i) the TO ranked offers lose every offer whose give side holds lumber or brick, so the end-of-turn step sends the best remaining offer or ends the turn; (ii) at a trade_response (an offer or a counter) an accept that would give lumber or brick becomes a reject. A decline is never turned into an accept.",
+    "B": "Rank before offering. When the move (after A) is an offer_trade, ask the ranked planner (_pick, memoized per decision); if its pick is non-empty and its first move is legal, play that move and withdraw the offer (the turn's offer bookkeeping _oh_turn/_oh_made/last_offer_turn restored; a knight/road-building plan followed as DevCardMixin does). A pick of end_turn (empty) or none keeps the offer.",
+    "C": "Road toward a spot one road away. When the move (after A, B) is end_turn or offer_trade, we have < 5 settlements, the hand pays a road (>= 1 brick and 1 lumber) but not a settlement, and an open spot is exactly one road away (road_distances 1), build the legal road touching the best such spot (openhex_tuned.spot_values: pips + 1 per resource type we do not produce; ties by lowest vertex, then edge).",
+    "information": "Every rule reads only the decision's Observation: our own hand, public pieces, the board and the legal actions. No rule reads the card-counted world or another seat's hand (Observation holds None for them; tests/test_vpto_trade_rules.py).",
+    "legality": "Offers are still built by the TO step and answers chosen from the legal accept/reject pair; B plays only a move in the decision's legal actions; C only a legal build_road. The engine (Game.apply natively, the OpenHex reference via the counted bridge in the arena) applies every move.",
+    "counters": "Each trade-rules seat appends one {'decision': 'trade_rules', 'trade_rules': {...}} record per game to its bridge diagnostics (descriptive only, never gating): action/answer decisions, live decisions, a_offer_changed (end-of-turn steps whose offer A changed), a_offers_dropped, a_reject, a_guard (offers A missed: expected 0), b_checked, b_replaced, c_road.",
+    "smoke": {
+      "seeds": "23808200-23808263, one game per seed at rotation seed % 4 (16 per position), 1 trade-rules seat vs 3x accel GS, Mini, Cython, float32 Accelerate, 3 processes; descriptive only (fire counts and health; win shares not used)",
+      "A": {
+        "games": 64,
+        "healthy": 64,
+        "rejected": 0,
+        "fallbacks": 0,
+        "action_decisions_per_game": 59.8,
+        "live_share_of_action_decisions": 0.903,
+        "A_offer_changed_per_game": 21.41,
+        "A_reserve_offers_dropped_per_game": 92.66,
+        "A_accepts_turned_reject_per_game": 1.73,
+        "A_guard_total": 0,
+        "answers_per_game": 11.17,
+        "sec_per_game_median": 1.8
+      },
+      "AB": {
+        "games": 64,
+        "healthy": 64,
+        "rejected": 0,
+        "fallbacks": 0,
+        "action_decisions_per_game": 57.9,
+        "live_share_of_action_decisions": 0.926,
+        "A_offer_changed_per_game": 21.22,
+        "A_reserve_offers_dropped_per_game": 90.89,
+        "A_accepts_turned_reject_per_game": 1.69,
+        "A_guard_total": 0,
+        "answers_per_game": 10.78,
+        "sec_per_game_median": 1.9,
+        "B_offer_moves_checked_per_game": 26.02,
+        "B_replaced_per_game": 1.22,
+        "B_replaced_share_of_checked": 0.047
+      },
+      "ABC": {
+        "games": 64,
+        "healthy": 64,
+        "rejected": 0,
+        "fallbacks": 0,
+        "action_decisions_per_game": 59.5,
+        "live_share_of_action_decisions": 0.913,
+        "A_offer_changed_per_game": 21.27,
+        "A_reserve_offers_dropped_per_game": 87.27,
+        "A_accepts_turned_reject_per_game": 1.78,
+        "A_guard_total": 0,
+        "answers_per_game": 10.94,
+        "sec_per_game_median": 1.95,
+        "B_offer_moves_checked_per_game": 27.2,
+        "B_replaced_per_game": 1.12,
+        "B_replaced_share_of_checked": 0.041,
+        "C_road_per_game": 1.25
+      }
+    }
+  },
+  "hypothesis": "For each arm a in {A, AB, ABC} separately: at the GoodSettler table (3x the qualified accel GS seat), Release 19's fast seat with rule set a wins at least +1.0 pp more often than the same seat with no rule (paired, one-sided LB > 0 at alpha .05/3).",
+  "candidate": {
+    "A": "plugin:scripts.vpto_trade_rules:make_r16_vp_to_v3_trade_a_seat:checkpoints/value-t16v3 (A (keep lumber and brick while expanding: no offer or acceptance that gives lumber or brick while < 5 settlements and an open spot is reachable))",
+    "AB": "plugin:scripts.vpto_trade_rules:make_r16_vp_to_v3_trade_ab_seat:checkpoints/value-t16v3 (A + B (B: rank before offering: an end-of-turn offer only when the ranked planner itself picks end_turn))",
+    "ABC": "plugin:scripts.vpto_trade_rules:make_r16_vp_to_v3_trade_abc_seat:checkpoints/value-t16v3 (A + B + C (C: at a turn end, with a road affordable and a settlement not, build the road to an open spot one road away))"
+  },
+  "control": "plugin:scripts.vpto_perf_v3:make_r16_vp_to_v3_fast_seat:checkpoints/value-t16v3 (Release 19 on the #517 fast path; decision-identical to the served Release 19 seat, docs/results/V3_FAST_PARITY.json)",
+  "policy_identity_note": "All four seats build the same fast v3 planner on checkpoints/value-t16v3 (vpto_perf_v3.make_fast_planner; _swap_seat maps each to base planner_hybrid_158k_d12_ta_value_vh_to_vplace). The three arms recompose it with TradeRulesMixin (vpto_trade_rules.make_trade_planner, rule set A / AB / ABC from the factory name; openhex_arena TRADE_V3_MODULE) and rebind the v3 net's per-decision choose wrapper to the recomposed class; admission_identity and the sealed tiles identity carry 'trade_rules: trade-rules-v1: <set>'. bind_tiles qualifies each seat on its own float64/float32 traces (vpto_trade_rules.traces) and attests its own build. Code: origin/main + this PR (scripts/vpto_trade_rules.py, its arena routing in scripts/openhex_arena.py; no src/ change, no weights).",
+  "bridge": {
+    "choice": "the qualified C++/Accelerate GoodSettler backend (tools/openhex/goodsettler_accel.py, #481), binary 7602641203b7fe9c... (docs/SCREEN_LAUNCH.md section 4). One backend for both arms; never mixed.",
+    "seat": "plugin:tools.openhex.goodsettler_accel:make:uniform. Results are labelled as against the accel backend of the offline GoodSettler approximation (binary sha256 7602641203b7fe9ce372a3a79c40401eb80a80ae5f6a3f2b1f49024cb6692981), citing the qualification verdict 278a1ce39fc1bcc8... next to this receipt; not the live bot."
+  },
+  "family": {
+    "multiplicity_note": "Family of three: the F-gs-A, F-gs-AB and F-gs-ABC gates, each LCB one-sided at alpha .05/3 (Bonferroni; analysis.alpha, arena.check_power multiplicity), all against the shared control gs-r19 on the same seeds. The arms are cumulative (AB contains A, ABC contains AB) and are each read against the control only; no arm-vs-arm comparison gates. Every arm is screened; none is selected or dropped on any other evidence. Win-share reports and rule counters are descriptive and never gate.",
+    "siblings": [
+      "trade-rules-gs-dev:A",
+      "trade-rules-gs-dev:AB",
+      "trade-rules-gs-dev:ABC"
+    ]
+  },
+  "multiplicity": 3,
+  "seeds": [
+    23800000,
+    2048
+  ],
+  "seed_check": "After git fetch origin 2026-12-19: scripts/check_seed_blocks.py 23800000 23808299 (every remote ref, 641 declared intervals): 0 overlaps, rc 0. The block covers the arena seeds 23800000-23808191 (2,048 x 4 rotations), the tiles qualification block 23808192-23808199 and the descriptive smoke 23808200-23808263. It avoids 23.0M-23.5M (the parked tranche), 23.6M (c01h-gs-dev, #627) and 23.70M-23.71M (vt3-gs-dev, #628), and lies far below the learning loop's reservation 40,000,000-49,999,999 (experiments/loop/seed-plan.json). screen_launch's seeds guard reruns the widened scan at launch.",
+  "tiles_dtype": "float32",
+  "tiles_accel": true,
+  "tiles_qualification": {
+    "seed": 23808192,
+    "games": 8,
+    "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles, run by admission and --admit-only): all four seats (the three trade-rules seats on their own traces, vpto_trade_rules.traces, and the fast control seat, vpto_perf_v3.traces, all on checkpoints/value-t16v3) play 8 seeded native self-play games under float64 NumPy and float32 Accelerate; identical traces or admission refuses (strict: no near-tie opt-in). Each is then built float32, attested and sealed into admission.tiles. Seeds 23808192-23808199: adjacent to and disjoint from the arena block.",
+    "preflight": "--admit-only on the Mini 2026-12-19 19:10-19:18 ET (cython_run, CATAN_TILES_ACCEL=1, nice 10, single-thread math, lockf review lock, the PR tree before commit): rc 0 in 470 s, peak RSS 2.43 GB; all four seats float64 == float32 traces (differing_seeds [] each); sealed identities carry trade_rules 'trade-rules-v1: A', 'A+B', 'A+B+C'; joint power 0.8141. No game played. The arena's own admission repeats this before any game."
+  },
+  "goodsettler_accel_runtime": {
+    "binary_sha256": "7602641203b7fe9ce372a3a79c40401eb80a80ae5f6a3f2b1f49024cb6692981",
+    "source_sha256": "1aa679051fced52b59e7b12f898f4224fca43d9b57acc29b896fc991a691b5a8",
+    "purpose": "screen",
+    "qualification": "tools/openhex/goodsettler_accel_qualified.json (PASS, verdict_sha256 278a1ce39fc1bcc8a09aaf2c0bf5980cdf1fbd829e26cee2a80c503047817f7b)",
+    "rule": "scripts/openhex_arena.admit_goodsettler_accel: argument 'uniform' only, opponents only; this process's accel runtime must report backend accel-fp32, one thread, Accelerate linked, the declared binary and source sha256 and the pinned GoodSettler source, weights and config, and the binary must have a PASS record, or admission refuses. The identity is sealed as admission.policies[<spec>].goodsettler_accel and checked at every accel position of every game (check_goodsettler_rows)."
+  },
+  "max_actions": 5000,
+  "ladder_config": {
+    "victory_points": 10,
+    "discard_limit": 7,
+    "num_players": 4,
+    "robber_mode": "normal",
+    "dice_mode": "random"
+  },
+  "fields": {
+    "F-gs-A": "3x accel GoodSettler (plugin:tools.openhex.goodsettler_accel:make:uniform, qualified binary 7602641203b7fe9c...): gs-A vs gs-r19, PRIMARY, gated; our seat rotates through all four turn-order positions on every seed.",
+    "F-gs-AB": "3x accel GoodSettler (plugin:tools.openhex.goodsettler_accel:make:uniform, qualified binary 7602641203b7fe9c...): gs-AB vs gs-r19, PRIMARY, gated; our seat rotates through all four turn-order positions on every seed.",
+    "F-gs-ABC": "3x accel GoodSettler (plugin:tools.openhex.goodsettler_accel:make:uniform, qualified binary 7602641203b7fe9c...): gs-ABC vs gs-r19, PRIMARY, gated; our seat rotates through all four turn-order positions on every seed."
+  },
+  "artifacts": {
+    "value_t16v3": {
+      "stem": "checkpoints/value-t16v3",
+      "npz_sha256": "eaee89ebbf4c752d225b81736cd5b0549e16aaef57bfa03895d2b4d0b65f27be",
+      "meta_sha256": "f702b8c4d0184396b6dc8226d50f354da46cd314cddb0d5d89633a0503bc8c2a"
+    },
+    "value": {
+      "stem": "checkpoints/value-t15c",
+      "npz_sha256": "e4781540472d6ea5e830e7102cd00ebe7688455c78af0157fd9269680ebee5a9",
+      "meta_sha256": "745958bcd440dd44420fc6a1c473c6c46c57ec639027918ef41413d1e0a77a96"
+    },
+    "r13": {
+      "stem": "checkpoints/u158",
+      "npz_sha256": "0f60c29f02fcf25a9c4444062bb6394ca7e14bf879ae4e3652a20c18e653c7b4",
+      "meta_sha256": "00453f286a71ed2fb2d01a4b2bac16487a4b6b763ea1414fc328ed5c0092181a"
+    }
+  },
+  "matchups": [
+    {
+      "name": "gs-A",
+      "candidate": "plugin:scripts.vpto_trade_rules:make_r16_vp_to_v3_trade_a_seat:checkpoints/value-t16v3",
+      "opponents": [
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform"
+      ]
+    },
+    {
+      "name": "gs-AB",
+      "candidate": "plugin:scripts.vpto_trade_rules:make_r16_vp_to_v3_trade_ab_seat:checkpoints/value-t16v3",
+      "opponents": [
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform"
+      ]
+    },
+    {
+      "name": "gs-ABC",
+      "candidate": "plugin:scripts.vpto_trade_rules:make_r16_vp_to_v3_trade_abc_seat:checkpoints/value-t16v3",
+      "opponents": [
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform"
+      ]
+    },
+    {
+      "name": "gs-r19",
+      "candidate": "plugin:scripts.vpto_perf_v3:make_r16_vp_to_v3_fast_seat:checkpoints/value-t16v3",
+      "opponents": [
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform"
+      ]
+    }
+  ],
+  "analysis": {
+    "alpha": 0.016666666666666666,
+    "variance_floor": 0.25
+  },
+  "pairing": "scripts/openhex_arena.py --verdict: seed-clustered paired normal per field (gs-<arm> vs the shared gs-r19), one-sided alpha .05/3, SD floor .25, identical seeds, lineups, source and backend; clean tree required (gate_eligible)",
+  "gates": [
+    {
+      "field": "F-gs-A",
+      "candidate": "gs-A",
+      "control": "gs-r19",
+      "min_lcb": 0.0,
+      "min_point": 0.01,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.02,
+      "planning_sigma": 0.248,
+      "meaning": "A ARM GATE (R19 fast seat with trade rules A vs with none) in F-gs-A: paired point lift >= +1.0 pp and paired LCB > 0 at one-sided alpha .05/3, 0 rejected actions, per-decision p95 <= 2 s."
+    },
+    {
+      "field": "F-gs-AB",
+      "candidate": "gs-AB",
+      "control": "gs-r19",
+      "min_lcb": 0.0,
+      "min_point": 0.01,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.02,
+      "planning_sigma": 0.248,
+      "meaning": "AB ARM GATE (R19 fast seat with trade rules A+B vs with none) in F-gs-AB: paired point lift >= +1.0 pp and paired LCB > 0 at one-sided alpha .05/3, 0 rejected actions, per-decision p95 <= 2 s."
+    },
+    {
+      "field": "F-gs-ABC",
+      "candidate": "gs-ABC",
+      "control": "gs-r19",
+      "min_lcb": 0.0,
+      "min_point": 0.01,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.02,
+      "planning_sigma": 0.248,
+      "meaning": "ABC ARM GATE (R19 fast seat with trade rules A+B+C vs with none) in F-gs-ABC: paired point lift >= +1.0 pp and paired LCB > 0 at one-sided alpha .05/3, 0 rejected actions, per-decision p95 <= 2 s."
+    }
+  ],
+  "bar_justification": "Declared 2026-12-19 before any screen game: the standard DEV bar of the GS-table screens (c01v-gs-dev, c01h-gs-dev, vt3-gs-dev, r19-h2-gs-dev: point >= +1.0 pp, LB > 0), per arm, with the LCB at alpha .05/3 for the family of three. Fixed now and never changed after any result.",
+  "reported": [],
+  "win_share_report": {
+    "rule": "Reported for all four arms (gs-A, gs-AB, gs-ABC, gs-r19), descriptive only, never gating: the raw win share of our seat over all 8,192 games of the arm with (i) a seed-clustered 95% normal CI (per-seed mean over the 4 rotations, SD over the 2,048 seeds) and (ii) a Wilson 95% interval over games, each set beside Jerry's 25% upload bar. Computed from the sealed receipts' per_game rows (winner == our seat; truncated games count as non-wins and are counted separately).",
+    "upload_bar": 0.25,
+    "claim_rule": "Any statement about the 25% bar names the accel backend and binary 7602641203b7fe9c... and cites the qualification verdict 278a1ce39fc1bcc8... next to this receipt (docs/SCREEN_LAUNCH.md section 4). This is a DEV measurement against the offline approximation, not an upload decision."
+  },
+  "rule_counter_report": "Reported for the three arms, descriptive only, never gating: per game means of the trade_rules counters (a_offer_changed, a_reject, b_replaced, c_road, live share of action decisions) from the sealed receipts' diagnostics, and a_guard (must be 0 in every game; a nonzero count is reported as a rule defect beside the verdict, which stands as computed).",
+  "gate_rule": "Each arm is judged on its own gate: A PASSES iff verdict.gates['F-gs-A'].pass, AB iff verdict.gates['F-gs-AB'].pass, ABC iff verdict.gates['F-gs-ABC'].pass. The verdict's overall 'verdict' field is PASS only when all three pass and is NOT the per-arm reading. If more than one arm passes, none is ranked above another by this screen (a choice between passing arms, or a reading of B or C on their own, needs a new owner decision). The win-share and counter reports never gate. Fixed now, never changed after any result. One run; no re-test without a new owner decision.",
+  "power": {
+    "power": 0.8,
+    "alternative_effect": 0.02,
+    "planning_sigma": 0.248,
+    "gates": {
+      "F-gs-A": {
+        "alternative": 0.02,
+        "planning_sigma": 0.248,
+        "pass_probability_at_2048": 0.9338,
+        "pass_probability_at_+0.015": 0.7231,
+        "pass_probability_at_bar_+0.01": 0.3743,
+        "pass_probability_at_zero": 0.016,
+        "point_threshold_at_2048": 0.01176
+      },
+      "F-gs-AB": {
+        "alternative": 0.02,
+        "planning_sigma": 0.248,
+        "pass_probability_at_2048": 0.9338,
+        "pass_probability_at_+0.015": 0.7231,
+        "pass_probability_at_bar_+0.01": 0.3743,
+        "pass_probability_at_zero": 0.016,
+        "point_threshold_at_2048": 0.01176
+      },
+      "F-gs-ABC": {
+        "alternative": 0.02,
+        "planning_sigma": 0.248,
+        "pass_probability_at_2048": 0.9338,
+        "pass_probability_at_+0.015": 0.7231,
+        "pass_probability_at_bar_+0.01": 0.3743,
+        "pass_probability_at_zero": 0.016,
+        "point_threshold_at_2048": 0.01176
+      }
+    },
+    "joint_pass_probability_at_alternative": 0.8141,
+    "joint_pass_probability_at_alternative_sigma_0.236": 0.8387,
+    "joint_pass_probability_at_alternative_sigma_0.30": 0.5373,
+    "per_arm_power": {
+      "+1.5pp": 0.7231,
+      "+2pp": 0.9338
+    },
+    "required_seeds_for_0.8_at_alternative": 2003,
+    "sizing": "2,048 seeds (32 x 64). Per arm at alpha .05/3: point threshold +1.176 pp (the LCB binds: 2.128 x .25 / sqrt(2048)); pass probability 0.9338 at +2 pp and sigma .248. arena.check_power multiplies the three gates: joint 0.8141 at +2 pp (the exact minimum for 0.8 is 2,003 seeds; 1,984 give 0.7941, refused). 4 matchups x 2,048 x 4 rotations = 32,768 games.",
+    "alternative_source": "+2 pp, the project's standard GS-table planning alternative (r19-gs-table, gs-table-t18, r19-h2-gs-dev, c01v-gs-dev, c01h-gs-dev, vt3-gs-dev). The diagnosis' single-arm suggestion (1,024 seeds) is resized here for the family of three.",
+    "planning_sigma_source": "0.248: the paired per-seed SD measured on c01v-gs-dev (#624) with this exact control seat (per-seed mean over 4 rotations of gs-c01v minus gs-t16v3, SD over 1,024 seeds = 0.2477, from the sealed receipts), as c01h-gs-dev (#627) and vt3-gs-dev (#628) declared; the arena's 0.25 floor still sets the LCB threshold.",
+    "method": "catan_ai.power.family_pass_probability, paired_normal, three gates, multiplicity 3 (alpha .05/3), gates {minimum_paired_win_lift 0.01, minimum_paired_lcb 0} at true lift 0.02 per arm, sigma 0.248, variance floor .25; enforced at admission by tools/openhex/arena.check_power (joint over the three gates)"
+  },
+  "precision": "float32 on Apple Accelerate in all four of our seats: the encoder-v3 value net t16v3 on the native kernel catan_ai._tiles_accel_v3, the P1 placement net on catan_ai._tiles_accel, including the vplace rollout batches and the trade-answer and trade-offer value batches. Bound by this declaration (tiles_dtype/tiles_accel), qualified by the matched trace control for each plugin seat and attested in admission and each worker. The Release 13 joint policy prior (torch) is unchanged. The GoodSettler seats run the qualified accel-fp32 forward (one thread). Candidates and control share precision and backend.",
+  "transfer_check": "Arena results are OpenHex-bridge results against the accel backend of the offline GoodSettler approximation; no native or live-bot transfer check is run by this declaration. Whether one is needed is Jerry's call.",
+  "admission": {
+    "enforced_by": "scripts/openhex_arena.py -> bind_tiles, admit_goodsettler_accel, then tools/openhex/arena.admit on the lineups without the GoodSettler opponents (rc 2 on refusal)",
+    "checks": "artifacts.value_t16v3 matches checkpoints/value-t16v3 (also value_swap_seat.PINS_V3), artifacts.value matches checkpoints/value-t15c (installed for cython_run's bind; no seat serves it) and artifacts.r13 matches checkpoints/u158; all four seats build planner_hybrid_158k_d12 through devcard_planner.make (TA=value, VH arm to, ValuePlacementMixin), recomposed by vpto_perf_v3.fast_class; the three arms additionally by vpto_trade_rules.rules_class (rule set from the factory, any other factory refused by openhex_arena._swap_seat); the v3 kernel is sealed; the accel GoodSettler seat is admitted only as in goodsettler_accel_runtime; the seed count reaches power.power jointly over the three gates; bind_tiles qualifies and attests all four seats and seals each arm's trade_rules identity.",
+    "admit_only": "CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_arena.py --admit-only experiments/trade-rules-gs-dev.json",
+    "launch": "Two waiters, armed after Codex PASS and green CI. (1) Ultra tmux qwait-trA (~/.cache/catan-screen-launch/trade-rules-gs-dev/qwait-trA.sh, outside the tree): waits until ~/Projects/screen-vt3/runs/vt3-gs-dev-v1/verdict.json exists or ~/.cache/catan-screen-launch/vt3-gs-dev/queue.log has a 'QUEUE STOPPED' line (it never touches that tree or session); if tmux qwait-vt3 ends with neither, it stops with no game. Then it requires its screen tree ~/Projects/screen-trA (a clone detached at the PASS head) to be at the head, runs prepare_screen_clone, writes READY and blocks for GO/NOGO. (2) Mini tmux qwait-trA-gate: after READY, in a clean tree at the PASS head, requires the fresh PR head == the PASS head and every CI check green, then runs scripts/screen_launch.py guards --main <reviewed main> --contract <reviewed CONTRACT sha16> (head, clean, pr-head, holds, latest Codex verdict a PASS naming the head, fetch, main-contract, seeds; artifacts/peers/ram/admit are Ultra checks); all ok writes GO (head, main, contract) on Ultra, any refusal or drift writes NOGO and Ultra stops with no game. (3) On GO, Ultra runs screen_launch.py guards --main <GO main> --contract <GO contract> --min-ram-gb 40 --skip pr-head --skip verdict --skip admit (gh is not authenticated on Ultra; the Mini ran pr-head and verdict; the arena's own admission runs before any game), then, under a memory/disk guard (host), cython_run -- env CATAN_TILES_ACCEL=1 <uv python> scripts/openhex_arena.py (config) experiments/trade-rules-gs-dev.json --out runs/trade-rules-gs-dev-v1 --workers 28 --quiet (screen_launch.arena_command) at nice 10 with single-thread math, then the verdict below.",
+    "verdict": "python scripts/openhex_arena.py --verdict experiments/trade-rules-gs-dev.json runs/trade-rules-gs-dev-v1 --out runs/trade-rules-gs-dev-v1/verdict.json",
+    "local_install": "the launching tree needs checkpoints/u158, value-t15c, value-t16v3, value_tiles_va_t12s, value_tiles_va_p1 and value_tiles_va_t9 (npz + meta), the v3 kernel built in place (cython_run builds it), the local OpenHex reference (runs/external/openhex), the GoodSettler install (runs/external/good-settler) and the accel build in runs/goodsettler-accel-v1 (binary_sha256 7602641203b7fe9c...), or admission refuses (prepare_screen_clone installs them from ~/Projects/screen-h2).",
+    "host": "Ultra (30 cores, 96 GB), tmux qwait-trA, nice 10, 28 workers, only after vt3-gs-dev has ended (screen_launch's peers guard also refuses any arena or train_*.py process). Memory/disk guard (outside the launcher, scoped to the launcher's process tree): every 30 s it reads the memory pressure level, swap and free disk; on level >= 4 (critical), swap growth > 6 GB above the pre-run baseline or free disk < 25 GB it stops the tree rooted at the launcher's PID (literal PIDs, children first, SIGTERM) and logs why. Worker count does not change seeds or games."
+  },
+  "source": "Runs from a clean checkout of the commit carrying this declaration (gate_eligible requires a clean tree).",
+  "latency": {
+    "gate": "per-decision p95 <= 2000 ms for each gated candidate (arena.verdict)",
+    "reference": "c01v-gs-dev (#624), the control seat at the accel GS table (Mini, 3 workers, Cython, float32 Accelerate): p95 23.4 ms per decision, 0 rejected. B adds one memoized ranked pick on offer decisions the served-first gate used to skip; the smoke (rules.smoke) times whole games per arm."
+  },
+  "cost": "4 matchups x 2,048 seeds x 4 rotations = 32,768 games.",
+  "runtime": "Ultra x 28 workers, matchups back to back: r19-h2-gs-dev measured the R19 fast seat (this control) at 496.7 games/min at 28 workers on Ultra; the smoke ran the A, AB and ABC seats at a median 1.80, 1.90 and 1.95 s per game on the Mini (one process each), so B and C add about 5-8% per game. About 32,768 / 400 = 82 min of games plus about 10 min of admission (four seats qualified); about 1 h 30 min in all, about 3 h at half the rate.",
+  "limitations": "GoodSettler here is the accel backend of the offline approximation, not the live bot. Only the rules differ; the value net, menu and prior are Release 19's. The arms are cumulative, so B and C are measured only on top of A (and C on top of B); this screen does not isolate them. Out of the learning loop. The win-share and counter reports are descriptive. Three arms share one control, so their verdicts are correlated through the control's games.",
+  "consequence": "Per arm. PASS: that rule set is a measured GS-table lift on Release 19's seat (evidence for a held-out confirmation and for teaching the learned planner the same reserve; promotion is Jerry's call). FAIL: recorded as a result; no re-test without a new owner decision.",
+  "note": "Predeclared 2026-12-19 before any screen game."
+}
