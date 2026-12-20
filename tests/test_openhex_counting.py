@@ -38,14 +38,15 @@ def _choices(native, knights=False):
 class Matched:
     """A native Game and an OpenHex LocalTable on the same board, driven by the same moves."""
 
-    def __init__(self, seed, knights=False):
-        self.knights = knights
+    def __init__(self, seed, knights=False, public_discards=False):
+        self.knights, self.public_discards = knights, public_discards
         self.table = LocalTable(seed)
         self.board = self.table.static_board()['board']
         self.colors = self.table.colors
-        self.reads = [reader(self.table.client(c).get_events, self.colors, self.board, c) for c in self.colors]
+        self.reads = [reader(self.table.client(c).get_events, self.colors, self.board, c,
+                             public_discards=public_discards) for c in self.colors]
         self.table.client(self.colors[0]).enable_events()
-        self.game = Game.new(self.colors, seed)
+        self.game = Game.new(self.colors, seed, public_discards=public_discards)
         self.rng = random.Random(seed)
         self.bridge = Bridge()
         self.started = False
@@ -126,6 +127,10 @@ class Matched:
                 cards.append(r.value)
             from tools.openhex.board import RESOURCE_NAME
             from catan_ai.engine import Resource
+            if self.public_discards:
+                # The counted stream emits one seat's discarded cards in OpenHex-name order; public deltas make
+                # the fold order visible to other seats, so native discards the same cards in that order.
+                cards.sort(key=lambda c: RESOURCE_NAME[Resource(c)])
             wire = {}
             for c in cards:
                 wire[RESOURCE_NAME[Resource(c)]] = wire.get(RESOURCE_NAME[Resource(c)], 0) + 1
@@ -427,8 +432,8 @@ def _play_raw(seed, steps=300):
     return m
 
 
-def _history(raw, order, board, me):
-    history = CountedHistory(order, board, me)
+def _history(raw, order, board, me, public_discards=False):
+    history = CountedHistory(order, board, me, public_discards=public_discards)
     filt = hidden_info().filter_event_for_player
     from openhex.json_codec import convert_event_field_names
     history.update([{'seq': i, 'event': convert_event_field_names(filt(copy.deepcopy(e), me))}
@@ -664,3 +669,65 @@ def test_plain_replay_refuses_a_counted_recording(tmp_path, monkeypatch):
     (tmp_path / 'meta.json').write_text(json.dumps({'policy': 'planner_hybrid_158k', 'seed': 0}))
     monkeypatch.setattr(openhex_daemon, 'replay', lambda *a, **k: {'ok': True})
     assert openhex_daemon.main(['--replay', str(tmp_path)]) == 0 and built == [1]
+
+
+# -- public discards (OpenHex rule; native ``Game.public_discards``) ----------------------------------------
+
+
+@needs_openhex
+@pytest.mark.parametrize('seed', SEEDS[:6])
+def test_public_discard_counting_equals_native(seed):
+    """Under the OpenHex rule every seat's counted history folds to the native public-discard estimates."""
+    m = Matched(seed, public_discards=True)
+    public = 0
+    for _ in range(400):
+        if m.game.winner is not None:
+            break
+        m.step()
+        _check_all_seats(m)
+        for s in range(4):
+            public += sum(1 for e in m.reads[s]().events if e['action']['type'] == 'discard'
+                          and e['seat'] != s and 'resource_deltas' in e)
+    assert public or seed != SEEDS[0]
+
+
+@needs_openhex
+@pytest.mark.parametrize('seed', [172, 306, 309])
+def test_public_discards_reveal_only_discards(seed):
+    """With public discards on, other seats' discarded cards reach the counted view; their steals among
+    themselves and their drawn development cards still do not."""
+    m = _play_raw(seed)
+    raw = m.table._events
+    discards = 0
+    for me in m.colors:
+        perturbed, _ = _perturb(raw, me)
+        hidden_only = copy.deepcopy(perturbed)
+        for event, original in zip(hidden_only, raw):
+            if event['type'] == 'resourcesDiscarded':
+                event['resources'] = copy.deepcopy(original['resources'])
+        on = _history(raw, m.colors, m.board, me, public_discards=True)
+        assert _history(hidden_only, m.colors, m.board, me, public_discards=True) == on
+        if any(e['type'] == 'resourcesDiscarded' and e['player'] != me for e in raw):
+            discards += 1
+            assert _history(perturbed, m.colors, m.board, me, public_discards=True) != on
+    assert discards
+
+
+def test_public_discards_flag_annotates_every_seats_discard():
+    history = _bare_history()
+    history.public_discards = True
+    history.consume({'type': 'resourceStolen', 'player': 'b', 'target': 'c'})
+    history.consume({'type': 'resourcesDiscarded', 'player': 'd', 'resources': {'ore': 1, 'wood': 1}})
+    kinds = [(e['action']['type'], e.get('resource_deltas')) for e in history.events]
+    assert kinds == [('steal', None), ('discard', [{}, {}, {}, {'ore': -1}]),
+                     ('discard', [{}, {}, {}, {'lumber': -1}])]
+    assert history.events[-1]['counts'] == [3, 4, 2, 1]
+    assert CountedHistory.public_discards is False   # the native default
+
+
+def test_public_discards_seat_reports_its_own_identity():
+    from tools.openhex.decide_counted import IDENTITY, PUBLIC_DISCARDS_IDENTITY, CountedBridge
+    off = CountedBridge(events_for=lambda game_id: None, factory=lambda seed: object())
+    on = CountedBridge(events_for=lambda game_id: None, factory=lambda seed: object(), public_discards=True)
+    assert off.policy_for('g').identity == IDENTITY
+    assert on.policy_for('g').identity == PUBLIC_DISCARDS_IDENTITY != IDENTITY

@@ -1,0 +1,276 @@
+{
+ "mode": "calibrate",
+ "arms": {
+  "prior_raw": [
+   "u158",
+   "head-raw"
+  ]
+ },
+ "stem": "checkpoints/value-c01vm",
+ "seed0": 23700000,
+ "table": [
+  "plugin:scripts.head_beam_offline:make_shadow_seat:checkpoints/value-c01vm",
+  "plugin:tools.openhex.goodsettler:make:uniform",
+  "plugin:tools.openhex.goodsettler:make:uniform",
+  "plugin:tools.openhex.goodsettler:make:uniform"
+ ],
+ "revision": {
+  "head": "f032c7b203ebc8048465b6411e915d54f72df3d0",
+  "dirty": false
+ },
+ "tiles_dtype": "float32",
+ "games": [
+  {
+   "seed": 23700000,
+   "rotation": 0,
+   "decisions": 43,
+   "crash": null,
+   "healthy": true,
+   "truncated": false,
+   "fallbacks": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "bridge_errors": [
+    0,
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "seed": 23700001,
+   "rotation": 1,
+   "decisions": 32,
+   "crash": null,
+   "healthy": true,
+   "truncated": false,
+   "fallbacks": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "bridge_errors": [
+    0,
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "seed": 23700002,
+   "rotation": 2,
+   "decisions": 40,
+   "crash": null,
+   "healthy": true,
+   "truncated": false,
+   "fallbacks": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "bridge_errors": [
+    0,
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "seed": 23700003,
+   "rotation": 3,
+   "decisions": 41,
+   "crash": null,
+   "healthy": true,
+   "truncated": false,
+   "fallbacks": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "bridge_errors": [
+    0,
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "seed": 23700004,
+   "rotation": 0,
+   "decisions": 42,
+   "crash": null,
+   "healthy": true,
+   "truncated": false,
+   "fallbacks": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "bridge_errors": [
+    0,
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "seed": 23700005,
+   "rotation": 1,
+   "decisions": 53,
+   "crash": null,
+   "healthy": true,
+   "truncated": false,
+   "fallbacks": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "bridge_errors": [
+    0,
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "seed": 23700006,
+   "rotation": 2,
+   "decisions": 44,
+   "crash": null,
+   "healthy": true,
+   "truncated": false,
+   "fallbacks": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "bridge_errors": [
+    0,
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "seed": 23700007,
+   "rotation": 3,
+   "decisions": 52,
+   "crash": null,
+   "healthy": true,
+   "truncated": false,
+   "fallbacks": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "bridge_errors": [
+    0,
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "seed": 23700008,
+   "rotation": 0,
+   "decisions": 61,
+   "crash": null,
+   "healthy": true,
+   "truncated": false,
+   "fallbacks": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "bridge_errors": [
+    0,
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "seed": 23700009,
+   "rotation": 1,
+   "decisions": 43,
+   "crash": null,
+   "healthy": true,
+   "truncated": false,
+   "fallbacks": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "bridge_errors": [
+    0,
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "seed": 23700010,
+   "rotation": 2,
+   "decisions": 35,
+   "crash": null,
+   "healthy": true,
+   "truncated": false,
+   "fallbacks": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "bridge_errors": [
+    0,
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "seed": 23700011,
+   "rotation": 3,
+   "decisions": 14,
+   "crash": null,
+   "healthy": true,
+   "truncated": false,
+   "fallbacks": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "bridge_errors": [
+    0,
+    0,
+    0,
+    0
+   ]
+  }
+ ],
+ "scales": {
+  "beam": null,
+  "prior": null
+ },
+ "elapsed_s": 53.3,
+ "calibration": {
+  "picks": 241,
+  "u158_sd": 2.0584934211109904,
+  "head_raw_sd": 3.382580601899302,
+  "scale": 0.6085570939403947
+ },
+ "rows_sha256": "02ae00efcfced91958df49db838fd1fc650c8bbc0c79559dcc7bf8774ba799e8"
+}

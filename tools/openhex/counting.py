@@ -16,7 +16,10 @@ in native order, with native ``counts`` and native visibility:
   proportionally, as native does;
 * a discard becomes one ``discard`` event per card, and carries ``resource_deltas`` only for the
   discarder's own discards. OpenHex publishes every discard's cards, but native hides other seats'
-  discards; this module follows native, so the counted view equals the native one.
+  discards by default; this module follows native, so the counted view equals the native one. With
+  ``public_discards=True`` (native ``Game.public_discards``, the OpenHex rule) every seat's discard events
+  carry their ``resource_deltas``: OpenHex's ``resourcesDiscarded`` event lists the cards and
+  ``services/hidden_info.filter_event_for_player`` passes it to every seat unchanged.
 
 Nothing else is read: no opponent hand, no development card drawn by another seat (OpenHex already strips
 ``devCardBought.card`` for other seats, and it is never read here either).
@@ -71,8 +74,11 @@ def _name(resource: str) -> str:
 class CountedHistory(PublicHistory):
     """Native-style per-viewer events for seat ``me`` from its filtered OpenHex event stream."""
 
-    def __init__(self, order, board, me: str):
+    public_discards = False   # class default: instances built without ``__init__`` keep the native default
+
+    def __init__(self, order, board, me: str, *, public_discards: bool = False):
         super().__init__(order, board, dice=True)
+        self.public_discards = public_discards
         self.events = []          # the whole history; native observations are not truncated
         self.me = self.seats.engine(me)
         self.counts = [0, 0, 0, 0]
@@ -129,9 +135,9 @@ class CountedHistory(PublicHistory):
                 for _ in range(int(n)):
                     entry = dict(seat=seat, action=dict(type='discard'))
                     self.events.append(entry)
-                    if seat == self.me:
+                    if seat == self.me or self.public_discards:
                         self._annotate(entry, self._deltas({seat: {resource: -1}}))
-                    else:  # native hides another seat's discards; only the count is public
+                    else:  # native default hides another seat's discards; only the count is public
                         self.counts[seat] -= 1
                         self._annotate(entry, None)
             return
@@ -252,9 +258,9 @@ class CountedHistory(PublicHistory):
         return dict(hand)
 
 
-def reader(fetch, order, board, me: str):
+def reader(fetch, order, board, me: str, *, public_discards: bool = False):
     """``fetch(after) -> [{'seq', 'event'}, ...]`` (seat-filtered) -> ``read() -> CountedHistory``."""
-    history = CountedHistory(order, board, me)
+    history = CountedHistory(order, board, me, public_discards=public_discards)
 
     def read():
         history.update(fetch(history.cursor))
