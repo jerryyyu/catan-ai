@@ -258,7 +258,8 @@ def test_vpure_is_the_stock_fast_seat_with_the_mixin_in_front():
     bot = rv.make_vpure_planner(STEM, random.Random(7), 'float64')
     off = rv.make_vpure_planner(STEM, random.Random(7), 'float64', on=False)
     assert type(bot).__mro__[1] is type(off).__mro__[1] is vpp.PureValuePlacementMixin
-    assert type(bot).__mro__[2:] == type(r20).__mro__ == type(off).__mro__[2:]
+    names = [c.__name__ for c in type(r20).__mro__]   # the per-build recomposed classes are distinct objects
+    assert [c.__name__ for c in type(bot).__mro__[2:]] == names == [c.__name__ for c in type(off).__mro__[2:]]
     assert bot.VPURE and not off.VPURE and bot.VPLACE and off.VPLACE
     assert bot.net.inner.meta['npz_sha256'] == r20.net.inner.meta['npz_sha256'] == PINS_V3[STEM][1]
     assert bot.setup_net is None and r20.setup_net is not None and off.setup_net is not None
