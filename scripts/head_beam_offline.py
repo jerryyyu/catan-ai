@@ -76,7 +76,8 @@ def make_shadow_seat(*, client, color, seed, arg, counting=True):
             out = pick(served, view, seat, fixed)
             ms = 1000 * (time.perf_counter() - t)
             rec = dict(served.hb_record)
-            if len(STATE['rows']) >= STATE['limit'] or 'menu' not in rec or 'pick' not in rec:   # not a ranked pick with the beam: u158 is not read
+            # not a ranked pick with the beam (u158 is not read there), or the sample is full
+            if len(STATE['rows']) >= STATE['limit'] or 'menu' not in rec or 'pick' not in rec:
                 return out
             row = {'game_seed': seed, 'turn': view.turn, 'seat': seat, 'r20': _summary(rec, ms, None), 'arms': {}}
             for name, bot in arms.items():
@@ -173,6 +174,9 @@ def main(argv=None):
         raise SystemExit(f'{out} exists')
     from tools.openhex.arena import play_game, source_revision
     import vpto_head_beam as hb
+    import importlib
+    seat_module = importlib.import_module(SHADOW.split(':')[1])   # the arena imports the seat by this name
+    STATE = seat_module.STATE   # noqa: N806 (the seat module's state, not __main__'s copy)
     STATE.update(mode=args.mode, rows=[], limit=args.decisions)
     revision = source_revision()
     started = time.perf_counter()
