@@ -106,9 +106,14 @@ CLOSER_V3_FACTORIES = ('make_r20_closer_seat', 'make_r20_dc_seat', 'make_r20_clo
 HEAD_BEAM_MODULE = 'plugin:scripts.vpto_head_beam:'
 HEAD_BEAM_FACTORIES = ('make_r20_head_full_cal_seat', 'make_r20_head_full_raw_seat', 'make_r20_head_noprior_seat',
                        'make_r20_head_prior_cal_seat')
+# Release 20's fast seat built without P1, with #474's P1-free value placement in front (scripts/r20_vpure.py; the
+# c01vm stem only). Admitted exactly as the fast seat, on its own traces; it attests float32 Accelerate with NO setup
+# net (value_placement_pure.attest) and seals its placement identity and setup_net None.
+VPURE_V3_MODULE = 'plugin:scripts.r20_vpure:'
+VPURE_V3_FACTORY = 'make_r20_vpure_seat'
 FAST_SEATS = {FAST_V3_MODULE: FAST_V3_FACTORY, RECORD_V3_MODULE: RECORD_V3_FACTORY, HEAD_V3_MODULE: HEAD_V3_FACTORY,
               TRADE_V3_MODULE: TRADE_V3_FACTORIES, HEAD_BEAM_MODULE: HEAD_BEAM_FACTORIES,
-              CLOSER_V3_MODULE: CLOSER_V3_FACTORIES}
+              CLOSER_V3_MODULE: CLOSER_V3_FACTORIES, VPURE_V3_MODULE: VPURE_V3_FACTORY}
 
 
 def _fast_v3(spec: str) -> bool:
@@ -121,6 +126,10 @@ def _record_v3(spec: str) -> bool:
 
 def _head_v3(spec: str) -> bool:
     return spec.startswith(HEAD_V3_MODULE)
+
+
+def _vpure(spec: str) -> bool:
+    return spec.startswith(VPURE_V3_MODULE)
 
 
 def _head_beam(spec: str) -> tuple[str, str] | None:
@@ -169,6 +178,10 @@ def _swap_seat(spec: str) -> tuple[str, str] | None:
             from scripts.r20_closer_dc import STEM
             if stem != STEM:
                 raise AdmissionRefused(f'{spec}: the closer/dc seats serve Release 20 ({STEM}) only')
+        if module == VPURE_V3_MODULE:
+            from scripts.r20_vpure import STEM
+            if stem != STEM:
+                raise AdmissionRefused(f'{spec}: the vpure seat serves Release 20 ({STEM}) only')
         return stem, FACTORY_BASES['make_r16_vp_to_v3_seat']
     if not spec.startswith(SWAP_MODULE):
         return None
@@ -193,6 +206,10 @@ def _attested(policy: str):
         from scripts.vpto_head_beam import make_head_beam_planner
         beam, prior = _head_beam(policy)
         return make_head_beam_planner(swap[0], random.Random(0), beam=beam, prior=prior)   # fast attestation first
+    if swap and _vpure(policy):
+        import random
+        from scripts.r20_vpure import make_vpure_planner
+        return make_vpure_planner(swap[0], random.Random(0))   # attests float32 Accelerate with no setup net
     if swap and _closer_arm(policy):
         import random
         from scripts.r20_closer_dc import make_closer_planner
@@ -226,6 +243,9 @@ def _traces(policy: str, seed: int, games: int, dtype: str) -> list[str]:
     if swap and _head_beam(policy):
         from scripts.vpto_head_beam import traces as head_beam_traces
         return head_beam_traces(swap[0], seed, games, dtype, *_head_beam(policy))
+    if swap and _vpure(policy):
+        from scripts.r20_vpure import traces as vpure_traces
+        return vpure_traces(swap[0], seed, games, dtype)
     if swap and _closer_arm(policy):
         from scripts.r20_closer_dc import traces as closer_traces
         return closer_traces(swap[0], seed, games, dtype, _closer_arm(policy))
@@ -305,6 +325,9 @@ def near_tie(policy: str, seed: int, tolerance: float) -> dict:
         beam, prior = _head_beam(policy)
         return probe(_swap_seat(policy)[0], seed, tolerance,
                      make=functools.partial(make_head_beam_planner, beam=beam, prior=prior))
+    if _vpure(policy):
+        from scripts.r20_vpure import make_vpure_planner
+        return probe(_swap_seat(policy)[0], seed, tolerance, make=make_vpure_planner)
     if _closer_arm(policy):
         import functools
         from scripts.r20_closer_dc import make_closer_planner
@@ -387,6 +410,9 @@ def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
                 identities[policy]['head_beam'] = bot.admission_identity()['head_beam']
             if _closer_arm(policy):
                 identities[policy]['closer_dc'] = bot.admission_identity()['closer_dc']
+            if _vpure(policy):
+                identities[policy]['vpure'] = {'identity': bot.vpure_identity, 'setup_net_loaded': bot.setup_net is not None,
+                                               'placement': bot.admission_identity()['placement']}
         except ValueError as exc:
             environ.pop(ENV, None)
             raise AdmissionRefused(f'{policy if _swap_seat(policy) else "ours:" + policy}: {exc}') from exc
