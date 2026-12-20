@@ -42,7 +42,8 @@ sys.path.insert(0, str(ROOT / 'src'))
 
 from scripts.artifact_guard import publish, refuse_existing  # noqa: E402
 from tools.openhex.arena import (DEV_ROLE, SD_FLOOR, AdmissionRefused, PairingRefused, admit,  # noqa: E402
-                                 load_config, merge, pair, receipt_p95, resolve_workers, run_matchup, verdict)
+                                 load_config, merge, pair, receipt_p95, resolve_workers, row_healthy, run_matchup,
+                                 summarize, verdict)
 
 SUMMARY_KEYS = ('games', 'truncated', 'crashes', 'unhealthy', 'healthy', 'rejected_actions', 'bridge_errors',
                 'fallbacks', 'defaults', 'candidate', 'opponent_wins_by_slot', 'mean_turns', 'elapsed_s',
@@ -596,6 +597,26 @@ def _checked(receipt: dict) -> dict:
     return receipt
 
 
+TOTAL_KEYS = ('games', 'truncated', 'crashes', 'unhealthy', 'rejected_actions', 'bridge_errors', 'fallbacks',
+              'defaults')
+
+
+def check_totals(receipt: dict, name: str) -> dict:
+    """Refuse a receipt whose summary totals differ from its per-game rows (health recomputed from the raw fields,
+    as ``arena.row_healthy``). ``arena.verdict`` reads ``rejected_actions`` from the summary and ``verify_inventory``
+    re-checks only ``unhealthy``, so a contradictory summary could otherwise pass the zero-rejection gate (Codex HOLD
+    on #636 @ff7c116). Run by ``--verdict`` on every receipt before either family is judged."""
+    rows = receipt.get('per_game') or []
+    got = summarize([{**row, 'healthy': row_healthy(row)} for row in rows])
+    want = {**{k: got[k] for k in TOTAL_KEYS}, 'candidate_wins': got['candidate']['wins']}
+    have = {**{k: receipt.get(k) for k in TOTAL_KEYS}, 'candidate_wins': (receipt.get('candidate') or {}).get('wins')}
+    differ = sorted(k for k in want if have[k] != want[k])
+    if differ:
+        raise PairingRefused(f'{name}: summary totals differ from the per-game rows in {differ} '
+                             f'(summary {[have[k] for k in differ]}, rows {[want[k] for k in differ]})')
+    return receipt
+
+
 VERDICT_UNUSED_ROW_KEYS = ('diagnostics', 'plugin_diagnostics')
 
 
@@ -889,7 +910,7 @@ def _dispatch(parser, args) -> int:
                                 *(config.get(OUTSIDE_FAMILY) or [])]
                  for k in ('candidate', 'control')}
         try:
-            receipts = {n: _slim(_checked(json.loads((args.verdict[1] / f'{n}.json').read_text())))
+            receipts = {n: _slim(check_totals(_checked(json.loads((args.verdict[1] / f'{n}.json').read_text())), n))
                         for n in sorted(names) if (args.verdict[1] / f'{n}.json').exists()}
             result = (banked_verdict(config, config_sha, args.verdict[1], receipts) if 'control_bank' in config
                       else verdict(config, receipts))

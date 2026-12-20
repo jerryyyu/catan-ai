@@ -950,3 +950,35 @@ def test_verdict_cli_drops_only_the_diagnostics_it_never_reads():
     slim = {n: openhex_arena._slim(r) for n, r in receipts.items()}
     assert not any(k in row for r in slim.values() for row in r['per_game'] for k in openhex_arena.VERDICT_UNUSED_ROW_KEYS)
     assert arena.verdict(config, slim) == full
+
+
+def test_verdict_cli_refuses_a_summary_that_hides_per_game_rejections(tmp_path):
+    """Codex HOLD on #636 @ff7c116: per_game rejected [1,0,0,0] and unhealthy 1 with the summary's rejected_actions
+    left at 0 passed both the family and the outside-family gate; the CLI now cross-checks the totals first."""
+    sys.path.insert(0, str(ROOT / 'scripts'))
+    import openhex_arena
+    seeds = list(range(9710000, 9710600))
+    config = _outside_config(seeds, len(seeds))
+    cfg_path = tmp_path / 'dev.json'
+    cfg_path.write_text(json.dumps(config))
+    config = arena.load_config(cfg_path)[0]
+    receipts = _dev_receipts(config, {s: .5 for s in seeds}, {s: .25 for s in seeds})
+
+    def run(name):
+        out = tmp_path / name
+        out.mkdir()
+        for n, r in receipts.items():
+            (out / f'{n}.json').write_text(json.dumps(r))
+        return openhex_arena.main(['--verdict', str(cfg_path), str(out), '--out', str(out / 'verdict.json')])
+    assert run('clean') == 0
+    verdict_ok = json.loads((tmp_path / 'clean' / 'verdict.json').read_text())
+    assert verdict_ok['verdict'] == 'PASS' and verdict_ok['gates_outside_family']['F1-ni']['pass']
+    bad = receipts['f1-oh']
+    bad['per_game'][0]['rejected'] = [1, 0, 0, 0]
+    bad['unhealthy'] = 1
+    assert bad['rejected_actions'] == 0
+    assert run('hidden') == 2 and not (tmp_path / 'hidden' / 'verdict.json').exists()
+    with pytest.raises(arena.PairingRefused, match='rejected_actions'):
+        openhex_arena.check_totals(bad, 'f1-oh')
+    bad['rejected_actions'] = 1
+    assert openhex_arena.check_totals(bad, 'f1-oh') is bad
