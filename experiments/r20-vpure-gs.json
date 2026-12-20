@@ -43,7 +43,7 @@
     "seed": 26065536,
     "games": 8,
     "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles, run by admission and --admit-only): both seats play 8 seeded native self-play games under float64 NumPy and float32 Accelerate (the vpure seat via r20_vpure.traces, the control via vpto_perf_v3.traces); identical traces or admission refuses (strict: no near-tie opt-in). Each is then built float32, attested (vpure: c01vm float32 Accelerate and no setup net; control: c01vm and P1 float32 Accelerate) and sealed into admission.tiles (vpure also seals identities[spec].vpure: identity r20-vpure-v1, setup_net_loaded false, placement). Seeds 26,065,536-26,065,543: adjacent to and disjoint from the arena block.",
-    "preflight": "TBD"
+    "preflight": "--admit-only on Ultra 2026-12-20 13:44-13:52 ET (cython_run, CATAN_TILES_ACCEL=1, nice 15, one process, single-thread math, during the cycle-2 data generation; dev clone ~/Projects/r20-vpure-dev at 40693e1e (this branch with the draft declaration), prepared by prepare_screen_clone --from ~/Projects/screen-c01vmC): rc 0 in 495 s, peak RSS 2.42 GB; both seats float64 == float32 traces on seeds 26,065,536-26,065,543 (differing_seeds [] each, strict): vpure 296e46ad..., control 3c0d2346...; vpure sealed tiles float32/accelerate, setup_dtype/setup_kernel null, vpure.setup_net_loaded false; power 0.8219 at 16,384 seeds (threshold -0.179 pp). No game played. The arena's own admission repeats this before any game."
   },
   "goodsettler_accel_runtime": {
     "binary_sha256": "7602641203b7fe9ce372a3a79c40401eb80a80ae5f6a3f2b1f49024cb6692981",
