@@ -58,7 +58,10 @@ def test_r20_seeds_are_the_reserved_cycle_2_block():
 def test_perf_block_is_declared_booleans_only(tmp_path):
     import onpolicy_rows as op
     raw = json.loads(DECL.read_text())
-    assert set(raw.get('perf') or {}) <= op.PERF_KEYS
+    assert raw['perf'] == {'view_context': True, 'local_record': True, 'reuse_deflate': True}   # the qualified set
+    assert set(raw['perf']) == op.PERF_KEYS
+    for host in ('ultra', 'mini'):
+        assert op.load_config(DECL, host=host)['perf'] == raw['perf']
     for bad in ({'fast': True}, {'view_context': 1}, ['view_context']):
         path = tmp_path / 'd.json'
         path.write_text(json.dumps({**raw, 'perf': bad}))
@@ -140,3 +143,29 @@ def test_view_context_is_game_scoped_on_the_record_planner(monkeypatch):
     with op.view_context_planners():
         assert rp.make_record_planner('n1', None).net == 'n1'
     assert rp.make_record_planner is stock and installed == [('n1', False)]
+
+
+def test_view_context_scopes_admission_and_play_and_restores(monkeypatch):
+    """Codex HOLD @0f42444: the trace qualification (bind_ours_tiles) and every played game build the same rotated
+    planners, and the stock factory is back after either path, including on failure."""
+    import onpolicy_rows as op
+    import scripts.openhex_arena as arena
+    from scripts import vpto_perf_record_priors as rp
+    stock = rp.make_record_planner
+    seen = []
+    cfg = {**json.loads(DECL.read_text()), 'seats': {'ours': 'x'}}
+    monkeypatch.setattr(arena, 'bind_tiles', lambda config: seen.append(('bind', rp.make_record_planner is not stock)))
+    monkeypatch.setattr(op, '_play', lambda task: seen.append(('play', rp.make_record_planner is not stock)) or {})
+    op.bind_ours_tiles(cfg)
+    op.play((1, 0, {**cfg, 'perf': {'view_context': True}}))
+    op.bind_ours_tiles({**cfg, 'perf': {}})
+    op.play((1, 0, {**cfg, 'perf': {}}))
+    assert seen == [('bind', True), ('play', True), ('bind', False), ('play', False)]
+    assert rp.make_record_planner is stock
+
+    def boom(task):
+        raise RuntimeError('game failed')
+    monkeypatch.setattr(op, '_play', boom)
+    with pytest.raises(RuntimeError, match='game failed'):
+        op.play((1, 0, {**cfg, 'perf': {'view_context': True}}))
+    assert rp.make_record_planner is stock

@@ -588,10 +588,15 @@ def totals(recs):
 
 # ------------------------------------------------------------------------------------------------- session
 def bind_ours_tiles(cfg):
-    """The generator seat's float32 Accelerate binding through the arena's own matched control (``bind_tiles``)."""
+    """The generator seat's float32 Accelerate binding through the arena's own matched control (``bind_tiles``). With
+    ``perf.view_context`` the qualification traces (``vpto_perf_record_priors.traces``, float64 vs float32) build the
+    same rotated planners the workers play (``view_context_planners``, restored on exit or failure)."""
+    import contextlib
     from scripts.openhex_arena import TILES_FIELDS, bind_tiles
-    return bind_tiles({'role': 'dev', **{k: cfg[k] for k in TILES_FIELDS},
-                       'matchups': [{'candidate': cfg['seats']['ours'], 'opponents': []}]})
+    scope = view_context_planners() if (cfg.get('perf') or {}).get('view_context') else contextlib.nullcontext()
+    with scope:
+        return bind_tiles({'role': 'dev', **{k: cfg[k] for k in TILES_FIELDS},
+                           'matchups': [{'candidate': cfg['seats']['ours'], 'opponents': []}]})
 
 
 def external_identity(cfg):
