@@ -12,6 +12,7 @@ receipt's own bar (present only for receipts written after the power tooling).
 | belief-sharpness-v1 |  |  |  | summary |  |  |  |  |  |  |
 | builder-repair-dev-v2 | dev | heuristic | tactical | builders | 32 | -0.156 | -1 |  |  | False |
 | builder-repair-regression-v2 |  |  |  |  |  |  |  |  |  |  |
+| c01vm-gs-confirm-v1 |  |  |  | summary |  |  |  |  |  |  |
 | card-timing-dev-v1 | dev | planner_card_timing | planner_robber | tactical | 32 | -0.031 | -0.992 | 0 |  | False |
 | card-timing-dev-v1 | dev | planner_card_timing | planner_robber | mixed | 32 | +0.000 | -0.960 | 0 |  | False |
 | chain-planner-dev-v1 | dev | planner_chain | planner_robber | tactical | 32 | -0.094 | -1 | 0 |  | False |
@@ -30,8 +31,6 @@ receipt's own bar (present only for receipts written after the power tooling).
 | economic-parameters-solo-pilot-binding-v1 |  |  |  | summary |  |  |  |  |  | True |
 | economic-parameters-tactical-dev-v1 | dev | planner_parameter | tactical | tactical | 64 | +0.234 | -0.445 | 0 |  | True |
 | economic-parameters-tactical-dev-v1 | dev | planner_parameter | tactical | mixed | 64 | +0.297 | -0.382 | 0 |  | True |
-| economic-parameters-v13-external-dev-v1 | dev | planner_parameter | external | tactical | 256 | +0.082 | -0.257 | 0 | +0.123 | True |
-| economic-parameters-v13-external-dev-v1 | dev | planner_parameter | external | mixed | 256 | +0.195 | -0.144 | 0 | +0.121 | True |
 | economic-parameters-v13-external-heldout-v1-summary | heldout | planner_parameter | external | tactical | 6400 |  |  | 1 | +0.024 | False |
 | economic-parameters-v13-external-heldout-v1-summary | heldout | planner_parameter | external | mixed | 6400 |  |  | 26 | +0.022 | False |
 | external-actions-v1 |  |  |  |  |  |  |  |  |  |  |
@@ -59,9 +58,8 @@ receipt's own bar (present only for receipts written after the power tooling).
 | external-timeout-copy-repair-v1 |  |  |  |  |  |  |  |  |  |  |
 | finish-dev-v1 | dev | planner_finish | planner_robber | tactical | 32 | +0.031 | -0.929 | 0 |  | False |
 | finish-dev-v1 | dev | planner_finish | planner_robber | mixed | 32 | +0.031 | -0.929 | 0 |  | False |
-| finish-powered-dev-v2 | dev | planner_finish | planner_robber | tactical | 2048 | +0.025 | -0.095 | 0 | +0.010 | False |
-| finish-powered-dev-v2 | dev | planner_finish | planner_robber | mixed | 2048 | +0.020 | -0.101 | 0 | +0.009 | False |
 | full-solver-dev-v1 |  |  |  | summary |  |  |  |  |  | True |
+| handwritten-leaf-auc-v1 |  |  |  |  |  |  |  |  |  |  |
 | human-challenger-room-integration-v1 |  |  |  | summary |  |  |  |  |  | True |
 | inference-calibration-four-panel-v1 |  |  |  |  |  |  |  |  |  |  |
 | inference-calibration-four-panel-v2 |  |  |  |  |  |  |  |  |  |  |
@@ -73,14 +71,12 @@ receipt's own bar (present only for receipts written after the power tooling).
 | learned-dev-v1 | dev | learned | tactical | builders | 8 | -0.250 | -1 |  |  | False |
 | learned-dev-v1 | dev | learned | tactical | expanders | 8 | -0.750 | -1 |  |  | False |
 | learned-dev-v1 | dev | learned | tactical | mixed | 8 | -0.125 | -1 |  |  | False |
-| learned-regression-holdout-v1 | regression_audit | learned | tactical | tactical | 512 | -0.250 | -0.300 |  |  | False |
-| learned-regression-holdout-v1 | regression_audit | learned | tactical | builders | 512 | -0.250 | -0.300 |  |  | False |
-| learned-regression-holdout-v1 | regression_audit | learned | tactical | expanders | 512 | -0.490 | -0.547 |  |  | False |
-| learned-regression-holdout-v1 | regression_audit | learned | tactical | mixed | 512 |  |  |  |  | False |
 | learned-test-v1 |  |  |  |  |  |  |  |  |  |  |
 | learned-validation-v1 |  |  |  |  |  |  |  |  |  |  |
 | learning-pilot-v1 |  |  |  |  |  |  |  |  |  |  |
 | loss-attribution-external-heldout-v1 |  |  |  |  |  |  |  |  |  |  |
+| loss-attribution-offer-accept-dev-v1 | dev | planner_offer_accept | planner_offer_guard |  |  |  |  |  |  |  |
+| loss-attribution-offer-accept-heldout-v1 | heldout | planner_offer_accept | planner_offer_guard |  |  |  |  |  |  |  |
 | loss-attribution-offer-dev-v1 |  |  |  |  |  |  |  |  |  |  |
 | loss-attribution-tactical-heldout-v1 |  |  |  |  |  |  |  |  |  |  |
 | loss-attribution-tactical-heldout-v2 | heldout | planner_parameter | tactical |  |  |  |  |  |  |  |
@@ -94,6 +90,7 @@ receipt's own bar (present only for receipts written after the power tooling).
 | mc-shortlist-debug-v2 |  |  |  |  |  |  |  |  |  |  |
 | monopoly-history-dev-v1 | dev | planner_cards | planner_robber | tactical | 32 | +0.000 | -0.960 | 0 |  | False |
 | monopoly-history-dev-v1 | dev | planner_cards | planner_robber | mixed | 32 | +0.000 | -0.960 | 0 |  | False |
+| native-10000-v1 |  |  |  | summary |  |  |  |  |  | True |
 | native-campaign-preflight-v1 |  |  |  | summary |  |  |  |  |  | True |
 | native-copy-dev-v1 |  |  |  | summary |  |  |  |  |  | True |
 | native-copy-differential-v1 |  |  |  | summary |  |  |  |  |  | True |
@@ -116,15 +113,15 @@ receipt's own bar (present only for receipts written after the power tooling).
 | native-v1-measured-2-python |  |  |  |  |  |  |  |  |  |  |
 | native-v1-profile |  |  |  |  |  |  |  |  |  |  |
 | native-v1-python-1 |  |  |  |  |  |  |  |  |  |  |
-| offer-powered-dev-v1 | dev | planner_offer | planner_robber | tactical | 2048 | +0.156 | +0.036 | 0 | +0.037 | True |
-| offer-powered-dev-v1 | dev | planner_offer | planner_robber | mixed | 2048 | +0.043 | -0.077 | 0 | +0.032 | False |
+| offer-accept-calibration-v1 |  |  |  |  |  |  |  |  |  |  |
+| offer-accept-diagnostics-v1 |  |  |  |  |  |  |  |  |  |  |
+| offer-accept-tables-calibration-v1 |  |  |  |  |  |  |  |  |  |  |
+| offer-diagnostics-v1 |  |  |  |  |  |  |  |  |  |  |
 | opening-components-v1-summary |  |  |  |  |  |  |  |  |  |  |
 | opening-purchase-dev-v1 | dev | planner_purchase_opening | planner_robber | tactical | 32 | -0.031 | -0.992 | 0 |  | False |
 | opening-purchase-dev-v1 | dev | planner_purchase_opening | planner_robber | mixed | 32 | +0.031 | -0.929 | 0 |  | False |
 | opening-search-dev-v1 | dev | planner_opening | planner_robber | tactical | 32 | +0.000 | -0.960 | 0 |  | False |
 | opening-search-dev-v1 | dev | planner_opening | planner_robber | mixed | 32 | -0.094 | -1 | 0 |  | False |
-| opening-search-powered-dev-v1 | dev | planner_opening | planner_robber | tactical | 2048 | +0.049 | -0.071 | 0 | +0.038 | False |
-| opening-search-powered-dev-v1 | dev | planner_opening | planner_robber | mixed | 2048 | +0.030 | -0.090 | 0 | +0.039 | False |
 | opponent-suite-dev-v1 | dev | heuristic | tactical | tactical | 32 | -0.156 | -1 |  |  | False |
 | opponent-suite-dev-v1 | dev | heuristic | tactical | builders | 32 |  |  |  |  | False |
 | opponent-suite-dev-v1 | dev | heuristic | tactical | expanders | 32 | -0.062 | -1 |  |  | False |
@@ -148,18 +145,16 @@ receipt's own bar (present only for receipts written after the power tooling).
 | planner-dev-v1 | dev | planner | tactical | mixed | 32 | +0.281 | -0.679 | 0 |  | True |
 | planner-development-dev-v1 | dev | planner_development | tactical | tactical | 32 | +0.125 | -0.835 | 0 |  | True |
 | planner-development-dev-v1 | dev | planner_development | tactical | mixed | 32 | +0.062 | -0.898 | 0 |  | True |
-| planner-devfix-dev-v1 | dev | planner_devfix | planner_parameter | tactical | 1024 | -0.026 | -0.205 | 0 | +0.040 | True |
-| planner-devfix-dev-v1 | dev | planner_devfix | planner_parameter | mixed | 1024 | +0.021 | -0.157 | 0 | +0.045 | True |
-| planner-devfix-dev-v1 | dev | planner_devfix | planner_parameter | self | 1024 | -0.008 | -0.187 | 0 | +0.034 | True |
 | planner-disagreements-turn-v1 |  |  |  | summary |  |  |  |  |  |  |
 | planner-disagreements-v1 |  |  |  | summary |  |  |  |  |  |  |
-| planner-discard-dev-v1 | dev | planner_discard | planner_parameter | tactical | 640 | -0.002 | -0.228 | 0 | +0.061 | False |
-| planner-discard-dev-v1 | dev | planner_discard | planner_parameter | mixed | 640 | -0.008 | -0.234 | 0 | +0.058 | False |
-| planner-discard-dev-v1 | dev | planner_discard | planner_parameter | self | 640 | -0.017 | -0.243 | 0 | +0.039 | False |
 | planner-external-guided-dev-v1 | dev | planner_development | external | tactical | 16 | -0.188 | -1 | 0 |  | False |
 | planner-external-guided-dev-v1 | dev | planner_development | external | mixed_external | 16 | +0.312 | -1 | 0 |  | True |
 | planner-four-panel-calibration-v1 |  |  |  |  |  |  |  |  |  |  |
 | planner-joint-calibration-v1 |  |  |  |  |  |  |  |  |  |  |
+| planner-offer-calibration-v1 |  |  |  |  |  |  |  |  |  |  |
+| planner-offer-dev-independent-audit-v1 |  |  |  |  |  |  |  |  |  |  |
+| planner-offer-heldout-independent-audit-v1 |  |  |  |  |  |  |  |  |  |  |
+| planner-race-dev-independent-audit-v1 |  |  |  |  |  |  |  |  |  |  |
 | planner-robber-dev-v1 | dev | planner_robber | tactical | tactical | 32 | +0.219 | -0.742 | 0 |  | True |
 | planner-robber-dev-v1 | dev | planner_robber | tactical | mixed | 32 | +0.250 | -0.710 | 0 |  | True |
 | planner-robber-external-dev-v1 | dev | planner_robber | external | tactical | 16 |  |  | 46 |  | False |
@@ -174,14 +169,14 @@ receipt's own bar (present only for receipts written after the power tooling).
 | planner-robber-external-v5-dev | dev | planner_robber | external | mixed_external | 16 | +0.250 | -1 | 0 |  | True |
 | planner-robber-tactical-replication-dev-v1 | dev | planner_robber | tactical | tactical | 64 | +0.141 | -0.538 | 0 |  | True |
 | planner-robber-tactical-replication-dev-v1 | dev | planner_robber | tactical | mixed | 64 | +0.078 | -0.601 | 0 |  | True |
+| planner-shared-dev-independent-audit-v1 |  |  |  |  |  |  |  |  |  |  |
 | planner-unified-calibration-v1 |  |  |  |  |  |  |  |  |  |  |
-| planner-unified-dev-v1 | dev | planner_unified | planner_parameter | tactical | 512 | +0.078 | -0.175 | 0 | +0.083 | True |
-| planner-unified-dev-v1 | dev | planner_unified | planner_parameter | mixed | 512 | +0.088 | -0.165 | 0 | +0.069 | True |
-| planner-unified-dev-v1 | dev | planner_unified | planner_parameter | self | 512 | +0.053 | -0.200 | 0 | +0.050 | True |
+| planner-unified-heldout-independent-audit-v1 |  |  |  |  |  |  |  |  |  |  |
 | policy-components-dev-v1 |  |  |  | tactical |  |  |  |  |  |  |
 | policy-components-dev-v1 |  |  |  | mixed |  |  |  |  |  |  |
 | resource-solver-dev-v1 |  |  |  | summary |  |  |  |  |  | True |
 | resource-solver-dev-v2 |  |  |  | summary |  |  |  |  |  | True |
+| restart-drain-20261103 |  |  |  |  |  |  |  |  |  |  |
 | search-alloc-capacity-v1 |  |  |  | summary |  |  |  |  |  |  |
 | search-alloc-dev-v1 | dev | search_alloc | tactical | tactical | 8 | +0.000 | -1 |  |  | False |
 | search-alloc-dev-v1 | dev | search_alloc | tactical | builders | 8 | -0.125 | -1 |  |  | False |
@@ -198,6 +193,9 @@ receipt's own bar (present only for receipts written after the power tooling).
 | search-sequence-dev-v1 | dev | search_sequence | tactical | expanders | 8 | +0.375 | -1 |  |  | True |
 | search-sequence-dev-v1 | dev | search_sequence | tactical | mixed | 8 | -0.250 | -1 |  |  | False |
 | search-sequence-trigger-v1 |  |  |  |  |  |  |  |  |  |  |
+| selfplay-features-v1 |  |  |  | summary |  |  |  |  |  |  |
+| selfplay-features-v1.amended |  |  |  | summary |  |  |  |  |  |  |
+| selfplay-features-v1.provenance |  |  |  |  |  |  |  |  |  |  |
 | solver-onehot-dev-v1 |  |  |  | summary |  |  |  |  |  |  |
 | solver-tactics-dev-v1 |  |  |  | summary |  |  |  |  |  |  |
 | strength-cost-v1 |  |  |  |  |  |  |  |  |  |  |
@@ -207,3 +205,7 @@ receipt's own bar (present only for receipts written after the power tooling).
 | tactical-heldout-v1 | heldout | tactical |  | heuristic | 620 | +0.118 | +0.085 |  |  | True |
 | tactical-planner-opening-tactical-dev-v1 | dev | tactical_planner_opening | tactical | tactical | 64 | -0.062 | -0.742 | 0 |  | False |
 | tactical-planner-opening-tactical-dev-v1 | dev | tactical_planner_opening | tactical | mixed | 64 | +0.047 | -0.632 | 0 |  | False |
+| value-gate-end-v1 | offline-prediction |  |  |  |  |  |  |  |  |  |
+| value-gate-end-v1.provenance |  |  |  |  |  |  |  |  |  |  |
+| value-gate-v1 | offline-prediction |  |  |  |  |  |  |  |  |  |
+| value-gate-v1.provenance |  |  |  |  |  |  |  |  |  |  |

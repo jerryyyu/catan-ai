@@ -19,6 +19,28 @@ A frozen bot that, within 2 s per decision on one core:
 Target: first quarter of 2027. The number is deliberately unreasonable; the
 bars below are the honest steps toward it.
 
+## Next steps after Release 20 (2026-12-19)
+
+Release 20 (Release 19 on the c01vm value net; [CONTRACT](CONTRACT.md), [Release 20](AI_POLICIES.md#release-20)) is
+the current production release. The gap that matters is GoodSettler: Release 20 wins 16.9% at the 3× accel GoodSettler
+table against a 25% bar for any OpenHex upload. The OpenHex ladder is unchanged (`catanai-r14`); a new ladder bot needs
+Jerry's separate approval. Next, in order, each with a predeclared DEV comparison, power block and bar:
+
+1. **A joint value + prior update.** The cycle-1 retrains moved one head at a time and each moved little: the value
+   retrain c01vm is +0.81 pp (#630), and the c01 search head as the re-rank prior alone was −0.15 pp, LCB −1.43 (#627,
+   `c01h-gs-dev`, FAIL; receipts Mini `runs/c01h-gs-dev-v1/`). Train and screen the value net and the prior together on the same data as one candidate
+   against Release 20.
+2. **Iterated data generation with Release 20.** Generate the next on-policy corpus with Release 20 as the producer
+   (rows written during generation, no replay), warm-start the next value (and prior) from c01vm, and screen against
+   Release 20 at the GS table: the shengji-style generation loop, one producer per cycle.
+3. **GoodSettler-gap diagnostics.** Find where the 16.9% loses before adding mechanisms. Today's negative results bound
+   the search: hand-written trade and expansion rules on Release 19 (#629, `trade-rules-gs-dev`) all lost at the GS
+   table, A −1.64 pp (LCB −2.81), A+B −1.34 pp (LCB −2.52), A+B+C −2.95 pp (LCB −4.13) against 16.13% for Release 19 (family of 3 at α .05/3, FAIL; receipts Ultra
+   `~/Projects/screen-trA/runs/trade-rules-gs-dev-v1/`);
+   and the prior-head swap above (#627). The c01v retrain without auxiliary heads was −0.81 pp (#624). Start from loss
+   attribution on the confirmation's 62,976 games (phase, resource flow, trade acceptance, expansion timing vs
+   GoodSettler) before declaring the next rule or net.
+
 ## Diagnosis the plan answers
 
 - Thirty-plus lanes have run; three passed. All were hand-written changes to a

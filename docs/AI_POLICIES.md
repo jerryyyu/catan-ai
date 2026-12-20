@@ -22,6 +22,7 @@ rollback or fallback event gets its own row. Detail per release: the ladder in [
 | # | served from | policy | what changed | evidence the release rests on | PR | trace |
 |---|---|---|---|---|---|---|
 | 12 | 2026-12-11 | `planner_pv2_tiles_va_p1_oh_et_t12s` | row 11 with only its actions-phase value net replaced by the T12 arm t12s (4-layer tiles net, experiments/value-t12.json), released as `value_tiles_va_t12s` (pt 570f2b3d…, npz ce4d40a8…, byte-identical to the DEV export; `RELEASE_NPZ['t12s']`). Setup net, E/T constants and trade table unchanged | **Owner promotion (Jerry 2026-12-11: "Yes let's mark as default based on the 2.7 lift") on a lift whose predeclared gate was missed, with no held-out confirmation.** OpenHex arena DEV vs three row-11 copies (experiments/openhex-p1et-t12-dev.json): 266/960 vs row 11's 240/960, **+2.71 pp** (one-sided LB +0.05 pp); the gate needed point ≥ +3 pp and LB > 0, so it **FAILED** on the point bar. 240 seeds × 4 rotations, 0 truncated, crashed, unhealthy or rejected games, p95 11.5 ms (Cython). T12 self screen before it: t12s on T9 vs 3×T9 +1.56 pp, LB +0.06 pp at alpha .05/3 (#122). Receipts (local `catan-receipts/openhex-p1et-t12-dev-v1/`): f1-p1et-t12 3044673a…, f1-p1et 0ad64e3c…, summary 380bdd25… | #120 (DEV), #122 (T12 arms), #125 (DEV launch + result), this PR (serving) | `8cbf601d…` |
+| 20 | approved 2026-12-19 as Release 20 (Release 19 on the encoder-v3 value net c01vm); not yet on the ladder (no OpenHex upload: the default ladder seat stays row 14, solo default stays row 13) | `planner_hybrid_158k_d12` with the c01vm encoder-v3 value net, value-net trade answers, value-net trade offers and value-net placement behind the non-strict `openhex-card-counting-v2` bridge (`scripts/openhex_daemon.py --release r20`, opt-in) | row 19 with only its value net replaced: the local c01vm export (`scripts/value_swap_seat.PINS_V3`, npz 4d53cac2…; warm-started from t16v3, one epoch on 59.4M cycle-1 rows with auxiliary final-VP-margin and finishing-rank heads, only the win head served) at every value-net use. Encoder, base planner, P1 placement net, trade answers and offers unchanged | **Confirmation PASS** (experiments/c01vm-gs-confirm.json, #630; 7,872 fresh seeds 24000000+ × 4 rotations per matchup, 62,976 games): Release 20 vs Release 19 at the 3× accel GoodSettler table **+0.81 pp** (16.92% vs 16.11%, LCB +0.35; bar point > 0 and LCB > 0 at one-sided α .05, no +1 pp point bar by Jerry's 2026-12-19 decision); p95 30.4 ms, 0 rejected actions. **Disclosed earlier screens:** #628 `vt3-gs-dev` +0.71 pp, LCB −0.47 at α .05/3, **FAIL** on its +1.0 pp bar (stands); #624 `c01v-gs-dev` (c01v, same data without the aux heads) −0.81 pp, FAIL. Owner promotion (Jerry 2026-12-19: "Let's promote and update documentation"). See [Release 20](#release-20) | #625, #628, #630, this PR | c01vm fast seat f64 = f32 on 8 native games (24031488+8, strict) |
 | 19 | approved 2026-12-16 as Release 19 (Release 18 on the encoder-v3 value net t16v3); not yet on the ladder (no OpenHex upload: the default ladder seat stays row 14, solo default stays row 13) | `planner_hybrid_158k_d12` with the t16v3 encoder-v3 value net, value-net trade answers, value-net trade offers and value-net placement behind the non-strict `openhex-card-counting-v2` bridge (`scripts/openhex_daemon.py --release r19`, opt-in) | row 18 with only its value net replaced: the local t16v3 export (`scripts/value_swap_seat.PINS_V3`, npz eaee89eb…) served on 1,797-wide encoder-v3 rows with each decision's public context (`scripts/tiles_value_v3.bind_planner`) at every value-net use: plan scoring, trade answers, trade offers and the value-placement end-of-setup scores. The P1 placement net is unchanged | **Held-out PASS** (experiments/v3-heldout-r18.json, #518; 2,752 fresh seeds 18800000+ × 4 rotations per matchup): Release 19 vs Release 18, vs 3× catanrl-greedy (the gate) **+2.67 pp** (31.70% vs 29.02%, LB +1.72; bar point ≥ +1.0, LB > 0); vs 3× Release 18 (reported) +2.73 pp (27.73% vs 25.00%, LB +1.94). DEV first (experiments/v3-on-vpto-dev.json, #484, +2.36 pp, LB +1.31). Offline: t16v3 AUC +0.0015 to +0.0021 over the matched v2 arm (#461); calibration (ECE) is worse, a separate claim. Owner promotion (Jerry 2026-12-16: "Yes let's promote encoder v3"). See [Release 19](#release-19) | #461, #484, #518, this PR | t16v3 `f3a2cc64…` (8 native games, see below) |
 | 18 | approved 2026-12-16 as Release 18 (bundle of R16-VP and value-net trade offers); not yet on the ladder (no OpenHex upload: the default ladder seat stays row 14, solo default stays row 13) | `planner_hybrid_158k_d12` with the t15c value net, value-net trade answers, value-net trade offers and value-net placement behind the non-strict `openhex-card-counting-v2` bridge (`scripts/openhex_daemon.py --release r18`, opt-in) | row 16-VP with only its own trade offers changed: `scripts/value_heuristics_r16.ValueHeuristicMixin` (arm `to`) ranks and filters the served offer shapes by t15c gain (offer iff our gain > 0 and the recipient's gain ≤ ours); generator, 3-per-turn cap and timing are Release 16's. Setup is row 16-VP's, every other decision row 16's | **Stacking check PASS** (experiments/vp-to-stack.json, #476; 2,304 fresh seeds 18400000+ × 4 rotations per matchup): Release 18 vs R16-VP, vs 3× catanrl-greedy (the gate) **+1.90 pp** (28.30% vs 26.40%, LB +0.90; bar point ≥ +0.5, LB > −0.5); vs 3× R16-VP (reported) +1.67 pp (26.67% vs 25.00%, LB +0.81). Each part passed its own held-out vs Release 16 first: value placement (#469, +3.64 pp, LB +2.69) and trade offers (#470 `r17-heldout`, +1.29 pp, LB +0.44). Owner approval in advance (Jerry 2026-12-16: "Let's wait for bundle", ship it if the stacking check passes). See [Release 18](#release-18) | #466, #469, #470, #476, this PR | R18 admission `9d2eeb3c…` (8 native games, see below) |
 | 16-VP | promoted 2026-12-16 as R16-VP (final release number is Jerry's call); not yet on the ladder (no OpenHex upload: the default ladder seat stays row 14, solo default stays row 13) | `planner_hybrid_158k_d12` with the t15c value net, value-net trade answers and value-net placement behind the non-strict `openhex-card-counting-v2` bridge (`scripts/openhex_daemon.py --release r16vp`, opt-in) | row 16 with only its four setup decisions changed: `scripts/value_placement.ValuePlacementMixin` plays out the rest of setup from each candidate settlement or road (P1 shortlist K 8, N 6 rollouts, P1 opponent model at tau 0.2 over M 12) and picks the best end-of-setup t15c value; every decision after setup is row 16's. The P1 placement net is a frozen component (shortlist and rollout opponent model), unchanged | **Held-out PASS** (experiments/vplace-heldout-r16.json, #469; 2,560 fresh seeds 18100000+ × 4 rotations per matchup): vs 3× catanrl-greedy (the gate) **+3.64 pp** (26.18% vs 22.54%, LB +2.69; bar point ≥ +1.0, LB > 0); vs 3× Release 16 (reported) +1.65 pp (26.65% vs 25.00%, LB +0.84). DEV vs Release 16 first (experiments/value-placement-r16-dev.json, #469, +3.67 pp, LB +3.12). Owner promotion (Jerry: "If value net placement is good, I want to ship it"). See [R16-VP](#r16-vp) | #469, this PR | R16-VP `afee617c…` (8 native games, see below) |
@@ -681,3 +682,74 @@ its game id and `--seed`. No native transfer check was run.
 **Rollback.** Stop the Release 19 daemon (it leaves the queue on exit) and run `--release r18` (Release 18 on t15c),
 or `--release r16vp` / `--release r16`. `--release r14` (the current default), `--release r15`, `--release r13` and
 `--release t9` stay available. No code change is needed.
+
+## Release 20
+
+Release 20 is Release 19 with its value net t16v3 replaced by c01vm everywhere the seat uses a value net. Nothing else
+changes: same encoder (v3), base planner, u158 export, P1 setup net, trade answers, trade offers and value placement.
+Jerry approved it on the confirmation PASS (2026-12-19 ~23:45 ET: "Let's promote and update documentation").
+
+**What it is.** Every per-game policy is built by
+`scripts/value_swap_seat.make_planner(checkpoints/value-c01vm, base=planner_hybrid_158k_d12_ta_value_vh_to_vplace)`,
+the Release 19 construction with only the `PINS_V3` stem changed (`openhex_daemon.LADDER_VALUE_SWAP['r20']`; the seat,
+base and card-counting entries equal Release 19's). `_build` verifies the c01vm npz and meta against the pin and binds
+the v3 net with `tiles_value_v3.bind_planner`, so the four value-net uses (plan scoring, trade answers, our trade
+offers, value placement) all move to c01vm. The screened seat was the #517 fast path of the same construction
+(`vpto_perf_v3.make_r16_vp_to_v3_fast_seat`). tests/test_openhex_release_seat.py checks that Release 20 differs from
+Release 19 only in the value-net stem and pin, that Release 19 is unchanged, that the factory refuses a missing or
+mismatched c01vm npz or meta before anything loads, and (with local weights, native) that one full self-play game of
+four Release 20 seats matches, move for move, four `make_planner(c01vm)` seats and four fast seats on c01vm at float64,
+and differs from Release 19's game on the same seed.
+
+**The net.** c01vm was trained by `scripts/value_arms.py --stream` on `experiments/valtargets/c01vm.json` (#625):
+warm-started from t16v3 (pt `bf71cb92…`), one epoch over 59.4M cycle-1 rows (the encoder-v3 roots plus the R19 500k
+on-policy data), with auxiliary heads on the pooled token for final VP margin (Huber, weight 0.5) and finishing rank
+(4-way CE, weight 0.25). Only the win head is exported and served. The `.pt` is on Ultra in
+`~/catan-rank/runs/vt-c01vm/` (pt sha256 `4773d3c9…`); the export is
+`~/catan-rank/runs/vt-nets/value-c01vm.{npz,meta.json}`, npz sha256 `4d53cac20f6771ec…`, meta `f0891a7215a308d4…`,
+export parity max abs diff 9.7e-7. Both are pinned in `scripts/value_swap_seat.PINS_V3`. Only the meta is committed;
+the npz stays a local artifact. No offline AUC or calibration claim is made for c01vm here.
+
+**Evidence.** All at the GoodSettler table: our seat against three qualified C++ Accelerate GoodSettler seats (binary
+`7602641203b7fe9c…`, qualification verdict `278a1ce39fc1bcc8…`), our seat rotated through all four positions on every
+seed. These are results against the offline accel approximation of GoodSettler, not the live bot.
+
+| screen | seeds | candidate vs control | lift | one-sided LCB | verdict |
+|---|---|---|---:|---:|---|
+| #624 DEV (`c01v-gs-dev`), disclosed | 1,024 (Mini) | c01v (same data and init, no aux heads) vs t16v3: 16.24% vs 17.04% | −0.81 pp | −2.09 pp | FAIL |
+| #628 DEV (`vt3-gs-dev`), disclosed | 23700000 + 2048 | c01vm vs t16v3: 16.97% vs 16.26% (family of 3, α .05/3) | +0.71 pp | −0.47 pp | **FAIL** (+1.0 pp bar); stands |
+| #630 confirmation (`c01vm-gs-confirm`) | 24000000 + 7872 | c01vm vs t16v3: 16.92% vs 16.11% | **+0.81 pp** | **+0.35 pp** | **PASS** `e77baa25747db763…` |
+
+The #628 FAIL is not revised: it missed its own +1.0 pp point bar and its LCB was below zero. Jerry then decided
+(2026-12-19) that GoodSettler-table confirmations need point > 0 and LCB > 0 with no +1 pp point bar, and ordered one
+fresh-seed confirmation sized for about +0.7 pp (power 0.80 at +0.7 pp, σ .248). The confirmation never pools #628's
+games. #624 (c01v) is the same retrain without the auxiliary heads and went the other way, so how much of the lift is
+the auxiliary targets and how much is seed noise between #624 and #628 is not settled.
+
+The confirmation ran on Ultra (28 workers, Cython, float32 Accelerate, strict trace qualification) from source
+`9e71d997` (clean), 62,976 games (31,488 per matchup): 5,328 vs 5,073 wins, 0 truncations, crashes, unhealthy games,
+rejected actions, bridge errors or fallbacks. Receipts are on Ultra in
+`~/Projects/screen-c01vmC/runs/c01vm-gs-confirm-v1/`: `verdict.json` sha256 `e77baa25747db763…`, `summary.json`
+`5c473024bee7d1ed…`, config sha256 `6dfe6178bc0e7416…`.
+
+**Latency.** From the confirmation receipts (float32, fast seat): our decision p50 / p95 / max 5.61 / 30.43 / 1,373 ms
+for c01vm against 5.33 / 29.73 / 1,385 ms for t16v3; worker time per matchup 3,971 s vs 3,873 s (+2.5%). Same
+architecture and shapes as t16v3, so served float64 cost matches Release 19.
+
+**Precision.** As for Release 19: the confirmation ran float32 Accelerate on the fast seat; the daemon serves the stock
+construction at float64. The admission found float64 and float32 traces identical on 8 native self-play games per seat
+(seeds 24031488–24031495, strict, no near-tie opt-in), and the native test above shows the stock and fast c01vm seats
+agree on one float64 game. Trace equality on a few games, not a proof on every position.
+
+**Differences from the screened seat.** As for Releases 14–19: the arena seat was strict and the ladder seat is
+non-strict (it records `card_counting.fallback` when it plays the snapshot), and the daemon serves the stock
+construction rather than the #517 fast path.
+
+**Ladder status.** `scripts/openhex_daemon.py --release r20` plays it, but it is opt-in. The OpenHex ladder is not
+changed: the default ladder seat stays `--release r14` and `catanai-r14` keeps playing. No OpenHex bot is registered
+for Releases 15–20; adding or renaming a ladder bot needs Jerry's separate approval. Each `--release r20` game's
+`meta.json` records `release: r20` and `value_net` (stem `checkpoints/value-c01vm`, arm `c01vm`, npz sha256,
+`encoder: v3`, `trade_answers: value`, `trade_offers: value`, `placement: value`).
+
+**Rollback.** Stop the Release 20 daemon and run `--release r19` (Release 19 on t16v3), or any earlier seat. No code
+change is needed.
