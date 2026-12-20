@@ -176,13 +176,19 @@ def _receipt(name, cfg=None, drift=None):
             seats = seat_assignment(specs, r)
             diag = {str(p): {'runtime': dict(_Worker.identity), 'poll_ms': [1.0], 'upstream_ms': [1.0]}
                     for p, spec in enumerate(seats) if spec == GS}
-            row = {'seed': seed, 'rotation': r, 'seats': seats, 'plugin_diagnostics': diag}
+            row = {'seed': seed, 'rotation': r, 'seats': seats, 'plugin_diagnostics': diag,
+                   # raw outcome fields, so the verdict CLI's totals cross-check (check_totals) reads real rows
+                   'candidate_won': False, 'winner_position': None, 'truncated': False, 'crash': None, 'turns': 50,
+                   'healthy': True, **{k: [0, 0, 0, 0] for k in ('rejected', 'bridge_errors', 'fallbacks', 'defaults')}}
             if drift is not None:
                 for p, d in list(diag.items()):
                     drift(row, p, d['runtime'])
             rows.append(row)
+    totals = {k: 0 for k in ('truncated', 'crashes', 'unhealthy', 'rejected_actions', 'bridge_errors', 'fallbacks',
+                             'defaults')}
     return {'config': cfg, 'matchup': {'name': name, 'candidate': m['candidate'], 'opponents': m['opponents']},
-            'admission': {'policies': {GS: {'goodsettler': dict(_Worker.identity)}}}, 'per_game': rows}
+            'admission': {'policies': {GS: {'goodsettler': dict(_Worker.identity)}}}, 'per_game': rows,
+            'games': len(rows), 'candidate': {'wins': 0}, **totals}
 
 
 def _engine(row, p, rt):

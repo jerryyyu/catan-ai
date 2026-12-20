@@ -81,3 +81,24 @@ def test_seeds_are_fresh_outside_the_loop_and_powered():
     with pytest.raises(Exception, match='underpowered'):
         check_power(dict(cfg, seeds=[first, 15360]))
     assert cfg['cost'].endswith('= 131,072 games.') and 2 * 4 * n == 131072
+
+
+def test_verdict_refuses_a_summary_hiding_per_game_rejections():
+    """Codex HOLD on #637 @ad4c974 (repro): the declaration reduced to 600 synthetic seeds, shares .5 / .25, candidate
+    per_game[0].rejected [1,0,0,0] and unhealthy 1 with rejected_actions left 0. arena.verdict alone reads the
+    summary and PASSes; the verdict CLI's check_totals (identical to #636's) refuses it first."""
+    from tools.openhex import arena
+    from tests.test_openhex_arena import _dev_receipt
+    cfg = dict(_load(NAME), seeds=[26000000, 600])
+    seeds = range(26000000, 26000600)
+    receipts = {'gs-r20-vpure': _dev_receipt(cfg, 'gs-r20-vpure', {s: .5 for s in seeds}),
+                'gs-r20': _dev_receipt(cfg, 'gs-r20', {s: .25 for s in seeds})}
+    for n, r in receipts.items():
+        assert cli.check_totals(r, n) is r
+    bad = receipts['gs-r20-vpure']
+    bad['per_game'][0]['rejected'] = [1, 0, 0, 0]
+    bad['unhealthy'] = 1
+    bad['rejected_actions'] = 0
+    assert arena.verdict(cfg, receipts)['gates']['F-gs-vpure']['pass']   # the hole the guard closes
+    with pytest.raises(arena.PairingRefused, match='rejected_actions'):
+        cli.check_totals(bad, 'gs-r20-vpure')
