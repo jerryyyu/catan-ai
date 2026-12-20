@@ -59,7 +59,7 @@ def test_perf_block_is_declared_booleans_only(tmp_path):
     import onpolicy_rows as op
     raw = json.loads(DECL.read_text())
     assert set(raw.get('perf') or {}) <= op.PERF_KEYS
-    for bad in ({'view_context': True}, {'local_record': 1}, ['local_record']):
+    for bad in ({'fast': True}, {'view_context': 1}, ['view_context']):
         path = tmp_path / 'd.json'
         path.write_text(json.dumps({**raw, 'perf': bad}))
         with pytest.raises(op.Refused, match='perf'):
@@ -126,3 +126,17 @@ def test_r20_record_seat_is_release_20s_own_definition():
     src = (ROOT / 'scripts' / 'vpto_perf_v3.py').read_text()
     assert "make_planner(arg, rng, dtype, base=FACTORY_BASES['make_r16_vp_to_v3_seat'])" in src
     assert 'policy_seat(R14_POLICY' in (ROOT / 'scripts' / 'vpto_perf_record_priors.py').read_text()
+
+
+def test_view_context_is_game_scoped_on_the_record_planner(monkeypatch):
+    import types
+    import onpolicy_rows as op
+    from scripts import vpto_perf_record_priors as rp
+    from scripts import vpto_perf_view_context as vc
+    installed = []
+    monkeypatch.setattr(vc, 'install', lambda net, verify=True: installed.append((net, verify)))
+    monkeypatch.setattr(rp, 'make_record_planner', lambda arg, rng, dtype=None: types.SimpleNamespace(net=arg))
+    stock = rp.make_record_planner
+    with op.view_context_planners():
+        assert rp.make_record_planner('n1', None).net == 'n1'
+    assert rp.make_record_planner is stock and installed == [('n1', False)]

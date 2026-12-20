@@ -65,10 +65,12 @@ GS_ACCEL = 'tools.openhex.goodsettler_accel'
 GS_BACKENDS = ('tools.openhex.goodsettler', GS_ACCEL)
 SEARCH_KEYS = {'prior_fill', 'contested_only', 'root_row', 'offers', 'teacher', 'compresslevel'}
 # Producer opt-ins that keep every decoded output byte of the stock producer (each qualified by a byte-identical
-# smoke against the stock seat before a declaration enables it): local_record (#596, one privacy-filter transfer per
-# state and game-scoped public board reuse in a serial worker), reuse_deflate (#588, worker-packed raw DEFLATE
-# segments passed through into search.npz x.npy; decoded bytes identical, archive bytes differ).
-PERF_KEYS = {'local_record', 'reuse_deflate'}
+# smoke against the stock seat before a declaration enables it): view_context (#580, scripts/vpto_perf_view_context
+# installed with verify=False on every record planner the seat builds during the game: the v3 context of a decision is
+# rotated across seat switches instead of rebuilt), local_record (#596, one privacy-filter transfer per state and
+# game-scoped public board reuse in a serial worker), reuse_deflate (#588, worker-packed raw DEFLATE segments passed
+# through into search.npz x.npy; decoded bytes identical, archive bytes differ).
+PERF_KEYS = {'view_context', 'local_record', 'reuse_deflate'}
 REPLAY_GZIP_LEVEL = 6   # Codex 2026-12-16: ~69% less compression CPU than level 9 for ~7.7% larger replay files
 
 
@@ -233,16 +235,37 @@ def play(task):
     """One declared game: its rows and replay (or its skip reason). NativeReplayError propagates (fail closed).
     The declaration's ``perf`` opt-ins (PERF_KEYS) are set for this game in this worker; none changes a decoded
     output byte (each is qualified by a byte-identical smoke against the stock producer)."""
+    import contextlib
     perf = task[2].get('perf') or {}
-    if not perf.get('local_record'):
-        return _play(task)
-    from scripts.vpto_perf_fresh_view import fresh_views
-    from scripts.vpto_perf_prod_board import local_board
-    with fresh_views(), local_board() as board:   # #596: serial worker main thread only (spawned pool workers)
+    board = None
+    with contextlib.ExitStack() as stack:
+        if perf.get('view_context'):
+            stack.enter_context(view_context_planners())
+        if perf.get('local_record'):
+            from scripts.vpto_perf_fresh_view import fresh_views
+            from scripts.vpto_perf_prod_board import local_board
+            stack.enter_context(fresh_views())   # #596: serial worker main thread only (spawned pool workers)
+            board = stack.enter_context(local_board())
         result = _play(task)
-    if board.misses != 1 or not board.hits:
+    if board is not None and (board.misses != 1 or not board.hits):
         raise RuntimeError('perf.local_record: expected repeated reconstruction on one public board')
     return result
+
+
+def view_context_planners():
+    """perf.view_context (#580), scoped to one game: every planner the record seat factory builds
+    (``vpto_perf_record_priors.make_record_planner``, looked up at call time by its per-game factory) gets
+    ``vpto_perf_view_context.install(net, verify=False)`` on its fresh v3 serving net. Codex's modules are unchanged."""
+    from unittest.mock import patch
+    from scripts import vpto_perf_record_priors as rp
+    from scripts.vpto_perf_view_context import install
+    original = rp.make_record_planner
+
+    def make_record_planner(*args, **kwargs):
+        bot = original(*args, **kwargs)
+        install(bot.net, verify=False)
+        return bot
+    return patch.object(rp, 'make_record_planner', make_record_planner)
 
 
 def _play(task):
