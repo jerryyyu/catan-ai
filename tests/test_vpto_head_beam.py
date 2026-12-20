@@ -161,9 +161,18 @@ def full_game():
     served = hb.HeadBeamMixin._plan_head_scores
 
     def capture(self, view, plans, state):
+        cached = set(state['cache'])
         out = served(self, view, plans, state)
         if len(captured) < 400:
-            captured.append((self, view, [list(p) for p in plans], list(out), state['world'].clone(), state['ctx']))
+            # the served batch: this call's uncached plans in first-appearance order (``_plan_head_scores``)
+            batch, seen = [], set()
+            for p, o in zip(plans, out, strict=True):
+                k = json.dumps(p, sort_keys=True)
+                if k not in cached and k not in seen:
+                    seen.add(k)
+                    batch.append((list(p), o))
+            if batch:
+                captured.append((self, view, batch, state['world'].clone()))
         return out
 
     mp.setattr(hb.HeadBeamMixin, '_plan_head_scores', capture)
@@ -207,7 +216,9 @@ def test_served_head_scores_match_offline_scoring(full_game):
     hook = head.trunk.norm.register_forward_hook(lambda _m, _i, out: setattr(ns, '_pooled', out))
     checked = 0
     try:
-        for bot, view, plans, out, world, ctx in full_game['captured']:
+        for bot, view, batch, world in full_game['captured']:
+            plans = [p for p, _ in batch]
+            out = [o for _, o in batch]
             bot.net.bind(view)
             calls = []
             real = type(bot)._logits
@@ -241,7 +252,7 @@ def test_served_head_scores_match_offline_scoring(full_game):
                 elif math.isinf(want):
                     assert served == want
                 else:
-                    assert served == pytest.approx(want, rel=0, abs=1e-6)
+                    assert served == pytest.approx(want, rel=0, abs=1e-6)   # the same batch as served
             checked += 1
     finally:
         hook.remove()
@@ -251,8 +262,8 @@ def test_served_head_scores_match_offline_scoring(full_game):
 @native
 def test_no_hidden_information_reaches_the_head_beam():
     """Mid-game, scrambling every opponent's hidden hand and dev cards (same counts) changes nothing the seat does:
-    same beam menu, same node scores, same pick."""
-    from catan_ai.engine import Game
+    same observation, beam menu, node scores and pick. Scrambled in place and restored: ``Game.clone`` drops the event
+    history, which the card-counted world is built from (a clone's observation differs in public events)."""
     from catan_ai.observation import Observation
     from scripts.vpto_head_prior import load_head
     head = load_head()
@@ -275,8 +286,11 @@ def test_no_hidden_information_reaches_the_head_beam():
             if checked >= 6 or obs.phase != 'actions' or seen['n'] % 7:
                 return
             rng = random.Random(seen['n'])
-            twin = game.clone()
+            twin = game   # scrambled in place and restored below (a clone drops the event history)
             others = [s for s in range(4) if s != seat]
+            saved = {s: (dict(twin.players[s].resources), list(twin.players[s].development)) for s in range(4)}
+            runs = [_decide(game, seat)]
+            assert _decide(game, seat) == runs[0]   # repeat control: identical inputs, identical scores and pick
             for _ in range(20):   # swap one card between two opponents: hand sizes and the bank are unchanged
                 a, b = rng.sample(others, 2)
                 ha, hb_ = dict(twin.players[a].resources), dict(twin.players[b].resources)
@@ -294,17 +308,24 @@ def test_no_hidden_information_reaches_the_head_beam():
                 p = twin.players[s]
                 p.development = [(rng.choice(['knight', 'monopoly', 'road_building', 'year_of_plenty']), t)
                                  for _c, t in p.development]
-            runs = []
-            for g in (game, twin):
-                fresh = hb.make_head_beam_planner(STEM, random.Random(99), 'float64', beam='head', prior='head-cal',
-                                                  record=True)
-                o = Observation.for_policy(g, seat, fresh)
-                del calls[:]
-                fresh.net.bind(o)
-                pick = fresh._pick(o, seat)
-                runs.append((json.dumps(pick, sort_keys=True), json.dumps(fresh.hb_record.get('menu')), list(calls)))
+            try:
+                assert any(twin.players[s].resources != saved[s][0] for s in others) or not any(
+                    sum(saved[s][0].values()) for s in others)
+                runs.append(_decide(twin, seat))
+            finally:
+                for s, (res, dev) in saved.items():
+                    twin.players[s].resources, twin.players[s].development = res, dev
             assert runs[0] == runs[1]
             checked += 1
+
+        def _decide(g, seat):
+            fresh = hb.make_head_beam_planner(STEM, random.Random(99), 'float64', beam='head', prior='head-cal',
+                                              record=True)
+            o = Observation.for_policy(g, seat, fresh)
+            del calls[:]
+            fresh.net.bind(o)
+            pick = fresh._pick(o, seat)
+            return (repr(o), json.dumps(pick, sort_keys=True), json.dumps(fresh.hb_record.get('menu')), list(calls))
 
         _play('head', 'head-cal', 13, on_decision=on_decision, max_turns=200)
     finally:
@@ -322,8 +343,9 @@ def test_float32_float64_admission_passes(monkeypatch):
     config = {'role': 'dev', 'tiles_dtype': 'float32', 'tiles_accel': True,
               'tiles_qualification': {'seed': 23600000, 'games': 2},
               'matchups': [{'candidate': spec, 'opponents': ['plugin:tools.openhex.goodsettler:make:uniform'] * 3}]}
-    env = dict(os.environ)
-    out = oa.bind_tiles(config, environ=env)
+    from catan_ai.arena_tiles import ENV
+    monkeypatch.delenv(ENV, raising=False)   # bind_tiles sets it in os.environ (seats read it); restored after
+    out = oa.bind_tiles(config)
     q = out['qualification'][spec]
     assert q['pass'] and not q['differing_seeds']
     ident = out['identities'][spec]
