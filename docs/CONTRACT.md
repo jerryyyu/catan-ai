@@ -440,6 +440,15 @@ collecting derived statistics without written consent.
 - Hidden information never crosses the player boundary. Bots see their own hand,
   public counts and the observed event stream only. Adding private state
   requires a boundary test.
+- Discards are hidden by default: only the discarder sees which card it
+  discarded. `Game.new(..., public_discards=True)` (and `sim.play_game`,
+  the counted OpenHex bridge `CountedBridge(public_discards=True)`, identity
+  `openhex-card-counting-v3-public-discards`) applies the OpenHex rule: every
+  discard's card is a public `resource_deltas`, as OpenHex's
+  `resourcesDiscarded` event is for every seat. Default off: recorded games and
+  served seats are unchanged (`tests/test_public_discards.py`). Serving with
+  the flag on shifts the value net's input (trained on hidden-discard
+  estimates); a screen judges any flip.
 
 ## Where things live
 
