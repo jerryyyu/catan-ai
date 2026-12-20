@@ -871,3 +871,35 @@ def test_cython_admission_refuses_a_stale_or_foreign_bind(tmp_path, monkeypatch)
     copy_path.with_suffix('.receipt.json').unlink()
     with pytest.raises(arena.AdmissionRefused, match='no Cython-bound'):
         arena.served_economic_binding()
+
+
+def test_verdict_cli_refuses_a_summary_that_hides_per_game_rejections(tmp_path):
+    """Codex HOLD on #636 @ff7c116 and #637 @ad4c974: a per-game rejected [1,0,0,0] (unhealthy 1) with the summary's
+    rejected_actions left at 0 passed the zero-rejection gate; the CLI now cross-checks the totals first (#636's
+    check_totals, ported)."""
+    sys.path.insert(0, str(ROOT / 'scripts'))
+    import openhex_arena
+    seeds = list(range(9710000, 9710600))
+    config = _gate_config(seeds)
+    cfg_path = tmp_path / 'dev.json'
+    cfg_path.write_text(json.dumps(config))
+    config = arena.load_config(cfg_path)[0]
+    receipts = _dev_receipts(config, {s: .5 for s in seeds}, {s: .25 for s in seeds})
+
+    def run(name):
+        out = tmp_path / name
+        out.mkdir()
+        for n, r in receipts.items():
+            (out / f'{n}.json').write_text(json.dumps(r))
+        return openhex_arena.main(['--verdict', str(cfg_path), str(out), '--out', str(out / 'verdict.json')])
+    assert run('clean') == 0
+    assert json.loads((tmp_path / 'clean' / 'verdict.json').read_text())['verdict'] == 'PASS'
+    bad = receipts['f1-oh']
+    bad['per_game'][0]['rejected'] = [1, 0, 0, 0]
+    bad['unhealthy'] = 1
+    assert bad['rejected_actions'] == 0
+    assert run('hidden') == 2 and not (tmp_path / 'hidden' / 'verdict.json').exists()
+    with pytest.raises(arena.PairingRefused, match='rejected_actions'):
+        openhex_arena.check_totals(bad, 'f1-oh')
+    bad['rejected_actions'] = 1
+    assert openhex_arena.check_totals(bad, 'f1-oh') is bad

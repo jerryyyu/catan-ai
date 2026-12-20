@@ -1,0 +1,183 @@
+{
+  "kind": "openhex-arena",
+  "name": "r20-vpure-gs",
+  "role": "dev",
+  "role_note": "role 'dev' is the arena's mechanism for a gated, admitted, power-checked declaration (tools/openhex/arena.py refuses gates under any other role; scripts/openhex_arena.bind_tiles admits float32 only for it). The stage is a DEV strength screen at the GoodSettler table: fresh seeds disjoint from every declared block, a fixed bar declared before any game, one run, no re-test without a new owner decision.",
+  "status": "ready",
+  "status_note": "Declared for Codex review; runs on Ultra (28 workers) from a tmux waiter (qwait-vpure) that fires only after the combo screen (#636, experiments/combo-r20-gs.json) has ended: its queue log ~/.cache/catan-screen-launch/combo-r20-gs/queue.log holds \"QUEUE DONE combo-r20-gs\" or \"QUEUE STOPPED combo-r20-gs\", and then no arena and no onpolicy_rows process runs; and only after the Mini gate (qwait-vpure-gate) has written GO, after Codex PASS and green CI (Jerry asked for this test 2026-12-20). Float32 Accelerate, strict trace qualification (no near-tie opt-in). The arena refuses any status but 'ready'. Not run.",
+  "stage": "DEV non-inferiority screen on fresh seeds (paired OpenHex arena STRENGTH check at the GoodSettler table, accel backend), one arm: Release 20's fast seat built WITHOUT the P1 placement net and placing by #474's value-only lookahead (gs-r20-vpure) vs Release 20's fast seat (gs-r20), identical except for the four setup decisions, each as one seat against three qualified C++ Accelerate GoodSettler seats, same seeds and all four rotations",
+  "declared": "2026-12-20, before any game of this declaration and on seeds no game has used. The margin, alpha and power were fixed before any game of this arm.",
+  "amendments": [],
+  "decision": "Jerry 2026-12-20: \"what about deprecating u158 and testing deprecating P1\". u158 is arm D of the combo screen (#636); this is the P1 counterpart, judged like D: non-inferiority at -0.5 pp (the margin Jerry accepted for retiring u158), one-sided alpha .05, power 0.8 at a true effect of 0, sigma .248.",
+  "hypothesis": "Release 20 without P1 (vpure placement) is not worse than Release 20 by 0.5 pp or more at the GS table (paired one-sided 95% LCB of gs-r20-vpure minus gs-r20 > -0.5 pp); planned at a true effect of 0.",
+  "arm": {
+    "spec": "plugin:scripts.r20_vpure:make_r20_vpure_seat:checkpoints/value-c01vm",
+    "build": "scripts/r20_vpure.make_vpure_planner: vpto_perf_v3.make_fast_planner (Release 20's fast seat on c01vm, same constructor, RNG draws, weights, lazy picker, global v3 kernel) built inside value_placement_pure.no_p1 (PlacementValuePlanner gets setup_net None; the pinned P1 export value_tiles_va_p1 is never opened) with value_placement_pure.PureValuePlacementMixin composed in front of its class. Under the bound float32 dtype the build attests with value_placement_pure.attest (c01vm float32 Accelerate AND no setup net) instead of the P1 seats' arena_tiles.attest; the swap is scoped to the build (r20_vpure._attest_without_p1).",
+    "rule": "At each of our 2 setup_settlement and 2 setup_road decisions (#474's rule, unchanged; constants M 16, N 1, greedy, CHUNK 256 fixed in experiments/vplace-pure-dev.json 2026-12-16): settlements: every legal vertex is scored one step ahead by c01vm from our seat (afterstate with the second-round grant) and the top 16 go to the lookahead (the value prefilter replaces R20's P1 top-8 shortlist); roads: every legal setup road. Each candidate is applied and the rest of setup is played out once in snake order to the first roll; every later placement (opponents' and ours, settlements and roads) takes the legal action whose afterstate has the highest c01vm logit encoded from the placing seat (first max in legal order), rows of another seat scored in that seat's v3 context (V3ServingNet.seat_rows, as the trade-answer arm scores proposer rows). The end-of-setup position is scored by c01vm from our seat in the decision's bound context (as R20's own vplace scores it); the highest sigmoid is played (ties: prefilter / legal order). R20's own placement (P1 shortlist + softmax(P1/0.2) rollouts) never runs; every decision after setup is Release 20's.",
+    "what_changes_vs_r20": "Only the four setup decisions. R20 places with P1 (shortlist K 8, opponent model softmax(P1/0.2) over the 12 highest-pip spots, N 6 rollouts, pip-rule roads); vpure with c01vm alone (prefilter M 16, greedy one-step c01vm opponents and roads, N 1)."
+  },
+  "candidate": "plugin:scripts.r20_vpure:make_r20_vpure_seat:checkpoints/value-c01vm",
+  "control": "plugin:scripts.vpto_perf_v3:make_r16_vp_to_v3_fast_seat:checkpoints/value-c01vm (Release 20 on the #517 fast path; decision-identical to the served Release 20 seat, docs/results/V3_FAST_PARITY.json; the combo screen's control)",
+  "history": {
+    "vplace-pure-dev (#474, not merged)": "The same placement on Release 16 (t15c) vs vplace (P1 shortlist) at the catanrl table, NI margin -1.0 pp: point -0.46 pp, LCB -1.04 pp: FAIL (Ultra ~/Projects/screen-vpure2/runs/vplace-pure-dev-v1/verdict.json). Reported vs Release 16: vpure +2.79 pp (LCB +2.15), vplace +3.25 pp (LCB +2.62). So on t15c, value-only placement kept ~86% of vplace's gain over P1-argmax placement but did not clear a -1.0 pp margin against vplace.",
+    "why_retest": "Release 20's value net (c01vm, encoder v3) is much stronger than t15c, the table is GoodSettler, and the control is R20 itself (vplace on c01vm with P1); a stronger value net may rank openings well enough without P1. The margin here (-0.5 pp) is stricter than #474's (-1.0 pp)."
+  },
+  "offline_check": {
+    "note": "Descriptive, not a gate (script kept out of the repo; Ultra, 1 process, nice 15, under the cycle-2 data generation's load, cython_run, float32 Accelerate bound). 160 arena games of Release 20's fast seat vs 3x accel GoodSettler (seeds 95,400,000-95,400,039 x 4 rotations; each game stopped after setup, no outcome read). At each of R20's own 320 settlement and 320 road decisions, R20's played pick and vpure's pick on the same view (vpure built without P1 from the same derived seed). Per-decision counterfactual: vpure's second settlement is chosen on R20's trajectory.",
+    "settlement_pick_differs": "45.6% [40.3, 51.1] of 320 (Wilson 95%); first settlements 65.0% [57.3, 72.0], second 26.3% [20.0, 33.6]. Roads: 36.2% [31.2, 41.7].",
+    "pips_per_settlement": "R20 brick 1.69, lumber 1.68, wool 2.52, grain 2.23, ore 1.80, total 9.91; vpure brick 1.80, lumber 1.73, wool 2.50, grain 2.20, ore 1.69, total 9.92; GoodSettler's own settlements in the same games (961) brick 2.02, lumber 2.07, wool 1.91, grain 2.25, ore 1.86, total 10.12.",
+    "vpure_minus_r20_per_decision": "brick +0.11 [-0.12, +0.34], lumber +0.05 [-0.18, +0.27], wool -0.01, grain -0.03, ore -0.11 [-0.34, +0.12], total +0.01 [-0.11, +0.13] pips (95% normal CI over the 320 decisions).",
+    "reading": "vpure changes almost half of R20's settlement picks (two thirds of first settlements) at the same total pips, shifting slightly toward brick and lumber and away from ore. R20 trails GoodSettler by about 0.33 brick and 0.39 lumber pips per settlement (about 0.7 / 0.8 per two-settlement opening); vpure would close about a third of the brick gap and an eighth of the lumber gap, all within noise. No strength claim."
+  },
+  "value_distribution_note": "c01vm is an actions-phase value net. The end-of-setup position (turn 0) and the one-step setup afterstates of the prefilter and the rollout rule are outside its training phase, as t15c's were in #474; R20's vplace already scores the end-of-setup position with c01vm, so only the one-step setup afterstates are new uses.",
+  "multiplicity": 1,
+  "multiplicity_note": "Family of one: the F-gs-vpure non-inferiority gate is the only gate. Separate from the combo screen's family and from its D arm (different seeds, run after it).",
+  "seeds": [
+    26000000,
+    16384
+  ],
+  "seed_check": "After git fetch origin --prune 2026-12-20: scripts/check_seed_blocks.py 26000000 26065543 (653 declared intervals over every remote ref): 0 overlaps, rc 0. The block covers the arena seeds 26,000,000-26,065,535 (16,384 x 4 rotations) and the tiles qualification block 26,065,536-26,065,543. It lies above every declared block including the combo screen's (#636: 25,000,000-25,065,543) and #630's (24.0M), and below the learning loop's reservation 40,000,000-49,999,999 (experiments/loop/seed-plan.json). The offline check used seeds 95,400,000-95,400,039 (also 0 overlaps; descriptive, no outcome read) and the unit tests 26,999,990-26,999,993 (outside the block). screen_launch's seeds guard reruns the remote scan at launch.",
+  "tiles_dtype": "float32",
+  "tiles_accel": true,
+  "tiles_qualification": {
+    "seed": 26065536,
+    "games": 8,
+    "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles, run by admission and --admit-only): both seats play 8 seeded native self-play games under float64 NumPy and float32 Accelerate (the vpure seat via r20_vpure.traces, the control via vpto_perf_v3.traces); identical traces or admission refuses (strict: no near-tie opt-in). Each is then built float32, attested (vpure: c01vm float32 Accelerate and no setup net; control: c01vm and P1 float32 Accelerate) and sealed into admission.tiles (vpure also seals identities[spec].vpure: identity r20-vpure-v1, setup_net_loaded false, placement). Seeds 26,065,536-26,065,543: adjacent to and disjoint from the arena block.",
+    "preflight": "--admit-only on Ultra 2026-12-20 13:44-13:52 ET (cython_run, CATAN_TILES_ACCEL=1, nice 15, one process, single-thread math, during the cycle-2 data generation; dev clone ~/Projects/r20-vpure-dev at 40693e1e (this branch with the draft declaration), prepared by prepare_screen_clone --from ~/Projects/screen-c01vmC): rc 0 in 495 s, peak RSS 2.42 GB; both seats float64 == float32 traces on seeds 26,065,536-26,065,543 (differing_seeds [] each, strict): vpure 296e46ad..., control 3c0d2346...; vpure sealed tiles float32/accelerate, setup_dtype/setup_kernel null, vpure.setup_net_loaded false; power 0.8219 at 16,384 seeds (threshold -0.179 pp). No game played. The arena's own admission repeats this before any game."
+  },
+  "goodsettler_accel_runtime": {
+    "binary_sha256": "7602641203b7fe9ce372a3a79c40401eb80a80ae5f6a3f2b1f49024cb6692981",
+    "source_sha256": "1aa679051fced52b59e7b12f898f4224fca43d9b57acc29b896fc991a691b5a8",
+    "purpose": "screen",
+    "qualification": "tools/openhex/goodsettler_accel_qualified.json (PASS, verdict_sha256 278a1ce39fc1bcc8a09aaf2c0bf5980cdf1fbd829e26cee2a80c503047817f7b)",
+    "rule": "scripts/openhex_arena.admit_goodsettler_accel: argument 'uniform' only, opponents only; this process's accel runtime must report backend accel-fp32, one thread, Accelerate linked, the declared binary and source sha256 and the pinned GoodSettler source, weights and config, and the binary must have a PASS record, or admission refuses. The identity is sealed as admission.policies[<spec>].goodsettler_accel and checked at every accel position of every game (check_goodsettler_rows)."
+  },
+  "bridge": {
+    "choice": "the qualified C++/Accelerate GoodSettler backend (tools/openhex/goodsettler_accel.py, #481), binary 7602641203b7fe9c... (docs/SCREEN_LAUNCH.md section 4). One backend for both arms; never mixed.",
+    "seat": "plugin:tools.openhex.goodsettler_accel:make:uniform. Results are labelled as against the accel backend of the offline GoodSettler approximation (binary sha256 7602641203b7fe9ce372a3a79c40401eb80a80ae5f6a3f2b1f49024cb6692981), citing the qualification verdict 278a1ce39fc1bcc8... next to this receipt; not the live bot."
+  },
+  "max_actions": 5000,
+  "ladder_config": {
+    "victory_points": 10,
+    "discard_limit": 7,
+    "num_players": 4,
+    "robber_mode": "normal",
+    "dice_mode": "random"
+  },
+  "fields": {
+    "F-gs-vpure": "3x accel GoodSettler (plugin:tools.openhex.goodsettler_accel:make:uniform, qualified binary 7602641203b7fe9c...): gs-r20-vpure vs gs-r20, PRIMARY, gated (non-inferiority); our seat rotates through all four turn-order positions on every seed."
+  },
+  "artifacts": {
+    "value_c01vm": {
+      "stem": "checkpoints/value-c01vm",
+      "npz_sha256": "4d53cac20f6771eccc898867ff2ba6063ce3d7f3e0cbb646351f3e197e406fdd",
+      "meta_sha256": "f0891a7215a308d4e082e998e8b9cdea3d58b888692eeecaba378816bbcc01d6"
+    },
+    "value": {
+      "stem": "checkpoints/value-t15c",
+      "npz_sha256": "e4781540472d6ea5e830e7102cd00ebe7688455c78af0157fd9269680ebee5a9",
+      "meta_sha256": "745958bcd440dd44420fc6a1c473c6c46c57ec639027918ef41413d1e0a77a96"
+    },
+    "r13": {
+      "stem": "checkpoints/u158",
+      "npz_sha256": "0f60c29f02fcf25a9c4444062bb6394ca7e14bf879ae4e3652a20c18e653c7b4",
+      "meta_sha256": "00453f286a71ed2fb2d01a4b2bac16487a4b6b763ea1414fc328ed5c0092181a"
+    }
+  },
+  "matchups": [
+    {
+      "name": "gs-r20",
+      "candidate": "plugin:scripts.vpto_perf_v3:make_r16_vp_to_v3_fast_seat:checkpoints/value-c01vm",
+      "opponents": [
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform"
+      ]
+    },
+    {
+      "name": "gs-r20-vpure",
+      "candidate": "plugin:scripts.r20_vpure:make_r20_vpure_seat:checkpoints/value-c01vm",
+      "opponents": [
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform"
+      ]
+    }
+  ],
+  "analysis": {
+    "alpha": 0.05,
+    "variance_floor": 0.25
+  },
+  "pairing": "scripts/openhex_arena.py --verdict: seed-clustered paired normal (gs-r20-vpure vs gs-r20), one-sided alpha .05, SD floor .25, identical seeds, lineups, source and backend; clean tree required (gate_eligible).",
+  "gates": [
+    {
+      "field": "F-gs-vpure",
+      "candidate": "gs-r20-vpure",
+      "control": "gs-r20",
+      "min_lcb": -0.005,
+      "min_point": null,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.0,
+      "planning_sigma": 0.248,
+      "meaning": "NON-INFERIORITY GATE (Release 20 without P1, vpure placement, vs Release 20) in F-gs-vpure: paired LCB > -0.5 pp at one-sided alpha .05, 0 rejected actions, per-decision p95 <= 2 s. No point leg (min_point null). The margin Jerry accepted for retiring u158 (combo arm D)."
+    }
+  ],
+  "min_point_note": "min_point null: no point leg (check_power reads it as -1.0); the gate is LCB > -0.5 pp only, exactly as the combo screen's arm D.",
+  "bar_justification": "Declared 2026-12-20 before any game on these seeds: a -0.5 pp non-inferiority margin (the one Jerry accepted for retiring u158), one-sided alpha .05. Fixed now and never changed after any result.",
+  "reported": [],
+  "win_share_report": {
+    "rule": "Reported for both matchups, descriptive only, never gating: the raw win share of our seat over all 65,536 games of the matchup with (i) a seed-clustered 95% normal CI and (ii) a Wilson 95% interval, each beside Jerry's 25% upload bar. Truncated games count as non-wins and are counted separately.",
+    "upload_bar": 0.25,
+    "claim_rule": "Any statement about the 25% bar names the accel backend and binary 7602641203b7fe9c... and cites the qualification verdict 278a1ce39fc1bcc8... next to this receipt (docs/SCREEN_LAUNCH.md section 4). This is a DEV measurement against the offline approximation, not an upload decision."
+  },
+  "gate_rule": "PASS iff verdict.gates['F-gs-vpure'].pass. A PASS is a non-inferiority claim (the true effect is very likely above -0.5 pp), not a superiority or equivalence claim. Fixed now, never changed after any result. One run; no re-test without a new owner decision.",
+  "power": {
+    "power": 0.8,
+    "alternative_effect": 0.0,
+    "planning_sigma": 0.248,
+    "gates": {
+      "F-gs-vpure": {
+        "alternative": 0.0,
+        "planning_sigma": 0.248,
+        "alpha": 0.05,
+        "margin": -0.005,
+        "pass_probability_at_16384": 0.8219,
+        "pass_probability_at_-0.0025": 0.3565,
+        "pass_probability_at_+0.0025": 0.9865,
+        "pass_probability_at_margin_-0.005": 0.0486,
+        "point_threshold_at_16384": -0.00179,
+        "required_seeds_for_0.8": 15373
+      }
+    },
+    "pass_probability_at_alternative": 0.8219,
+    "pass_probability_at_alternative_sigma_0.236": 0.8338,
+    "pass_probability_at_alternative_sigma_0.30": 0.6874,
+    "sizing": "LCB > -0.5 pp at one-sided alpha .05 binds at point threshold -0.005 + 1.645 x .25 / sqrt(n) (the arena's .25 SD floor sets the margin because sigma .248 < .25; sigma .248 governs sampling). 0.8 at a true effect of 0 needs 15,373 seeds (exact minimum; 15,424 = 241 x 64 gives 0.8012). 16,384 seeds (256 x 64), exactly the combo screen's arm D design for u158 at the same margin, give 0.8219 (threshold -0.179 pp). 2 matchups x 16,384 x 4 rotations = 131,072 games.",
+    "alternative_source": "0: the question is retiring P1 at neutral (as Jerry's 'retire u158 at neutral' for arm D), so the screen is sized to pass when vpure is truly as strong as R20.",
+    "planning_sigma_source": "0.248: the paired per-seed SD on c01v-gs-dev (#624) with this control seat at this table, as #627, #628, #630 and #636 declared; #630 (this control seat, 7,872 seeds) implies about 0.25.",
+    "method": "catan_ai.power.family_pass_probability, paired_normal, one gate, multiplicity 1 (alpha .05), gate {minimum_paired_win_lift -1.0 (min_point null), minimum_paired_lcb -0.005} at true lift 0, sigma .248, variance floor .25; enforced at admission by tools/openhex/arena.check_power"
+  },
+  "precision": "float32 on Apple Accelerate in both our seats: the encoder-v3 c01vm value net on catan_ai._tiles_accel_v3 (global kernel), including every vpure prefilter, rollout and end-of-setup batch; the control's P1 placement net on catan_ai._tiles_accel (vpure loads no P1). Bound by tiles_dtype/tiles_accel, qualified by the matched trace control per seat and attested in admission and each worker. The Release 13 joint prior (torch) is unchanged in both seats. The GoodSettler seats run the qualified accel-fp32 forward (one thread).",
+  "transfer_check": "Arena results are OpenHex-bridge results against the accel backend of the offline GoodSettler approximation; no native or live-bot transfer check is run by this declaration. Whether one is needed is Jerry's call.",
+  "admission": {
+    "enforced_by": "scripts/openhex_arena.py -> bind_tiles, admit_goodsettler_accel, then tools/openhex/arena.admit on the lineups without the GoodSettler opponents (rc 2 on refusal)",
+    "checks": "artifacts.value_c01vm matches checkpoints/value-c01vm (also value_swap_seat.PINS_V3, including the meta pt_sha256), artifacts.value matches checkpoints/value-t15c (installed for cython_run's bind) and artifacts.r13 matches checkpoints/u158; both seats build planner_hybrid_158k_d12 through devcard_planner.make on the fast v3 recomposition (vpure inside no_p1: P1 never opened, setup_net None, sealed); the v3 kernel is sealed; the accel GoodSettler seat is admitted only as in goodsettler_accel_runtime; the seed count reaches power.power at the gate (arena.check_power); bind_tiles qualifies and attests both seats.",
+    "admit_only": "CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_arena.py --admit-only experiments/r20-vpure-gs.json",
+    "launch": "Two waiters, armed after Codex PASS and green CI. (1) Ultra tmux qwait-vpure (~/.cache/catan-screen-launch/r20-vpure-gs/qwait-vpure.sh, outside the tree): waits until ~/.cache/catan-screen-launch/combo-r20-gs/queue.log holds \"QUEUE DONE combo-r20-gs\" or \"QUEUE STOPPED combo-r20-gs\" (the #636 screen; never touches its tree, session or waiters), then until no arena and no onpolicy_rows process runs (never touches the data-gen session catan-ai-gen2run, the data roots or the ladder); requires the screen tree ~/Projects/screen-vpure (detached at the PASS head); runs prepare_screen_clone --from ~/Projects/screen-c01vmC (copies and sha-verifies value-c01vm and the other pinned npz); writes READY and blocks for GO/NOGO. (2) Mini tmux qwait-vpure-gate: after READY, in a clean tree at the PASS head, requires the fresh PR head == the PASS head and every CI check green, then runs scripts/screen_launch.py guards --main <reviewed main> --contract <reviewed CONTRACT sha16> (head, clean, pr-head, holds, latest Codex verdict a PASS naming the head, fetch, main-contract, seeds; artifacts/peers/ram/admit are Ultra checks); all ok writes GO (head, main, contract) on Ultra, any refusal or drift writes NOGO and Ultra stops with no game. (3) On GO, Ultra runs screen_launch.py guards --main <GO main> --contract <GO contract> --min-ram-gb 40 --skip pr-head --skip verdict --skip admit, then, under a memory/disk guard (host), cython_run -- env CATAN_TILES_ACCEL=1 <uv python> scripts/openhex_arena.py (config) experiments/r20-vpure-gs.json --out runs/r20-vpure-gs-v1 --workers 28 --quiet at nice 10 with single-thread math, then the verdict below.",
+    "verdict": "python scripts/openhex_arena.py --verdict experiments/r20-vpure-gs.json runs/r20-vpure-gs-v1 --out runs/r20-vpure-gs-v1/verdict.json",
+    "local_install": "the launching tree needs checkpoints/u158, value-t15c, value-c01vm (sha-verified against the pins), value_tiles_va_t12s, value_tiles_va_p1 (the control seat only) and value_tiles_va_t9 (npz + meta), the v3 kernel built in place (cython_run builds it), the local OpenHex reference (runs/external/openhex), the GoodSettler install (runs/external/good-settler) and the accel build in runs/goodsettler-accel-v1 (binary_sha256 7602641203b7fe9c...), or admission refuses.",
+    "host": "Ultra (30 cores, 96 GB), tmux qwait-vpure, nice 10, 28 workers, only after #636 has ended and no arena or data-gen process runs (screen_launch's peers guard also refuses any arena or train_*.py process). Memory/disk guard (outside the launcher, scoped to its process tree): every 30 s it reads the memory pressure level, swap and free disk; on level >= 4, swap growth > 6 GB above the pre-run baseline or free disk < 25 GB it stops the tree rooted at the launcher's PID (literal PIDs, children first, SIGTERM) and logs why. Worker count does not change seeds or games."
+  },
+  "source": "Runs from a clean checkout of the commit carrying this declaration (gate_eligible requires a clean tree).",
+  "latency": {
+    "gate": "per-decision p95 <= 2000 ms for the gated candidate (arena.verdict)",
+    "measured": "Setup decisions only, on the 640 offline states above (Ultra under the data generation's load, nice 15, float32 Accelerate; both seats timed in the same process on the same view). Settlements: R20 p50 204, p95 910, p99 1136, max 1283 ms; vpure p50 443, p95 1115, p99 1297, max 1477 ms (mean 335 vs 478; vpure scores on average 2,278 c01vm rows per settlement decision). Roads: R20 p50 67, p95 332, max 460 ms; vpure p50 78, p95 207, max 254 ms. Setup time per game: R20 903 ms, vpure 1,130 ms; vpure minus R20 +227 ms [+194, +260]. Removing P1 does not make the seat faster: vpure's settlement search costs more c01vm rows than R20's P1-shortlisted rollouts, so the setup share of seat time (about 47% for R20) rises by about a quarter; roads get faster.",
+    "reference": "#630 (the control seat at this table, Ultra x 28): per-decision p95 about 29 ms. The 4 setup decisions are about 3.5% of our ~114 decisions per game, below 5%, so they do not move the per-decision p95 the gate reads."
+  },
+  "cost": "2 matchups x 16,384 seeds x 4 rotations = 131,072 games.",
+  "runtime": "Ultra x 28 workers, matchups back to back. #630 played the control seat at about 487 games/min (31,488 games in 64.7 min). Each matchup here is 65,536 games: the control about 135 min; vpure adds about 0.23 s of setup per game (about 6% of a ~3.5 worker-s game), about 143 min. About 4.6 h of games plus about 5 min of admission (two seats qualified); about twice that at half the measured rate. Receipts about 3.5 GB per matchup (#630: 1.66 GB per 31,488 games); the verdict CLI's peak is one parsed receipt (about 15 GB).",
+  "limitations": "GoodSettler here is the accel backend of the offline approximation, not the live bot. A PASS shows non-inferiority at -0.5 pp, not equality: R20 without P1 could still be up to 0.5 pp worse. At a true effect of 0 it passes with probability about 0.82; at -0.25 pp about 0.36. The opponent model in the rollouts is a deterministic greedy one-step c01vm rule, not GoodSettler's placement policy. Only the 4 setup decisions change; P1 is removed from our seat only (no other seat uses it here).",
+  "consequence": "PASS: evidence that P1 can be retired from Release 20 at no more than 0.5 pp cost at the GS table (Jerry's call; any promotion needs its own decision). FAIL: recorded as a result; R20 keeps P1; no re-test without a new owner decision.",
+  "note": "Predeclared 2026-12-20 before any game on these seeds."
+}
