@@ -6,6 +6,11 @@ Leave the fast seat and all declared producers unchanged.
 """
 from scripts.vpto_perf_v3 import make_fast_planner
 
+# Producer opt-ins (onpolicy_rows ``perf`` block), set per worker before a game. Off: the stock record planner.
+# view_context: #580's rotation of the bound v3 context across seat switches (scripts/vpto_perf_view_context.install,
+# verify=False once a byte-identical producer smoke qualified it).
+OPTIONS = {'view_context': False}
+
 
 class _FullPrior:
     def _argmax(self, scored):
@@ -25,6 +30,9 @@ def make_record_planner(arg, rng, dtype=None):
     seat under the declared float32 arena dtype; explicit: the float64 / float32 qualification traces)."""
     bot = make_fast_planner(arg, rng) if dtype is None else make_fast_planner(arg, rng, dtype)
     bot.__class__ = type('OfflineRecordV3', (_FullPrior, type(bot)), {})
+    if OPTIONS['view_context']:
+        from scripts.vpto_perf_view_context import install
+        install(bot.net, verify=False)
     return bot
 
 

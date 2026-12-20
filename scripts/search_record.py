@@ -143,13 +143,22 @@ class GameSink:
                 **{f'p_{k}': np.asarray(c, dt) for k, c, dt in zip(PLAN_ARRAYS, cols, PLAN_DTYPES, strict=True)}}
 
 
-def pack(payload, level):
+def pack(payload, level, *, segments=False):
     """A game's payload for the trip to the shard writer: the sidecar lines and the float16 rows deflated at
-    ``level`` (rows of one decision are near-duplicates: ~64x at level 6), the small arrays as they are."""
+    ``level`` (rows of one decision are near-duplicates: ~64x at level 6), the small arrays as they are.
+    ``segments`` (producer opt-in ``perf.reuse_deflate``, #588): the rows as one raw DEFLATE segment
+    (``vpto_perf_deflate.pack_game``, 'x_seg' + 'x_adler') that the shard writer passes through into the npz member
+    unchanged; the decoded member bytes equal the stock writer's, the compressed bytes do not."""
     import zlib
     x = payload['x']
+    if segments:
+        from scripts.vpto_perf_deflate import pack_game
+        seg, adler = pack_game(x.tobytes(), level)
+        packed_x = {'x_seg': seg, 'x_adler': adler}
+    else:
+        packed_x = {'x_z': zlib.compress(x.tobytes(), level)}
     return {'lines_z': zlib.compress(b''.join(line + b'\n' for line in payload['lines']), level),
-            'x_z': zlib.compress(x.tobytes(), level), 'rows': int(x.shape[0]),
+            **packed_x, 'rows': int(x.shape[0]),
             'width': int(x.shape[1]) if x.ndim == 2 else 0, 'decisions': len(payload['lines']),
             **{k: payload[k] for k in ('game', 'decision', 'plan', 'weight', *(f'p_{a}' for a in PLAN_ARRAYS))}}
 
