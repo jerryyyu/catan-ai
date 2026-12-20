@@ -1,0 +1,240 @@
+{
+ "encoder": "v3",
+ "epoch": 0,
+ "npz_sha256": "4d53cac20f6771eccc898867ff2ba6063ce3d7f3e0cbb646351f3e197e406fdd",
+ "parity_max_abs_diff": 9.680816090984479e-07,
+ "pt_sha256": "4773d3c9387e452ba0d3c2a55deebcd07253343820cc676140a36d1ed005d3ab",
+ "shapes": {
+  "gidx": [
+   61
+  ],
+  "mean": [
+   1797
+  ],
+  "parity_logit": [
+   112
+  ],
+  "parity_x": [
+   112,
+   1797
+  ],
+  "pidx": [
+   4,
+   36
+  ],
+  "sd": [
+   1797
+  ],
+  "tidx": [
+   19,
+   158
+  ],
+  "types": [
+   24
+  ],
+  "w:encoder.layers.0.linear1.bias": [
+   256
+  ],
+  "w:encoder.layers.0.linear1.weight": [
+   256,
+   128
+  ],
+  "w:encoder.layers.0.linear2.bias": [
+   128
+  ],
+  "w:encoder.layers.0.linear2.weight": [
+   128,
+   256
+  ],
+  "w:encoder.layers.0.norm1.bias": [
+   128
+  ],
+  "w:encoder.layers.0.norm1.weight": [
+   128
+  ],
+  "w:encoder.layers.0.norm2.bias": [
+   128
+  ],
+  "w:encoder.layers.0.norm2.weight": [
+   128
+  ],
+  "w:encoder.layers.0.self_attn.in_proj_bias": [
+   384
+  ],
+  "w:encoder.layers.0.self_attn.in_proj_weight": [
+   384,
+   128
+  ],
+  "w:encoder.layers.0.self_attn.out_proj.bias": [
+   128
+  ],
+  "w:encoder.layers.0.self_attn.out_proj.weight": [
+   128,
+   128
+  ],
+  "w:encoder.layers.1.linear1.bias": [
+   256
+  ],
+  "w:encoder.layers.1.linear1.weight": [
+   256,
+   128
+  ],
+  "w:encoder.layers.1.linear2.bias": [
+   128
+  ],
+  "w:encoder.layers.1.linear2.weight": [
+   128,
+   256
+  ],
+  "w:encoder.layers.1.norm1.bias": [
+   128
+  ],
+  "w:encoder.layers.1.norm1.weight": [
+   128
+  ],
+  "w:encoder.layers.1.norm2.bias": [
+   128
+  ],
+  "w:encoder.layers.1.norm2.weight": [
+   128
+  ],
+  "w:encoder.layers.1.self_attn.in_proj_bias": [
+   384
+  ],
+  "w:encoder.layers.1.self_attn.in_proj_weight": [
+   384,
+   128
+  ],
+  "w:encoder.layers.1.self_attn.out_proj.bias": [
+   128
+  ],
+  "w:encoder.layers.1.self_attn.out_proj.weight": [
+   128,
+   128
+  ],
+  "w:encoder.layers.2.linear1.bias": [
+   256
+  ],
+  "w:encoder.layers.2.linear1.weight": [
+   256,
+   128
+  ],
+  "w:encoder.layers.2.linear2.bias": [
+   128
+  ],
+  "w:encoder.layers.2.linear2.weight": [
+   128,
+   256
+  ],
+  "w:encoder.layers.2.norm1.bias": [
+   128
+  ],
+  "w:encoder.layers.2.norm1.weight": [
+   128
+  ],
+  "w:encoder.layers.2.norm2.bias": [
+   128
+  ],
+  "w:encoder.layers.2.norm2.weight": [
+   128
+  ],
+  "w:encoder.layers.2.self_attn.in_proj_bias": [
+   384
+  ],
+  "w:encoder.layers.2.self_attn.in_proj_weight": [
+   384,
+   128
+  ],
+  "w:encoder.layers.2.self_attn.out_proj.bias": [
+   128
+  ],
+  "w:encoder.layers.2.self_attn.out_proj.weight": [
+   128,
+   128
+  ],
+  "w:encoder.layers.3.linear1.bias": [
+   256
+  ],
+  "w:encoder.layers.3.linear1.weight": [
+   256,
+   128
+  ],
+  "w:encoder.layers.3.linear2.bias": [
+   128
+  ],
+  "w:encoder.layers.3.linear2.weight": [
+   128,
+   256
+  ],
+  "w:encoder.layers.3.norm1.bias": [
+   128
+  ],
+  "w:encoder.layers.3.norm1.weight": [
+   128
+  ],
+  "w:encoder.layers.3.norm2.bias": [
+   128
+  ],
+  "w:encoder.layers.3.norm2.weight": [
+   128
+  ],
+  "w:encoder.layers.3.self_attn.in_proj_bias": [
+   384
+  ],
+  "w:encoder.layers.3.self_attn.in_proj_weight": [
+   384,
+   128
+  ],
+  "w:encoder.layers.3.self_attn.out_proj.bias": [
+   128
+  ],
+  "w:encoder.layers.3.self_attn.out_proj.weight": [
+   128,
+   128
+  ],
+  "w:glob.bias": [
+   128
+  ],
+  "w:glob.weight": [
+   128,
+   61
+  ],
+  "w:head.bias": [
+   1
+  ],
+  "w:head.weight": [
+   1,
+   128
+  ],
+  "w:kind": [
+   3,
+   128
+  ],
+  "w:norm.bias": [
+   128
+  ],
+  "w:norm.weight": [
+   128
+  ],
+  "w:player.bias": [
+   128
+  ],
+  "w:player.weight": [
+   128,
+   36
+  ],
+  "w:pos": [
+   24,
+   128
+  ],
+  "w:tile.bias": [
+   128
+  ],
+  "w:tile.weight": [
+   128,
+   158
+  ]
+ },
+ "source_run": "vt-c01vm",
+ "value_arm": "c01vm"
+}
