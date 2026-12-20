@@ -67,10 +67,11 @@ BEAMS = ('u158', 'head')
 PRIORS = ('u158', 'head-raw', 'head-cal', 'none')
 # Head-score multipliers (the head's T=0.03 logits are ~33x a value logit; u158's are policy log-probabilities).
 # PRIOR_SCALE: pooled within-pick SD of u158's first-move log-prior over the scored first moves divided by the head's,
-# on the non-decisive picks of the offline check (scripts/head_beam_offline.py calibrate; receipt in
-# docs/results/head-beam-offline.json). BEAM_SCALE: the same constant (one calibration for both roles).
-PRIOR_SCALE = None   # filled from the calibration receipt
-BEAM_SCALE = None
+# on 241 non-decisive GS-table picks of 500 (scripts/head_beam_offline.py calibrate, seeds 23700000.., clean f032c7b,
+# float32; receipt docs/results/head-beam-calibrate.json: u158 SD 2.058, head raw SD 3.383). BEAM_SCALE: the same
+# constant (one calibration for both roles). Fixed before any arm's readout.
+PRIOR_SCALE = 0.6085570939403947
+BEAM_SCALE = PRIOR_SCALE
 WIN = 1.0
 UNSCORABLE = -1e9
 IDENTITY = 'head-beam-v1'
