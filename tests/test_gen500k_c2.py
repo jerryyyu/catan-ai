@@ -59,7 +59,7 @@ def test_perf_block_is_declared_booleans_only(tmp_path):
     import onpolicy_rows as op
     raw = json.loads(DECL.read_text())
     assert set(raw.get('perf') or {}) <= op.PERF_KEYS
-    for bad in ({'fast': True}, {'view_context': 1}, ['view_context']):
+    for bad in ({'view_context': True}, {'local_record': 1}, ['local_record']):
         path = tmp_path / 'd.json'
         path.write_text(json.dumps({**raw, 'perf': bad}))
         with pytest.raises(op.Refused, match='perf'):
@@ -111,13 +111,6 @@ def test_reuse_deflate_refuses_a_mixed_shard(tmp_path):
         return sr.pack(sink.payload(), 6, segments=segments)
     with pytest.raises(op.Refused, match='mix'):
         op.write_search(tmp_path, 'smoke', 0, [{'search': payload(True)}, {'search': payload(False)}], 6)
-
-
-def test_perf_options_default_off_and_set_per_game():
-    import vpto_perf_record_priors as rp
-    src = (ROOT / 'scripts' / 'onpolicy_rows.py').read_text()
-    assert rp.OPTIONS == {'view_context': False}
-    assert "vpto_perf_record_priors.OPTIONS['view_context'] = bool(perf.get('view_context'))" in src
 
 
 def test_r20_record_seat_is_release_20s_own_definition():

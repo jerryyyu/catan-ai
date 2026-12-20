@@ -65,11 +65,10 @@ GS_ACCEL = 'tools.openhex.goodsettler_accel'
 GS_BACKENDS = ('tools.openhex.goodsettler', GS_ACCEL)
 SEARCH_KEYS = {'prior_fill', 'contested_only', 'root_row', 'offers', 'teacher', 'compresslevel'}
 # Producer opt-ins that keep every decoded output byte of the stock producer (each qualified by a byte-identical
-# smoke against the stock seat before a declaration enables it): view_context (#580, the record seat's v3 context
-# rotation), local_record (#596, one privacy-filter transfer per state and game-scoped public board reuse in a serial
-# worker), reuse_deflate (#588, worker-packed raw DEFLATE segments passed through into search.npz x.npy; decoded
-# bytes identical, archive bytes differ).
-PERF_KEYS = {'view_context', 'local_record', 'reuse_deflate'}
+# smoke against the stock seat before a declaration enables it): local_record (#596, one privacy-filter transfer per
+# state and game-scoped public board reuse in a serial worker), reuse_deflate (#588, worker-packed raw DEFLATE
+# segments passed through into search.npz x.npy; decoded bytes identical, archive bytes differ).
+PERF_KEYS = {'local_record', 'reuse_deflate'}
 REPLAY_GZIP_LEVEL = 6   # Codex 2026-12-16: ~69% less compression CPU than level 9 for ~7.7% larger replay files
 
 
@@ -235,8 +234,6 @@ def play(task):
     The declaration's ``perf`` opt-ins (PERF_KEYS) are set for this game in this worker; none changes a decoded
     output byte (each is qualified by a byte-identical smoke against the stock producer)."""
     perf = task[2].get('perf') or {}
-    from scripts import vpto_perf_record_priors
-    vpto_perf_record_priors.OPTIONS['view_context'] = bool(perf.get('view_context'))
     if not perf.get('local_record'):
         return _play(task)
     from scripts.vpto_perf_fresh_view import fresh_views
