@@ -130,3 +130,62 @@ def test_build_drift_before_worker_or_publication(tmp_path, monkeypatch, name, d
     with pytest.raises(op.Refused, match='native build drift'):
         op.verify_session(cfg, ident, out, 'bad')
     assert op.invalid_sessions(out) == {'bad'}
+
+
+def _record(seed, segments):
+    import numpy as np
+    import search_record as sr
+
+    sink = sr.GameSink(seed)
+    plan = dict(rows=1, first_move=0, raw=0.5, road_bias=0.0, log_prior=None, final=0.5)
+    sink.emit(dict(plans=[plan], seat=0, chosen=0),
+              dict(x=np.ones((1, 3), np.float16), plan=[0], weight=[1.0]))
+    game = dict(healthy=True, truncated=False, plugin_errors=0, rejected=0, gs_runtimes={},
+                lineup='self', play_s=0.25)
+    return dict(index=seed, id=str(seed), game=game, sha256='stub', skip=None, replay=b'{}',
+                rows=[(1, 0, 'ours-0', [1., 2.], 1)], columns={k: np.zeros(1) for k in op.EXTRA_COLUMNS},
+                search=sr.pack(sink.payload(), 6, segments=segments))
+
+
+@pytest.mark.parametrize('drift', [None, 'replay', 'value', 'leaf', 'search', 'lines', 'skip', 'gs', 'hold'])
+def test_stock_sample(monkeypatch, tmp_path, drift):
+    import zlib
+
+    cfg = dict(producer=op.NATIVE_PRODUCER, record_rows=op.NATIVE_ROWS[0], search_record={'compresslevel': 6})
+    tasks = [(100 + i, i, cfg) for i in range(10)]
+    sample = _record(107, True)
+    if drift == 'replay':
+        sample['replay'] = b'[]'
+    elif drift == 'value':
+        sample['rows'][0][3][0] = 1.5
+    elif drift == 'leaf':
+        sample['columns']['leaf'][0] = 1
+    elif drift == 'search':
+        sample['search']['weight'][0] = 0.125
+    elif drift == 'lines':
+        sample['search']['lines_z'] = zlib.compress(b'{}\\n')
+    elif drift == 'skip':
+        sample['skip'] = 'unhealthy'
+    elif drift == 'gs':
+        sample['game']['gs_runtimes'] = {'0': {}}
+
+    def play(pool, submitted, out):
+        assert submitted[1:] == tasks
+        assert submitted[0] == (107, 7, dict(producer=op.PRODUCER, search_record=cfg['search_record']))
+        if drift == 'hold':
+            (out / 'HOLD').write_text('now')
+        return [_record(107, False)] + [sample if i == 7 else {} for i in range(10)]
+
+    monkeypatch.setattr(op, 'play_shard', play)
+    if drift not in (None, 'hold'):
+        with pytest.raises(op.Refused, match='stock parity'):
+            op.play_checked_shard(None, tasks, tmp_path, 1)
+        assert not list(tmp_path.iterdir())
+        return
+    results = op.play_checked_shard(None, tasks, tmp_path, 1)
+    if drift == 'hold':
+        assert results is None
+    else:
+        assert len(results) == 10 and results[7] is sample
+        assert sample['game']['stock_parity']['seed'] == 107
+        assert 'search.npz/x.npy' in sample['game']['stock_parity']['decoded_sha256']
