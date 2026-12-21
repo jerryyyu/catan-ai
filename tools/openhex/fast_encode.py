@@ -778,7 +778,8 @@ def fast_choose_setup(planner, view, seat: int, *,
     """Exact drop-in accelerator for ``value_placement.choose_setup``.
 
     Opt in to pin a custom build directory across all rollouts of this choice.
-    Resolve again on the next choice so symlink changes between calls are visible.
+    Keep the resolved target intact during the choice. A cache miss can rebuild
+    a missing library there. Symlink changes take effect on the next choice.
     """
     if resolve_build_once and build_dir is not DEFAULT_BUILD:
         build_dir = _SetupBuildKey(Path(build_dir).resolve())

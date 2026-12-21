@@ -114,18 +114,19 @@ def test_malformed_inputs_rejected_before_native_dispatch(tmp_path: Path):
         table._lib = saved_lib
 
 
+class LinearSetupNet:
+    dtype = np.float64
+
+    def __init__(self, seed: int, sha: str | None = None):
+        self.w = np.random.default_rng(seed).normal(0.0, 0.25, size=fe.TOTAL_SIZE).astype(np.float64)
+        self.meta = {'npz_sha256': sha} if sha is not None else {}
+
+    def logits(self, rows):
+        return np.asarray(rows, dtype=np.float64) @ self.w
+
+
 def test_fast_setup_rollouts_cache_scoping_perspectives_support_net_and_board(tmp_path: Path):
     build_dir = tmp_path / 'cache_scope'
-
-    class LinearSetupNet:
-        dtype = np.float64
-
-        def __init__(self, seed: int, sha: str | None = None):
-            self.w = np.random.default_rng(seed).normal(0.0, 0.25, size=fe.TOTAL_SIZE).astype(np.float64)
-            self.meta = {'npz_sha256': sha} if sha is not None else {}
-
-        def logits(self, rows):
-            return np.asarray(rows, dtype=np.float64) @ self.w
 
     class Planner:
         def __init__(self, net):
@@ -222,15 +223,13 @@ def test_fast_choose_setup_persistent_cache_reduces_p1_rows(tmp_path: Path):
 
 
 def test_setup_resolves_custom_build_once_per_choice(tmp_path, monkeypatch):
-    from catan_ai.tiles_value import load_tiles_value_net
-
     game = Game.new(['a', 'b', 'c', 'd'], 42)
     seat = game.current
     view = Observation.from_game(game, seat, include_events=False)
 
     class Planner:
-        setup_net = load_tiles_value_net(CHECKPOINTS / 'value_tiles_va_p1')
-        net = load_tiles_value_net(CHECKPOINTS / 'value-t15c')
+        setup_net = LinearSetupNet(11)
+        net = LinearSetupNet(12)
 
         def _world(self, _view):
             return game.clone()
