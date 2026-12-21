@@ -2,10 +2,14 @@ import hashlib
 import platform
 from pathlib import Path
 import shutil
+import sys
 
 import pytest
 
-from scripts.vpto_perf_gs_strided import VARIANT, patched_source, probe_runtime
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from scripts.vpto_perf_gs_strided import VARIANT, patched_source, probe_runtime  # noqa: E402
 
 
 def test_refuse_drift():
@@ -15,7 +19,7 @@ def test_refuse_drift():
 
 @pytest.mark.skipif(not Path('/usr/bin/patch').exists(), reason='needs patch')
 def test_pinned_patch():
-    source = Path(__file__).resolve().parents[1] / 'tools/openhex/goodsettler_accel.cpp'
+    source = ROOT / 'tools/openhex/goodsettler_accel.cpp'
     assert hashlib.sha256(patched_source(source.read_bytes())).hexdigest() == VARIANT
 
 
