@@ -28,8 +28,8 @@ Optional, stream-only arm keys (absent: the recipe above, unchanged):
 Reported, never used for training or selection (the receipt's ``stream.row_shares`` and
 ``stream.validation_strata``): per root and producer lineup / seat type, the fit and validation row counts after the
 masks (validation games, stride, dedup); and the selection-validation rows split by lineup (the root declaration's
-``lineups`` names, ``none`` without a lineup column) and by lineup x seat type (``bot`` column: ours / gs /
-catanrl), each with rows, games, realised win rate and, for the init net (warm arms: scored once before the first
+``lineups`` names, ``none`` without a lineup column), by lineup x seat type (``bot`` column: ours / gs /
+catanrl), by root and by root x lineup, each with rows, games, realised win rate and, for the init net (warm arms: scored once before the first
 step) and each epoch's net, mean prediction, log loss, Brier and AUC.
 
 ``--require-all-rows`` (or ``require_all_rows: true`` in the declaration or the arm) refuses ``sample``,
@@ -419,6 +419,7 @@ def train_stream(args, cfg):
     val_lu = lineup_labels(view_cfg, val_root, np.concatenate(pre.val['lineup']))
     val_lb = np.asarray([f'{a}/{b}' for a, b in zip(val_lu, bot_labels(np.concatenate(pre.val['bot'])))], object)
     val_key = np.asarray([f'{r}:{g}' for r, g in zip(val_root, val_game)], object)
+    val_rl = np.asarray([f'{r}/{lu}' for r, lu in zip(val_root, val_lu)], object)
     p_init = None
     if reference is not None:   # the warm start's own net on the selection-validation rows (no step taken yet)
         p_init = ab.score(torch, net, 'tiles', vx, np.arange(len(vy)), mean.to(device), sd.to(device), device)[0]
@@ -509,7 +510,9 @@ def train_stream(args, cfg):
                  **({'train_aux': {k: a / b for k, (a, b) in sorted(aux_sums.items())}} if aux else {})}
         preds = {'net': p, **({'init': p_init} if p_init is not None else {})}
         strat.append({'epoch': epoch, 'by_lineup': strata(val_lu, vy, val_key, preds),
-                      'by_lineup_seat': strata(val_lb, vy, val_key, preds)})
+                      'by_lineup_seat': strata(val_lb, vy, val_key, preds),
+                      'by_root': strata(val_root, vy, val_key, preds),
+                      'by_root_lineup': strata(val_rl, vy, val_key, preds)})
         history.append(entry)
         print(json.dumps({**entry, 'visited_digest': proof['visited_digest']}), flush=True)
         if best is None or entry['val_bce'] < best[0]:

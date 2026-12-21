@@ -157,6 +157,10 @@ def test_receipt_reports_row_shares_and_validation_strata(tmp_path):
         assert set(v) == {'rows', 'games', 'realised', 'net', 'init'}
         assert set(v['net']) == {'mean_pred', 'log_loss', 'brier', 'auc'}
     assert all('/' in k for k in vs_['epochs'][0]['by_lineup_seat'])
+    ep = vs_['epochs'][0]
+    assert sum(v['rows'] for v in ep['by_root'].values()) == out['selection_val_rows']
+    assert sum(v['rows'] for v in ep['by_root_lineup'].values()) == out['selection_val_rows']
+    assert set(ep['by_root']) <= set(out['train'])
 
 
 def test_strata_and_shares_helpers():

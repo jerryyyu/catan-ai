@@ -72,7 +72,7 @@
   "r20_500k_ultra",
   "r20_500k_mini"
  ],
- "selection_note": "Validation (epoch-selection and the reported strata) rows come from the two R20 roots only, the same mechanism as c01vm's selection on its new roots: each holds out the last common.validation_games (5,000) games of its own train block (Ultra seeds 23,413,000-23,417,999, Mini 23,492,000-23,496,999). With one epoch the selection is a formality.",
+ "selection_note": "Validation rows come from the two R20 roots only, the same mechanism as c01vm's selection on its new roots: each holds out the last common.validation_games (5,000) games of its own train block (Ultra seeds 23,413,000-23,417,999, Mini 23,492,000-23,496,999; 2,000 self / 2,000 gs3 / 1,000 mix_2v2 games each). Equal host suffixes are intentional (c01vm's convention): the Mini holds half the validation games but 12% of the R20 train games (Codex preflight 2026-12-21 proposed 8,800 / 1,200 as a proportional alternative; not taken, to keep c01vm's mechanism). Selection is a formality with one epoch (the trained net is the only candidate), so host weighting cannot change the chosen model. Reporting is separate from selection: stream.validation_strata splits the same rows by lineup, lineup x seat type, root (host) and root x lineup for c01vm and c02v, so per-host and per-lineup numbers are never read from the pooled BCE.",
  "storage": "compact-u8f16",
  "streaming": {
   "loader": "shard-streaming, every row of every root, shuffled within a window of 1000000 rows, seed 0",
