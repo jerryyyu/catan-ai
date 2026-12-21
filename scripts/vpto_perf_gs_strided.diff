@@ -1,0 +1,89 @@
+--- original
++++ variant
+@@ -291 +291 @@
+-inline void gelu_inplace(float* __restrict__ x, int n) {
++inline void gelu_inplace(float* __restrict__ x, int n, const float* __restrict__ bias) {
+@@ -304,21 +304,21 @@
+-    int i = 0;
+-    for (; i + 4 <= n; i += 4) {
+-        float32x4_t vx = vld1q_f32(x + i);
+-        float32x4_t vexp = neon_expf(vmulq_f32(vmhalf, vmulq_f32(vx, vx)));
+-        float32x4_t vz = vmulq_f32(vabsq_f32(vx), vinv_s2);
+-        float32x4_t denom = vfmaq_f32(vone, vp, vz);
+-        float32x4_t vt = vrecpeq_f32(denom);
+-        vt = vmulq_f32(vrecpsq_f32(denom, vt), vt);
+-        vt = vmulq_f32(vrecpsq_f32(denom, vt), vt);
+-        float32x4_t poly = vfmaq_f32(va4, va5, vt);
+-        poly = vfmaq_f32(va3, poly, vt);
+-        poly = vfmaq_f32(va2, poly, vt);
+-        poly = vfmaq_f32(va1, poly, vt);
+-        float32x4_t erf_abs = vsubq_f32(vone, vmulq_f32(vmulq_f32(poly, vt), vexp));
+-        uint32x4_t sign_bits = vandq_u32(vreinterpretq_u32_f32(vx), vsignmask);
+-        float32x4_t verf = vreinterpretq_f32_u32(vorrq_u32(vreinterpretq_u32_f32(erf_abs), sign_bits));
+-        vst1q_f32(x + i, vmulq_f32(vmulq_f32(vhalf, vx), vaddq_f32(vone, verf)));
+-    }
+-    for (; i < n; ++i) {
+-        float v = x[i];
+-        x[i] = 0.5f * v * (1.0f + std::erff(v * 0.7071067811865475244f));
++    static_assert(FF % 4 == 0);
++    for (int r = 0; r < n; r += FF) {
++        #pragma clang loop unroll_count(4)
++        for (int j = 0; j < FF; j += 4) {
++            const int i = r + j;
++            float32x4_t vx = vaddq_f32(vld1q_f32(x + i), vld1q_f32(bias + j));
++            float32x4_t vexp = neon_expf(vmulq_f32(vmhalf, vmulq_f32(vx, vx)));
++            float32x4_t vz = vmulq_f32(vabsq_f32(vx), vinv_s2);
++            float32x4_t denom = vfmaq_f32(vone, vp, vz);
++            float32x4_t vt = vrecpeq_f32(denom);
++            vt = vmulq_f32(vrecpsq_f32(denom, vt), vt);
++            vt = vmulq_f32(vrecpsq_f32(denom, vt), vt);
++            float32x4_t poly = vfmaq_f32(va4, va5, vt);
++            poly = vfmaq_f32(va3, poly, vt);
++            poly = vfmaq_f32(va2, poly, vt);
++            poly = vfmaq_f32(va1, poly, vt);
++            float32x4_t erf_abs = vsubq_f32(vone, vmulq_f32(vmulq_f32(poly, vt), vexp));
++            uint32x4_t sign_bits = vandq_u32(vreinterpretq_u32_f32(vx), vsignmask);
++            float32x4_t verf = vreinterpretq_f32_u32(vorrq_u32(vreinterpretq_u32_f32(erf_abs), sign_bits));
++            vst1q_f32(x + i, vmulq_f32(vmulq_f32(vhalf, vx), vaddq_f32(vone, verf)));
++        }
+@@ -328 +328 @@
+-        float v = x[i];
++        float v = x[i] + bias[i % FF];
+@@ -668,3 +667,0 @@
+-    std::vector<float> q_h;      // [78 * 32]
+-    std::vector<float> k_h;      // [78 * 32]
+-    std::vector<float> v_h;      // [78 * 32]
+@@ -672 +668,0 @@
+-    std::vector<float> attn_h;   // [78 * 32]
+@@ -694,3 +689,0 @@
+-        q_h.resize(N_TOK * DH);
+-        k_h.resize(N_TOK * DH);
+-        v_h.resize(N_TOK * DH);
+@@ -698 +690,0 @@
+-        attn_h.resize(N_TOK * DH);
+@@ -895,7 +887 @@
+-                    // Pack contiguous [78, 32] Q/K/V slices in L1 for fast contiguous AMX GEMM.
+-                    for (int tok = 0; tok < N_TOK; ++tok) {
+-                        const float* row = qkv_b + tok * (3 * D);
+-                        std::memcpy(q_h.data() + tok * DH, row + 0 * D + h * DH, DH * sizeof(float));
+-                        std::memcpy(k_h.data() + tok * DH, row + 1 * D + h * DH, DH * sizeof(float));
+-                        std::memcpy(v_h.data() + tok * DH, row + 2 * D + h * DH, DH * sizeof(float));
+-                    }
++                    // Read one head from interleaved QKV and write directly into its output columns.
+@@ -904 +890,2 @@
+-                    gemm_nt(N_TOK, N_TOK, DH, inv_sqrt_dh, q_h.data(), DH, k_h.data(), DH,
++                    gemm_nt(N_TOK, N_TOK, DH, inv_sqrt_dh,
++                            qkv_b + h * DH, 3 * D, qkv_b + D + h * DH, 3 * D,
+@@ -907,5 +894,3 @@
+-                    gemm_nn(N_TOK, DH, N_TOK, 1.0f, scores.data(), N_TOK, v_h.data(), DH,
+-                            0.0f, attn_h.data(), DH);
+-                    for (int tok = 0; tok < N_TOK; ++tok) {
+-                        std::memcpy(attn_b + tok * D + h * DH, attn_h.data() + tok * DH, DH * sizeof(float));
+-                    }
++                    gemm_nn(N_TOK, DH, N_TOK, 1.0f, scores.data(), N_TOK,
++                            qkv_b + 2 * D + h * DH, 3 * D,
++                            0.0f, attn_b + h * DH, D);
+@@ -920,2 +905 @@
+-            add_bias_rows(ff.data(), L.ff1_b, BT, FF);
+-            gelu_inplace(ff.data(), BT * FF);
++            gelu_inplace(ff.data(), BT * FF, L.ff1_b);
