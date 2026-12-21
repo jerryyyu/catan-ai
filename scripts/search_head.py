@@ -303,7 +303,7 @@ def build_menus(arrays, temperature):
     chosen = arrays['p_chosen'].astype(bool)[order]
     teacher = arrays['p_teacher'].astype(bool)[order]
     dkey = pkey >> 16
-    dk, d_start, d_idx = np.unique(dkey, return_index=True, return_inverse=True)
+    dk, d_idx = np.unique(dkey, return_inverse=True)
     nd = len(dk)
     n_chosen = np.bincount(d_idx, chosen & ~teacher, minlength=nd)
     if (n_chosen != 1).any() or (chosen & teacher).any():
@@ -319,23 +319,22 @@ def build_menus(arrays, temperature):
         raise ValueError('malformed search shard: afterstate rows of a plan that is not recorded')
     rows_of_plan = np.bincount(rpos[plan_rows], minlength=len(pkey))
     has_t = np.bincount(d_idx, teacher, minlength=nd) > 0
-    cand = np.where(has_t[d_idx], True, ~teacher)
-    nan_raw = np.bincount(d_idx, cand & np.isnan(raw), minlength=nd) > 0
+    # Every plan participates until a NaN forces the chosen-only fallback.
+    nan_raw = np.bincount(d_idx, np.isnan(raw), minlength=nd) > 0
     source = np.where(nan_raw, 2, np.where(has_t, 0, 1)).astype(np.int8)
     # target mass per plan
-    inf_d = np.bincount(d_idx, cand & (raw == np.inf), minlength=nd) > 0
+    inf_d = np.bincount(d_idx, raw == np.inf, minlength=nd) > 0
     z = np.where(inf_d[d_idx], np.where(raw == np.inf, 0., -np.inf), raw / temperature)
-    z = np.where(cand & ~np.isnan(raw), z, -np.inf)
+    z = np.where(np.isnan(raw), -np.inf, z)
     peak = np.full(nd, -np.inf)
     np.maximum.at(peak, d_idx, z)
     e = np.where(np.isfinite(z), np.exp(z - np.where(np.isfinite(peak), peak, 0)[d_idx]), 0.)
     tot = np.bincount(d_idx, e, minlength=nd)
     t = np.where(tot[d_idx] > 0, e / np.where(tot > 0, tot, 1)[d_idx], 0.)
     t = np.where(source[d_idx] == 2, chosen.astype(float), t)
-    cand = np.where(source[d_idx] == 2, ~teacher, cand)
+    cand = ~(nan_raw[d_idx] & teacher)
     # drops
-    lacks = np.bincount(d_idx, cand & (rows_of_plan == 0) & (t > 0), minlength=nd) > 0
-    lacks |= np.bincount(d_idx, cand & (rows_of_plan == 0), minlength=nd) > 0
+    lacks = np.bincount(d_idx, cand & (rows_of_plan == 0), minlength=nd) > 0
     keep_p = cand & (rows_of_plan > 0)
     gkey = (d_idx << 20) | (fm + (1 << 19))
     n_groups = np.bincount(np.unique(gkey[keep_p]) >> 20, minlength=nd) if keep_p.any() else np.zeros(nd, int)
@@ -377,10 +376,9 @@ def build_menus(arrays, temperature):
 
     chosen_group = group_of(chosen)
     # teacher's top plan over the teacher-inclusive set; prior's top first move over searched plans (masked: NaN)
-    traw = np.where(teacher | has_t[d_idx], raw, -np.inf)
     best_t = np.full(nd, -np.inf)
-    np.maximum.at(best_t, d_idx, np.where(np.isnan(traw), -np.inf, traw))
-    teacher_group = np.where(has_t[kept_dec], group_of((traw == best_t[d_idx]) & has_t[d_idx]), -1)
+    np.maximum.at(best_t, d_idx, np.where(np.isnan(raw), -np.inf, raw))
+    teacher_group = group_of((raw == best_t[d_idx]) & has_t[d_idx])
     pri = np.where(~teacher & ~np.isnan(prior), prior, -np.inf)
     best_p = np.full(nd, -np.inf)
     np.maximum.at(best_p, d_idx, pri)
