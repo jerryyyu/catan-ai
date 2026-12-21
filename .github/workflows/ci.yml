@@ -27,6 +27,14 @@ jobs:
         run: uv sync --dev
       - name: Lint
         run: uv run --with ruff ruff check src tests scripts
+      # A test file must collect on its own (pytest tests/test_x.py), not only after
+      # another module has put the repository root on sys.path. Exit 5 means every
+      # test in the file skipped at import (no torch, no local weights) and is fine.
+      - name: Every test file collects standalone
+        run: |
+          ls tests/test_*.py | xargs -P 4 -n 1 sh -c '
+            uv run --no-sync pytest --collect-only -q -p no:cacheprovider "$1" > /dev/null 2>&1; rc=$?
+            [ "$rc" -eq 0 ] || [ "$rc" -eq 5 ] || { echo "::error file=$1::does not collect standalone (pytest exit $rc)"; exit 1; }' collect
       - name: Tests (pure Python engine)
         run: CATAN_ENGINE=python uv run pytest -q -p no:cacheprovider
 

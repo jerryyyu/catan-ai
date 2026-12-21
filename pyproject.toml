@@ -36,6 +36,9 @@ exclude = ["*.so", "*.pyd", "_native_manifest.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Tests import scripts/ and tools/ from the repository root; put it on sys.path so a
+# test file collects on its own, not only after another module has added it.
+pythonpath = ["."]
 
 [tool.ruff]
 line-length = 120
