@@ -219,3 +219,46 @@ def test_fast_choose_setup_persistent_cache_reduces_p1_rows(tmp_path: Path):
     assert act1_cached == act1_fresh
     assert diag1_cached['scores'] == diag1_fresh['scores']
     assert diag1_cached['p1_rows'] < diag1_fresh['p1_rows']
+
+
+def test_setup_resolves_custom_build_once_per_choice(tmp_path, monkeypatch):
+    from catan_ai.tiles_value import load_tiles_value_net
+
+    game = Game.new(['a', 'b', 'c', 'd'], 42)
+    seat = game.current
+    view = Observation.from_game(game, seat, include_events=False)
+
+    class Planner:
+        setup_net = load_tiles_value_net(CHECKPOINTS / 'value_tiles_va_p1')
+        net = load_tiles_value_net(CHECKPOINTS / 'value-t15c')
+
+        def _world(self, _view):
+            return game.clone()
+
+    link = tmp_path / 'active'
+    first, second = tmp_path / 'first', tmp_path / 'second'
+    first.mkdir()
+    second.mkdir()
+    link.symlink_to(first, target_is_directory=True)
+    resolve = Path.resolve
+    calls = []
+
+    def track(path, *args, **kwargs):
+        if path == link:
+            calls.append(path)
+        return resolve(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'resolve', track)
+    kwargs = dict(k_top=4, n_rollouts=2, build_dir=link)
+    reference = fe.fast_choose_setup(Planner(), view, seat, **kwargs)
+    assert len(calls) > 1
+    calls.clear()
+    for target in (first, second):
+        if target == second:
+            link.unlink()
+            link.symlink_to(second, target_is_directory=True)
+        actual = fe.fast_choose_setup(Planner(), view, seat, resolve_build_once=True, **kwargs)
+        assert actual == reference
+        assert calls == [link]
+        calls.clear()
+        fe.verify_build(target)

@@ -353,8 +353,17 @@ class BoardTable:
 _BOARD_TABLES: dict[tuple[int, str], BoardTable] = {}
 
 
+class _SetupBuildKey(str):
+    """Absolute build directory pinned for the duration of one setup choice."""
+
+
 def board_table(board, *, build_dir: Path = DEFAULT_BUILD) -> BoardTable:
-    build_key = _DEFAULT_BUILD_KEY if build_dir is DEFAULT_BUILD else str(Path(build_dir).resolve())
+    if build_dir is DEFAULT_BUILD:
+        build_key = _DEFAULT_BUILD_KEY
+    elif isinstance(build_dir, _SetupBuildKey):
+        build_key = build_dir
+    else:
+        build_key = str(Path(build_dir).resolve())
     key = (id(board), build_key)
     hit = _BOARD_TABLES.get(key)
     if hit is not None and hit.board is board:
@@ -765,8 +774,14 @@ def fast_lookahead(planner, view, seat: int, candidates, *,
 def fast_choose_setup(planner, view, seat: int, *,
                       k_top: int = 8, n_rollouts: int = 6, tau: float = 0.2, m_support: int = 12,
                       persistent_cache: dict | None = None,
-                      build_dir: Path = DEFAULT_BUILD) -> tuple[dict, dict]:
-    """Exact drop-in accelerator for ``value_placement.choose_setup``."""
+                      build_dir: Path = DEFAULT_BUILD, resolve_build_once: bool = False) -> tuple[dict, dict]:
+    """Exact drop-in accelerator for ``value_placement.choose_setup``.
+
+    Opt in to pin a custom build directory across all rollouts of this choice.
+    Resolve again on the next choice so symlink changes between calls are visible.
+    """
+    if resolve_build_once and build_dir is not DEFAULT_BUILD:
+        build_dir = _SetupBuildKey(Path(build_dir).resolve())
     legal = view.legal_actions(seat)
     if view.phase == 'setup_settlement':
         world = planner._world(view)
