@@ -71,6 +71,9 @@ SEARCH_KEYS = {'prior_fill', 'contested_only', 'root_row', 'offers', 'teacher', 
 # game-scoped public board reuse in a serial worker), reuse_deflate (#588, worker-packed raw DEFLATE segments passed
 # through into search.npz x.npy; decoded bytes identical, archive bytes differ).
 PERF_KEYS = {'view_context', 'local_record', 'reuse_deflate'}
+NATIVE_ROWS = ('native-v3-setup-trade-v1', 'native-v3-setup-trade-paired-p1-v1')
+R20_RECORD = ('plugin:scripts.vpto_perf_record_priors:make_r16_vp_to_v3_record_seat:'
+              'checkpoints/value-c01vm')
 REPLAY_GZIP_LEVEL = 6   # Codex 2026-12-16: ~69% less compression CPU than level 9 for ~7.7% larger replay files
 
 
@@ -131,6 +134,11 @@ def load_config(path, *, smoke_seat=None, host=None):
         raise Refused(f'perf declares booleans among {sorted(PERF_KEYS)}')
     if perf and perf.get('reuse_deflate') and not rec:
         raise Refused('perf.reuse_deflate needs a search_record block')
+    if 'record_rows' in cfg:
+        if (cfg['record_rows'] not in NATIVE_ROWS or selected != R20_RECORD or not rec
+                or not (perf or {}).get('view_context') or cfg.get('tiles_dtype') != 'float32'
+                or cfg.get('tiles_accel') is not True):
+            raise Refused('record_rows requires a native R20 record mode, search, view_context and float32 Accelerate')
     lineups = cfg['lineups']
     if sum(x['share'] for x in lineups.values()) != cfg['lineup_cycle']:
         raise Refused('lineup shares must sum to the cycle')
@@ -240,7 +248,7 @@ def play(task):
     board = None
     with contextlib.ExitStack() as stack:
         if perf.get('view_context'):
-            stack.enter_context(view_context_planners())
+            stack.enter_context(view_context_planners(task[2].get('record_rows')))
         if perf.get('local_record'):
             from scripts.vpto_perf_fresh_view import fresh_views
             from scripts.vpto_perf_prod_board import local_board
@@ -252,7 +260,30 @@ def play(task):
     return result
 
 
-def view_context_planners():
+def native_record(original, mode, arg, rng, dtype=None):
+    # Only the explicit qualification reference may use the stock float64 planner.
+    # Actual game seats must inherit the arena binding from the qualified parent.
+    from unittest.mock import patch
+
+    from catan_ai.arena_tiles import ENV, attest, bound_dtype
+    from scripts.vpto_perf_native_record import make_native_record_planner
+
+    if mode not in NATIVE_ROWS or arg != 'checkpoints/value-c01vm':
+        raise Refused('unexpected native record identity')
+    if dtype == 'float64':
+        return original(arg, rng, dtype)
+    if (bound_dtype() if dtype is None else dtype) != 'float32':
+        raise Refused('unbound native record seat')
+    with patch.dict(os.environ, {ENV: 'float32'}):
+        bot = make_native_record_planner(arg, rng, build_dir=ROOT / 'runs' / 'r20-native-rows-v1',
+                                         reuse_p1=mode == NATIVE_ROWS[1])
+    admission = bot.admission_identity()
+    if admission.get('offline_record_rows') != mode or admission.get('offline_record_prior') != 'full-v1':
+        raise Refused('native record rows or prior differ from declaration')
+    return attest(bot)
+
+
+def view_context_planners(mode=None):
     """perf.view_context (#580), scoped to one game: every planner the record seat factory builds
     (``vpto_perf_record_priors.make_record_planner``, looked up at call time by its per-game factory) gets
     ``vpto_perf_view_context.install(net, verify=False)`` on its fresh v3 serving net. Codex's modules are unchanged."""
@@ -262,7 +293,7 @@ def view_context_planners():
     original = rp.make_record_planner
 
     def make_record_planner(*args, **kwargs):
-        bot = original(*args, **kwargs)
+        bot = original(*args, **kwargs) if mode is None else native_record(original, mode, *args, **kwargs)
         install(bot.net, verify=False)
         return bot
     return patch.object(rp, 'make_record_planner', make_record_planner)
@@ -593,10 +624,14 @@ def bind_ours_tiles(cfg):
     same rotated planners the workers play (``view_context_planners``, restored on exit or failure)."""
     import contextlib
     from scripts.openhex_arena import TILES_FIELDS, bind_tiles
-    scope = view_context_planners() if (cfg.get('perf') or {}).get('view_context') else contextlib.nullcontext()
+    rotate = (cfg.get('perf') or {}).get('view_context')
+    scope = view_context_planners(cfg.get('record_rows')) if rotate else contextlib.nullcontext()
     with scope:
-        return bind_tiles({'role': 'dev', **{k: cfg[k] for k in TILES_FIELDS},
-                           'matchups': [{'candidate': cfg['seats']['ours'], 'opponents': []}]})
+        tiles = bind_tiles({'role': 'dev', **{k: cfg[k] for k in TILES_FIELDS},
+                            'matchups': [{'candidate': cfg['seats']['ours'], 'opponents': []}]})
+    if 'record_rows' in cfg:
+        return {**tiles, 'offline_record_rows': cfg['record_rows'], 'offline_record_prior': 'full-v1'}
+    return tiles
 
 
 def external_identity(cfg):
