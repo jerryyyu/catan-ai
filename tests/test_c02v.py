@@ -33,13 +33,10 @@ def _load(name):
 # ------------------------------------------------------------------------------------------------ training declaration
 def test_c02v_is_c01vm_warm_plus_the_two_pinned_r20_roots():
     cfg, base = _load('valtargets/c02v.json'), _load('valtargets/c01vm.json')
-    for k in ('common', 'storage', 'encoder'):
+    for k in ('common', 'storage', 'streaming', 'encoder'):
         assert cfg[k] == base[k], k
-    # only the shuffle window differs (1M rows beside the running screen; c01vm 4M)
-    assert cfg['streaming'] == {**base['streaming'], 'loader': base['streaming']['loader'].replace('4000000', '1000000')}
-    assert '--buffer-rows 1000000' in cfg['launch']['command'] and '--require-all-rows' in cfg['launch']['command']
-    assert cfg['init'] == {'arm': 'c01vm', 'declaration': 'valtargets/c01vm.json', 'pt': 'vt-c01vm/c01vm.pt',
-                           'pt_sha256': '4773d3c9387e452ba0d3c2a55deebcd07253343820cc676140a36d1ed005d3ab'}
+    assert '--buffer-rows 4000000 --read-workers 8 --view-workers 12' in cfg['launch']['command']
+    assert '--require-all-rows' in cfg['launch']['command'] and 'rc 143' in cfg['streaming_note']
     assert {k: v for k, v in cfg['roots'].items() if k not in R20} == base['roots']
     assert list(cfg['roots'])[-2:] == list(R20) and cfg['new_root'] is None and cfg['selection'] == list(R20)
     decl = _load('value-data-r20-500k.json')

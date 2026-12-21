@@ -75,7 +75,7 @@
  "selection_note": "Validation rows come from the two R20 roots only, the same mechanism as c01vm's selection on its new roots: each holds out the last common.validation_games (5,000) games of its own train block (Ultra seeds 23,413,000-23,417,999, Mini 23,492,000-23,496,999; 2,000 self / 2,000 gs3 / 1,000 mix_2v2 games each). Equal host suffixes are intentional (c01vm's convention): the Mini holds half the validation games but 12% of the R20 train games (Codex preflight 2026-12-21 proposed 8,800 / 1,200 as a proportional alternative; not taken, to keep c01vm's mechanism). Selection is a formality with one epoch (the trained net is the only candidate), so host weighting cannot change the chosen model. Reporting is separate from selection: stream.validation_strata splits the same rows by lineup, lineup x seat type, root (host) and root x lineup for c01vm and c02v, so per-host and per-lineup numbers are never read from the pooled BCE.",
  "storage": "compact-u8f16",
  "streaming": {
-  "loader": "shard-streaming, every row of every root, shuffled within a window of 1000000 rows, seed 0",
+  "loader": "shard-streaming, every row of every root, shuffled within a window of 4000000 rows, seed 0",
   "rows": "every row (no subsampling)"
  },
  "common": {
@@ -111,8 +111,8 @@
  },
  "aux_init_note": "aux_init init (new optional key, value_stream.init_aux_heads): the margin and rank heads start from c01vm's aux_state (trained under the identical aux block) rather than fresh, so the whole c01vm model is warm-started. Without it the trunk would receive gradients from freshly initialized heads during warmup. Never served.",
  "launch": {
-  "host": "Ultra (MPS), in parallel with the running screens (Jerry 2026-12-21: parallelize heavy jobs): nice -n 10, --read-workers 4 --view-workers 6 (c01vm used 8 / 12), --buffer-rows 1000000 --require-all-rows, from a fresh clone ~/Projects/catan-ai-c02v at the Codex-PASS head.",
-  "command": "nice -n 10 uv run -q --group native --with numpy --with torch==2.15.0 python scripts/value_arms.py --config experiments/valtargets/c02v.json --arm c02v --runs ~/catan-rank/runs --out ~/catan-rank/runs/vt-c02v --device mps --stream --require-all-rows --buffer-rows 1000000 --read-workers 4 --view-workers 6",
+  "host": "Ultra (MPS), alone: after the P1-removal screen (#637) has ended (its queue log holds QUEUE DONE|STOPPED r20-vpure-gs) and no arena or data-gen process runs, and after Codex PASS + green CI on this PR's head (Mini gate writes GO), via Ultra tmux qwait-c02v-train; nice 10, c01vm's reader counts and window, from a fresh clone ~/Projects/catan-ai-c02v at the PASS head.",
+  "command": "nice -n 10 uv run -q --group native --with numpy --with torch==2.15.0 python scripts/value_arms.py --config experiments/valtargets/c02v.json --arm c02v --runs ~/catan-rank/runs --out ~/catan-rank/runs/vt-c02v --device mps --stream --require-all-rows --buffer-rows 4000000 --read-workers 8 --view-workers 12",
   "guard": "A watcher outside the trainer reads free memory (free + inactive + speculative pages) and free disk every 30 s; below 20 GB free memory or 40 GB free disk it stops the trainer by its literal PID (SIGTERM) and logs why. It never touches the screen processes or their trees.",
   "export": "scripts/tiles_v3.py export --pt vt-c02v/c02v.pt --npz vt-nets/value-c02v.npz --meta vt-nets/value-c02v.meta.json --source-run vt-c02v (weights stay local; the meta and sha256 are committed in a pin-fill commit with the PINS_V3 entry).",
   "gate": "value_v3_gate.py --config experiments/valtargets/c02v.json --runs ~/catan-rank/runs --candidate-run ~/catan-rank/runs/vt-c02v --out ~/catan-rank/runs/vt-c02v/gate-c02v.json --device mps",
@@ -185,8 +185,8 @@
   }
  },
  "seeds_note": "The R20 roots' blocks as declared in experiments/value-data-r20-500k.json hosts.<host>.split (no new seeds are used by training or the offline gate).",
- "memory": "Streaming: resident memory bounded by the shuffle window, the validation rows and the model; expected ~13 GB at a 1M-row window (c01vm peaked at 30.2 GB RSS with --buffer-rows 4000000).",
- "projection": "c01vm: 59.4M fit rows in 40 min on an otherwise idle Ultra (scan 534 s, load 515 s, train 1,347 s at 8 / 12 readers). c02v: ~90.9M fit rows (1.53x); at 4 / 6 readers under a 28-worker screen the CPU phases (scan, load) may run 2-3x slower, so ~2-3 h in all.",
+ "memory": "Streaming: resident memory bounded by the shuffle window, the validation rows and the model (c01vm peaked at 30.2 GB RSS on 60.0M rows with the same --buffer-rows 4000000); Ultra idle has ~60+ GiB free.",
+ "projection": "c01vm: 59.4M fit rows in 40 min on an idle Ultra (scan 534 s, load 515 s, train 1,347 s at 8 / 12 readers). c02v: 90.9M fit rows (1.53x), so about 60-70 min, plus export, gate and F1 (~20-30 min).",
  "decision_gate": {
   "script": "scripts/value_decision_gate.py (F1)",
   "compare": [
@@ -197,5 +197,5 @@
  },
  "note": "Weights stay local; only metadata and sha256 are committed (pin-fill commit).",
  "same_as": "valtargets/c01vm.json (c01vm): same init recipe (warm from the served net), common block, storage, streaming, aux block and gate structure; differs in init (c01vm), the two added R20 roots, selection (the R20 roots), aux_init and the descriptive rule.",
- "streaming_note": "Window 1,000,000 rows (--buffer-rows 1000000; c01vm used 4,000,000), only to fit beside the running 28-worker screen: c01vm's trainer peaked at 30.2 GB RSS with a 4.26M-row group (the 1-shard smoke: 9.0 GB at 0.57M rows, so ~5.7 GB per million group rows over a ~6 GB base), and Ultra had 35-37 GiB free with the screen at steady state (2026-12-21 09:14 ET), against the 20 GiB stop guard; expected peak ~13 GB. Each group still holds ~1/K of every root (stratified deal, row_stream.plan_epoch); only the across-group mixing granularity changes (K ~ 91 instead of ~23). Optimizer, schedule, batch, augmentation and seed are c01vm's."
+ "streaming_note": "c01vm's settings exactly: window 4,000,000 rows (--buffer-rows 4000000), --read-workers 8 --view-workers 12, run on an otherwise idle Ultra after #636 and #637 (Jerry/coordinator decision 2026-12-21, option 2). History: a first launch at fe86717 ran in parallel with the 28-worker combo screen at a 1M-row window and 2/2 readers; its memory guard stopped it at 11:30 ET (free memory 19 GiB < 20; rc 143) about 83 min into the training pass, after a complete 2,109 s scan (90,917,731 fit / 678,148 validation rows, 91 groups). No checkpoint was written and nothing of that attempt is used."
 }
