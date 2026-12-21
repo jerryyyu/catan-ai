@@ -18,7 +18,12 @@ DECL = ROOT / 'experiments/value-data-r20-500k.json'
 def test_record_rows_config(tmp_path):
     assert 'record_rows' not in op.load_config(DECL, host='mini')
     p = tmp_path / 'new.json'
-    raw = {**json.loads(DECL.read_text()), 'record_rows': op.NATIVE_ROWS[0]}
+    base = json.loads(DECL.read_text())
+    for change in ({'producer': op.NATIVE_PRODUCER}, {'record_rows': op.NATIVE_ROWS[0]}):
+        p.write_text(json.dumps({**base, **change}))
+        with pytest.raises(op.Refused, match='declaration'):
+            op.load_config(p, host='mini')
+    raw = {**base, 'producer': op.NATIVE_PRODUCER, 'record_rows': op.NATIVE_ROWS[0]}
     p.write_text(json.dumps(raw))
     assert op.load_config(p, host='mini')['record_rows'] == op.NATIVE_ROWS[0]
     for name in ('r19_record', 'r20'):

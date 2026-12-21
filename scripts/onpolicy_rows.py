@@ -54,6 +54,8 @@ for _p in (ROOT, ROOT / 'src', ROOT / 'scripts'):
         sys.path.insert(0, str(_p))
 
 PRODUCER = 'scripts/onpolicy_rows.py'
+# Older producers ignore unknown top-level keys. Make them refuse these declarations.
+NATIVE_PRODUCER = PRODUCER + '#r20-native-record-v1'
 DONE_KIND = 'onpolicy-arena-value-shards-v1'
 LABELS = ('ours', 'gs', 'catanrl')
 BOT_CODES = {label: code for code, label in enumerate(LABELS)}
@@ -88,7 +90,8 @@ def load_config(path, *, smoke_seat=None, host=None):
     Production refuses unless ``status`` is ``ready`` and ``selected_seat`` names one of ``seat_options`` (the launch
     commit sets it by ``selection_rule``). ``smoke_seat`` (an option key) plays the declared ``smoke`` block only."""
     cfg = json.loads(Path(path).read_text())
-    if cfg.get('producer') != PRODUCER or cfg.get('point') != 'end_turn':
+    expected = NATIVE_PRODUCER if 'record_rows' in cfg else PRODUCER
+    if cfg.get('producer') != expected or cfg.get('point') != 'end_turn':
         raise Refused('not an on-policy arena value-row declaration')
     if set(cfg['seats']) != set(LABELS) - {'ours'}:
         raise Refused(f'seats must declare exactly {sorted(set(LABELS) - {"ours"})} (ours comes from seat_options)')
