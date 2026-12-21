@@ -37,6 +37,8 @@ def test_c02v_is_c01vm_warm_plus_the_two_pinned_r20_roots():
         assert cfg[k] == base[k], k
     assert '--buffer-rows 4000000 --read-workers 8 --view-workers 12' in cfg['launch']['command']
     assert '--require-all-rows' in cfg['launch']['command'] and 'rc 143' in cfg['streaming_note']
+    assert cfg['init'] == {'arm': 'c01vm', 'declaration': 'valtargets/c01vm.json', 'pt': 'vt-c01vm/c01vm.pt',
+                           'pt_sha256': '4773d3c9387e452ba0d3c2a55deebcd07253343820cc676140a36d1ed005d3ab'}
     assert {k: v for k, v in cfg['roots'].items() if k not in R20} == base['roots']
     assert list(cfg['roots'])[-2:] == list(R20) and cfg['new_root'] is None and cfg['selection'] == list(R20)
     decl = _load('value-data-r20-500k.json')
