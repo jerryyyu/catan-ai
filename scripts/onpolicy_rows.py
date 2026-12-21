@@ -55,7 +55,7 @@ for _p in (ROOT, ROOT / 'src', ROOT / 'scripts'):
 
 PRODUCER = 'scripts/onpolicy_rows.py'
 # Older producers ignore unknown top-level keys. Make them refuse these declarations.
-NATIVE_PRODUCER = PRODUCER + '#r20-native-record-v1'
+NATIVE_PRODUCER = PRODUCER + '#r20-native-record-v2'
 DONE_KIND = 'onpolicy-arena-value-shards-v1'
 LABELS = ('ours', 'gs', 'catanrl')
 BOT_CODES = {label: code for code, label in enumerate(LABELS)}
@@ -589,6 +589,59 @@ def write_complete_shard(out, split, number, seeds, results, session, cfg=None):
     return rec
 
 
+def sample_hashes(result, cfg):
+    """Use the actual writers for a single game. Compare decoded bytes, including NPY headers."""
+    import tempfile
+    import zipfile
+
+    seed = result['index']
+    game = result['game']
+    if (result['skip'] or not result['rows'] or not result['search'] or not result['search']['rows']
+            or not game['healthy'] or game['truncated'] or game['plugin_errors'] or game['rejected']):
+        raise Refused(f'stock parity needs a healthy recording with value and search rows at seed {seed}')
+    hashes = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        write_complete_shard(root, 'sample', 0, [seed], [result], 'sample', cfg)
+        paths = shard_paths(root / 'sample-0000', shard_kinds(cfg))
+        for kind in ('npz', 'search.npz'):
+            with zipfile.ZipFile(paths[kind]) as archive:
+                for name in archive.namelist():
+                    with archive.open(name) as stream:
+                        hashes[f'{kind}/{name}'] = hashlib.file_digest(stream, 'sha256').hexdigest()
+        for kind in ('replays.jsonl.gz', 'search.jsonl.gz'):
+            with gzip.open(paths[kind]) as stream:
+                hashes[kind] = hashlib.file_digest(stream, 'sha256').hexdigest()
+    return hashes
+
+
+def play_checked_shard(pool, tasks, out, number):
+    """Native v2 samples one game per shard. Rotate through the ten-slot R20 lineup cycle.
+    Schedule stock in the same pool and HOLD boundary. Never count its rows in the dataset.
+    """
+    cfg = tasks[0][2]
+    if 'record_rows' not in cfg:
+        return play_shard(pool, tasks, out)
+    offset = (7 * number) % len(tasks)
+    seed, index, _ = tasks[offset]
+    stock = dict(cfg, producer=PRODUCER)
+    del stock['record_rows']
+    results = play_shard(pool, [(seed, index, stock), *tasks], out)
+    if results is None:
+        return None
+    control = results.pop(0)
+    candidate = results[offset]
+    if control['index'] != seed or candidate['index'] != seed:
+        raise Refused(f'wrong stock parity sample at seed {seed}')
+    expected = sample_hashes(control, stock)
+    actual = sample_hashes(candidate, cfg)
+    if actual != expected or control['game']['gs_runtimes'] != candidate['game']['gs_runtimes']:
+        raise Refused(f'stock parity mismatch at seed {seed}')
+    # This evidence is covered by the games.jsonl.gz digest on resume and in DONE.
+    candidate['game']['stock_parity'] = {'seed': seed, 'decoded_sha256': actual}
+    return None if hold_state(out) == 'now' else results
+
+
 def check_goodsettler(results, probe):
     """Refuse unless every GoodSettler seat of every game reports exactly the session's probed runtime identity
     (engine sha256, torch and numpy versions, weights sha256, threads, source), and no other seat reports one."""
@@ -825,7 +878,7 @@ def run(cfg, config_path, out, workers, *, max_shards=None, hours=None, smoke=Fa
                 lo = cfg['split'][split][0]
                 seeds = list(range(first, first + cfg['shard_games']))
                 t0 = time.monotonic()
-                results = play_shard(pool, [(s, s - lo, cfg) for s in seeds], out)
+                results = play_checked_shard(pool, [(s, s - lo, cfg) for s in seeds], out, number)
                 if results is None:   # HOLD 'now': the in-flight shard is discarded, nothing of it is written
                     held = 'now'
                     log(json.dumps({'held': 'now', 'discarded_shard': f'{split}-{number:04d}'}), flush=True)
