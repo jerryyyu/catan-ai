@@ -73,6 +73,7 @@ SEARCH_KEYS = {'prior_fill', 'contested_only', 'root_row', 'offers', 'teacher', 
 # game-scoped public board reuse in a serial worker), reuse_deflate (#588, worker-packed raw DEFLATE segments passed
 # through into search.npz x.npy; decoded bytes identical, archive bytes differ).
 PERF_KEYS = {'view_context', 'local_record', 'reuse_deflate'}
+NATIVE_DIR = ROOT / 'runs' / 'r20-native-rows-v1'
 NATIVE_ROWS = ('native-v3-setup-trade-v1', 'native-v3-setup-trade-paired-p1-v1')
 R20_RECORD = ('plugin:scripts.vpto_perf_record_priors:make_r16_vp_to_v3_record_seat:'
               'checkpoints/value-c01vm')
@@ -278,7 +279,7 @@ def native_record(original, mode, arg, rng, dtype=None):
     if (bound_dtype() if dtype is None else dtype) != 'float32':
         raise Refused('unbound native record seat')
     with patch.dict(os.environ, {ENV: 'float32'}):
-        bot = make_native_record_planner(arg, rng, build_dir=ROOT / 'runs' / 'r20-native-rows-v1',
+        bot = make_native_record_planner(arg, rng, build_dir=NATIVE_DIR,
                                          reuse_p1=mode == NATIVE_ROWS[1])
     admission = bot.admission_identity()
     if admission.get('offline_record_rows') != mode or admission.get('offline_record_prior') != 'full-v1':
@@ -621,19 +622,52 @@ def totals(recs):
 
 
 # ------------------------------------------------------------------------------------------------- session
+def check_record_builds(expected):
+    """Rehash both files even when the native loaders have cached the libraries.
+    Never invoke a loader that can rebuild a missing or modified file during this check.
+    """
+    from tools.openhex import fast_encode, v3_accel
+
+    try:
+        for name, module, directory in (('v3_accel', v3_accel, NATIVE_DIR),
+                                        ('fast_encode', fast_encode, NATIVE_DIR / 'setup')):
+            receipt = json.loads((directory / 'build.json').read_text())
+            if (receipt != expected[name] or receipt['binary'] != module.BINARY_NAME
+                    or file_sha(directory / module.BINARY_NAME) != receipt['binary_sha256']):
+                raise Refused(f'{name} native build changed')
+    except (KeyError, OSError, TypeError, ValueError) as exc:
+        raise Refused(f'cannot verify native builds: {exc}') from exc
+
+
+def load_record_builds(expected=None):
+    """Parent pins the loader receipts. Each spawned worker checks them before playing."""
+    from tools.openhex import fast_encode, v3_accel
+
+    if expected is not None:
+        check_record_builds(expected)
+    builds = {'v3_accel': v3_accel.load_library(NATIVE_DIR)[1],
+              'fast_encode': fast_encode.load_library(NATIVE_DIR / 'setup')[1]}
+    if expected is not None and builds != expected:
+        raise Refused('loaded native builds differ from parent')
+    check_record_builds(builds)
+    return builds
+
+
 def bind_ours_tiles(cfg):
     """The generator seat's float32 Accelerate binding through the arena's own matched control (``bind_tiles``). With
     ``perf.view_context`` the qualification traces (``vpto_perf_record_priors.traces``, float64 vs float32) build the
     same rotated planners the workers play (``view_context_planners``, restored on exit or failure)."""
     import contextlib
     from scripts.openhex_arena import TILES_FIELDS, bind_tiles
+    builds = load_record_builds() if 'record_rows' in cfg else None
     rotate = (cfg.get('perf') or {}).get('view_context')
     scope = view_context_planners(cfg.get('record_rows')) if rotate else contextlib.nullcontext()
     with scope:
         tiles = bind_tiles({'role': 'dev', **{k: cfg[k] for k in TILES_FIELDS},
                             'matchups': [{'candidate': cfg['seats']['ours'], 'opponents': []}]})
     if 'record_rows' in cfg:
-        return {**tiles, 'offline_record_rows': cfg['record_rows'], 'offline_record_prior': 'full-v1'}
+        check_record_builds(builds)
+        return {**tiles, 'native_builds': builds, 'offline_record_rows': cfg['record_rows'], 'offline_record_prior': 'full-v1'}
     return tiles
 
 
@@ -694,6 +728,12 @@ def verify_session(cfg, ident, out, sid):
     """Refuse, and invalidate session ``sid`` (``invalidate``), unless the current identities equal the session's."""
     now = current_identity(cfg)
     differ = sorted(k for k in now if now[k] != ident[k])
+    if 'record_rows' in cfg:
+        try:
+            check_record_builds(ident['tiles']['native_builds'])
+        except (KeyError, Refused) as exc:
+            invalidate(out, sid, f'native build drift: {exc}')
+            raise Refused(f'native build drift during session {sid}: {exc}') from exc
     if differ:
         invalidate(out, sid, f'identity drift on {differ}')
         raise Refused(f'{differ} changed during session {sid}; its shards are quarantined and will be played again')
@@ -768,9 +808,12 @@ def run(cfg, config_path, out, workers, *, max_shards=None, hours=None, smoke=Fa
     os.environ['PYTHONHASHSEED'] = '0'   # as arena.run_games: read by each spawned interpreter
     from scripts._worker_env import single_thread_blas
     ctx = multiprocessing.get_context('spawn')
+    pool_options = {}
+    if 'record_rows' in cfg:
+        pool_options = dict(initializer=load_record_builds, initargs=(ident['tiles']['native_builds'],))
     try:
         with single_thread_blas(workers), \
-                concurrent.futures.ProcessPoolExecutor(max_workers=workers, mp_context=ctx) as pool:
+                concurrent.futures.ProcessPoolExecutor(max_workers=workers, mp_context=ctx, **pool_options) as pool:
             for split, number, first, _offset in todo:
                 if max_shards is not None and written >= max_shards:
                     break
