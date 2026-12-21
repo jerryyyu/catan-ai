@@ -33,8 +33,11 @@ def _load(name):
 # ------------------------------------------------------------------------------------------------ training declaration
 def test_c02v_is_c01vm_warm_plus_the_two_pinned_r20_roots():
     cfg, base = _load('valtargets/c02v.json'), _load('valtargets/c01vm.json')
-    for k in ('common', 'storage', 'streaming', 'encoder'):
+    for k in ('common', 'storage', 'encoder'):
         assert cfg[k] == base[k], k
+    # only the shuffle window differs (2M rows beside the running screen; c01vm 4M)
+    assert cfg['streaming'] == {**base['streaming'], 'loader': base['streaming']['loader'].replace('4000000', '2000000')}
+    assert '--buffer-rows 2000000' in cfg['launch']['command'] and '--require-all-rows' in cfg['launch']['command']
     assert cfg['init'] == {'arm': 'c01vm', 'declaration': 'valtargets/c01vm.json', 'pt': 'vt-c01vm/c01vm.pt',
                            'pt_sha256': '4773d3c9387e452ba0d3c2a55deebcd07253343820cc676140a36d1ed005d3ab'}
     assert {k: v for k, v in cfg['roots'].items() if k not in R20} == base['roots']

@@ -75,7 +75,7 @@
  "selection_note": "Validation (epoch-selection and the reported strata) rows come from the two R20 roots only, the same mechanism as c01vm's selection on its new roots: each holds out the last common.validation_games (5,000) games of its own train block (Ultra seeds 23,413,000-23,417,999, Mini 23,492,000-23,496,999). With one epoch the selection is a formality.",
  "storage": "compact-u8f16",
  "streaming": {
-  "loader": "shard-streaming, every row of every root, shuffled within a window of 4000000 rows, seed 0",
+  "loader": "shard-streaming, every row of every root, shuffled within a window of 2000000 rows, seed 0",
   "rows": "every row (no subsampling)"
  },
  "common": {
@@ -111,8 +111,8 @@
  },
  "aux_init_note": "aux_init init (new optional key, value_stream.init_aux_heads): the margin and rank heads start from c01vm's aux_state (trained under the identical aux block) rather than fresh, so the whole c01vm model is warm-started. Without it the trunk would receive gradients from freshly initialized heads during warmup. Never served.",
  "launch": {
-  "host": "Ultra (MPS), in parallel with the running screens (Jerry 2026-12-21: parallelize heavy jobs): nice -n 10, --read-workers 4 --view-workers 6 (c01vm used 8 / 12), --buffer-rows 4000000 --require-all-rows, from a fresh clone ~/Projects/catan-ai-c02v at the Codex-PASS head.",
-  "command": "nice -n 10 uv run -q --group native --with numpy --with torch==2.15.0 python scripts/value_arms.py --config experiments/valtargets/c02v.json --arm c02v --runs ~/catan-rank/runs --out ~/catan-rank/runs/vt-c02v --device mps --stream --require-all-rows --buffer-rows 4000000 --read-workers 4 --view-workers 6",
+  "host": "Ultra (MPS), in parallel with the running screens (Jerry 2026-12-21: parallelize heavy jobs): nice -n 10, --read-workers 4 --view-workers 6 (c01vm used 8 / 12), --buffer-rows 2000000 --require-all-rows, from a fresh clone ~/Projects/catan-ai-c02v at the Codex-PASS head.",
+  "command": "nice -n 10 uv run -q --group native --with numpy --with torch==2.15.0 python scripts/value_arms.py --config experiments/valtargets/c02v.json --arm c02v --runs ~/catan-rank/runs --out ~/catan-rank/runs/vt-c02v --device mps --stream --require-all-rows --buffer-rows 2000000 --read-workers 4 --view-workers 6",
   "guard": "A watcher outside the trainer reads free memory (free + inactive + speculative pages) and free disk every 30 s; below 20 GB free memory or 40 GB free disk it stops the trainer by its literal PID (SIGTERM) and logs why. It never touches the screen processes or their trees.",
   "export": "scripts/tiles_v3.py export --pt vt-c02v/c02v.pt --npz vt-nets/value-c02v.npz --meta vt-nets/value-c02v.meta.json --source-run vt-c02v (weights stay local; the meta and sha256 are committed in a pin-fill commit with the PINS_V3 entry).",
   "gate": "value_v3_gate.py --config experiments/valtargets/c02v.json --runs ~/catan-rank/runs --candidate-run ~/catan-rank/runs/vt-c02v --out ~/catan-rank/runs/vt-c02v/gate-c02v.json --device mps",
@@ -185,7 +185,7 @@
   }
  },
  "seeds_note": "The R20 roots' blocks as declared in experiments/value-data-r20-500k.json hosts.<host>.split (no new seeds are used by training or the offline gate).",
- "memory": "Streaming: resident memory bounded by the shuffle window, the validation rows and the model (c01vm peaked at 30.2 GB RSS on 60.0M rows with the same --buffer-rows 4000000).",
+ "memory": "Streaming: resident memory bounded by the shuffle window, the validation rows and the model; expected ~18-20 GB at a 2M-row window (c01vm peaked at 30.2 GB RSS with --buffer-rows 4000000).",
  "projection": "c01vm: 59.4M fit rows in 40 min on an otherwise idle Ultra (scan 534 s, load 515 s, train 1,347 s at 8 / 12 readers). c02v: ~90.9M fit rows (1.53x); at 4 / 6 readers under a 28-worker screen the CPU phases (scan, load) may run 2-3x slower, so ~2-3 h in all.",
  "decision_gate": {
   "script": "scripts/value_decision_gate.py (F1)",
@@ -196,5 +196,6 @@
   "reported": "flip rate and direction, by lineup and by ordinary / override decision; not a pass bar"
  },
  "note": "Weights stay local; only metadata and sha256 are committed (pin-fill commit).",
- "same_as": "valtargets/c01vm.json (c01vm): same init recipe (warm from the served net), common block, storage, streaming, aux block and gate structure; differs in init (c01vm), the two added R20 roots, selection (the R20 roots), aux_init and the descriptive rule."
+ "same_as": "valtargets/c01vm.json (c01vm): same init recipe (warm from the served net), common block, storage, streaming, aux block and gate structure; differs in init (c01vm), the two added R20 roots, selection (the R20 roots), aux_init and the descriptive rule.",
+ "streaming_note": "Window 2,000,000 rows (--buffer-rows 2000000; c01vm used 4,000,000), only to fit beside the running 28-worker screen: c01vm's trainer peaked at 30.2 GB RSS with a 4.26M-row group (the 1-shard smoke: 9.0 GB at 0.57M rows, so ~5.7 GB per million group rows), and Ultra had ~35-42 GiB free with the screen running, against the 20 GiB stop guard. Each group still holds ~1/K of every root (stratified deal, row_stream.plan_epoch); only the across-group mixing granularity changes (K ~ 46 instead of ~23). Optimizer, schedule, batch, augmentation and seed are c01vm's."
 }
