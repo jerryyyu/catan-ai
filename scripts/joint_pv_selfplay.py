@@ -112,8 +112,8 @@ def request(config, split):
 
 
 def declared(np, config, split, files):
-    """Refuse unless ``files`` are exactly the declared ``split``: made for it, covering its seeds once, holding no other
-    game."""
+    """Refuse unless ``files`` are exactly the declared ``split``: made for it, covering its seeds once, with rows of
+    every one of its games and of no other, and no failed game."""
     want = {k: v for k, v in request(config, split).items() if k not in ('code_sha256', 'chunk')}
     spans = []
     for path in files:
@@ -122,10 +122,12 @@ def declared(np, config, split, files):
         if differ:
             raise ValueError(f'{path}: not the declared {split} split (different {differ})')
         spans.append(tuple(r['slice']))
+        if r['errors'] or r['games'] != r['slice'][1] - r['slice'][0]:
+            raise ValueError(f'{path}: {len(r["errors"])} failed games, {r["games"]} asked for in {r["slice"]}')
         with np.load(path) as z:
-            games = z['game']
-        if len(games) and not (r['slice'][0] <= games.min() and games.max() < r['slice'][1]):
-            raise ValueError(f'{path}: holds games outside its seeds')
+            games = np.unique(z['game'])
+        if not np.array_equal(games, np.arange(*r['slice'])):
+            raise ValueError(f'{path}: its {len(games)} games are not exactly the seeds {r["slice"]}')
     first, count = config['split'][split]
     spans.sort()
     if not spans or [spans[0][0], *(b for _, b in spans)] != [*(a for a, _ in spans), first + count] or spans[0][0] != first:
@@ -153,6 +155,9 @@ def main(argv=None):
             names.append(f'{args.split}-{lo}')
             extract.part(pool, args.out, names[-1], [(learner, past, config['temperature'], s) for s in range(lo, hi)],
                          {**want, 'source': {'replays.jsonl.gz': 'policy self-play'}, 'slice': [lo, hi]}, _work)
+            failed = json.loads((args.out / f'{names[-1]}.json').read_text())['errors']
+            if failed:   # training and the held-out check need every game: stop now, not after the last one
+                raise SystemExit(f'{names[-1]}: {len(failed)} failed games, first {failed[0]}')
     extract.finish(args.out, names)
 
 

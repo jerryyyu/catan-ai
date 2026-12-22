@@ -127,10 +127,10 @@ def a_round(tmp_path, monkeypatch):
         names = []
         for lo in range(first, first + count, 5):
             names.append(f'{name}-{lo}')
-            np.savez(out / f'{names[-1]}.npz', game=np.arange(lo, lo + 5))
+            np.savez(out / f'{names[-1]}.npz', game=np.repeat(np.arange(lo, lo + 5), 2))
             (out / f'{names[-1]}.json').write_text(json.dumps({
                 **sp.request(config, name), 'source': {'replays.jsonl.gz': 'policy self-play'}, 'slice': [lo, lo + 5],
-                'rows': 5, 'output_sha256': extract.file_sha256(out / f'{names[-1]}.npz')}))
+                'rows': 10, 'games': 5, 'errors': [], 'output_sha256': extract.file_sha256(out / f'{names[-1]}.npz')}))
         extract.finish(out, names)
         return [out / f'{n}.npz' for n in names]
 
@@ -167,11 +167,47 @@ def test_training_and_held_out_games_cannot_be_swapped(a_round):
             sp.declared(np, config, 'train', files)
 
 
-def test_held_out_parts_must_hold_the_games_they_name(a_round):
-    config, _, _, held_files, _ = a_round
-    np.savez(held_files[0], game=np.arange(100, 105))
-    with pytest.raises(ValueError, match='outside its seeds'):
-        sp.declared(np, config, 'held', held_files)
+@pytest.mark.parametrize('split', ['train', 'held'])
+def test_every_part_holds_every_game_of_its_seeds_and_no_other(a_round, split):
+    config, _, train_files, held_files, _ = a_round
+    files = {'train': train_files, 'held': held_files}[split]
+    first = config['split'][split][0]
+    sp.declared(np, config, split, files)
+    for games in ([first] * 5, [first, first + 1, first + 3, first + 4], range(first, first + 6), range(first + 1, first + 6), []):
+        np.savez(files[0], game=np.array(list(games), np.int64))
+        with pytest.raises(ValueError, match='not exactly the seeds'):
+            sp.declared(np, config, split, files)
+    np.savez(files[0], game=np.arange(first, first + 5))
+    sp.declared(np, config, split, files)
+    receipt = files[0].with_suffix('.json')
+    good = json.loads(receipt.read_text())
+    for bad in ({'errors': ['7: ValueError: x']}, {'games': 4}):
+        receipt.write_text(json.dumps({**good, **bad}))
+        with pytest.raises(ValueError, match='failed games'):
+            sp.declared(np, config, split, files)
+
+
+def test_a_failed_game_stops_the_run_at_once(tmp_path, monkeypatch):
+    import concurrent.futures
+    monkeypatch.setattr(sp.concurrent.futures, 'ProcessPoolExecutor', lambda *_: concurrent.futures.ThreadPoolExecutor(1))
+    monkeypatch.setattr(sp, 'pinned', lambda entry: entry['stem'])
+    monkeypatch.setattr(sp.extract, 'CHUNK', 2)
+    row = (np.zeros(jp.V3_WIDTH + jp.EXTRA), [0, 1], 0, 0, 0, 0, 0, 1)
+    played = []
+
+    def play(learner, past, temperature, seed):
+        played.append(seed)
+        if seed == 3:
+            raise ValueError('made-up failure')
+        return [row], 0, {}
+    monkeypatch.setattr(sp, 'play', play)
+    plan = tmp_path / 'plan.json'
+    plan.write_text(json.dumps({**PLAN, 'status': 'ready', 'split': {'train': [0, 8], 'held': [10, 2]}}))
+    with pytest.raises(SystemExit, match='1 failed games, first 3'):
+        sp.main([str(plan), '--split', 'train', '--out', str(tmp_path / 'out')])
+    assert max(played) == 3 and not (tmp_path / 'out/DONE.json').exists()
+    sp.main([str(plan), '--split', 'held', '--out', str(tmp_path / 'held')])
+    sp.declared(np, json.loads(plan.read_text()), 'held', [tmp_path / 'held/held-10.npz'])
 
 
 @pytest.mark.parametrize('field', ['net_sha256', 'declaration_sha256', 'init_sha256', 'served_sha256', 'groups_sha256',
