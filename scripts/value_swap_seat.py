@@ -101,6 +101,12 @@ PINS_V3: dict[str, tuple[str, str, str, str]] = {
     'checkpoints/value-c01vms': ('c01vms', 'fa46f38f483c7817143fb13ae0e77cd37380cee9bd9a70f2acbd266a619e6517',
                                  '095abe8e45df3915d31d250f0819825abeb4f93f7921581016f22eee93dde2a3',
                                  'afb1517c7821025b55431dc5b1965258d3bd0aeffa35dc0bcdd77ca1b6c514c9'),
+    # c02v: cycle-2 value retrain (experiments/valtargets/c02v.json, #639; init c01vm, cycle-1 + R20 data), trained and exported
+    # by the Ultra queue vt-c02v (~/catan-rank/runs/vt-c02v/c02v.pt, DONE.json model_sha256 = pt pin; tiles_v3.py export ->
+    # runs/vt-nets/value-c02v.{npz,meta.json}). Screen only: experiments/c02v-gs-confirm.json (Release 21's seat).
+    'checkpoints/value-c02v': ('c02v', '22a49b7c466c6a291b266f43d23d0abbcbe26ab9789a10c4e6ff9f94c32dc888',
+                               'fbcfd7aaa69fa93d0dba2a74177f9fac257ed75f709b2044162a4c166b9522e7',
+                               'f03760be3999f766f66f74c556c95c38580f15423678d6204b55f39633aa4361'),
 }
 
 

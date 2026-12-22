@@ -294,6 +294,17 @@ def test_monopoly_lower_bounds_from_public_history():
     assert low[1][Resource.ORE] == 1 and low[2] == {r: 0 for r in Resource}
 
 
+def test_the_ladder_fallback_snapshot_proves_no_opponent_card():
+    """A non-strict ladder decision whose event stream fails sees one ``openhex_hands`` event: our exact hand and
+    handSize / 5 of every resource per opponent. Those estimates are not proof, so Monopoly counts nothing there."""
+    deltas = [{'ore': 2}, {r.value: 1.2 for r in Resource}, {r.value: .6 for r in Resource}, {}]
+    event = {'seat': 0, 'action': {'type': 'openhex_hands'}, 'counts': [2, 6, 3, 0], 'resource_deltas': deltas}
+    own = {r: 2 * (r == Resource.ORE) for r in Resource}
+    players = [SimpleNamespace(resources=own if s == 0 else None, resource_count=n) for s, n in enumerate((2, 6, 3, 0))]
+    low = cd.monopoly_lower_bounds(SimpleNamespace(seat=0, events=(event,), players=players))
+    assert low[0] == own and all(n == 0 for hand in low[1:] for n in hand.values())
+
+
 def test_closer_never_acts_on_non_winnable_states():
     game, seat = _settled_state()
     _hand(game, seat, grain=1, ore=1)
@@ -562,6 +573,30 @@ def test_arena_routes_the_closer_seats(monkeypatch):
     with pytest.raises(oa.AdmissionRefused):
         oa._swap_seat('plugin:scripts.r20_closer_dc:make_r20_dc_seat:checkpoints/value-t15c')
     assert oa._closer_arm(f'{oa.FAST_V3_MODULE}{oa.FAST_V3_FACTORY}:{STEM}') is None
+
+
+def test_only_arm_c_may_serve_the_challenger_net(monkeypatch):
+    """``SEAT_STEMS``: value-c02v on Release 21's seat (arm C) only, and only once it is pinned; no other pinned net."""
+    from scripts import openhex_arena as oa
+    from scripts import value_swap_seat as seat
+    c02v = 'checkpoints/value-c02v'
+    assert cd.SEAT_STEMS == {'A': (STEM,), 'B': (STEM,), 'C': (STEM, c02v)}
+    assert all(s in ({**seat.PINS_V3, c02v: None}) for stems in cd.SEAT_STEMS.values() for s in stems)
+    spec = f'plugin:scripts.r20_closer_dc:make_r20_closer_dc_seat:{c02v}'
+    unpinned = {k: v for k, v in seat.PINS_V3.items() if k != c02v}
+    monkeypatch.setattr(seat, 'PINS_V3', unpinned)
+    with pytest.raises(oa.AdmissionRefused, match='unknown fast v3 seat'):
+        oa._swap_seat(spec)
+    monkeypatch.setattr(seat, 'PINS_V3', {**unpinned, c02v: ('c02v', 'n', 'm', 'p')})
+    assert oa._swap_seat(spec) == (c02v, seat.FACTORY_BASES['make_r16_vp_to_v3_seat'])
+    for factory in ('make_r20_closer_seat', 'make_r20_dc_seat'):
+        with pytest.raises(oa.AdmissionRefused, match='serves'):
+            oa._swap_seat(f'plugin:scripts.r20_closer_dc:{factory}:{c02v}')
+    with pytest.raises(oa.AdmissionRefused, match='serves'):
+        oa._swap_seat('plugin:scripts.r20_closer_dc:make_r20_closer_dc_seat:checkpoints/value-c01vms')
+    for factory, stem in ((cd.make_r20_closer_seat, c02v), (cd.make_r20_closer_dc_seat, 'checkpoints/value-c01vms')):
+        with pytest.raises(ValueError, match='serves'):
+            factory(client=None, color='red', seed=0, arg=stem)
 
 
 # ------------------------------------------------------------------------------------------------ native (weights)

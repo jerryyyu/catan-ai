@@ -93,8 +93,19 @@ no ladder bot), needs Release 18's local weights plus `checkpoints/value-c01vm.n
 Release 19. Its `meta.json` `value_net` names stem `checkpoints/value-c01vm`, arm `c01vm` and `encoder: v3`, plus
 `trade_answers`, `trade_offers` and `placement: value`.
 
+`--release r21` plays Release 21, Release 20 plus arm C of the combo screen (`scripts/r20_closer_dc.py`: endgame closer,
+leader denial, belief-filled opponent cards, no own offers at 8+ public points, value-net discards; owner-approved
+2026-12-21). It is opt-in (no OpenHex upload, no ladder bot), needs exactly Release 20's local weights and runs float64
+under `cython_run.py`. Its `meta.json` `value_net` is Release 20's plus `closer_dc`, the arm's identity and rules. Roll
+back with `--release r20`.
+
+`--release r22` plays Release 22, Release 21 on the encoder-v3 value net c02v (owner-approved 2026-12-22), nothing else
+changed. It is opt-in (no OpenHex upload, no ladder bot), needs `checkpoints/value-c02v.npz` (sha256 `22a49b7c…`, pinned
+in `scripts/value_swap_seat.PINS_V3`; never committed) in place of `value-c01vm.npz` and otherwise Release 21's local
+weights, and runs float64 under `cython_run.py`. Roll back with `--release r21`.
+
 Ladder bots (4p): `catanai-t9` (registered 2026-12-10, T9 then paused for Release 14) and `catanai-r14`
-(Release 14, owner-approved 2026-12-14). Releases 15, 16, R16-VP, 18, 19 and 20 have no ladder bot yet. One daemon per bot, each with its own API key file (0600, passed as
+(Release 14, owner-approved 2026-12-14). Releases 15, 16, R16-VP, 18, 19, 20, 21 and 22 have no ladder bot yet. One daemon per bot, each with its own API key file (0600, passed as
 `--api-key-file`, never in git, argv or logs) and its own `--records` directory. A bot plays only while its daemon is in the queue or in a
 game; pausing a bot is stopping its daemon (which leaves the queue). Never register or rename a bot without
 the owner's explicit approval for that bot.

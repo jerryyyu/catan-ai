@@ -37,7 +37,10 @@ recorded raw scores to ~1e-3, not bit for bit (reported as ``reproduction``).
 Report (``OUT.json``, byte-deterministic for any ``--workers``; run facts in ``OUT.run.json``): first-move flip rate
 overall and by A's pick type, turn bin, lineup and phase; the flip direction (A type -> B type); pick-type shares
 of A and B and their difference overall and by turn bin; within-decision spread (SD of the served score over plans)
-and top1-top2 margin over first-move groups; agreement of each net's pick with the served pick. CIs: 95%
+and top1-top2 margin over first-move groups; agreement of each net's pick with the served pick; flip rate and
+served agreement split into ordinary and override decisions (``override``: the served first move differs from the
+first move of the plan with the highest recorded u158 ``log_prior``, i.e. the search overruled the prior; ``unknown``
+when no plan carries a prior; descriptive, it conditions on the served outcome). CIs: 95%
 game-clustered percentile bootstrap (``--boot`` draws, ``--boot-seed``).
 """
 import argparse
@@ -145,7 +148,20 @@ def spread(values):
 
 FIELDS = ('game', 'decision', 'turn', 'seat', 'lineup', 'phase', 'plans', 'pick_a', 'pick_b', 'chosen', 'fm_a',
           'fm_b', 'fm_served', 'type_a', 'type_b', 'type_served', 'margin_a', 'margin_b', 'sd_a', 'sd_b',
-          'repro_a', 'rec_ok', 'prior')
+          'repro_a', 'rec_ok', 'prior', 'override')
+OVERRIDE = ('ordinary', 'override', 'unknown')
+
+
+def override_code(record):
+    """0 ordinary (served first move == the prior's top first move), 1 override (the search overruled the prior),
+    2 unknown (no recorded prior or no served pick). The prior's top plan is the first maximum of ``log_prior``."""
+    chosen = record.get('chosen')
+    lp = [-math.inf if p.get('log_prior') is None else _num(p['log_prior']) for p in record['plans']]
+    top = argmax_first(lp)
+    if chosen is None or top is None:
+        return 2
+    fms = record['first_moves']
+    return int(int(fms[top]) != int(fms[chosen]))
 
 
 def decision_row(record, row_plan, row_weight, logits_a, logits_b, lineup):
@@ -176,7 +192,8 @@ def decision_row(record, row_plan, row_weight, logits_a, logits_b, lineup):
             -1 if pa is None else pa, -1 if pb is None else pb, -1 if chosen is None else chosen,
             fm(pa), fm(pb), fm(chosen), tb(pa), tb(pb), tb(chosen),
             group_margin(fin_a, fms), group_margin(fin_b, fms), spread(fin_a), spread(fin_b), repro, rec_ok,
-            PRIOR_SOURCES.index(record.get('prior_source')) if record.get('prior_source') in PRIOR_SOURCES else 2)
+            PRIOR_SOURCES.index(record.get('prior_source')) if record.get('prior_source') in PRIOR_SOURCES else 2,
+            override_code(record))
 
 
 # ------------------------------------------------------------------------------------------------ reading
@@ -398,6 +415,12 @@ def summarize(table, lineups, draws=1000, seed=31):
                 'a_median': round(float(np.median(a[ok])), 6), 'b_median': round(float(np.median(b[ok])), 6),
                 'b_minus_a': boot.mean(b - a, ok)}
     ok_m = np.isfinite(t['margin_a']) & np.isfinite(t['margin_b'])
+    ov = np.asarray([OVERRIDE[int(v)] for v in t['override']])
+
+    def agreement(mask):
+        a = (t['fm_a'] == t['fm_served']).astype(float)
+        b = (t['fm_b'] == t['fm_served']).astype(float)
+        return {'a': boot.mean(a, mask), 'b': boot.mean(b, mask), 'b_minus_a': boot.mean(b - a, mask)}
     return {
         'decisions': n, 'games': int(len(np.unique(t['game']))),
         'record_check': {'decisions_consistent': int(t['rec_ok'].sum()),
@@ -413,6 +436,9 @@ def summarize(table, lineups, draws=1000, seed=31):
         'flip_rate_by_turn': by(bins, [b[2] for b in TURN_BINS]),
         'flip_rate_by_lineup': by(lu),
         'flip_rate_by_phase': by(np.asarray([PHASES[int(p)] for p in t['phase']])),
+        'override_counts': {k: int((ov == k).sum()) for k in OVERRIDE},
+        'flip_rate_by_override': by(ov, list(OVERRIDE)),
+        'served_agreement_by_override': {k: agreement(ov == k) for k in OVERRIDE if (ov == k).any()},
         'flip_direction': direction[:24],
         'pick_type_shares': shares(),
         'pick_type_shares_by_turn': {b[2]: shares(bins == b[2]) for b in TURN_BINS if (bins == b[2]).any()},

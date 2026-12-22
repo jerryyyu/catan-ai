@@ -3,8 +3,8 @@
 Every variant is Release 20's fast screening seat (``vpto_perf_v3.make_fast_planner`` on the pinned encoder-v3 stem
 c01vm, the decision-identical fast build of ``value_swap_seat.make_r16_vp_to_v3_seat``, the seat ``--release r20``
 plays) with ``CloserDCMixin`` composed in front of its class, as ``vpto_trade_rules`` composes its rules. With no
-flag the mixin is the stock seat move for move (only ``admission_identity`` gains ``closer_dc: off``). Nothing served
-changes; no pinned file (``src/catan_ai``, ``tools/openhex``) is edited.
+flag the mixin is the stock seat move for move (only ``admission_identity`` gains ``closer_dc: off``). Arm C is
+served as Release 21 (``openhex_daemon.LADDER_CLOSER_ARM``); no pinned file (``src/catan_ai``, ``tools/openhex``) is edited.
 
 Flags (``FLAGS``) and arms (``ARMS``):
 
@@ -94,6 +94,9 @@ ARMS = {'off': (), 'A': ('closer', 'denial', 'belief', 'stop8'), 'B': ('dc',),
         'C': ('closer', 'denial', 'belief', 'stop8', 'dc')}
 FACTORIES = {'make_r20_closer_seat': 'A', 'make_r20_dc_seat': 'B', 'make_r20_closer_dc_seat': 'C'}
 STEM = 'checkpoints/value-c01vm'   # Release 20's value net (openhex_daemon.LADDER_VALUE_SWAP['r20'])
+# Value nets each arm's arena seat may serve. Arm C is Release 21's seat; c02v is its value-net challenger
+# (experiments/c02v-gs-confirm.json). Every stem must also be pinned in value_swap_seat.PINS_V3.
+SEAT_STEMS = {'A': (STEM,), 'B': (STEM,), 'C': (STEM, 'checkpoints/value-c02v')}
 IDENTITY = 'r20-closer-dc-v1'
 
 
@@ -285,12 +288,16 @@ def true_vp(view, seat) -> int:
 def monopoly_lower_bounds(view) -> list:
     """Per seat and resource, the fewest cards public history proves the seat holds: every public ``resource_deltas``
     applied exactly (floored at 0), every card that leaves a hand unseen (a steal or a discard without deltas) taken
-    from every resource (floored at 0), each capped by the public hand size. Our own seat is exact."""
+    from every resource (floored at 0), each capped by the public hand size. Our own seat is exact. The ladder's
+    fallback snapshot (``openhex_hands``, tools/openhex/state.py) carries hand-size estimates, not history: it proves
+    nothing. The arena's strict counted seats never see it."""
     from catan_ai.engine import RESOURCES
     low = [{r: 0 for r in RESOURCES} for _ in range(4)]
     for event in view.events:
         deltas = event.get('resource_deltas')
         action = event.get('action') or {}
+        if action.get('type') == 'openhex_hands':
+            deltas = None
         if deltas is not None:
             for hand, delta in zip(low, deltas):
                 for r in RESOURCES:
@@ -673,8 +680,8 @@ def _seat(arm, *, client, color, seed, arg, counting=True):
 
     from tools.openhex.decide_counted import R14_POLICY, policy_seat
 
-    if arg != STEM:
-        raise ValueError(f'the closer/dc seats serve Release 20 ({STEM}) only, not {arg!r}')
+    if arg not in SEAT_STEMS[arm]:
+        raise ValueError(f'the closer/dc arm {arm} seat serves {SEAT_STEMS[arm]} only, not {arg!r}')
     make_closer_planner(arg, random.Random(0), arm=arm)   # fail closed at seat construction
     made = []
 

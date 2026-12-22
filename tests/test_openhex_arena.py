@@ -871,3 +871,114 @@ def test_cython_admission_refuses_a_stale_or_foreign_bind(tmp_path, monkeypatch)
     copy_path.with_suffix('.receipt.json').unlink()
     with pytest.raises(arena.AdmissionRefused, match='no Cython-bound'):
         arena.served_economic_binding()
+
+
+# Gates outside the multiplicity family (scripts/openhex_arena; tools/openhex/arena.py is pinned) and the verdict
+# CLI's slimmed receipts (combo-r20-gs).
+def _outside_config(seeds, n):
+    """openhex-tuned-dev's gate as a family of 3 (alpha .05/3) plus F1-ni outside it: LCB > -0.5 pp at alpha .05."""
+    config = _gate_config(seeds)
+    (g,) = config['gates']
+    fam = dict(g, min_lcb=0.0, min_point=0.0, alternative=0.007, planning_sigma=.248)
+    ni = dict(g, field='F1-ni', min_lcb=-0.005, min_point=None, alpha=0.05, alternative=0.0, planning_sigma=.248)
+    return dict(config, seeds=[min(seeds), n], multiplicity=3, gates=[fam], gates_outside_family=[ni],
+                analysis={'alpha': .05 / 3, 'variance_floor': .25})
+
+
+def test_outside_family_gate_is_judged_at_its_own_alpha_and_never_enters_the_family_verdict():
+    sys.path.insert(0, str(ROOT / 'scripts'))
+    import openhex_arena
+    seeds = list(range(9710000, 9710600))
+    config = _outside_config(seeds, len(seeds))
+    rng = random.Random(8)
+    ctrl = {s: rng.choice([0, .25, .5]) for s in seeds}
+    cand = {s: v + (.25 if i % 40 == 0 else 0) for i, (s, v) in enumerate(ctrl.items())}   # +0.625 pp
+    receipts = _dev_receipts(config, cand, ctrl)
+    family = arena.verdict(config, receipts)
+    out = openhex_arena.outside_family_verdict(config, receipts)
+    diffs = [cand[s] - ctrl[s] for s in seeds]
+    point, se = mean(diffs), max(.25, stdev(diffs)) / math.sqrt(len(seeds))
+    assert family['gates']['F1']['lcb'] == pytest.approx(point - NormalDist().inv_cdf(1 - .05 / 3) * se, abs=1e-5)
+    assert out['F1-ni']['lcb'] == pytest.approx(point - NormalDist().inv_cdf(.95) * se, abs=1e-5)
+    assert set(family['gates']) == {'F1'} and out['F1-ni']['alpha'] == .05
+    assert out['F1-ni']['pass'] == (out['F1-ni']['lcb'] > -0.005) and out['F1-ni']['checks']['point']
+    assert receipts['f1-oh']['config']['analysis']['alpha'] == .05 / 3   # the views never touch the receipts
+    worse = {s: v - (.25 if i % 8 == 0 else 0) for i, (s, v) in enumerate(ctrl.items())}    # -3.1 pp
+    bad = openhex_arena.outside_family_verdict(config, _dev_receipts(config, worse, ctrl))
+    assert not bad['F1-ni']['pass'] and not bad['F1-ni']['checks']['lcb']
+    slow = openhex_arena.outside_family_verdict(config, _dev_receipts(config, cand, ctrl, p95=2500.0, rejected=1))
+    assert not slow['F1-ni']['checks']['p95_ms'] and not slow['F1-ni']['checks']['rejected_actions']
+    with pytest.raises(arena.PairingRefused, match='missing'):
+        openhex_arena.outside_family_verdict(config, {'f1-oh': receipts['f1-oh']})
+
+
+def test_outside_family_gate_is_validated_and_powered_on_its_own():
+    sys.path.insert(0, str(ROOT / 'scripts'))
+    import openhex_arena
+    from catan_ai.power import family_pass_probability
+    seeds = list(range(9710000, 9710600))
+    config = _outside_config(seeds, 16384)
+    got = openhex_arena.check_outside_family_power(config)
+    want = family_pass_probability(0.0, .248, 16384, {'minimum_paired_win_lift': -1.0, 'minimum_paired_lcb': -0.005},
+                                   'paired_normal', 1, .25, 1)
+    assert got == {'F1-ni': {'alpha': .05, 'pass_probability': round(want[0], 4), 'point_threshold': round(want[2], 5)}}
+    with pytest.raises(arena.AdmissionRefused, match='underpowered.*F1-ni'):
+        openhex_arena.check_outside_family_power(dict(config, seeds=[9710000, 15360]))
+    assert openhex_arena.check_outside_family_power(_gate_config(seeds)) == {}
+    for change, match in (({'alpha': 0.051}, 'alpha'), ({'alpha': True}, 'alpha'), ({'control': 'f1-oh'}, 'two'),
+                          ({'candidate': 'nope'}, 'two'), ({'field': 'F1'}, 'duplicate')):
+        broken = dict(config, gates_outside_family=[dict(config['gates_outside_family'][0], **change)])
+        with pytest.raises(arena.AdmissionRefused, match=match):
+            openhex_arena.outside_family_gates(broken)
+    no_alpha = {k: v for k, v in config['gates_outside_family'][0].items() if k != 'alpha'}
+    with pytest.raises(arena.AdmissionRefused, match='missing'):
+        openhex_arena.outside_family_gates(dict(config, gates_outside_family=[no_alpha]))
+    with pytest.raises(arena.AdmissionRefused, match='DEV'):
+        openhex_arena.outside_family_gates(dict(config, role='calibration'))
+
+
+def test_verdict_cli_drops_only_the_diagnostics_it_never_reads():
+    sys.path.insert(0, str(ROOT / 'scripts'))
+    import openhex_arena
+    config, ctrl, better = _strong_pair()
+    receipts = _dev_receipts(config, better, ctrl)
+    for r in receipts.values():
+        for row in r['per_game']:
+            row['diagnostics'] = [[{'decision': 'x'}]] * 4
+            row['plugin_diagnostics'] = {'0': {'runtime': {}}}
+    full = arena.verdict(config, copy.deepcopy(receipts))
+    slim = {n: openhex_arena._slim(r) for n, r in receipts.items()}
+    assert not any(k in row for r in slim.values() for row in r['per_game'] for k in openhex_arena.VERDICT_UNUSED_ROW_KEYS)
+    assert arena.verdict(config, slim) == full
+
+
+def test_verdict_cli_refuses_a_summary_that_hides_per_game_rejections(tmp_path):
+    """Codex HOLD on #636 @ff7c116: per_game rejected [1,0,0,0] and unhealthy 1 with the summary's rejected_actions
+    left at 0 passed both the family and the outside-family gate; the CLI now cross-checks the totals first."""
+    sys.path.insert(0, str(ROOT / 'scripts'))
+    import openhex_arena
+    seeds = list(range(9710000, 9710600))
+    config = _outside_config(seeds, len(seeds))
+    cfg_path = tmp_path / 'dev.json'
+    cfg_path.write_text(json.dumps(config))
+    config = arena.load_config(cfg_path)[0]
+    receipts = _dev_receipts(config, {s: .5 for s in seeds}, {s: .25 for s in seeds})
+
+    def run(name):
+        out = tmp_path / name
+        out.mkdir()
+        for n, r in receipts.items():
+            (out / f'{n}.json').write_text(json.dumps(r))
+        return openhex_arena.main(['--verdict', str(cfg_path), str(out), '--out', str(out / 'verdict.json')])
+    assert run('clean') == 0
+    verdict_ok = json.loads((tmp_path / 'clean' / 'verdict.json').read_text())
+    assert verdict_ok['verdict'] == 'PASS' and verdict_ok['gates_outside_family']['F1-ni']['pass']
+    bad = receipts['f1-oh']
+    bad['per_game'][0]['rejected'] = [1, 0, 0, 0]
+    bad['unhealthy'] = 1
+    assert bad['rejected_actions'] == 0
+    assert run('hidden') == 2 and not (tmp_path / 'hidden' / 'verdict.json').exists()
+    with pytest.raises(arena.PairingRefused, match='rejected_actions'):
+        openhex_arena.check_totals(bad, 'f1-oh')
+    bad['rejected_actions'] = 1
+    assert openhex_arena.check_totals(bad, 'f1-oh') is bad
