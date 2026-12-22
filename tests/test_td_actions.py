@@ -148,7 +148,8 @@ def test_trained_games_are_refused_under_any_name(tmp_path, monkeypatch):
     run = tmp_path / 'run'
     run.mkdir()
     net = jp.make_net(torch)
-    torch.save({'net': net.state_dict(), 'varied': torch.zeros(jp.V3_WIDTH, dtype=torch.bool), 'games': torch.tensor([7])},
+    monkeypatch.setattr(td, 'pinned', lambda _served: 'c02v')
+    torch.save({'served_sha256': 'c02v', 'net': net.state_dict(), 'varied': torch.zeros(jp.V3_WIDTH, dtype=torch.bool), 'games': torch.tensor([7])},
                run / 'net.pt')
     monkeypatch.setattr(jp, 'make_net', lambda *_: net)
     monkeypatch.setattr(td, 'values', lambda _t, _n, _net, x, _d: np.zeros(len(x)))
@@ -167,13 +168,44 @@ def test_trained_games_are_refused_under_any_name(tmp_path, monkeypatch):
         td.check(args(fresh, root))
 
 
-def test_only_a_passing_net_is_exported(tmp_path):
+def test_only_a_passing_net_is_exported(tmp_path, monkeypatch):
     import hashlib
     import json
     from types import SimpleNamespace
+    monkeypatch.setattr(td, 'pinned', lambda _served: 'c02v')
     (tmp_path / 'net.pt').write_bytes(b'net')
-    good = hashlib.sha256(b'net').hexdigest()
-    for report in ({'pass': False, 'net_sha256': good}, {'pass': True, 'net_sha256': 'another net'}):
-        (tmp_path / 'check.json').write_text(json.dumps(report))
+    good = {'pass': True, 'net_sha256': hashlib.sha256(b'net').hexdigest(), 'served_sha256': 'c02v'}
+    for wrong in ({'pass': False}, {'net_sha256': 'another net'}, {'served_sha256': 'another c02v'}):
+        (tmp_path / 'check.json').write_text(json.dumps({**good, **wrong}))
         with pytest.raises(SystemExit, match='did not pass'):
-            td.export(SimpleNamespace(run=tmp_path, unchecked=False))
+            td.export(SimpleNamespace(run=tmp_path, served='c02v', unchecked=False))
+
+
+def test_the_verdict_uses_unrounded_numbers():
+    game, over = np.arange(22_000), 0.0003004
+    ends = {'all': td.interval(np, np.full(len(game), over), game, td.SURE)}
+    assert abs(ends['all'][2] - over) < 1e-12 and td.shown(ends)['all'][2] == 0.0003      # reads as the bar, fails it
+    fine, better = {'all': [0, 0, td.END_BAR]}, [-1., -2., -1e-9]
+    assert td.verdict(ends, better) == (False, True) and td.verdict(fine, better) == (True, True)
+    assert td.verdict({**fine, 'GoodSettler tables': [0, 0, td.END_BAR + 1e-9]}, better)[0] is False
+    for edge in (0., 1e-9):                                                           # reads as 0, is not below it
+        assert td.verdict(fine, [-1., -2., edge]) == (True, False)
+
+
+def test_only_the_pinned_served_net_is_used(tmp_path, monkeypatch):
+    from scripts import value_swap_seat as seat
+    monkeypatch.setattr(td, 'ROOT', tmp_path)
+    monkeypatch.setattr(seat, 'ROOT', tmp_path)
+    (tmp_path / 'checkpoints').mkdir()
+    stem = tmp_path / 'checkpoints/value-c02v'
+    Path(f'{stem}.npz').write_bytes(b'same shape, other weights')
+    Path(f'{stem}.meta.json').write_text('{}')
+    with pytest.raises(ValueError, match='hash mismatch'):
+        td.pinned(stem)
+    with pytest.raises(ValueError, match='not a pinned'):
+        td.pinned(tmp_path / 'checkpoints/value-mine')
+    if not (ROOT / 'checkpoints/value-c02v.npz').exists():
+        return
+    for f in ('npz', 'meta.json'):
+        Path(f'{stem}.{f}').write_bytes((ROOT / f'checkpoints/value-c02v.{f}').read_bytes())
+    assert td.pinned(stem) == seat.PINS_V3['checkpoints/value-c02v'][1]

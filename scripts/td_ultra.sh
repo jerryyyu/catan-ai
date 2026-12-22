@@ -16,6 +16,7 @@ for f in npz meta.json; do [[ -e checkpoints/value-c02v.$f ]] || cp ~/catan-rank
 export PYTHONPATH=src:.:scripts PYTHONHASHSEED=0 OMP_NUM_THREADS=1
 py=(uv run -q --group native --with numpy --with torch==2.15.0 python)
 ends=(); for i in {0000..0021}; do ends+=(test-$i); done
+# every step refuses a c02v whose files are not the pinned ones, and the verdict and the export name its hash
 nice $py scripts/td_actions.py train --parts $data/a --root $root --served checkpoints/value-c02v --rows all --target td --run $run --device mps
 nice $py scripts/td_actions.py check --parts $data/val --root $root --served checkpoints/value-c02v --run $run --device mps --end-shards $ends
 nice $py scripts/td_actions.py export --served checkpoints/value-c02v --run $run --name c02a

@@ -38,7 +38,6 @@ for _p in (ROOT, ROOT / 'src', ROOT / 'scripts'):
 
 import joint_pv as jp  # noqa: E402
 import joint_pv_train as train  # noqa: E402
-from joint_pv_heads import gap  # noqa: E402
 from joint_pv_policy import advantage  # noqa: E402
 import turn_phase as tp  # noqa: E402
 
@@ -144,6 +143,7 @@ def fit(args):
     import numpy as np
     import torch
     torch.manual_seed(args.seed)
+    origin = pinned(args.served)
     source = sources(args.parts, args.root)
     parts, games = sorted(source), []
     args.run.mkdir(parents=True)
@@ -174,19 +174,49 @@ def fit(args):
             torch.nn.utils.clip_grad_norm_(trained, 1.)
             opt.step()
             step, rows = step + 1, rows + len(b)
-    torch.save({'net': {k: v.cpu() for k, v in net.state_dict().items()}, 'varied': torch.from_numpy(varied),
+    torch.save({'served_sha256': origin, 'net': {k: v.cpu() for k, v in net.state_dict().items()}, 'varied': torch.from_numpy(varied),
                 'games': torch.from_numpy(np.unique(np.concatenate(games)).astype(np.int64))}, args.run / 'net.pt')
     (args.run / 'log.json').write_text(json.dumps({
         'args': {k: str(v) for k, v in vars(args).items()}, 'parts': [p.name for p in parts], 'rows': rows, 'steps': step}))
 
 
-def bound(np, d, game):
-    """[mean, one-sided 99% bounds low and high], clustered by game."""
+SURE = 2.3263        # one-sided 99%
+USUAL = 1.96         # two-sided 95%
+
+
+def interval(np, d, game, z):
+    """[mean, low, high], clustered by game. Never rounded: the verdict compares these numbers themselves."""
     _, at = np.unique(game, return_inverse=True)
     total, size = np.bincount(at, d), np.bincount(at)
     mean, n = total.sum() / size.sum(), len(size)
     se = np.sqrt(((total - mean * size) ** 2).sum() * n / (n - 1)) / size.sum()
-    return [round(float(v), 6) for v in (mean, mean - 2.3263 * se, mean + 2.3263 * se)]
+    return [float(v) for v in (mean, mean - z * se, mean + z * se)]
+
+
+def verdict(ends, inside):
+    """Both bars on unrounded intervals: no end of a turn's loss may rise by more than ``END_BAR`` at its 99% bound, and
+    the loss inside turns must fall with its whole 95% interval."""
+    return all(v[2] <= END_BAR for v in ends.values()), inside[2] < 0
+
+
+def shown(report):
+    """``report`` with its numbers rounded, for reading only."""
+    if isinstance(report, dict):
+        return {k: shown(v) for k, v in report.items()}
+    if isinstance(report, list):
+        return [shown(v) for v in report]
+    return round(report, 6) if isinstance(report, float) else report
+
+
+def pinned(served):
+    """The served net's npz sha256, refused unless its files are the ones pinned for the seats
+    (``value_swap_seat.PINS_V3``): it is the start, the source of every target and the yardstick of the check."""
+    from scripts.value_swap_seat import PINS_V3, verify
+    stem = str(Path(served).resolve().relative_to(ROOT))
+    if stem not in PINS_V3:
+        raise ValueError(f'{served}: not a pinned value net')
+    verify(stem)
+    return PINS_V3[stem][1]
 
 
 def export(args):
@@ -194,12 +224,15 @@ def export(args):
     so the input guard (#657) goes on refusing them; the ones training used are open."""
     import numpy as np
     import torch
-    verdict = args.run / 'check.json'
+    origin, receipt = pinned(args.served), args.run / 'check.json'
     if not args.unchecked:
-        report = json.loads(verdict.read_text())
-        if not report['pass'] or report['net_sha256'] != hashlib.sha256((args.run / 'net.pt').read_bytes()).hexdigest():
-            raise SystemExit(f'{verdict}: the held-out check did not pass for this net')
+        report = json.loads(receipt.read_text())
+        same = {'net_sha256': hashlib.sha256((args.run / 'net.pt').read_bytes()).hexdigest(), 'served_sha256': origin}
+        if report['pass'] is not True or any(report[k] != v for k, v in same.items()):
+            raise SystemExit(f'{receipt}: the held-out check did not pass for this net and served net')
     saved = torch.load(args.run / 'net.pt', map_location='cpu', weights_only=True)
+    if saved['served_sha256'] != origin:
+        raise ValueError(f'{args.run}: trained from another value net')
     state, varied = {k: v.numpy() for k, v in saved['net'].items()}, saved['varied'].numpy()
     with np.load(f'{args.served}.npz') as z:
         out = {k: z[k] for k in z.files}
@@ -220,7 +253,7 @@ def export(args):
     np.savez(f'{stem}.npz', **out)
     sha = lambda p: hashlib.sha256(Path(p).read_bytes()).hexdigest()  # noqa: E731
     meta = {'encoder': 'v3', 'value_arm': args.name, 'npz_sha256': sha(f'{stem}.npz'), 'pt_sha256': sha(args.run / 'net.pt'),
-            'source_run': str(args.run), 'served_from': sha(f'{args.served}.npz'), 'moments': 'turn_phase',
+            'source_run': str(args.run), 'served_from': origin, 'moments': 'turn_phase',
             'shapes': {k: list(v.shape) for k, v in out.items()}}
     Path(f'{stem}.meta.json').write_text(json.dumps(meta, indent=1, sort_keys=True) + '\n')
     print(json.dumps({k: meta[k] for k in ('value_arm', 'npz_sha256', 'pt_sha256')}
@@ -233,6 +266,8 @@ def check(args):
     import torch
     from joint_pv_extract import file_sha256
     saved = torch.load(args.run / 'net.pt', weights_only=True)
+    if saved['served_sha256'] != pinned(args.served):
+        raise ValueError(f'{args.run}: trained from another value net')
     trained, source = saved['games'].numpy(), sources(args.parts, args.root)
     served = jp.make_net(torch, args.served).to(args.device).eval()
     net = jp.make_net(torch).to(args.device).eval()
@@ -247,12 +282,12 @@ def check(args):
         for k in ('phase', 'game', 'lineup'):
             rows[k].append(d[k])
     rows = {k: np.concatenate(v) for k, v in rows.items()}
-    a, b = ({**{k: rows[k] for k in ('phase', 'game')}, 'ce': rows[n]} for n in ('new', 'served'))
+    change = rows['new'] - rows['served']
+    over = lambda m: interval(np, change[m], rows['game'][m], USUAL)  # noqa: E731
     out = {NAMES[k]: {'positions': int((rows['phase'] == k).sum()), 'served': float(rows['served'][rows['phase'] == k].mean()),
-                      'change': gap(np, a, b, 'ce', k)} for k in np.unique(rows['phase'])}
+                      'change': over(rows['phase'] == k)} for k in np.unique(rows['phase'])}
     inside = rows['phase'] != END
-    a['phase'] = inside
-    out['all inside turns'] = {'positions': int(inside.sum()), 'change': gap(np, a, b, 'ce', True)}
+    out['all inside turns'] = {'positions': int(inside.sum()), 'change': over(inside)}
     ends = {k: [] for k in ('change', 'game', 'gs3')}
     seal = json.loads((args.root / 'DONE.json').read_text())['shard_files_sha256']
     for name in args.end_shards:
@@ -268,13 +303,15 @@ def check(args):
         ends['change'].append(np.logaddexp(0, n) - np.logaddexp(0, s) - d['y'] * (n - s))
         ends['game'].append(d['game'])
     ends = {k: np.concatenate(v) for k, v in ends.items()}
-    protected = {k: bound(np, ends['change'][m], ends['game'][m])
+    protected = {k: interval(np, ends['change'][m], ends['game'][m], SURE)
                  for k, m in (('all', ends['gs3'] >= 0), ('GoodSettler tables', ends['gs3']))}
-    out['ends of turns, every seat'] = {**protected, 'bar': END_BAR, 'pass': all(v[2] <= END_BAR for v in protected.values())}
-    out['net_sha256'] = file_sha256(args.run / 'net.pt')
-    out['pass'] = bool(out['ends of turns, every seat']['pass'] and out['all inside turns']['change'][2] < 0)
+    kept, better = verdict(protected, out['all inside turns']['change'])
+    out['all inside turns']['pass'] = better
+    out['ends of turns, every seat'] = {**protected, 'bar': END_BAR, 'pass': kept}
+    out.update(net_sha256=file_sha256(args.run / 'net.pt'), served_sha256=saved['served_sha256'])
+    out['pass'] = kept and better
     (args.run / 'check.json').write_text(json.dumps(out, indent=1))
-    print(json.dumps(out, indent=1))
+    print(json.dumps(shown(out), indent=1))
 
 
 def main(argv=None):

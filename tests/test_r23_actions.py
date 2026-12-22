@@ -30,7 +30,7 @@ def untrained(tmp_path, monkeypatch):
     phase, offer = tp.columns()
     varied = np.zeros(jp.V3_WIDTH, bool)
     varied[[*phase.values(), *range(offer.start, offer.stop)]] = True
-    torch.save({'net': jp.make_net(torch, str(ROOT / C02V)).state_dict(), 'varied': torch.from_numpy(varied)},
+    torch.save({'served_sha256': td.pinned(ROOT / C02V), 'net': jp.make_net(torch, str(ROOT / C02V)).state_dict(), 'varied': torch.from_numpy(varied)},
                tmp_path / 'net.pt')
     td.export(SimpleNamespace(run=tmp_path, served=str(ROOT / C02V), out=tmp_path, name='c02a', unchecked=True))
     stem = str(tmp_path / 'value-c02a')
