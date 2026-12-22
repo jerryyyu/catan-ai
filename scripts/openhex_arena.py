@@ -107,9 +107,13 @@ CLOSER_V3_FACTORIES = ('make_r20_closer_seat', 'make_r20_dc_seat', 'make_r20_clo
 HEAD_BEAM_MODULE = 'plugin:scripts.vpto_head_beam:'
 HEAD_BEAM_FACTORIES = ('make_r20_head_full_cal_seat', 'make_r20_head_full_raw_seat', 'make_r20_head_noprior_seat',
                        'make_r20_head_prior_cal_seat')
+# Release 22's search-recording seat (scripts/r22_record.py): the arm C seat on value-c02v with the full u158 prior.
+# Admitted exactly as the fast seat, on its own traces; the arm's flags are sealed in its admission identity.
+R22_RECORD_MODULE = 'plugin:scripts.r22_record:'
+R22_RECORD_FACTORY = 'make_r22_record_seat'
 FAST_SEATS = {FAST_V3_MODULE: FAST_V3_FACTORY, RECORD_V3_MODULE: RECORD_V3_FACTORY, HEAD_V3_MODULE: HEAD_V3_FACTORY,
               TRADE_V3_MODULE: TRADE_V3_FACTORIES, HEAD_BEAM_MODULE: HEAD_BEAM_FACTORIES,
-              CLOSER_V3_MODULE: CLOSER_V3_FACTORIES}
+              CLOSER_V3_MODULE: CLOSER_V3_FACTORIES, R22_RECORD_MODULE: R22_RECORD_FACTORY}
 
 
 def _fast_v3(spec: str) -> bool:
@@ -118,6 +122,10 @@ def _fast_v3(spec: str) -> bool:
 
 def _record_v3(spec: str) -> bool:
     return spec.startswith(RECORD_V3_MODULE)
+
+
+def _r22_record(spec: str) -> bool:
+    return spec.startswith(R22_RECORD_MODULE)
 
 
 def _head_v3(spec: str) -> bool:
@@ -171,6 +179,10 @@ def _swap_seat(spec: str) -> tuple[str, str] | None:
             allowed = SEAT_STEMS[_closer_arm(spec)]
             if stem not in allowed:
                 raise AdmissionRefused(f'{spec}: this closer/dc arm serves {allowed} only')
+        if module == R22_RECORD_MODULE:
+            from scripts.r22_record import STEM
+            if stem != STEM:
+                raise AdmissionRefused(f'{spec}: the Release 22 record seat serves {STEM} only')
         return stem, FACTORY_BASES['make_r16_vp_to_v3_seat']
     if not spec.startswith(SWAP_MODULE):
         return None
@@ -190,6 +202,10 @@ def _attested(policy: str):
     """The float32-attested seat of ``policy`` (an ``ours`` policy name or a value-swap seat spec)."""
     from catan_ai.arena_tiles import attest
     swap = _swap_seat(policy)
+    if swap and _r22_record(policy):
+        import random
+        from scripts.r22_record import make_record_planner
+        return make_record_planner(swap[0], random.Random(0))   # the record planner's attestation, then the arm C rules
     if swap and _head_beam(policy):
         import random
         from scripts.vpto_head_beam import make_head_beam_planner
@@ -225,6 +241,9 @@ def _attested(policy: str):
 
 def _traces(policy: str, seed: int, games: int, dtype: str) -> list[str]:
     swap = _swap_seat(policy)
+    if swap and _r22_record(policy):
+        from scripts.r22_record import traces as r22_traces
+        return r22_traces(swap[0], seed, games, dtype)
     if swap and _head_beam(policy):
         from scripts.vpto_head_beam import traces as head_beam_traces
         return head_beam_traces(swap[0], seed, games, dtype, *_head_beam(policy))
@@ -298,6 +317,9 @@ def _near_tie_policy(q: dict, games: int) -> tuple[float, int]:
 def near_tie(policy: str, seed: int, tolerance: float) -> dict:
     """The first-divergence near-tie record of a fast v3 seat (``tiles_near_tie.near_tie``) on qualification ``seed``."""
     from scripts.tiles_near_tie import near_tie as probe
+    if _r22_record(policy):
+        from scripts.r22_record import make_record_planner
+        return probe(_swap_seat(policy)[0], seed, tolerance, make=make_record_planner)
     if _head_v3(policy):
         from scripts.vpto_head_prior import make_head_planner
         return probe(_swap_seat(policy)[0], seed, tolerance, make=make_head_planner)
@@ -387,7 +409,7 @@ def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
                 identities[policy]['trade_rules'] = bot.admission_identity()['trade_rules']
             if _head_beam(policy):
                 identities[policy]['head_beam'] = bot.admission_identity()['head_beam']
-            if _closer_arm(policy):
+            if _closer_arm(policy) or _r22_record(policy):
                 identities[policy]['closer_dc'] = bot.admission_identity()['closer_dc']
         except ValueError as exc:
             environ.pop(ENV, None)

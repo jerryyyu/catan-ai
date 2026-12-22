@@ -56,6 +56,7 @@ for _p in (ROOT, ROOT / 'src', ROOT / 'scripts'):
 PRODUCER = 'scripts/onpolicy_rows.py'
 # Older producers ignore unknown top-level keys. Make them refuse these declarations.
 NATIVE_PRODUCER = PRODUCER + '#r20-native-record-v2'
+R22_NATIVE_PRODUCER = PRODUCER + '#r22-native-record-v1'
 DONE_KIND = 'onpolicy-arena-value-shards-v1'
 LABELS = ('ours', 'gs', 'catanrl')
 BOT_CODES = {label: code for code, label in enumerate(LABELS)}
@@ -77,6 +78,8 @@ NATIVE_DIR = ROOT / 'runs' / 'r20-native-rows-v1'
 NATIVE_ROWS = ('native-v3-setup-trade-v1', 'native-v3-setup-trade-paired-p1-v1')
 R20_RECORD = ('plugin:scripts.vpto_perf_record_priors:make_r16_vp_to_v3_record_seat:'
               'checkpoints/value-c01vm')
+R22_RECORD = 'plugin:scripts.r22_record:make_r22_record_seat:checkpoints/value-c02v'
+NATIVE_SEATS = {NATIVE_PRODUCER: R20_RECORD, R22_NATIVE_PRODUCER: R22_RECORD}   # each producer name binds one seat
 REPLAY_GZIP_LEVEL = 6   # Codex 2026-12-16: ~69% less compression CPU than level 9 for ~7.7% larger replay files
 
 
@@ -91,8 +94,8 @@ def load_config(path, *, smoke_seat=None, host=None):
     Production refuses unless ``status`` is ``ready`` and ``selected_seat`` names one of ``seat_options`` (the launch
     commit sets it by ``selection_rule``). ``smoke_seat`` (an option key) plays the declared ``smoke`` block only."""
     cfg = json.loads(Path(path).read_text())
-    expected = NATIVE_PRODUCER if 'record_rows' in cfg else PRODUCER
-    if cfg.get('producer') != expected or cfg.get('point') != 'end_turn':
+    expected = tuple(NATIVE_SEATS) if 'record_rows' in cfg else (PRODUCER,)
+    if cfg.get('producer') not in expected or cfg.get('point') != 'end_turn':
         raise Refused('not an on-policy arena value-row declaration')
     if set(cfg['seats']) != set(LABELS) - {'ours'}:
         raise Refused(f'seats must declare exactly {sorted(set(LABELS) - {"ours"})} (ours comes from seat_options)')
@@ -139,10 +142,10 @@ def load_config(path, *, smoke_seat=None, host=None):
     if perf and perf.get('reuse_deflate') and not rec:
         raise Refused('perf.reuse_deflate needs a search_record block')
     if 'record_rows' in cfg:
-        if (cfg['record_rows'] not in NATIVE_ROWS or selected != R20_RECORD or not rec
+        if (cfg['record_rows'] not in NATIVE_ROWS or selected != NATIVE_SEATS[cfg['producer']] or not rec
                 or not (perf or {}).get('view_context') or cfg.get('tiles_dtype') != 'float32'
                 or cfg.get('tiles_accel') is not True):
-            raise Refused('record_rows requires a native R20 record mode, search, view_context and float32 Accelerate')
+            raise Refused('record_rows requires a native record mode, its declared seat, search, view_context and float32 Accelerate')
     lineups = cfg['lineups']
     if sum(x['share'] for x in lineups.values()) != cfg['lineup_cycle']:
         raise Refused('lineup shares must sum to the cycle')
@@ -272,7 +275,7 @@ def native_record(original, mode, arg, rng, dtype=None):
     from catan_ai.arena_tiles import ENV, attest, bound_dtype
     from scripts.vpto_perf_native_record import make_native_record_planner
 
-    if mode not in NATIVE_ROWS or arg != 'checkpoints/value-c01vm':
+    if mode not in NATIVE_ROWS or arg not in {seat.rsplit(':', 1)[1] for seat in NATIVE_SEATS.values()}:
         raise Refused('unexpected native record identity')
     if dtype == 'float64':
         return original(arg, rng, dtype)
