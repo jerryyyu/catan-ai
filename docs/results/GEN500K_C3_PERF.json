@@ -1,0 +1,76 @@
+{
+ "name": "gen500k-c3 recorder comparison",
+ "date": "2026-12-22",
+ "host": "Mini (M-series, 16 GB), 4 workers, nice 5, under lockf /tmp/catan-review.lock; other agents were lightly active",
+ "seat": "plugin:scripts.r22_record:make_r22_record_seat:checkpoints/value-c02v",
+ "tree": "dad95fc9b387860beac69b37bb96481a8c66ded8 (clean)",
+ "seeds": [
+  30500000,
+  100
+ ],
+ "mix": "40 self / 40 gs3 / 20 mix_2v2, one 100-game shard per run",
+ "order": "plain, native, native, plain",
+ "plain": "scripts/onpolicy_rows.py with the three perf opt-ins of the R20 batch",
+ "native": "#641-#643 stack, record_rows native-v3-setup-trade-paired-p1-v1, including its one plain-recorder control game per shard",
+ "session_s": {
+  "plain": [
+   125.2,
+   125.4
+  ],
+  "native": [
+   100.9,
+   101.9
+  ]
+ },
+ "games_per_hour": {
+  "plain": [
+   2875,
+   2871
+  ],
+  "native": [
+   3568,
+   3533
+  ]
+ },
+ "worker_s_per_game": {
+  "plain": {
+   "self": 7.43,
+   "gs3": 2.44,
+   "mix_2v2": 4.25
+  },
+  "native": {
+   "self": 5.64,
+   "gs3": 2.05,
+   "mix_2v2": 3.36
+  }
+ },
+ "speedup": {
+  "session": 1.236,
+  "worker_time": 1.282,
+  "worker_time_ci95": [
+   1.251,
+   1.314
+  ],
+  "note": "Paired per-game bootstrap stratified by lineup; session time has two pairs only. The control game is 1 in 100 here and 1 in 1,000 in the batch."
+ },
+ "outputs_identical": true,
+ "outputs_note": "All four runs: replays, value arrays, search arrays and search log equal after decoding, 0 unhealthy, truncated, rejected or plugin errors.",
+ "volume": {
+  "value_rows": 6678,
+  "search_decisions": 16898,
+  "search_rows": 154559,
+  "root_MB": 12.74
+ },
+ "history_check": {
+  "games": 30,
+  "lineups": "10 each of self, gs3, mix_2v2 (seeds 30990000-30990029)",
+  "seat_views_compared": 87804,
+  "different": 0
+ },
+ "replay_fix": {
+  "r20_games_refused_by_a_plain_replay": 49,
+  "of": 9000,
+  "replayed_exactly_with_logged_steals": 49,
+  "other_shard": "value-data-r20-500k-mini train-0009: plain 993/1000, with logged steals 1000/1000"
+ }
+}
