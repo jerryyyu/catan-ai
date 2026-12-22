@@ -133,15 +133,14 @@ def test_summary_numbers_mean_what_they_say(monkeypatch):
     from scripts.r20_closer_dc import held_ages
     at = {name: i for i, name in enumerate(hr.SUMMARY)}
     assert len(at) == hr.N_SUMMARY
-    compared = 0
+    compared = answers = 0
     for seed in range(8):
         for game in played(seed):
             last = game
         view = Observation.from_game(last, 1)
         done = [e for e in view.events if e['turn'] < last.turn]
         rows = hr.rotate(hr.turns(view.events, last.turn), 1)
-        players, dice = hr.summarize(rows[None], np.ones((1, len(rows)), bool))
-        assert dice.sum() == last.turn
+        players = hr.summarize(rows[None], np.ones((1, len(rows)), bool))
         for k in (0, 2):
             s, got = (1 + k) % 4, players[0, k]
 
@@ -154,13 +153,48 @@ def test_summary_numbers_mean_what_they_say(monkeypatch):
             asked = sum(e['action']['receive'].get('ore', 0) for e in done
                         if e['action']['type'] == 'offer_trade' and e['seat'] == s and e['turn'] >= last.turn - 8)
             assert got[at['asked for ore lately']] == asked
+            refused, offer = 0, None
+            for e in done:
+                if e['action']['type'] == 'offer_trade':
+                    offer = e['action']
+                if e['action']['type'] == 'reject_trade' and e['seat'] == s and e['turn'] >= last.turn - 8:
+                    refused += offer['receive'].get('wool', 0)
+            assert got[at['refused to give wool lately']] == refused
+            answers += refused
             held = count('buy_development') - count('play_development')
             assert got[at['development cards held']] == held
             if s != 1 and held and not any(e['turn'] == last.turn and e['seat'] == s for e in view.events):
                 oldest = held_ages(view)[s][0]   # the seat's own completed turns since the purchase
                 assert abs(got[at['own turns the oldest is held']] - oldest) <= 1
                 compared += 1
-    assert compared >= 2
+    assert compared >= 2 and answers
+
+
+def test_the_control_reads_another_game_at_the_same_turn(tmp_path):
+    length = np.r_[np.arange(40, 160), 400]
+    np.savez(tmp_path / 'g.npz', game=np.arange(len(length)) + 7, length=length,
+             rows=np.zeros((length.sum(), hr.WIDTH), np.uint8), source='x', version=hr.VERSION)
+    store = hr.Store([tmp_path / 'g.npz'])
+    games = np.repeat(np.arange(len(length)) + 7, 3)
+    turns = np.stack([length * 0, length // 2, length], 1).reshape(-1)   # the longest game's last turn has no equal
+    other, at = store.strangers(games, turns, 91)
+    assert (other != games).all() and (at <= length[other - 7]).all() and (at == turns)[:-1].mean() > .8
+    assert at[-1] < 400 and (at == turns)[turns <= 100].all()
+    assert all(np.array_equal(a, b) for a, b in zip((other, at), store.strangers(games, turns, 91)))
+    rows, mask = store.batch(games, turns, games % 4)
+    assert np.array_equal(mask.sum(1), np.minimum(turns, hr.MAX_TURNS))
+
+
+def test_a_batch_equals_one_decision_at_a_time(tmp_path):
+    rng = np.random.default_rng(0)
+    length = np.array([5, 120, 30])
+    np.savez(tmp_path / 'g.npz', game=np.arange(3), length=length, source='x', version=hr.VERSION,
+             rows=rng.integers(0, 9, (length.sum(), hr.WIDTH)).astype(np.uint8))
+    store = hr.Store([tmp_path / 'g.npz'])
+    games, seats = rng.integers(0, 3, 40), rng.integers(0, 4, 40)
+    turns = rng.integers(0, length[games] + 1)
+    want = hr.pad(np, [store.rows(*q) for q in zip(games, turns, seats)])
+    assert all(np.array_equal(a, b) for a, b in zip(store.batch(games, turns, seats), want))
 
 
 def test_rotation_puts_the_seat_first_in_turn_order():

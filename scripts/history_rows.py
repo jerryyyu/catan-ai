@@ -30,7 +30,7 @@ for _p in (ROOT, ROOT / 'src', ROOT / 'scripts'):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-VERSION = 'public-turns-v1'
+VERSION = 'public-turns-v2'
 MAX_TURNS = 96                      # the latest completed turns kept (median game: 68)
 RES = ('brick', 'lumber', 'wool', 'grain', 'ore')
 CARDS = ('knight', 'monopoly', 'year_of_plenty', 'road_building')
@@ -38,7 +38,8 @@ CARDS = ('knight', 'monopoly', 'year_of_plenty', 'road_building')
 ACTOR, PRODUCED, ROAD, SETTLEMENT, CITY, BOUGHT, PLAYED = 0, 1, 6, 7, 8, 9, 10
 BANK_GAVE, BANK_GOT, GAVE, GOT, OFFERED, ASKED = 14, 19, 24, 29, 34, 39
 OFFERS, ACCEPTS, REJECTS, STOLE, ROBBED, DISCARDED, HAND, POINTS_UP = 44, 45, 46, 47, 48, 49, 50, 51
-SEAT = 52
+REFUSED, AGREED = 52, 57            # by resource: what an offer asked this seat to give, and its answer
+SEAT = 62
 DICE = 4 * SEAT                     # one column per roll 2-12
 WIDTH = DICE + 11
 _BUILT = {'build_road': ROAD, 'build_settlement': SETTLEMENT, 'build_city': CITY}
@@ -53,17 +54,26 @@ def turns(events, now):
     import numpy as np
     first = max(0, now - MAX_TURNS)
     out = np.zeros((now - first, WIDTH), np.int32)
-    for event in events:
+    for event, offer in answered(events):
         kind = event['action']['type']
         t = event['turn'] - first
         # OpenHex stamps an end_turn with the turn it starts, our engine with the one it ends: it adds nothing here
         if kind == 'end_turn' or t < 0 or t >= len(out):
             continue
-        _add(out[t], event, kind)
+        _add(out[t], event, kind, offer)
     return np.minimum(out, 255).astype(np.uint8)
 
 
-def _add(row, event, kind):
+def answered(events):
+    """Each event with the latest offer made before it (what an ``accept_trade`` or ``reject_trade`` answers)."""
+    offer = None
+    for event in events:
+        yield event, offer
+        if event['action']['type'] == 'offer_trade':
+            offer = event['action']
+
+
+def _add(row, event, kind, offer):
     s, action = event['seat'], event['action']
     base = SEAT * s
     if kind == 'roll':
@@ -86,6 +96,9 @@ def _add(row, event, kind):
         row[base + REJECTS] += 1
     elif kind == 'accept_trade':
         row[base + ACCEPTS] += 1
+    if kind in ('accept_trade', 'reject_trade') and offer is not None:
+        for r, n in offer['receive'].items():
+            row[base + (AGREED if kind == 'accept_trade' else REFUSED) + RES.index(_name(r))] += int(n)
     elif kind == 'steal':
         row[base + STOLE] += 1
         row[SEAT * action['victim'] + ROBBED] += 1
@@ -128,47 +141,38 @@ def pad(np, histories):
 
 
 # ------------------------------------------------------------------------------------------------ hand-made summary
+LONGEST = 50                        # the control's pool never gets smaller than this
 LATELY = 8                          # two laps of the table
 SUMMARY = (
     'offers', 'offers lately', *(f'offered {r} lately' for r in RES), *(f'asked for {r} lately' for r in RES),
-    'accepts', 'refusals', 'share refused', 'turns with a trade', 'cards got in trades',
-    *(f'produced {r} last lap' for r in RES), 'produced', 'produced last lap', 'times robbed', 'times robbed lately',
-    'robberies made', 'discards', 'hand change last lap', 'largest hand', 'development cards held',
-    'held three own turns or more', 'own turns the oldest is held', 'turns since a build', 'points built in three laps',
-    'knights lately')
-N_SUMMARY, N_DICE = len(SUMMARY), 11
+    'accepts', 'refusals', 'share refused', *(f'refused to give {r} lately' for r in RES),
+    *(f'agreed to give {r} lately' for r in RES), 'turns with a trade', 'times robbed', 'times robbed lately',
+    'robberies made', 'discards', 'discards lately', 'development cards held', 'held three own turns or more',
+    'own turns the oldest is held')
+N_SUMMARY = len(SUMMARY)
 
 
 def summarize(rows, mask):
-    """(float32 [n, 4 players, N_SUMMARY], float32 [n, N_DICE] rolls seen) from padded, rotated turn rows.
+    """float32 [n, 4 players, N_SUMMARY] from padded, rotated turn rows: only what the counted board does not hold, that
+    is trade behaviour, the age of held development cards, and the steals and discards whose cards nobody else saw.
 
     Ages of held development cards assume the oldest is played first (as ``r20_closer_dc.held_ages``)."""
     import numpy as np
     n, longest = mask.shape
     b = rows[..., :DICE].reshape(n, longest, 4, SEAT).astype(np.float32)
-    late, lap, three = (slice(max(0, longest - k), None) for k in (LATELY, 4, 12))
-    total = b.sum(1)                                            # [n, 4, SEAT]
-    recent, last, laps3 = b[:, late].sum(1), b[:, lap].sum(1), b[:, three].sum(1)
-    produced = slice(PRODUCED, PRODUCED + 5)
-    hand = b[..., HAND]
-    before = hand[:, longest - 5] if longest >= 5 else np.zeros_like(hand[:, 0])
+    total, recent = b.sum(1), b[:, max(0, longest - LATELY):].sum(1)     # [n, 4, SEAT]
     played = b[..., PLAYED:PLAYED + 4].sum((1, 3))
-    bought = b[..., BOUGHT].cumsum(1)                           # [n, longest, 4]
+    bought = b[..., BOUGHT].cumsum(1)                                    # [n, longest, 4]
     held = np.maximum(bought[:, -1] - played, 0)
     old = np.maximum((bought[:, longest - 13] if longest >= 13 else 0.) - played, 0)
-    first = (bought >= played[:, None] + 1).argmax(1)           # the turn the oldest held card was bought
-    built = b[..., [ROAD, SETTLEMENT, CITY]].sum(-1) > 0
-    ago = np.where(built.any(1), built[:, ::-1].argmax(1), mask.sum(1)[:, None])
-    out = np.concatenate([
-        total[..., [OFFERS]], recent[..., [OFFERS]], recent[..., OFFERED:OFFERED + 5], recent[..., ASKED:ASKED + 5],
-        total[..., [ACCEPTS, REJECTS]], total[..., [REJECTS]] / (total[..., [REJECTS]] + total[..., [ACCEPTS]] + 1),
-        (b[..., GOT:GOT + 5].sum(-1) > 0).sum(1)[..., None], total[..., GOT:GOT + 5].sum(-1, keepdims=True),
-        last[..., produced], total[..., produced].sum(-1, keepdims=True), last[..., produced].sum(-1, keepdims=True),
-        total[..., [ROBBED]], recent[..., [ROBBED]], total[..., [STOLE]], total[..., [DISCARDED]],
-        (hand[:, -1] - before)[..., None], hand.max(1)[..., None], held[..., None], old[..., None],
-        np.where(held > 0, (longest - first) / 4, 0)[..., None], ago[..., None], laps3[..., [POINTS_UP]],
-        recent[..., [PLAYED]]], -1).astype(np.float32)
-    return out, rows[..., DICE:].sum(1).astype(np.float32)
+    first = (bought >= played[:, None] + 1).argmax(1)                    # the turn the oldest held card was bought
+    five = lambda at: recent[..., at:at + 5]  # noqa: E731
+    return np.concatenate([
+        total[..., [OFFERS]], recent[..., [OFFERS]], five(OFFERED), five(ASKED), total[..., [ACCEPTS, REJECTS]],
+        total[..., [REJECTS]] / (total[..., [REJECTS]] + total[..., [ACCEPTS]] + 1), five(REFUSED), five(AGREED),
+        (b[..., GOT:GOT + 5].sum(-1) > 0).sum(1)[..., None], total[..., [ROBBED]], recent[..., [ROBBED]],
+        total[..., [STOLE]], total[..., [DISCARDED]], recent[..., [DISCARDED]], held[..., None], old[..., None],
+        np.where(held > 0, (longest - first) / 4, 0)[..., None]], -1).astype(np.float32)
 
 
 # ------------------------------------------------------------------------------------------------ recorded games
@@ -195,10 +199,10 @@ def game_turns(replay):
     events = recorded_events(replay)
     last = sum(e['action']['type'] == 'end_turn' for e in events)
     out = np.zeros((last, WIDTH), np.int32)
-    for event in events:
+    for event, offer in answered(events):
         kind = event['action']['type']
         if kind != 'end_turn' and event['turn'] < last:
-            _add(out[event['turn']], event, kind)
+            _add(out[event['turn']], event, kind, offer)
     return np.minimum(out, 255).astype(np.uint8)
 
 
@@ -286,21 +290,23 @@ class Store:
         return out, mask
 
     def strangers(self, games, turns, seed):
-        """For each decision another game that also reached its turn: the control's history. Fixed by (game, seed)."""
+        """(games, turns) of the control's history: for each decision another game at the same turn, fixed by (game, seed).
+        Beyond the reach of the ``LONGEST`` longest games, one of those at its own last turn."""
         import numpy as np
         ids = np.array(sorted(self.at), np.int64)
         length = np.array([self.at[int(g)][1] for g in ids])
         order = np.argsort(length, kind='stable')
         ids, length = ids[order], length[order]
-        first = np.searchsorted(length, turns)                 # games from here on are long enough
+        if len(ids) < 2:
+            raise ValueError('a control needs a second game')
+        # games from ``first`` on are long enough
+        first = np.minimum(np.searchsorted(length, turns), len(ids) - min(LONGEST, len(ids)))
         room = len(ids) - first
-        if (room < 2).any():
-            raise ValueError('no other game is long enough')
         key = ((np.asarray(games, np.uint64) * np.uint64(0x9E3779B97F4A7C15)) ^ np.uint64(seed)) >> np.uint64(16)
         pick = first + (key % room.astype(np.uint64)).astype(np.int64)
         same = ids[pick] == games
         pick[same] = first[same] + (pick[same] - first[same] + 1) % room[same]
-        return ids[pick]
+        return ids[pick], np.minimum(turns, length[pick])
 
 
 def main(argv=None):

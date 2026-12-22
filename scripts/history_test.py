@@ -1,6 +1,6 @@
 """Offline test: what does public game history add to the value net and to the policy?
 
-``--kind summary`` is test A (hand-made numbers), ``turns`` test B (a small reader of turns). Two arms in lockstep on the same rows, batches and starting weights:
+Test A: hand-made summary numbers (``history_rows.summarize``). Two arms in lockstep on the same rows, batches and starting weights:
 
     H   the reader sees the row's own game (completed turns before the row's turn)
     X   the same network reads another game's history at the same turn: the control for extra weights and training
@@ -11,9 +11,9 @@ per table type and turn group (what is left is more than knowing who is playing)
 decisions: how often each arm changes the first move the served net picks. ``policy`` trains the H2 head from scratch on
 search moves with either history.
 
-    python scripts/history_test.py value  --kind summary --roots R... --history HDIR... --served S --run RUN
-    python scripts/history_test.py flips  --kind summary --served S --run RUN --root R --history HDIR --shard test-0000 --out F.json
-    python scripts/history_test.py policy --kind summary --data A --val VAL --history HDIR... --served S --run RUN
+    python scripts/history_test.py value  --roots R... --history HDIR... --served S --run RUN
+    python scripts/history_test.py flips  --served S --run RUN --root R --history HDIR --shard test-0000 --out F.json
+    python scripts/history_test.py policy --data A --val VAL --history HDIR... --served S --run RUN
 """
 from __future__ import annotations
 
@@ -48,18 +48,14 @@ def stores(folders, prefix=''):
     return hr.Store([p for f in folders for p in sorted(f.glob(f'{prefix}*.npz')) if '.tmp' not in p.name])
 
 
-def pair(kind, store, game, turn, seat):
-    """{arm: the reader's inputs} for the same decisions."""
-    return {'H': hn.inputs(kind, store.batch(game, turn, seat)),
-            'X': hn.inputs(kind, store.batch(store.strangers(game, turn, CONTROL_SEED), turn, seat))}
+def pair(store, game, turn, seat):
+    """{arm: [n, 4, N_SUMMARY]} for the same decisions."""
+    return {'H': hr.summarize(*store.batch(game, turn, seat)),
+            'X': hr.summarize(*store.batch(*store.strangers(game, turn, CONTROL_SEED), seat))}
 
 
 def schedule(step, total, base):
     return base * max(min(1, (step + 1) / 200) * 0.5 * (1 + math.cos(math.pi * min(step / total, 1))), .01)
-
-
-def put(torch, batch, device):
-    return tuple(torch.from_numpy(a).to(device) for a in batch)
 
 
 # ------------------------------------------------------------------------------------------------ value
@@ -77,7 +73,7 @@ def value_part(np, path):
     return d
 
 
-def value_stream(np, kind, files, store, batch, seed, out, stop):
+def value_stream(np, files, store, batch, seed, out, stop):
     try:
         rng = np.random.default_rng(seed)
         for i in rng.permutation(len(files)):
@@ -87,13 +83,13 @@ def value_stream(np, kind, files, store, batch, seed, out, stop):
                 if stop.is_set():
                     return
                 k = np.sort(order[s:s + batch])
-                out.put((d['x'][k], d['y'][k], pair(kind, store, d['game'][k], d['turn'][k], d['seat'][k])))
+                out.put((d['x'][k], d['y'][k], pair(store, d['game'][k], d['turn'][k], d['seat'][k])))
         out.put(None)
     except BaseException as exc:  # noqa: BLE001 (re-raised by the consumer)
         out.put(exc)
 
 
-def score_value(torch, np, kind, nets, served, files, store, device, batch):
+def score_value(torch, np, nets, served, files, store, device, batch):
     """Per held-out row: result, groups, and the logit of every net."""
     out = {k: [] for k in ('y', 'game', 'turn', 'table', 'ours', 'served', *nets)}
     with torch.inference_mode():
@@ -105,9 +101,9 @@ def score_value(torch, np, kind, nets, served, files, store, device, batch):
                 sl = slice(s, s + batch)
                 x = torch.from_numpy(d['x'][sl].astype(np.float32)).to(device)
                 out['served'].append(served.value(served.tokens(x)).cpu().numpy())
-                histories = pair(kind, store, d['game'][sl], d['turn'][sl], d['seat'][sl])
+                histories = pair(store, d['game'][sl], d['turn'][sl], d['seat'][sl])
                 for a, net in nets.items():
-                    out[a].append(net(x, *put(torch, histories[a], device)).cpu().numpy())
+                    out[a].append(net(x, torch.from_numpy(histories[a]).to(device)).cpu().numpy())
     return {k: np.concatenate(v) for k, v in out.items()}
 
 
@@ -167,7 +163,7 @@ def value(args):
     pick = lambda split, n: [p for r in args.roots for p in sorted(r.glob(f'{split}-*.npz'))[:n]]  # noqa: E731
     files, held = pick('train', args.train_shards), pick('test', args.test_shards)
     store = stores(args.history)
-    nets = {a: hn.make_value(torch, args.served, args.kind).to(args.device).train() for a in ARMS}
+    nets = {a: hn.make_value(torch, args.served).to(args.device).train() for a in ARMS}
     nets['X'].load_state_dict(nets['H'].state_dict())
     before = {k: v.cpu().clone() for k, v in nets['H'].trunk.state_dict().items()}
     opts = {a: torch.optim.AdamW(n.history.parameters(), lr=args.lr, weight_decay=.01) for a, n in nets.items()}
@@ -175,13 +171,13 @@ def value(args):
     total, step, t0 = max(1, rows // args.batch), 0, time.time()
     q, stop = queue.Queue(2), threading.Event()
     threading.Thread(target=value_stream, daemon=True, args=(
-        np, args.kind, files, store, args.batch, args.seed, q, stop)).start()
+        np, files, store, args.batch, args.seed, q, stop)).start()
     seen = 0
     for x, y, histories in train.batches(q):
         x, y = torch.from_numpy(x.astype(np.float32)).to(args.device), torch.from_numpy(y.astype(np.float32)).to(args.device)
         for a, net in nets.items():
             opts[a].param_groups[0]['lr'] = schedule(step, total, args.lr)
-            loss = torch.nn.functional.binary_cross_entropy_with_logits(net(x, *put(torch, histories[a], args.device)), y)
+            loss = torch.nn.functional.binary_cross_entropy_with_logits(net(x, torch.from_numpy(histories[a]).to(args.device)), y)
             opts[a].zero_grad()
             loss.backward()
             torch.nn.utils.clip_grad_norm_(net.history.parameters(), 1.)
@@ -197,7 +193,7 @@ def value(args):
         torch.save({k: v.cpu() for k, v in net.history.state_dict().items()}, args.run / f'value-{a}.pt')
         net.eval()
     served = jp.make_net(torch, args.served).to(args.device).eval()
-    r = score_value(torch, np, args.kind, nets, served, held, store, args.device, args.score_batch)
+    r = score_value(torch, np, nets, served, held, store, args.device, args.score_batch)
     out = {'args': {k: str(v) for k, v in vars(args).items()}, 'train_rows': rows, 'seconds': round(time.time() - t0),
            'reader_parameters': sum(p.numel() for p in nets['H'].history.parameters()), 'report': value_report(np, r)}
     (args.run / 'value.json').write_text(json.dumps(out, indent=1))
@@ -218,7 +214,7 @@ def flips(args):
     store = stores([args.history])
     arms = {}
     for a in ARMS:
-        arms[a] = hn.make_reader(torch, args.kind)
+        arms[a] = hn.make_reader(torch)
         arms[a].load_state_dict(torch.load(args.run / f'value-{a}.pt', weights_only=True))
         arms[a].eval()
     root = sh.SearchRoot(args.root)
@@ -240,10 +236,10 @@ def flips(args):
             continue
         v3 = extend(x[idx], Context(**{f: sh._tuples(v) for f, v in rec['v3_context'].items()}))
         plain = np.asarray(base.logits(v3), np.float64)
-        histories = pair(args.kind, store, [rec['game']], [rec['turn']], [rec['seat']])
+        histories = pair(store, [rec['game']], [rec['turn']], [rec['seat']])
         for a in ARMS:
             with torch.inference_mode():
-                shift = arms[a](*put(torch, histories[a], 'cpu'))[0].numpy()
+                shift = arms[a](torch.from_numpy(histories[a]))[0].numpy()
             new = np.asarray(hn.shift_served(base, shift).logits(v3), np.float64)
             row = dict(zip(gate.FIELDS, gate.decision_row(rec, arrays['plan'][sel][idx], arrays['weight'][sel][idx], plain,
                                                           new, lineup[rec['game']])))
@@ -254,6 +250,8 @@ def flips(args):
         g, f, t, ta, tb = map(np.asarray, zip(*rows))
         report[a] = {'flip_rate': by_game(np, f.astype(float), g),
                      'by_table': {TABLES[k]: float(f[t == k].mean()) for k in np.unique(t) if k < 3},
+                     'by_served_first_move': {gate.TYPES[k]: {'picks': int((ta == k).sum()), 'changed': float(f[ta == k].mean())}
+                                              for k in np.unique(ta)},
                      'end_turn_share': [float((ta == end).mean()), float((tb == end).mean())]}
     args.out.write_text(json.dumps(report, indent=1))
     print(json.dumps(report, indent=1))
@@ -270,7 +268,7 @@ def policy(args):
     files = [p for p in rows if p.parent == args.data][:args.parts]
     counts = [rows[p] for p in files]
     store = stores(args.history)
-    nets = {a: hn.make_policy(torch, args.served, args.kind).to(args.device).train() for a in ARMS}
+    nets = {a: hn.make_policy(torch, args.served).to(args.device).train() for a in ARMS}
     nets['X'].load_state_dict(nets['H'].state_dict())
     params = {a: [p for p in n.parameters() if p.requires_grad] for a, n in nets.items()}
     opts = {a: torch.optim.AdamW(p, lr=args.lr, weight_decay=.01) for a, p in params.items()}
@@ -292,10 +290,10 @@ def policy(args):
             legal, label = train.unpack(torch, np, d['legal'], args.device), torch.from_numpy(
                 d['label'].astype(np.int64)).to(args.device)
             weight = torch.from_numpy(d['weight']).to(args.device)
-            histories = pair(args.kind, store, d['game'], d['turn'], d['seat'])
+            histories = pair(store, d['game'], d['turn'], d['seat'])
             for a, net in nets.items():
                 opts[a].param_groups[0]['lr'] = schedule(step, total, args.lr)
-                p = net(x, *put(torch, histories[a], args.device))[0].masked_fill(~legal, -1e9)
+                p = net(x, torch.from_numpy(histories[a]).to(args.device))[0].masked_fill(~legal, -1e9)
                 loss = train.policy_loss(torch, p, label, weight)
                 opts[a].zero_grad()
                 loss.backward()
@@ -308,7 +306,7 @@ def policy(args):
     scored = {}
     for a, net in nets.items():
         torch.save({k: v.cpu() for k, v in net.state_dict().items()}, args.run / f'policy-{a}.pt')
-        scored[a] = score_policy(torch, np, args.kind, net.eval(), a, val, load, store, args.device, args.score_batch)
+        scored[a] = score_policy(torch, np, net.eval(), a, val, load, store, args.device, args.score_batch)
     H, X = scored['H'], scored['X']
     gap = lambda key, phase=None: heads.gap(np, H, X, key, phase)  # noqa: E731
     out = {'args': {k: str(v) for k, v in vars(args).items()}, 'decisions': sum(counts), 'seconds': round(time.time() - t0),
@@ -319,7 +317,7 @@ def policy(args):
     print(json.dumps({k: out[k] for k in ('H_minus_X', 'changed_moves', 'seconds')}, indent=1))
 
 
-def score_policy(torch, np, kind, net, arm, files, load, store, device, batch):
+def score_policy(torch, np, net, arm, files, load, store, device, batch):
     out = {k: [] for k in ('hit', 'ce', 'phase', 'game', 'pick')}
     with torch.inference_mode():
         for path in files:
@@ -328,8 +326,8 @@ def score_policy(torch, np, kind, net, arm, files, load, store, device, batch):
             out['game'].append(d['game'])
             for s in range(0, len(d['label']), batch):
                 sl = slice(s, s + batch)
-                history = pair(kind, store, d['game'][sl], d['turn'][sl], d['seat'][sl])[arm]
-                p = net(torch.from_numpy(d['x'][sl].astype(np.float32)).to(device), *put(torch, history, device))[0]
+                history = pair(store, d['game'][sl], d['turn'][sl], d['seat'][sl])[arm]
+                p = net(torch.from_numpy(d['x'][sl].astype(np.float32)).to(device), torch.from_numpy(history).to(device))[0]
                 p = p.masked_fill(~train.unpack(torch, np, d['legal'][sl], device), -1e9).log_softmax(-1).cpu().numpy()
                 lab, best = d['label'][sl], p.argmax(1)
                 out['pick'].append(best)
@@ -345,7 +343,6 @@ def main(argv=None):
     for q in (v, f, p):
         q.add_argument('--served', required=True)
         q.add_argument('--run', type=Path, required=True)
-        q.add_argument('--kind', choices=hn.KINDS, required=True)
     for q in (v, p):
         q.add_argument('--history', type=Path, nargs='+', required=True)
         q.add_argument('--lr', type=float, default=1e-3)
