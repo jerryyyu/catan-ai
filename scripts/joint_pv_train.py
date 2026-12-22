@@ -9,6 +9,11 @@
 
   c01vm's two auxiliary heads (final victory-point margin and finishing rank) train beside it and are never served.
 
+Coverage. Every decision is trained on once per epoch and every end-of-turn row once per run. The batch sizes follow from
+the inventory, never the reverse: an epoch has as many steps as its decisions need, and its share of the value rows is
+spread evenly over those steps, partial batches included. The training loop marks each row it uses (``Ledger``) and
+fails unless every count is exactly one. Parts are checked against their extraction receipts first (``inventory``).
+
 Held-out value gate. After every epoch the value half is compared with ``--incumbent`` (the served value export) on the
 same held-out end-of-turn rows: mean log-loss difference with a game-clustered 95% interval. ``value_ok`` needs the
 interval's upper end at or below ``VALUE_MARGIN``. A network whose last epoch is not ``value_ok`` ships its policy half
@@ -23,7 +28,6 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
-import itertools
 import json
 import math
 from pathlib import Path
@@ -42,6 +46,7 @@ for _p in (ROOT, ROOT / 'src', ROOT / 'scripts'):
 import joint_pv as jp  # noqa: E402
 
 VALUE_MARGIN = 0.0005   # held-out log loss the value half may lose to the incumbent (upper 95% bound)
+DECISION_VALUE_WEIGHT = 0.25   # loss weight of the few decisions that carry a value target
 AUX = {'margin': {'weight': 0.5, 'scale': 5.0}, 'rank': {'weight': 0.25}}   # c01vm's and c02v's
 
 
@@ -49,7 +54,7 @@ def load_part(np, path, decision_value=0.0):
     with np.load(path) as z:
         out = {k: z[k] for k in ('x', 'legal', 'label', 'win', 'phase')}
     # the same few decisions carry a value target in every epoch
-    pick = np.random.default_rng(zlib.crc32(path.name.encode()))
+    pick = np.random.default_rng(zlib.crc32(str(path.resolve()).encode()))
     out['valued'] = pick.random(len(out['label'])) < decision_value
     return out
 
@@ -60,48 +65,108 @@ def load_value(np, path):
     from scripts.vpto_perf_v3_columns import extend_columns
     with np.load(path) as z:
         arrays = {k: z[k] for k in ('x', 'ctx', 'y', 'game', 'final_vp', 'rank')}
+    want = json.loads(path.with_suffix('.json').read_text())['rows']
+    if len(arrays['y']) != want:
+        raise ValueError(f'{path}: {len(arrays["y"])} rows, its receipt says {want}')
     v3 = extend_columns(arrays['x'], arrays['ctx'], build_dir=ROOT / 'runs/v3-end-turn-batch')
     margin, rank = aux_targets(arrays, np.arange(len(v3)))
     return {'x': np.concatenate([v3, np.zeros((len(v3), jp.EXTRA), np.float16)], 1), 'y': arrays['y'],
             'margin': margin, 'rank': rank, 'game': arrays['game']}
 
 
-def value_batches(np, value_files, n, rng, stop):
-    """Endless ``n``-row batches from the shards of ``value_files`` in order, each shard shuffled. The caller hands
-    every epoch its own slice of the shards, so no result is read twice before all are read once."""
-    held, pos = None, 0
-    for path in itertools.cycle(value_files):
-        part = load_value(np, path)
-        order = rng.permutation(len(part['y']))
-        part = {k: v[order] for k, v in part.items()}
-        if held is not None:
-            part = {k: np.concatenate([held[k][pos:], v]) for k, v in part.items()}
-        held, pos = part, 0
-        while pos + n <= len(held['y']):
-            if stop.is_set():
-                return
-            yield {k: v[pos:pos + n] for k, v in held.items()}
-            pos += n
+def inventory(files):
+    """Rows of each decision part, refused unless its receipt names exactly these bytes and no games repeat."""
+    from joint_pv_extract import file_sha256
+    rows, seen = [], {}
+    for path in files:
+        receipt = path.with_suffix('.json')
+        if not receipt.exists():
+            raise ValueError(f'{path}: no extraction receipt')
+        r = json.loads(receipt.read_text())
+        if not {'source', 'slice', 'output_sha256', 'rows'} <= r.keys() or r['output_sha256'] != file_sha256(path):
+            raise ValueError(f'{path}: its receipt does not describe this file')
+        key = r['source']['replays.jsonl.gz'], *r['slice']
+        if key in seen:
+            raise ValueError(f'{path} and {seen[key]} hold the same games')
+        seen[key] = path
+        rows.append(r['rows'])
+    return rows
 
 
-def stream(np, files, value_files, batch, value_share, decision_value, group, seed, out, stop):
-    """Producer thread: shuffled batches of decisions plus ``value_share`` end-of-turn rows; None ends the epoch."""
+class Ledger:
+    """How often each row of an inventory of files was used; ``check`` needs exactly once."""
+
+    def __init__(self, np, names, rows):
+        self.np, self.names, self.rows = np, [str(n) for n in names], list(rows)
+        self.start = dict(zip(self.names, np.cumsum([0, *self.rows])[:-1].tolist()))
+        self.used = np.zeros(sum(self.rows), np.uint8)
+
+    def mark(self, at):
+        self.np.add.at(self.used, at, 1)
+
+    def check(self, what):
+        out = {}
+        for name, n in zip(self.names, self.rows):
+            used = self.used[self.start[name]:self.start[name] + n]
+            if len(used) != n or not (used == 1).all():
+                raise RuntimeError(f'{what} {name}: {int((used == 0).sum())} rows unused, '
+                                   f'{int((used > 1).sum())} used more than once, of {n}')
+            out[name] = n
+        return out
+
+
+def plan(np, rows, group, n_policy, seed):
+    """(order of the parts, decisions per step) of one epoch: groups of parts shuffled together, tails included."""
+    order = np.random.default_rng(seed).permutation(len(rows)).tolist()
+    sizes = []
+    for lo in range(0, len(order), group):
+        left = sum(rows[i] for i in order[lo:lo + group])
+        sizes += [n_policy] * (left // n_policy) + ([left % n_policy] if left % n_policy else [])
+    return order, sizes
+
+
+def value_rows(np, value_files, starts, sizes, rng, stop):
+    """Batches of ``sizes`` rows over the shards in order, each shard shuffled; every row once, ``at`` its ledger index."""
+    shards, held, pos = iter(value_files), None, 0
+    for n in sizes:
+        while held is None or len(held['at']) - pos < n:
+            path = next(shards)
+            part = load_value(np, path)
+            part['at'] = starts[str(path)] + np.arange(len(part['y']))
+            order = rng.permutation(len(part['y']))
+            part = {k: v[order] for k, v in part.items()}
+            held = part if held is None else {k: np.concatenate([held[k][pos:], v]) for k, v in part.items()}
+            pos = 0
+        if stop.is_set():
+            return
+        yield {k: v[pos:pos + n] for k, v in held.items()}
+        pos += n
+
+
+def stream(np, files, order, sizes, starts, value_files, value_starts, value_total, decision_value, group, seed, out,
+           stop):
+    """Producer thread for one epoch: (decisions, end-of-turn rows) per step; None ends the epoch."""
     rng = np.random.default_rng(seed)
-    order = [files[i] for i in rng.permutation(len(files))]
-    n_value = int(batch * value_share)
-    n_policy = batch - n_value
-    values = value_batches(np, value_files, n_value, rng, stop) if n_value else None
+    cuts = np.linspace(0, value_total, len(sizes) + 1).round().astype(int)
+    values = value_rows(np, value_files, value_starts, np.diff(cuts).tolist(), rng, stop) if value_total else None
+    steps = iter(sizes)
     with concurrent.futures.ThreadPoolExecutor(min(group, 6)) as pool:
         for lo in range(0, len(order), group):
-            parts = list(pool.map(lambda p: load_part(np, p, decision_value), order[lo:lo + group]))
-            data = {k: np.concatenate([p[k] for p in parts]) for k in ('x', 'legal', 'label', 'win', 'valued')}
+            chosen = [files[i] for i in order[lo:lo + group]]
+            parts = list(pool.map(lambda p: load_part(np, p, decision_value), chosen))
+            for path, d in zip(chosen, parts):
+                d['at'] = starts[str(path)] + np.arange(len(d['label']))
+            data = {k: np.concatenate([p[k] for p in parts]) for k in ('x', 'legal', 'label', 'win', 'valued', 'at')}
             del parts
-            idx = rng.permutation(len(data['label']))
-            for s in range(0, len(idx) - n_policy + 1, n_policy):
+            idx, s = rng.permutation(len(data['label'])), 0
+            while s < len(idx):
                 if stop.is_set():
                     return
-                i = np.sort(idx[s:s + n_policy])
-                out.put(({k: v[i] for k, v in data.items()}, next(values) if n_value else None))
+                n = next(steps)
+                i = np.sort(idx[s:s + n])
+                s += n
+                ends = next(values) if values else None
+                out.put(({k: v[i] for k, v in data.items()}, ends if ends and len(ends['y']) else None))
     out.put(None)
 
 
@@ -184,8 +249,7 @@ def main(argv=None):
     ap.add_argument('--incumbent', default='checkpoints/value-c01vm', help='served value export: gate and teacher')
     ap.add_argument('--group', type=int, default=3, help='decision parts shuffled together')
     ap.add_argument('--epochs', type=int, default=3)
-    ap.add_argument('--batch', type=int, default=1024)
-    ap.add_argument('--value-share', type=float, default=0.25)
+    ap.add_argument('--batch', type=int, default=768, help='decisions per step; value rows come on top')
     ap.add_argument('--decision-value', type=float, default=0.02)
     ap.add_argument('--teacher', type=float, default=0.5, help="weight of the incumbent's P(win) in the target")
     ap.add_argument('--value-weight', type=float, default=1.0)
@@ -203,7 +267,7 @@ def main(argv=None):
     files = sorted(p for d in args.data for p in d.glob('*.npz') if '.tmp' not in p.name)
     val = [p for p in files if p.name.startswith(tuple(args.val))]
     files = [p for p in files if p not in val]
-    counts = [json.loads(p.with_suffix('.json').read_text())['rows'] for p in files]
+    counts = inventory(files + val)[:len(files)]
     value_files = [p for root in args.value_root for p in sorted(root.glob('train-*.npz'))]
     random.Random(args.seed).shuffle(value_files)
     held = [load_value(np, p) for root in args.value_root for p in sorted(root.glob('test-*.npz'))[:args.value_val]]
@@ -222,8 +286,11 @@ def main(argv=None):
     opt = torch.optim.AdamW([{'params': old, 'lr': args.lr_trunk}, {'params': new + list(heads.parameters()), 'lr': args.lr_head}],
                             weight_decay=0.01)
     base = [g['lr'] for g in opt.param_groups]
-    total = int(args.epochs * sum(counts) / (args.batch * (1 - args.value_share)))
-    log = {'args': {k: str(v) for k, v in vars(args).items()}, 'train_rows': sum(counts), 'parts': len(files),
+    value_counts = [json.loads(p.with_suffix('.json').read_text())['rows'] for p in value_files]
+    ends_used = Ledger(np, value_files, value_counts)
+    plans = [plan(np, counts, args.group, args.batch, args.seed + epoch) for epoch in range(args.epochs)]
+    total = sum(len(sizes) for _, sizes in plans)
+    log = {'args': {k: str(v) for k, v in vars(args).items()}, 'train_rows': sum(counts), 'value_rows': sum(value_counts), 'steps': total, 'parts': len(files),
            'value_files': [str(p) for p in value_files], 'aux': AUX,
            'part_files': [str(p.resolve()) for p in files + val],
            'val': [p.name for p in val], 'start': evaluate(torch, np, net, val, value, known_loss, args.device), 'epochs': []}
@@ -232,13 +299,18 @@ def main(argv=None):
     bce, xent = torch.nn.functional.binary_cross_entropy_with_logits, torch.nn.functional.cross_entropy
     for epoch in range(args.epochs):
         q, stop = queue.Queue(8), threading.Event()
-        mine = value_files[epoch::args.epochs]   # disjoint shards per epoch
-        threading.Thread(target=produce, daemon=True, args=(np, files, mine, args.batch, args.value_share,
-                                                            args.decision_value, args.group, args.seed + epoch, q,
-                                                            stop)).start()
+        order, sizes = plans[epoch]
+        decisions = Ledger(np, files, counts)
+        mine = slice(epoch, None, args.epochs)   # each value shard belongs to one epoch
+        threading.Thread(target=produce, daemon=True, args=(
+            np, files, order, sizes, decisions.start, value_files[mine], ends_used.start, sum(value_counts[mine]),
+            args.decision_value, args.group, args.seed + epoch, q, stop)).start()
         run_p = run_v = seen = 0.
         for d, ends in batches(q):
             n = len(d['label'])
+            decisions.mark(d['at'])
+            if ends:
+                ends_used.mark(ends['at'])
             scale = min(1, (step + 1) / 200) * 0.5 * (1 + math.cos(math.pi * min(step / total, 1)))
             for g, b in zip(opt.param_groups, base):
                 g['lr'] = b * max(scale, 0.01)
@@ -249,7 +321,7 @@ def main(argv=None):
             lp = xent(p, put(d['label'], np.int64))
             v = net.value(h)
             on = put(d['valued'])
-            lv = args.value_share * (bce(v[:n], put(d['win']), reduction='none') * on).sum() / on.sum().clamp_min(1)
+            lv = DECISION_VALUE_WEIGHT * (bce(v[:n], put(d['win']), reduction='none') * on).sum() / on.sum().clamp_min(1)
             if ends:
                 with torch.no_grad():
                     known = teacher.value(teacher.tokens(xb[n:])).sigmoid()
@@ -266,8 +338,11 @@ def main(argv=None):
                 run_p, run_v, seen = run_p + lp.item(), run_v + lv.item(), seen + 1
             if step % 500 == 0:
                 print(f'{epoch} {step}/{total} ce {run_p / seen:.4f} v {run_v / seen:.4f} '
-                      f'{step * args.batch / (time.time() - t0):.0f} rows/s', flush=True)
+                      f'{step / (time.time() - t0):.1f} steps/s', flush=True)
                 run_p = run_v = seen = 0.
+        decisions.check('decisions of')
+        if epoch == args.epochs - 1:
+            log['value_coverage'] = ends_used.check('end-of-turn rows of')
         row = {'epoch': epoch, 'step': step, 'seconds': round(time.time() - t0),
                **evaluate(torch, np, net, val, value, known_loss, args.device)}
         log['epochs'].append(row)

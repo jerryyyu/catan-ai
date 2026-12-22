@@ -18,6 +18,10 @@ a discard, an answerable trade offer, and any own-turn decision at 7+ victory po
 replaces the recorded move. An offer recorded at 8+ public points has no Release 21 counterpart short of a full search,
 so it is dropped. Every other recorded move is the search's final move already.
 
+One output folder belongs to one producer root and one set of settings (``EXTRACT.json``), because the two hosts' roots
+share shard names. A finished part is reused only when its receipt names the same source files, slice, settings and code
+and its own bytes; anything else is refused, never overwritten.
+
     python scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 python scripts/joint_pv_extract.py \\
         --root ROOT --shards train-0000 --games 1000 --out OUT --workers 5 --relabel
 """
@@ -26,6 +30,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import gzip
+import hashlib
 import json
 import multiprocessing
 from pathlib import Path
@@ -42,6 +47,8 @@ import joint_pv as jp  # noqa: E402
 
 STEM = 'checkpoints/value-c01vm'
 CHUNK = 250                # games per output file
+SOURCES = ('replays.jsonl.gz', 'games.jsonl.gz')
+CODE = ('joint_pv.py', 'joint_pv_extract.py', 'r20_closer_dc.py')   # what decides a row
 LINEUPS = ('self', 'gs3', 'mix_2v2')
 SKIP = ('cancelTrade', 'withdrawTradeAnswer', 'counterTrade', 'leaveGame')
 
@@ -235,15 +242,56 @@ def save(path, parts):
     tmp.rename(path)
 
 
+def file_sha256(path):
+    with Path(path).open('rb') as f:
+        return hashlib.file_digest(f, 'sha256').hexdigest()
+
+
 def sealed(root, shard):
     """The producer's DONE.json digests of the two files a shard is read from, checked against the disk."""
-    import hashlib
     want = json.loads((root / 'DONE.json').read_text())['shard_files_sha256'][shard]
-    for name in ('replays.jsonl.gz', 'games.jsonl.gz'):
-        got = hashlib.sha256((root / f'{shard}.{name}').read_bytes()).hexdigest()
+    for name in SOURCES:
+        got = file_sha256(root / f'{shard}.{name}')
         if got != want[name]:
             raise ValueError(f'{root.name}/{shard}.{name}: sha256 {got} differs from DONE.json')
-    return want['replays.jsonl.gz']
+    return {name: want[name] for name in SOURCES}
+
+
+def settings(root, relabel):
+    """What every part of an output folder shares."""
+    return {'root': root.name, 'done_sha256': file_sha256(root / 'DONE.json'), 'relabel': relabel, 'chunk': CHUNK,
+            'code_sha256': {name: file_sha256(ROOT / 'scripts' / name) for name in CODE}}
+
+
+def bind(out, want):
+    """Create ``out`` for these settings, or refuse a folder made with others."""
+    path = out / 'EXTRACT.json'
+    if path.exists():
+        have = json.loads(path.read_text())
+        if have != want:
+            differ = sorted(k for k in want.keys() | have.keys() if have.get(k) != want.get(k))
+            raise ValueError(f'{out} was made with different {differ}; use a fresh folder')
+        return
+    if out.exists() and any(out.iterdir()):
+        raise ValueError(f'{out} holds files but no EXTRACT.json; use a fresh folder')
+    out.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(want, indent=1))
+
+
+def reusable(path, want):
+    """True for a finished part made from exactly ``want``; False when there is none; refuses everything else."""
+    receipt = path.with_suffix('.json')
+    if not path.exists() and not receipt.exists():
+        return False
+    if not (path.exists() and receipt.exists()):
+        raise ValueError(f'{path}: a part without its receipt, or a receipt without its part')
+    have = json.loads(receipt.read_text())
+    differ = sorted(k for k in want if have.get(k) != want[k])
+    if differ:
+        raise ValueError(f'{path}: made from different {differ}; use a fresh folder')
+    if have.get('output_sha256') != file_sha256(path):
+        raise ValueError(f'{path}: its bytes differ from its receipt')
+    return True
 
 
 def main(argv=None):
@@ -255,11 +303,12 @@ def main(argv=None):
     ap.add_argument('--workers', type=int, default=5)
     ap.add_argument('--relabel', action='store_true')
     args = ap.parse_args(argv)
-    args.out.mkdir(parents=True, exist_ok=True)
+    common = settings(args.root, args.relabel)
+    bind(args.out, common)
     ours = json.loads((args.root / 'RUN.json').read_text())['identity']['seats']['ours']
     with concurrent.futures.ProcessPoolExecutor(args.workers, multiprocessing.get_context('spawn')) as pool:
         for shard in args.shards:
-            digest = sealed(args.root, shard)
+            source = sealed(args.root, shard)
             jobs = []
             with gzip.open(args.root / f'{shard}.replays.jsonl.gz', 'rt') as f, \
                     gzip.open(args.root / f'{shard}.games.jsonl.gz', 'rt') as g:
@@ -270,12 +319,14 @@ def main(argv=None):
                     spec = [ours if s in ('ours', ours) else s for s in row['seats']]
                     jobs.append((line, spec, ours, LINEUPS.index(row['lineup']), args.relabel))
             for lo in range(0, len(jobs), CHUNK):   # bounded memory: one file per CHUNK games
-                part(pool, args, f'{shard}-{lo // CHUNK:02d}', jobs[lo:lo + CHUNK], digest)
+                batch = jobs[lo:lo + CHUNK]
+                part(pool, args.out, f'{shard}-{lo // CHUNK:02d}', batch,
+                     {**common, 'source': source, 'slice': [lo, lo + len(batch)]})
 
 
-def part(pool, args, name, jobs, digest):
-    path = args.out / f'{name}.npz'
-    if path.exists():
+def part(pool, out_dir, name, jobs, want):
+    path = out_dir / f'{name}.npz'
+    if reusable(path, want):
         return
     t0 = time.time()
     parts, counts, errors, seconds = [], {}, [], 0.
@@ -290,7 +341,7 @@ def part(pool, args, name, jobs, digest):
     save(path, parts)
     receipt = {'part': name, 'games': len(jobs), 'errors': errors, 'rows': sum(len(p['label']) for p in parts),
                'counts': counts, 'game_seconds': round(seconds, 1), 'wall_s': round(time.time() - t0, 1),
-               'relabel': args.relabel, 'replays_sha256': digest}
+               **want, 'output_sha256': file_sha256(path)}
     path.with_suffix('.json').write_text(json.dumps(receipt, indent=1))
     print(json.dumps({**receipt, 'errors': errors[:3], 'n_errors': len(errors)}), flush=True)
 

@@ -198,9 +198,8 @@ def test_a_failed_loader_fails_the_training_run(tmp_path):
     import joint_pv_train as train
     q = queue.Queue(2)
     missing = tmp_path / 'gone.npz'
-    missing.with_suffix('.json').write_text('{"rows": 10}')
-    threading.Thread(target=train.produce, daemon=True,
-                     args=(np, [missing], ['x'], 8, .25, .02, 3, 0, q, threading.Event())).start()
+    threading.Thread(target=train.produce, daemon=True, args=(
+        np, [missing], [0], [8, 2], {str(missing): 0}, [], {}, 0, .02, 3, 0, q, threading.Event())).start()
     with pytest.raises(RuntimeError, match='loader failed'):
         next(train.batches(q))
 
@@ -208,6 +207,8 @@ def test_a_failed_loader_fails_the_training_run(tmp_path):
 def fake_data(folder, games=6, rows=40):
     """Tiny decision parts and producer value shards with the fields the trainer reads."""
     import json
+
+    import joint_pv_extract as extract
     rng = np.random.default_rng(0)
     data, root = folder / 'data', folder / 'root'
     data.mkdir()
@@ -219,23 +220,123 @@ def fake_data(folder, games=6, rows=40):
         np.savez(data / f'{name}.npz', x=rng.random((n, jp.V3_WIDTH + jp.EXTRA)).astype(np.float16),
                  legal=np.packbits(legal, 1), label=rng.integers(0, 5, n).astype(np.int16),
                  win=rng.integers(0, 2, n).astype(np.uint8), phase=np.full(n, 3, np.int8))
-        (data / f'{name}.json').write_text(json.dumps({'rows': n}))
+        (data / f'{name}.json').write_text(json.dumps({
+            'rows': n, 'source': {'replays.jsonl.gz': name}, 'slice': [0, games],
+            'output_sha256': extract.file_sha256(data / f'{name}.npz')}))
     for name in ('train-0000', 'train-0001', 'test-0000'):
         np.savez(root / f'{name}.npz', x=np.zeros((n, 1324), np.float16), ctx=np.zeros((n, 19), np.uint8),
                  y=rng.integers(0, 2, n).astype(np.uint8), game=np.repeat(np.arange(games), rows).astype(np.int32),
                  final_vp=rng.integers(2, 11, (n, 4)).astype(np.uint8), rank=rng.integers(1, 5, n).astype(np.uint8))
+        (root / f'{name}.json').write_text(json.dumps({'rows': n}))
     return data, root
 
 
-def test_value_batches_read_every_row_once_before_repeating(tmp_path, monkeypatch):
-    import itertools
+@pytest.mark.parametrize('decisions, ends', [([9], [2]), ([9], [5]), ([7, 1, 30], [100, 3, 41]), ([5, 5], [0, 1])])
+def test_every_row_is_streamed_exactly_once(decisions, ends, monkeypatch):
+    """Codex's cases (9 decisions with 2 and 5 value rows) and uneven ones, over two epochs."""
+    import queue
     import threading
 
     import joint_pv_train as train
-    monkeypatch.setattr(train, 'load_value', lambda _np, k: {'y': np.arange(k * 10, k * 10 + 10)})
-    got = train.value_batches(np, [0, 1, 2], 4, np.random.default_rng(1), threading.Event())
-    seen = np.concatenate([b['y'] for b in itertools.islice(got, 7)])
-    assert len(set(seen.tolist())) == 28   # 30 rows in 3 shards: the first 28 are all different
+    monkeypatch.setattr(train, 'load_part', lambda _np, path, share: {
+        k: np.arange(decisions[path]) for k in ('x', 'legal', 'label', 'win', 'valued')})
+    monkeypatch.setattr(train, 'load_value', lambda _np, name: {'y': np.arange(ends[int(name[1:])])})
+    files, values = list(range(len(decisions))), [f'v{i}' for i in range(len(ends))]
+    used = train.Ledger(np, values, ends)
+    for epoch in range(2):
+        order, sizes = train.plan(np, decisions, 2, 4, epoch)
+        ledger, mine, q = train.Ledger(np, files, decisions), slice(epoch, None, 2), queue.Queue()
+        train.produce(np, files, order, sizes, ledger.start, values[mine], used.start, sum(ends[mine]), 0., 2, epoch, q,
+                      threading.Event())
+        got = list(train.batches(q))
+        assert len(got) == len(sizes) and max(len(d['label']) for d, _ in got) <= 4
+        for d, v in got:
+            ledger.mark(d['at'])
+            if v:
+                used.mark(v['at'])
+        assert sum(ledger.check('decisions').values()) == sum(decisions)
+    assert used.check('values') == dict(zip(values, ends))
+
+
+def test_the_ledger_refuses_a_repeat_and_a_gap():
+    import joint_pv_train as train
+    for at, message in (([0, 1, 1, 2], '1 used more than once'), ([0, 2], '1 rows unused')):
+        ledger = train.Ledger(np, ['a'], [3])
+        ledger.mark(np.array(at))
+        with pytest.raises(RuntimeError, match=message):
+            ledger.check('rows of')
+
+
+def test_training_refuses_unproven_or_repeated_parts(tmp_path):
+    import json
+
+    import joint_pv_train as train
+    data, _ = fake_data(tmp_path)
+    parts = sorted(data.glob('*.npz'))
+    assert train.inventory(parts) == [240] * 3
+    receipt = parts[0].with_suffix('.json')
+    good = receipt.read_text()
+    receipt.write_text(parts[1].with_suffix('.json').read_text())
+    with pytest.raises(ValueError, match='does not describe'):
+        train.inventory(parts)
+    twin = {**json.loads(good), 'source': json.loads(parts[1].with_suffix('.json').read_text())['source']}
+    receipt.write_text(json.dumps(twin))
+    with pytest.raises(ValueError, match='same games'):
+        train.inventory(parts)
+    receipt.unlink()
+    with pytest.raises(ValueError, match='no extraction receipt'):
+        train.inventory(parts)
+
+
+def test_extraction_resume_reuses_only_its_own_part(tmp_path, monkeypatch):
+    import json
+    from types import SimpleNamespace
+
+    import joint_pv_extract as extract
+    made = []
+
+    def work(job):
+        made.append(job)
+        return {'data': {'label': np.arange(3)}, 'counts': {}, 'seconds': 0.}
+    monkeypatch.setattr(extract, '_work', work)
+    pool = SimpleNamespace(map=lambda f, jobs, chunksize: map(f, jobs))
+    want = {'relabel': True, 'source': {'replays.jsonl.gz': 'a', 'games.jsonl.gz': 'b'}, 'slice': [0, 2]}
+    path = tmp_path / 'train-0000-00.npz'
+
+    def run(**changes):
+        extract.part(pool, tmp_path, 'train-0000-00', [1, 2], {**want, **changes})
+    run()
+    run()
+    assert made == [1, 2]   # the second call reused the part
+    for changes in ({'source': {'replays.jsonl.gz': 'other', 'games.jsonl.gz': 'b'}},
+                    {'source': {'replays.jsonl.gz': 'a', 'games.jsonl.gz': 'other'}}, {'relabel': False},
+                    {'slice': [2, 4]}):
+        with pytest.raises(ValueError, match='made from different'):
+            run(**changes)
+    receipt = path.with_suffix('.json')
+    text = receipt.read_text()
+    receipt.unlink()
+    with pytest.raises(ValueError, match='without its receipt'):
+        run()
+    receipt.write_text(text)
+    np.savez(path, label=np.arange(4))
+    with pytest.raises(ValueError, match='bytes differ'):
+        run()
+    assert made == [1, 2] and json.loads(text)['rows'] == 6
+
+
+def test_an_output_folder_belongs_to_one_root(tmp_path):
+    import joint_pv_extract as extract
+    out = tmp_path / 'out'
+    extract.bind(out, {'root': 'ultra', 'relabel': True})
+    extract.bind(out, {'root': 'ultra', 'relabel': True})
+    with pytest.raises(ValueError, match="different \\['root'\\]"):
+        extract.bind(out, {'root': 'mini', 'relabel': True})
+    old = tmp_path / 'old'
+    old.mkdir()
+    (old / 'train-0000-00.npz').write_bytes(b'')
+    with pytest.raises(ValueError, match='no EXTRACT.json'):
+        extract.bind(old, {'root': 'ultra'})
 
 
 def test_the_value_gate_clusters_by_game_and_needs_the_upper_bound():
@@ -258,11 +359,12 @@ def test_training_runs_end_to_end_on_tiny_data(tmp_path):
     run = tmp_path / 'run'
     try:
         train.main(['--data', str(data), '--val', 'test-0000', '--value-root', str(root), '--run', str(run),
-                    '--epochs', '1', '--batch', '64', '--value-share', '0.5', '--device', 'cpu'])
+                    '--epochs', '1', '--batch', '64', '--device', 'cpu'])
     except FileNotFoundError as exc:
         pytest.skip(f'needs the local value export: {exc}')
     log = json.loads((run / 'log.json').read_text())
-    assert log['epochs'][0]['step'] == 15 and log['epochs'][0]['value']['games'] == 6 and (run / 'net.pt').exists()
+    assert log['epochs'][0]['step'] == 8 and log['epochs'][0]['value']['games'] == 6 and (run / 'net.pt').exists()
+    assert sum(log['value_coverage'].values()) == log['value_rows'] == 480
 
 
 def test_menu_probe_reads_missing_moves_apart_from_offers():
