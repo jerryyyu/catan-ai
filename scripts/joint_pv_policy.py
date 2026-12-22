@@ -223,7 +223,8 @@ def run(args):
     rows = train.inventory(args.data)
     val = [p for p in rows if p.name.startswith(args.val)]
     files = [p for p in rows if p not in val]
-    args.lr_head = args.lr_head or 1e-3 * (128 / jp.HEAD_SHAPES.get(args.arch, (0, 128))[1]) ** .5
+    if args.lr_head is None:
+        args.lr_head = 1e-3 * (128 / jp.HEAD_SHAPES.get(args.arch, (0, 128))[1]) ** .5
     load, weights = weighted(np, args.weights, args.served, files) if args.weights else (None, None)
     args.run.mkdir(parents=True)
 

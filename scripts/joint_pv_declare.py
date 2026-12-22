@@ -9,6 +9,7 @@ If W is not trained in time, P goes alone with no choice to make: ``jpv2-alone-p
 
     python scripts/joint_pv_declare.py write [P]      (P: only the two declarations of the P-only path)
     python scripts/joint_pv_declare.py choose RECEIPTS_DIR
+    python scripts/joint_pv_declare.py write size     (``jpv3-size-gs``: W's recipe at width 256 against W, both alone)
 """
 from __future__ import annotations
 
@@ -21,9 +22,11 @@ ROOT = Path(__file__).resolve().parents[1]
 GS = 'plugin:tools.openhex.goodsettler_accel:make:uniform'
 SEAT = 'plugin:scripts.joint_pv_seats:'
 R22 = 'plugin:scripts.r20_closer_dc:make_r20_closer_dc_seat:checkpoints/value-c02v'
-STEMS = {'loop1': 'checkpoints/joint-loop1', 'P': 'checkpoints/joint-v2p', 'W': 'checkpoints/joint-v2w'}
+STEMS = {'loop1': 'checkpoints/joint-loop1', 'P': 'checkpoints/joint-v2p', 'W': 'checkpoints/joint-v2w',
+         'W256': 'checkpoints/joint-v3w'}
 BLOCKS = {'jpv2-alone-gs': [28200000, 2048], 'jpv2-alone-p-gs': [28210000, 2048],
-          'jpv2-search-p-gs': [28220000, 8192], 'jpv2-search-w-gs': [28260000, 8192]}
+          'jpv2-search-p-gs': [28220000, 8192], 'jpv2-search-w-gs': [28260000, 8192],
+          'jpv3-size-gs': [28300000, 8192]}
 COMMON = {
     'kind': 'openhex-arena', 'role': 'dev', 'status': 'ready', 'max_actions': 5000,
     'declared': '2026-12-22, after the policies were trained and before any game of either',
@@ -107,6 +110,20 @@ def declarations(only_p=False):
     return [alone(['P']), search('P', False)] if only_p else [alone(['P', 'W']), search('P', True), search('W', True)]
 
 
+def size():
+    """Does a larger policy win more games? One change between the arms: 4 layers of width 256 instead of 2 of 128."""
+    return config(
+        'jpv3-size-gs', {'gs-w': f'{SEAT}make_policy_seat:{STEMS["W"]}', 'gs-w256': f'{SEAT}make_policy_seat:{STEMS["W256"]}'},
+        [gate('F-size', 'gs-w256', 'gs-w', .007, 'W256 alone beats W alone: one-sided LCB > 0')],
+        {k: pin(STEMS[k]) for k in ('W', 'W256')},
+        declared='2026-12-22, after W256 was trained and before any game of it',
+        question='Trained on the same games with the same outcome weights and passes, does a policy with 2.74M trained '
+                 'weights on frozen c02v win more alone than W with 0.46M?',
+        offline='The size test that picked W256 (posted on #652) gained 0.030 log loss on one short pass, 63% of it from '
+                'robber moves that the small network also learns with full training.',
+        sizing='8,192 seeds: a true +0.7 pp passes about 81% of the time.')
+
+
 def choose(folder, declaration=ROOT / 'experiments/jpv2-alone-gs.json'):
     """('P' or 'W', wins) from stage 1's three receipts, through the arena's own checks: the committed declaration, its
     seats and seed block, one sealed admission, GoodSettler's runtime in every game, summary totals, and no unhealthy
@@ -129,7 +146,7 @@ def choose(folder, declaration=ROOT / 'experiments/jpv2-alone-gs.json'):
 
 if __name__ == '__main__':
     if sys.argv[1] == 'write':
-        for c in declarations(sys.argv[2:] == ['P']):
+        for c in [size()] if sys.argv[2:] == ['size'] else declarations(sys.argv[2:] == ['P']):
             path = ROOT / 'experiments' / f'{c["name"]}.json'
             path.write_text(json.dumps(c, indent=2) + '\n')
             print(path.name, c['seeds'], c['power']['joint_pass_probability'])
