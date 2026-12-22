@@ -223,6 +223,8 @@ def fake_data(folder, games=6, rows=40):
         (data / f'{name}.json').write_text(json.dumps({
             'rows': n, 'source': {'replays.jsonl.gz': name}, 'slice': [0, games],
             'output_sha256': extract.file_sha256(data / f'{name}.npz')}))
+    (data / 'EXTRACT.json').write_text('{}')
+    extract.finish(data, extract.folder_parts(data))
     for name in ('train-0000', 'train-0001', 'test-0000'):
         np.savez(root / f'{name}.npz', x=np.zeros((n, 1324), np.float16), ctx=np.zeros((n, 19), np.uint8),
                  y=rng.integers(0, 2, n).astype(np.uint8), game=np.repeat(np.arange(games), rows).astype(np.int32),
@@ -267,25 +269,72 @@ def test_the_ledger_refuses_a_repeat_and_a_gap():
             ledger.check('rows of')
 
 
-def test_training_refuses_unproven_or_repeated_parts(tmp_path):
-    import json
-
+def test_training_refuses_a_receipt_of_another_part_or_none(tmp_path):
     import joint_pv_train as train
     data, _ = fake_data(tmp_path)
     parts = sorted(data.glob('*.npz'))
-    assert train.inventory(parts) == [240] * 3
+    assert list(train.inventory([data]).values()) == [240] * 3
     receipt = parts[0].with_suffix('.json')
-    good = receipt.read_text()
     receipt.write_text(parts[1].with_suffix('.json').read_text())
     with pytest.raises(ValueError, match='does not describe'):
-        train.inventory(parts)
-    twin = {**json.loads(good), 'source': json.loads(parts[1].with_suffix('.json').read_text())['source']}
-    receipt.write_text(json.dumps(twin))
-    with pytest.raises(ValueError, match='same games'):
-        train.inventory(parts)
+        train.inventory([data])
     receipt.unlink()
     with pytest.raises(ValueError, match='no extraction receipt'):
-        train.inventory(parts)
+        train.inventory([data])
+
+
+def extracted(folder, slices, digest='replays', name='train-0000'):
+    """A finished extraction folder of ``slices`` of one replay file, through ``part`` and ``finish``."""
+    from types import SimpleNamespace
+
+    import joint_pv_extract as extract
+    pool = SimpleNamespace(map=lambda f, jobs, chunksize: ({'data': {'label': np.arange(1)}, 'counts': {}, 'seconds': 0.}
+                                                           for _ in jobs))
+    extract.bind(folder, {'slices': slices})
+    names = [f'{name}-{i:02d}' for i in range(len(slices))]
+    for part, (lo, hi) in zip(names, slices):
+        extract.part(pool, folder, part, range(hi - lo),
+                     {'source': {'replays.jsonl.gz': digest, 'games.jsonl.gz': 'g'}, 'slice': [lo, hi]})
+    extract.finish(folder, names)
+    return folder
+
+
+@pytest.mark.parametrize('name', ['train-0000', 'test-0000'])
+def test_overlapping_games_are_refused_across_folders_and_splits(tmp_path, name):
+    import joint_pv_train as train
+    full = extracted(tmp_path / 'full', [[0, 250], [250, 500]])
+    assert list(train.inventory([full]).values()) == [250, 250]
+    after = extracted(tmp_path / 'after', [[500, 600]], name=name)
+    other = extracted(tmp_path / 'other', [[0, 100]], digest='another file', name=name)
+    assert sum(train.inventory([full, after, other]).values()) == 700   # touching slices and other files pass
+    for i, clash in enumerate(([0, 100], [249, 251], [100, 700])):
+        with pytest.raises(ValueError, match='same games'):
+            train.inventory([full, extracted(tmp_path / f'clash{i}', [clash], name=name)])
+
+
+def test_a_smaller_request_cannot_leave_parts_behind(tmp_path):
+    """Codex's case: 500 games, then 250 in the same folder. Nothing is deleted, and the trainer never sees it."""
+    import joint_pv_extract as extract
+    import joint_pv_train as train
+    root = tmp_path / 'root'
+    root.mkdir()
+    (root / 'DONE.json').write_text('{}')
+    full = extract.settings(root, True, ['train-0000', 'train-0001'], 500)
+    out = tmp_path / 'out'
+    extract.bind(out, full)
+    for shards, games, differ in ((['train-0000', 'train-0001'], 250, 'games'), (['train-0000'], 500, 'shards')):
+        with pytest.raises(ValueError, match=f"different .'{differ}'"):
+            extract.bind(out, extract.settings(root, True, shards, games))
+    folder = extracted(tmp_path / 'folder', [[0, 250], [250, 500]])
+    with pytest.raises(ValueError, match='train-0000-01'):   # a request that made only the first part
+        extract.finish(folder, ['train-0000-00'])
+    assert extract.folder_parts(folder) == ['train-0000-00', 'train-0000-01']
+    (folder / 'train-0000-02.npz').write_bytes(b'')
+    with pytest.raises(ValueError, match='not exactly'):
+        train.inventory([folder])
+    (folder / 'DONE.json').unlink()
+    with pytest.raises(ValueError, match='not finished'):
+        train.inventory([folder])
 
 
 def test_extraction_resume_reuses_only_its_own_part(tmp_path, monkeypatch):
@@ -359,7 +408,8 @@ def test_training_runs_end_to_end_on_tiny_data(tmp_path):
     run = tmp_path / 'run'
     try:
         train.main(['--data', str(data), '--val', 'test-0000', '--value-root', str(root), '--run', str(run),
-                    '--epochs', '1', '--batch', '64', '--device', 'cpu'])
+                    '--epochs', '1', '--batch', '64', '--device', 'cpu', '--incumbent',
+                    'checkpoints/value-c01vm'])
     except FileNotFoundError as exc:
         pytest.skip(f'needs the local value export: {exc}')
     log = json.loads((run / 'log.json').read_text())

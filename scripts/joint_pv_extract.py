@@ -18,8 +18,9 @@ a discard, an answerable trade offer, and any own-turn decision at 7+ victory po
 replaces the recorded move. An offer recorded at 8+ public points has no Release 21 counterpart short of a full search,
 so it is dropped. Every other recorded move is the search's final move already.
 
-One output folder belongs to one producer root and one set of settings (``EXTRACT.json``), because the two hosts' roots
-share shard names. A finished part is reused only when its receipt names the same source files, slice, settings and code
+One output folder belongs to one request (``EXTRACT.json``: producer root, shards, games per shard, settings and code): the
+two hosts' roots share shard names, and a smaller request would leave the larger one's parts behind. ``DONE.json`` lists
+the finished request's parts, and the trainer takes a folder only when it holds exactly those. A finished part is reused only when its receipt names the same source files, slice, settings and code
 and its own bytes; anything else is refused, never overwritten.
 
     python scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 python scripts/joint_pv_extract.py \\
@@ -257,9 +258,11 @@ def sealed(root, shard):
     return {name: want[name] for name in SOURCES}
 
 
-def settings(root, relabel):
-    """What every part of an output folder shares."""
-    return {'root': root.name, 'done_sha256': file_sha256(root / 'DONE.json'), 'relabel': relabel, 'chunk': CHUNK,
+def settings(root, relabel, shards, games):
+    """The request an output folder belongs to."""
+    if len(set(shards)) != len(shards) or games < 1:
+        raise ValueError('shards must be distinct and games positive')
+    return {'root': root.name, 'shards': sorted(shards), 'games': games, 'done_sha256': file_sha256(root / 'DONE.json'), 'relabel': relabel, 'chunk': CHUNK,
             'code_sha256': {name: file_sha256(ROOT / 'scripts' / name) for name in CODE}}
 
 
@@ -294,6 +297,19 @@ def reusable(path, want):
     return True
 
 
+def folder_parts(out):
+    return sorted(p.stem for p in out.glob('*.npz') if not p.name.endswith('.tmp.npz'))
+
+
+def finish(out, names):
+    """Seal a finished request; refuses a folder holding any other part."""
+    if folder_parts(out) != sorted(names):
+        raise ValueError(f'{out}: holds {sorted(set(folder_parts(out)) ^ set(names))} beside or short of this request')
+    (out / 'DONE.json').write_text(json.dumps({
+        'request_sha256': file_sha256(out / 'EXTRACT.json'),
+        'parts': {n: json.loads((out / f'{n}.json').read_text())['output_sha256'] for n in sorted(names)}}, indent=1))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--root', type=Path, required=True)
@@ -303,8 +319,9 @@ def main(argv=None):
     ap.add_argument('--workers', type=int, default=5)
     ap.add_argument('--relabel', action='store_true')
     args = ap.parse_args(argv)
-    common = settings(args.root, args.relabel)
+    common = settings(args.root, args.relabel, args.shards, args.games)
     bind(args.out, common)
+    names = []
     ours = json.loads((args.root / 'RUN.json').read_text())['identity']['seats']['ours']
     with concurrent.futures.ProcessPoolExecutor(args.workers, multiprocessing.get_context('spawn')) as pool:
         for shard in args.shards:
@@ -320,8 +337,10 @@ def main(argv=None):
                     jobs.append((line, spec, ours, LINEUPS.index(row['lineup']), args.relabel))
             for lo in range(0, len(jobs), CHUNK):   # bounded memory: one file per CHUNK games
                 batch = jobs[lo:lo + CHUNK]
-                part(pool, args.out, f'{shard}-{lo // CHUNK:02d}', batch,
+                names.append(f'{shard}-{lo // CHUNK:02d}')
+                part(pool, args.out, names[-1], batch,
                      {**common, 'source': source, 'slice': [lo, lo + len(batch)]})
+    finish(args.out, names)
 
 
 def part(pool, out_dir, name, jobs, want):

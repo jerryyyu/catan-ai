@@ -19,10 +19,11 @@ same held-out end-of-turn rows: mean log-loss difference with a game-clustered 9
 interval's upper end at or below ``VALUE_MARGIN``. A network whose last epoch is not ``value_ok`` ships its policy half
 only; the search then keeps the incumbent's value (``make_search_c01vm_seat``).
 
-Both losses update one trunk (initialized from the c01vm value export). The trunk and value head use ``--lr-trunk``,
+Both losses update one trunk, which starts from the ``--incumbent`` net unless ``--init`` names another. The trunk and value head use ``--lr-trunk``,
 the new heads ``--lr-head``; one cosine schedule. Validation parts are named explicitly and never trained on.
 
-    python scripts/joint_pv_train.py --data OUT --val test-0000 --value-root ROOT --run runs/jpv-1 --epochs 3
+    python scripts/joint_pv_train.py --data OUT --val test-0000 --value-root ROOT \\
+        --incumbent checkpoints/value-c02v --run runs/jpv-2 --epochs 2
 """
 from __future__ import annotations
 
@@ -74,22 +75,40 @@ def load_value(np, path):
             'margin': margin, 'rank': rank, 'game': arrays['game']}
 
 
-def inventory(files):
-    """Rows of each decision part, refused unless its receipt names exactly these bytes and no games repeat."""
+def finished(folder):
+    """The parts of one finished extraction request, refused when the folder holds more, fewer or other parts."""
+    from joint_pv_extract import file_sha256, folder_parts
+    done = folder / 'DONE.json'
+    if not done.exists():
+        raise ValueError(f'{folder}: extraction has not finished (no DONE.json)')
+    seal = json.loads(done.read_text())
+    if seal['request_sha256'] != file_sha256(folder / 'EXTRACT.json') or folder_parts(folder) != sorted(seal['parts']):
+        raise ValueError(f'{folder}: its parts are not exactly the finished request\'s')
+    return [folder / f'{name}.npz' for name in sorted(seal['parts'])], seal['parts']
+
+
+def inventory(folders):
+    """{part: rows} over every folder, refused unless each receipt names exactly its part's bytes and no two parts,
+    training or validation, share a game: slices of one replay file may touch but not overlap."""
     from joint_pv_extract import file_sha256
-    rows, seen = [], {}
-    for path in files:
-        receipt = path.with_suffix('.json')
-        if not receipt.exists():
-            raise ValueError(f'{path}: no extraction receipt')
-        r = json.loads(receipt.read_text())
-        if not {'source', 'slice', 'output_sha256', 'rows'} <= r.keys() or r['output_sha256'] != file_sha256(path):
-            raise ValueError(f'{path}: its receipt does not describe this file')
-        key = r['source']['replays.jsonl.gz'], *r['slice']
-        if key in seen:
-            raise ValueError(f'{path} and {seen[key]} hold the same games')
-        seen[key] = path
-        rows.append(r['rows'])
+    rows, slices = {}, {}
+    for folder in folders:
+        files, digests = finished(folder)
+        for path in files:
+            receipt = path.with_suffix('.json')
+            if not receipt.exists():
+                raise ValueError(f'{path}: no extraction receipt')
+            r = json.loads(receipt.read_text())
+            if (not {'source', 'slice', 'output_sha256', 'rows'} <= r.keys()
+                    or not digests[path.stem] == r['output_sha256'] == file_sha256(path)):
+                raise ValueError(f'{path}: its receipt does not describe this file')
+            slices.setdefault(r['source']['replays.jsonl.gz'], []).append((*r['slice'], path))
+            rows[path] = r['rows']
+    for spans in slices.values():
+        spans.sort(key=lambda t: t[:2])
+        for (_, end, a), (start, _, b) in zip(spans, spans[1:]):
+            if start < end:
+                raise ValueError(f'{a} and {b} hold the same games')
     return rows
 
 
@@ -245,8 +264,8 @@ def main(argv=None):
     ap.add_argument('--value-root', type=Path, nargs='+', required=True)
     ap.add_argument('--value-val', type=int, default=8, help='held-out value shards per root (its test split)')
     ap.add_argument('--run', type=Path, required=True)
-    ap.add_argument('--init', default='checkpoints/value-c01vm', help='value export, or a joint checkpoint (.pt)')
-    ap.add_argument('--incumbent', default='checkpoints/value-c01vm', help='served value export: gate and teacher')
+    ap.add_argument('--incumbent', required=True, help='served value export: starting net, gate and teacher')
+    ap.add_argument('--init', help='start from this value export or joint checkpoint (.pt) instead of --incumbent')
     ap.add_argument('--group', type=int, default=3, help='decision parts shuffled together')
     ap.add_argument('--epochs', type=int, default=3)
     ap.add_argument('--batch', type=int, default=768, help='decisions per step; value rows come on top')
@@ -264,15 +283,16 @@ def main(argv=None):
     torch.manual_seed(args.seed)
     random.seed(args.seed)
     args.run.mkdir(parents=True)
-    files = sorted(p for d in args.data for p in d.glob('*.npz') if '.tmp' not in p.name)
-    val = [p for p in files if p.name.startswith(tuple(args.val))]
-    files = [p for p in files if p not in val]
-    counts = inventory(files + val)[:len(files)]
+    rows = inventory(args.data)
+    val = [p for p in rows if p.name.startswith(tuple(args.val))]
+    files = [p for p in rows if p not in val]
+    counts = [rows[p] for p in files]
     value_files = [p for root in args.value_root for p in sorted(root.glob('train-*.npz'))]
     random.Random(args.seed).shuffle(value_files)
     held = [load_value(np, p) for root in args.value_root for p in sorted(root.glob('test-*.npz'))[:args.value_val]]
     value = {k: np.concatenate([h[k][::3] for h in held]) for k in ('x', 'y', 'game')}
     del held
+    args.init = args.init or args.incumbent
     joint = args.init.endswith('.pt')
     net = jp.make_net(torch, None if joint else args.init)
     if joint:
