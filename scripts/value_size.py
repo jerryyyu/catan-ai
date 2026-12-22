@@ -370,6 +370,13 @@ def train(args):
 LABELS = ('y', 'game', 'turn', 'lineup', 'bot')
 
 
+def add_rows(digest, entry, labels):
+    """Fold one test shard (its order entry and label arrays) into the digest that binds scores to their rows."""
+    digest.update(json.dumps(entry).encode())
+    for a in labels:
+        digest.update(np.ascontiguousarray(a).tobytes())
+
+
 def score(args):
     """Win logits of every net of a run on every held-out test row, in one file with those rows' labels, a digest of
     the rows and labels, and the digests of the nets and the row order (``scores.npz``, published atomically)."""
@@ -395,9 +402,7 @@ def score(args):
     for r in order['test']:
         d = load_shard(shard_path(args, *r))
         part = [d[2], *d[5:9]]
-        rows.update(json.dumps(r).encode())
-        for a in part:
-            rows.update(np.ascontiguousarray(a).tobytes())
+        add_rows(rows, r, part)
         lab.append(part)
         with torch.no_grad():
             for a in range(0, len(d[2]), 2000):
@@ -480,7 +485,7 @@ def go(args):
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('mode', choices=('order', 'train', 'check', 'score', 'report', 'rates', 'choose', 'go'))
-    p.add_argument('--dir', required=True)
+    p.add_argument('--dir')
     p.add_argument('--name')
     p.add_argument('--runs', default='~/catan-rank/runs', help='folder of the shard roots')
     p.add_argument('--rows', type=int)
