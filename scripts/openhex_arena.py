@@ -325,6 +325,10 @@ def _near_tie_policy(q: dict, games: int) -> tuple[float, int]:
 def near_tie(policy: str, seed: int, tolerance: float) -> dict:
     """The first-divergence near-tie record of a fast v3 seat (``tiles_near_tie.near_tie``) on qualification ``seed``."""
     from scripts.tiles_near_tie import near_tie as probe
+    if _joint(policy):
+        import functools
+        from scripts.joint_pv_seats import make_planner as make_joint_planner
+        return probe(_swap_seat(policy)[0], seed, tolerance, make=functools.partial(make_joint_planner, _joint(policy)))
     if _head_v3(policy):
         from scripts.vpto_head_prior import make_head_planner
         return probe(_swap_seat(policy)[0], seed, tolerance, make=make_head_planner)

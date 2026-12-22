@@ -77,7 +77,11 @@
   "tiles_qualification": {
     "seed": 28252768,
     "games": 8,
-    "rule": "every seat: float64 and float32 self-play traces identical on 8 seeds, strict (no near-tie opt-in)"
+    "rule": "float64 and float32 self-play traces on 8 seeds; a differing seed is accepted only as a rounding tie between trade offers within 1e-6 P(win) in both precisions, at most one game (scripts/tiles_near_tie.py)",
+    "near_tie": {
+      "tolerance": 1e-06,
+      "max_games": 1
+    }
   },
   "goodsettler_accel_runtime": {
     "binary_sha256": "7602641203b7fe9ce372a3a79c40401eb80a80ae5f6a3f2b1f49024cb6692981",

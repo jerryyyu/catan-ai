@@ -104,6 +104,7 @@ def test_declarations_are_powered_and_share_no_seed(monkeypatch, only_p, names):
         first, count = c['seeds']
         q = c['tiles_qualification']
         assert q['seed'] == first + 4 * count
+        assert cli._near_tie_policy(q, q['games']) == ((1e-6, 1) if 'search' in c['name'] else (0., 0))
         blocks.append((first, q['seed'] + q['games']))
         stems = {a['stem'] for a in c['artifacts'].values()}
         assert all(m['candidate'].rsplit(':', 1)[1] in stems and m['opponents'] == [declare.GS] * 3 for m in c['matchups'])
@@ -111,3 +112,12 @@ def test_declarations_are_powered_and_share_no_seed(monkeypatch, only_p, names):
     control = configs[-1]['matchups'][1]['candidate']
     assert cli._closer_arm(control) == 'C' and control.endswith(':checkpoints/value-c02v')   # Release 22
     assert cli._joint(configs[-1]['matchups'][0]['candidate']) == 'search-served'
+
+
+def test_the_near_tie_probe_replays_the_joint_seat_itself(monkeypatch):
+    from scripts import joint_pv_seats, tiles_near_tie
+    calls = []
+    monkeypatch.setattr(joint_pv_seats, 'make_planner', lambda kind, stem, rng, dtype: calls.append((kind, stem, dtype)))
+    monkeypatch.setattr(tiles_near_tie, 'near_tie', lambda stem, seed, tol, make: make(stem, None, 'float32'))
+    cli.near_tie('plugin:scripts.joint_pv_seats:make_search_served_seat:checkpoints/joint-v2p', 1, 1e-6)
+    assert calls == [('search-served', 'checkpoints/joint-v2p', 'float32')]

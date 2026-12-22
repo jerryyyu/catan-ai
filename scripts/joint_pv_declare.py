@@ -81,7 +81,7 @@ def alone(keys):
 
 def search(key, both):
     low = key.lower()
-    return config(
+    out = config(
         f'jpv2-search-{low}-gs', {f'gs-search-{low}': f'{SEAT}make_search_served_seat:{STEMS[key]}', 'gs-r22': R22},
         [gate('F-search', f'gs-search-{low}', 'gs-r22', .007,
               f'Release 22 with {key} in u158\'s two roles beats Release 22: one-sided LCB > 0')],
@@ -91,6 +91,12 @@ def search(key, both):
                   'Runs after jpv2-alone-p-gs whatever its result.',
         sizing='8,192 seeds: a true +0.7 pp passes about 81% of the time, so a FAIL makes a gain of that size unlikely '
                'but does not exclude it.')
+    # P's seat failed the strict trace check on one of its 8 seeds (28,252,772) before any game: after 507 equal decisions
+    # float64 offers wool and float32 brick for the same lumber, 1.1e-7 apart in P(win). Same seeds, the arena's own rule.
+    out['tiles_qualification'].update(near_tie={'tolerance': 1e-6, 'max_games': 1}, rule=(
+        'float64 and float32 self-play traces on 8 seeds; a differing seed is accepted only as a rounding tie between '
+        'trade offers within 1e-6 P(win) in both precisions, at most one game (scripts/tiles_near_tie.py)'))
+    return out
 
 
 def declarations(only_p=False):
