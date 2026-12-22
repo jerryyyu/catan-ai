@@ -294,6 +294,17 @@ def test_monopoly_lower_bounds_from_public_history():
     assert low[1][Resource.ORE] == 1 and low[2] == {r: 0 for r in Resource}
 
 
+def test_the_ladder_fallback_snapshot_proves_no_opponent_card():
+    """A non-strict ladder decision whose event stream fails sees one ``openhex_hands`` event: our exact hand and
+    handSize / 5 of every resource per opponent. Those estimates are not proof, so Monopoly counts nothing there."""
+    deltas = [{'ore': 2}, {r.value: 1.2 for r in Resource}, {r.value: .6 for r in Resource}, {}]
+    event = {'seat': 0, 'action': {'type': 'openhex_hands'}, 'counts': [2, 6, 3, 0], 'resource_deltas': deltas}
+    own = {r: 2 * (r == Resource.ORE) for r in Resource}
+    players = [SimpleNamespace(resources=own if s == 0 else None, resource_count=n) for s, n in enumerate((2, 6, 3, 0))]
+    low = cd.monopoly_lower_bounds(SimpleNamespace(seat=0, events=(event,), players=players))
+    assert low[0] == own and all(n == 0 for hand in low[1:] for n in hand.values())
+
+
 def test_closer_never_acts_on_non_winnable_states():
     game, seat = _settled_state()
     _hand(game, seat, grain=1, ore=1)
