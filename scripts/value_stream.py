@@ -18,9 +18,19 @@ Optional, stream-only arm keys (absent: the recipe above, unchanged):
   no auxiliary loss. The loss is BCE(win) + sum of w x aux, each term weighted by the row weight. The checkpoint's
   ``state`` stays the win net alone (serving format and ``tiles_v3.py export`` unchanged); the heads are saved
   beside it as ``aux_state``.
+* ``aux_init`` (``"init"``, with ``aux`` and ``init_from: init``): the auxiliary heads start from the init
+  checkpoint's ``aux_state`` instead of fresh (the init must carry heads trained under the same ``aux`` block);
+  without it the heads start fresh, as before.
 * ``seat_weight`` (D, our-seat weighting): ``{"ours": a, "other": b, "roots": {root: "ours" | "other" | "bot"},
   "bot_ours": [codes]}`` multiplies each row's root weight by ``a`` or ``b``. ``bot``: the row's ``bot`` column
   decides (codes in ``bot_ours`` are ours); every trained root must be named.
+
+Reported, never used for training or selection (the receipt's ``stream.row_shares`` and
+``stream.validation_strata``): per root and producer lineup / seat type, the fit and validation row counts after the
+masks (validation games, stride, dedup); and the selection-validation rows split by lineup (the root declaration's
+``lineups`` names, ``none`` without a lineup column), by lineup x seat type (``bot`` column: ours / gs /
+catanrl), by root and by root x lineup, each with rows, games, realised win rate and, for the init net (warm arms: scored once before the first
+step) and each epoch's net, mean prediction, log loss, Brier and AUC.
 
 ``--require-all-rows`` (or ``require_all_rows: true`` in the declaration or the arm) refuses ``sample``,
 ``--max-rows``, ``--max-shards``, a stride above 1 and dedup, and the receipt proves per root that
@@ -41,7 +51,8 @@ import value_arms as va  # noqa: E402
 from artifact_guard import producer_provenance as provenance, publish  # noqa: E402
 from train_value_v2 import make_optimizer, symmetry_index  # noqa: E402
 
-STREAM_KEYS = ('require_all_rows', 'aux', 'seat_weight')
+STREAM_KEYS = ('require_all_rows', 'aux', 'seat_weight', 'aux_init')
+BOT_LABELS = ('ours', 'gs', 'catanrl')   # onpolicy_rows.LABELS (producer bot codes 0, 1, 2)
 AUX_KEYS = {'margin': {'weight', 'scale'}, 'rank': {'weight'}}
 RANKS = 4
 STD_CHUNK = 100_000   # arch_bakeoff.standardization's chunk: equal chunks give equal float64 sums
@@ -91,6 +102,9 @@ def check_options(spec, names):
         for head, opt in aux.items():
             if set(opt) != AUX_KEYS[head] or not float(opt['weight']) > 0 or float(opt.get('scale', 1)) <= 0:
                 raise ValueError(f'aux.{head} needs exactly {sorted(AUX_KEYS[head])} with positive values')
+    if spec.get('aux_init') is not None:
+        if spec['aux_init'] != 'init' or aux is None or spec.get('init_from') != 'init':
+            raise ValueError('aux_init must be "init", with aux and init_from: init')
     sw = spec.get('seat_weight')
     if sw is not None:
         if set(sw) - {'ours', 'other', 'roots', 'bot_ours'} or not all(float(sw[k]) > 0 for k in ('ours', 'other')):
@@ -139,6 +153,71 @@ def make_aux(torch, d, aux):
     return heads
 
 
+def init_aux_heads(heads, reference, aux):
+    """``aux_init: init``: load the init checkpoint's auxiliary heads (same ``aux`` block, same shapes) or refuse."""
+    if reference is None or not reference.get('aux_state') or reference.get('aux') != aux:
+        raise ValueError('aux_init: the init checkpoint carries no auxiliary heads trained under this aux block')
+    heads.load_state_dict(reference['aux_state'])   # strict: same heads, same shapes
+
+
+def strata(labels, y, game, preds):
+    """{label: rows, games, realised, and per net mean prediction / log loss / Brier / AUC} (descriptive)."""
+    out = {}
+    for lab in sorted(set(labels.tolist())):
+        m = labels == lab
+        ym = y[m]
+        both = 0 < ym.sum() < len(ym)
+        out[str(lab)] = {'rows': int(m.sum()), 'games': int(len(np.unique(game[m]))), 'realised': float(ym.mean()),
+                         **{role: {'mean_pred': float(p[m].mean()), 'log_loss': ab.log_loss(p[m], ym),
+                                   'brier': float(((p[m] - ym) ** 2).mean()),
+                                   'auc': ab.fast_auc(p[m], ym) if both else None}
+                            for role, p in preds.items()}}
+    return out
+
+
+def lineup_names(cfg, name):
+    """The producer lineup names of a root (its declaration's ``lineups`` keys, in code order; [] without)."""
+    decl = json.loads((rs.ROOT / 'experiments' / rs.declared_roots(cfg)[name]['declaration']).read_text())
+    return list(decl.get('lineups') or {})
+
+
+def lineup_labels(cfg, roots, lineup):
+    """Lineup name per row from (root name, lineup code) arrays ('none': no lineup column or an unknown code)."""
+    names = {r: lineup_names(cfg, r) for r in set(roots.tolist())}
+    return np.asarray([names[r][c] if c < len(names[r]) else 'none' for r, c in zip(roots, lineup.astype(int))],
+                      object)
+
+
+def bot_labels(bot):
+    return np.asarray([BOT_LABELS[b] if 0 <= b < len(BOT_LABELS) else 'none' for b in bot.astype(int)], object)
+
+
+def row_shares(cfg, counts):
+    """Per root and pooled over roots: fit / validation rows per lineup and per lineup/seat type after the masks."""
+    per_root, pooled = {}, {}
+    for root, cells in counts.items():
+        names = lineup_names(cfg, root)
+        rows = {}
+        for (code, bot), (fit, val) in sorted(cells.items()):
+            lu = names[code] if 0 <= code < len(names) else 'none'
+            bt = BOT_LABELS[bot] if 0 <= bot < len(BOT_LABELS) else 'none'
+            for key in (lu, f'{lu}/{bt}'):
+                c = rows.setdefault(key, [0, 0])
+                c[0], c[1] = c[0] + fit, c[1] + val
+            for key in (lu, f'{lu}/{bt}'):
+                c = pooled.setdefault(key, [0, 0])
+                c[0], c[1] = c[0] + fit, c[1] + val
+        per_root[root] = _shares(rows)
+    return {'by_root': per_root, 'pooled': _shares(pooled)}
+
+
+def _shares(rows):
+    tf = sum(v[0] for k, v in rows.items() if '/' not in k)
+    tv = sum(v[1] for k, v in rows.items() if '/' not in k)
+    return {k: {'fit': f, 'validation': v, 'fit_share': f / max(1, tf), 'validation_share': v / max(1, tv)}
+            for k, (f, v) in rows.items()}
+
+
 def aux_loss(torch, heads, aux, pooled, margin, rank, w):
     """(sum of weighted auxiliary losses, {head: (loss sum, weight sum)}) over the rows that carry targets."""
     F = torch.nn.functional
@@ -183,7 +262,8 @@ class Prepass:
     def __init__(self, cfg, names, view, compact, scratch):
         self.cfg, self.view, self.compact, self.scratch = cfg, view, compact, scratch
         self.int_mask = {}
-        self.val = {k: [] for k in ('x', 'y', 'game', 'seat', 'lineup', 'root')}
+        self.val = {k: [] for k in ('x', 'y', 'game', 'seat', 'lineup', 'bot', 'root')}
+        self.counts = {n: {} for n in names}   # root -> {(lineup code, bot code): [fit rows, validation rows]}
         self.n, self.s, self.ss, self.pending, self.pending_n = 0, None, None, [], 0
         self.texts = {n: [] for n in names}
         self.digests = {n: [] for n in names}
@@ -203,8 +283,18 @@ class Prepass:
             for k, v in (('x', x[sel]), ('y', arrays['y'][sel]), ('game', arrays['game'][sel]),
                          ('seat', arrays.get('seat', np.full(len(sel), -1))[sel]),
                          ('lineup', arrays.get('lineup', np.full(len(sel), 255))[sel]),
+                         ('bot', arrays.get('bot', np.full(len(sel), -1))[sel]),
                          ('root', np.full(int(sel.sum()), plan.root, object))):
                 self.val[k].append(v)
+        n = len(arrays['y'])
+        lu = arrays.get('lineup', np.full(n, 255)).astype(np.int64)
+        bt = arrays.get('bot', np.full(n, -1)).astype(np.int64)
+        cells = self.counts[plan.root]
+        for mask, i in ((plan.fit, 0), (plan.val, 1)):
+            if mask.any():
+                pairs, k = np.unique(np.stack([lu[mask], bt[mask]], 1), axis=0, return_counts=True)
+                for (a, b), c in zip(pairs.tolist(), k.tolist()):
+                    cells.setdefault((a, b), [0, 0])[i] += c
         if self.scratch:
             self._sums(x[plan.fit])
         root = plan.root
@@ -324,6 +414,15 @@ def train_stream(args, cfg):
     else:
         mean, sd = pre.standardization(torch, perms_cpu)
     net = net.to(device)
+    val_root = np.concatenate(pre.val['root'])
+    val_game = np.concatenate(pre.val['game']).astype(np.int64)
+    val_lu = lineup_labels(view_cfg, val_root, np.concatenate(pre.val['lineup']))
+    val_lb = np.asarray([f'{a}/{b}' for a, b in zip(val_lu, bot_labels(np.concatenate(pre.val['bot'])))], object)
+    val_key = np.asarray([f'{r}:{g}' for r, g in zip(val_root, val_game)], object)
+    val_rl = np.asarray([f'{r}/{lu}' for r, lu in zip(val_root, val_lu)], object)
+    p_init = None
+    if reference is not None:   # the warm start's own net on the selection-validation rows (no step taken yet)
+        p_init = ab.score(torch, net, 'tiles', vx, np.arange(len(vy)), mean.to(device), sd.to(device), device)[0]
     parity = va.step0_parity(torch, view_cfg, reference, net, args.runs, device) if spec.get('grow') else None
     groups = args.stream_groups or rs.group_count(plans, args.buffer_rows)
     schedule = [rs.plan_epoch(plans, names, groups, common['seed'], e, not args.no_group_shuffle)
@@ -335,7 +434,10 @@ def train_stream(args, cfg):
     aux = spec.get('aux')
     heads, pooled = None, {}
     if aux:
-        heads = make_aux(torch, net.norm.normalized_shape[0], aux).to(device)
+        heads = make_aux(torch, net.norm.normalized_shape[0], aux)
+        if spec.get('aux_init'):
+            init_aux_heads(heads, reference, aux)
+        heads = heads.to(device)
         net.norm.register_forward_hook(lambda _m, _i, out: pooled.__setitem__('h', out))
         opt, sched = make_optimizer(torch, torch.nn.ModuleList([net, heads]), common, steps)
     else:
@@ -349,6 +451,7 @@ def train_stream(args, cfg):
                       'selection_val_rows': len(vy), 'epochs': epochs, 'roots': names, 'groups': groups,
                       'scan_seconds': round(scan_s, 1)}), flush=True)
     best, history, coverage, timing = None, [], [], {'load_s': 0., 'train_s': 0., 'rows': 0}
+    strat = []
     max_group_rows = 0
     for epoch, plan_groups in enumerate(schedule):
         net.train()
@@ -405,6 +508,11 @@ def train_stream(args, cfg):
         entry = {'epoch': epoch, 'train_loss': loss_sum / w_sum, 'val_bce': ab.log_loss(p, vy),
                  'val_auc': ab.fast_auc(p, vy), 'seconds': time.monotonic() - started,
                  **({'train_aux': {k: a / b for k, (a, b) in sorted(aux_sums.items())}} if aux else {})}
+        preds = {'net': p, **({'init': p_init} if p_init is not None else {})}
+        strat.append({'epoch': epoch, 'by_lineup': strata(val_lu, vy, val_key, preds),
+                      'by_lineup_seat': strata(val_lb, vy, val_key, preds),
+                      'by_root': strata(val_root, vy, val_key, preds),
+                      'by_root_lineup': strata(val_rl, vy, val_key, preds)})
         history.append(entry)
         print(json.dumps({**entry, 'visited_digest': proof['visited_digest']}), flush=True)
         if best is None or entry['val_bce'] < best[0]:
@@ -422,6 +530,9 @@ def train_stream(args, cfg):
               'shuffle': 'per-root seeded shard permutation dealt round-robin into K groups, seeded group order, '
                          'torch.randperm over each group buffer (row_stream module docstring)',
               'pins': pins, 'rows': rs.per_root_counts(plans), 'coverage': coverage,
+              'row_shares': row_shares(view_cfg, pre.counts),
+              'validation_strata': {'init': 'the init checkpoint before any step' if p_init is not None else None,
+                                    'net': 'the net after each epoch', 'epochs': strat},
               'scan_passes_s': passes, 'scan_s': scan_s, 'load_s': timing['load_s'], 'train_s': timing['train_s'],
               'rows_per_s': timing['rows'] / max(1e-9, timing['load_s'] + timing['train_s']),
               'train_rows_per_s': timing['rows'] / max(1e-9, timing['train_s'])}
@@ -429,12 +540,13 @@ def train_stream(args, cfg):
     publish(path, lambda tmp: torch.save({
         'arm': 'tiles', 'value_arm': args.arm, **({'encoder': 'v3'} if encoder_of(spec) == 'v3' else {}),
         'state': best[2], **({'aux': aux, 'aux_state': best[3]} if aux else {}),
-        **({'seat_weight': spec['seat_weight']} if spec.get('seat_weight') else {}), 'mean': mean, 'sd': sd, 'size': size, 'epoch': best[1], 'val_bce': best[0],
+        **({'seat_weight': spec['seat_weight']} if spec.get('seat_weight') else {}),
+        **({'aux_init': spec['aux_init']} if spec.get('aux_init') else {}), 'mean': mean, 'sd': sd, 'size': size, 'epoch': best[1], 'val_bce': best[0],
         'config': cfg, 'train': ident, 'params': params, 'smoke': smoke,
         'init_from_sha256': va.init_sha256(cfg, spec) if reference is not None else None,
         'step0_parity': parity, 'peak_rss_bytes': va.peak_rss(), 'stream': stream,
         'provenance': provenance(), **storage}, tmp))
-    return {'arm': args.arm, **{k: spec[k] for k in ('aux', 'seat_weight') if spec.get(k)}, 'fit_rows': n_fit, 'selection_val_rows': len(vy), 'chosen_epoch': best[1],
+    return {'arm': args.arm, **{k: spec[k] for k in ('aux', 'seat_weight', 'aux_init') if spec.get(k)}, 'fit_rows': n_fit, 'selection_val_rows': len(vy), 'chosen_epoch': best[1],
             'chosen_val_bce': best[0], 'history': history, 'params': params, 'device': str(device), 'smoke': smoke,
             'train': ident, 'model_sha256': va.sha256(path), 'seconds': time.monotonic() - started,
             'step0_parity': parity, 'peak_rss_bytes': va.peak_rss(), 'stream': stream,
