@@ -10,7 +10,7 @@ Every ``value_size`` mode works with sizes C and B through this file:
     value_corner.py train --dir WORK --name c16 --rows 16000000 --nets C:0.0014 B:0.0014 --standardization C02V.npz
     value_corner.py score --dir WORK --name c16 --standardization C02V.npz
     value_corner.py contested --dir WORK            # the contested flags of every test row, from inputs alone
-    value_corner.py compare --dir WORK --name c16 --against a16      # C and B against the size run's S and M
+    value_corner.py compare --dir WORK --name c16 --against a16      # C and B against S and M; one run may hold all four
 """
 import hashlib
 import json
@@ -180,6 +180,8 @@ def compare(args):
     for z, sizes in ((a, 'SML'), (b, 'CB')):
         for size in sizes:
             got = [k for k in z.files if k.startswith(f'net:{size}_')]
+            if size == 'L' and not got:                             # L is context, not part of the bar
+                continue
             if len(got) != 1:
                 raise SystemExit(f'expected one {size} net, found {got}')
             v = z[got[0]].astype(np.float64)
@@ -193,7 +195,7 @@ def compare(args):
             **{f'turn {lo}-{hi if hi < 10 ** 6 else ""}': (turn >= lo) & (turn < hi) for lo, hi in vs.PHASES}}
     cuts = {k: m for k, m in cuts.items() if m.any()}
     gain = {f'{p} over {q}': {k: vs.boot((loss[q] - loss[p])[m], game[m]) for k, m in cuts.items()}
-            for p, q in ('CS', 'BS', 'CM', 'BM', 'BC', 'MS', 'LS')}
+            for p, q in ('CS', 'BS', 'CM', 'BM', 'BC', 'MS', 'LS') if p in loss}
     best = min('CB', key=lambda k: loss[k].mean())
     g, hot = gain[f'{best} over S']['all'], gain[f'{best} over S'].get('contested')
     bar = {'better corner net': best,

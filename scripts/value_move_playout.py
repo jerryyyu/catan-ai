@@ -34,6 +34,7 @@ def load_net(path, torch, dev):
     import value_size as vs
     path = Path(path)
     if path.suffix == '.pt':
+        import value_corner  # noqa: F401  (registers the corner sizes C and B)
         ck = torch.load(path, map_location='cpu', weights_only=False)
         net = vs.make_net(torch, ck['size'])
         net.load_state_dict(ck['state'])
