@@ -1,0 +1,90 @@
+{
+ "name": "loop-c02-c02p",
+ "status": "ready",
+ "stage": "Polish (arm P): c02v with everything but its last transformer layer frozen, 8 passes over the R20 games.",
+ "producer": "scripts/value_arms.py --stream (value_stream optional arm keys aux / aux_init)",
+ "encoder": "v3",
+ "init": {
+  "arm": "c02v",
+  "declaration": "valtargets/c02v.json",
+  "pt": "vt-c02v/c02v.pt",
+  "pt_sha256": "f03760be3999f766f66f74c556c95c38580f15423678d6204b55f39633aa4361"
+ },
+ "init_note": "c02v, the value net of Release 22 (#639). The trainer refuses other bytes.",
+ "roots": {
+  "r20_500k_ultra": {
+   "shards": "value-data-r20-500k-ultra",
+   "declaration": "value-data-r20-500k.json",
+   "host": "ultra",
+   "pin": {
+    "done_sha256": "a16cbde83665a74fe117fb3c1e56aeaa6e5d9adfcc24d027c01d6a65c30b23c2"
+   }
+  },
+  "r20_500k_mini": {
+   "shards": "value-data-r20-500k-mini",
+   "declaration": "value-data-r20-500k.json",
+   "host": "mini",
+   "pin": {
+    "done_sha256": "468cee17005e35ff951f7dff687a8db5cf03370922833293ba6fa6f9a566e882"
+   }
+  }
+ },
+ "new_root": null,
+ "selection": [
+  "r20_500k_ultra",
+  "r20_500k_mini"
+ ],
+ "selection_note": "The last 5,000 training games of each R20 root, as for c02v: c02v never trained on them and neither do these arms. They are used to choose between passes. The R20 test games (25,000) are used only for the final offline check.",
+ "storage": "compact-u8f16",
+ "streaming": {
+  "loader": "shard-streaming, every row, shuffled within a window of 2,000,000 rows",
+  "rows": "every row (no subsampling)"
+ },
+ "common": {
+  "optimizer": "adamw",
+  "learning_rate": 0.0003,
+  "weight_decay": 0.01,
+  "schedule": "cosine",
+  "warmup_fraction": 0.03,
+  "epochs": 8,
+  "batch": 4096,
+  "augment": "one of the 12 hex symmetries per row per batch (encoding_v3.symmetry_permutations)",
+  "validation_games": 5000,
+  "epoch_selection": "passes 6, 7 and 8 are kept; experiments/valtargets/second-pass.json chooses",
+  "seed": 1
+ },
+ "arms": {
+  "c02p": {
+   "purpose": "a Sheng Ji-style polish of the readout",
+   "encoder": "v3",
+   "init_from": "init",
+   "data": "all roots + new_root",
+   "aux": {
+    "margin": {
+     "weight": 0.5,
+     "scale": 5.0
+    },
+    "rank": {
+     "weight": 0.25
+    }
+   },
+   "aux_init": "init",
+   "freeze_layers": 3,
+   "keep_epochs": [
+    6,
+    7,
+    8
+   ]
+  }
+ },
+ "launch": {
+  "host": "Ultra (MPS)",
+  "command": "nice -n 10 uv run -q --group native --with numpy --with torch==2.15.0 python scripts/value_arms.py --config experiments/valtargets/c02p.json --arm c02p --runs ~/catan-rank/runs --out ~/catan-rank/runs/vt-c02p --device mps --stream --require-all-rows --buffer-rows 2000000 --prefetch --save-groups 4 --read-workers 8 --view-workers 16",
+  "runner": "scripts/value_pass_ultra.sh"
+ },
+ "decision": "experiments/valtargets/second-pass.json",
+ "note": "Weights stay local; only metadata and sha256 are committed.",
+ "recipe_note": "From Sheng Ji's polish: one cosine over 8 passes from 3e-4, weight decay 0.01, batch 4,096. Their held-out loss was worse than the input for five passes and better from pass 6, so no early stop.",
+ "freeze_note": "Trains the last transformer layer (132,480 weights), the final norm (256), the win head (129) and the two auxiliary heads. The last layer decides what the pooled token reads from the 24 board tokens, which makes it our nearest match to Sheng Ji's readout; norm and head alone (385 weights) were already refitted for no gain. Only the last layer, not two: that keeps the features fixed and leaves time for 8 passes.",
+ "same_as": "valtargets/c02v.json: same R20 roots, validation games, batch, 12-fold symmetry and heads."
+}
