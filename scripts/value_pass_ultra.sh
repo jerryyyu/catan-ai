@@ -12,7 +12,7 @@ RULE=experiments/valtargets/second-pass.json
 C02V=f03760be3999f766f66f74c556c95c38580f15423678d6204b55f39633aa4361
 NEED_GIB=${NEED_GIB:-34}      # c02v used 24 GiB (48 free at the start, 24 at the lowest, 2026-12-21); plus the 8 GiB floor and 2
 FLOOR_GIB=${FLOOR_GIB:-8}     # Jerry's guard for these runs: three readings in a row below it, 20 s apart
-DISK_GIB=${DISK_GIB:-60}
+DISK_GIB=${DISK_GIB:-60}; DISK_FLOOR_GIB=${DISK_FLOOR_GIB:-40}   # as c02v's queue
 DEVICE=${DEVICE:-mps}; F1_WORKERS=${F1_WORKERS:-24}; SMOKE=${SMOKE:-}
 export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1
 PY=${PY:-"uv run -q --group native --with numpy --with torch==2.15.0 python"}
@@ -42,7 +42,7 @@ train() {   # arm: 0 done; waits for memory, watches it, resumes after a memory 
       m=$(free_gib); n=$((n + 1)); [ "$m" -lt $lowest ] && lowest=$m
       if [ "$m" -lt "$FLOOR_GIB" ]; then low=$((low + 1)); else low=0; fi
       [ $((n % 30)) -eq 1 ] && say "$arm memory: free $m GiB, lowest $lowest"
-      if [ $low -ge 3 ] || [ "$(disk_gib)" -lt 40 ]; then
+      if [ $low -ge 3 ] || [ "$(disk_gib)" -lt "$DISK_FLOOR_GIB" ]; then
         say "GUARD $arm: free $m GiB, disk $(disk_gib) GiB; stopping its own processes"
         for p in $(tree $pid) $pid; do kill -TERM "$p" 2>/dev/null; done
         break
