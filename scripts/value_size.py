@@ -273,7 +273,7 @@ def train(args):
     lam = lambda t: (t + 1) / warm if t < warm else .5 * (1 + math.cos(math.pi * min(1., (t - warm) / max(1, steps - warm))))  # noqa: E731
     opts = {s: torch.optim.AdamW(n.parameters(), lr=spec[s], weight_decay=.05, fused=True) for s, n in nets.items()}
     val = [np.concatenate(c) for c in zip(*[load_shard(shard_path(args, *v))[:5] for v in order['val']])]
-    vi = np.sort(np.random.default_rng(0).choice(len(val[2]), 60_000, replace=False))
+    vi = np.sort(np.random.default_rng(0).choice(len(val[2]), args.val_rows, replace=False))
 
     def validate():
         rec = {}
@@ -461,14 +461,14 @@ def report(args):
 def choose(args):
     """The validation-best rate of each size in a finished run, as ``--nets`` arguments."""
     h = json.loads((Path(args.dir) / 'runs' / args.name / 'DONE.json').read_text())['history'][-1]['val']
-    print(' '.join(min((k for k in h if k.startswith(z)), key=h.get) for z in 'SML' if any(k.startswith(z) for k in h)))
+    print(' '.join(min((k for k in h if k.startswith(z)), key=h.get) for z in SIZES if any(k.startswith(z) for k in h)))
 
 
 def rates(args):
     """Each size's rate from the Mini search (``--search``: its last validation losses) and half of it."""
     val = json.loads(Path(args.search).read_text())['val']
     out = []
-    for size in SIZES:
+    for size in 'SML':
         lr = float(min((k for k in val if k.startswith(size)), key=val.get).split(':')[1])
         out += [f'{size}:{lr:g}', f'{size}:{lr / 2:g}']
     print(' '.join(out))
@@ -482,9 +482,9 @@ def go(args):
     sys.exit(0 if best >= .0005 else 3)
 
 
-if __name__ == '__main__':
+def main(extra=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('mode', choices=('order', 'train', 'check', 'score', 'report', 'rates', 'choose', 'go'))
+    p.add_argument('mode', choices=('order', 'train', 'check', 'score', 'report', 'rates', 'choose', 'go', *(extra or {})))
     p.add_argument('--dir')
     p.add_argument('--name')
     p.add_argument('--runs', default='~/catan-rank/runs', help='folder of the shard roots')
@@ -495,11 +495,13 @@ if __name__ == '__main__':
     p.add_argument('--search', default=str(ROOT / 'experiments' / 'valtargets' / 'value-size-rates.json'),
                    help='rates: the Mini search result')
     p.add_argument('--export', help='score: this exported npz instead of the run\'s nets')
+    p.add_argument('--against', help='value_corner compare: the size run')
     p.add_argument('--reference', help="report: another run's scores.npz, one net (c02v)")
     p.add_argument('--device', default='mps')
     p.add_argument('--seed', type=int, default=0)
     p.add_argument('--workers', type=int, default=2)
     p.add_argument('--marks', type=int, default=100, help='steps between validations')
+    p.add_argument('--val-rows', type=int, default=60_000, help='rows per validation')
     p.add_argument('--group', type=int, default=8, help='shards shuffled together')
     p.add_argument('--micro', type=int, default=1024)
     p.add_argument('--save-groups', type=int, default=2)
@@ -507,4 +509,8 @@ if __name__ == '__main__':
     p.add_argument('--low', choices=('stop', 'wait'), default='stop')
     a = p.parse_args()
     {'order': make_order, 'train': train, 'check': check, 'score': score, 'report': report, 'rates': rates, 'choose': choose,
-     'go': go}[a.mode](a)
+     'go': go, **(extra or {})}[a.mode](a)
+
+
+if __name__ == '__main__':
+    main()

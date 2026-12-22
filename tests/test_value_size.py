@@ -72,11 +72,6 @@ def test_resume_is_exact(tmp_path, monkeypatch):
                 parts = [vs.load_shard(vs.shard_path(self.args, *s)) for s in self.shards[i:i + k]]
                 yield [np.concatenate([p[j] for p in parts]) for j in range(5)]
     monkeypatch.setattr(vs, 'Feed', Local)
-    orig = np.random.default_rng
-
-    class Small:
-        def choice(self, n, k, replace):
-            return orig(0).choice(n, 200, replace=False)
     order = {'train': [['new' if i % 2 else 'old', s] for i, s in enumerate(stems)], 'val': [['new', 's7'], ['new', 's6']]}
     out = {}
     for work in ('whole', 'split'):
@@ -84,9 +79,8 @@ def test_resume_is_exact(tmp_path, monkeypatch):
         d.mkdir()
         (d / 'order.json').write_text(json.dumps(order))
         a = SimpleNamespace(dir=d, name='r', runs=str(tmp_path), rows=512 * 18, nets=['S:0.001'], seed=0, group=2, micro=256,
-                            save_groups=1, min_free_gb=1., low='stop', standardization=std, device='cpu', workers=0, marks=6)
+                            save_groups=1, min_free_gb=1., low='stop', standardization=std, device='cpu', workers=0, marks=6, val_rows=200)
         with monkeypatch.context() as m:
-            m.setattr(np.random, 'default_rng', lambda *_: Small())
             if work == 'split':
                 calls = {'n': 0}
                 real = vs.os.replace
