@@ -125,7 +125,7 @@ def gap(np, a, b, key, phase=None):
     total, size = np.bincount(at, d), np.bincount(at)
     mean, n = total.sum() / size.sum(), len(size)
     se = np.sqrt(((total - mean * size) ** 2).sum() * n / (n - 1)) / size.sum()
-    return [round(float(v), 5) for v in (mean, mean - 1.96 * se, mean + 1.96 * se)]
+    return [float(v) for v in (mean, mean - 1.96 * se, mean + 1.96 * se)]   # unrounded: some callers decide on these
 
 
 def latency(torch, np, nets, served, row, reps=400):

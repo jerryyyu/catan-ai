@@ -219,3 +219,10 @@ def test_the_training_receipt_must_match_everything_it_names(a_round, field):
     (run / 'log.json').write_text(json.dumps({**log, field: 'other'}))
     with pytest.raises(ValueError, match=field):
         policy.trained_round(np, run, plan, held_files)
+
+
+def test_the_held_out_bound_is_not_rounded_before_it_decides():
+    import joint_pv_heads as heads
+    rows = {'game': np.arange(1000), 'w': np.full(1000, -4e-6)}
+    low = heads.gap(np, rows, {'w': np.zeros(1000)}, 'w')[1]
+    assert low < 0 and round(low, 5) == 0
