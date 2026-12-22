@@ -78,6 +78,7 @@ def main(argv=None):
     ap.add_argument('--out', type=Path)
     ap.add_argument('--workers', type=int, default=5)
     ap.add_argument('--read', type=Path)
+    ap.add_argument('--only', nargs='+', help='play only these arms now (the rest on a later run)')
     args = ap.parse_args(argv)
     if args.read:
         print(json.dumps(read(args.read), indent=1))
@@ -88,7 +89,8 @@ def main(argv=None):
     if args.out.exists():
         done = {(r['arm'], r['seed'], r['rotation']) for r in map(json.loads, args.out.read_text().splitlines())}
     tasks = [(arm, spec, seed, rot) for seed in range(first, first + count) for rot in range(4)
-             for arm, spec in config['arms'].items() if (arm, seed, rot) not in done]
+             for arm, spec in config['arms'].items()
+             if (arm, seed, rot) not in done and (not args.only or arm in args.only)]
     t0 = time.time()
     with concurrent.futures.ProcessPoolExecutor(args.workers, multiprocessing.get_context('spawn')) as pool, \
             args.out.open('a') as f:
