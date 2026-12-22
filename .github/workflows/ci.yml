@@ -10,7 +10,15 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Two pytest workers per engine. Keep numeric libraries from spawning a
+# second set of workers inside each test process.
+env:
+  OPENBLAS_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+  NUMEXPR_NUM_THREADS: "1"
 
 jobs:
   python:
@@ -24,11 +32,19 @@ jobs:
         with:
           enable-cache: true
       - name: Install
-        run: uv sync --dev
+        run: uv sync --locked --dev --group ci
       - name: Lint
-        run: uv run --with ruff ruff check src tests scripts
+        run: uv run --no-sync ruff check src tests scripts
+      # A test file must collect on its own (pytest tests/test_x.py), not only after
+      # another module has put the repository root on sys.path. Exit 5 (no tests
+      # collected) passes: every test skipped at import (no torch, no local weights).
+      - name: Every test file collects standalone
+        run: |
+          ls tests/test_*.py | xargs -P 4 -n 1 sh -c '
+            out=$(uv run --no-sync pytest --collect-only -q -p no:cacheprovider "$1" 2>&1); rc=$?
+            [ "$rc" -eq 0 ] || [ "$rc" -eq 5 ] || { echo "::error file=$1::does not collect standalone (pytest exit $rc)"; echo "$out" | tail -25; exit 1; }' collect
       - name: Tests (pure Python engine)
-        run: CATAN_ENGINE=python uv run pytest -q -p no:cacheprovider
+        run: CATAN_ENGINE=python uv run --no-sync pytest -q -n 2 --dist loadfile --max-worker-restart=0 --durations=20 -p no:cacheprovider
 
   native:
     runs-on: ubuntu-latest
@@ -41,11 +57,11 @@ jobs:
         with:
           enable-cache: true
       - name: Install
-        run: uv sync --dev --group native
+        run: uv sync --locked --dev --group ci --group native
       - name: Build Cython extensions
-        run: uv run --group native python scripts/build_native.py build_ext --inplace
+        run: uv run --no-sync python scripts/build_native.py build_ext --inplace
       - name: Tests (forced Cython engine; refuses to fall back)
-        run: CATAN_ENGINE=cython uv run pytest -q -p no:cacheprovider
+        run: CATAN_ENGINE=cython uv run --no-sync pytest -q -n 2 --dist loadfile --max-worker-restart=0 --durations=20 -p no:cacheprovider
 
   e2e:
     runs-on: ubuntu-latest
@@ -67,7 +83,7 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - name: Install
         run: |
-          (cd .. && uv sync --dev)
+          (cd .. && uv sync --locked --dev)
           npm ci
       - name: Browser tests (build, then Playwright against the local test server)
         run: npm run test:e2e
