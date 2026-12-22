@@ -25,6 +25,23 @@ submit the same actions and may not reimplement legality.
   ports, and bonus scoring as engine semantics with tests before teaching bots to
   use them.
 
+## Starting experiments
+
+Adopted by Jerry on 2026-12-22, with the reasons and the ten-run check in `docs/PROCESS_LOG.md`.
+
+- **Small tests on the Mini start without review.** Codex reviews a run that decides a result (a gated screen, a
+  promotion, data or weights others will build on), uses Ultra, spends money, or is public.
+- **Run it once on tiny data before asking for review:** the real scripts from first step to final report, on inputs
+  that cannot reveal the outcome. Say in the ask that it passed.
+- **A reviewed run starts on Codex's PASS at an exact pushed commit** plus the tests that cover the change, passed on
+  the host. It does not wait for hosted CI or a merge, and runs from its own clone at that commit. Merges, promotions
+  and releases still need full CI.
+- **Main is not frozen for queued runs.** Leave `--main` and `--contract` unset in `scripts/screen_launch.py`. If a
+  merge changes something the run depends on, stop the run or rebase it; that is the owner's call.
+- **Reuse the shared launcher, arena and trainers.** A new runner needs a stated reason in its PR.
+- **Ask once.** One request covers the outcomes you expect, with the rule that chooses between them written first.
+- **Every limit names its source:** a real setting or a measured run.
+
 ## Agent bus
 
 `agent-bus` is the local signaling channel between the Claude author and the
