@@ -29,7 +29,7 @@ mkdir -p "$OUT"
 train() {   # arm: 0 done; waits for memory, watches it, resumes after a memory stop
   local arm=$1 cfg=experiments/valtargets/$1.json dir=$RUNS/vt-$1 pid low lowest n m p rc try=0
   while [ ! -e "$dir/DONE.json" ]; do
-    try=$((try + 1)); [ $try -le 4 ] || die "$arm stopped for memory three times"
+    try=$((try + 1)); [ $try -le 4 ] || die "$arm stopped for memory four times"
     until [ "$(free_gib)" -ge "$NEED_GIB" ]; do say "$arm waits for $NEED_GIB GiB free, has $(free_gib)"; sleep 60; done
     [ "$(disk_gib)" -ge "$DISK_GIB" ] || die "under $DISK_GIB GiB of disk"
     say "START $arm (try $try, free $(free_gib) GiB)"
