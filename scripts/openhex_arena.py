@@ -107,9 +107,13 @@ CLOSER_V3_FACTORIES = ('make_r20_closer_seat', 'make_r20_dc_seat', 'make_r20_clo
 HEAD_BEAM_MODULE = 'plugin:scripts.vpto_head_beam:'
 HEAD_BEAM_FACTORIES = ('make_r20_head_full_cal_seat', 'make_r20_head_full_raw_seat', 'make_r20_head_noprior_seat',
                        'make_r20_head_prior_cal_seat')
+# Release 21's seat with one of u158's two jobs changed (scripts/r21_u158_ablation.py; the c01vm stem only). Admitted
+# exactly as the fast seat, on its own traces; both the head-beam arm and the closer/dc flags are sealed.
+ABLATION_MODULE = 'plugin:scripts.r21_u158_ablation:'
+ABLATION_FACTORIES = ('make_r21_no_nudge_seat', 'make_r21_head_proposes_seat')
 FAST_SEATS = {FAST_V3_MODULE: FAST_V3_FACTORY, RECORD_V3_MODULE: RECORD_V3_FACTORY, HEAD_V3_MODULE: HEAD_V3_FACTORY,
               TRADE_V3_MODULE: TRADE_V3_FACTORIES, HEAD_BEAM_MODULE: HEAD_BEAM_FACTORIES,
-              CLOSER_V3_MODULE: CLOSER_V3_FACTORIES}
+              CLOSER_V3_MODULE: CLOSER_V3_FACTORIES, ABLATION_MODULE: ABLATION_FACTORIES}
 
 
 def _fast_v3(spec: str) -> bool:
@@ -133,6 +137,17 @@ def _head_beam(spec: str) -> tuple[str, str] | None:
     if factory not in ARMS:
         raise AdmissionRefused(f'{spec}: unknown head-beam seat')
     return ARMS[factory]
+
+
+def _ablation(spec: str) -> dict | None:
+    """{beam, prior} of a Release 21 u158-ablation seat spec; None for any other spec."""
+    if not spec.startswith(ABLATION_MODULE):
+        return None
+    from scripts.r21_u158_ablation import ARMS
+    factory = spec[len(ABLATION_MODULE):].partition(':')[0]
+    if factory not in ARMS:
+        raise AdmissionRefused(f'{spec}: unknown u158-ablation seat')
+    return dict(zip(('beam', 'prior'), ARMS[factory]))
 
 
 def _trade_rules(spec: str) -> str | None:
@@ -170,6 +185,10 @@ def _swap_seat(spec: str) -> tuple[str, str] | None:
             from scripts.r20_closer_dc import STEM
             if stem != STEM:
                 raise AdmissionRefused(f'{spec}: the closer/dc seats serve Release 20 ({STEM}) only')
+        if module == ABLATION_MODULE:
+            from scripts.r21_u158_ablation import STEM
+            if stem != STEM:
+                raise AdmissionRefused(f'{spec}: the u158-ablation seats serve Release 21 ({STEM}) only')
         return stem, FACTORY_BASES['make_r16_vp_to_v3_seat']
     if not spec.startswith(SWAP_MODULE):
         return None
@@ -189,6 +208,10 @@ def _attested(policy: str):
     """The float32-attested seat of ``policy`` (an ``ours`` policy name or a value-swap seat spec)."""
     from catan_ai.arena_tiles import attest
     swap = _swap_seat(policy)
+    if swap and _ablation(policy):
+        import random
+        from scripts.r21_u158_ablation import make_ablation_planner
+        return make_ablation_planner(swap[0], random.Random(0), **_ablation(policy))   # fast attestation first
     if swap and _head_beam(policy):
         import random
         from scripts.vpto_head_beam import make_head_beam_planner
@@ -224,6 +247,9 @@ def _attested(policy: str):
 
 def _traces(policy: str, seed: int, games: int, dtype: str) -> list[str]:
     swap = _swap_seat(policy)
+    if swap and _ablation(policy):
+        from scripts.r21_u158_ablation import traces as ablation_traces
+        return ablation_traces(swap[0], seed, games, dtype, **_ablation(policy))
     if swap and _head_beam(policy):
         from scripts.vpto_head_beam import traces as head_beam_traces
         return head_beam_traces(swap[0], seed, games, dtype, *_head_beam(policy))
@@ -300,6 +326,11 @@ def near_tie(policy: str, seed: int, tolerance: float) -> dict:
     if _head_v3(policy):
         from scripts.vpto_head_prior import make_head_planner
         return probe(_swap_seat(policy)[0], seed, tolerance, make=make_head_planner)
+    if _ablation(policy):
+        import functools
+        from scripts.r21_u158_ablation import make_ablation_planner
+        return probe(_swap_seat(policy)[0], seed, tolerance,
+                     make=functools.partial(make_ablation_planner, **_ablation(policy)))
     if _head_beam(policy):
         import functools
         from scripts.vpto_head_beam import make_head_beam_planner
@@ -384,9 +415,9 @@ def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
                 identities[policy]['search_head_prior'] = dict(bot.search_head.identity)
             if _trade_rules(policy):
                 identities[policy]['trade_rules'] = bot.admission_identity()['trade_rules']
-            if _head_beam(policy):
+            if _head_beam(policy) or _ablation(policy):
                 identities[policy]['head_beam'] = bot.admission_identity()['head_beam']
-            if _closer_arm(policy):
+            if _closer_arm(policy) or _ablation(policy):
                 identities[policy]['closer_dc'] = bot.admission_identity()['closer_dc']
         except ValueError as exc:
             environ.pop(ENV, None)
