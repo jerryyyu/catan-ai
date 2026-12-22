@@ -1,0 +1,143 @@
+"""Joint policy + value network: action space, hidden-information boundary, value export and seat legality."""
+from pathlib import Path
+import random
+import sys
+
+import pytest
+
+np = pytest.importorskip('numpy')
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / 'scripts')]
+
+import joint_pv as jp  # noqa: E402
+from catan_ai.engine import RESOURCES, Game  # noqa: E402
+from catan_ai.observation import Observation  # noqa: E402
+
+
+def positions(seed, count=400, offers=False):
+    """Observations of one randomly played game (engine legality), with the live game."""
+    game, rng = Game.new(list('abcd'), seed), random.Random(seed)
+    for _ in range(count):
+        if game.winner is not None:
+            return
+        seat = game.current
+        view = Observation.from_game(game, seat)
+        yield game, view, seat
+        acts = view.legal_actions(seat)
+        busy = [a for a in acts if a['type'] != 'end_turn']
+        action = rng.choice(busy if busy and rng.random() < .8 else acts)
+        made = jp.options(view, seat)
+        trades = [a for a in made.values() if a['type'] == 'offer_trade']
+        if offers and trades and rng.random() < .3:
+            action = rng.choice(trades)
+        game.apply(seat, action)
+
+
+def test_every_legal_action_has_its_own_index():
+    seen = set()
+    for seed in range(12):
+        for _, view, seat in positions(seed, offers=True):
+            index = [jp.action_index(a, seat) for a in view.actions]
+            single = [a for a, i in zip(view.actions, index) if i is None]
+            assert all(a.get('card') == 'year_of_plenty' and len(a['resources']) == 1 for a in single)
+            index = [i for i in index if i is not None]
+            assert len(set(index)) == len(index) and all(0 <= i < jp.N_ACTIONS for i in index)
+            seen |= {view.phase}
+    assert seen == set(jp.PHASES)
+
+
+def test_offers_are_legal_capped_and_not_repeated():
+    checked = 0
+    for game, view, seat in positions(3, offers=True):
+        offers = {i: a for i, a in jp.options(view, seat).items() if a['type'] == 'offer_trade'}
+        for i, action in list(offers.items())[:5]:
+            assert jp.action_index(action, seat) == i
+            game.clone(copy_events=True).apply(seat, action)
+            assert i not in jp.options(view, seat, [i - jp.OFFER])
+            checked += 1
+        assert not [i for i in jp.options(view, seat, range(jp.MAX_OFFERS)) if jp.OFFER <= i < jp.N_GLOBAL]
+    assert checked
+
+
+def scramble(game, seat, rng):
+    """Redeal what ``seat`` cannot see: opponents' hands (same sizes) and hidden development cards."""
+    other = [s for s in range(4) if s != seat]
+    cards = [r for s in other for r, n in game.players[s].resources.items() for _ in range(n)]
+    rng.shuffle(cards)
+    dev = [c for s in other for c, _ in game.players[s].development] + list(game.deck)
+    rng.shuffle(dev)
+    for s in other:
+        p = game.players[s]
+        size = sum(p.resources.values())
+        hand, cards = cards[:size], cards[size:]
+        p.resources = {r: hand.count(r) for r in RESOURCES}
+        p.development = [(dev.pop(), t) for _, t in p.development]
+    game.deck = dev
+
+
+def test_hidden_cards_cannot_reach_the_network():
+    from joint_pv_seats import world_of
+    rng, moved = random.Random(5), 0
+    for seed in (1, 2, 4):
+        for game, view, seat in positions(seed):
+            other = game.clone(copy_events=True)
+            scramble(other, seat, rng)
+            moved += any(other.players[s].resources != game.players[s].resources for s in range(4))
+            hidden = Observation.from_game(other, seat)
+            assert hidden == view
+            assert np.array_equal(jp.input_row(view, world_of(view)), jp.input_row(hidden, world_of(hidden)))
+            assert list(jp.options(view, seat)) == list(jp.options(hidden, seat))
+    assert moved > 100
+
+
+def test_policy_seat_plays_whole_games_legally(tmp_path):
+    torch = pytest.importorskip('torch')
+    from joint_pv_seats import PolicyOnly
+    torch.manual_seed(0)
+    net = jp.make_net(torch)
+    path = tmp_path / 'net.pt'
+    torch.save({'state': net.state_dict()}, path)
+    game = Game.new(list('abcd'), 7)
+    bots = [PolicyOnly(str(path), random.Random(i), temperature=1.0) for i in range(4)]
+    kinds = set()
+    for _ in range(1500):
+        if game.winner is not None:
+            break
+        seat = game.current
+        action = bots[seat].choose(Observation.from_game(game, seat), seat)
+        kinds.add(action['type'])
+        game.apply(seat, action)   # the engine refuses an illegal move
+    assert {'offer_trade', 'end_turn', 'build_road'} <= kinds
+
+
+def test_value_half_exports_to_the_serving_net():
+    torch = pytest.importorskip('torch')
+    from tiles_value_v3 import TilesValueNetV3
+    torch.manual_seed(1)
+    net = jp.make_net(torch).eval()
+    for p in (net.pos, net.kind):
+        torch.nn.init.normal_(p, std=.02)
+    rows = []
+    from joint_pv_seats import world_of
+    for _, view, _seat in positions(9, 60):
+        rows.append(jp.input_row(view, world_of(view)))
+    rows = np.stack(rows)
+    rows[:, jp.V3_WIDTH:] = 0
+    served = TilesValueNetV3.from_arrays(*jp.value_arrays(net), dtype='float64')
+    assert np.allclose(jp.logits(net, rows)[1], served.logits(rows[:, :jp.V3_WIDTH]), atol=1e-5)
+
+
+def test_a_vertex_logit_sums_its_tiles():
+    torch = pytest.importorskip('torch')
+    net = jp.make_net(torch)
+    assert np.bincount(net.corner.numpy(), minlength=54).tolist() == [
+        sum(v in t.vertices for t in Game.new(list('abcd'), 0).board.tiles) for v in range(54)]
+    assert np.bincount(net.side.numpy(), minlength=72).sum() == 114
+
+
+def test_teacher_steps_drop_nothing():
+    """A recorded discard becomes one engine step per card, in the engine's resource names."""
+    from joint_pv_extract import engine_steps
+    steps = engine_steps({'type': 'discardResources', 'resources': {'wood': 2, 'ore': 1}}, None, None)
+    assert [s['resource'] for s in steps] == ['lumber', 'lumber', 'ore']
