@@ -324,7 +324,7 @@ def test_a_smaller_request_cannot_leave_parts_behind(tmp_path):
     full = extract.settings(root, True, ['train-0000', 'train-0001'], 500)
     out = tmp_path / 'out'
     extract.bind(out, full)
-    for shards, games, differ in ((['train-0000', 'train-0001'], 250, 'games'), (['train-0000'], 500, 'shards')):
+    for shards, games, differ in ((['train-0000', 'train-0001'], 250, 'request_games'), (['train-0000'], 500, 'shards')):
         with pytest.raises(ValueError, match=f"different .'{differ}'"):
             extract.bind(out, extract.settings(root, True, shards, games))
     folder = extracted(tmp_path / 'folder', [[0, 250], [250, 500]])
@@ -502,3 +502,39 @@ def test_policy_training_and_export_end_to_end(tmp_path):
         want = jp.logits(jp.make_net(torch, str(served)).eval(), x)[1]
         assert np.array_equal(jp.logits(net, x)[1], want)   # the served value, bit for bit
         assert jp.served_stem(str(stem)) == str(served)
+
+
+def test_real_request_settings_keep_each_parts_own_count(tmp_path):
+    """Codex on ff7497bf: ``settings`` merged into a receipt must not replace the part's 250 games by the request's 1000."""
+    import json
+    from types import SimpleNamespace
+
+    import joint_pv_extract as extract
+    import joint_pv_reconcile as reconcile
+    root, out = tmp_path / 'root', tmp_path / 'out'
+    root.mkdir()
+    (root / 'DONE.json').write_text('{}')
+    want = extract.settings(root, True, ['train-0000'], 1000)
+    extract.bind(out, want)
+    refused = 3
+
+    def results(f, jobs, chunksize):
+        for i, _ in enumerate(jobs):
+            yield ({'error': f'{i}: ValueError: buildRoad disagrees with the log'} if i < refused else
+                   {'data': {'label': np.arange(2)}, 'counts': {}, 'seconds': 0.})
+    names = [f'train-0000-{i:02d}' for i in range(4)]
+    for i, name in enumerate(names):
+        extract.part(SimpleNamespace(map=results), out, name, range(250), {**want, 'slice': [250 * i, 250 * (i + 1)]})
+    extract.finish(out, names)
+    assert [json.loads((out / f'{n}.json').read_text())['games'] for n in names] == [250] * 4
+    reconcile.check(out, 1)   # 12 of 1,000
+    text = (out / 'train-0000-01.json').read_text()
+    for change, message in (({'errors': ['0: x'] * 13}, 'over the limit'), ({'slice': [250, 499]}, 'do not cover')):
+        (out / 'train-0000-01.json').write_text(json.dumps({**json.loads(text), **change}))
+        with pytest.raises(ValueError, match=message):
+            reconcile.check(out, 1)
+    (out / 'train-0000-01.json').write_text(json.dumps({**json.loads(text), 'games': 1000}))   # an old receipt
+    reconcile.check(out, 1)
+    with pytest.raises(ValueError, match='2 shards'):
+        (out / 'EXTRACT.json').write_text(json.dumps({**want, 'shards': ['train-0000', 'train-0001']}))
+        reconcile.check(out, 1)

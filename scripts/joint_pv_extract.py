@@ -262,7 +262,7 @@ def settings(root, relabel, shards, games):
     """The request an output folder belongs to."""
     if len(set(shards)) != len(shards) or games < 1:
         raise ValueError('shards must be distinct and games positive')
-    return {'root': root.name, 'shards': sorted(shards), 'games': games, 'done_sha256': file_sha256(root / 'DONE.json'), 'relabel': relabel, 'chunk': CHUNK,
+    return {'root': root.name, 'shards': sorted(shards), 'request_games': games, 'done_sha256': file_sha256(root / 'DONE.json'), 'relabel': relabel, 'chunk': CHUNK,
             'code_sha256': {name: file_sha256(ROOT / 'scripts' / name) for name in CODE}}
 
 
@@ -358,6 +358,8 @@ def part(pool, out_dir, name, jobs, want):
         for k, v in out['counts'].items():
             counts[k] = counts.get(k, 0) + v
     save(path, parts)
+    if want.keys() & {'part', 'games', 'errors', 'rows', 'counts'}:
+        raise ValueError('a request field would overwrite a part\'s own count')
     receipt = {'part': name, 'games': len(jobs), 'errors': errors, 'rows': sum(len(p['label']) for p in parts),
                'counts': counts, 'game_seconds': round(seconds, 1), 'wall_s': round(time.time() - t0, 1),
                **want, 'output_sha256': file_sha256(path)}
