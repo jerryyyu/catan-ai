@@ -88,7 +88,7 @@ def seat_specs(config) -> list[str]:
             for item in value:
                 walk(item)
     walk(config.get('matchups', []))
-    for key in ('candidate', 'control', 'seat'):
+    for key in ('candidate', 'control', 'seat', 'seats', 'selected_seat'):   # the last two: a data-generation declaration
         walk(config.get(key))
     return specs
 

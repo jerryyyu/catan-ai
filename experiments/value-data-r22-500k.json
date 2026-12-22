@@ -127,5 +127,20 @@
  "record_rows": "native-v3-setup-trade-paired-p1-v1",
  "record_rows_note": "The native recorder stack (#641, #642, #643) under Release 22's rules (scripts/r22_record.py). Every session builds and pins both native libraries, and every 1,000-game shard replays one game on the plain recorder and refuses the shard unless all decoded outputs are equal. Before the batch, scripts/launch_gen500k.sh runs scripts/recorder_check.py on the launch host and stops if the two recorders differ. To use the plain recorder instead, delete record_rows and set producer to scripts/onpolicy_rows.py.",
  "history_note": "Everything a seat could see before every action is rebuilt exactly from the replay: scripts/replay_table.py re-plays the log and requires the whole event log to match. It takes stolen cards from the log, which fixes the 0.5-0.9% of R20 games a plain re-play refused; nothing new has to be recorded.",
- "min_free_gib": 80
+ "min_free_gib": 80,
+ "artifacts": {
+  "value": {
+   "stem": "checkpoints/value-c02v",
+   "npz_sha256": "22a49b7c466c6a291b266f43d23d0abbcbe26ab9789a10c4e6ff9f94c32dc888"
+  },
+  "prior": {
+   "stem": "checkpoints/u158",
+   "npz_sha256": "0f60c29f02fcf25a9c4444062bb6394ca7e14bf879ae4e3652a20c18e653c7b4"
+  },
+  "placement": {
+   "stem": "checkpoints/value_tiles_va_p1",
+   "npz_sha256": "6220b36f8ee2d1181c2aa17a0d943ad2344aa5a308012fe58f735a8aa3b67655"
+  }
+ },
+ "artifacts_note": "What Release 22 loads; scripts/prepare_screen_clone.py refuses a launch tree without exactly these files. The producer checks its own pins again."
 }

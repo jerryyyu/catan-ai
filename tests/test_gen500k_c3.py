@@ -201,3 +201,13 @@ def test_native_recorder_keeps_release_22s_moves_and_records(monkeypatch):
         got, same, natives = play(op.view_context_planners(mode))
         assert got == trace and same == records, mode
         assert natives[0].admission_identity()['closer_dc'] == bots[0].admission_identity()['closer_dc']
+
+
+def test_a_launch_tree_gets_every_opponent_the_batch_loads():
+    """The producer probes GoodSettler and catanrl at every start, so the prepared tree must link both."""
+    import prepare_screen_clone as prep
+    raw = json.loads(DECL.read_text())
+    assert prep.uses_goodsettler(raw) and prep.uses_goodsettler_accel(raw)
+    assert prep.catanrl_variants(raw) == ['openhex-v2-tight-batch']
+    assert {'value-c02v', 'u158', 'value_tiles_va_t12s', 'value_tiles_va_t9'} <= set(prep.required_stems(raw))
+    assert 'value_tiles_va_p1' in prep.required_stems(raw)
