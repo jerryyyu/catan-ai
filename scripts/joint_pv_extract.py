@@ -1,7 +1,7 @@
 """Decision rows for the joint policy + value network from recorded OpenHex games.
 
-Each replay is re-played action by action in a fresh ``LocalTable(seed)`` (its event log must reproduce the recorded
-one). Before every successful action of a seat our planner played, the recorded move is asked back through that
+Each replay is re-played action by action on a fresh table (``replay_table``: recorded robber steals are repeated, and
+the event log must reproduce the recorded one). Before every successful action of a seat our planner played, the recorded move is asked back through that
 seat's own ``CountedBridge`` with a teacher policy, so a row is built from exactly the filtered, card-counted view the
 seat had. A row is one decision with at least two legal options:
 
@@ -49,7 +49,7 @@ import joint_pv as jp  # noqa: E402
 STEM = 'checkpoints/value-c01vm'
 CHUNK = 250                # games per output file
 SOURCES = ('replays.jsonl.gz', 'games.jsonl.gz')
-CODE = ('joint_pv.py', 'joint_pv_extract.py', 'r20_closer_dc.py')   # what decides a row
+CODE = ('joint_pv.py', 'joint_pv_extract.py', 'r20_closer_dc.py', 'replay_table.py')   # what decides a row
 LINEUPS = ('self', 'gs3', 'mix_2v2')
 SKIP = ('cancelTrade', 'withdrawTradeAnswer', 'counterTrade', 'leaveGame')
 
@@ -151,18 +151,14 @@ class Teacher:
 def play(line, seats_spec, ours, relabel):
     """All rows of one replay (raises when the re-played table disagrees with the recording)."""
     from scripts.r20_closer_dc import make_closer_planner
-    from tools.openhex.client import LocalTable, reference
+    from scripts import replay_table
     from tools.openhex.decide_counted import R14_POLICY, CountedBridge, local_events
     from tools.openhex.state import Seats, pending_decision, standing_offer
     from tools.openhex.board import board_map
-    reference()
     replay = json.loads(line)
     seed = replay['seed']
-    table = LocalTable(seed)
-    if table.colors != replay['turnOrder']:
-        raise ValueError('turn order differs')
+    table = replay_table.open_table(replay)
     colors = [c for c, spec in zip(table.colors, seats_spec) if spec == ours]
-    table.client(table.colors[0]).enable_events()
     board = table.static_board()['board']
     m, seats = board_map(board), Seats(table.colors)
     teachers, bridges = {}, {}
@@ -174,12 +170,10 @@ def play(line, seats_spec, ours, relabel):
         c, action = entry['color'], entry['action']
         if c in teachers and entry['success'] and action['type'] not in SKIP:
             ask(table, c, action, bridges[c], teachers[c], board, m, seats, pending_decision, standing_offer)
-        if bool(table.submit(c, action)['success']) != bool(entry['success']):
-            raise ValueError(f'{action["type"]} disagrees with the log')
-    if table._events != replay['events']:
-        raise ValueError('events differ from the recording')
+        replay_table.step(table, entry)
+    steals = replay_table.finish(table, replay)
     winner = table.state.winner.value if table.state.winner else None
-    counts = {}
+    counts = {'steals_repeated': steals} if steals else {}
     rows = []
     for c, t in teachers.items():
         rows += [(*r, int(c == winner)) for r in t.rows]
