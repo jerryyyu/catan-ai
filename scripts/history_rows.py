@@ -30,7 +30,7 @@ for _p in (ROOT, ROOT / 'src', ROOT / 'scripts'):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-VERSION = 'public-turns-v2'
+VERSION = 'public-turns-v3'
 MAX_TURNS = 96                      # the latest completed turns kept (median game: 68)
 RES = ('brick', 'lumber', 'wool', 'grain', 'ore')
 CARDS = ('knight', 'monopoly', 'year_of_plenty', 'road_building')
@@ -222,30 +222,44 @@ def build(args):
             digest = hashlib.sha256(raw).hexdigest()
             if digest != done[shard]['replays.jsonl.gz']:
                 raise ValueError(f'{shard}: replays differ from DONE.json')
+            lines = gzip.decompress(raw).splitlines()
+            total, lines = len(lines), lines[:args.games]
             if path.exists():
                 with np.load(path) as z:
-                    if str(z['source']) != digest or str(z['version']) != VERSION:
-                        raise ValueError(f'{path}: made from another source or version')
+                    if cache_identity(z) != (VERSION, digest, (0, len(lines)), total, len(lines)):
+                        raise ValueError(f'{path}: made from another source, version or range of games')
                 continue
-            lines = gzip.decompress(raw).splitlines()[:args.games]
             games, rows = zip(*pool.map(_game, lines, chunksize=16))
             tmp = path.with_suffix('.tmp.npz')
             np.savez_compressed(tmp, game=np.asarray(games, np.int64), length=np.asarray([len(r) for r in rows], np.int32),
-                                rows=np.concatenate(rows), source=digest, version=VERSION)
+                                rows=np.concatenate(rows), source=digest, version=VERSION, slice=[0, len(lines)], total=total)
             tmp.rename(path)
             print(json.dumps({'shard': shard, 'games': len(games), 'turns': int(sum(map(len, rows)))}), flush=True)
 
 
-class Store:
-    """History summaries of recorded games: ``rows(game, turn, seat)`` is what that seat knew at that turn."""
+def cache_identity(z):
+    """(version, sha256 of the replays, [first, end) of the games kept, games in the replays, games stored)."""
+    if not {'version', 'source', 'slice', 'total'} <= set(z.files):
+        return None
+    return str(z['version']), str(z['source']), tuple(map(int, z['slice'])), int(z['total']), len(z['game'])
 
-    def __init__(self, paths):
+
+class Store:
+    """History summaries of recorded games: ``rows(game, turn, seat)`` is what that seat knew at that turn.
+
+    A store holds one split and is also the pool its control draws from: ``only`` keeps exactly the split's games.
+    Each cache must cover every game of its replays, unless ``partial`` (smoke runs)."""
+
+    def __init__(self, paths, only=None, partial=False):
         import numpy as np
         games, lengths, rows = [], [], []
         for p in paths:
             with np.load(p) as z:
-                if str(z['version']) != VERSION:
-                    raise ValueError(f'{p}: history version {z["version"]}')
+                version, _, kept, total, n = cache_identity(z) or (None,) * 5
+                if version != VERSION or kept != (0, n):
+                    raise ValueError(f'{p}: not a {VERSION} history, or its games do not match its range')
+                if n != total and not partial:
+                    raise ValueError(f'{p}: holds {n} of {total} games')
                 games.append(z['game'])
                 lengths.append(z['length'])
                 rows.append(z['rows'])
@@ -255,6 +269,11 @@ class Store:
         self.at = {int(g): (int(s), int(n)) for g, s, n in zip(np.concatenate(games), start, length)}
         if len(self.at) != len(length):
             raise ValueError('a game appears twice in the history store')
+        if only is not None:
+            only = {int(g) for g in only}
+            if not only <= self.at.keys():
+                raise ValueError(f'{len(only - self.at.keys())} games have no history')
+            self.at = {g: at for g, at in self.at.items() if g in only}
 
     def rows(self, game, turn, seat):
         start, n = self.at[int(game)]

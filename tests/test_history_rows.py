@@ -173,7 +173,8 @@ def test_summary_numbers_mean_what_they_say(monkeypatch):
 def test_the_control_reads_another_game_at_the_same_turn(tmp_path):
     length = np.r_[np.arange(40, 160), 400]
     np.savez(tmp_path / 'g.npz', game=np.arange(len(length)) + 7, length=length,
-             rows=np.zeros((length.sum(), hr.WIDTH), np.uint8), source='x', version=hr.VERSION)
+             rows=np.zeros((length.sum(), hr.WIDTH), np.uint8), source='x', version=hr.VERSION,
+             slice=[0, len(length)], total=len(length))
     store = hr.Store([tmp_path / 'g.npz'])
     games = np.repeat(np.arange(len(length)) + 7, 3)
     turns = np.stack([length * 0, length // 2, length], 1).reshape(-1)   # the longest game's last turn has no equal
@@ -188,13 +189,72 @@ def test_the_control_reads_another_game_at_the_same_turn(tmp_path):
 def test_a_batch_equals_one_decision_at_a_time(tmp_path):
     rng = np.random.default_rng(0)
     length = np.array([5, 120, 30])
-    np.savez(tmp_path / 'g.npz', game=np.arange(3), length=length, source='x', version=hr.VERSION,
+    np.savez(tmp_path / 'g.npz', game=np.arange(3), length=length, source='x', version=hr.VERSION, slice=[0, 3], total=3,
              rows=rng.integers(0, 9, (length.sum(), hr.WIDTH)).astype(np.uint8))
     store = hr.Store([tmp_path / 'g.npz'])
     games, seats = rng.integers(0, 3, 40), rng.integers(0, 4, 40)
     turns = rng.integers(0, length[games] + 1)
     want = hr.pad(np, [store.rows(*q) for q in zip(games, turns, seats)])
     assert all(np.array_equal(a, b) for a, b in zip(store.batch(games, turns, seats), want))
+
+
+def fake_cache(path, games, source, total=None, length=60):
+    np.savez(path, game=np.array(games), length=np.full(len(games), length), version=hr.VERSION, source=source,
+             rows=np.zeros((length * len(games), hr.WIDTH), np.uint8), slice=[0, len(games)], total=total or len(games))
+
+
+def test_each_split_borrows_only_from_itself(tmp_path):
+    """Value and policy: a held-out row's control never reads a training game, nor the reverse."""
+    ht = pytest.importorskip('history_test')
+    root, history, parts = tmp_path / 'root', tmp_path / 'history', tmp_path / 'parts'
+    for d in (root, history, parts):
+        d.mkdir()
+    split = {'train-0000': np.arange(0, 40), 'test-0000': np.arange(100, 140)}
+    (root / 'DONE.json').write_text(json.dumps({'shard_files_sha256': {k: {'replays.jsonl.gz': f'sha {k}'} for k in split}}))
+    for name, games in split.items():
+        fake_cache(history / f'{name}.npz', games, f'sha {name}')
+        np.savez(root / f'{name}.npz', game=np.repeat(games, 2))
+        np.savez(parts / f'{name}-00.npz', game=np.repeat(games[:20], 3))   # a part may hold only some of the games
+        (parts / f'{name}-00.json').write_text(json.dumps({'source': {'replays.jsonl.gz': f'sha {name}'}}))
+    value = ht.apart(*(ht.shard_store(np, [(root / f'{k}.npz', history)]) for k in split))
+    policy = ht.apart(*(ht.part_store(np, [parts / f'{k}-00.npz'], [history]) for k in split))
+    for stores, n in ((value, 40), (policy, 20)):
+        for store, games in zip(stores, split.values()):
+            asked = np.repeat(games[:n], 5)
+            donors, _ = store.strangers(asked, np.tile([0, 10, 25, 59, 60], n), 91)
+            assert set(donors) <= set(games[:n]) and (donors != asked).all() and len(set(donors)) > n / 2
+    with pytest.raises(ValueError, match='overlap'):
+        ht.apart(value[0], value[0])
+    fake_cache(history / 'test-0000.npz', split['test-0000'], 'sha of other replays')
+    with pytest.raises(ValueError, match='not made from'):
+        ht.shard_store(np, [(root / 'test-0000.npz', history)])
+
+
+def test_a_partial_cache_never_passes_for_a_full_one(tmp_path, monkeypatch):
+    import argparse
+    import hashlib
+    raw = gzip.compress(b'\n'.join(json.dumps(g).encode() for g in range(6)))
+    (tmp_path / 'a.replays.jsonl.gz').write_bytes(raw)
+    (tmp_path / 'DONE.json').write_text(json.dumps(
+        {'shard_files_sha256': {'a': {'replays.jsonl.gz': hashlib.sha256(raw).hexdigest()}}}))
+    monkeypatch.setattr(hr, '_game', lambda line: (int(line), np.zeros((3, hr.WIDTH), np.uint8)))
+    monkeypatch.setattr(hr.concurrent.futures, 'ProcessPoolExecutor',
+                        lambda *_: hr.concurrent.futures.ThreadPoolExecutor(1))
+    make = lambda games, out: hr.build(argparse.Namespace(  # noqa: E731
+        root=tmp_path, shards=['a'], games=games, out=tmp_path / out, workers=1))
+    make(2, 'x')
+    make(2, 'x')                                       # the same request resumes
+    for games in (None, 3):
+        with pytest.raises(ValueError, match='range of games'):
+            make(games, 'x')
+    with pytest.raises(ValueError, match='holds 2 of 6'):
+        hr.Store([tmp_path / 'x/a.npz'])
+    assert len(hr.Store([tmp_path / 'x/a.npz'], partial=True).at) == 2
+    make(None, 'y')
+    make(6, 'y')                                       # all six games, however they were asked for
+    assert len(hr.Store([tmp_path / 'y/a.npz']).at) == 6
+    with pytest.raises(ValueError, match='range of games'):
+        make(2, 'y')
 
 
 def test_rotation_puts_the_seat_first_in_turn_order():
@@ -218,7 +278,7 @@ def test_a_recording_gives_what_the_seat_saw_while_playing(tmp_path):
     board = table.static_board()['board']
     reads = {c: reader(table.client(c).get_events, table.colors, board, c) for c in table.colors}
     np.savez(tmp_path / 'g.npz', game=np.array([replay['seed']]), length=np.array([len(hr.game_turns(replay))]),
-             rows=hr.game_turns(replay), source='x', version=hr.VERSION)
+             rows=hr.game_turns(replay), source='x', version=hr.VERSION, slice=[0, 1], total=1)
     store, checked = hr.Store([tmp_path / 'g.npz']), 0
     for i, entry in enumerate(replay['actionLog']):
         if i % 25 == 0:

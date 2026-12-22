@@ -44,8 +44,44 @@ TABLES = ('self', 'gs3', 'mix_2v2')
 CONTROL_SEED = 91
 
 
-def stores(folders, prefix=''):
-    return hr.Store([p for f in folders for p in sorted(f.glob(f'{prefix}*.npz')) if '.tmp' not in p.name])
+def shard_store(np, pairs, partial=False):
+    """One split's history from ``pairs`` of (producer shard, history folder): exactly the games those shards hold, from
+    caches made of the replays sealed beside them."""
+    caches, games = [], []
+    for shard, folder in pairs:
+        cache = folder / f'{shard.stem}.npz'
+        sealed = json.loads((shard.parent / 'DONE.json').read_text())['shard_files_sha256'][shard.stem]['replays.jsonl.gz']
+        with np.load(cache) as z:
+            if (hr.cache_identity(z) or (None, None))[1] != sealed:
+                raise ValueError(f'{cache}: not made from the replays of {shard}')
+        with np.load(shard) as z:
+            games.append(np.unique(z['game']))
+        caches.append(cache)
+    return hr.Store(caches, np.concatenate(games), partial)
+
+
+def part_store(np, parts, folders, partial=False):
+    """The same for policy parts: each receipt names the replays its games came from."""
+    made, games = {}, []
+    for f in folders:
+        for cache in sorted(f.glob('*.npz')):
+            if '.tmp' not in cache.name:
+                with np.load(cache) as z:
+                    made[(hr.cache_identity(z) or (None, None))[1]] = cache
+    wanted = [json.loads(p.with_suffix('.json').read_text())['source']['replays.jsonl.gz'] for p in parts]
+    if set(wanted) - made.keys():
+        raise ValueError(f'{len(set(wanted) - made.keys())} replay files have no history')
+    for p in parts:
+        with np.load(p) as z:
+            games.append(np.unique(z['game']))
+    return hr.Store([made[w] for w in sorted(set(wanted))], np.concatenate(games), partial)
+
+
+def apart(train_store, held_store):
+    """Refuse two splits that share a game: a control may only borrow history from its own split."""
+    if train_store.at.keys() & held_store.at.keys():
+        raise ValueError('training and held-out games overlap')
+    return train_store, held_store
 
 
 def pair(store, game, turn, seat):
@@ -160,9 +196,14 @@ def value(args):
     import torch
     torch.manual_seed(args.seed)
     args.run.mkdir(parents=True)
-    pick = lambda split, n: [p for r in args.roots for p in sorted(r.glob(f'{split}-*.npz'))[:n]]  # noqa: E731
-    files, held = pick('train', args.train_shards), pick('test', args.test_shards)
-    store = stores(args.history)
+    if len(args.roots) != len(args.history):
+        raise ValueError('one history folder per root, in the same order')
+    pick = lambda split, n: [(p, h) for r, h in zip(args.roots, args.history)  # noqa: E731
+                             for p in sorted(r.glob(f'{split}-*.npz'))[:n]]
+    train_pairs, held_pairs = pick('train', args.train_shards), pick('test', args.test_shards)
+    files, held = [p for p, _ in train_pairs], [p for p, _ in held_pairs]
+    store, held_store = apart(shard_store(np, train_pairs, args.partial_history),
+                              shard_store(np, held_pairs, args.partial_history))
     nets = {a: hn.make_value(torch, args.served).to(args.device).train() for a in ARMS}
     nets['X'].load_state_dict(nets['H'].state_dict())
     before = {k: v.cpu().clone() for k, v in nets['H'].trunk.state_dict().items()}
@@ -193,7 +234,7 @@ def value(args):
         torch.save({k: v.cpu() for k, v in net.history.state_dict().items()}, args.run / f'value-{a}.pt')
         net.eval()
     served = jp.make_net(torch, args.served).to(args.device).eval()
-    r = score_value(torch, np, nets, served, held, store, args.device, args.score_batch)
+    r = score_value(torch, np, nets, served, held, held_store, args.device, args.score_batch)
     out = {'args': {k: str(v) for k, v in vars(args).items()}, 'train_rows': rows, 'seconds': round(time.time() - t0),
            'reader_parameters': sum(p.numel() for p in nets['H'].history.parameters()), 'report': value_report(np, r)}
     (args.run / 'value.json').write_text(json.dumps(out, indent=1))
@@ -211,7 +252,7 @@ def flips(args):
     from encoding_v3 import Context, extend
     from tiles_value_v3 import TilesValueNetV3
     base = TilesValueNetV3(str(Path(args.served).resolve()), dtype=args.dtype)
-    store = stores([args.history])
+    store = shard_store(np, [(args.root / f'{args.shard}.npz', args.history)], args.partial_history)
     arms = {}
     for a in ARMS:
         arms[a] = hn.make_reader(torch)
@@ -278,7 +319,8 @@ def policy(args):
     val = [p for p in rows if p.parent == args.val]
     files = [p for p in rows if p.parent == args.data][:args.parts]
     counts = [rows[p] for p in files]
-    store = stores(args.history)
+    store, held_store = apart(part_store(np, files, args.history, args.partial_history),
+                              part_store(np, val, args.history, args.partial_history))
     nets = {a: hn.make_policy(torch, args.served).to(args.device).train() for a in ARMS}
     nets['X'].load_state_dict(nets['H'].state_dict())
     params = {a: [p for p in n.parameters() if p.requires_grad] for a, n in nets.items()}
@@ -317,7 +359,7 @@ def policy(args):
     scored = {}
     for a, net in nets.items():
         torch.save({k: v.cpu() for k, v in net.state_dict().items()}, args.run / f'policy-{a}.pt')
-        scored[a] = score_policy(torch, np, net.eval(), a, val, load, store, args.device, args.score_batch)
+        scored[a] = score_policy(torch, np, net.eval(), a, val, load, held_store, args.device, args.score_batch)
     H, X = scored['H'], scored['X']
     kinds = move_type(np, H['label'])
     gap = lambda key, phase=None: heads.gap(np, H, X, key, phase)  # noqa: E731
@@ -358,6 +400,7 @@ def main(argv=None):
     for q in (v, f, p):
         q.add_argument('--served', required=True)
         q.add_argument('--run', type=Path, required=True)
+        q.add_argument('--partial-history', action='store_true', help='smoke runs: accept caches made with --games')
     for q in (v, p):
         q.add_argument('--history', type=Path, nargs='+', required=True)
         q.add_argument('--lr', type=float, default=1e-3)
