@@ -4,7 +4,7 @@
   pinned R20 host roots of value-data-r20-500k (#632, byte-identical copy), selection on the R20 roots, c01vm's recipe;
 * value_stream's descriptive receipts: row shares after the masks per lineup / seat type and validation strata per lineup
   for the init net and the trained net (Codex audit asks a, b); F1's ordinary / override decision strata (ask c);
-* the screen: one arm, Release 20's fast seat on value-c02v vs on c01vm, LCB > 0 at one-sided alpha .05, fresh seeds
+* the screen: one arm, Release 21's seat on value-c02v vs on c01vm (amended from Release 20's before any game), LCB > 0 at one-sided alpha .05, fresh seeds
   27,000,000+, power 0.8 at +0.7 pp, sigma .248; pending its pin-fill until the export exists."""
 import hashlib
 import json
@@ -202,18 +202,21 @@ def test_f1_override_strata():
 
 
 # ------------------------------------------------------------------------------------------------ the screen
-FAST = 'plugin:scripts.vpto_perf_v3:make_r16_vp_to_v3_fast_seat:'
+SEAT21 = 'plugin:scripts.r20_closer_dc:make_r20_closer_dc_seat:'   # Release 21 (openhex_daemon.LADDER_CLOSER_ARM)
 GSA = 'plugin:tools.openhex.goodsettler_accel:make:uniform'
 
 
-def test_screen_one_arm_against_release_20_wired_as_630():
+def test_screen_one_arm_against_release_21_wired_as_636():
     from scripts import openhex_arena as cli
     from scripts import value_swap_seat as seat
-    cfg, base = _load('c02v-gs-confirm.json'), _load('c01vm-gs-confirm.json')
+    from scripts import openhex_daemon
+    cfg, base, combo = _load('c02v-gs-confirm.json'), _load('c01vm-gs-confirm.json'), _load('combo-r20-gs.json')
+    assert SEAT21 + C01VM == next(m['candidate'] for m in combo['matchups'] if m['name'] == 'gs-r20-closer-dc')
+    assert (openhex_daemon.LADDER_VALUE_SWAP['r21'], openhex_daemon.LADDER_CLOSER_ARM['r21']) == (C01VM, 'C')
     assert {m['name']: (m['candidate'], m['opponents']) for m in cfg['matchups']} == {
-        'gs-c02v': (FAST + C02V, [GSA] * 3), 'gs-c01vm': (FAST + C01VM, [GSA] * 3)}
-    assert cfg['candidate'] == FAST + C02V and cfg['control'].startswith(FAST + C01VM + ' (Release 20')
-    assert cli.GOODSETTLER_ACCEL_SEAT + ':uniform' == GSA and FAST.startswith(cli.FAST_V3_MODULE)
+        'gs-c02v': (SEAT21 + C02V, [GSA] * 3), 'gs-c01vm': (SEAT21 + C01VM, [GSA] * 3)}
+    assert cfg['candidate'] == SEAT21 + C02V and cfg['control'].startswith(SEAT21 + C01VM + ' (Release 21')
+    assert cli.GOODSETTLER_ACCEL_SEAT + ':uniform' == GSA and SEAT21.startswith(cli.CLOSER_V3_MODULE)
     for key in ('kind', 'role', 'role_note', 'source', 'max_actions', 'ladder_config', 'tiles_dtype', 'tiles_accel',
                 'goodsettler_accel_runtime', 'bridge', 'transfer_check', 'analysis', 'cost'):
         assert cfg[key] == base[key], key
@@ -221,11 +224,12 @@ def test_screen_one_arm_against_release_20_wired_as_630():
     assert cfg['artifacts']['value_c01vm'] == {'stem': C01VM, 'npz_sha256': npz, 'meta_sha256': meta}
     assert {k: cfg['artifacts'][k] for k in ('value', 'r13')} == {k: base['artifacts'][k] for k in ('value', 'r13')}
     assert 'near_tie' not in cfg['tiles_qualification']
+    assert cli._closer_arm(SEAT21 + C02V) == cli._closer_arm(SEAT21 + C01VM) == 'C'
     if cfg['status'] == 'ready':   # after the pin-fill commit
         pin_arm, npz, meta, _ = seat.PINS_V3[C02V]
         assert pin_arm == 'c02v' and cfg['artifacts']['value_c02v'] == {'stem': C02V, 'npz_sha256': npz, 'meta_sha256': meta}
         base_cls = seat.FACTORY_BASES['make_r16_vp_to_v3_seat']
-        assert cli._swap_seat(FAST + C02V) == (C02V, base_cls) and cli._swap_seat(FAST + C01VM) == (C01VM, base_cls)
+        assert cli._swap_seat(SEAT21 + C02V) == (C02V, base_cls) and cli._swap_seat(SEAT21 + C01VM) == (C01VM, base_cls)
         assert 'PENDING' not in json.dumps(cfg)
     else:
         assert cfg['status'] == 'pending-pins' and C02V not in seat.PINS_V3
@@ -234,7 +238,9 @@ def test_screen_one_arm_against_release_20_wired_as_630():
 
 def test_screen_gate_and_queue():
     cfg = _load('c02v-gs-confirm.json')
-    assert cfg['amendments'] == [] and cfg['reported'] == [] and cfg['multiplicity'] == 1
+    (amendment,) = cfg['amendments']   # Release 20 -> Release 21 seats, before any game and any offline result
+    assert 'before any game' in amendment['when'] and 'make_r20_closer_dc_seat' in amendment['change']
+    assert cfg['reported'] == [] and cfg['multiplicity'] == 1
     (g,) = cfg['gates']
     assert (g['field'], g['candidate'], g['control']) == ('F-gs-c02v', 'gs-c02v', 'gs-c01vm')
     assert (g['min_point'], g['min_lcb'], g['max_p95_ms'], g['max_rejected']) == (0.0, 0.0, 2000, 0)
@@ -244,7 +250,8 @@ def test_screen_gate_and_queue():
     assert all('c02v-gs-confirm.json' in adm[k] for k in ('admit_only', 'launch', 'verdict'))
     assert 'runs/c02v-gs-confirm-v1' in adm['launch'] and 'runs/c02v-gs-confirm-v1' in adm['verdict']
     assert 'qwait-c02vC' in adm['launch'] and 'qwait-c02vC-gate' in adm['launch']
-    assert 'QUEUE DONE r20-vpure-gs' in adm['launch'] and 'QUEUE STOPPED r20-vpure-gs' in adm['launch']
+    assert 'QUEUE DONE vt-c02v' in adm['launch'] and 'QUEUE STOPPED vt-c02v' in adm['launch']
+    assert 'vpure' not in adm['launch']
     assert 'c01vm' not in cfg['power']['gates'] and 'F-gs-c02v' in cfg['power']['gates']
 
 
