@@ -31,5 +31,5 @@
  },
  "reported": "Loss by pass for every pass (validation), loss on the older test games, and which move types change. Not used by the rule.",
  "time": "The polish runs first. Arm F starts only if at most f_latest_start_minutes have passed, otherwise it is dropped and reported as dropped.",
- "f_latest_start_minutes": 85
+ "f_latest_start_minutes": 75
 }
