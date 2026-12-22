@@ -43,11 +43,14 @@ def value_state(net):
             if not k.startswith('p_')}
 
 
-def fit(torch, np, arm, served, files, counts, args, load=None, save=None):
-    """Train one arm; ``load`` reads a part (default ``load_part``), ``save(net, step)`` is called ten times a run."""
+def fit(torch, np, arm, served, files, counts, args, load=None, save=None, start=None):
+    """Train one arm, from ``start`` (a state) if given; ``load`` reads a part (default ``load_part``), ``save(net, step)`` is called ten times a run."""
     load = load or (lambda path: train.load_part(np, path))
     torch.manual_seed(args.seed)
-    net = make_arm(torch, arm, served).to(args.device).train()
+    net = make_arm(torch, arm, served)
+    if start is not None:
+        net.load_state_dict(start)
+    net = net.to(args.device).train()
     before = value_state(net)
     fast = [p for n, p in net.named_parameters() if p.requires_grad and (arm != 'S' or n.startswith(('p_', 'extra')))]
     slow = [p for n, p in net.named_parameters() if arm == 'S' and p.requires_grad and not n.startswith(('p_', 'extra'))

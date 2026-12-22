@@ -343,13 +343,13 @@ def main(argv=None):
     finish(args.out, names)
 
 
-def part(pool, out_dir, name, jobs, want):
+def part(pool, out_dir, name, jobs, want, work=None):
     path = out_dir / f'{name}.npz'
     if reusable(path, want):
         return
     t0 = time.time()
     parts, counts, errors, seconds = [], {}, [], 0.
-    for out in pool.map(_work, jobs, chunksize=4):
+    for out in pool.map(work or _work, jobs, chunksize=4):
         if 'error' in out:
             errors.append(out['error'])
             continue

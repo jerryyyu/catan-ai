@@ -20,6 +20,7 @@ how well things went after the move played there:
     joint_pv_policy.py group  --data A B --weights ADV
     joint_pv_policy.py train  --data A B VAL --val test --served checkpoints/value-c02v --arch S --run RUN [--weights ADV]
     joint_pv_policy.py export --run RUN --name NAME
+    joint_pv_policy.py gain   --data HELD --weights HELD_ADV --groups ADV --trained-on A --init STEM --arch H2 --served S --run RUN
 """
 from __future__ import annotations
 
@@ -232,7 +233,8 @@ def run(args):
         tmp = args.run / 'latest.tmp'
         torch.save({'state': {k: v.cpu() for k, v in net.state_dict().items()}, 'step': step}, tmp)
         tmp.rename(args.run / 'latest.pt')
-    net, info = heads.fit(torch, np, args.arch, args.served, files, [rows[p] for p in files], args, load, save)
+    start = started(torch, args.init, args.arch, args.served) if args.init else None
+    net, info = heads.fit(torch, np, args.arch, args.served, files, [rows[p] for p in files], args, load, save, start)
     held = heads.score(torch, np, net, val, args.device)
     torch.save({'state': {k: v.cpu() for k, v in net.state_dict().items()}}, args.run / 'net.pt')
     log = {'args': {k: str(v) for k, v in vars(args).items() if k != 'do'}, 'arch': args.arch, 'served': args.served,
@@ -242,6 +244,59 @@ def run(args):
                                                            for p in files)).encode()).hexdigest()}
     (args.run / 'log.json').write_text(json.dumps(log, indent=1))
     print(json.dumps(log, indent=1), flush=True)
+
+
+def started(torch, stem, arch, served):
+    """The state of an exported policy to train on from, refused unless it has this shape beside this value net."""
+    _, state, meta = jp._read(str(stem))
+    if (meta['arch'], meta['served_sha256']) != (arch, train_sha(f'{served}.npz')):
+        raise ValueError(f'{stem}: another shape, or trained beside another value net')
+    return {k: torch.from_numpy(v.copy()) for k, v in state.items()}
+
+
+def gain(args):
+    """Did a policy trained on from ``--init`` improve on games it never saw? The training objective on held-out
+    decisions, weight x (log probability after - before) of the move played, clustered by game. Copying alone cannot
+    raise it: with every weight 1 it is minus the distance from the starting policy."""
+    import numpy as np
+    import torch
+    files = list(train.inventory([*args.data, *args.trained_on]))
+    files = [p for p in files if p.parent in args.data]
+    proven(args.weights, args.served, files)
+    groups = json.loads((args.groups / 'GROUPS.json').read_text())
+    if groups['done_sha256'] != train_sha(args.groups / 'DONE.json') or groups['grouping'] != GROUPS:
+        raise ValueError(f'{args.groups}: a group table of other advantages or settings')
+    table = {int(k): v for k, v in groups['table'].items()}
+    before = heads.make_arm(torch, args.arch, args.served)
+    before.load_state_dict(started(torch, args.init, args.arch, args.served))
+    after = heads.make_arm(torch, args.arch, args.served)
+    after.load_state_dict(torch.load(args.run / 'net.pt', map_location='cpu', weights_only=True)['state'])
+    rows = {k: [] for k in ('weighted', 'plain', 'game', 'phase')}
+    nets = [n.to(args.device).eval() for n in (before, after)]
+    for path in files:
+        d = train.load_part(np, path)
+        with np.load(path) as z:
+            rows['game'].append(z['game'])
+        rows['phase'].append(d['phase'])
+        w, step = weight(np, *side_rows(np, args.weights, path), table), []
+        with torch.inference_mode():
+            for s in range(0, len(w), 2048):
+                sl = slice(s, s + 2048)
+                x = torch.from_numpy(d['x'][sl].astype(np.float32)).to(args.device)
+                legal = train.unpack(torch, np, d['legal'][sl], args.device)
+                label = torch.from_numpy(d['label'][sl].astype(np.int64)).to(args.device)[:, None]
+                a, b = (n(x)[0].masked_fill(~legal, -1e9).log_softmax(-1).gather(1, label)[:, 0] for n in nets)
+                step.append((b - a).cpu().numpy())
+        rows['plain'].append(np.concatenate(step))
+        rows['weighted'].append(w * rows['plain'][-1])
+    rows = {k: np.concatenate(v) for k, v in rows.items()}
+    zero = dict.fromkeys(('weighted', 'plain'), np.zeros(len(rows['game'])))
+    out = {'decisions': len(rows['game']), 'games': len(np.unique(rows['game'])),
+           'weighted': heads.gap(np, rows, zero, 'weighted'), 'plain': heads.gap(np, rows, zero, 'plain'),
+           'weighted_by_phase': {jp.PHASES[k]: heads.gap(np, rows, zero, 'weighted', k) for k in np.unique(rows['phase'])}}
+    out['pass'] = out['weighted'][1] > 0
+    (args.run / 'gain.json').write_text(json.dumps(out, indent=1))
+    print(json.dumps(out, indent=1))
 
 
 def export(folder, name, out=ROOT / 'checkpoints'):
@@ -264,8 +319,8 @@ def export(folder, name, out=ROOT / 'checkpoints'):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest='do', required=True)
-    w, g, t, e = (sub.add_parser(k) for k in ('weigh', 'group', 'train', 'export'))
-    for p in (w, g, t):
+    w, g, t, e, h = (sub.add_parser(k) for k in ('weigh', 'group', 'train', 'export', 'gain'))
+    for p in (w, g, t, h):
         p.add_argument('--data', type=Path, nargs='+', required=True)
         p.add_argument('--served', required=True)
         p.add_argument('--device', default='mps')
@@ -275,6 +330,12 @@ def main(argv=None):
     t.add_argument('--run', type=Path, required=True)
     t.add_argument('--weights', type=Path)
     g.add_argument('--weights', type=Path, required=True)
+    t.add_argument('--init', help='an exported policy to train on from (self-play)')
+    for name in ('weights', 'groups', 'run'):
+        h.add_argument(f'--{name}', type=Path, required=True)
+    h.add_argument('--trained-on', type=Path, nargs='+', required=True, help='refused if it shares a game with --data')
+    h.add_argument('--init', required=True)
+    h.add_argument('--arch', choices=list(jp.HEAD_SHAPES), required=True)
     for name, default in (('epochs', 2), ('batch', 1024), ('group', 6), ('seed', 28000)):
         t.add_argument(f'--{name}', type=int, default=default)
     t.add_argument('--lr-head', type=float, help='default 1e-3 x sqrt(128 / width), as scripts/joint_pv_size.py')
@@ -285,7 +346,7 @@ def main(argv=None):
     if args.do == 'export':
         print(export(args.run, args.name))
         return SimpleNamespace()
-    return {'weigh': weigh, 'group': group, 'train': run}[args.do](args)
+    return {'weigh': weigh, 'group': group, 'train': run, 'gain': gain}[args.do](args)
 
 
 if __name__ == '__main__':

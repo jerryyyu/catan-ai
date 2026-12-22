@@ -1,0 +1,108 @@
+"""One round of policy self-play (scripts/joint_pv_selfplay.py): tables, rows, digests, and training on from a policy."""
+import json
+from pathlib import Path
+import sys
+
+import pytest
+
+np = pytest.importorskip('numpy')
+torch = pytest.importorskip('torch')
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / 'scripts')]
+
+import joint_pv as jp  # noqa: E402
+import joint_pv_policy as policy  # noqa: E402
+import joint_pv_selfplay as sp  # noqa: E402
+
+PLAN = json.loads((ROOT / 'experiments/jpv4-selfplay-data.json').read_text())
+W = PLAN['learner']['stem']
+have_weights = pytest.mark.skipif(not (ROOT / f'{W}.npz').exists(), reason='needs the local policy export')
+
+
+def test_tables_follow_the_seed_and_past_policies_get_every_seat():
+    past = [p['stem'] for p in PLAN['past']]
+    first = PLAN['split']['train'][0]
+    tables = [sp.table_of(s, past) for s in range(first, first + 1200)]
+    assert tables == [sp.table_of(s, past) for s in range(first, first + 1200)]
+    assert sum(k == 0 for k, _ in tables) == 600
+    assert all(seats.count(None) == (4 if k == 0 else 2) for k, seats in tables)
+    for s in range(4):
+        assert sum(k == 1 and seats[s] is None for k, seats in tables) == 300
+        assert {seats[s] for k, seats in tables if k == 1} == {None, *past}
+
+
+def test_no_goodsettler_and_no_games_without_approval(tmp_path):
+    assert not any('goodsettler' in json.dumps(PLAN[k]).lower() for k in ('learner', 'past', 'split'))
+    assert PLAN['status'] != 'ready'
+    with pytest.raises(SystemExit, match='Jerry'):
+        sp.main([str(ROOT / 'experiments/jpv4-selfplay-data.json'), '--split', 'held', '--out', str(tmp_path / 'x')])
+    assert not (tmp_path / 'x').exists()
+
+
+@have_weights
+def test_other_weights_are_refused():
+    assert sp.pinned(PLAN['learner']) == W
+    with pytest.raises(ValueError, match='declared weights'):
+        sp.pinned({**PLAN['learner'], 'npz_sha256': '0' * 64})
+
+
+@have_weights
+def test_the_learner_samples_its_policy_and_keeps_what_it_played():
+    import random
+    from catan_ai.engine import Game
+    from catan_ai.observation import Observation
+    game = Game.new(list('abcd'), 7)
+    view = Observation.from_game(game, game.current)
+    bot = sp.Learner(W, random.Random(0), 1.0)
+    picks = [bot.choose(view, game.current) for _ in range(400)]
+    x, legal, label, played, seat, turn, phase = bot.rows[0]
+    assert len(bot.rows) == 400 and seat == game.current and jp.PHASES[phase] == view.phase
+    assert all(r[2] == r[3] == jp.action_index(a, seat) and r[2] in r[1] for r, a in zip(bot.rows, picks))
+    p = np.exp(jp.log_softmax([float(jp.logits(jp.load(W), [x])[0][0, i]) for i in legal]))
+    seen = np.array([sum(r[2] == i for r in bot.rows) for i in legal]) / 400
+    assert np.abs(seen - p).max() < 5 * np.sqrt(.25 / 400)
+    if p.max() < .9:
+        assert (seen > 0).sum() > 1
+
+
+@have_weights
+def test_training_on_starts_exactly_at_the_policy(monkeypatch):
+    served = jp._read(W)[2]['served']
+    if not (ROOT / f'{served}.npz').exists():
+        pytest.skip('needs the local value export')
+    monkeypatch.chdir(ROOT)
+    import joint_pv_heads as heads
+    net = heads.make_arm(torch, 'H2', served)
+    net.load_state_dict(policy.started(torch, W, 'H2', served))
+    x = torch.rand(3, jp.V3_WIDTH + jp.EXTRA)
+    with torch.inference_mode():
+        assert torch.equal(net.eval()(x)[0], jp.load(W)(x)[0])
+    with pytest.raises(ValueError, match='another shape'):
+        policy.started(torch, W, 'W256', served)
+
+
+def test_plain_copying_has_no_pull_on_sampled_moves_and_weights_do():
+    """The reason the round needs no penalty for leaving W: its own samples, unweighted, hold it still."""
+    import joint_pv_train as train
+    torch.manual_seed(0)
+    logits = torch.tensor([[0.3, -0.2, 1.1, 0.0]], dtype=torch.float64, requires_grad=True)
+    label = torch.multinomial(logits.detach().softmax(-1)[0], 200_000, replacement=True)
+    for good, pull in ((1.0, 0.0), (2.0, None)):
+        w = torch.where(label == 1, good, 1.0).double()
+        grad, = torch.autograd.grad(train.policy_loss(torch, logits.expand(len(label), -1), label, w), logits)
+        assert grad.abs().max() < 5e-3 if pull == 0.0 else grad[0, 1] < -.05
+
+
+def test_the_screen_is_powered_and_separate(monkeypatch):
+    import joint_pv_declare as declare
+    monkeypatch.setitem(declare.STEMS, 'R1', declare.STEMS['W256'])
+    monkeypatch.setattr(declare, 'pin', lambda stem: {'stem': stem})
+    config = declare.selfplay()
+    assert config['power']['joint_pass_probability'] >= .8 and config['gates'][0]['min_point'] == .007
+    spans = [(a, a + n) for a, n in PLAN['split'].values()] + [
+        (first, first + 4 * n + 8) for first, n in declare.BLOCKS.values()]
+    new = spans[:2] + [(28340000, 28340000 + 4 * 8192 + 8)]
+    assert all(b <= c or d <= a for a, b in new for c, d in spans if (a, b) != (c, d))
+
+

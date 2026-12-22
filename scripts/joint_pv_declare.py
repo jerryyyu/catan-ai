@@ -10,6 +10,8 @@ If W is not trained in time, P goes alone with no choice to make: ``jpv2-alone-p
     python scripts/joint_pv_declare.py write [P]      (P: only the two declarations of the P-only path)
     python scripts/joint_pv_declare.py choose RECEIPTS_DIR
     python scripts/joint_pv_declare.py write size     (``jpv3-size-gs``: W's recipe at width 256 against W, both alone)
+    python scripts/joint_pv_declare.py write selfplay-data   (one round of self-play from W; ``joint_pv_selfplay``)
+    python scripts/joint_pv_declare.py write selfplay        (``jpv4-selfplay-gs``: the policy after that round against W)
 """
 from __future__ import annotations
 
@@ -23,10 +25,11 @@ GS = 'plugin:tools.openhex.goodsettler_accel:make:uniform'
 SEAT = 'plugin:scripts.joint_pv_seats:'
 R22 = 'plugin:scripts.r20_closer_dc:make_r20_closer_dc_seat:checkpoints/value-c02v'
 STEMS = {'loop1': 'checkpoints/joint-loop1', 'P': 'checkpoints/joint-v2p', 'W': 'checkpoints/joint-v2w',
-         'W256': 'checkpoints/joint-v3w'}
+         'W256': 'checkpoints/joint-v3w', 'R1': 'checkpoints/joint-v4r1'}
 BLOCKS = {'jpv2-alone-gs': [28200000, 2048], 'jpv2-alone-p-gs': [28210000, 2048],
           'jpv2-search-p-gs': [28220000, 8192], 'jpv2-search-w-gs': [28260000, 8192],
-          'jpv3-size-gs': [28300000, 8192]}
+          'jpv3-size-gs': [28300000, 8192], 'jpv4-selfplay-gs': [28340000, 8192]}
+SELFPLAY = {'train': [28400000, 50000], 'held': [28460000, 2000]}
 COMMON = {
     'kind': 'openhex-arena', 'role': 'dev', 'status': 'ready', 'max_actions': 5000,
     'declared': '2026-12-22, after the policies were trained and before any game of either',
@@ -124,6 +127,36 @@ def size():
         sizing='8,192 seeds: a true +0.7 pp passes about 81% of the time.')
 
 
+def selfplay_data():
+    """The games of one self-play round. ``status`` turns ``ready`` only with Jerry's yes to new games."""
+    return {'name': 'jpv4-selfplay-data', 'kind': 'policy-selfplay', 'status': 'needs approval for new games',
+            'question': 'Does one round of outcome-weighted self-play make W stronger alone?',
+            'learner': weights('W'), 'past': [weights(k) for k in ('W', 'P', 'loop1')], 'temperature': 1.0,
+            'split': SELFPLAY,
+            'tables': 'even seeds: four learners; odd seeds: two learners and two past policies, seats from the seed',
+            'training': 'joint_pv_policy.py weigh, group, train --init W --arch H2 --epochs 1 --lr-head 3e-4',
+            'before_the_arena': 'joint_pv_policy.py gain on the held split: the 95% interval of the weighted gain must '
+                                'lie above 0, or the round has failed and no arena game is played'}
+
+
+def weights(key):
+    return {k: v for k, v in pin(STEMS[key]).items() if k != 'meta_sha256'}
+
+
+def selfplay():
+    """Is the policy after one round of self-play clearly stronger alone than W, where it started?"""
+    return config(
+        'jpv4-selfplay-gs', {'gs-w': f'{SEAT}make_policy_seat:{STEMS["W"]}', 'gs-r1': f'{SEAT}make_policy_seat:{STEMS["R1"]}'},
+        [gate('F-round', 'gs-r1', 'gs-w', .010, 'the round adds at least 0.7 pp alone, one-sided LCB > 0', min_point=.007)],
+        {k: pin(STEMS[k]) for k in ('W', 'R1')},
+        declared='2026-12-22, before any self-play game',
+        question='Does one round of outcome-weighted self-play make W win more alone at GoodSettler tables, which it never '
+                 'trained on?',
+        limitations=['One training seed.', 'GoodSettler is the offline approximation (qualified accel build), evaluation only.',
+                     f'Training data: {SELFPLAY["train"][1]:,} self-play games sampled from W; no GoodSettler moves.'],
+        next_stage='PASS: ask for a second round. FAIL: policy self-play stops at this size and recipe.')
+
+
 def choose(folder, declaration=ROOT / 'experiments/jpv2-alone-gs.json'):
     """('P' or 'W', wins) from stage 1's three receipts, through the arena's own checks: the committed declaration, its
     seats and seed block, one sealed admission, GoodSettler's runtime in every game, summary totals, and no unhealthy
@@ -146,9 +179,10 @@ def choose(folder, declaration=ROOT / 'experiments/jpv2-alone-gs.json'):
 
 if __name__ == '__main__':
     if sys.argv[1] == 'write':
-        for c in [size()] if sys.argv[2:] == ['size'] else declarations(sys.argv[2:] == ['P']):
+        single = {'size': size, 'selfplay-data': selfplay_data, 'selfplay': selfplay}.get(''.join(sys.argv[2:]))
+        for c in [single()] if single else declarations(sys.argv[2:] == ['P']):
             path = ROOT / 'experiments' / f'{c["name"]}.json'
             path.write_text(json.dumps(c, indent=2) + '\n')
-            print(path.name, c['seeds'], c['power']['joint_pass_probability'])
+            print(path.name, c.get('seeds') or c['split'], c.get('power', {}).get('joint_pass_probability'))
     else:
         print(*choose(sys.argv[2]))

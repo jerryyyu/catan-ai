@@ -1,15 +1,18 @@
-"""Self-play data for the next turn of the joint policy + value loop, with exploration.
+"""One round of policy self-play: games of a policy that samples its moves, for outcome-weighted training from itself.
 
-Four copies of the joint search seat play on ``LocalTable``. Every real decision becomes one ``joint_pv_extract`` row:
-the label is the move the search (after every rule on top of it) chose, the outcome is the game's.
+The learner plays without search and draws every move from its own policy (temperature 1), so good moves it rarely makes
+do get tried. Half the tables are four learners; at the other half two learners meet two past policies, which play their
+best move. Seats and past policies follow from the seed. Only the learner's decisions are kept, as
+``joint_pv_extract`` rows whose label is the move it played.
 
-Exploration. At a setup, roll, robber, own-turn or free-road decision, with probability ``--explore`` the move played
-is drawn from the joint policy (temperature ``--temperature``) over every legal action, offers included, instead of
-the search's. That puts moves on the board the planner's menu never holds, and the next value net sees how they end.
-The label stays the search's move; ``played`` is what was played. Trade answers and discards are never explored.
+Sampled from the learner itself, a decision's plain copy loss has zero gradient there on average. Weighting it by how
+things went after the move (``joint_pv_policy`` weigh, group, train ``--init``) therefore leaves only the improvement.
 
-    python scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 CATAN_ARENA_TILES_DTYPE=float32 \\
-        python scripts/joint_pv_selfplay.py --seat checkpoints/joint-loop1 --seeds 28100000 3000 --out runs/jpv-self1
+The declaration names the policies by digest, the seeds of each split and the temperature. Nothing here plays
+GoodSettler. New games need Jerry's yes.
+
+    python scripts/cython_run.py -- python scripts/joint_pv_selfplay.py experiments/jpv4-selfplay-data.json \\
+        --split train --out runs/jpv4/train --workers 28
 """
 from __future__ import annotations
 
@@ -28,112 +31,108 @@ for _p in (ROOT, ROOT / 'src', ROOT / 'scripts'):
         sys.path.insert(0, str(_p))
 
 import joint_pv as jp  # noqa: E402
-from joint_pv_extract import CHUNK, pack, save  # noqa: E402
+import joint_pv_extract as extract  # noqa: E402
+from joint_pv_seats import PolicyOnly  # noqa: E402
 
-EXPLORED = ('setup_settlement', 'setup_road', 'roll', 'actions', 'robber', 'free_roads')
+TABLES = ('four learners', 'two learners and two past policies')   # the rows' ``lineup``
+SEATINGS = ((0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3))        # the learners' seats at a mixed table
+CODE = ('joint_pv.py', 'joint_pv_extract.py', 'joint_pv_seats.py', 'joint_pv_selfplay.py')
 
 
-class Recorder:
-    """A search planner whose decisions are kept as rows, some of them played from the policy instead."""
+class Learner(PolicyOnly):
+    """The policy sampling its moves; keeps a row for every decision with a choice."""
 
-    def __init__(self, bot, stem, rng, explore, temperature):
-        self.bot, self.net, self.rng = bot, jp.load(stem), rng
-        self.explore, self.temperature = explore, temperature
-        self.rows, self.turn, self.made = [], None, []
-        self.counts = {'decisions': 0, 'explored': 0, 'explored_other': 0}
+    def __init__(self, path, rng, temperature):
+        super().__init__(path, rng, temperature)
+        self.rows = []
 
-    def __getattr__(self, name):
-        return getattr(self.bot, name)
+    def scored(self, view, seat):
+        opts, logp = super().scored(view, seat)
+        self.legal = sorted(opts)
+        return opts, logp
 
     def choose(self, view, seat):
-        if view.turn != self.turn:
-            self.turn, self.made = view.turn, []
-        action = self.bot.choose(view, seat)
-        label = jp.action_index(action, seat)
-        opts = jp.options(view, seat, self.made)
-        if label in opts and len(opts) > 1:
-            x = jp.input_row(view, self.bot._world(view), self.made)
-            played = label
-            self.counts['decisions'] += 1
-            if view.phase in EXPLORED and self.rng.random() < self.explore:
-                p = jp.logits(self.net, [x])[0][0]
-                keys = list(opts)
-                logp = jp.log_softmax([float(p[i]) / self.temperature for i in keys])
-                played = self.rng.choices(keys, [2.718281828459045 ** v for v in logp])[0]
-                self.counts['explored'] += 1
-                self.counts['explored_other'] += played != label
-                if played != label:
-                    action = dict(opts[played])
-                    self.bot._dev_plan = self.bot._cd_plan = None   # a plan of the replaced move no longer applies
-            self.rows.append((x, sorted(opts), label, played, seat, view.turn, jp.PHASES.index(view.phase)))
-            label = played
-        if action['type'] == 'offer_trade' and label is not None:
-            self.made.append(label - jp.OFFER)
+        action = super().choose(view, seat)
+        if len(self.legal) > 1:
+            k = self.picked
+            self.rows.append((self.row, self.legal, k, k, seat, view.turn, jp.PHASES.index(view.phase)))
         return action
 
 
-def play(seat, seed, explore, temperature):
-    from joint_pv_seats import make_search_planner
+def table_of(seed, past):
+    """(index into ``TABLES``, the policy at each seat: None is the learner)."""
+    rng = random.Random(f'jpv4-table-{seed}')
+    if seed % 2 == 0:
+        return 0, [None] * 4
+    learners = SEATINGS[seed // 2 % len(SEATINGS)]
+    return 1, [None if s in learners else rng.choice(past) for s in range(4)]
+
+
+def play(learner, past, temperature, seed):
     from tools.openhex.client import LocalTable
     from tools.openhex.decide_counted import R14_POLICY, policy_seat
-    table = LocalTable(seed)
-    bots = {}
+    lineup, seats = table_of(seed, past)
+    table, bots = LocalTable(seed), {}
     for k, c in enumerate(table.colors):
-        bots[c] = Recorder(make_search_planner(seat, random.Random(seed * 4 + k)), seat,
-                           random.Random(f'explore-{seed}-{k}'), explore, temperature)
+        rng = random.Random(f'jpv4-move-{seed}-{k}')
+        bots[c] = Learner(learner, rng, temperature) if seats[k] is None else PolicyOnly(seats[k], rng)
         table.seats[c] = policy_seat(R14_POLICY, client=table.client(c), color=c, seed=seed,
                                      factory=lambda _s, c=c: bots[c])
     outcome = table.play()
     errors = sum(table.seats[c].stats.get('errors', 0) + table.seats[c].stats['rejected'] for c in table.colors)
     if errors or outcome['winner'] is None:
         raise ValueError(f'{errors} errors, winner {outcome["winner"]}')
-    counts = {k: sum(b.counts[k] for b in bots.values()) for k in ('decisions', 'explored', 'explored_other')}
-    return [(*r, int(c == outcome['winner'])) for c, b in bots.items() for r in b.rows], {**counts, **{
-        'turns': outcome['turns']}}
+    rows = [(*r, int(c == outcome['winner'])) for c, b in bots.items() if isinstance(b, Learner) for r in b.rows]
+    return rows, lineup, {'turns': outcome['turns'], f'games:{TABLES[lineup]}': 1,
+                          f'learner wins:{TABLES[lineup]}': int(isinstance(bots[outcome['winner']], Learner))}
 
 
 def _work(job):
-    seat, seed, explore, temperature = job
+    learner, past, temperature, seed = job
     t0 = time.perf_counter()
     try:
-        rows, counts = play(seat, seed, explore, temperature)
-    except Exception as exc:  # noqa: BLE001 (counted with its reason)
+        rows, lineup, counts = play(learner, past, temperature, seed)
+    except Exception as exc:  # noqa: BLE001 (a refused game is counted with its reason, never dropped silently)
         return {'error': f'{seed}: {type(exc).__name__}: {exc}'}
-    return {'data': pack(rows, seed, 0), 'counts': counts, 'seconds': time.perf_counter() - t0}
+    return {'data': extract.pack(rows, seed, lineup), 'counts': counts, 'seconds': time.perf_counter() - t0}
+
+
+def pinned(entry):
+    """An artifact stem, refused unless its weights are the declared ones."""
+    if jp.artifact_sha256(entry['stem']) != entry['npz_sha256']:
+        raise ValueError(f'{entry["stem"]}: not the declared weights')
+    return entry['stem']
+
+
+def request(config, split):
+    """What an output folder belongs to; ``source`` is one name for all self-play, so overlapping seeds are refused."""
+    return {'declaration': config['name'], 'split': split, 'learner': config['learner'], 'past': config['past'],
+            'temperature': config['temperature'], 'seeds': config['split'][split], 'chunk': extract.CHUNK,
+            'code_sha256': {name: extract.file_sha256(ROOT / 'scripts' / name) for name in CODE}}
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--seat', required=True)
-    ap.add_argument('--seeds', type=int, nargs=2, required=True)
+    ap.add_argument('declaration', type=Path)
+    ap.add_argument('--split', required=True, choices=['train', 'held'])
     ap.add_argument('--out', type=Path, required=True)
-    ap.add_argument('--explore', type=float, default=0.05)
-    ap.add_argument('--temperature', type=float, default=1.0)
-    ap.add_argument('--workers', type=int, default=5)
+    ap.add_argument('--workers', type=int, default=2)
     args = ap.parse_args(argv)
-    args.out.mkdir(parents=True, exist_ok=True)
-    first, count = args.seeds
+    config = json.loads(args.declaration.read_text())
+    if config['status'] != 'ready':
+        raise SystemExit(f'{args.declaration}: status is {config["status"]!r}; new games need Jerry\'s yes first')
+    learner, past = pinned(config['learner']), [pinned(p) for p in config['past']]
+    want = request(config, args.split)
+    extract.bind(args.out, want)
+    first, count = config['split'][args.split]
+    names = []
     with concurrent.futures.ProcessPoolExecutor(args.workers, multiprocessing.get_context('spawn')) as pool:
-        for lo in range(first, first + count, CHUNK):
-            path = args.out / f'self-{lo}.npz'
-            if path.exists():
-                continue
-            t0, parts, counts, errors, seconds = time.time(), [], {}, [], 0.
-            jobs = [(args.seat, s, args.explore, args.temperature) for s in range(lo, min(lo + CHUNK, first + count))]
-            for out in pool.map(_work, jobs):
-                if 'error' in out:
-                    errors.append(out['error'])
-                    continue
-                parts.append(out['data'])
-                seconds += out['seconds']
-                for k, v in out['counts'].items():
-                    counts[k] = counts.get(k, 0) + v
-            save(path, parts)
-            receipt = {'part': path.stem, 'seat': args.seat, 'explore': args.explore, 'temperature': args.temperature,
-                       'games': len(jobs), 'errors': errors, 'rows': sum(len(p['label']) for p in parts),
-                       'counts': counts, 'game_seconds': round(seconds, 1), 'wall_s': round(time.time() - t0, 1)}
-            path.with_suffix('.json').write_text(json.dumps(receipt, indent=1))
-            print(json.dumps({**receipt, 'errors': errors[:3], 'n_errors': len(errors)}), flush=True)
+        for lo in range(first, first + count, extract.CHUNK):
+            hi = min(lo + extract.CHUNK, first + count)
+            names.append(f'{args.split}-{lo}')
+            extract.part(pool, args.out, names[-1], [(learner, past, config['temperature'], s) for s in range(lo, hi)],
+                         {**want, 'source': {'replays.jsonl.gz': 'policy self-play'}, 'slice': [lo, hi]}, _work)
+    extract.finish(args.out, names)
 
 
 if __name__ == '__main__':
