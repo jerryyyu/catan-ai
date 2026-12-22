@@ -1,0 +1,38 @@
+{
+  "name": "jpv4-selfplay-data",
+  "kind": "policy-selfplay",
+  "status": "needs approval for new games",
+  "question": "Does one round of outcome-weighted self-play make W stronger alone?",
+  "learner": {
+    "stem": "checkpoints/joint-v2w",
+    "npz_sha256": "e97f2d3cb17623db2e0251396434bc26f872644f6437f1a5d20b206ffd740ffe"
+  },
+  "past": [
+    {
+      "stem": "checkpoints/joint-v2w",
+      "npz_sha256": "e97f2d3cb17623db2e0251396434bc26f872644f6437f1a5d20b206ffd740ffe"
+    },
+    {
+      "stem": "checkpoints/joint-v2p",
+      "npz_sha256": "78f40299af75cf03a47fe5a2930dc7922368ce58237d747762f0bd0456bcf870"
+    },
+    {
+      "stem": "checkpoints/joint-loop1",
+      "npz_sha256": "0ad46ece8494dda5b2bd93d61e29176d52c3f0f5b8c44dc9c8070962e3f0eb26"
+    }
+  ],
+  "temperature": 1.0,
+  "split": {
+    "train": [
+      28400000,
+      50000
+    ],
+    "held": [
+      28460000,
+      2000
+    ]
+  },
+  "tables": "even seeds: four learners; odd seeds: two learners and two past policies, seats from the seed",
+  "training": "joint_pv_policy.py weigh, group, train --init W --declaration THIS --arch H2 --epochs 1 --lr-head 3e-4",
+  "before_the_arena": "joint_pv_policy.py gain on the held split: the 95% interval of the weighted gain must lie above 0, or the round has failed and no arena game is played"
+}

@@ -54,7 +54,8 @@ class PolicyOnly:
         opts = jp.options(view, seat, self.made)
         if len(opts) == 1:
             return opts, [0.0]
-        p, _ = jp.logits(self.net, [jp.input_row(view, world_of(view), self.made)])
+        self.row = jp.input_row(view, world_of(view), self.made)
+        p, _ = jp.logits(self.net, [self.row])
         return opts, jp.log_softmax([float(p[0, i]) for i in opts])
 
     def choose(self, view, seat):
@@ -66,9 +67,10 @@ class PolicyOnly:
                                                        for v in logp])[0]
         else:
             pick = max(range(len(keys)), key=logp.__getitem__)
-        action = dict(opts[keys[pick]])
+        self.picked = keys[pick]
+        action = dict(opts[self.picked])
         if action['type'] == 'offer_trade':
-            self.made.append(keys[pick] - jp.OFFER)
+            self.made.append(self.picked - jp.OFFER)
         return action
 
 
