@@ -1,8 +1,11 @@
 """Train the joint policy + value network (``joint_pv``) on search moves and game results.
 
 * policy: cross-entropy on the search's final move over the legal actions (``joint_pv_extract`` rows);
-* value: P(win) from game results, on those same decisions and on end-of-turn rows of the producer's value shards
-  (``--value-root``: v2 rows + context, any number of games), the positions the search scores its plans with.
+* value: P(win) from game results, on end-of-turn rows of the producer's value shards (``--value-root``: v2 rows +
+  context, any number of games), the positions the search scores its plans with, each row about once; and on a fixed
+  ``--decision-value`` share of the decisions. One result repeats over about 100 decisions of a seat, and training
+  on all of them for several epochs memorizes games (held-out end-of-turn log loss 0.482 -> 0.608 after one epoch).
+  The end-of-turn target blends the result with the starting net's P(win) (``--teacher``).
 
 Both losses update one trunk (initialized from the c01vm value export). The trunk and value head use ``--lr-trunk``,
 the new heads ``--lr-head``; one cosine schedule. Validation parts are named explicitly and never trained on.
@@ -12,6 +15,7 @@ the new heads ``--lr-head``; one cosine schedule. Validation parts are named exp
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import math
 from pathlib import Path
@@ -20,6 +24,7 @@ import random
 import sys
 import threading
 import time
+import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 for _p in (ROOT, ROOT / 'src', ROOT / 'scripts'):
@@ -31,9 +36,13 @@ import joint_pv as jp  # noqa: E402
 GROUP = 3        # decision parts shuffled together
 
 
-def load_part(np, path):
+def load_part(np, path, decision_value=0.0):
     with np.load(path) as z:
-        return {k: z[k] for k in ('x', 'legal', 'label', 'win', 'phase')}
+        out = {k: z[k] for k in ('x', 'legal', 'label', 'win', 'phase')}
+    # the same few decisions carry a value target in every epoch
+    pick = np.random.default_rng(zlib.crc32(path.name.encode()))
+    out['valued'] = pick.random(len(out['label'])) < decision_value
+    return out
 
 
 def load_value(np, root, shard):
@@ -45,25 +54,32 @@ def load_value(np, root, shard):
     return np.concatenate([v3, np.zeros((len(v3), jp.EXTRA), np.float16)], 1), y
 
 
-def stream(np, files, value_files, root, batch, value_share, seed, out, stop):
+def value_per_epoch(files, batch, value_share):
+    """Value shards an epoch reads (about 68,000 rows each)."""
+    rows = sum(json.loads(p.with_suffix('.json').read_text())['rows'] for p in files)
+    return math.ceil(rows * value_share / (1 - value_share) / 68_000)
+
+
+def stream(np, files, value_files, root, batch, value_share, decision_value, seed, epoch, out, stop):
     """Producer thread: shuffled (x, legal, label, y, has_policy) batches; value rows fill ``value_share``."""
-    rng = np.random.default_rng(seed)
+    rng = np.random.default_rng(seed + epoch)
     order = [files[i] for i in rng.permutation(len(files))]
-    vorder = [value_files[i] for i in rng.permutation(len(value_files))]
+    fixed = np.random.default_rng(seed).permutation(len(value_files))   # epochs continue one pass over the shards
+    vorder = [value_files[i] for i in np.roll(fixed, -epoch * value_per_epoch(files, batch, value_share))]
     n_value = int(batch * value_share)
     n_policy = batch - n_value
     vx = vy = None
     vpos = 0
     for lo in range(0, len(order), GROUP):
-        parts = [load_part(np, p) for p in order[lo:lo + GROUP]]
-        data = {k: np.concatenate([p[k] for p in parts]) for k in ('x', 'legal', 'label', 'win')}
+        parts = [load_part(np, p, decision_value) for p in order[lo:lo + GROUP]]
+        data = {k: np.concatenate([p[k] for p in parts]) for k in ('x', 'legal', 'label', 'win', 'valued')}
         del parts
         idx = rng.permutation(len(data['label']))
         for s in range(0, len(idx) - n_policy + 1, n_policy):
             if stop.is_set():
                 return
             i = np.sort(idx[s:s + n_policy])
-            x, y = data['x'][i], data['win'][i]
+            x, y, valued = data['x'][i], data['win'][i], data['valued'][i]
             legal, label = data['legal'][i], data['label'][i].astype(np.int64)
             if n_value:
                 if vx is None or vpos + n_value > len(vy):
@@ -74,7 +90,7 @@ def stream(np, files, value_files, root, batch, value_share, seed, out, stop):
                 x = np.concatenate([x, vx[vpos:vpos + n_value]])
                 y = np.concatenate([y, vy[vpos:vpos + n_value]])
                 vpos += n_value
-            out.put((x, legal, label, y))
+            out.put((x, legal, label, y, valued))
     out.put(None)
 
 
@@ -121,6 +137,8 @@ def main(argv=None):
     ap.add_argument('--epochs', type=int, default=3)
     ap.add_argument('--batch', type=int, default=1024)
     ap.add_argument('--value-share', type=float, default=0.25)
+    ap.add_argument('--decision-value', type=float, default=0.02)
+    ap.add_argument('--teacher', type=float, default=0.5, help="weight of the starting net's P(win) in the target")
     ap.add_argument('--value-weight', type=float, default=1.0)
     ap.add_argument('--lr-trunk', type=float, default=2e-4)
     ap.add_argument('--lr-head', type=float, default=1e-3)
@@ -144,6 +162,7 @@ def main(argv=None):
     if joint:
         net.load_state_dict(torch.load(args.init, map_location='cpu', weights_only=True)['state'])
     net.to(args.device)
+    start = copy.deepcopy(net).eval()
     new = [p for n, p in net.named_parameters() if n.startswith(('p_', 'extra'))]
     old = [p for n, p in net.named_parameters() if not n.startswith(('p_', 'extra'))]
     opt = torch.optim.AdamW([{'params': old, 'lr': args.lr_trunk}, {'params': new, 'lr': args.lr_head}],
@@ -159,18 +178,26 @@ def main(argv=None):
     for epoch in range(args.epochs):
         q, stop = queue.Queue(8), threading.Event()
         threading.Thread(target=stream, daemon=True, args=(np, files, value_files, args.value_root, args.batch,
-                                                           args.value_share, args.seed + epoch, q, stop)).start()
+                                                           args.value_share, args.decision_value, args.seed, epoch,
+                                                           q, stop)).start()
         run_p = run_v = seen = 0.
         while (item := q.get()) is not None:
-            x, legal, label, y = item
+            x, legal, label, y, valued = item
             n = len(label)
             scale = min(1, (step + 1) / 200) * 0.5 * (1 + math.cos(math.pi * min(step / total, 1)))
             for g, b in zip(opt.param_groups, base):
                 g['lr'] = b * max(scale, 0.01)
-            h = net.tokens(torch.from_numpy(x.astype(np.float32)).to(args.device))
+            xb = torch.from_numpy(x.astype(np.float32)).to(args.device)
+            h = net.tokens(xb)
             p = net.policy(h[:n]).masked_fill(~unpack(torch, np, legal, args.device), -1e9)
             lp = xent(p, torch.from_numpy(label).to(args.device))
-            lv = bce(net.value(h), torch.from_numpy(y.astype(np.float32)).to(args.device))
+            target = torch.from_numpy(y.astype(np.float32)).to(args.device)
+            with torch.no_grad():
+                known = start.value(start.tokens(xb[n:])).sigmoid()
+            v = net.value(h)
+            lv = bce(v[n:], (1 - args.teacher) * target[n:] + args.teacher * known)
+            on = torch.from_numpy(valued.astype(np.float32)).to(args.device)
+            lv = lv + args.value_share * (bce(v[:n], target[:n], reduction='none') * on).sum() / on.sum().clamp_min(1)
             opt.zero_grad()
             (lp + args.value_weight * lv).backward()
             torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
@@ -187,6 +214,8 @@ def main(argv=None):
         log['epochs'].append(row)
         print(json.dumps(row), flush=True)
         torch.save({'state': {k: v.cpu() for k, v in net.state_dict().items()}, 'epoch': epoch}, args.run / 'net.pt')
+        torch.save({'state': {k: v.cpu() for k, v in net.state_dict().items()}, 'epoch': epoch},
+                   args.run / f'epoch-{epoch}.pt')
         (args.run / 'log.json').write_text(json.dumps(log, indent=1))
 
 
