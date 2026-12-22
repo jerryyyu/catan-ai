@@ -41,8 +41,9 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'src'))
 
 from scripts.artifact_guard import publish, refuse_existing  # noqa: E402
-from tools.openhex.arena import (AdmissionRefused, PairingRefused, admit, load_config, merge, pair,  # noqa: E402
-                                 resolve_workers, run_matchup, verdict)
+from tools.openhex.arena import (DEV_ROLE, SD_FLOOR, AdmissionRefused, PairingRefused, admit,  # noqa: E402
+                                 load_config, merge, pair, receipt_p95, resolve_workers, row_healthy, run_matchup,
+                                 verdict)
 
 SUMMARY_KEYS = ('games', 'truncated', 'crashes', 'unhealthy', 'healthy', 'rejected_actions', 'bridge_errors',
                 'fallbacks', 'defaults', 'candidate', 'opponent_wins_by_slot', 'mean_turns', 'elapsed_s',
@@ -596,8 +597,140 @@ def _checked(receipt: dict) -> dict:
     return receipt
 
 
+TOTAL_KEYS = ('games', 'truncated', 'crashes', 'unhealthy', 'rejected_actions', 'bridge_errors', 'fallbacks',
+              'defaults')
+
+
+def check_totals(receipt: dict, name: str) -> dict:
+    """Refuse a receipt whose summary totals differ from its per-game rows (health recomputed from the raw fields,
+    as ``arena.row_healthy``). ``arena.verdict`` reads ``rejected_actions`` from the summary and ``verify_inventory``
+    re-checks only ``unhealthy``, so a contradictory summary could otherwise pass the zero-rejection gate (Codex HOLD
+    on #636 @ff7c116). Run by ``--verdict`` on every receipt before either family is judged."""
+    rows = receipt.get('per_game') or []
+    count = lambda key: sum(sum(r.get(key) or []) for r in rows)  # noqa: E731
+    want = {'games': len(rows), 'truncated': sum(1 for r in rows if r.get('truncated')),
+            'crashes': sum(1 for r in rows if r.get('crash')),
+            'unhealthy': sum(1 for r in rows if not row_healthy(r)),
+            'rejected_actions': count('rejected'), 'bridge_errors': count('bridge_errors'),
+            'fallbacks': count('fallbacks'), 'defaults': count('defaults'),
+            'candidate_wins': sum(1 for r in rows if r.get('candidate_won'))}
+    have = {**{k: receipt[k] for k in TOTAL_KEYS if k in receipt},
+            **({'candidate_wins': receipt['candidate']['wins']}
+               if isinstance(receipt.get('candidate'), dict) and 'wins' in receipt['candidate'] else {})}
+    differ = sorted(k for k in have if have[k] != want[k])
+    if differ:
+        raise PairingRefused(f'{name}: summary totals differ from the per-game rows in {differ} '
+                             f'(summary {[have[k] for k in differ]}, rows {[want[k] for k in differ]})')
+    return receipt
+
+
+VERDICT_UNUSED_ROW_KEYS = ('diagnostics', 'plugin_diagnostics')
+
+
+def _slim(receipt: dict) -> dict:
+    """``receipt`` without the per-game bridge diagnostics, which ``_checked`` has already read and no verdict uses
+    (pair, summarize, check_declared and receipt_p95 read none of them). They are ~95% of a receipt's bytes, so a
+    verdict over several 60k-game receipts holds a fraction of the memory (combo-r20: 5 x ~15 GB parsed otherwise)."""
+    for row in receipt.get('per_game') or []:
+        for key in VERDICT_UNUSED_ROW_KEYS:
+            row.pop(key, None)
+    return receipt
+
+
+# Gates outside the declaration's ``multiplicity`` family (combo-r20-gs: a non-inferiority arm beside a superiority
+# family of three). tools/openhex/arena (pinned by src/catan_ai/hybrid_serving.DEPENDENCIES) applies one alpha
+# (``analysis.alpha``) to every gate and multiplies their pass probabilities; these gates are planned and judged here,
+# each on its own and at its own one-sided ``alpha``, with the arena's own ``pair`` arithmetic.
+OUTSIDE_FAMILY = 'gates_outside_family'
+GATE_KEYS = ('field', 'candidate', 'control', 'min_lcb', 'max_p95_ms', 'max_rejected', 'alternative', 'planning_sigma',
+             'alpha')
+
+
+def outside_family_gates(config: dict) -> list[dict]:
+    """The declaration's ``gates_outside_family``, validated: each a gate like ``gates`` (``min_point`` optional,
+    null for no point leg) plus its own one-sided ``alpha`` in (0, .05], on two distinct declared matchups."""
+    gates = config.get(OUTSIDE_FAMILY) or []
+    if gates and config.get('role') != DEV_ROLE:
+        raise AdmissionRefused(f'{OUTSIDE_FAMILY} needs a DEV declaration')
+    if gates and 'control_bank' in config:
+        raise AdmissionRefused(f'{OUTSIDE_FAMILY} is not supported with a control bank')
+    names = {m['name'] for m in config.get('matchups') or []}
+    fields = {g.get('field') for g in config.get('gates') or []}
+    for g in gates:
+        missing = [k for k in GATE_KEYS if k not in g]
+        if missing:
+            raise AdmissionRefused(f'{OUTSIDE_FAMILY} gate {g.get("field")}: missing {missing}')
+        a = g['alpha']
+        if isinstance(a, bool) or not isinstance(a, (int, float)) or not 0 < a <= .05:
+            raise AdmissionRefused(f'{OUTSIDE_FAMILY} gate {g["field"]}: alpha must be in (0, .05]')
+        if g['candidate'] not in names or g['control'] not in names or g['candidate'] == g['control']:
+            raise AdmissionRefused(f'{OUTSIDE_FAMILY} gate {g["field"]}: candidate and control must be two '
+                                   'declared matchups')
+        if g['field'] in fields:
+            raise AdmissionRefused(f'{OUTSIDE_FAMILY} gate {g["field"]}: duplicate field')
+        fields.add(g['field'])
+    return gates
+
+
+def check_outside_family_power(config: dict) -> dict:
+    """{field: pass probability at the gate's alternative and own alpha}; refuses any gate below ``power.power``."""
+    from catan_ai.power import family_pass_probability
+    gates = outside_family_gates(config)
+    if not gates:
+        return {}
+    target = (config.get('power') or {}).get('power')
+    if not isinstance(target, (int, float)):
+        raise AdmissionRefused('a DEV config needs power.power')
+    floor = config.get('analysis', {}).get('variance_floor', SD_FLOOR)
+    seeds = config['seeds'][1]
+    out = {}
+    for g in gates:
+        rule = {'minimum_paired_win_lift': -1.0 if g.get('min_point') is None else g['min_point'],
+                'minimum_paired_lcb': g['min_lcb']}
+        prob, _, threshold = family_pass_probability(g['alternative'], g['planning_sigma'], seeds, rule,
+                                                     'paired_normal', 1, floor, .05 / g['alpha'])
+        if prob < target:
+            raise AdmissionRefused(f'underpowered: {seeds} seeds pass {OUTSIDE_FAMILY} gate {g["field"]} with '
+                                   f'probability {prob:.3f} < the declared {target}')
+        out[g['field']] = {'alpha': g['alpha'], 'pass_probability': round(prob, 4),
+                           'point_threshold': round(threshold, 5)}
+    return out
+
+
+def _at_alpha(receipt: dict, alpha: float) -> dict:
+    """A shallow view of ``receipt`` whose declared analysis alpha is ``alpha`` (rows shared, nothing copied)."""
+    config = receipt['config']
+    return {**receipt, 'config': {**config, 'analysis': {**config.get('analysis', {}), 'alpha': alpha}}}
+
+
+def outside_family_verdict(config: dict, receipts: dict[str, dict]) -> dict:
+    """Each outside-family gate judged on its own, exactly as ``arena.verdict`` judges a gate (eligibility, LCB,
+    point, p95, rejected actions), with the LCB at the gate's own alpha. Never enters the family's 'verdict'."""
+    out = {}
+    for g in outside_family_gates(config):
+        try:
+            cand, ctrl = receipts[g['candidate']], receipts[g['control']]
+        except KeyError as exc:
+            raise PairingRefused(f'gate {g["field"]}: receipt {exc} missing') from exc
+        p = pair(_at_alpha(cand, g['alpha']), _at_alpha(ctrl, g['alpha']))['paired']
+        p95 = receipt_p95(cand)
+        checks = {
+            'gate_eligible': bool(p['gate_eligible']),
+            'lcb': p['lcb'] > g['min_lcb'],
+            'point': g.get('min_point') is None or p['point'] >= g['min_point'],
+            'p95_ms': p95 is not None and p95 <= g['max_p95_ms'],
+            'rejected_actions': cand['rejected_actions'] <= g['max_rejected'],
+        }
+        out[g['field']] = {'candidate': g['candidate'], 'control': g['control'], 'alpha': g['alpha'],
+                           'point': p['point'], 'lcb': p['lcb'], 'min_lcb': g['min_lcb'], 'p95_ms': p95,
+                           'rejected_actions': cand['rejected_actions'], 'checks': checks,
+                           'pass': all(checks.values())}
+    return out
+
+
 def admit_with_tiles(config: dict) -> dict | None:
     """``admit`` after ``bind_tiles``; a declaring config's record carries ``tiles`` (and its GoodSettler seats)."""
+    outside = check_outside_family_power(config)   # before any seat is built
     tiles = bind_tiles(config)
     rest, accel = admit_goodsettler_accel(config)   # first: it compares the unstripped declaration
     rest, goodsettler = admit_goodsettler(rest)
@@ -609,6 +742,8 @@ def admit_with_tiles(config: dict) -> dict | None:
         if record is None:
             raise AdmissionRefused('a tiles declaration must be a DEV config')
         record['tiles'] = tiles
+    if outside:
+        record['power_outside_family'] = outside
     return record
 
 
@@ -778,14 +913,17 @@ def _dispatch(parser, args) -> int:
         if args.out:
             refuse_existing(args.out)
         config, config_sha = load_config(args.verdict[0])
-        names = {g[k] for g in [*(config.get('gates') or []), *(config.get('reported') or [])]
+        names = {g[k] for g in [*(config.get('gates') or []), *(config.get('reported') or []),
+                                *(config.get(OUTSIDE_FAMILY) or [])]
                  for k in ('candidate', 'control')}
         try:
-            receipts = {n: _checked(json.loads((args.verdict[1] / f'{n}.json').read_text()))
+            receipts = {n: _slim(check_totals(_checked(json.loads((args.verdict[1] / f'{n}.json').read_text())), n))
                         for n in sorted(names) if (args.verdict[1] / f'{n}.json').exists()}
             result = (banked_verdict(config, config_sha, args.verdict[1], receipts) if 'control_bank' in config
                       else verdict(config, receipts))
-        except PairingRefused as exc:
+            if config.get(OUTSIDE_FAMILY):
+                result[OUTSIDE_FAMILY] = outside_family_verdict(config, receipts)
+        except (PairingRefused, AdmissionRefused) as exc:
             print(f'verdict refused: {exc}', file=sys.stderr)
             return 2
         if args.out:
