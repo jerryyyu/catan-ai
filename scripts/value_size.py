@@ -456,14 +456,14 @@ def report(args):
 def choose(args):
     """The validation-best rate of each size in a finished run, as ``--nets`` arguments."""
     h = json.loads((Path(args.dir) / 'runs' / args.name / 'DONE.json').read_text())['history'][-1]['val']
-    print(' '.join(min((k for k in h if k.startswith(z)), key=h.get) for z in 'SML' if any(k.startswith(z) for k in h)))
+    print(' '.join(min((k for k in h if k.startswith(z)), key=h.get) for z in SIZES if any(k.startswith(z) for k in h)))
 
 
 def rates(args):
     """Each size's rate from the Mini search (``--search``: its last validation losses) and half of it."""
     val = json.loads(Path(args.search).read_text())['val']
     out = []
-    for size in SIZES:
+    for size in 'SML':
         lr = float(min((k for k in val if k.startswith(size)), key=val.get).split(':')[1])
         out += [f'{size}:{lr:g}', f'{size}:{lr / 2:g}']
     print(' '.join(out))
@@ -477,9 +477,9 @@ def go(args):
     sys.exit(0 if best >= .0005 else 3)
 
 
-if __name__ == '__main__':
+def main(extra=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('mode', choices=('order', 'train', 'check', 'score', 'report', 'rates', 'choose', 'go'))
+    p.add_argument('mode', choices=('order', 'train', 'check', 'score', 'report', 'rates', 'choose', 'go', *(extra or {})))
     p.add_argument('--dir', required=True)
     p.add_argument('--name')
     p.add_argument('--runs', default='~/catan-rank/runs', help='folder of the shard roots')
@@ -502,4 +502,8 @@ if __name__ == '__main__':
     p.add_argument('--low', choices=('stop', 'wait'), default='stop')
     a = p.parse_args()
     {'order': make_order, 'train': train, 'check': check, 'score': score, 'report': report, 'rates': rates, 'choose': choose,
-     'go': go}[a.mode](a)
+     'go': go, **(extra or {})}[a.mode](a)
+
+
+if __name__ == '__main__':
+    main()
