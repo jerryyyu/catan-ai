@@ -36,8 +36,10 @@ Adopted by Jerry on 2026-12-22, with the reasons and the ten-run check in `docs/
 - **A reviewed run starts on Codex's PASS at an exact pushed commit** plus the tests that cover the change, passed on
   the host. It does not wait for hosted CI or a merge, and runs from its own clone at that commit. Merges, promotions
   and releases still need full CI.
-- **Main is not frozen for queued runs.** Leave `--main` and `--contract` unset in `scripts/screen_launch.py`. If a
-  merge changes something the run depends on, stop the run or rebase it; that is the owner's call.
+- **Main is not frozen for queued runs.** Leave `--main` and `--contract` unset in `scripts/screen_launch.py`. Instead,
+  look once at launch: list what merged since the reviewed commit (`git log --stat <commit>..origin/main`) and record
+  one line with the run. If a fix or a speedup touches code the run uses, move to it and get a new PASS, or defer the
+  run. If nothing does, start.
 - **Reuse the shared launcher, arena and trainers.** A new runner needs a stated reason in its PR.
 - **Ask once.** One request covers the outcomes you expect, with the rule that chooses between them written first.
 - **Every limit names its source:** a real setting or a measured run.

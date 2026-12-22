@@ -14,7 +14,7 @@ takes a median of 18 minutes and up to 46. Merges waited for hours on runs that 
 | Removed or changed | What it used to catch | What covers it now |
 |---|---|---|
 | Waiting for CI before a run | Broken tests outside the changed files | Relevant tests on the host before the run; full CI before any merge |
-| Pinning main and freezing merges | A merge changing code under a queued run | The run's own clone at the reviewed commit |
+| Pinning main and freezing merges | A merge changing code under a queued run; a run starting on old code that main has since fixed or sped up | The run's own clone, and one look at what merged since the reviewed commit, recorded with the run (gap found by Codex in review of #659) |
 | Review of small Mini tests | Mistakes in exploratory code | Review before anything is built on the result |
 | Several asks per experiment | Late changes of plan | One ask with the choosing rule written first |
 
