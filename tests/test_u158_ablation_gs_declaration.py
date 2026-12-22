@@ -69,7 +69,7 @@ def test_seeds_are_fresh_and_both_gates_are_powered():
     first, n = cfg['seeds']
     qual = cfg['tiles_qualification']
     last = qual['seed'] + qual['games'] - 1
-    assert (first, n) == (28000000, 17792) and qual['seed'] == first + 4 * n and qual['games'] == 8
+    assert (first, n) == (29000000, 17792) and qual['seed'] == first + 4 * n and qual['games'] == 8
     _, hits = check_seed_blocks.overlaps(first, last, tree=ROOT, own=(NAME,))
     assert hits == []
     assert last < json.loads((EXP / 'loop' / 'seed-plan.json').read_text())['range_first']

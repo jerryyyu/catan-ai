@@ -34,16 +34,16 @@
   "multiplicity": 2,
   "multiplicity_note": "Two gates, one per change, in a Bonferroni family of two: one-sided alpha .025 each. The reported comparisons use the same alpha.",
   "seeds": [
-    28000000,
+    29000000,
     17792
   ],
-  "seed_check": "After git fetch origin --prune 2026-12-21: scripts/check_seed_blocks.py 28000000 28071175 (657 declared intervals over every remote ref): 0 overlaps, rc 0. The block covers the arena seeds 28,000,000-28,071,167 (17,792 x 4 rotations) and the tiles qualification block 28,071,168-28,071,175. It lies above #639 (27,000,000-27,031,495) and below the learning loop reservation (40,000,000+, experiments/loop/seed-plan.json). Unit tests use 28,990,000-28,990,002, outside the block. screen_launch reruns the remote scan at launch.",
+  "seed_check": "After git fetch origin --prune 2026-12-21: scripts/check_seed_blocks.py 29000000 29071175 (659 declared intervals over every remote ref): 0 overlaps, rc 0. The block covers the arena seeds 29,000,000-29,071,167 (17,792 x 4 rotations) and the tiles qualification block 29,071,168-29,071,175. It lies above #639 (27,000,000-27,031,495) and below the learning loop reservation (40,000,000+, experiments/loop/seed-plan.json). Unit tests use 28,990,000-28,990,002, outside the block. The block was moved from 28,000,000 before any game: 28,000,000+ is reserved for #648. screen_launch reruns the remote scan at launch.",
   "tiles_dtype": "float32",
   "tiles_accel": true,
   "tiles_qualification": {
-    "seed": 28071168,
+    "seed": 29071168,
     "games": 8,
-    "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles, run by admission and --admit-only): each of the three seats plays 8 seeded native self-play games under float64 NumPy and float32 Accelerate; identical traces or admission refuses (strict: no near-tie opt-in). Each is then built float32, attested and sealed into admission.tiles. Seeds 28,071,168-28,071,175: adjacent to and disjoint from the arena block."
+    "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles, run by admission and --admit-only): each of the three seats plays 8 seeded native self-play games under float64 NumPy and float32 Accelerate; identical traces or admission refuses (strict: no near-tie opt-in). Each is then built float32, attested and sealed into admission.tiles. Seeds 29,071,168-29,071,175: adjacent to and disjoint from the arena block."
   },
   "goodsettler_accel_runtime": {
     "binary_sha256": "7602641203b7fe9ce372a3a79c40401eb80a80ae5f6a3f2b1f49024cb6692981",
