@@ -19,10 +19,22 @@ A frozen bot that, within 2 s per decision on one core:
 Target: first quarter of 2027. The number is deliberately unreasonable; the
 bars below are the honest steps toward it.
 
+## Next steps after Release 21 (2026-12-21)
+
+Release 21 (Release 20 + combo arm C; [CONTRACT](CONTRACT.md), [Release 21](AI_POLICIES.md#release-21)) is the current
+production release. It wins 18.2% at the 3× accel GoodSettler table (+1.38 pp over Release 20, LCB +0.96, #636), still
+well short of the 25% bar for an OpenHex upload. New candidates should use Release 21 as their control.
+
+1. **Screens already declared against Release 20** (r20-vpure #637, c02v #639) keep their declared control. Neither
+   includes arm C, so a PASS does not show the change helps Release 21: test the combination before promoting it.
+2. **Keep u158.** Release 20 without it lost 1.19 pp (LCB −1.51) and failed its −0.5 pp non-inferiority gate (#636).
+3. The Release 20 list below still stands: the joint value + prior update, iterated data generation, and the
+   GoodSettler-gap diagnostics.
+
 ## Next steps after Release 20 (2026-12-19)
 
 Release 20 (Release 19 on the c01vm value net; [CONTRACT](CONTRACT.md), [Release 20](AI_POLICIES.md#release-20)) is
-the current production release. The gap that matters is GoodSettler: Release 20 wins 16.9% at the 3× accel GoodSettler
+then the production release. The gap that matters is GoodSettler: Release 20 wins 16.9% at the 3× accel GoodSettler
 table against a 25% bar for any OpenHex upload. The OpenHex ladder is unchanged (`catanai-r14`); a new ladder bot needs
 Jerry's separate approval. Next, in order, each with a predeclared DEV comparison, power block and bar:
 

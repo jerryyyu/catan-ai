@@ -81,7 +81,7 @@ registered (no OpenHex upload until we beat GoodSettler) and the default ladder 
 `--release r18`. Releases 15, 16, R16-VP, 18 and 19 are the opt-in seats; solo games stay on Release 13. See
 [Release 19](AI_POLICIES.md#release-19).
 
-**Current production release: Release 20** (owner promotion 2026-12-19 ~23:45 ET, "Let's promote and update
+Release 20 (previous production release; owner promotion 2026-12-19 ~23:45 ET, "Let's promote and update
 documentation", on the confirmation PASS #630). Release 20 is Release 19 with only its value net changed: the local
 c01vm export (`scripts/value_swap_seat.PINS_V3`, npz 4d53cac2…; never committed) in place of t16v3 at every value-net
 use. c01vm is t16v3 warm-started and trained one epoch on 59.4M cycle-1 rows with auxiliary final-VP-margin and
@@ -94,6 +94,17 @@ a FAIL on its +1.0 pp bar that stands, and #624 had the aux-free c01v at −0.81
 changed:** the default ladder seat stays `--release r14` and `catanai-r14` keeps playing; no bot is registered for
 Releases 15–20, and adding or renaming a ladder bot needs Jerry's separate approval. Rollback is `--release r19`. Solo
 games stay on Release 13. See [Release 20](AI_POLICIES.md#release-20).
+
+**Current production release: Release 21** (owner promotion 2026-12-21, on the combo screen #636). Release 21 is Release
+20 plus arm C of that screen (`scripts/r20_closer_dc.py`, #635): an exact own-turn win search at 7+ true points, no trades
+with a public leader, expected development cards in opponent-perspective value rows, no own offers at 8+ public points,
+and value-net discards. No new weights. Against Release 20 at the 3× accel GoodSettler table on 16,384 fresh seeds × 4
+rotations: 18.22% vs 16.85%, **+1.38 pp, LCB +0.96** (bar LCB > 0 at one-sided α .05/3; three superiority arms); p95
+33.4 ms at float32; 0 rejected actions, crashes or truncations (verdict sha256 c6d58c72…). It is one DEV screen, with no
+separate confirmation. It is served by `scripts/openhex_daemon.py --release r21` (opt-in, non-strict counted bridge,
+float64). **The OpenHex ladder is not changed:** the default ladder seat stays `--release r14` and `catanai-r14` keeps
+playing; no bot is registered for Releases 15–21, and adding or renaming a ladder bot needs Jerry's separate approval.
+Rollback is `--release r20`. Solo games stay on Release 13. See [Release 21](AI_POLICIES.md#release-21).
 
 ## Previous solo default
 

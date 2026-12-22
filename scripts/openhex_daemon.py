@@ -30,8 +30,10 @@ value-net trade offers (``scripts.value_heuristics_r16``, arm ``to``) in its own
 Release 19 (docs/AI_POLICIES.md#release-19): the Release 18 seat with the encoder-v3 value net t16v3
 (``scripts.value_swap_seat.PINS_V3``) in place of t15c at every value-net use. ``--release r20`` plays Release 20
 (docs/AI_POLICIES.md#release-20): the Release 19 seat with the encoder-v3 value net c01vm (``PINS_V3``) in place of
-t16v3. All six are opt-in until their ladder bots are registered. ``--release r13`` / ``t9`` are
-the rollback seats (snapshot bridge). ``--policy NAME`` instead plays any policy on the snapshot bridge, with
+t16v3. ``--release r21`` plays Release 21 (docs/AI_POLICIES.md#release-21): the Release 20 seat with the endgame
+closer, leader denial, belief-filled opponent cards, no own offers at 8+ public points and value-net discards
+(``scripts.r20_closer_dc``, arm C; ``LADDER_CLOSER_ARM``). All seven are opt-in until their ladder bots are
+registered. ``--release r13`` / ``t9`` are the rollback seats (snapshot bridge). ``--policy NAME`` instead plays any policy on the snapshot bridge, with
 ``--count-cards`` opting it into counting, as before.
 
 ``--replay runs/openhex/<game_id>`` re-runs the recorded decisions offline through the bridge (no
@@ -61,6 +63,7 @@ MODES = {'1v1': 2, '3p': 3, '4p': 4}
 # for rollback. A release in LADDER_VALUE_SWAP builds its policy per game as that policy with only its actions-phase
 # value net replaced by the pinned local export (scripts/value_swap_seat.PINS; local, never committed).
 LADDER_SEATS = {
+    'r21': (R14_POLICY, True),                # Release 21: Release 20 + closer/denial/belief/stop8/dc, non-strict counted
     'r20': (R14_POLICY, True),                # Release 20: Release 19 on the encoder-v3 value net c01vm, non-strict counted
     'r19': (R14_POLICY, True),                # Release 19: Release 18 on the encoder-v3 value net t16v3, non-strict counted
     'r18': (R14_POLICY, True),                # Release 18: R16-VP + value-net trade offers, non-strict counted
@@ -74,7 +77,8 @@ LADDER_SEATS = {
 LADDER_RELEASE = 'r14'
 LADDER_VALUE_SWAP = {'r15': 'checkpoints/value-t15c', 'r16': 'checkpoints/value-t15c',
                      'r16vp': 'checkpoints/value-t15c', 'r18': 'checkpoints/value-t15c',
-                     'r19': 'checkpoints/value-t16v3', 'r20': 'checkpoints/value-c01vm'}
+                     'r19': 'checkpoints/value-t16v3', 'r20': 'checkpoints/value-c01vm',
+                     'r21': 'checkpoints/value-c01vm'}
 # The value_swap_seat base a value-swap release builds on, when not R14_BASE: Release 16 is the Release 15 planner with
 # trade_answers_r15.TradeAnswerMixin (arm 'value') in front, the base of the screened seat make_r15_ta_value_seat.
 # R16-VP is that Release 16 planner with value_placement.ValuePlacementMixin in front, the base of the screened seat
@@ -83,10 +87,15 @@ LADDER_VALUE_SWAP = {'r15': 'checkpoints/value-t15c', 'r16': 'checkpoints/value-
 # Release 19 is that Release 18 base on the encoder-v3 stem t16v3 (value_swap_seat.PINS_V3), the screened seat
 # make_r16_vp_to_v3_seat: value_swap_seat._build binds the v3 net (tiles_value_v3.bind_planner) at every value-net use.
 # Release 20 is the same base on the encoder-v3 stem c01vm (PINS_V3): only the value net differs from Release 19.
+# Release 21 is Release 20's stem and base, plus LADDER_CLOSER_ARM below.
 LADDER_SWAP_BASE = {'r16': 'planner_hybrid_158k_d12_ta_value', 'r16vp': 'planner_hybrid_158k_d12_ta_value_vplace',
                     'r18': 'planner_hybrid_158k_d12_ta_value_vh_to_vplace',
                     'r19': 'planner_hybrid_158k_d12_ta_value_vh_to_vplace',
-                    'r20': 'planner_hybrid_158k_d12_ta_value_vh_to_vplace'}
+                    'r20': 'planner_hybrid_158k_d12_ta_value_vh_to_vplace',
+                    'r21': 'planner_hybrid_158k_d12_ta_value_vh_to_vplace'}
+# The r20_closer_dc arm a release adds to its value-swap seat: r21 is arm C (closer + denial + belief + stop8 + dc), the
+# screened seat make_r20_closer_dc_seat. Its planner is the fast build of that base (vpto_perf_v3.make_fast_planner).
+LADDER_CLOSER_ARM = {'r21': 'C'}
 
 
 def seat_factory(release: str | None):
@@ -95,7 +104,9 @@ def seat_factory(release: str | None):
     used (``make_r15_seat`` for r15 on R14_BASE, ``make_r15_ta_value_seat`` for r16 on its trade-answer base,
     ``make_r16_vplace_seat`` for r16vp on its value-placement base, ``make_r16_vp_to_seat`` for r18 on its stacked
     base, ``make_r16_vp_to_v3_seat`` for r19 on the same base with the v3 stem t16v3, and for r20 with the v3 stem
-    c01vm). No arena dtype is bound on the ladder, so it builds float64 like ``make_policy``."""
+    c01vm). No arena dtype is bound on the ladder, so it builds float64 like ``make_policy``. A release in
+    ``LADDER_CLOSER_ARM`` (r21) builds ``r20_closer_dc.make_closer_planner(stem, random.Random(seed), 'float64', arm)``
+    instead: the screened seat ``make_r20_closer_dc_seat``'s planner at float64 (the arena binds float32)."""
     stem = LADDER_VALUE_SWAP.get(release)
     if stem is None:
         return None
@@ -106,6 +117,16 @@ def seat_factory(release: str | None):
     base = LADDER_SWAP_BASE.get(release, R14_BASE)
     if base not in BASES:
         raise ValueError(f'{release}: unknown value-swap base {base!r}')
+    arm = LADDER_CLOSER_ARM.get(release)
+    if arm is not None:
+        from scripts.r20_closer_dc import STEM, make_closer_planner
+        from scripts.value_swap_seat import FACTORY_BASES
+        if (stem, base) != (STEM, FACTORY_BASES['make_r16_vp_to_v3_seat']):
+            raise ValueError(f'{release}: the closer arms extend Release 20 only; re-declare the seat')
+
+        def closer_factory(derived_seed):
+            return make_closer_planner(stem, random.Random(derived_seed), 'float64', arm)
+        return closer_factory
 
     def factory(derived_seed):
         return make_planner(stem, random.Random(derived_seed), base=base)
@@ -115,7 +136,8 @@ def seat_factory(release: str | None):
 def value_net(release: str | None) -> dict | None:
     """The swapped value net a release records per game (stem, arm and pinned npz sha256, plus ``trade_answers`` for a
     trade-answer base, ``placement`` for a value-placement base, ``trade_offers`` for a value-net offer base and
-    ``encoder: v3`` for an encoder-v3 stem), or None."""
+    ``encoder: v3`` for an encoder-v3 stem, and ``closer_dc``, the seat's own admission identity, for a closer arm), or
+    None."""
     stem = LADDER_VALUE_SWAP.get(release)
     if stem is None:
         return None
@@ -136,6 +158,9 @@ def value_net(release: str | None) -> dict | None:
         out['placement'] = 'value'
     elif base is not None:
         out['trade_answers'] = TA_BASES[base]
+    if release in LADDER_CLOSER_ARM:
+        from scripts.r20_closer_dc import ARMS, IDENTITY
+        out['closer_dc'] = f'{IDENTITY}: {"+".join(ARMS[LADDER_CLOSER_ARM[release]])}'
     return out
 
 
