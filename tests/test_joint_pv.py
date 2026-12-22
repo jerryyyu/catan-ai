@@ -91,15 +91,24 @@ def test_hidden_cards_cannot_reach_the_network():
     assert moved > 100
 
 
+def artifact(torch, folder, seed=0):
+    """An exported joint net with random weights (the arena's artifact form)."""
+    import hashlib
+    import json
+    torch.manual_seed(seed)
+    stem = folder / 'joint-test'
+    np.savez(f'{stem}.npz', **{k: v.numpy() for k, v in jp.make_net(torch).state_dict().items()})
+    digest = hashlib.sha256(Path(f'{stem}.npz').read_bytes()).hexdigest()
+    Path(f'{stem}.meta.json').write_text(json.dumps({'kind': jp.KIND, 'npz_sha256': digest, 'actions': jp.N_ACTIONS}))
+    return str(stem)
+
+
 def test_policy_seat_plays_whole_games_legally(tmp_path):
     torch = pytest.importorskip('torch')
     from joint_pv_seats import PolicyOnly
-    torch.manual_seed(0)
-    net = jp.make_net(torch)
-    path = tmp_path / 'net.pt'
-    torch.save({'state': net.state_dict()}, path)
+    stem = artifact(torch, tmp_path)
     game = Game.new(list('abcd'), 7)
-    bots = [PolicyOnly(str(path), random.Random(i), temperature=1.0) for i in range(4)]
+    bots = [PolicyOnly(stem, random.Random(i), temperature=1.0) for i in range(4)]
     kinds = set()
     for _ in range(1500):
         if game.winner is not None:
@@ -109,6 +118,27 @@ def test_policy_seat_plays_whole_games_legally(tmp_path):
         kinds.add(action['type'])
         game.apply(seat, action)   # the engine refuses an illegal move
     assert {'offer_trade', 'end_turn', 'build_road'} <= kinds
+
+
+def test_an_artifact_whose_weights_differ_from_its_metadata_is_refused(tmp_path):
+    torch = pytest.importorskip('torch')
+    stem = artifact(torch, tmp_path)
+    raw = bytearray(Path(f'{stem}.npz').read_bytes())
+    raw[-1] ^= 1
+    Path(f'{stem}.npz').write_bytes(raw)
+    with pytest.raises(ValueError, match='differ'):
+        jp.load(stem)
+
+
+def test_arena_registers_only_the_two_joint_seats():
+    from scripts import openhex_arena as cli
+    base = 'plugin:scripts.joint_pv_seats:'
+    assert cli._joint(base + 'make_policy_seat:checkpoints/joint-x') == 'policy'
+    assert cli._swap_seat(base + 'make_search_seat:checkpoints/joint-x')[0] == 'checkpoints/joint-x'
+    assert cli._joint('plugin:scripts.r20_closer_dc:make_r20_closer_dc_seat:checkpoints/value-c01vm') is None
+    for bad in ('make_seat:checkpoints/joint-x', 'make_search_seat:checkpoints/value-c01vm', 'make_policy_seat:'):
+        with pytest.raises(cli.AdmissionRefused):
+            cli._swap_seat(base + bad)
 
 
 def test_value_half_exports_to_the_serving_net():

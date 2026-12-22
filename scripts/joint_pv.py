@@ -240,12 +240,37 @@ def value_arrays(net):
     return w, net.mean.cpu().numpy(), net.sd.cpu().numpy()
 
 
+KIND = 'joint-pv-v1'
+
+
 @lru_cache(maxsize=4)
-def load(path):
-    """The checkpoint's net on the CPU, ready for single-decision serving."""
+def _read(stem):
+    """(npz sha256, state) of an exported artifact, refused unless its metadata names exactly these bytes."""
+    import hashlib
+    import io
+    import json
+
+    import numpy as np
+    path = Path(stem) if Path(stem).is_absolute() else HERE.parent / stem
+    raw = Path(f'{path}.npz').read_bytes()
+    meta = json.loads(Path(f'{path}.meta.json').read_text())
+    digest = hashlib.sha256(raw).hexdigest()
+    if meta.get('kind') != KIND or meta.get('npz_sha256') != digest or meta.get('actions') != N_ACTIONS:
+        raise ValueError(f'{stem}: not a joint policy + value artifact, or its weights differ from its metadata')
+    with np.load(io.BytesIO(raw)) as z:
+        return digest, {k: z[k] for k in z.files}
+
+
+def artifact_sha256(stem):
+    return _read(str(stem))[0]
+
+
+@lru_cache(maxsize=4)
+def load(stem):
+    """The artifact's net on the CPU, ready for single-decision serving."""
     import torch
     net = make_net(torch)
-    net.load_state_dict(torch.load(path, map_location='cpu', weights_only=True)['state'])
+    net.load_state_dict({k: torch.from_numpy(v.copy()) for k, v in _read(str(stem))[1].items()})
     return net.eval()
 
 

@@ -1,12 +1,12 @@
-"""Arena seats for a joint policy + value checkpoint (``joint_pv``).
+"""Arena seats for a joint policy + value checkpoint (``joint_pv``), admitted by ``scripts/openhex_arena.py``.
 
-    plugin:scripts.joint_pv_seats:make_policy_seat:CKPT            the policy alone: its best legal move, no search
-    plugin:scripts.joint_pv_seats:make_search_seat:CKPT[|OPTION..] Release 21's search on the checkpoint's networks
+    plugin:scripts.joint_pv_seats:make_policy_seat:STEM   the policy alone: its best legal move, no search
+    plugin:scripts.joint_pv_seats:make_search_seat:STEM   Release 21's search on the checkpoint's two networks
 
 The search seat is Release 21 (``r20_closer_dc`` arm C: closer, leader denial, value discards, trade checks) with two
-swaps: the policy half replaces u158 both as beam proposer and as the first-move prior, and the value half replaces
-c01vm wherever that net scores (afterstates, offers, answers, discards, placement). ``prior=u158`` or ``value=c01vm``
-keeps the release's own half; ``weight=W`` and ``cap=C`` change the prior's strength (release: 0.05 and 0.15).
+swaps: the policy half replaces u158 both as beam proposer and as the first-move prior (weight 0.05, cap 0.15, width 4
+and depth 5 as released), and the value half replaces c01vm wherever that net scores (afterstates, offers, answers,
+discards, placement). ``STEM`` is a ``joint_pv_export`` artifact; its npz is checked against its metadata on load.
 
 Both seats see the counted bridge's filtered view and nothing else.
 """
@@ -25,7 +25,8 @@ for _p in (ROOT, ROOT / 'scripts'):
 
 import joint_pv as jp  # noqa: E402
 
-STEM = 'checkpoints/value-c01vm'
+STEM = 'checkpoints/value-c01vm'   # Release 21's value net, whose slot the value half takes
+FACTORIES = {'make_policy_seat': 'policy', 'make_search_seat': 'search'}
 
 
 def world_of(view):
@@ -74,6 +75,21 @@ class JointPriorMixin:
 
     def admission_identity(self):
         return {**super().admission_identity(), 'joint_policy': 'proposer+prior'}
+
+    def _extend(self, view, base):
+        out = super()._extend(view, base)
+        self._joint_new = [p for p in out if p not in base]
+        return out
+
+    def _pick(self, view, seat, fixed=True):
+        """The release's pick; ``joint_stats`` counts plans only the policy proposed, and picks among them."""
+        self._joint_new = []
+        pick = super()._pick(view, seat, fixed)
+        stats = self.__dict__.setdefault('joint_stats', {'picks': 0, 'proposed': 0, 'picked_proposed': 0})
+        stats['picks'] += 1
+        stats['proposed'] += len(self._joint_new)
+        stats['picked_proposed'] += bool(pick) and pick in self._joint_new
+        return pick
 
     def _joint_world(self, view):
         """The root decision's counted world; at a beam step its opponents' hands stand (our own plan moves no card
@@ -125,50 +141,76 @@ def joint_class(base):
 
 
 @lru_cache(maxsize=4)
-def value_net(path):
-    """The checkpoint's value half on the native float32 v3 kernel (global-token forward), as the fast seat binds."""
+def value_net(stem, dtype='float32'):
+    """The checkpoint's value half: float32 on the native v3 kernel (global-token forward) as the fast seat binds it,
+    or float64 NumPy (the arena's matched control)."""
     from scripts.vpto_perf_v3 import global_forward
     from tiles_value_v3 import TilesValueNetV3
-    return global_forward(TilesValueNetV3.from_arrays(*jp.value_arrays(jp.load(path)), dtype='float32'))
+    net = TilesValueNetV3.from_arrays(*jp.value_arrays(jp.load(stem)), dtype=dtype)
+    return global_forward(net) if dtype == 'float32' else net
 
 
-def parse(arg):
-    path, *rest = arg.split('|')
-    opts = dict(prior='joint', value='joint', weight=None, cap=None)
-    for item in rest:
-        k, v = item.split('=')
-        if k not in opts:
-            raise ValueError(f'unknown joint seat option {item!r}')
-        opts[k] = float(v) if k in ('weight', 'cap') else v
-    return path, opts
-
-
-def make_search_planner(arg, rng, dtype=None):
+def make_search_planner(stem, rng, dtype=None):
+    """``dtype`` as ``r20_closer_dc.make_closer_planner``: None is an arena seat (float32, attested)."""
+    from catan_ai.arena_tiles import attest
     from scripts.r20_closer_dc import make_closer_planner
     from scripts.vpto_trade_rules import rebind_choose
-    path, opts = parse(arg)
     bot = make_closer_planner(STEM, rng, dtype, 'C')
-    if opts['prior'] == 'joint':
-        bot.__class__ = joint_class(type(bot))
-        bot.joint_net = jp.load(path)
-        rebind_choose(bot)
-    if opts['value'] == 'joint':
-        bot.net.inner = value_net(path)
-    bot.cfg = {**bot.cfg, 'prior_weight': opts['weight'] or bot.cfg['prior_weight'],
-               'max_penalty': opts['cap'] or bot.cfg['max_penalty']}
+    bot.__class__ = joint_class(type(bot))
+    bot.joint_net = jp.load(stem)
+    bot.joint_identity = identity(stem)
+    rebind_choose(bot)
+    bot.net.inner = value_net(stem, dtype or 'float32')
+    return bot if dtype else attest(bot)
+
+
+def identity(stem) -> dict:
+    """What a joint seat ran: the artifact, its action space and the policy half's kernel."""
+    import torch
+    return {'npz_sha256': jp.artifact_sha256(stem), 'actions': jp.N_ACTIONS, 'policy_kernel': 'torch-cpu-float32',
+            'torch': torch.__version__}
+
+
+def make_planner(kind, stem, rng, dtype=None):
+    if kind == 'search':
+        return make_search_planner(stem, rng, dtype)
+    bot = PolicyOnly(stem, rng)
+    bot.joint_identity = identity(stem)
     return bot
 
 
-def _seat(factory, *, client, color, seed):
+def traces(kind, stem, seed, games, dtype):
+    """Per-game action-trace sha256 of seeded native self-play of four of this seat (``openhex_arena.bind_tiles``).
+    The policy seat has one kernel, so its two traces check that it replays exactly."""
+    import hashlib
+
+    from catan_ai.engine import Game
+    from catan_ai.observation import Observation
+    out = []
+    for s in range(seed, seed + games):
+        game = Game.new([f'value-swap-{i}' for i in range(4)], s)
+        bots = [make_planner(kind, stem, random.Random(s * 17 + i + 1), dtype) for i in range(4)]
+        digest = hashlib.sha256()
+        while game.winner is None and game.turn < 1000:
+            seat = game.current
+            action = bots[seat].choose(Observation.for_policy(game, seat, bots[seat]), seat)
+            digest.update(json.dumps([seat, action], sort_keys=True).encode())
+            game.apply(seat, action)
+        digest.update(json.dumps([game.winner, game.turn]).encode())
+        out.append(digest.hexdigest())
+    return out
+
+
+def _seat(kind, *, client, color, seed, arg):
     from tools.openhex.decide_counted import R14_POLICY, policy_seat
-    return policy_seat(R14_POLICY, client=client, color=color, seed=seed, factory=factory)
+    make_planner(kind, arg, random.Random(0))   # fail closed at seat construction
+    return policy_seat(R14_POLICY, client=client, color=color, seed=seed,
+                       factory=lambda s: make_planner(kind, arg, random.Random(s)))
 
 
 def make_policy_seat(*, client, color, seed, arg):
-    path, _, temperature = arg.partition('|t=')
-    return _seat(lambda s: PolicyOnly(path, random.Random(s), float(temperature or 0)), client=client, color=color,
-                 seed=seed)
+    return _seat('policy', client=client, color=color, seed=seed, arg=arg)
 
 
 def make_search_seat(*, client, color, seed, arg):
-    return _seat(lambda s: make_search_planner(arg, random.Random(s)), client=client, color=color, seed=seed)
+    return _seat('search', client=client, color=color, seed=seed, arg=arg)

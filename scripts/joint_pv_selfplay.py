@@ -9,7 +9,7 @@ the search's. That puts moves on the board the planner's menu never holds, and t
 The label stays the search's move; ``played`` is what was played. Trade answers and discards are never explored.
 
     python scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 CATAN_ARENA_TILES_DTYPE=float32 \\
-        python scripts/joint_pv_selfplay.py --seat 'runs/jpv-1/net.pt' --seeds 28100000 3000 --out runs/jpv-self1
+        python scripts/joint_pv_selfplay.py --seat checkpoints/joint-loop1 --seeds 28100000 3000 --out runs/jpv-self1
 """
 from __future__ import annotations
 
@@ -36,8 +36,8 @@ EXPLORED = ('setup_settlement', 'setup_road', 'roll', 'actions', 'robber', 'free
 class Recorder:
     """A search planner whose decisions are kept as rows, some of them played from the policy instead."""
 
-    def __init__(self, bot, path, rng, explore, temperature):
-        self.bot, self.net, self.rng = bot, jp.load(path), rng
+    def __init__(self, bot, stem, rng, explore, temperature):
+        self.bot, self.net, self.rng = bot, jp.load(stem), rng
         self.explore, self.temperature = explore, temperature
         self.rows, self.turn, self.made = [], None, []
         self.counts = {'decisions': 0, 'explored': 0, 'explored_other': 0}
@@ -73,14 +73,13 @@ class Recorder:
 
 
 def play(seat, seed, explore, temperature):
-    from joint_pv_seats import make_search_planner, parse
+    from joint_pv_seats import make_search_planner
     from tools.openhex.client import LocalTable
     from tools.openhex.decide_counted import R14_POLICY, policy_seat
     table = LocalTable(seed)
-    path, _ = parse(seat)
     bots = {}
     for k, c in enumerate(table.colors):
-        bots[c] = Recorder(make_search_planner(seat, random.Random(seed * 4 + k)), path,
+        bots[c] = Recorder(make_search_planner(seat, random.Random(seed * 4 + k)), seat,
                            random.Random(f'explore-{seed}-{k}'), explore, temperature)
         table.seats[c] = policy_seat(R14_POLICY, client=table.client(c), color=c, seed=seed,
                                      factory=lambda _s, c=c: bots[c])

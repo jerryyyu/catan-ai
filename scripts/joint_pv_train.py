@@ -151,6 +151,7 @@ def main(argv=None):
     base = [g['lr'] for g in opt.param_groups]
     total = int(args.epochs * sum(counts) / (args.batch * (1 - args.value_share)))
     log = {'args': {k: str(v) for k, v in vars(args).items()}, 'train_rows': sum(counts), 'parts': len(files),
+           'part_files': [str(p.resolve()) for p in files + val],
            'val': [p.name for p in val], 'start': evaluate(torch, np, net, val, value_val, args.device), 'epochs': []}
     print(json.dumps(log['start']), flush=True)
     step, t0 = 0, time.time()
