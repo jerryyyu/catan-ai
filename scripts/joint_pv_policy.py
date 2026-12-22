@@ -6,12 +6,17 @@ how well things went after the move played there:
 * the served value net gives P(win) at each of a seat's own decisions, the game's result closes the sequence;
 * the advantage is the generalized advantage estimate over those decisions (``LAMBDA`` 0.95 a decision, a horizon of
   about 20 decisions or four own turns): mostly what changed soon after the move, not the whole game's luck;
-* weight = exp(advantage / its standard deviation over the training rows), clipped to ``CLIP``. A decision whose label was
-  relabelled weighs 1: the outcome belongs to the move played, not to the label.
+* each advantage is judged within its group: table lineup x turn group x phase (``GROUPS``; a group under ``MIN_ROWS``
+  is pooled over lineups, then over turns). z = (advantage - group mean) / group standard deviation;
+* weight = exp(z) clipped to ``CLIP``, divided by its group's mean. So every group keeps the total weight it has in P,
+  and W differs from P only in which moves of a group count more. Without this the served value's own errors would
+  set the weights: it never saw setup (it says 0.60 where 0.25 is right), and it reads high at three-GoodSettler
+  tables. A decision whose label was relabelled weighs 1: the outcome belongs to the move played, not to the label.
 
-``LAMBDA``, the scale and ``CLIP`` were fixed before any W network was trained or played.
+``LAMBDA``, ``CLIP`` and the grouping were fixed before any W network was trained or played.
 
     joint_pv_policy.py weigh  --data A B --served checkpoints/value-c02v --out ADV
+    joint_pv_policy.py group  --data A B --weights ADV
     joint_pv_policy.py train  --data A B VAL --val test --served checkpoints/value-c02v --arch S --run RUN [--weights ADV]
     joint_pv_policy.py export --run RUN --name NAME
 """
@@ -35,6 +40,9 @@ import joint_pv_train as train  # noqa: E402
 
 LAMBDA = 0.95
 CLIP = (0.1, 5.0)
+TURNS = (10, 25, 40, 60)   # turn groups: below 10, 10-24, 25-39, 40-59, 60 and later (value_decision_gate's)
+MIN_ROWS = 1000
+GROUPS = 'lineup x turn group x phase, v1'
 
 
 def advantage(np, value, win, game, seat, lam=LAMBDA):
@@ -55,8 +63,49 @@ def advantage(np, value, win, game, seat, lam=LAMBDA):
     return out
 
 
-def weight(np, adv, sd, same):
-    return np.where(same, np.clip(np.exp(adv / sd), *CLIP), 1.).astype(np.float32)
+def group_ids(np, lineup, turn, phase):
+    """Group codes from fine to coarse: lineup x turn x phase, turn x phase, phase."""
+    turns = np.searchsorted(TURNS, turn, 'right')
+    phase = phase.astype(np.int64)
+    return [phase + 10 * turns + 100 * (1 + lineup.astype(np.int64)), phase + 10 * turns, phase + 1000]
+
+
+def grouping(np, parts):
+    """{group code: [rows, mean, sd, mean clipped weight]} over ``parts``: a function giving an iterator of (advantage,
+    same, group ids). Two passes: moments first, then the mean weight under them. Only played (not relabelled) rows."""
+    sums = {}
+    for adv, same, ids in parts():
+        for level in ids:
+            codes, at = np.unique(level[same], return_inverse=True)
+            a = adv[same].astype(np.float64)
+            for c, n, s, q in zip(codes.tolist(), np.bincount(at), np.bincount(at, a), np.bincount(at, a * a)):
+                t = sums.setdefault(c, [0, 0., 0., 0.])
+                t[0], t[1], t[2] = t[0] + int(n), t[1] + float(s), t[2] + float(q)
+    table = {c: [n, s / n, max(q / n - (s / n) ** 2, 1e-12) ** .5, 0.] for c, (n, s, q, _) in sums.items()}
+    for adv, same, ids in parts():
+        for level in ids:
+            codes, at = np.unique(level[same], return_inverse=True)
+            raw = raw_weight(np, adv[same], np.array([table[c][1:3] for c in codes.tolist()]).reshape(-1, 2)[at])
+            for c, s in zip(codes.tolist(), np.bincount(at, raw)):
+                table[c][3] += float(s) / table[c][0]
+    return table
+
+
+def raw_weight(np, adv, moments):
+    return np.clip(np.exp((adv.astype(np.float64) - moments[:, 0]) / moments[:, 1]), *CLIP)
+
+
+def weight(np, adv, same, ids, table):
+    """Per-row weights: mean 1 in every group; 1 for relabelled rows."""
+    out = np.ones(len(adv))
+    todo = same.copy()
+    for k, level in enumerate(ids):
+        codes, at = np.unique(level, return_inverse=True)
+        rows = np.array([table.get(c, [0, 0., 1., 1.]) for c in codes.tolist()])
+        use = todo & ((rows[at, 0] >= MIN_ROWS) | (k == len(ids) - 1)) & (rows[at, 0] > 0)
+        out[use] = raw_weight(np, adv[use], rows[at[use], 1:3]) / rows[at[use], 3]
+        todo &= ~use
+    return out.astype(np.float32)
 
 
 def side_name(path):
@@ -99,22 +148,71 @@ def train_sha(path):
     return file_sha256(path)
 
 
-def weighted(np, folder, served, files):
-    """``load(path)`` that adds W's weights, refused unless the sidecars were made from these parts and this net."""
+def side_rows(np, folder, path):
+    """(advantage, played move is the label, group ids) of one part."""
+    with np.load(folder / side_name(path)) as z:
+        adv, same = z['adv'], z['same']
+    with np.load(path) as z:
+        ids = group_ids(np, z['lineup'], z['turn'], z['phase'])
+    return adv, same, ids
+
+
+def proven(folder, served, files):
+    """The advantage folder's seal, refused unless it was made from exactly these parts and this value net."""
     seal = json.loads((folder / 'DONE.json').read_text())
-    if seal['served_sha256'] != train_sha(f'{served}.npz') or seal['lambda'] != LAMBDA or tuple(seal['clip']) != CLIP:
+    if seal['served_sha256'] != train_sha(f'{served}.npz') or seal['lambda'] != LAMBDA:
         raise ValueError(f'{folder}: advantages of another value net or setting')
+    if sorted(seal['parts']) != sorted(map(side_name, files)):
+        raise ValueError(f'{folder}: made from other parts')
     for path in files:
         part = json.loads(path.with_suffix('.json').read_text())['output_sha256']
-        if seal['parts'].get(side_name(path)) != [part, train_sha(folder / side_name(path))]:
+        if seal['parts'][side_name(path)] != [part, train_sha(folder / side_name(path))]:
             raise ValueError(f'{folder}: no matching advantages for {path}')
+    return seal
+
+
+def group(args):
+    """Write the group table for finished advantages, and report how much weight variance is left between groups."""
+    import numpy as np
+    files = list(train.inventory(args.data))
+    proven(args.weights, args.served, files)
+    out = args.weights / 'GROUPS.json'
+    if out.exists():
+        raise SystemExit(f'{out} exists')
+    table = grouping(np, lambda: (side_rows(np, args.weights, p) for p in files))
+    cells, square, total, count = {}, 0., 0., 0
+    for path in files:
+        adv, same, ids = side_rows(np, args.weights, path)
+        w = weight(np, adv, same, ids, table).astype(np.float64)
+        square, total, count = square + (w ** 2).sum(), total + w.sum(), count + len(w)
+        codes, at = np.unique(ids[0], return_inverse=True)
+        for c, n, s in zip(codes.tolist(), np.bincount(at), np.bincount(at, w)):
+            t = cells.setdefault(c, [0, 0.])
+            t[0], t[1] = t[0] + int(n), t[1] + float(s)
+    mean = total / count
+    between = sum(n * (s / n - mean) ** 2 for n, s in cells.values()) / (square - count * mean ** 2)
+    report = {'rows': count, 'groups': len(cells), 'mean': mean, 'sd': (square / count - mean ** 2) ** .5,
+              'between_group_share': between, 'effective_share': total ** 2 / count / square}
+    out.write_text(json.dumps({'grouping': GROUPS, 'clip': CLIP, 'min_rows': MIN_ROWS, 'report': report,
+                               'done_sha256': train_sha(args.weights / 'DONE.json'),
+                               'table': {str(k): v for k, v in sorted(table.items())}}, indent=1))
+    print(json.dumps(report))
+
+
+def weighted(np, folder, served, files):
+    """``load(path)`` that adds W's weights from proven advantages and their group table."""
+    seal = proven(folder, served, files)
+    groups = json.loads((folder / 'GROUPS.json').read_text())
+    if (groups['grouping'], tuple(groups['clip']), groups['min_rows'], groups['done_sha256']) != (
+            GROUPS, CLIP, MIN_ROWS, train_sha(folder / 'DONE.json')):
+        raise ValueError(f'{folder}: a group table of other advantages or settings')
+    table = {int(k): v for k, v in groups['table'].items()}
 
     def load(path):
         out = train.load_part(np, path)
-        with np.load(folder / side_name(path)) as z:
-            out['weight'] = weight(np, z['adv'], seal['sd'], z['same'])
+        out['weight'] = weight(np, *side_rows(np, folder, path), table)
         return out
-    return load, {k: v for k, v in seal.items() if k != 'parts'}
+    return load, {'lambda': seal['lambda'], 'rows': seal['rows'], **{k: v for k, v in groups.items() if k != 'table'}}
 
 
 def run(args):
@@ -162,8 +260,8 @@ def export(folder, name, out=ROOT / 'checkpoints'):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest='do', required=True)
-    w, t, e = (sub.add_parser(k) for k in ('weigh', 'train', 'export'))
-    for p in (w, t):
+    w, g, t, e = (sub.add_parser(k) for k in ('weigh', 'group', 'train', 'export'))
+    for p in (w, g, t):
         p.add_argument('--data', type=Path, nargs='+', required=True)
         p.add_argument('--served', required=True)
         p.add_argument('--device', default='mps')
@@ -172,6 +270,7 @@ def main(argv=None):
     t.add_argument('--arch', choices=heads.ARMS, required=True)
     t.add_argument('--run', type=Path, required=True)
     t.add_argument('--weights', type=Path)
+    g.add_argument('--weights', type=Path, required=True)
     for name, default in (('epochs', 2), ('batch', 1024), ('group', 6), ('seed', 28000)):
         t.add_argument(f'--{name}', type=int, default=default)
     t.add_argument('--lr-head', type=float, default=1e-3)
@@ -182,7 +281,7 @@ def main(argv=None):
     if args.do == 'export':
         print(export(args.run, args.name))
         return SimpleNamespace()
-    return weigh(args) if args.do == 'weigh' else run(args)
+    return {'weigh': weigh, 'group': group, 'train': run}[args.do](args)
 
 
 if __name__ == '__main__':

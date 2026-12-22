@@ -221,7 +221,8 @@ def fake_data(folder, games=6, rows=40):
         np.savez(data / f'{name}.npz', x=rng.random((n, jp.V3_WIDTH + jp.EXTRA)).astype(np.float16),
                  legal=np.packbits(legal, 1), label=rng.integers(0, 5, n).astype(np.int16),
                  win=rng.integers(0, 2, n).astype(np.uint8), phase=np.full(n, 3, np.int8),
-                 game=np.repeat(np.arange(games), rows), seat=np.zeros(n, np.int8), played=np.zeros(n, np.int16))
+                 game=np.repeat(np.arange(games), rows), seat=np.zeros(n, np.int8), played=np.zeros(n, np.int16),
+                 lineup=np.zeros(n, np.int8), turn=np.full(n, 12, np.int16))
         (data / f'{name}.json').write_text(json.dumps({
             'rows': n, 'source': {'replays.jsonl.gz': name}, 'slice': [0, games],
             'output_sha256': extract.file_sha256(data / f'{name}.npz')}))
@@ -472,11 +473,29 @@ def test_advantage_credits_each_seats_own_decisions():
     assert policy.advantage(np, value, win, game, seat, 1.) == pytest.approx(win - value)   # the plain result
 
 
-def test_weights_are_clipped_and_neutral_for_relabelled_moves():
+def test_weights_compare_moves_only_within_their_group():
+    """Groups with very different advantages (setup under a value net that never saw it) keep equal mean weight; within a
+    group a better outcome weighs more; relabelled moves weigh 1; a thin group is judged with the pooled one."""
     import joint_pv_policy as policy
-    adv, same = np.array([0., .2, -.2, 9., -9., 9.]), np.array([1, 1, 1, 1, 1, 0], bool)
-    w = policy.weight(np, adv, .2, same)
-    assert w == pytest.approx([1, np.e, 1 / np.e, policy.CLIP[1], policy.CLIP[0], 1])
+    rng = np.random.default_rng(0)
+    n = 6000
+    lineup = np.repeat([0, 1, 1], n)
+    turn, phase = np.repeat([5, 70, 70], n), np.repeat([0, 3, 3], n)
+    lineup[-20:] = 2   # 20 rows of a third lineup
+    adv = np.r_[rng.normal(-.35, .02, n), rng.normal(.02, .2, 2 * n)]
+    same = np.ones(3 * n, bool)
+    same[::50] = False
+    ids = policy.group_ids(np, lineup, turn, phase)
+    table = policy.grouping(np, lambda: iter([(adv[i], same[i], [g[i] for g in ids]) for i in np.array_split(
+        np.arange(3 * n), 7)]))
+    w = policy.weight(np, adv, same, ids, table)
+    for g in (lineup == 0, lineup == 1):
+        assert w[g & same].mean() == pytest.approx(1, abs=1e-3)
+        assert np.corrcoef(w[g & same], adv[g & same])[0, 1] > .8
+    assert (w[~same] == 1).all() and w.min() > 0 and w.max() < 5
+    thin = (lineup == 2) & same
+    pooled = table[ids[1][-1]]
+    assert w[thin] == pytest.approx(policy.raw_weight(np, adv[thin], np.tile(pooled[1:3], (thin.sum(), 1))) / pooled[3])
 
 
 def test_policy_training_and_export_end_to_end(tmp_path):
@@ -487,10 +506,20 @@ def test_policy_training_and_export_end_to_end(tmp_path):
     served = ROOT / 'checkpoints/value-c01vm'
     if not Path(f'{served}.npz').exists():
         pytest.skip('needs the local value export')
+    import joint_pv_extract as extract
     data, _ = fake_data(tmp_path)
-    common = ['--data', str(data), '--val', 'test-0000', '--served', str(served), '--device', 'cpu', '--batch', '64',
+    val = tmp_path / 'val'   # advantages and groups cover the training folder only
+    val.mkdir()
+    (val / 'EXTRACT.json').write_text('{}')
+    for p in list(data.glob('test-*')):
+        p.rename(val / p.name)
+    for folder in (data, val):
+        extract.finish(folder, extract.folder_parts(folder))
+    common = ['--data', str(data), str(val), '--val', 'test-0000', '--served', str(served), '--device', 'cpu', '--batch', '64',
               '--epochs', '1', '--arch', 'H2']
-    policy.main(['weigh', *common[:2], '--served', str(served), '--device', 'cpu', '--out', str(tmp_path / 'adv')])
+    policy.main(['weigh', '--data', str(data), '--served', str(served), '--device', 'cpu', '--out', str(tmp_path / 'adv')])
+    policy.main(['group', '--data', str(data), '--served', str(served), '--weights', str(tmp_path / 'adv')])
+    assert json.loads((tmp_path / 'adv/GROUPS.json').read_text())['report']['between_group_share'] < 1e-6
     for name, extra in (('P', []), ('W', ['--weights', str(tmp_path / 'adv')])):
         policy.main(['train', *common, '--run', str(tmp_path / name), *extra])
         log = json.loads((tmp_path / name / 'log.json').read_text())
