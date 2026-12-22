@@ -241,7 +241,7 @@ def test_every_row_is_streamed_exactly_once(decisions, ends, monkeypatch):
 
     import joint_pv_train as train
     monkeypatch.setattr(train, 'load_part', lambda _np, path, share: {
-        k: np.arange(decisions[path]) for k in ('x', 'legal', 'label', 'win', 'valued')})
+        k: np.arange(decisions[path]) for k in ('x', 'legal', 'label', 'win', 'valued', 'weight')})
     monkeypatch.setattr(train, 'load_value', lambda _np, name: {'y': np.arange(ends[int(name[1:])])})
     files, values = list(range(len(decisions))), [f'v{i}' for i in range(len(ends))]
     used = train.Ledger(np, values, ends)
@@ -424,3 +424,36 @@ def test_menu_probe_reads_missing_moves_apart_from_offers():
     assert row['kind'] == 'card' and row['best_missing'] and not row['best_picked']
     assert row['missing_mass'] == pytest.approx(.625) and row['offer_mass'] == pytest.approx(.2)
     assert row['missing_kinds'] == ['card']
+
+
+def test_policy_loss_takes_per_decision_weights():
+    torch = pytest.importorskip('torch')
+    import joint_pv_train as train
+    logits, label = torch.randn(6, 5, generator=torch.Generator().manual_seed(0)), torch.tensor([0, 1, 2, 3, 4, 0])
+    plain = torch.nn.functional.cross_entropy(logits, label)
+    assert torch.allclose(train.policy_loss(torch, logits, label, torch.full((6,), 3.)), plain)
+    only = train.policy_loss(torch, logits, label, torch.tensor([0., 0., 1., 0., 0., 0.]))
+    assert torch.allclose(only, torch.nn.functional.cross_entropy(logits[2:3], label[2:3]))
+
+
+@pytest.mark.parametrize('layers', [0, 2])
+def test_a_frozen_head_leaves_the_served_value_bit_identical(layers):
+    torch = pytest.importorskip('torch')
+    served = ROOT / 'checkpoints/value-c01vm'
+    if not Path(f'{served}.npz').exists():
+        pytest.skip('needs the local value export')
+    net = jp.make_head(torch, str(served), layers).train()
+    before = {k: v.clone() for k, v in net.trunk.state_dict().items()}
+    x = torch.rand(64, jp.V3_WIDTH + jp.EXTRA)
+    x[:, jp.V3_WIDTH - 41:] = 0
+    value = net(x)[1].clone()
+    opt = torch.optim.AdamW([p for p in net.parameters() if p.requires_grad], lr=1e-2)
+    for _ in range(3):
+        opt.zero_grad()
+        net(x)[0].logsumexp(1).mean().backward()
+        opt.step()
+    assert all(torch.equal(v, before[k]) for k, v in net.trunk.state_dict().items())
+    assert torch.equal(net(x)[1], value)
+    changed = x.clone()
+    changed[:, jp.V3_WIDTH - 41 + 31] = .1   # a pending offer reaches the head though the served net ignores it
+    assert torch.equal(net(changed)[1], value) and not torch.equal(net(changed)[0], net(x)[0])

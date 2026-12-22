@@ -52,8 +52,10 @@ AUX = {'margin': {'weight': 0.5, 'scale': 5.0}, 'rank': {'weight': 0.25}}   # c0
 
 
 def load_part(np, path, decision_value=0.0):
+    """One decision part. ``weight`` scales a decision's policy loss: the part's own column, else 1 for all."""
     with np.load(path) as z:
         out = {k: z[k] for k in ('x', 'legal', 'label', 'win', 'phase')}
+        out['weight'] = z['weight'].astype(np.float32) if 'weight' in z.files else np.ones(len(out['label']), np.float32)
     # the same few decisions carry a value target in every epoch
     pick = np.random.default_rng(zlib.crc32(str(path.resolve()).encode()))
     out['valued'] = pick.random(len(out['label'])) < decision_value
@@ -175,7 +177,7 @@ def stream(np, files, order, sizes, starts, value_files, value_starts, value_tot
             parts = list(pool.map(lambda p: load_part(np, p, decision_value), chosen))
             for path, d in zip(chosen, parts):
                 d['at'] = starts[str(path)] + np.arange(len(d['label']))
-            data = {k: np.concatenate([p[k] for p in parts]) for k in ('x', 'legal', 'label', 'win', 'valued', 'at')}
+            data = {k: np.concatenate([p[k] for p in parts]) for k in ('x', 'legal', 'label', 'win', 'valued', 'weight', 'at')}
             del parts
             idx, s = rng.permutation(len(data['label'])), 0
             while s < len(idx):
@@ -203,6 +205,12 @@ def batches(q):
         if isinstance(item, BaseException):
             raise RuntimeError('the training loader failed') from item
         yield item
+
+
+def policy_loss(torch, logits, label, weight):
+    """Weighted mean cross-entropy; equal weights give the plain mean."""
+    loss = torch.nn.functional.cross_entropy(logits, label, reduction='none')
+    return (loss * weight).sum() / weight.sum().clamp_min(1e-6)
 
 
 def unpack(torch, np, legal, device):
@@ -316,7 +324,7 @@ def main(argv=None):
            'val': [p.name for p in val], 'start': evaluate(torch, np, net, val, value, known_loss, args.device), 'epochs': []}
     print(json.dumps(log['start']), flush=True)
     step, t0 = 0, time.time()
-    bce, xent = torch.nn.functional.binary_cross_entropy_with_logits, torch.nn.functional.cross_entropy
+    bce = torch.nn.functional.binary_cross_entropy_with_logits
     for epoch in range(args.epochs):
         q, stop = queue.Queue(8), threading.Event()
         order, sizes = plans[epoch]
@@ -338,7 +346,7 @@ def main(argv=None):
             xb = put(np.concatenate([d['x'], ends['x']]) if ends else d['x'])
             h = net.tokens(xb)
             p = net.policy(h[:n]).masked_fill(~unpack(torch, np, d['legal'], args.device), -1e9)
-            lp = xent(p, put(d['label'], np.int64))
+            lp = policy_loss(torch, p, put(d['label'], np.int64), put(d['weight']))
             v = net.value(h)
             on = put(d['valued'])
             lv = DECISION_VALUE_WEIGHT * (bce(v[:n], put(d['win']), reduction='none') * on).sum() / on.sum().clamp_min(1)

@@ -189,25 +189,20 @@ def make_net(torch, stem=None, d=128, layers=4):
             nn.init.zeros_(self.extra.weight)
 
         def tokens(self, x):
+            return self.encoder(self.embed(x))
+
+        def embed(self, x):
             v = (x[:, :V3_WIDTH] - self.mean) / self.sd
             g = self.glob(v[:, self.gidx]) + self.extra(x[:, V3_WIDTH:])
             h = torch.cat([self.tile(v[:, self.tidx]), self.player(v[:, self.pidx]), g[:, None]], 1)
-            return self.encoder(h + self.pos + self.kind[self.types])
+            return h + self.pos + self.kind[self.types]
 
         def value(self, h):
             return self.head(self.norm(h[:, -1]))[:, 0]
 
         def policy(self, h):
-            h = self.p_norm(h)
-            g = h[:, 23]
-            t = self.p_tile(torch.cat([h[:, :19], g[:, None].expand(-1, 19, -1)], -1))
-            v = self.p_player(torch.cat([h[:, 20:23], g[:, None].expand(-1, 3, -1)], -1))[..., 0]
-            n = len(h)
-
-            def gather(part, index, size):
-                return torch.zeros(n, size, device=h.device, dtype=t.dtype).index_add_(1, index, part.reshape(n, -1))
-            return torch.cat([self.p_glob(g), v, t[..., 0], gather(t[..., 1:7], self.corner, 54),
-                              gather(t[..., 7:13], self.corner, 54), gather(t[..., 13:19], self.side, 72)], 1)
+            heads = {k: getattr(self, k) for k in ('p_norm', 'p_tile', 'p_player', 'p_glob')}
+            return action_logits(torch, heads, h, self.corner, self.side)
 
         def forward(self, x):
             h = self.tokens(x)
@@ -231,6 +226,64 @@ def make_net(torch, stem=None, d=128, layers=4):
             for layer, index in ((net.tile, tiles.T), (net.player, players.T), (net.glob, glob[:, None])):
                 layer.weight[:, dead[index].all(1)] = 0
     return net
+
+
+def make_head(torch, served, layers=0, d=128):
+    """A policy head on the frozen served value net ``served`` (a value export): H1 with ``layers`` 0, H2 with 1 or 2.
+
+    The trunk and value head never train, so the value is the served net's bit for bit. The head reads the trunk's
+    final tokens beside its input tokens (the last layer trained the global token only, so a tile's own corners are
+    clearest before it) and the raw global columns with ``EXTRA``: the served net only ever saw end_turn rows and
+    carries no weight for the phase, a pending offer or free roads. ``layers`` new transformer layers may mix the
+    tokens again; then the joint net's action heads score every legal action."""
+    from torch import nn
+    trunk = make_net(torch, served)
+    action = make_net(torch)
+
+    class FrozenPolicy(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.trunk = trunk.requires_grad_(False)
+            self.mix = nn.Linear(2 * d, d)
+            self.decision = nn.Sequential(nn.Linear(61 + EXTRA, d), nn.GELU(), nn.Linear(d, d))
+            layer = nn.TransformerEncoderLayer(d, 4, 2 * d, dropout=0.0, batch_first=True, norm_first=True)
+            self.blocks = nn.TransformerEncoder(layer, layers, enable_nested_tensor=False) if layers else None
+            self.heads = nn.ModuleDict({k: getattr(action, k) for k in ('p_norm', 'p_tile', 'p_player', 'p_glob')})
+            self.register_buffer('corner', trunk.corner.clone())
+            self.register_buffer('side', trunk.side.clone())
+
+        def train(self, mode=True):
+            super().train(mode)
+            self.trunk.eval()
+            return self
+
+        def forward(self, x):
+            t = self.trunk
+            with torch.no_grad():
+                h0 = t.embed(x)
+                h = t.encoder(h0)
+                value = t.value(h)
+                v = (x[:, :V3_WIDTH] - t.mean) / t.sd
+            g = torch.cat([v[:, t.gidx], x[:, V3_WIDTH:]], 1)
+            h = self.mix(torch.cat([h, h0], -1)) + self.decision(g)[:, None]
+            if self.blocks is not None:
+                h = self.blocks(h)
+            return action_logits(torch, self.heads, h, self.corner, self.side), value
+
+    return FrozenPolicy()
+
+
+def action_logits(torch, heads, h, corner, side):
+    """[n, N_ACTIONS] logits of the action heads ``heads`` (p_norm, p_tile, p_player, p_glob) on tokens ``h``."""
+    h = heads['p_norm'](h)
+    g, n = h[:, 23], len(h)
+    t = heads['p_tile'](torch.cat([h[:, :19], g[:, None].expand(-1, 19, -1)], -1))
+    v = heads['p_player'](torch.cat([h[:, 20:23], g[:, None].expand(-1, 3, -1)], -1))[..., 0]
+
+    def gather(part, index, size):
+        return torch.zeros(n, size, device=h.device, dtype=t.dtype).index_add_(1, index, part.reshape(n, -1))
+    return torch.cat([heads['p_glob'](g), v, t[..., 0], gather(t[..., 1:7], corner, 54),
+                      gather(t[..., 7:13], corner, 54), gather(t[..., 13:19], side, 72)], 1)
 
 
 def value_arrays(net):
