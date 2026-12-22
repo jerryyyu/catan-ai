@@ -557,7 +557,11 @@ def main(argv=None):
         raise ValueError('require_all_rows is proved by --stream only')
     args.out.mkdir(parents=True, exist_ok=True)
     output = args.out / f'{args.arm}-train.json'
-    refuse_existing(output, args.out / f'{args.arm}.pt', *([args.out / 'DONE.json'] if args.stream else []))
+    resume = args.out / 'resume.pt'   # value_stream --save-groups: an unsealed run that this command continues
+    unsealed = args.stream and resume.exists() and not (args.out / 'DONE.json').exists()
+    if unsealed:
+        output.unlink(missing_ok=True)
+    refuse_existing(output, *([] if unsealed else [args.out / f'{args.arm}.pt']), *([args.out / 'DONE.json'] if args.stream else []))
     result = value_stream.train_stream(args, cfg) if args.stream else train(args, cfg)
     result.update({'config_sha256': sha256(args.config), 'script_sha256': sha256(__file__)})
     publish(output, lambda tmp: tmp.write_text(json.dumps(result, indent=1)))
@@ -565,6 +569,7 @@ def main(argv=None):
         publish(args.out / 'DONE.json', lambda tmp: tmp.write_text(json.dumps({
             'kind': 'value-stream-done', 'arm': args.arm, 'model_sha256': result['model_sha256'],
             'receipt_sha256': sha256(output), 'smoke': result['smoke']}, indent=1)))
+        resume.unlink(missing_ok=True)
     print(json.dumps({k: v for k, v in result.items() if k != 'history'}, indent=1))
     return result
 

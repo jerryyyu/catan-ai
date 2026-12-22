@@ -25,6 +25,16 @@ Optional, stream-only arm keys (absent: the recipe above, unchanged):
   "bot_ours": [codes]}`` multiplies each row's root weight by ``a`` or ``b``. ``bot``: the row's ``bot`` column
   decides (codes in ``bot_ours`` are ours); every trained root must be named.
 
+* ``freeze_layers`` (k, warm v3 arms): the input layers and the first k transformer layers keep the init's weights. They run
+  without gradients and without dropout, so the later layers train on the features the served net computes.
+* ``keep_epochs`` ([passes, from 1]): after each named pass also write ``<arm>-e<pass>.pt``, a full checkpoint with value arm
+  ``<arm>-e<pass>``. The receipt lists their sha256 and says whether any pass beat the init on the validation rows
+  (``beats_init``); ``<arm>.pt`` is still the pass with the lowest validation loss, whether or not it beat the init.
+
+``--prefetch`` loads the next group in a thread while the current one trains (two groups in memory; same batches).
+``--save-groups N`` writes ``resume.pt`` after every N groups; the same command then continues from it. On the CPU that is
+exact (tests/test_value_polish.py); on MPS it is approximate.
+
 Reported, never used for training or selection (the receipt's ``stream.row_shares`` and
 ``stream.validation_strata``): per root and producer lineup / seat type, the fit and validation row counts after the
 masks (validation games, stride, dedup); and the selection-validation rows split by lineup (the root declaration's
@@ -36,8 +46,11 @@ step) and each epoch's net, mean prediction, log loss, Brier and AUC.
 ``--max-rows``, ``--max-shards``, a stride above 1 and dedup, and the receipt proves per root that
 ``rows_fit + rows_validation == rows_sealed`` and that every fit row was visited exactly once in every epoch.
 """
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import sys
 import time
@@ -48,10 +61,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import arch_bakeoff as ab  # noqa: E402
 import row_stream as rs  # noqa: E402
 import value_arms as va  # noqa: E402
-from artifact_guard import producer_provenance as provenance, publish  # noqa: E402
+from artifact_guard import producer_provenance as provenance, publish, refuse_existing  # noqa: E402
 from train_value_v2 import make_optimizer, symmetry_index  # noqa: E402
 
-STREAM_KEYS = ('require_all_rows', 'aux', 'seat_weight', 'aux_init')
+STREAM_KEYS = ('require_all_rows', 'aux', 'seat_weight', 'aux_init', 'freeze_layers', 'keep_epochs')
 BOT_LABELS = ('ours', 'gs', 'catanrl')   # onpolicy_rows.LABELS (producer bot codes 0, 1, 2)
 AUX_KEYS = {'margin': {'weight', 'scale'}, 'rank': {'weight'}}
 RANKS = 4
@@ -105,6 +118,13 @@ def check_options(spec, names):
     if spec.get('aux_init') is not None:
         if spec['aux_init'] != 'init' or aux is None or spec.get('init_from') != 'init':
             raise ValueError('aux_init must be "init", with aux and init_from: init')
+    k = spec.get('freeze_layers')
+    if k is not None and (not isinstance(k, int) or not 1 <= k < ab.TILES_LAYERS or spec.get('init_from') != 'init'
+                          or encoder_of(spec) != 'v3'):
+        raise ValueError(f'freeze_layers takes 1..{ab.TILES_LAYERS - 1} layers of a warm (init_from: init) v3 arm')
+    keep = spec.get('keep_epochs')
+    if keep is not None and (not keep or any(not isinstance(e, int) or e < 1 for e in keep) or sorted(set(keep)) != keep):
+        raise ValueError('keep_epochs: increasing pass numbers from 1')
     sw = spec.get('seat_weight')
     if sw is not None:
         if set(sw) - {'ours', 'other', 'roots', 'bot_ours'} or not all(float(sw[k]) > 0 for k in ('ours', 'other')):
@@ -372,6 +392,52 @@ def fill_group(roots, group, view, int_cols, compact, phase_of, weight_of, worke
     return x, y, ph, wt, spans
 
 
+def frozen_layers(net, k):
+    """Stop gradients into the input layers and the first ``k`` transformer layers; returns those layers."""
+    layers = list(net.encoder.layers[:k])
+    for module in (net.tile, net.player, net.glob, *layers):
+        module.requires_grad_(False)
+    net.pos.requires_grad_(False)
+    net.kind.requires_grad_(False)
+    return layers
+
+
+def groups_in_order(load, groups, prefetch):
+    """``load(group)`` for each group, in order; with ``prefetch`` the next one loads while the caller trains."""
+    if not prefetch:
+        for group in groups:
+            yield load(group)
+        return
+    with ThreadPoolExecutor(1) as pool:
+        ahead = None
+        for i in range(len(groups)):
+            now = ahead or pool.submit(load, groups[i])
+            loaded = now.result()
+            now = None
+            ahead = pool.submit(load, groups[i + 1]) if i + 1 < len(groups) else None
+            yield loaded
+            loaded = None
+
+
+def resume_key(args, cfg, plans, groups):
+    """What identifies a run: any difference refuses the resume file."""
+    return hashlib.sha256(json.dumps([args.arm, cfg, args.epochs, args.max_shards, groups, args.buffer_rows,
+                                      not args.no_group_shuffle, [[p.label, p.digest, int(p.fit.sum())] for p in plans]],
+                                     sort_keys=True).encode()).hexdigest()
+
+
+def rng_states(torch, device):
+    return {'cpu': torch.get_rng_state(), **({'mps': torch.mps.get_rng_state()} if device.type == 'mps' else {})}
+
+
+def to_cpu(obj):
+    if hasattr(obj, 'detach'):
+        return obj.detach().cpu().clone()
+    if isinstance(obj, dict):
+        return {k: to_cpu(v) for k, v in obj.items()}
+    return [to_cpu(v) for v in obj] if isinstance(obj, list) else obj
+
+
 def train_stream(args, cfg):
     import torch
     common, spec, names, view_cfg = stream_spec(cfg, args.arm)
@@ -379,6 +445,12 @@ def train_stream(args, cfg):
     require = check_request(args, cfg, spec, selection)
     pins = rs.parse_pins(args.pin_root)
     epochs = args.epochs or common['epochs']
+    keep = spec.get('keep_epochs') or []
+    if keep and keep[-1] > epochs:
+        raise ValueError(f'keep_epochs {keep} beyond the {epochs} passes')
+    resume = args.out / 'resume.pt'
+    if not resume.exists():
+        refuse_existing(*(args.out / f'{args.arm}-e{e}.pt' for e in keep))
     torch.manual_seed(common['seed'])
     device = ab.device_of(torch, args.device)
     board = ab.layout()
@@ -431,6 +503,7 @@ def train_stream(args, cfg):
     steps = sum(math.ceil(sum(int(p.fit.sum()) for p in g) / batch) for ep in schedule for g in ep)
     perms, dmean, dsd = perms_cpu.to(device), mean.to(device), sd.to(device)
     params = sum(p.numel() for p in net.parameters())
+    frozen = frozen_layers(net, spec['freeze_layers']) if spec.get('freeze_layers') else []
     aux = spec.get('aux')
     heads, pooled = None, {}
     if aux:
@@ -451,19 +524,69 @@ def train_stream(args, cfg):
                       'selection_val_rows': len(vy), 'epochs': epochs, 'roots': names, 'groups': groups,
                       'scan_seconds': round(scan_s, 1)}), flush=True)
     best, history, coverage, timing = None, [], [], {'load_s': 0., 'train_s': 0., 'rows': 0}
-    strat = []
+    strat, kept = [], {}
     max_group_rows = 0
+    key = resume_key(args, cfg, plans, groups)
+    at = None
+    if resume.exists():
+        at = torch.load(resume, weights_only=False, map_location='cpu')
+        if at['key'] != key:
+            raise ValueError(f'{resume} belongs to another run (configuration, rows or grouping differ)')
+        net.load_state_dict(at['net'])
+        if aux:
+            heads.load_state_dict(at['heads'])
+        opt.load_state_dict(at['opt'])
+        if sched is not None:
+            sched.load_state_dict(at['sched'])
+        gen.set_state(at['gen'])
+        torch.set_rng_state(at['rng']['cpu'])
+        if device.type == 'mps':
+            torch.mps.set_rng_state(at['rng']['mps'])
+        best, history, coverage, strat, kept, timing, max_group_rows = (
+            at[k] for k in ('best', 'history', 'coverage', 'strat', 'kept', 'timing', 'max_group_rows'))
+        print(json.dumps({'resumed': {'pass': at['epoch'] + 1, 'group': at['group']}}), flush=True)
+
+    def load(group):
+        tg = {} if aux else None
+        t = time.monotonic()
+        return (*fill_group(roots, group, view, int_cols, compact, phase_of, weight_of, args.read_workers,
+                            encoder_of(spec), args.view_workers, spec.get('seat_weight'), tg), tg, time.monotonic() - t)
+
+    def save_resume(epoch, group, cov, sums):
+        tmp = resume.with_suffix('.tmp')
+        torch.save({'key': key, 'epoch': epoch, 'group': group, 'net': to_cpu(net.state_dict()),
+                    'heads': to_cpu(heads.state_dict()) if aux else None, 'opt': to_cpu(opt.state_dict()),
+                    'sched': sched.state_dict() if sched is not None else None, 'gen': gen.get_state(),
+                    'rng': rng_states(torch, device), 'cov': None if cov is None else cov.counts, 'sums': sums,
+                    'best': best, 'history': history, 'coverage': coverage, 'strat': strat, 'kept': kept,
+                    'timing': timing, 'max_group_rows': max_group_rows}, tmp)
+        os.replace(tmp, resume)
+
+    def checkpoint(value_arm, state, aux_state, epoch, val_bce):
+        return {'arm': 'tiles', 'value_arm': value_arm, **({'encoder': 'v3'} if encoder_of(spec) == 'v3' else {}),
+                'state': state, **({'aux': aux, 'aux_state': aux_state} if aux else {}),
+                **{k: spec[k] for k in ('seat_weight', 'aux_init', 'freeze_layers') if spec.get(k)},
+                'mean': mean, 'sd': sd, 'size': size, 'epoch': epoch, 'val_bce': val_bce, 'config': cfg, 'params': params,
+                'smoke': bool(args.epochs or args.max_shards),
+                'init_from_sha256': va.init_sha256(cfg, spec) if reference is not None else None}
+
     for epoch, plan_groups in enumerate(schedule):
+        if at is not None and epoch < at['epoch']:
+            continue
         net.train()
+        for layer in frozen:
+            layer.eval()   # no dropout in the frozen part
         cov = rs.Coverage(plans)
         loss_sum = w_sum = 0.
-        aux_sums = {}
-        for group in plan_groups:
-            t0 = time.monotonic()
-            tg = {} if aux else None
-            x, y, ph, wt, spans = fill_group(roots, group, view, int_cols, compact, phase_of, weight_of,
-                                             args.read_workers, encoder_of(spec), args.view_workers,
-                                             spec.get('seat_weight'), tg)
+        aux_sums, first = {}, 0
+        if at is not None:
+            first = at['group']
+            if at['cov'] is not None:
+                cov.counts, (loss_sum, w_sum, aux_sums) = at['cov'], at['sums']
+            at = None
+        for gi, loaded in enumerate(groups_in_order(load, plan_groups[first:], args.prefetch), first + 1):
+            x, y, ph, wt, spans, tg, load_s = loaded
+            del loaded
             if aux:
                 mt, rt_ = torch.from_numpy(tg['margin']), torch.from_numpy(tg['rank'])
             max_group_rows = max(max_group_rows, len(y))
@@ -497,10 +620,12 @@ def train_stream(args, cfg):
                 w_sum += float(w.sum())
             for plan, local, span in spans:
                 np.add.at(cov.counts[(plan.root, plan.key)], local, visits[span])
-            timing['load_s'] += t1 - t0
+            timing['load_s'] += load_s
             timing['train_s'] += time.monotonic() - t1
             timing['rows'] += len(y)
             del x, y, ph, wt, yt, pt_, wtt, tg
+            if args.save_groups and gi % args.save_groups == 0 and gi < len(plan_groups):
+                save_resume(epoch, gi, cov, (loss_sum, w_sum, aux_sums))
         proof = cov.close(require)
         proof['groups'] = [[p.label for p in g] for g in plan_groups]
         coverage.append(proof)
@@ -518,6 +643,17 @@ def train_stream(args, cfg):
         if best is None or entry['val_bce'] < best[0]:
             best = (entry['val_bce'], epoch, {k: v.detach().cpu().clone() for k, v in net.state_dict().items()},
                     {k: v.detach().cpu().clone() for k, v in heads.state_dict().items()} if aux else None)
+        if epoch + 1 in keep:
+            name = f'{args.arm}-e{epoch + 1}'
+            path = args.out / f'{name}.pt'
+            path.unlink(missing_ok=True)   # only a resumed run gets here with the file present
+            saved = checkpoint(name, to_cpu(net.state_dict()), to_cpu(heads.state_dict()) if aux else None, epoch,
+                               entry['val_bce'])
+            publish(path, lambda tmp, saved=saved: torch.save(saved, tmp))
+            kept[name] = va.sha256(path)
+        if args.save_groups and epoch + 1 < epochs:
+            save_resume(epoch + 1, 0, None, None)
+    init_bce = ab.log_loss(p_init, vy) if p_init is not None else None
     smoke = bool(args.epochs or args.max_shards)
     ident = identities(roots, plans)
     storage = {'storage': va.storage_record(vx, {n: m for n, m in pre.int_mask.items()})} if compact else {}
@@ -533,20 +669,24 @@ def train_stream(args, cfg):
               'row_shares': row_shares(view_cfg, pre.counts),
               'validation_strata': {'init': 'the init checkpoint before any step' if p_init is not None else None,
                                     'net': 'the net after each epoch', 'epochs': strat},
-              'scan_passes_s': passes, 'scan_s': scan_s, 'load_s': timing['load_s'], 'train_s': timing['train_s'],
+              **({'prefetch': True} if args.prefetch else {}), 'scan_passes_s': passes, 'scan_s': scan_s, 'load_s': timing['load_s'], 'train_s': timing['train_s'],
               'rows_per_s': timing['rows'] / max(1e-9, timing['load_s'] + timing['train_s']),
               'train_rows_per_s': timing['rows'] / max(1e-9, timing['train_s'])}
     path = args.out / f'{args.arm}.pt'
+    if resume.exists():
+        path.unlink(missing_ok=True)   # left by a stop before the run was sealed
     publish(path, lambda tmp: torch.save({
         'arm': 'tiles', 'value_arm': args.arm, **({'encoder': 'v3'} if encoder_of(spec) == 'v3' else {}),
         'state': best[2], **({'aux': aux, 'aux_state': best[3]} if aux else {}),
         **({'seat_weight': spec['seat_weight']} if spec.get('seat_weight') else {}),
-        **({'aux_init': spec['aux_init']} if spec.get('aux_init') else {}), 'mean': mean, 'sd': sd, 'size': size, 'epoch': best[1], 'val_bce': best[0],
+        **({'aux_init': spec['aux_init']} if spec.get('aux_init') else {}),
+        **({'freeze_layers': spec['freeze_layers']} if frozen else {}), 'mean': mean, 'sd': sd, 'size': size, 'epoch': best[1], 'val_bce': best[0],
         'config': cfg, 'train': ident, 'params': params, 'smoke': smoke,
         'init_from_sha256': va.init_sha256(cfg, spec) if reference is not None else None,
         'step0_parity': parity, 'peak_rss_bytes': va.peak_rss(), 'stream': stream,
         'provenance': provenance(), **storage}, tmp))
-    return {'arm': args.arm, **{k: spec[k] for k in ('aux', 'seat_weight', 'aux_init') if spec.get(k)}, 'fit_rows': n_fit, 'selection_val_rows': len(vy), 'chosen_epoch': best[1],
+    return {'arm': args.arm, **{k: spec[k] for k in ('aux', 'seat_weight', 'aux_init', 'freeze_layers') if spec.get(k)},
+            **({'kept': kept, 'init_val_bce': init_bce, 'beats_init': bool(best[0] < init_bce)} if keep else {}), 'fit_rows': n_fit, 'selection_val_rows': len(vy), 'chosen_epoch': best[1],
             'chosen_val_bce': best[0], 'history': history, 'params': params, 'device': str(device), 'smoke': smoke,
             'train': ident, 'model_sha256': va.sha256(path), 'seconds': time.monotonic() - started,
             'step0_parity': parity, 'peak_rss_bytes': va.peak_rss(), 'stream': stream,
@@ -569,4 +709,6 @@ def add_arguments(parser):
     g.add_argument('--read-workers', type=int, default=4, help='shards inflated ahead in threads')
     g.add_argument('--view-workers', type=int, default=0,
                    help='processes that read and rebuild v3 rows from ctx (compute-bound; 0: in the read threads)')
+    g.add_argument('--prefetch', action='store_true', help='load the next group while the current one trains')
+    g.add_argument('--save-groups', type=int, default=0, help='write resume.pt after every N groups (0: never)')
     g.add_argument('--max-shards', type=int, default=None, help='smoke only (per root)')

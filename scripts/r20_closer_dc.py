@@ -95,8 +95,9 @@ ARMS = {'off': (), 'A': ('closer', 'denial', 'belief', 'stop8'), 'B': ('dc',),
 FACTORIES = {'make_r20_closer_seat': 'A', 'make_r20_dc_seat': 'B', 'make_r20_closer_dc_seat': 'C'}
 STEM = 'checkpoints/value-c01vm'   # Release 20's value net (openhex_daemon.LADDER_VALUE_SWAP['r20'])
 # Value nets each arm's arena seat may serve. Arm C is Release 21's seat; c02v is its value-net challenger
-# (experiments/c02v-gs-confirm.json). Every stem must also be pinned in value_swap_seat.PINS_V3.
-SEAT_STEMS = {'A': (STEM,), 'B': (STEM,), 'C': (STEM, 'checkpoints/value-c02v')}
+# (experiments/c02v-gs-confirm.json), served since as Release 22; c02w is the polished challenger to it
+# (experiments/c02w-gs-confirm.json). Every stem must also be pinned in value_swap_seat.PINS_V3.
+SEAT_STEMS = {'A': (STEM,), 'B': (STEM,), 'C': (STEM, 'checkpoints/value-c02v', 'checkpoints/value-c02w')}
 IDENTITY = 'r20-closer-dc-v1'
 
 
