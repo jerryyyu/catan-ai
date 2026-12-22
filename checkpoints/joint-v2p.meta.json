@@ -1,0 +1,88 @@
+{
+ "actions": 324,
+ "arch": "H2",
+ "kind": "joint-pv-v1",
+ "npz_sha256": "78f40299af75cf03a47fe5a2930dc7922368ce58237d747762f0bd0456bcf870",
+ "pt_sha256": "07d45190c9380bc4d007d7e2a095882bf9ac598447a5169dec5403c5e01920ff",
+ "served": "checkpoints/value-c02v",
+ "served_sha256": "22a49b7c466c6a291b266f43d23d0abbcbe26ab9789a10c4e6ff9f94c32dc888",
+ "training": {
+  "arch": "H2",
+  "args": {
+   "arch": "H2",
+   "batch": "1024",
+   "data": "[PosixPath('/Users/jeryyu/catan-rank/runs/jpv2-policy/a'), PosixPath('/Users/jeryyu/catan-rank/runs/jpv2-policy/val')]",
+   "device": "mps",
+   "epochs": "2",
+   "group": "8",
+   "lr_head": "0.001",
+   "lr_trunk": "0.0002",
+   "run": "/Users/jeryyu/catan-rank/runs/jpv2-train/P",
+   "seed": "28000",
+   "served": "checkpoints/value-c02v",
+   "val": "test",
+   "weights": "None"
+  },
+  "data_sha256": "1c7b45766c721c110f60dd9104f29a281a3c9c2bcc61d53f2135714eee2e46fb",
+  "decisions_per_epoch": 18765640,
+  "held_out": {
+   "by_phase": {
+    "actions": {
+     "ce": 0.5984780192375183,
+     "n": 180522,
+     "top1": 0.7778553306522197
+    },
+    "discard": {
+     "ce": 0.26922279596328735,
+     "n": 10186,
+     "top1": 0.8883762026310622
+    },
+    "free_roads": {
+     "ce": 1.2794744968414307,
+     "n": 1742,
+     "top1": 0.5505166475315729
+    },
+    "robber": {
+     "ce": 0.9371796250343323,
+     "n": 13233,
+     "top1": 0.6449028942794529
+    },
+    "roll": {
+     "ce": 0.12915627658367157,
+     "n": 17857,
+     "top1": 0.9375595004760038
+    },
+    "setup_road": {
+     "ce": 0.8573583960533142,
+     "n": 4762,
+     "top1": 0.6075178496430071
+    },
+    "setup_settlement": {
+     "ce": 1.28568696975708,
+     "n": 4762,
+     "top1": 0.5428391432171357
+    },
+    "steal": {
+     "ce": 0.3225368857383728,
+     "n": 7939,
+     "top1": 0.8567829701473737
+    },
+    "trade_response": {
+     "ce": 0.09588879346847534,
+     "n": 138433,
+     "top1": 0.9593666250099326
+    }
+   },
+   "ce": 0.4052267372608185,
+   "top1": 0.8454442910003268
+  },
+  "seconds": 993,
+  "served": "checkpoints/value-c02v",
+  "served_sha256": "22a49b7c466c6a291b266f43d23d0abbcbe26ab9789a10c4e6ff9f94c32dc888",
+  "steps": 36677,
+  "train_ce_last": 0.40249142944812777,
+  "trained_params": 464654,
+  "value_tensors_equal": true,
+  "weights": null
+ }
+}

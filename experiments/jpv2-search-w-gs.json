@@ -1,0 +1,105 @@
+{
+  "kind": "openhex-arena",
+  "role": "dev",
+  "status": "ready",
+  "max_actions": 5000,
+  "declared": "2026-12-22, after the policies were trained and before any game of either",
+  "analysis": {
+    "alpha": 0.05,
+    "variance_floor": 0.25
+  },
+  "power": {
+    "power": 0.8,
+    "joint_pass_probability": 0.8131,
+    "gates": {
+      "F-search": {
+        "pass_probability": 0.8131,
+        "point_threshold": 0.00454
+      }
+    }
+  },
+  "tiles_dtype": "float32",
+  "tiles_accel": true,
+  "limitations": [
+    "One training seed for each policy.",
+    "GoodSettler is the offline approximation (qualified accel build), evaluation only.",
+    "Training data: Release 20 seats of value-data-r20-500k-ultra train-0000..0049 (50,000 games requested, two passes), no exploration."
+  ],
+  "name": "jpv2-search-w-gs",
+  "question": "Does W, as proposer and first-move prior beside untouched c02v, improve Release 22's search?",
+  "condition": "Runs only if stage 1 names W; otherwise it never runs.",
+  "sizing": "8,192 seeds: a true +0.7 pp passes about 81% of the time, so a FAIL makes a gain of that size unlikely but does not exclude it.",
+  "seeds": [
+    28260000,
+    8192
+  ],
+  "ladder_config": {
+    "victory_points": 10,
+    "discard_limit": 7,
+    "num_players": 4,
+    "robber_mode": "normal",
+    "dice_mode": "random"
+  },
+  "matchups": [
+    {
+      "name": "gs-search-w",
+      "candidate": "plugin:scripts.joint_pv_seats:make_search_served_seat:checkpoints/joint-v2w",
+      "opponents": [
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform"
+      ]
+    },
+    {
+      "name": "gs-r22",
+      "candidate": "plugin:scripts.r20_closer_dc:make_r20_closer_dc_seat:checkpoints/value-c02v",
+      "opponents": [
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform"
+      ]
+    }
+  ],
+  "gates": [
+    {
+      "field": "F-search",
+      "candidate": "gs-search-w",
+      "control": "gs-r22",
+      "min_point": null,
+      "min_lcb": 0.0,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.007,
+      "planning_sigma": 0.25,
+      "meaning": "Release 22 with W in u158's two roles beats Release 22: one-sided LCB > 0"
+    }
+  ],
+  "tiles_qualification": {
+    "seed": 28292768,
+    "games": 8,
+    "rule": "every seat: float64 and float32 self-play traces identical on 8 seeds, strict (no near-tie opt-in)"
+  },
+  "goodsettler_accel_runtime": {
+    "binary_sha256": "7602641203b7fe9ce372a3a79c40401eb80a80ae5f6a3f2b1f49024cb6692981",
+    "source_sha256": "1aa679051fced52b59e7b12f898f4224fca43d9b57acc29b896fc991a691b5a8",
+    "purpose": "screen",
+    "qualification": "tools/openhex/goodsettler_accel_qualified.json (PASS, verdict_sha256 278a1ce39fc1bcc8a09aaf2c0bf5980cdf1fbd829e26cee2a80c503047817f7b)"
+  },
+  "artifacts": {
+    "W": {
+      "stem": "checkpoints/joint-v2w",
+      "npz_sha256": "e97f2d3cb17623db2e0251396434bc26f872644f6437f1a5d20b206ffd740ffe",
+      "meta_sha256": "bfe7971c1422d5a5d31d34a864c01aafb85f182eae9c34f1fa8b2610985fba32"
+    },
+    "value_c02v": {
+      "stem": "checkpoints/value-c02v",
+      "npz_sha256": "22a49b7c466c6a291b266f43d23d0abbcbe26ab9789a10c4e6ff9f94c32dc888",
+      "meta_sha256": "fbcfd7aaa69fa93d0dba2a74177f9fac257ed75f709b2044162a4c166b9522e7"
+    },
+    "r13": {
+      "stem": "checkpoints/u158",
+      "npz_sha256": "0f60c29f02fcf25a9c4444062bb6394ca7e14bf879ae4e3652a20c18e653c7b4",
+      "meta_sha256": "00453f286a71ed2fb2d01a4b2bac16487a4b6b763ea1414fc328ed5c0092181a"
+    }
+  }
+}
