@@ -177,7 +177,7 @@ def stream(np, files, order, sizes, starts, value_files, value_starts, value_tot
             parts = list(pool.map(load, chosen))
             for path, d in zip(chosen, parts):
                 d['at'] = starts[str(path)] + np.arange(len(d['label']))
-            data = {k: np.concatenate([p[k] for p in parts]) for k in ('x', 'legal', 'label', 'win', 'valued', 'weight', 'at')}
+            data = {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}
             del parts
             idx, s = rng.permutation(len(data['label'])), 0
             while s < len(idx):

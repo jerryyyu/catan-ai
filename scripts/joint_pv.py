@@ -258,7 +258,8 @@ def make_head(torch, served, layers=0, width=128, d=128):
             self.trunk.eval()
             return self
 
-        def forward(self, x):
+        def forward(self, x, shift=None):
+            """(action logits, served value logit); ``shift`` [n, 24, width] is added to the tokens of the new layers."""
             t = self.trunk
             with torch.no_grad():
                 h0 = t.embed(x)
@@ -267,6 +268,8 @@ def make_head(torch, served, layers=0, width=128, d=128):
                 v = (x[:, :V3_WIDTH] - t.mean) / t.sd
             g = torch.cat([v[:, t.gidx], x[:, V3_WIDTH:]], 1)
             h = self.mix(torch.cat([h, h0], -1)) + self.decision(g)[:, None]
+            if shift is not None:
+                h = h + shift
             if self.blocks is not None:
                 h = self.blocks(h)
             return action_logits(torch, self.heads, h, self.corner, self.side), value
