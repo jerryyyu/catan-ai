@@ -110,18 +110,20 @@ class JointPriorMixin:
         return child
 
     def scores(self, view, moves, root):
-        logits = self.tokens if root else None
-        if logits is None:
+        """Log probabilities over ``moves``. The root's logits and its own offers are cached together: beam steps are
+        scored between the root's two uses and must not change it (Codex on #648)."""
+        cached = self.tokens if root else None
+        if cached is None:
             made = [k for k in map(_made_key, getattr(self, '_oh_made', [])
                                    if getattr(self, '_oh_turn', None) == view.turn else []) if k is not None]
             row = jp.input_row(view, self._joint_world(view), made)
-            logits = jp.logits(self.joint_net, [row])[0][0]
+            cached = jp.logits(self.joint_net, [row])[0][0], tuple(sorted(jp.legal_offers(view, view.seat, made)))
             if root:
-                self.tokens = logits
-            self._joint_offers = sorted(jp.legal_offers(view, view.seat, made))
+                self.tokens = cached
+        logits, legal = cached
         out = [float(logits[jp.action_index(m, view.seat)]) if jp.action_index(m, view.seat) is not None else -20.0
                for m in moves]
-        offers = [float(logits[i]) for i in self._joint_offers]
+        offers = [float(logits[i]) for i in legal]
         if offers:   # the search offers when its plan is to end the turn: the policy's offer mass is end-turn mass
             for j, m in enumerate(moves):
                 if m['type'] == 'end_turn':

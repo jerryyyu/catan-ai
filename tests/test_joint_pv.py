@@ -171,3 +171,35 @@ def test_teacher_steps_drop_nothing():
     from joint_pv_extract import engine_steps
     steps = engine_steps({'type': 'discardResources', 'resources': {'wood': 2, 'ore': 1}}, None, None)
     assert [s['resource'] for s in steps] == ['lumber', 'lumber', 'ore']
+
+
+def test_scoring_beam_steps_does_not_change_the_root_prior(monkeypatch):
+    """Root, then a step without offers, then the same root again: the root's log probabilities must not move."""
+    from types import SimpleNamespace
+
+    import joint_pv_seats as seats
+    acting = [v for seed in range(6) for _, v, _s in positions(seed) if v.phase == 'actions']
+    root = next(v for v in acting if len(v.actions) > 1 and jp.legal_offers(v, v.seat))
+    child = next(v for v in acting if not jp.legal_offers(v, v.seat))
+    logits = np.linspace(-2, 3, jp.N_ACTIONS)
+    monkeypatch.setattr(jp, 'logits', lambda net, rows: (np.stack([logits]), None))
+    monkeypatch.setattr(jp, 'input_row', lambda view, world, made: None)
+    bot = SimpleNamespace(tokens=None, joint_net=None, _joint_world=lambda view: None)
+    first = seats.JointPriorMixin.scores(bot, root, root.actions, True)
+    assert min(first) < 0   # a real choice, so a lost offer list would move it
+    seats.JointPriorMixin.scores(bot, child, child.actions, False)
+    assert seats.JointPriorMixin.scores(bot, root, root.actions, True) == first
+
+
+def test_a_failed_loader_fails_the_training_run(tmp_path):
+    import queue
+    import threading
+
+    import joint_pv_train as train
+    q = queue.Queue(2)
+    missing = tmp_path / 'gone.npz'
+    missing.with_suffix('.json').write_text('{"rows": 10}')
+    threading.Thread(target=train.produce, daemon=True,
+                     args=(np, [missing], ['x'], tmp_path, 8, .25, .02, 0, 0, q, threading.Event())).start()
+    with pytest.raises(RuntimeError, match='loader failed'):
+        next(train.batches(q))

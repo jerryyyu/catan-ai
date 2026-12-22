@@ -94,6 +94,22 @@ def stream(np, files, value_files, root, batch, value_share, decision_value, see
     out.put(None)
 
 
+def produce(*args):
+    """``stream`` in the loader thread; a failure reaches the training loop instead of leaving it waiting."""
+    out = args[-2]
+    try:
+        stream(*args)
+    except BaseException as exc:  # noqa: BLE001 (re-raised by the consumer)
+        out.put(exc)
+
+
+def batches(q):
+    while (item := q.get()) is not None:
+        if isinstance(item, BaseException):
+            raise RuntimeError('the training loader failed') from item
+        yield item
+
+
 def unpack(torch, np, legal, device):
     return torch.from_numpy(np.unpackbits(legal, 1)[:, :jp.N_ACTIONS].astype(bool)).to(device)
 
@@ -177,12 +193,11 @@ def main(argv=None):
     bce, xent = torch.nn.functional.binary_cross_entropy_with_logits, torch.nn.functional.cross_entropy
     for epoch in range(args.epochs):
         q, stop = queue.Queue(8), threading.Event()
-        threading.Thread(target=stream, daemon=True, args=(np, files, value_files, args.value_root, args.batch,
+        threading.Thread(target=produce, daemon=True, args=(np, files, value_files, args.value_root, args.batch,
                                                            args.value_share, args.decision_value, args.seed, epoch,
                                                            q, stop)).start()
         run_p = run_v = seen = 0.
-        while (item := q.get()) is not None:
-            x, legal, label, y, valued = item
+        for x, legal, label, y, valued in batches(q):
             n = len(label)
             scale = min(1, (step + 1) / 200) * 0.5 * (1 + math.cos(math.pi * min(step / total, 1)))
             for g, b in zip(opt.param_groups, base):
