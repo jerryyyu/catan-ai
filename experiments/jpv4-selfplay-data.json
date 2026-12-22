@@ -33,6 +33,6 @@
     ]
   },
   "tables": "even seeds: four learners; odd seeds: two learners and two past policies, seats from the seed",
-  "training": "joint_pv_policy.py weigh, group, train --init W --arch H2 --epochs 1 --lr-head 3e-4",
+  "training": "joint_pv_policy.py weigh, group, train --init W --declaration THIS --arch H2 --epochs 1 --lr-head 3e-4",
   "before_the_arena": "joint_pv_policy.py gain on the held split: the 95% interval of the weighted gain must lie above 0, or the round has failed and no arena game is played"
 }

@@ -111,6 +111,27 @@ def request(config, split):
             'code_sha256': {name: extract.file_sha256(ROOT / 'scripts' / name) for name in CODE}}
 
 
+def declared(np, config, split, files):
+    """Refuse unless ``files`` are exactly the declared ``split``: made for it, covering its seeds once, holding no other
+    game."""
+    want = {k: v for k, v in request(config, split).items() if k not in ('code_sha256', 'chunk')}
+    spans = []
+    for path in files:
+        r = json.loads(path.with_suffix('.json').read_text())
+        differ = sorted(k for k in want if r.get(k) != want[k])
+        if differ:
+            raise ValueError(f'{path}: not the declared {split} split (different {differ})')
+        spans.append(tuple(r['slice']))
+        with np.load(path) as z:
+            games = z['game']
+        if len(games) and not (r['slice'][0] <= games.min() and games.max() < r['slice'][1]):
+            raise ValueError(f'{path}: holds games outside its seeds')
+    first, count = config['split'][split]
+    spans.sort()
+    if not spans or [spans[0][0], *(b for _, b in spans)] != [*(a for a, _ in spans), first + count] or spans[0][0] != first:
+        raise ValueError(f'the parts do not cover the declared {split} seeds exactly once')
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('declaration', type=Path)

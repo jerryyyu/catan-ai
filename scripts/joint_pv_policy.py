@@ -20,7 +20,7 @@ how well things went after the move played there:
     joint_pv_policy.py group  --data A B --weights ADV
     joint_pv_policy.py train  --data A B VAL --val test --served checkpoints/value-c02v --arch S --run RUN [--weights ADV]
     joint_pv_policy.py export --run RUN --name NAME
-    joint_pv_policy.py gain   --data HELD --weights HELD_ADV --groups ADV --trained-on A --init STEM --arch H2 --served S --run RUN
+    joint_pv_policy.py gain   --data HELD --weights HELD_ADV --declaration D --run RUN   (the rest comes from RUN's receipt)
 """
 from __future__ import annotations
 
@@ -226,6 +226,15 @@ def run(args):
     files = [p for p in rows if p not in val]
     if args.lr_head is None:
         args.lr_head = 1e-3 * (128 / jp.HEAD_SHAPES.get(args.arch, (0, 128))[1]) ** .5
+    origin = {}
+    if args.init:   # a self-play round: exactly the declared training games, from exactly the declared policy
+        from joint_pv_selfplay import declared, pinned
+        config = json.loads(args.declaration.read_text())
+        declared(np, config, 'train', files)
+        if args.init != pinned(config['learner']) or not args.weights:
+            raise ValueError('a round trains on from the declared learner, with outcome weights')
+        origin = {'init_sha256': jp.artifact_sha256(args.init), 'declaration_sha256': train_sha(args.declaration),
+                  'groups_sha256': train_sha(args.weights / 'GROUPS.json')}
     load, weights = weighted(np, args.weights, args.served, files) if args.weights else (None, None)
     args.run.mkdir(parents=True)
 
@@ -239,11 +248,41 @@ def run(args):
     torch.save({'state': {k: v.cpu() for k, v in net.state_dict().items()}}, args.run / 'net.pt')
     log = {'args': {k: str(v) for k, v in vars(args).items() if k != 'do'}, 'arch': args.arch, 'served': args.served,
            'served_sha256': train_sha(f'{args.served}.npz'), 'weights': weights,
-           'decisions_per_epoch': sum(rows[p] for p in files), **info, 'held_out': heads.summary(np, held),
-           'data_sha256': hashlib.sha256(json.dumps(sorted(json.loads(p.with_suffix('.json').read_text())['output_sha256']
-                                                           for p in files)).encode()).hexdigest()}
+           'decisions_per_epoch': sum(rows[p] for p in files), **info, 'held_out': heads.summary(np, held), **origin,
+           'net_sha256': train_sha(args.run / 'net.pt'),
+           'data_sha256': data_sha(json.loads(p.with_suffix('.json').read_text())['output_sha256'] for p in files)}
     (args.run / 'log.json').write_text(json.dumps(log, indent=1))
     print(json.dumps(log, indent=1), flush=True)
+
+
+def data_sha(digests):
+    """One digest for a set of data parts, from the parts' own."""
+    return hashlib.sha256(json.dumps(sorted(digests)).encode()).hexdigest()
+
+
+def trained_round(np, run, declaration, held):
+    """(training log, group table) of a finished round, refused unless its receipt names everything the held-out check
+    relies on: this declaration, its learner, the network, the training parts and the group table. ``held`` must be
+    exactly the declared held-out games, none of them trained on."""
+    from joint_pv_selfplay import declared, pinned
+    log, config = json.loads((run / 'log.json').read_text()), json.loads(declaration.read_text())
+    folder = Path(log['args']['weights'])
+    stem = pinned(config['learner'])
+    now = {'net_sha256': train_sha(run / 'net.pt'), 'declaration_sha256': train_sha(declaration),
+           'init_sha256': jp.artifact_sha256(stem), 'served_sha256': train_sha(f'{log["served"]}.npz'),
+           'groups_sha256': train_sha(folder / 'GROUPS.json')}
+    parts = [part for part, _ in json.loads((folder / 'DONE.json').read_text())['parts'].values()]
+    now['data_sha256'] = data_sha(parts)
+    differ = sorted(k for k, v in now.items() if log.get(k) != v)
+    if differ or log['args']['init'] != stem:
+        raise ValueError(f'{run}: its receipt names other {differ or ["init"]}')
+    groups = json.loads((folder / 'GROUPS.json').read_text())
+    if groups['done_sha256'] != train_sha(folder / 'DONE.json') or groups['grouping'] != GROUPS:
+        raise ValueError(f'{folder}: a group table of other advantages or settings')
+    declared(np, config, 'held', held)
+    if {json.loads(p.with_suffix('.json').read_text())['output_sha256'] for p in held} & set(parts):
+        raise ValueError('a held-out part was trained on')
+    return log, {int(k): v for k, v in groups['table'].items()}
 
 
 def started(torch, stem, arch, served):
@@ -255,21 +294,18 @@ def started(torch, stem, arch, served):
 
 
 def gain(args):
-    """Did a policy trained on from ``--init`` improve on games it never saw? The training objective on held-out
+    """Did a self-play round improve on games it never saw? The training objective on held-out
     decisions, weight x (log probability after - before) of the move played, clustered by game. Copying alone cannot
     raise it: with every weight 1 it is minus the distance from the starting policy."""
     import numpy as np
     import torch
-    files = list(train.inventory([*args.data, *args.trained_on]))
-    files = [p for p in files if p.parent in args.data]
-    proven(args.weights, args.served, files)
-    groups = json.loads((args.groups / 'GROUPS.json').read_text())
-    if groups['done_sha256'] != train_sha(args.groups / 'DONE.json') or groups['grouping'] != GROUPS:
-        raise ValueError(f'{args.groups}: a group table of other advantages or settings')
-    table = {int(k): v for k, v in groups['table'].items()}
-    before = heads.make_arm(torch, args.arch, args.served)
-    before.load_state_dict(started(torch, args.init, args.arch, args.served))
-    after = heads.make_arm(torch, args.arch, args.served)
+    files = list(train.inventory(args.data))
+    log, table = trained_round(np, args.run, args.declaration, files)
+    arch, served = log['arch'], log['served']
+    proven(args.weights, served, files)
+    before = heads.make_arm(torch, arch, served)
+    before.load_state_dict(started(torch, log['args']['init'], arch, served))
+    after = heads.make_arm(torch, arch, served)
     after.load_state_dict(torch.load(args.run / 'net.pt', map_location='cpu', weights_only=True)['state'])
     rows = {k: [] for k in ('weighted', 'plain', 'game', 'phase')}
     nets = [n.to(args.device).eval() for n in (before, after)]
@@ -322,7 +358,8 @@ def main(argv=None):
     w, g, t, e, h = (sub.add_parser(k) for k in ('weigh', 'group', 'train', 'export', 'gain'))
     for p in (w, g, t, h):
         p.add_argument('--data', type=Path, nargs='+', required=True)
-        p.add_argument('--served', required=True)
+        if p is not h:
+            p.add_argument('--served', required=True)
         p.add_argument('--device', default='mps')
     w.add_argument('--out', type=Path, required=True)
     t.add_argument('--val', required=True)
@@ -331,11 +368,9 @@ def main(argv=None):
     t.add_argument('--weights', type=Path)
     g.add_argument('--weights', type=Path, required=True)
     t.add_argument('--init', help='an exported policy to train on from (self-play)')
-    for name in ('weights', 'groups', 'run'):
+    t.add_argument('--declaration', type=Path, help='with --init: the self-play declaration the games were made for')
+    for name in ('weights', 'declaration', 'run'):
         h.add_argument(f'--{name}', type=Path, required=True)
-    h.add_argument('--trained-on', type=Path, nargs='+', required=True, help='refused if it shares a game with --data')
-    h.add_argument('--init', required=True)
-    h.add_argument('--arch', choices=list(jp.HEAD_SHAPES), required=True)
     for name, default in (('epochs', 2), ('batch', 1024), ('group', 6), ('seed', 28000)):
         t.add_argument(f'--{name}', type=int, default=default)
     t.add_argument('--lr-head', type=float, help='default 1e-3 x sqrt(128 / width), as scripts/joint_pv_size.py')
@@ -343,6 +378,8 @@ def main(argv=None):
     e.add_argument('--run', type=Path, required=True)
     e.add_argument('--name', required=True)
     args = ap.parse_args(argv)
+    if args.do == 'train' and bool(args.init) != bool(args.declaration):
+        ap.error('--init and --declaration go together')
     if args.do == 'export':
         print(export(args.run, args.name))
         return SimpleNamespace()

@@ -106,3 +106,80 @@ def test_the_screen_is_powered_and_separate(monkeypatch):
     assert all(b <= c or d <= a for a, b in new for c, d in spans if (a, b) != (c, d))
 
 
+
+
+@pytest.fixture
+def a_round(tmp_path, monkeypatch):
+    """A finished round over made-up rows: real receipts, seals and training log, no games and no network."""
+    import joint_pv_extract as extract
+    monkeypatch.setattr(sp, 'pinned', lambda entry: entry['stem'])
+    monkeypatch.setattr(policy.jp, 'artifact_sha256', lambda stem: f'sha of {stem}')
+    monkeypatch.setattr(extract, 'CHUNK', 5)
+    config = {'name': 'made-up', 'status': 'ready', 'temperature': 1.0, 'past': [],
+              'learner': {'stem': 'W', 'npz_sha256': 'x'}, 'split': {'train': [100, 10], 'held': [200, 5]}}
+    plan = tmp_path / 'plan.json'
+    plan.write_text(json.dumps(config))
+    np.savez(tmp_path / 'served.npz', a=np.zeros(1))
+
+    def split(name):
+        out, (first, count) = tmp_path / name, config['split'][name]
+        extract.bind(out, sp.request(config, name))
+        names = []
+        for lo in range(first, first + count, 5):
+            names.append(f'{name}-{lo}')
+            np.savez(out / f'{names[-1]}.npz', game=np.arange(lo, lo + 5))
+            (out / f'{names[-1]}.json').write_text(json.dumps({
+                **sp.request(config, name), 'source': {'replays.jsonl.gz': 'policy self-play'}, 'slice': [lo, lo + 5],
+                'rows': 5, 'output_sha256': extract.file_sha256(out / f'{names[-1]}.npz')}))
+        extract.finish(out, names)
+        return [out / f'{n}.npz' for n in names]
+
+    def train_on(files, run='run'):
+        """What ``weigh``, ``group`` and ``train`` leave behind for these files."""
+        run = tmp_path / run
+        adv = run / 'adv'
+        adv.mkdir(parents=True)
+        digests = [json.loads(p.with_suffix('.json').read_text())['output_sha256'] for p in files]
+        (adv / 'DONE.json').write_text(json.dumps({'parts': {p.stem: [d, 'adv'] for p, d in zip(files, digests)}}))
+        (adv / 'GROUPS.json').write_text(json.dumps({
+            'grouping': policy.GROUPS, 'done_sha256': policy.train_sha(adv / 'DONE.json'), 'table': {'1': [1, 0, 1, 1]}}))
+        (run / 'net.pt').write_bytes(b'net')
+        (run / 'log.json').write_text(json.dumps({
+            'args': {'weights': str(adv), 'init': 'W'}, 'served': str(tmp_path / 'served'), 'arch': 'H2',
+            'served_sha256': policy.train_sha(tmp_path / 'served.npz'), 'net_sha256': policy.train_sha(run / 'net.pt'),
+            'declaration_sha256': policy.train_sha(plan), 'init_sha256': 'sha of W',
+            'groups_sha256': policy.train_sha(adv / 'GROUPS.json'), 'data_sha256': policy.data_sha(digests)}))
+        return run
+    return config, plan, split('train'), split('held'), train_on
+
+
+def test_training_and_held_out_games_cannot_be_swapped(a_round):
+    config, plan, train_files, held_files, train_on = a_round
+    run = train_on(train_files)
+    assert policy.trained_round(np, run, plan, held_files)[1] == {1: [1, 0, 1, 1]}
+    with pytest.raises(ValueError, match='not the declared held split'):
+        policy.trained_round(np, run, plan, train_files)
+    with pytest.raises(ValueError, match='a held-out part was trained on'):
+        policy.trained_round(np, train_on(held_files, 'swapped'), plan, held_files)
+    sp.declared(np, config, 'train', train_files)          # what ``train --init`` checks before it starts
+    for files in (held_files, train_files[:1], [*train_files, held_files[0]], []):
+        with pytest.raises(ValueError):
+            sp.declared(np, config, 'train', files)
+
+
+def test_held_out_parts_must_hold_the_games_they_name(a_round):
+    config, _, _, held_files, _ = a_round
+    np.savez(held_files[0], game=np.arange(100, 105))
+    with pytest.raises(ValueError, match='outside its seeds'):
+        sp.declared(np, config, 'held', held_files)
+
+
+@pytest.mark.parametrize('field', ['net_sha256', 'declaration_sha256', 'init_sha256', 'served_sha256', 'groups_sha256',
+                                   'data_sha256'])
+def test_the_training_receipt_must_match_everything_it_names(a_round, field):
+    _, plan, train_files, held_files, train_on = a_round
+    run = train_on(train_files)
+    log = json.loads((run / 'log.json').read_text())
+    (run / 'log.json').write_text(json.dumps({**log, field: 'other'}))
+    with pytest.raises(ValueError, match=field):
+        policy.trained_round(np, run, plan, held_files)
