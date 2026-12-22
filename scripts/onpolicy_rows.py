@@ -64,6 +64,13 @@ RECORD_WRAP = 'plugin:scripts.search_record:seat:'
 GS_ACCEL = 'tools.openhex.goodsettler_accel'
 GS_BACKENDS = ('tools.openhex.goodsettler', GS_ACCEL)
 SEARCH_KEYS = {'prior_fill', 'contested_only', 'root_row', 'offers', 'teacher', 'compresslevel'}
+# Producer opt-ins that keep every decoded output byte of the stock producer (each qualified by a byte-identical
+# smoke against the stock seat before a declaration enables it): view_context (#580, scripts/vpto_perf_view_context
+# installed with verify=False on every record planner the seat builds during the game: the v3 context of a decision is
+# rotated across seat switches instead of rebuilt), local_record (#596, one privacy-filter transfer per state and
+# game-scoped public board reuse in a serial worker), reuse_deflate (#588, worker-packed raw DEFLATE segments passed
+# through into search.npz x.npy; decoded bytes identical, archive bytes differ).
+PERF_KEYS = {'view_context', 'local_record', 'reuse_deflate'}
 REPLAY_GZIP_LEVEL = 6   # Codex 2026-12-16: ~69% less compression CPU than level 9 for ~7.7% larger replay files
 
 
@@ -118,6 +125,12 @@ def load_config(path, *, smoke_seat=None, host=None):
             raise Refused(f'search_record declares exactly {sorted(SEARCH_KEYS)}')
         if rec['teacher'] is not None and rec['teacher'].get('kind') != 'wide_beam':
             raise Refused(f'teacher {rec["teacher"].get("kind")!r} is not available on this tree (wide_beam only)')
+    perf = cfg.get('perf')
+    if perf is not None and (not isinstance(perf, dict) or not set(perf) <= PERF_KEYS
+                             or any(not isinstance(v, bool) for v in perf.values())):
+        raise Refused(f'perf declares booleans among {sorted(PERF_KEYS)}')
+    if perf and perf.get('reuse_deflate') and not rec:
+        raise Refused('perf.reuse_deflate needs a search_record block')
     lineups = cfg['lineups']
     if sum(x['share'] for x in lineups.values()) != cfg['lineup_cycle']:
         raise Refused('lineup shares must sum to the cycle')
@@ -219,7 +232,43 @@ _WORLD = {}
 
 
 def play(task):
-    """One declared game: its rows and replay (or its skip reason). NativeReplayError propagates (fail closed)."""
+    """One declared game: its rows and replay (or its skip reason). NativeReplayError propagates (fail closed).
+    The declaration's ``perf`` opt-ins (PERF_KEYS) are set for this game in this worker; none changes a decoded
+    output byte (each is qualified by a byte-identical smoke against the stock producer)."""
+    import contextlib
+    perf = task[2].get('perf') or {}
+    board = None
+    with contextlib.ExitStack() as stack:
+        if perf.get('view_context'):
+            stack.enter_context(view_context_planners())
+        if perf.get('local_record'):
+            from scripts.vpto_perf_fresh_view import fresh_views
+            from scripts.vpto_perf_prod_board import local_board
+            stack.enter_context(fresh_views())   # #596: serial worker main thread only (spawned pool workers)
+            board = stack.enter_context(local_board())
+        result = _play(task)
+    if board is not None and (board.misses != 1 or not board.hits):
+        raise RuntimeError('perf.local_record: expected repeated reconstruction on one public board')
+    return result
+
+
+def view_context_planners():
+    """perf.view_context (#580), scoped to one game: every planner the record seat factory builds
+    (``vpto_perf_record_priors.make_record_planner``, looked up at call time by its per-game factory) gets
+    ``vpto_perf_view_context.install(net, verify=False)`` on its fresh v3 serving net. Codex's modules are unchanged."""
+    from unittest.mock import patch
+    from scripts import vpto_perf_record_priors as rp
+    from scripts.vpto_perf_view_context import install
+    original = rp.make_record_planner
+
+    def make_record_planner(*args, **kwargs):
+        bot = original(*args, **kwargs)
+        install(bot.net, verify=False)
+        return bot
+    return patch.object(rp, 'make_record_planner', make_record_planner)
+
+
+def _play(task):
     from arena_value_rows import replay_from_table
     from catanrl_value_rows import game_rows, policy_world
     from tools.openhex.arena import play_game
@@ -243,7 +292,9 @@ def play(task):
     finally:
         if recording:
             search_record.SINK = None
-    search = search_record.pack(sink.payload(), recording['compresslevel']) if recording else None
+    search = (search_record.pack(sink.payload(), recording['compresslevel'],
+                                 segments=bool((cfg.get('perf') or {}).get('reuse_deflate')))
+              if recording else None)
     game = {'seed': seed, 'lineup': name, 'rotation': rotation, 'seats': by_position, 'turns': row['turns'],
             'actions': row['actions'], 'winner_position': row['winner_position'], 'healthy': row['healthy'],
             'truncated': row['truncated'], 'crash': row['crash'], 'play_s': row['seconds'],
@@ -416,6 +467,17 @@ def write_search(out, split, number, results, level):
         for key in sorted([*small, 'x']):
             info = zipfile.ZipInfo(f'{key}.npy', date_time=(1980, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
+            if key == 'x' and any('x_seg' in p for p in packs):   # perf.reuse_deflate (#588): pass segments through
+                if not all('x_seg' in p for p in packs):
+                    raise Refused('search packs mix stock and segment x payloads within a shard')
+                import io
+                from scripts.vpto_perf_deflate import write_prepacked
+                head = io.BytesIO()
+                np.lib.format.write_array_header_1_0(head, {'descr': np.lib.format.dtype_to_descr(np.dtype(np.float16)),
+                                                            'fortran_order': False, 'shape': (n, width)})
+                write_prepacked(z, info, head.getvalue(), ((p['x_seg'], p['x_adler']) for p in packs if p['rows']),
+                                level=level)
+                continue
             with z.open(info, 'w', force_zip64=True) as member:
                 if key == 'x':
                     header = {'descr': np.lib.format.dtype_to_descr(np.dtype(np.float16)), 'fortran_order': False,
@@ -526,10 +588,15 @@ def totals(recs):
 
 # ------------------------------------------------------------------------------------------------- session
 def bind_ours_tiles(cfg):
-    """The generator seat's float32 Accelerate binding through the arena's own matched control (``bind_tiles``)."""
+    """The generator seat's float32 Accelerate binding through the arena's own matched control (``bind_tiles``). With
+    ``perf.view_context`` the qualification traces (``vpto_perf_record_priors.traces``, float64 vs float32) build the
+    same rotated planners the workers play (``view_context_planners``, restored on exit or failure)."""
+    import contextlib
     from scripts.openhex_arena import TILES_FIELDS, bind_tiles
-    return bind_tiles({'role': 'dev', **{k: cfg[k] for k in TILES_FIELDS},
-                       'matchups': [{'candidate': cfg['seats']['ours'], 'opponents': []}]})
+    scope = view_context_planners() if (cfg.get('perf') or {}).get('view_context') else contextlib.nullcontext()
+    with scope:
+        return bind_tiles({'role': 'dev', **{k: cfg[k] for k in TILES_FIELDS},
+                           'matchups': [{'candidate': cfg['seats']['ours'], 'opponents': []}]})
 
 
 def external_identity(cfg):
