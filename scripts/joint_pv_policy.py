@@ -12,6 +12,7 @@ how well things went after the move played there:
   and W differs from P only in which moves of a group count more. Without this the served value's own errors would
   set the weights: it never saw setup (it says 0.60 where 0.25 is right), and it reads high at three-GoodSettler
   tables. A decision whose label was relabelled weighs 1: the outcome belongs to the move played, not to the label.
+  Setup decisions weigh 1 as in P: the served net's setup values are out of range (its rows start after setup).
 
 ``LAMBDA``, ``CLIP`` and the grouping were fixed before any W network was trained or played.
 
@@ -42,7 +43,7 @@ LAMBDA = 0.95
 CLIP = (0.1, 5.0)
 TURNS = (10, 25, 40, 60)   # turn groups: below 10, 10-24, 25-39, 40-59, 60 and later (value_decision_gate's)
 MIN_ROWS = 1000
-GROUPS = 'lineup x turn group x phase, v1'
+GROUPS = 'lineup x turn group x phase, setup neutral, v2'
 
 
 def advantage(np, value, win, game, seat, lam=LAMBDA):
@@ -149,11 +150,12 @@ def train_sha(path):
 
 
 def side_rows(np, folder, path):
-    """(advantage, played move is the label, group ids) of one part."""
+    """(advantage, weighted at all, group ids) of one part; relabelled and setup decisions are not weighted."""
     with np.load(folder / side_name(path)) as z:
         adv, same = z['adv'], z['same']
     with np.load(path) as z:
         ids = group_ids(np, z['lineup'], z['turn'], z['phase'])
+        same = same & (z['phase'] >= jp.PHASES.index('roll'))
     return adv, same, ids
 
 

@@ -567,3 +567,72 @@ def test_real_request_settings_keep_each_parts_own_count(tmp_path):
     with pytest.raises(ValueError, match='2 shards'):
         (out / 'EXTRACT.json').write_text(json.dumps({**want, 'shards': ['train-0000', 'train-0001']}))
         reconcile.check(out, 1)
+
+
+def test_setup_and_relabelled_decisions_are_never_weighted(tmp_path):
+    import joint_pv_policy as policy
+    part, folder = tmp_path / 'a' / 'train-0000-00.npz', tmp_path / 'adv'
+    part.parent.mkdir()
+    folder.mkdir()
+    phase = np.arange(len(jp.PHASES), dtype=np.int8)
+    np.savez(part, lineup=phase * 0, turn=phase * 0 + 5, phase=phase)
+    np.savez(folder / policy.side_name(part), adv=np.ones(len(phase)), same=phase != 4)
+    weighted = policy.side_rows(np, folder, part)[1]
+    assert [jp.PHASES[i] for i in np.flatnonzero(~weighted)] == ['setup_settlement', 'setup_road', 'discard']
+
+
+def test_a_frozen_trunk_reads_every_phase_like_the_served_context():
+    """Phase, offer and free-road inputs never varied when the served net trained, so it stores a 1e-6 divisor for them.
+    In every phase the trunk must see finite inputs, give the value of the end_turn context, and still tell boards apart."""
+    torch = pytest.importorskip('torch')
+    import encoding_v3 as ev3
+    from joint_pv_seats import world_of
+    served = ROOT / 'checkpoints/value-c01vm'
+    if not Path(f'{served}.npz').exists():
+        pytest.skip('needs the local value export')
+    trunk = jp.make_head(torch, str(served), 2).eval().trunk
+    rows = {}
+    for seed in range(12):
+        for _, view, _s in positions(seed, offers=True):
+            rows.setdefault(view.phase, []).append(jp.input_row(view, world_of(view)))
+    assert set(rows) == set(jp.PHASES)
+    never = trunk.sd == 1
+    for name, x in rows.items():
+        x = torch.from_numpy(np.stack(x[:200]))
+        end = x.clone()
+        g = ev3.XG0
+        end[:, g + ev3.G_ROLLED], end[:, g + ev3.G_PHASE:g + ev3.GX] = 1, 0
+        end[:, g + ev3.G_PHASE + jp.PHASES.index('actions')] = 1
+        with torch.inference_mode():
+            assert ((x[:, :jp.V3_WIDTH] - trunk.mean) / trunk.sd)[:, never].abs().max() <= 1
+            h, h_end = trunk.tokens(x), trunk.tokens(end)
+        assert torch.equal(trunk.value(h), trunk.value(h_end)), name
+        assert h.std(0).mean() > .01, name
+
+
+def test_the_policy_seat_builds_the_rows_training_saw_in_every_phase(tmp_path, monkeypatch):
+    """The same decision through the extractor's teacher and through the playing seat gives the same input and choices."""
+    torch = pytest.importorskip('torch')
+    from types import SimpleNamespace
+
+    import joint_pv_extract as extract
+    from joint_pv_seats import PolicyOnly, world_of
+    stem, seen, served = artifact(torch, tmp_path), {}, []
+    monkeypatch.setattr(jp, 'logits', lambda net, rows: (served.append(rows[0]) or np.zeros((1, jp.N_ACTIONS)), None))
+    for seed in range(12):
+        teachers = [extract.Teacher(SimpleNamespace(_world=world_of), False) for _ in range(4)]
+        seats = [PolicyOnly(stem, random.Random(i)) for i in range(4)]
+        for _game, view, seat in positions(seed, offers=True):
+            served.clear()
+            opts, _ = seats[seat].scored(view, seat)
+            teacher, before = teachers[seat], len(teachers[seat].rows)
+            offer = next((a for a in opts.values() if a['type'] == 'offer_trade'), None)
+            teacher.queue = [dict(offer or next(iter(opts.values())))]
+            teacher.choose(view, seat)
+            if offer:   # both remember the offer for the seat's next decision this turn
+                seats[seat].made.append(jp.action_index(offer, seat) - jp.OFFER)
+            assert seats[seat].made == teacher.made
+            if len(teacher.rows) > before:
+                assert np.array_equal(served[0], teacher.rows[-1][0]) and sorted(opts) == teacher.rows[-1][1]
+                seen[view.phase] = seen.get(view.phase, 0) + 1
+    assert set(seen) == set(jp.PHASES)
