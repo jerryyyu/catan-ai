@@ -1,10 +1,10 @@
 {
  "name": "value-data-r22-500k",
- "stage": "cycle-3 data generation (on-policy, as value-data-r20-500k) from Release 22 (Release 21 on the c02v value net, #651), with the search recorded for our seats, on two hosts (Ultra + Mini)",
- "status": "awaiting-owner",
- "status_note": "Prepared for review; not launched. The producer refuses any status but 'ready' (smokes excepted). Jerry's go-ahead sets it in a commit that changes only this field and its test; the launch then needs Codex PASS and green CI on that head.",
+ "stage": "cycle-3 data generation (on-policy, as value-data-r20-500k) from Release 22 (Release 21 on the c02v value net, #651), with the search recorded for our seats, on Ultra alone",
+ "status": "ready",
+ "status_note": "Jerry approved the batch on 2026-12-22 at about 12:35 ET, as relayed by the coordinating Claude session. Launch only after Codex PASS and green CI on the launch commit, and only when the coordinating session says Ultra is free. The exploration tranche is not approved and not included.",
  "producer": "scripts/onpolicy_rows.py#r22-native-record-v1",
- "decision": "Jerry 2026-12-22: return to self-play data if the overnight policy work did not pay off; it was neutral in search. Prepared with the R20 batch's mix, volume and recording, from Release 22. Launch waits for his confirmation.",
+ "decision": "Jerry 2026-12-22: all 500,000 games on Ultra with the native recorder (the Mini is busy with experiments); the R20 batch's mix and recording, from Release 22; no exploration tranche.",
  "recipe": "Cycle 3 of value-data-r20-500k's recipe: the served release generates the data and the next net warm-starts from the served one. The generator is Release 22; the consumer is a later training declaration.",
  "seat_options": {
   "r22_record": "plugin:scripts.r22_record:make_r22_record_seat:checkpoints/value-c02v",
@@ -63,7 +63,7 @@
  "rows_from": "every seat (the convention of the catanrl and gs roots t15c/t16/t17 trained on); the shard's bot array (BOT_CODES ours 0, gs 1, catanrl 2) and seat/turn arrays let a consumer filter to generator seats without new data.",
  "setup_rows": "none. The placement-model direction is closed (value placement replaced the P1/P15 setup nets in R16-VP). The replays keep every setup placement, so a setup arm could still read them later under its own declaration.",
  "world_policy": "planner_pv2_tiles_p1et_t12dev_explore",
- "rows": "Mirrors the gs root (value-data-gs.json) except the row selector (stride_note): catanrl_value_rows.game_rows with select=onpolicy_rows.row_selector(seed, 4) on the finished game's reference event log, native lockstep replay (every hand, piece, development card, award, robber hex, deck and winner agree after every OpenHex action, or the whole run refuses), features encode(Observation.for_policy(game, seat, policy), world) with the declared world policy's UnifiedPlanner._world (encoder v2), float16, label = that seat won.",
+ "rows": "Mirrors the gs root (value-data-gs.json) except the row selector (stride_note): catanrl_value_rows.game_rows with select=onpolicy_rows.row_selector(seed, 1) on the finished game's reference event log, native lockstep replay (every hand, piece, development card, award, robber hex, deck and winner agree after every OpenHex action, or the whole run refuses), features encode(Observation.for_policy(game, seat, policy), world) with the declared world policy's UnifiedPlanner._world (encoder v2), float16, label = that seat won.",
  "search_record": {
   "prior_fill": 0.1,
   "contested_only": true,
@@ -90,35 +90,22 @@
    "split": {
     "train": [
      30000000,
-     418000
+     475000
     ],
     "test": [
-     30418000,
-     22000
+     30475000,
+     25000
     ]
    },
    "workers": 28
-  },
-  "mini": {
-   "split": {
-    "train": [
-     30440000,
-     57000
-    ],
-    "test": [
-     30497000,
-     3000
-    ]
-   },
-   "workers": 6
   }
  },
- "hosts_note": "Two roots, one per host, never merged, as the R20 batch. Fresh seeds 30,000,000-30,499,999 (scripts/check_seed_blocks.py 30000000 30999999, 2026-12-22: 667 intervals, 0 overlaps). 30,600,000-30,624,999 is set aside for the exploration tranche proposed in the PR; it is not part of this declaration. The Mini ran the R20 batch with 6 workers. If the Mini is needed for something else, its block is re-declared, never silently moved.",
+ "hosts_note": "One host, one root. The seeds are the same 500,000 as first declared for two hosts (30,000,000-30,499,999); with one host the 25,000 test games are the last block. 475,000 train and 25,000 test games, as the R20 batch.",
  "smoke": {
-  "seed": 30500000,
-  "games": 100,
-  "shard_games": 100,
-  "note": "Recorder comparison block (--smoke-seat r22_record --host mini): one 100-game shard, 40 self / 40 gs3 / 20 mix_2v2. Never trained on."
+  "seed": 30501000,
+  "games": 1000,
+  "shard_games": 1000,
+  "note": "One full-size shard for scripts/recorder_check.py: played with the plain and then the native recorder on the launch host before the batch. Never trained on. The Mini comparison in docs/results/GEN500K_C3_PERF.json used seeds 30,500,000-30,500,099."
  },
  "tiles_dtype": "float32",
  "tiles_accel": true,
@@ -128,16 +115,17 @@
   "rule": "As every R16 arena run: scripts/openhex_arena.bind_tiles (via onpolicy_rows.bind_ours_tiles) qualifies the selected seat float64 NumPy vs float32 Accelerate on 8 seeded self-play traces (seeds 30500900-30500907) before any game of every session, else refuses; every worker then builds the seat float32 and attests it. The rows evaluate no network."
  },
  "workers": 28,
- "pause_resume": "Both hosts: echo shard > <out>/HOLD stops after the shard in flight (nothing lost); echo now > <out>/HOLD aborts the in-flight shard (its games are discarded; no file of it is written before all its games return, so it never counts and is replayed on resume). rm <out>/HOLD and rerun the same command to resume: the same identity checks (RUN.json) apply and only the host's unsealed shards are played. --hours ends a session after a shard.",
+ "pause_resume": "echo shard > <out>/HOLD: stops after the shard in flight, about 3.4 minutes at most at the projected rate, and loses nothing. echo now > <out>/HOLD: discards the shard in flight (at most 1,000 games, replayed on resume). Either way the process exits and frees its memory. To resume: rm <out>/HOLD and rerun the same command at the same commit; the identity checks and float32 qualification run again and only unsealed shards are played. The recorder check is not repeated.",
  "note": "Declared 2026-12-22 before any game of the batch. Declaration and code only.",
  "row_columns": "Beside x/y/game/seat/turn/bot, every value row has: ctx uint8[19] (onpolicy_rows.CTX_COLUMNS: development cards each seat played, seat-relative; own cards bought this turn; played_development; free_roads) so encoding_v3.extend(x, ctx) gives the encoder-v3 row with no replay (one shard serves v2 and v3; value_rows_v3.py's replay path is not used: its row selection differs); final_vp uint8[4] seat-relative; rank (1 = most points); turns_total; lineup; leaf = the search's raw value logit of the chosen plan at that seat's last recorded decision of that turn (generator seats; NaN otherwise); shared stays NaN.",
- "projection": "From the R20 batch's sealed roots (same mix and volume): Ultra 440,000 games in 111,866 s with 28 workers (14,160 games/h, 55.8 GB); the Mini 59,000 games in 62,604 s with 6 workers (3,390 games/h, 7.6 GB for its 60,000). Release 22 on the plain recorder is assumed to run at the same rate; that was not measured on Ultra. The native recorder was 1.24x faster by session time on the Mini at 4 workers (docs/results/GEN500K_C3_PERF.json), applied here to both hosts; its gain on Ultra was not measured. Plain / native: Ultra's 440,000 take 31.1 / 25.1 h and the Mini's 60,000 take 17.7 / 14.3 h side by side; Ultra alone would need 35.3 / 28.5 h for all 500,000 (that needs a re-declared split). Disk about 56 GB on Ultra (330 GiB free on 2026-12-22) and 8 GB on the Mini (25 GiB free).",
+ "projection": "From the R20 batch's sealed Ultra root (same mix): 440,000 games in 111,866 s with 28 workers, 14,160 games/h and 55.8 GB. Release 22 on the plain recorder is assumed to run at that rate. The native recorder was 1.24x faster by session time on the Mini (docs/results/GEN500K_C3_PERF.json); its gain on Ultra is measured by the recorder check at launch. All 500,000 games: about 35.3 h plain, about 28.5 h if the gain holds. Disk about 63 GB (330 GiB free on 2026-12-22; the check refuses below 80).",
  "goodsettler_accel_runtime": {
   "binary_sha256": "7602641203b7fe9ce372a3a79c40401eb80a80ae5f6a3f2b1f49024cb6692981",
   "source_sha256": "1aa679051fced52b59e7b12f898f4224fca43d9b57acc29b896fc991a691b5a8"
  },
  "goodsettler_accel_runtime_note": "The declared accel GoodSettler build: binary and C++ source sha256 of the #564 PASS record in tools/openhex/goodsettler_accel_qualified.json. onpolicy_rows.accel_pins refuses a declaration whose pins have no such record, and goodsettler_identity refuses a runtime that is not exactly this build (Accelerate linked), at every session start (resume included) and before every shard (Codex HOLD on #570 @a79f62ee).",
  "record_rows": "native-v3-setup-trade-paired-p1-v1",
- "record_rows_note": "The native recorder stack (#641, #642, #643) under Release 22's rules (scripts/r22_record.py). Every session builds and pins both native libraries, and every 1,000-game shard replays one game on the plain recorder and refuses the shard unless all decoded outputs are equal. To use the plain recorder instead, delete record_rows and set producer to scripts/onpolicy_rows.py.",
- "history_note": "Everything a seat could see before every action is rebuilt exactly from the replay: scripts/replay_table.py re-plays the log and requires the whole event log to match. It takes stolen cards from the log, which fixes the 0.5-0.9% of R20 games a plain re-play refused; nothing new has to be recorded."
+ "record_rows_note": "The native recorder stack (#641, #642, #643) under Release 22's rules (scripts/r22_record.py). Every session builds and pins both native libraries, and every 1,000-game shard replays one game on the plain recorder and refuses the shard unless all decoded outputs are equal. Before the batch, scripts/launch_gen500k.sh runs scripts/recorder_check.py on the launch host and stops if the two recorders differ. To use the plain recorder instead, delete record_rows and set producer to scripts/onpolicy_rows.py.",
+ "history_note": "Everything a seat could see before every action is rebuilt exactly from the replay: scripts/replay_table.py re-plays the log and requires the whole event log to match. It takes stolen cards from the log, which fixes the 0.5-0.9% of R20 games a plain re-play refused; nothing new has to be recorded.",
+ "min_free_gib": 80
 }

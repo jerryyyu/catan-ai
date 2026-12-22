@@ -28,21 +28,22 @@ def test_batch_is_the_r20_batch_from_release_22_on_fresh_seeds():
         assert raw[key] == c2[key], key
     assert {k: (v['share'], v['seats']) for k, v in raw['lineups'].items()} == \
         {k: (v['share'], v['seats']) for k, v in c2['lineups'].items()}
-    blocks = sorted((lo, n) for h in raw['hosts'].values() for lo, n in h['split'].values())
-    assert blocks[0][0] == 30_000_000 and sum(n for _, n in blocks) == 500_000
-    assert all(a[0] + a[1] == b[0] for a, b in zip(blocks, blocks[1:]))
-    assert raw['smoke']['seed'] >= 30_500_000 and raw['tiles_qualification']['seed'] >= 30_500_000
+    assert raw['hosts'] == {'ultra': {'split': {'train': [30_000_000, 475_000], 'test': [30_475_000, 25_000]}, 'workers': 28}}
+    qual = raw['tiles_qualification']
+    assert 30_500_000 <= qual['seed'] and qual['seed'] + qual['games'] <= raw['smoke']['seed']
+    assert raw['smoke']['games'] == raw['smoke']['shard_games'] == raw['shard_games']
 
 
-def test_batch_cannot_run_before_the_owner_says_so(tmp_path):
+def test_batch_is_ready_on_ultra_only(tmp_path):
     raw = json.loads(DECL.read_text())
-    assert raw['status'] == 'awaiting-owner'
-    with pytest.raises(op.Refused, match='not ready'):
-        op.load_config(DECL, host='ultra')
+    assert raw['status'] == 'ready' and raw['producer'] == op.R22_NATIVE_PRODUCER
+    assert op.load_config(DECL, host='ultra')['seats']['ours'] == op.R22_RECORD == raw['selected_seat']
+    with pytest.raises(op.Refused, match='--host'):
+        op.load_config(DECL, host='mini')
     path = tmp_path / 'd.json'
-    path.write_text(json.dumps({**raw, 'status': 'ready'}))
-    for host in ('ultra', 'mini'):
-        assert op.load_config(path, host=host)['seats']['ours'] == op.R22_RECORD == raw['selected_seat']
+    path.write_text(json.dumps({**raw, 'status': 'awaiting-owner'}))
+    with pytest.raises(op.Refused, match='not ready'):
+        op.load_config(path, host='ultra')
 
 
 def test_record_seat_is_release_22s_own_definition():
@@ -61,10 +62,53 @@ def test_record_seat_is_release_22s_own_definition():
 def test_each_native_producer_records_only_its_own_seat(tmp_path):
     path = tmp_path / 'd.json'
     r22, r20 = json.loads(DECL.read_text()), json.loads(C2.read_text())
-    for raw, producer in ((r22, op.NATIVE_PRODUCER), (r20, op.R22_NATIVE_PRODUCER)):
+    for raw, producer, host in ((r22, op.NATIVE_PRODUCER, 'ultra'), (r20, op.R22_NATIVE_PRODUCER, 'mini')):
         path.write_text(json.dumps({**raw, 'status': 'ready', 'record_rows': op.NATIVE_ROWS[1], 'producer': producer}))
         with pytest.raises(op.Refused, match='declared seat'):
-            op.load_config(path, host='mini')
+            op.load_config(path, host=host)
+
+
+# ------------------------------------------------------------------------------------------------ recorder check
+def _fake_batch(tmp_path, monkeypatch, drift):
+    """``recorder_check.main`` with stubbed producer runs; returns (rc, the runs it made, its output folder)."""
+    import recorder_check as rc
+    runs = []
+
+    def run(cmd, **kw):
+        if cmd[0] == 'git':
+            return SimpleNamespace(stdout='a' * 40)
+        cfg = json.loads(Path(cmd[cmd.index('--config') + 1]).read_text())
+        runs.append((cfg['producer'], cfg.get('record_rows'), cmd[cmd.index('--host') + 1]))
+        return SimpleNamespace(returncode=2 if drift == 'fails' else 0)
+
+    def outputs(out):
+        native = Path(out).name == 'native'
+        done = {'counts': {'games': 1000, 'unhealthy': 0, 'truncated': 0}, 'elapsed_s': 200. if native else 250.}
+        return {'x': 'changed' if native and drift == 'data' else 'same'}, done
+    monkeypatch.setattr(rc.subprocess, 'run', run)
+    monkeypatch.setattr(rc, 'outputs', outputs)
+    if drift == 'disk':
+        monkeypatch.setattr(rc.shutil, 'disk_usage', lambda p: SimpleNamespace(free=79 * 2 ** 30))
+    else:
+        monkeypatch.setattr(rc.shutil, 'disk_usage', lambda p: SimpleNamespace(free=300 * 2 ** 30))
+    out = tmp_path / 'check'
+    argv = ['--config', str(DECL), '--host', 'ultra', '--workers', '28', '--out', str(out)]
+    return rc.main(argv), runs, out, lambda: rc.main(argv)
+
+
+def test_recorder_check_passes_once_and_is_reused(tmp_path, monkeypatch):
+    code, runs, out, again = _fake_batch(tmp_path, monkeypatch, None)
+    assert code == 0 and runs == [(op.PRODUCER, None, 'ultra'), (op.R22_NATIVE_PRODUCER, op.NATIVE_ROWS[1], 'ultra')]
+    saved = json.loads((out / 'PASS.json').read_text())
+    assert saved['native_speedup'] == 1.25 and saved['games_per_hour'] == {'plain': 14400, 'native': 18000}
+    assert again() == 0 and len(runs) == 2   # a resumed batch does not repeat it
+
+
+@pytest.mark.parametrize('drift, code', [('data', 3), ('fails', 2), ('disk', 2)])
+def test_recorder_check_stops_the_batch(tmp_path, monkeypatch, drift, code):
+    got, runs, out, _ = _fake_batch(tmp_path, monkeypatch, drift)
+    assert got == code and not (out / 'PASS.json').exists()
+    assert len(runs) == {'data': 2, 'fails': 1, 'disk': 0}[drift]
 
 
 # ------------------------------------------------------------------------------------------------ re-play
