@@ -1,11 +1,13 @@
-"""Write loop v2's three game declarations once the trained policies are exported (their digests are pinned).
+"""Write loop v2's game declarations once the trained policies are exported (their digests are pinned).
 
 Stage 1, ``jpv2-alone-gs``: each policy with no search against loop 1's policy.
 Stage 2, ``jpv2-search-p-gs`` or ``jpv2-search-w-gs``: ONE of them, the policy ``choose`` names from stage 1's receipts, in
 the release's search against the release itself. Both are declared and reviewed beforehand on separate seeds; the other
 is never run.
 
-    python scripts/joint_pv_declare.py write
+If W is not trained in time, P goes alone with no choice to make: ``jpv2-alone-p-gs``, then ``jpv2-search-p-gs``.
+
+    python scripts/joint_pv_declare.py write [P]      (P: only the two declarations of the P-only path)
     python scripts/joint_pv_declare.py choose RECEIPTS_DIR
 """
 from __future__ import annotations
@@ -20,7 +22,8 @@ GS = 'plugin:tools.openhex.goodsettler_accel:make:uniform'
 SEAT = 'plugin:scripts.joint_pv_seats:'
 R22 = 'plugin:scripts.r20_closer_dc:make_r20_closer_dc_seat:checkpoints/value-c02v'
 STEMS = {'loop1': 'checkpoints/joint-loop1', 'P': 'checkpoints/joint-v2p', 'W': 'checkpoints/joint-v2w'}
-BLOCKS = {'jpv2-alone-gs': [28200000, 2048], 'jpv2-search-p-gs': [28220000, 6144], 'jpv2-search-w-gs': [28250000, 6144]}
+BLOCKS = {'jpv2-alone-gs': [28200000, 2048], 'jpv2-alone-p-gs': [28210000, 2048],
+          'jpv2-search-p-gs': [28220000, 8192], 'jpv2-search-w-gs': [28260000, 8192]}
 COMMON = {
     'kind': 'openhex-arena', 'role': 'dev', 'status': 'ready', 'max_actions': 5000,
     'declared': '2026-12-22, after the policies were trained and before any game of either',
@@ -57,30 +60,41 @@ def config(name, arms, gates, artifacts, **text):
     return out
 
 
-def declarations():
-    alone = config(
-        'jpv2-alone-gs', {'gs-loop1': f'{SEAT}make_policy_seat:{STEMS["loop1"]}',
-                          'gs-p': f'{SEAT}make_policy_seat:{STEMS["P"]}', 'gs-w': f'{SEAT}make_policy_seat:{STEMS["W"]}'},
-        [gate('F-alone-p', 'gs-p', 'gs-loop1', .03, 'P alone beats loop 1\'s policy: one-sided LCB > 0'),
-         gate('F-alone-w', 'gs-w', 'gs-loop1', .03, 'W alone beats loop 1\'s policy: one-sided LCB > 0')],
-        {k: pin(v) for k, v in STEMS.items()}, multiplicity=2, analysis={'alpha': .025, 'variance_floor': .25},
-        question='Is a policy trained on 50,000 recorded games (two passes) clearly better alone than loop 1\'s 11.0%?',
-        reported=[{'field': 'F-w-minus-p', 'candidate': 'gs-w', 'control': 'gs-p'}],
-        next_stage='The policy with more wins here goes into the search; a tie goes to P (scripts/joint_pv_declare.py '
-                   'choose). Stage 2 runs whatever these gates say.')
-    out = [alone]
-    for key in ('P', 'W'):
-        low = key.lower()
-        out.append(config(
-            f'jpv2-search-{low}-gs', {f'gs-search-{low}': f'{SEAT}make_search_served_seat:{STEMS[key]}', 'gs-r22': R22},
-            [gate('F-search', f'gs-search-{low}', 'gs-r22', .01,
-                  f'Release 22 with {key} in u158\'s two roles beats Release 22: one-sided LCB > 0')],
-            {key: pin(STEMS[key]), 'value_c02v': pin('checkpoints/value-c02v')},
-            question=f'Does {key}, as proposer and first-move prior beside untouched c02v, improve Release 22\'s search?',
-            condition=f'Runs only if stage 1 names {key}; otherwise it never runs.',
-            sizing='6,144 seeds detect about +0.8 pp with 80% power. A true +0.7 pp passes about 71% of the time, so a '
-                   'FAIL does not rule it out; a PASS or a near miss needs an 8,192-seed confirmation on fresh seeds.'))
-    return out
+def alone(keys):
+    """Stage 1 for ``keys`` (P and W, or P only), each against loop 1's policy."""
+    names = {'P': 'gs-p', 'W': 'gs-w'}
+    both = len(keys) == 2
+    arms = {'gs-loop1': f'{SEAT}make_policy_seat:{STEMS["loop1"]}',
+            **{names[k]: f'{SEAT}make_policy_seat:{STEMS[k]}' for k in keys}}
+    gates = [gate(f'F-alone-{k.lower()}', names[k], 'gs-loop1', .03, f'{k} alone beats loop 1\'s policy: one-sided LCB > 0')
+             for k in keys]
+    then = ('The policy with more wins here goes into the search; a tie goes to P (scripts/joint_pv_declare.py choose). '
+            if both else 'P goes into the search. ')
+    return config('jpv2-alone-gs' if both else 'jpv2-alone-p-gs', arms, gates,
+                  {k: pin(STEMS[k]) for k in ('loop1', *keys)},
+                  analysis={'alpha': .05 / len(keys), 'variance_floor': .25}, **({'multiplicity': 2} if both else {}),
+                  question='Is a policy trained on 50,000 recorded games (two passes) clearly better alone than loop 1\'s '
+                           '11.0%?',
+                  reported=[{'field': 'F-w-minus-p', 'candidate': 'gs-w', 'control': 'gs-p'}] if both else [],
+                  next_stage=then + 'Stage 2 runs whatever these gates say.')
+
+
+def search(key, both):
+    low = key.lower()
+    return config(
+        f'jpv2-search-{low}-gs', {f'gs-search-{low}': f'{SEAT}make_search_served_seat:{STEMS[key]}', 'gs-r22': R22},
+        [gate('F-search', f'gs-search-{low}', 'gs-r22', .007,
+              f'Release 22 with {key} in u158\'s two roles beats Release 22: one-sided LCB > 0')],
+        {key: pin(STEMS[key]), 'value_c02v': pin('checkpoints/value-c02v')},
+        question=f'Does {key}, as proposer and first-move prior beside untouched c02v, improve Release 22\'s search?',
+        condition=f'Runs only if stage 1 names {key}; otherwise it never runs.' if both else
+                  'Runs after jpv2-alone-p-gs whatever its result.',
+        sizing='8,192 seeds: a true +0.7 pp passes about 81% of the time, so a FAIL makes a gain of that size unlikely '
+               'but does not exclude it.')
+
+
+def declarations(only_p=False):
+    return [alone(['P']), search('P', False)] if only_p else [alone(['P', 'W']), search('P', True), search('W', True)]
 
 
 def choose(folder, declaration=ROOT / 'experiments/jpv2-alone-gs.json'):
@@ -105,7 +119,7 @@ def choose(folder, declaration=ROOT / 'experiments/jpv2-alone-gs.json'):
 
 if __name__ == '__main__':
     if sys.argv[1] == 'write':
-        for c in declarations():
+        for c in declarations(sys.argv[2:] == ['P']):
             path = ROOT / 'experiments' / f'{c["name"]}.json'
             path.write_text(json.dumps(c, indent=2) + '\n')
             print(path.name, c['seeds'], c['power']['joint_pass_probability'])

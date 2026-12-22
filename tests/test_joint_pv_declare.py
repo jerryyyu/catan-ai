@@ -88,3 +88,26 @@ def test_all_three_receipts_are_needed(stage, tmp_path):
         receipts.pop('gs-loop1')
     with pytest.raises(FileNotFoundError):
         stage(WINS, drop)
+
+
+@pytest.mark.parametrize('only_p, names', [
+    (False, ['jpv2-alone-gs', 'jpv2-search-p-gs', 'jpv2-search-w-gs']), (True, ['jpv2-alone-p-gs', 'jpv2-search-p-gs'])])
+def test_declarations_are_powered_and_share_no_seed(monkeypatch, only_p, names):
+    monkeypatch.setattr(declare, 'pin', lambda stem: {'stem': stem, 'npz_sha256': '0' * 64, 'meta_sha256': '0' * 64})
+    configs = declare.declarations(only_p)
+    assert [c['name'] for c in configs] == names
+    blocks = []
+    for c in configs:
+        arena.validate_config(c)
+        assert arena.check_power(c)['joint'] >= .8
+        assert all(g['alternative'] > max(g['min_point'] or 0, g['min_lcb']) for g in c['gates'])
+        first, count = c['seeds']
+        q = c['tiles_qualification']
+        assert q['seed'] == first + 4 * count
+        blocks.append((first, q['seed'] + q['games']))
+        stems = {a['stem'] for a in c['artifacts'].values()}
+        assert all(m['candidate'].rsplit(':', 1)[1] in stems and m['opponents'] == [declare.GS] * 3 for m in c['matchups'])
+    assert all(a[1] <= b[0] for a, b in zip(sorted(blocks), sorted(blocks)[1:]))
+    control = configs[-1]['matchups'][1]['candidate']
+    assert cli._closer_arm(control) == 'C' and control.endswith(':checkpoints/value-c02v')   # Release 22
+    assert cli._joint(configs[-1]['matchups'][0]['candidate']) == 'search-served'
