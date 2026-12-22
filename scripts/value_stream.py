@@ -673,6 +673,8 @@ def train_stream(args, cfg):
               'rows_per_s': timing['rows'] / max(1e-9, timing['load_s'] + timing['train_s']),
               'train_rows_per_s': timing['rows'] / max(1e-9, timing['train_s'])}
     path = args.out / f'{args.arm}.pt'
+    if resume.exists():
+        path.unlink(missing_ok=True)   # left by a stop before the run was sealed
     publish(path, lambda tmp: torch.save({
         'arm': 'tiles', 'value_arm': args.arm, **({'encoder': 'v3'} if encoder_of(spec) == 'v3' else {}),
         'state': best[2], **({'aux': aux, 'aux_state': best[3]} if aux else {}),
@@ -683,7 +685,6 @@ def train_stream(args, cfg):
         'init_from_sha256': va.init_sha256(cfg, spec) if reference is not None else None,
         'step0_parity': parity, 'peak_rss_bytes': va.peak_rss(), 'stream': stream,
         'provenance': provenance(), **storage}, tmp))
-    resume.unlink(missing_ok=True)
     return {'arm': args.arm, **{k: spec[k] for k in ('aux', 'seat_weight', 'aux_init', 'freeze_layers') if spec.get(k)},
             **({'kept': kept, 'init_val_bce': init_bce, 'beats_init': bool(best[0] < init_bce)} if keep else {}), 'fit_rows': n_fit, 'selection_val_rows': len(vy), 'chosen_epoch': best[1],
             'chosen_val_bce': best[0], 'history': history, 'params': params, 'device': str(device), 'smoke': smoke,

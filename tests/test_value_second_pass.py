@@ -183,6 +183,28 @@ def test_a_stopped_run_continues_exactly(tmp_path, monkeypatch, stop):
     assert not (tmp_path / 'part' / 'resume.pt').exists()
 
 
+def test_a_stop_before_the_seal_can_continue(tmp_path, monkeypatch):
+    """Stopped after the final net was written but before its receipt and DONE.json."""
+    torch = pytest.importorskip('torch')
+    import value_arms as va
+    path, _ = _v3_pair(tmp_path, epochs=2, keep_epochs=[2])
+    _train(path, tmp_path / 'whole', '--save-groups', '1')
+    real = va.publish
+
+    def dies(target, write):
+        if Path(target).name == 'w-train.json':
+            raise RuntimeError('stopped')
+        return real(target, write)
+    monkeypatch.setattr(va, 'publish', dies)
+    with pytest.raises(RuntimeError, match='stopped'):
+        _train(path, tmp_path / 'part', '--save-groups', '1')
+    assert (tmp_path / 'part' / 'w.pt').exists() and not (tmp_path / 'part' / 'DONE.json').exists()
+    monkeypatch.setattr(va, 'publish', real)
+    _train(path, tmp_path / 'part', '--save-groups', '1')
+    assert _same(torch, tmp_path / 'whole' / 'w.pt', tmp_path / 'part' / 'w.pt')
+    assert (tmp_path / 'part' / 'DONE.json').exists() and not (tmp_path / 'part' / 'resume.pt').exists()
+
+
 def test_options_refuse_what_they_cannot_do():
     import value_stream as vs
     ok = {'encoder': 'v3', 'init_from': 'init'}
