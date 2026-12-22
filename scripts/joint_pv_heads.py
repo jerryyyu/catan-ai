@@ -34,7 +34,7 @@ ARMS = ('H1', 'H2', 'S')
 
 
 def make_arm(torch, arm, served):
-    return jp.make_net(torch, served) if arm == 'S' else jp.make_head(torch, served, jp.HEAD_LAYERS[arm])
+    return jp.make_net(torch, served) if arm == 'S' else jp.make_head(torch, served, *jp.HEAD_SHAPES[arm])
 
 
 def value_state(net):
