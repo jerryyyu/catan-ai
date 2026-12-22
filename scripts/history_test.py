@@ -258,6 +258,17 @@ def flips(args):
 
 
 # ------------------------------------------------------------------------------------------------ policy
+MOVES = ((jp.ROLL, 'roll'), (jp.END, 'end turn'), (jp.BUY, 'buy development'), (jp.KNIGHT, 'knight'),
+         (jp.ROADS2, 'road building'), (jp.MONO, 'monopoly'), (jp.YOP, 'year of plenty'), (jp.BANK, 'bank trade'),
+         (jp.DISCARD, 'discard'), (jp.ACCEPT, 'trade reply'), (jp.OFFER, 'offer'), (jp.STEAL, 'steal'),
+         (jp.ROBBER, 'robber'), (jp.SETTLE, 'settlement'), (jp.CITY, 'city'), (jp.ROAD, 'road'))
+
+
+def move_type(np, label):
+    """Index into ``MOVES`` of each recorded move."""
+    return np.searchsorted([first for first, _ in MOVES], label, 'right') - 1
+
+
 def policy(args):
     import numpy as np
     import torch
@@ -308,22 +319,26 @@ def policy(args):
         torch.save({k: v.cpu() for k, v in net.state_dict().items()}, args.run / f'policy-{a}.pt')
         scored[a] = score_policy(torch, np, net.eval(), a, val, load, store, args.device, args.score_batch)
     H, X = scored['H'], scored['X']
+    kinds = move_type(np, H['label'])
     gap = lambda key, phase=None: heads.gap(np, H, X, key, phase)  # noqa: E731
     out = {'args': {k: str(v) for k, v in vars(args).items()}, 'decisions': sum(counts), 'seconds': round(time.time() - t0),
            **{a: heads.summary(np, r) for a, r in scored.items()}, 'H_minus_X': {'ce': gap('ce'), 'top1': gap('hit')},
            'H_minus_X_ce_by_phase': {jp.PHASES[k]: gap('ce', k) for k in np.unique(H['phase'])},
+           'H_minus_X_ce_by_move': {MOVES[k][1]: {'n': int((kinds == k).sum()), 'ce': heads.gap(
+               np, {**H, 'phase': kinds}, X, 'ce', k)} for k in np.unique(kinds) if len(np.unique(H['game'][kinds == k])) > 1},
            'changed_moves': float((H['pick'] != X['pick']).mean())}
     (args.run / 'policy.json').write_text(json.dumps(out, indent=1))
     print(json.dumps({k: out[k] for k in ('H_minus_X', 'changed_moves', 'seconds')}, indent=1))
 
 
 def score_policy(torch, np, net, arm, files, load, store, device, batch):
-    out = {k: [] for k in ('hit', 'ce', 'phase', 'game', 'pick')}
+    out = {k: [] for k in ('hit', 'ce', 'phase', 'game', 'pick', 'label')}
     with torch.inference_mode():
         for path in files:
             d = load(path)
             out['phase'].append(d['phase'])
             out['game'].append(d['game'])
+            out['label'].append(d['label'])
             for s in range(0, len(d['label']), batch):
                 sl = slice(s, s + batch)
                 history = pair(store, d['game'][sl], d['turn'][sl], d['seat'][sl])[arm]

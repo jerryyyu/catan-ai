@@ -91,3 +91,15 @@ def test_policy_history_leaves_the_value_alone_and_reaches_the_moves(value_net):
         trained(net.history)
         logits, value = net(x, history)
     assert torch.equal(value, plain[1]) and not torch.equal(logits, plain[0])
+
+
+def test_every_action_has_its_move_type():
+    import history_test as ht
+    names = [ht.MOVES[k][1] for k in ht.move_type(np, np.arange(jp.N_ACTIONS))]
+    want = {'monopoly': 5, 'year of plenty': 15, 'bank trade': 20, 'discard': 5, 'trade reply': 2, 'offer': len(jp.OFFERS),
+            'steal': 3, 'robber': 19, 'settlement': 54, 'city': 54, 'road': 72}
+    assert all(names.count(k) == n for k, n in want.items()) and len(names) == sum(want.values()) + 5
+    for action, name in (({'type': 'accept_trade'}, 'trade reply'), ({'type': 'reject_trade'}, 'trade reply'),
+                         ({'type': 'move_robber', 'tile': 18}, 'robber'), ({'type': 'build_city', 'vertex': 0}, 'city'),
+                         ({'type': 'play_development', 'card': 'knight'}, 'knight')):
+        assert names[jp.action_index(action, 0)] == name
