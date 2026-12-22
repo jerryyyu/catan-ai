@@ -104,6 +104,24 @@ class TilesValueNetV3(TilesValueNet):
 
     ENCODER = 'v3'
 
+    def _find_fixed_inputs(self):
+        """The global inputs that never varied in training (sd at the 1e-6 floor) and their training value: for the
+        pinned nets rolled, free roads, the phase and the trade offer of an end-of-turn row. Any other value there is
+        divided by 1e-6 and swamps the net, which then returns the same number for every board."""
+        from encoding_v3 import WIDTH, XG0
+        np = self.np
+        fixed = np.flatnonzero(self.sd <= 1.001e-6)
+        self._fixed = fixed[(fixed >= XG0) & (fixed < WIDTH)]
+        self._fixed_values = self.mean[self._fixed]
+
+    def logits(self, rows):
+        rows = self.np.asarray(rows)
+        if (len(self._fixed) and rows.ndim == 2 and rows.shape[1] == len(self.sd)
+                and (rows[:, self._fixed] != self._fixed_values).any()):
+            raise ValueError('a row differs from training in an input that never varied there; this net scores '
+                             'end-of-turn rows only (encoding_v3.end_turn_context)')
+        return super().logits(rows)
+
     def _build_native_engine(self, mod=None):
         """float32 only, as v2: the native kernel with this net's three token gathers (``tidx``/``pidx``/``gidx``)."""
         self._native_mod = None
@@ -158,6 +176,7 @@ class TilesValueNetV3(TilesValueNet):
                                         tuple(np.asarray(t, dtype=np.int64) for t in tokens))
         types = np.asarray([0] * 19 + [1] * 4 + [2])
         net.embed = np.asarray(embed, dtype=net.dtype) if embed is not None else net.w['pos'] + net.w['kind'][types]
+        net._find_fixed_inputs()
         net._build_native_engine()
         net.parity_max_abs_diff = 0.0
         return net
@@ -186,8 +205,10 @@ class TilesValueNetV3(TilesValueNet):
             if not np.array_equal(types, data['types']):
                 raise ValueError('token types differ from the trained ones')
             self.embed = self.w['pos'] + self.w['kind'][types]
+            self._find_fixed_inputs()
             self._build_native_engine()
-            diff = float(np.max(np.abs(self.logits(data['parity_x']) - data['parity_logit'])))
+            # The parity rows are noise and boards of every phase: a numerical check, so not through the input guard.
+            diff = float(np.max(np.abs(super().logits(data['parity_x']) - data['parity_logit'])))
         if not diff < PARITY_ATOL:
             raise ValueError(f'numpy forward pass disagrees with the exported torch logits ({diff:.3g})')
         self.parity_max_abs_diff = diff
