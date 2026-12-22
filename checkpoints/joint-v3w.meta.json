@@ -1,0 +1,106 @@
+{
+ "actions": 324,
+ "arch": "W256",
+ "kind": "joint-pv-v1",
+ "npz_sha256": "22459fa10a3088546f252a976f2283a666e37817a199f45691542163acfcdda2",
+ "pt_sha256": "4f1ee947edefd0a36cc4fa91213a211aaa1ee00dcac4fb82d900ed10b87ff053",
+ "served": "checkpoints/value-c02v",
+ "served_sha256": "22a49b7c466c6a291b266f43d23d0abbcbe26ab9789a10c4e6ff9f94c32dc888",
+ "training": {
+  "arch": "W256",
+  "args": {
+   "arch": "W256",
+   "batch": "1024",
+   "data": "[PosixPath('/Users/jeryyu/catan-rank/runs/jpv2-policy/a'), PosixPath('/Users/jeryyu/catan-rank/runs/jpv2-policy/val')]",
+   "device": "mps",
+   "epochs": "2",
+   "group": "8",
+   "lr_head": "0.0007071067811865476",
+   "lr_trunk": "0.0002",
+   "run": "/Users/jeryyu/catan-rank/runs/jpv2-train/W-W256",
+   "seed": "28000",
+   "served": "checkpoints/value-c02v",
+   "val": "test",
+   "weights": "/Users/jeryyu/catan-rank/runs/jpv2-train/adv-grouped2"
+  },
+  "data_sha256": "1c7b45766c721c110f60dd9104f29a281a3c9c2bcc61d53f2135714eee2e46fb",
+  "decisions_per_epoch": 18765640,
+  "held_out": {
+   "by_phase": {
+    "actions": {
+     "ce": 0.6440808773040771,
+     "n": 180522,
+     "top1": 0.7608823301315075
+    },
+    "discard": {
+     "ce": 0.27206751704216003,
+     "n": 10186,
+     "top1": 0.883271156489299
+    },
+    "free_roads": {
+     "ce": 1.3272629976272583,
+     "n": 1742,
+     "top1": 0.5218140068886338
+    },
+    "robber": {
+     "ce": 0.9356246590614319,
+     "n": 13233,
+     "top1": 0.6466409733242651
+    },
+    "roll": {
+     "ce": 0.13088995218276978,
+     "n": 17857,
+     "top1": 0.937391499131993
+    },
+    "setup_road": {
+     "ce": 0.8633624315261841,
+     "n": 4762,
+     "top1": 0.6062578748425032
+    },
+    "setup_settlement": {
+     "ce": 1.2809971570968628,
+     "n": 4762,
+     "top1": 0.5407391852162957
+    },
+    "steal": {
+     "ce": 0.3730728328227997,
+     "n": 7939,
+     "top1": 0.8302053155309232
+    },
+    "trade_response": {
+     "ce": 0.11143466085195541,
+     "n": 138433,
+     "top1": 0.9534070633447227
+    }
+   },
+   "ce": 0.4339916706085205,
+   "top1": 0.8343805015865653
+  },
+  "seconds": 2236,
+  "served": "checkpoints/value-c02v",
+  "served_sha256": "22a49b7c466c6a291b266f43d23d0abbcbe26ab9789a10c4e6ff9f94c32dc888",
+  "steps": 36677,
+  "train_ce_last": 0.43038531243801115,
+  "trained_params": 2737038,
+  "value_tensors_equal": true,
+  "weights": {
+   "clip": [
+    0.1,
+    5.0
+   ],
+   "done_sha256": "2371e38a123921a673c8ee7f4b5403ce92c9b3a427673fe92180b5693c9462f6",
+   "grouping": "lineup x turn group x phase, setup neutral, v2",
+   "lambda": 0.95,
+   "min_rows": 1000,
+   "report": {
+    "between_group_share": 1.8255730384434594e-17,
+    "effective_share": 0.5450409219088662,
+    "groups": 111,
+    "mean": 1.0000000007283782,
+    "rows": 18765640,
+    "sd": 0.9136326528059309
+   },
+   "rows": 18765640
+  }
+ }
+}

@@ -223,6 +223,8 @@ def run(args):
     rows = train.inventory(args.data)
     val = [p for p in rows if p.name.startswith(args.val)]
     files = [p for p in rows if p not in val]
+    if args.lr_head is None:
+        args.lr_head = 1e-3 * (128 / jp.HEAD_SHAPES.get(args.arch, (0, 128))[1]) ** .5
     load, weights = weighted(np, args.weights, args.served, files) if args.weights else (None, None)
     args.run.mkdir(parents=True)
 
@@ -269,13 +271,13 @@ def main(argv=None):
         p.add_argument('--device', default='mps')
     w.add_argument('--out', type=Path, required=True)
     t.add_argument('--val', required=True)
-    t.add_argument('--arch', choices=heads.ARMS, required=True)
+    t.add_argument('--arch', choices=['S', *jp.HEAD_SHAPES], required=True)
     t.add_argument('--run', type=Path, required=True)
     t.add_argument('--weights', type=Path)
     g.add_argument('--weights', type=Path, required=True)
     for name, default in (('epochs', 2), ('batch', 1024), ('group', 6), ('seed', 28000)):
         t.add_argument(f'--{name}', type=int, default=default)
-    t.add_argument('--lr-head', type=float, default=1e-3)
+    t.add_argument('--lr-head', type=float, help='default 1e-3 x sqrt(128 / width), as scripts/joint_pv_size.py')
     t.add_argument('--lr-trunk', type=float, default=2e-4)
     e.add_argument('--run', type=Path, required=True)
     e.add_argument('--name', required=True)

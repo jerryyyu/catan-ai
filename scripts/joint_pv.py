@@ -228,25 +228,26 @@ def make_net(torch, stem=None, d=128, layers=4):
     return net
 
 
-def make_head(torch, served, layers=0, d=128):
+def make_head(torch, served, layers=0, width=128, d=128):
     """A policy head on the frozen served value net ``served`` (a value export): H1 with ``layers`` 0, H2 with 1 or 2.
 
     The trunk and value head never train, so the value is the served net's bit for bit. The head reads the trunk's
     final tokens beside its input tokens (the last layer trained the global token only, so a tile's own corners are
     clearest before it) and the raw global columns with ``EXTRA``: the served net only ever saw end_turn rows and
-    carries no weight for the phase, a pending offer or free roads. ``layers`` new transformer layers may mix the
-    tokens again; then the joint net's action heads score every legal action."""
+    carries no weight for the phase, a pending offer or free roads. ``layers`` new transformer layers of ``width`` may mix
+    the tokens again; then the joint net's action heads, at that width, score every legal action."""
     from torch import nn
     trunk = make_net(torch, served)
-    action = make_net(torch)
+    action = make_net(torch, d=width)
 
     class FrozenPolicy(nn.Module):
         def __init__(self):
             super().__init__()
             self.trunk = trunk.requires_grad_(False)
-            self.mix = nn.Linear(2 * d, d)
-            self.decision = nn.Sequential(nn.Linear(61 + EXTRA, d), nn.GELU(), nn.Linear(d, d))
-            layer = nn.TransformerEncoderLayer(d, 4, 2 * d, dropout=0.0, batch_first=True, norm_first=True)
+            self.mix = nn.Linear(2 * d, width)
+            self.decision = nn.Sequential(nn.Linear(61 + EXTRA, width), nn.GELU(), nn.Linear(width, width))
+            layer = nn.TransformerEncoderLayer(width, 4 if width == 128 else 8, 2 * width, dropout=0.0,
+                                               batch_first=True, norm_first=True)
             self.blocks = nn.TransformerEncoder(layer, layers, enable_nested_tensor=False) if layers else None
             self.heads = nn.ModuleDict({k: getattr(action, k) for k in ('p_norm', 'p_tile', 'p_player', 'p_glob')})
             self.register_buffer('corner', trunk.corner.clone())
@@ -294,7 +295,9 @@ def value_arrays(net):
 
 
 KIND = 'joint-pv-v1'
-HEAD_LAYERS = {'H1': 0, 'H2': 2}   # architectures whose trunk is the frozen served value net
+# Architectures whose trunk is the frozen served value net: (new transformer layers, width). H2 is loop v2's; the rest are
+# the size comparison (scripts/joint_pv_size.py).
+HEAD_SHAPES = {'H1': (0, 128), 'H2': (2, 128), 'D6': (6, 128), 'W256': (4, 256), 'L320': (5, 320)}
 
 
 @lru_cache(maxsize=4)
@@ -328,8 +331,8 @@ def artifact_sha256(stem):
 def load(stem):
     """The artifact's net on the CPU, ready for single-decision serving. A head artifact carries its frozen trunk."""
     import torch
-    layers = HEAD_LAYERS.get(_read(str(stem))[2].get('arch'))
-    net = make_net(torch) if layers is None else make_head(torch, None, layers)
+    shape = HEAD_SHAPES.get(_read(str(stem))[2].get('arch'))
+    net = make_net(torch) if shape is None else make_head(torch, None, *shape)
     net.load_state_dict({k: torch.from_numpy(v.copy()) for k, v in _read(str(stem))[1].items()})
     return net.eval()
 

@@ -121,3 +121,24 @@ def test_the_near_tie_probe_replays_the_joint_seat_itself(monkeypatch):
     monkeypatch.setattr(tiles_near_tie, 'near_tie', lambda stem, seed, tol, make: make(stem, None, 'float32'))
     cli.near_tie('plugin:scripts.joint_pv_seats:make_search_served_seat:checkpoints/joint-v2p', 1, 1e-6)
     assert calls == [('search-served', 'checkpoints/joint-v2p', 'float32')]
+
+
+def test_the_size_screen_changes_only_the_network(monkeypatch):
+    monkeypatch.setattr(declare, 'pin', lambda stem: {'stem': stem, 'npz_sha256': '0' * 64, 'meta_sha256': '0' * 64})
+    config = declare.size()
+    arena.validate_config(config)
+    assert arena.check_power(config)['joint'] >= .8 and 'near_tie' not in config['tiles_qualification']
+    control, candidate = (m['candidate'] for m in config['matchups'])
+    assert control.replace('joint-v2w', 'joint-v3w') == candidate and cli._joint(candidate) == 'policy'
+    end = config['tiles_qualification']['seed'] + 8
+    assert all(end <= first or config['seeds'][0] >= first + 4 * n + 8 for name, (first, n) in declare.BLOCKS.items()
+               if name != 'jpv3-size-gs')
+
+
+def test_the_two_policies_differ_only_in_size_and_its_learning_rate():
+    w, big = (json.loads((ROOT / f'checkpoints/joint-{n}.meta.json').read_text()) for n in ('v2w', 'v3w'))
+    assert (w['arch'], big['arch']) == ('H2', 'W256') and w['served_sha256'] == big['served_sha256']
+    a, b = w['training'], big['training']
+    assert a['data_sha256'] == b['data_sha256'] and a['weights'] == b['weights'] and a['steps'] == b['steps']
+    skip = {'arch', 'lr_head', 'run', 'data', 'weights'}
+    assert {k: v for k, v in a['args'].items() if k not in skip} == {k: v for k, v in b['args'].items() if k not in skip}
