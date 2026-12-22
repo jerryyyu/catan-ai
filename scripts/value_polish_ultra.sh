@@ -1,14 +1,14 @@
 #!/bin/bash
-# The second-pass test on Ultra: value_pass_ultra.sh HEAD
-# Polish (arm P), then one more full pass (arm F) if time allows, then the offline check that names at most one net for a screen
-# (experiments/valtargets/second-pass.json). It never starts a screen. Rerun the same command after a stop: finished arms are
-# kept and a stopped arm continues from its last saved group. The training loop is value_arms.py; this only orders the steps,
+# The polish test on Ultra: value_polish_ultra.sh HEAD
+# Train the polish (experiments/valtargets/c02p.json), then the offline check that names at most one pass for a screen
+# (experiments/valtargets/polish-rule.json). It never starts a screen. Rerun the same command after a stop: a finished step is
+# kept and stopped training continues from its last saved group. The training loop is value_arms.py; this only orders the steps,
 # which no runner in the repo does (value_size_ultra.sh drives another trainer).
 set -uo pipefail
 HEAD=$1
 cd "$(dirname "$0")/.."
-RUNS=${RUNS:-$HOME/catan-rank/runs}; OUT=$RUNS/vt-second-pass; NETS=$RUNS/vt-nets
-RULE=experiments/valtargets/second-pass.json
+RUNS=${RUNS:-$HOME/catan-rank/runs}; OUT=$RUNS/vt-polish; NETS=$RUNS/vt-nets
+RULE=experiments/valtargets/polish-rule.json
 C02V=f03760be3999f766f66f74c556c95c38580f15423678d6204b55f39633aa4361
 NEED_GIB=${NEED_GIB:-34}      # c02v used 24 GiB (48 free at the start, 24 at the lowest, 2026-12-21); plus the 8 GiB floor and 2
 FLOOR_GIB=${FLOOR_GIB:-8}     # Jerry's guard for these runs: three readings in a row below it, 20 s apart
@@ -26,7 +26,6 @@ tree() { local p; for p in $(pgrep -P "$1"); do tree "$p"; echo "$p"; done; }
 [ -z "$(git status --porcelain --untracked-files=no)" ] || die "tracked files changed"
 [ -n "$SMOKE" ] || [ "$(sha "$RUNS/vt-c02v/c02v.pt")" = $C02V ] || die "c02v checkpoint differs"
 mkdir -p "$OUT"
-[ -e "$OUT/started" ] || date +%s > "$OUT/started"
 train() {   # arm: 0 done; waits for memory, watches it, resumes after a memory stop
   local arm=$1 cfg=experiments/valtargets/$1.json dir=$RUNS/vt-$1 pid low lowest n m p rc try=0
   while [ ! -e "$dir/DONE.json" ]; do
@@ -55,24 +54,17 @@ train() {   # arm: 0 done; waits for memory, watches it, resumes after a memory 
   done
 }
 train c02p
-spent=$(( ($(date +%s) - $(cat "$OUT/started")) / 60 ))
-limit=${F_LIMIT:-$(python3 -c "import json;print(json.load(open('$RULE'))['f_latest_start_minutes'])")}
 NET=(); for e in 6 7 8; do NET+=(--net "c02p-e$e=$RUNS/vt-c02p/c02p-e$e.pt"); done
-if [ -e "$OUT/f-dropped" ] || { [ ! -e "$RUNS/vt-c02f/resume.pt" ] && [ ! -e "$RUNS/vt-c02f/DONE.json" ] && [ $spent -gt "$limit" ]; }; then
-  touch "$OUT/f-dropped"; say "arm F dropped: $spent minutes used, the limit to start it is $limit"
-else
-  train c02f; NET+=(--net "c02f=$RUNS/vt-c02f/c02f.pt")
-fi
 CHECK="$PY scripts/value_pass_check.py"
-[ -e "$OUT/score.json" ] || nice -n 10 $CHECK score --rule $RULE --config experiments/valtargets/c02f.json --runs "$RUNS" --reference "$RUNS/vt-c02v/c02v.pt" \
-  "${NET[@]}" --also t13_v3 t14b_v3 --device "$DEVICE" ${SMOKE:+--max-shards 1} --out "$OUT/score.json" >> "$OUT/check.log" 2>&1 || die "score (see $OUT/check.log)"
+[ -e "$OUT/score.json" ] || nice -n 10 $CHECK score --rule $RULE --config experiments/valtargets/c02p.json --runs "$RUNS" --reference "$RUNS/vt-c02v/c02v.pt" \
+  "${NET[@]}" --device "$DEVICE" ${SMOKE:+--max-shards 1} --out "$OUT/score.json" >> "$OUT/check.log" 2>&1 || die "score (see $OUT/check.log)"
 FINAL=$($CHECK finalists --rule $RULE --score "$OUT/score.json") || die finalists
 say "after validation: ${FINAL:-none}"
 MOVES=()
 for net in $FINAL; do
-  pt=$RUNS/vt-c02p/$net.pt; [ "$net" = c02f ] && pt=$RUNS/vt-c02f/c02f.pt
+  pt=$RUNS/vt-c02p/$net.pt
   [ -e "$NETS/value-$net.npz" ] || $PY scripts/tiles_v3.py export --pt "$pt" --npz "$NETS/value-$net.npz" --meta "$NETS/value-$net.meta.json" \
-    --source-run "second pass (ultra)" >> "$OUT/check.log" 2>&1 || die "export $net"
+    --source-run "polish (ultra)" >> "$OUT/check.log" 2>&1 || die "export $net"
   [ -e "$OUT/moves-$net.json" ] || nice -n 10 $PY scripts/value_decision_gate.py --a "$NETS/value-c02v" --b "$NETS/value-$net" \
     --root "$RUNS/value-data-r20-500k-mini" --root "$RUNS/value-data-r20-500k-ultra" --max-shards 4 --workers "$F1_WORKERS" \
     --out "$OUT/moves-$net.json" >> "$OUT/check.log" 2>&1 || die "moves $net"

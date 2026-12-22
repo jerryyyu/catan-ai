@@ -1,4 +1,4 @@
-"""The second-pass test: the trainer's opt-in polish options, the two declarations, and the choosing rule."""
+"""The polish test: the trainer's opt-in options, the declaration, the choosing rule and the prepared screen."""
 import json
 from pathlib import Path
 import sys
@@ -20,23 +20,19 @@ def _load(name):
 
 
 # ------------------------------------------------------------------------------------------------ declarations
-def test_the_two_arms_start_from_c02v_and_hold_out_the_same_games():
+def test_the_polish_starts_from_c02v_and_holds_out_the_same_games():
     import value_stream as vs
-    base, f, p = (_load(f'{n}.json') for n in ('c02v', 'c02f', 'c02p'))
-    for cfg in (f, p):
-        assert cfg['init']['pt_sha256'] == 'f03760be3999f766f66f74c556c95c38580f15423678d6204b55f39633aa4361'
-        assert cfg['selection'] == base['selection'] and cfg['common']['validation_games'] == 5000
-        assert all(cfg['roots'][k] == base['roots'][k] for k in cfg['roots'])   # same shards, pins and held-out games
-        assert cfg['common']['seed'] == 1 != base['common']['seed']
-        (arm, spec), = cfg['arms'].items()
-        assert spec['aux'] == AUX and spec['aux_init'] == 'init'
-        vs.stream_spec(cfg, arm)
-    assert f['roots'] == base['roots'] and set(p['roots']) == set(base['selection'])
-    assert {k: v for k, v in f['common'].items() if k not in ('learning_rate', 'seed', 'epoch_selection')} == {
-        k: v for k, v in base['common'].items() if k not in ('learning_rate', 'seed', 'epoch_selection')}
-    assert f['common']['learning_rate'] == 1e-4 and f['common']['epochs'] == 1
-    assert (p['common']['learning_rate'], p['common']['weight_decay'], p['common']['epochs']) == (3e-4, 0.01, 8)
-    assert p['arms']['c02p']['freeze_layers'] == 3 and p['arms']['c02p']['keep_epochs'] == [6, 7, 8]
+    base, p = _load('c02v.json'), _load('c02p.json')
+    assert p['init']['pt_sha256'] == 'f03760be3999f766f66f74c556c95c38580f15423678d6204b55f39633aa4361'
+    assert p['selection'] == base['selection'] and p['common']['validation_games'] == base['common']['validation_games'] == 5000
+    assert set(p['roots']) == set(base['selection']) and all(p['roots'][k] == base['roots'][k] for k in p['roots'])
+    (arm, spec), = p['arms'].items()
+    assert arm == 'c02p' and spec['aux'] == AUX and spec['aux_init'] == 'init'
+    assert spec['freeze_layers'] == 3 and spec['keep_epochs'] == [6, 7, 8]
+    vs.stream_spec(p, arm)
+    same = ('batch', 'augment', 'schedule', 'warmup_fraction', 'optimizer')
+    assert {k: p['common'][k] for k in same} == {k: base['common'][k] for k in same}
+    assert (p['common']['learning_rate'], p['common']['weight_decay'], p['common']['epochs'], p['common']['seed']) == (3e-4, 0.01, 8, 1)
 
 
 def test_validation_and_test_games_were_never_fitted():
@@ -59,29 +55,26 @@ def _parts(**nets):
 
 def test_rule_cases():
     import value_pass_check as pc
-    rule = _load('second-pass.json')
-    good = (.002, .002, .0015, .0015)
+    rule = _load('polish-rule.json')
+    good, out = (.002, .002, .0015, .0015), (-1e-4, .001, .1, .1)
+
+    def run(m, **nets):
+        return pc.decide(rule, _parts(**{**dict.fromkeys(('c02p_e6', 'c02p_e7', 'c02p_e8'), out), **nets}), m)
     # the latest pass with at least half the best pass's GoodSettler gain is taken, not the lowest loss
-    parts = _parts(c02p_e6=(.003, .003, .003, .003), c02p_e7=(.002, .002, .002, .002), c02p_e8=(.002, .0016, .0015, .0015))
-    assert pc.decide(rule, parts, {'c02p-e8': .06})[:2] == ('c02p-e8', 'c02p-e8')
-    parts = _parts(c02p_e6=(.003, .003, .003, .003), c02p_e7=(.002, .002, .002, .002), c02p_e8=(.002, .0014, .0015, .0015))
-    assert pc.decide(rule, parts, {'c02p-e7': .06})[0] == 'c02p-e7'
-    # no pass beats c02v: nothing is named and no report is needed
-    chosen, polish, why = pc.decide(rule, _parts(c02p_e6=(-1e-4, .001, .1, .1), c02p_e7=(.001, 0., .1, .1), c02p_e8=(-.01, -.01, .1, .1)), {})
-    assert chosen is None and polish is None and why['c02f'] == 'not trained' and set(why) == set(rule['nets'])
+    top, mid = (.003, .003, .003, .003), (.002, .002, .002, .002)
+    assert run({'c02p-e8': .06}, c02p_e6=top, c02p_e7=mid, c02p_e8=(.002, .0016, .0015, .0015))[:2] == ('c02p-e8', 'c02p-e8')
+    assert run({'c02p-e7': .06}, c02p_e6=top, c02p_e7=mid, c02p_e8=(.002, .0014, .0015, .0015))[0] == 'c02p-e7'
+    assert run(None, c02p_e6=top)[:2] == (None, 'c02p-e6')   # after validation only
+    # no pass beats c02v: nothing is named, whatever the test games say
+    chosen, taken, why = run({})
+    assert chosen is None and taken is None and set(why) == set(rule['nets'])
     # a small gain needs many changed moves; many changed moves without a gain is a no; few moves is a no
     small = (.001, .001, .0007, .0007)
-    assert pc.decide(rule, _parts(c02f=small), {'c02f': .06})[0] is None
-    assert pc.decide(rule, _parts(c02f=small), {'c02f': .09})[0] == 'c02f'
-    assert pc.decide(rule, _parts(c02f=(.001, .001, 1e-4, .003)), {'c02f': .2})[0] is None
-    assert pc.decide(rule, _parts(c02f=good), {'c02f': .03})[0] is None
-    # two qualify: larger GoodSettler gain, unless close, then more changed moves
-    parts = _parts(c02f=(.002, .002, .002, .0020), c02p_e8=(.002, .002, .002, .0026))
-    assert pc.decide(rule, parts, {'c02f': .2, 'c02p-e8': .06})[0] == 'c02p-e8'
-    parts = _parts(c02f=(.002, .002, .002, .0020), c02p_e8=(.002, .002, .002, .0022))
-    assert pc.decide(rule, parts, {'c02f': .2, 'c02p-e8': .06})[0] == 'c02f'
+    assert run({'c02p-e8': .06}, c02p_e8=small)[0] is None and run({'c02p-e8': .09}, c02p_e8=small)[0] == 'c02p-e8'
+    assert run({'c02p-e8': .2}, c02p_e8=(.001, .001, 1e-4, .003))[0] is None
+    assert run({'c02p-e8': .03}, c02p_e8=good)[0] is None and run({'c02p-e8': .05}, c02p_e8=good)[0] == 'c02p-e8'
     with pytest.raises(ValueError, match='report'):
-        pc.decide(rule, parts, {'c02f': .2})
+        run({}, c02p_e8=good)
 
 
 def test_gain_is_the_paired_loss_difference_with_a_game_bound():

@@ -33,7 +33,7 @@ Optional, stream-only arm keys (absent: the recipe above, unchanged):
 
 ``--prefetch`` loads the next group in a thread while the current one trains (two groups in memory; same batches).
 ``--save-groups N`` writes ``resume.pt`` after every N groups; the same command then continues from it. On the CPU that is
-exact (tests/test_value_second_pass.py); on MPS it is approximate.
+exact (tests/test_value_polish.py); on MPS it is approximate.
 
 Reported, never used for training or selection (the receipt's ``stream.row_shares`` and
 ``stream.validation_strata``): per root and producer lineup / seat type, the fit and validation row counts after the

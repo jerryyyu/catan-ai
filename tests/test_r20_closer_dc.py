@@ -580,7 +580,7 @@ def test_only_arm_c_may_serve_the_challenger_net(monkeypatch):
     from scripts import openhex_arena as oa
     from scripts import value_swap_seat as seat
     c02v = 'checkpoints/value-c02v'
-    c02w = 'checkpoints/value-c02w'   # pinned only if the second-pass check names a net
+    c02w = 'checkpoints/value-c02w'   # pinned only if the polish check names a pass
     assert cd.SEAT_STEMS == {'A': (STEM,), 'B': (STEM,), 'C': (STEM, c02v, c02w)}
     assert all(s in ({**seat.PINS_V3, c02v: None, c02w: None}) for stems in cd.SEAT_STEMS.values() for s in stems)
     spec = f'plugin:scripts.r20_closer_dc:make_r20_closer_dc_seat:{c02v}'

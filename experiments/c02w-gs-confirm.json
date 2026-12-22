@@ -4,11 +4,11 @@
   "role": "dev",
   "role_note": "role 'dev' is the arena's mechanism for a gated, admitted, power-checked declaration (tools/openhex/arena.py refuses gates under any other role; scripts/openhex_arena.bind_tiles admits float32 only for it). The stage is a DEV strength screen at the GoodSettler table: fresh seeds disjoint from every declared block, a fixed bar declared before any game, one run, no re-test without a new owner decision.",
   "status": "pending-pins",
-  "status_note": "Runs only if the offline check (experiments/valtargets/second-pass.json) names a net and the coordinator gives it Ultra. The named net is exported as checkpoints/value-c02w; its hashes then go into artifacts.value_c02w and value_swap_seat.PINS_V3 and status becomes 'ready'. The arena refuses any other status.",
+  "status_note": "Runs only if the offline check (experiments/valtargets/polish-rule.json) names a net and the coordinator gives it Ultra. The named net is exported as checkpoints/value-c02w; its hashes then go into artifacts.value_c02w and value_swap_seat.PINS_V3 and status becomes 'ready'. The arena refuses any other status.",
   "stage": "DEV confirmation on fresh seeds at the GoodSettler table: Release 22 with the net named by the offline check vs Release 22, each as one seat against three qualified C++ Accelerate GoodSettler seats, same seeds, all four rotations.",
-  "declared": "2026-12-22, before either second-pass arm was trained and before any game on these seeds.",
+  "declared": "2026-12-22, before the polish was trained and before any game on these seeds.",
   "amendments": [],
-  "decision": "Jerry 2026-12-22: does more training on the same data help the served value net? If the offline check names a net, play decides, with the bar used for c02v (#639).",
+  "decision": "Jerry 2026-12-22: does more training on the same data help the served value net? Tested as a polish of the last layer. If the offline check names a net, play decides, with the bar used for c02v (#639).",
   "hypothesis": "Release 22 with the named net wins more often than Release 22 (paired LCB > 0, one-sided alpha .05). Planned alternative +0.7 pp.",
   "candidate": "plugin:scripts.r20_closer_dc:make_r20_closer_dc_seat:checkpoints/value-c02w",
   "control": "plugin:scripts.r20_closer_dc:make_r20_closer_dc_seat:checkpoints/value-c02v (Release 22)",
@@ -138,7 +138,7 @@
     "pass_probability_at_alternative_sigma_0.30": 0.6647,
     "required_seeds_for_0.8_at_alternative": 7844,
     "sizing": "7,872 seeds (123 x 64, the smallest multiple of 64 at or above the exact minimum). At one-sided alpha .05 the LCB binds: point threshold 1.645 x .25 / sqrt(7872) = +0.463 pp (the arena's 0.25 SD floor sets the margin because sigma .248 < .25; sigma .248 still governs sampling). Pass probability 0.8013 at +0.7 pp, sigma .248 (catan_ai.power.family_pass_probability and tools/openhex/arena.check_power agree). The exact minimum for 0.8 is 7,844 seeds (0.80003; 7,843 give 0.79999); 7,808 (122 x 64) give 0.798 and check_power refuses them. 2 matchups x 7,872 x 4 rotations = 62,976 games.",
-    "alternative_source": "+0.7 pp, as for c02v (#639), whose measured lift was +0.77 pp. A second pass may well gain less: at +0.5 pp this screen passes about 55% of the time.",
+    "alternative_source": "+0.7 pp, as for c02v (#639), whose measured lift was +0.77 pp. A polish may well gain less: at +0.5 pp this screen passes about 55% of the time.",
     "planning_sigma_source": "0.248, as #630 and #639 declared. #639 measured 0.253 at this table, at which power is slightly under 0.8.",
     "method": "catan_ai.power.family_pass_probability, paired_normal, one gate, multiplicity 1 (alpha .05), gate {minimum_paired_win_lift 0.0, minimum_paired_lcb 0.0} at true lift 0.007, sigma 0.248, variance floor .25; enforced at admission by tools/openhex/arena.check_power"
   },
@@ -159,5 +159,5 @@
   "cost": "2 matchups x 7,872 seeds x 4 rotations = 62,976 games.",
   "runtime": "About 2 h 20 min on Ultra x 28 (#639).",
   "limitations": "The opponent is the accel backend of the offline GoodSettler approximation, not the live bot. The gate has no point bar.",
-  "consequence": "PASS: more training on the same data helps; promotion is Jerry's call. FAIL: c02v stays; no re-test without a new owner decision. Either way it is the first test in play of a net before and after this kind of extra training, for this project and Sheng Ji."
+  "consequence": "PASS: the polish helps; promotion is Jerry's call. FAIL: c02v stays; no re-test without a new owner decision. Either way it is the first test in play of a net before and after this kind of extra training, for this project and Sheng Ji."
 }
