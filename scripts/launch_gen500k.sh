@@ -14,7 +14,7 @@
 #      then exit 0 without playing; a malformed or broken seal refuses (exit 2, nothing deleted);
 #   4. the pinned weights the generator loads match their pins (value_swap_seat.verify, u158 meta);
 #   5. a native-recorder declaration first passes scripts/recorder_check.py on this host (plain and native recorders give
-#      identical data; both speeds logged). It runs once per commit; any difference exits 5 and nothing is generated;
+#      identical data; both speeds logged). It runs at every start; any difference exits 5 and nothing is generated;
 #   6. the producer through scripts/cython_run.py with CATAN_TILES_ACCEL=1 (bind_tiles qualifies float32 first).
 #
 # Other declarations and hosts (experiments/value-data-r19-500k.json: search recording, two hosts):

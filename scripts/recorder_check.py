@@ -1,9 +1,9 @@
 """Before a native-recorder batch: play the declaration's smoke shard with the plain and the native recorder on this host.
 
 Every decoded output must be equal (value rows, search rows, search log, replays and game records apart from timings).
-Writes ``<out>/PASS.json`` with both speeds and exits 0; any difference, or too little free disk, exits non-zero and the
-launcher (``launch_gen500k.sh``) then never starts the batch. A PASS for the same commit, declaration and host is reused, so
-resuming a paused batch does not repeat the check.
+Writes ``<out>/<time>/result.json`` with both speeds and exits 0; any difference, or too little free disk, exits non-zero and
+the launcher (``launch_gen500k.sh``) then never starts the batch. It runs at every start, resumes included: no earlier
+result is ever trusted.
 
     python scripts/recorder_check.py --config experiments/value-data-r22-500k.json --host ultra --workers 28 --out DIR
 """
@@ -83,10 +83,6 @@ def main(argv=None):
         return 2
     head = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip()
     ident = {'head': head, 'config_sha256': op.file_sha(args.config), 'hostname': platform.node(), 'workers': args.workers}
-    passed = args.out / 'PASS.json'
-    if passed.exists() and {k: json.loads(passed.read_text()).get(k) for k in ident} == ident:
-        print(f'recorder check already passed here: {passed}')
-        return 0
     run = args.out / time.strftime('%Y%m%dT%H%M%S')
     run.mkdir(parents=True)
     (run / 'plain.json').write_text(json.dumps(plain_declaration(raw)))
@@ -105,8 +101,6 @@ def main(argv=None):
     if result['differ'] or any(c['unhealthy'] or c['truncated'] for c in result['counts']):
         print('refused: the recorders differ on this host, or a game was unhealthy', file=sys.stderr)
         return 3
-    passed.unlink(missing_ok=True)
-    op.publish_json(passed, result)
     return 0
 
 

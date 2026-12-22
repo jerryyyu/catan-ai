@@ -96,19 +96,32 @@ def _fake_batch(tmp_path, monkeypatch, drift):
     return rc.main(argv), runs, out, lambda: rc.main(argv)
 
 
-def test_recorder_check_passes_once_and_is_reused(tmp_path, monkeypatch):
+def test_recorder_check_runs_at_every_start(tmp_path, monkeypatch):
+    import recorder_check as rc
     code, runs, out, again = _fake_batch(tmp_path, monkeypatch, None)
     assert code == 0 and runs == [(op.PRODUCER, None, 'ultra'), (op.R22_NATIVE_PRODUCER, op.NATIVE_ROWS[1], 'ultra')]
-    saved = json.loads((out / 'PASS.json').read_text())
+    saved = json.loads(next(out.glob('*/result.json')).read_text())
     assert saved['native_speedup'] == 1.25 and saved['games_per_hour'] == {'plain': 14400, 'native': 18000}
-    assert again() == 0 and len(runs) == 2   # a resumed batch does not repeat it
+    # Codex HOLD @054f445: an earlier result, even one naming this commit and host, never replaces the check
+    (out / 'PASS.json').write_text(json.dumps({**saved, 'run': 'missing', 'differ': ['x']}))
+    monkeypatch.setattr(rc.time, 'strftime', lambda fmt: 'later')
+    assert again() == 0 and len(runs) == 4
 
 
 @pytest.mark.parametrize('drift, code', [('data', 3), ('fails', 2), ('disk', 2)])
 def test_recorder_check_stops_the_batch(tmp_path, monkeypatch, drift, code):
     got, runs, out, _ = _fake_batch(tmp_path, monkeypatch, drift)
-    assert got == code and not (out / 'PASS.json').exists()
-    assert len(runs) == {'data': 2, 'fails': 1, 'disk': 0}[drift]
+    assert got == code and len(runs) == {'data': 2, 'fails': 1, 'disk': 0}[drift]
+
+
+def test_a_stale_pass_cannot_let_differing_recorders_through(tmp_path, monkeypatch):
+    import platform
+    out = tmp_path / 'check'
+    out.mkdir()
+    ident = {'head': 'a' * 40, 'config_sha256': op.file_sha(DECL), 'hostname': platform.node(), 'workers': 28}
+    (out / 'PASS.json').write_text(json.dumps({**ident, 'run': 'missing', 'differ': []}))
+    got, runs, _, _ = _fake_batch(tmp_path, monkeypatch, 'data')
+    assert got == 3 and len(runs) == 2
 
 
 # ------------------------------------------------------------------------------------------------ re-play
