@@ -235,6 +235,17 @@ def save(path, parts):
     tmp.rename(path)
 
 
+def sealed(root, shard):
+    """The producer's DONE.json digests of the two files a shard is read from, checked against the disk."""
+    import hashlib
+    want = json.loads((root / 'DONE.json').read_text())['shard_files_sha256'][shard]
+    for name in ('replays.jsonl.gz', 'games.jsonl.gz'):
+        got = hashlib.sha256((root / f'{shard}.{name}').read_bytes()).hexdigest()
+        if got != want[name]:
+            raise ValueError(f'{root.name}/{shard}.{name}: sha256 {got} differs from DONE.json')
+    return want['replays.jsonl.gz']
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--root', type=Path, required=True)
@@ -248,6 +259,7 @@ def main(argv=None):
     ours = json.loads((args.root / 'RUN.json').read_text())['identity']['seats']['ours']
     with concurrent.futures.ProcessPoolExecutor(args.workers, multiprocessing.get_context('spawn')) as pool:
         for shard in args.shards:
+            digest = sealed(args.root, shard)
             jobs = []
             with gzip.open(args.root / f'{shard}.replays.jsonl.gz', 'rt') as f, \
                     gzip.open(args.root / f'{shard}.games.jsonl.gz', 'rt') as g:
@@ -258,10 +270,10 @@ def main(argv=None):
                     spec = [ours if s in ('ours', ours) else s for s in row['seats']]
                     jobs.append((line, spec, ours, LINEUPS.index(row['lineup']), args.relabel))
             for lo in range(0, len(jobs), CHUNK):   # bounded memory: one file per CHUNK games
-                part(pool, args, f'{shard}-{lo // CHUNK:02d}', jobs[lo:lo + CHUNK])
+                part(pool, args, f'{shard}-{lo // CHUNK:02d}', jobs[lo:lo + CHUNK], digest)
 
 
-def part(pool, args, name, jobs):
+def part(pool, args, name, jobs, digest):
     path = args.out / f'{name}.npz'
     if path.exists():
         return
@@ -278,7 +290,7 @@ def part(pool, args, name, jobs):
     save(path, parts)
     receipt = {'part': name, 'games': len(jobs), 'errors': errors, 'rows': sum(len(p['label']) for p in parts),
                'counts': counts, 'game_seconds': round(seconds, 1), 'wall_s': round(time.time() - t0, 1),
-               'relabel': args.relabel}
+               'relabel': args.relabel, 'replays_sha256': digest}
     path.with_suffix('.json').write_text(json.dumps(receipt, indent=1))
     print(json.dumps({**receipt, 'errors': errors[:3], 'n_errors': len(errors)}), flush=True)
 

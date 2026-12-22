@@ -200,6 +200,75 @@ def test_a_failed_loader_fails_the_training_run(tmp_path):
     missing = tmp_path / 'gone.npz'
     missing.with_suffix('.json').write_text('{"rows": 10}')
     threading.Thread(target=train.produce, daemon=True,
-                     args=(np, [missing], ['x'], tmp_path, 8, .25, .02, 0, 0, q, threading.Event())).start()
+                     args=(np, [missing], ['x'], 8, .25, .02, 3, 0, q, threading.Event())).start()
     with pytest.raises(RuntimeError, match='loader failed'):
         next(train.batches(q))
+
+
+def fake_data(folder, games=6, rows=40):
+    """Tiny decision parts and producer value shards with the fields the trainer reads."""
+    import json
+    rng = np.random.default_rng(0)
+    data, root = folder / 'data', folder / 'root'
+    data.mkdir()
+    root.mkdir()
+    n = games * rows
+    for name in ('train-0000-00', 'train-0001-00', 'test-0000-00'):
+        legal = np.zeros((n, jp.N_ACTIONS), bool)
+        legal[:, :5] = True
+        np.savez(data / f'{name}.npz', x=rng.random((n, jp.V3_WIDTH + jp.EXTRA)).astype(np.float16),
+                 legal=np.packbits(legal, 1), label=rng.integers(0, 5, n).astype(np.int16),
+                 win=rng.integers(0, 2, n).astype(np.uint8), phase=np.full(n, 3, np.int8))
+        (data / f'{name}.json').write_text(json.dumps({'rows': n}))
+    for name in ('train-0000', 'train-0001', 'test-0000'):
+        np.savez(root / f'{name}.npz', x=np.zeros((n, 1324), np.float16), ctx=np.zeros((n, 19), np.uint8),
+                 y=rng.integers(0, 2, n).astype(np.uint8), game=np.repeat(np.arange(games), rows).astype(np.int32),
+                 final_vp=rng.integers(2, 11, (n, 4)).astype(np.uint8), rank=rng.integers(1, 5, n).astype(np.uint8))
+    return data, root
+
+
+def test_value_batches_read_every_row_once_before_repeating(tmp_path, monkeypatch):
+    import itertools
+    import threading
+
+    import joint_pv_train as train
+    monkeypatch.setattr(train, 'load_value', lambda _np, k: {'y': np.arange(k * 10, k * 10 + 10)})
+    got = train.value_batches(np, [0, 1, 2], 4, np.random.default_rng(1), threading.Event())
+    seen = np.concatenate([b['y'] for b in itertools.islice(got, 7)])
+    assert len(set(seen.tolist())) == 28   # 30 rows in 3 shards: the first 28 are all different
+
+
+def test_the_value_gate_clusters_by_game_and_needs_the_upper_bound():
+    import joint_pv_train as train
+    games = np.repeat(np.arange(400), 10)
+    known = np.full(4000, .5)
+    assert train.value_gate(np, known - .001, known, games)['value_ok']
+    assert not train.value_gate(np, known + .001, known, games)['value_ok']
+    noisy = known + np.repeat(np.random.default_rng(0).normal(0, .1, 400), 10)   # one shift per game
+    gate = train.value_gate(np, noisy, known, games)
+    assert gate['games'] == 400 and gate['ci95'][1] - gate['ci95'][0] > .015   # not the 10x narrower row interval
+
+
+def test_training_runs_end_to_end_on_tiny_data(tmp_path):
+    pytest.importorskip('torch')
+    import json
+
+    import joint_pv_train as train
+    data, root = fake_data(tmp_path)
+    run = tmp_path / 'run'
+    try:
+        train.main(['--data', str(data), '--val', 'test-0000', '--value-root', str(root), '--run', str(run),
+                    '--epochs', '1', '--batch', '64', '--value-share', '0.5', '--device', 'cpu'])
+    except FileNotFoundError as exc:
+        pytest.skip(f'needs the local value export: {exc}')
+    log = json.loads((run / 'log.json').read_text())
+    assert log['epochs'][0]['step'] == 15 and log['epochs'][0]['value']['games'] == 6 and (run / 'net.pt').exists()
+
+
+def test_menu_probe_reads_missing_moves_apart_from_offers():
+    import joint_pv_menu_probe as probe
+    logp = {jp.END: np.log(.2), jp.KNIGHT: np.log(.5), jp.ROAD + 3: np.log(.1), jp.OFFER: np.log(.2)}
+    row = probe.compare(None, 0, logp, {jp.END, jp.ROAD + 3}, jp.END)
+    assert row['kind'] == 'card' and row['best_missing'] and not row['best_picked']
+    assert row['missing_mass'] == pytest.approx(.625) and row['offer_mass'] == pytest.approx(.2)
+    assert row['missing_kinds'] == ['card']
