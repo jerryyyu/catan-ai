@@ -498,7 +498,8 @@ def test_weights_compare_moves_only_within_their_group():
     assert w[thin] == pytest.approx(policy.raw_weight(np, adv[thin], np.tile(pooled[1:3], (thin.sum(), 1))) / pooled[3])
 
 
-def test_policy_training_and_export_end_to_end(tmp_path):
+@pytest.mark.parametrize('arch, rate', [('H2', 1e-3), ('W256', 1e-3 * .5 ** .5)])
+def test_policy_training_and_export_end_to_end(tmp_path, arch, rate):
     torch = pytest.importorskip('torch')
     import json
 
@@ -516,7 +517,7 @@ def test_policy_training_and_export_end_to_end(tmp_path):
     for folder in (data, val):
         extract.finish(folder, extract.folder_parts(folder))
     common = ['--data', str(data), str(val), '--val', 'test-0000', '--served', str(served), '--device', 'cpu', '--batch', '64',
-              '--epochs', '1', '--arch', 'H2']
+              '--epochs', '1', '--arch', arch]
     policy.main(['weigh', '--data', str(data), '--served', str(served), '--device', 'cpu', '--out', str(tmp_path / 'adv')])
     policy.main(['group', '--data', str(data), '--served', str(served), '--weights', str(tmp_path / 'adv')])
     assert json.loads((tmp_path / 'adv/GROUPS.json').read_text())['report']['between_group_share'] < 1e-6
@@ -524,6 +525,7 @@ def test_policy_training_and_export_end_to_end(tmp_path):
         policy.main(['train', *common, '--run', str(tmp_path / name), *extra])
         log = json.loads((tmp_path / name / 'log.json').read_text())
         assert log['decisions_per_epoch'] == 480 and log['value_tensors_equal']
+        assert float(log['args']['lr_head']) == pytest.approx(rate)
         stem = policy.export(tmp_path / name, name, out=tmp_path)
         net = jp.load(str(stem))
         x = np.random.default_rng(0).random((4, jp.V3_WIDTH + jp.EXTRA)).astype(np.float32)
