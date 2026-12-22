@@ -3,7 +3,9 @@
 ``pick``: rescore every contested decision of the recorded games with each net (``value_decision_gate``'s arithmetic)
 and store the decisions whose first move differs for a named pair, with both plans.
 ``play``: rebuild the true position from the game's event log (``event_log_replay``), apply each plan, end the turn,
-and continue both copies with the same bot and random stream until the deciding seat ends its ROUNDS-th own turn.
+and continue both copies with the same bot until the deciding seat ends its ROUNDS-th own turn. Both copies get the same
+deck and the same dice on every turn (``Draws``); a stolen card is drawn from its own stream. Every sampled decision
+must end as SAMPLES pairs or a named exclusion, and a replay that breaks a rule stops the run.
 ``judge``: score those positions with judge nets (a finished game scores its real result) and report the mean gain of
 B's pick over A's, with a game bootstrap. Offline research; hidden cards are used only to play the position out.
 """
@@ -117,6 +119,28 @@ def pick(args):
                  'items': out}, open(args.out, 'wb'))
 
 
+class Draws:
+    """The engine's random source for one playout: dice depend only on (seed, turn), so two copies of a position roll
+    the same numbers however many cards either one stole; steals have their own (seed, turn) stream."""
+
+    def __init__(self, seed):
+        self.seed, self.turn, self._at, self._dice, self._cards = seed, 0, None, None, None
+
+    def _sync(self):
+        if self._at != self.turn:
+            self._at = self.turn
+            self._dice = random.Random(f'dice:{self.seed}:{self.turn}')
+            self._cards = random.Random(f'cards:{self.seed}:{self.turn}')
+
+    def randint(self, a, b):
+        self._sync()
+        return self._dice.randint(a, b)
+
+    def choice(self, seq):
+        self._sync()
+        return self._cards.choice(seq)
+
+
 def own_state(s, p):
     from event_log_replay import DC
     return ([float(n) for n in s.hand[p]], sorted(s.sett[p]), sorted(s.city[p]), sorted(s.road[p]), s.rob,
@@ -135,8 +159,10 @@ _G = {}
 
 
 def play_game(task):
-    """Every disagreement of one game: [(item index, sample, side, result or None, final row or None)]."""
+    """Every sampled disagreement of one game: ([(item index, sample, side, result or None, final row or None)],
+    [(item index, sample or None, reason)] for what could not be played)."""
     from catan_ai.bots import make_policy
+    from catan_ai.card_planner import _fold
     from catan_ai.engine import Game, IllegalAction, Player, Resource
     from catan_ai.observation import Observation
     from tools.openhex.board import engine_board
@@ -151,10 +177,10 @@ def play_game(task):
     want = collections.defaultdict(list)
     for i, it in items:
         want[(it['turn'], it['seat'])].append((i, it, row_state(it['base'], geo)))
-    out, lost = [], collections.Counter()
+    out, lost = [], []
 
-    def start(rng, p):
-        g = Game(board, [Player(c) for c in 'abcd'], rng, robber_tile=s.rob)
+    def start(seed, p):
+        g = Game(board, [Player(c) for c in 'abcd'], Draws(seed), robber_tile=s.rob)
         for q, pl in enumerate(g.players):
             pl.resources = {r: s.hand[q][j] for j, r in enumerate(res)}
             pl.roads, pl.settlements, pl.cities = set(s.road[q]), set(s.sett[q]), set(s.city[q])
@@ -165,12 +191,16 @@ def play_game(task):
             used = sum(x == c for d in s.dev for x, _ in d)
             used += sum(s.kn) if c == 'knight' else sum(s.pl[q][j - 2] for q in range(4)) if j > 1 else 0
             deck += [c] * (er.DECK[j] - used)
-        rng.shuffle(deck)
+        random.Random(f'deck:{seed}').shuffle(deck)
         g.deck, g.turn, g.current, g.phase, g.setup_index = deck, s.turn, p, 'actions', 8
         g.rolled, g.longest_road_holder, g.largest_army_holder, g.played_development = 6, s.lr, s.la, s.playeddev
         return g
 
-    def final_row(g, p, played):
+    def final_row(g, p, played, est):
+        # The judge sees what the net saw in training: opponents' hands as estimated from public events (the estimate at
+        # the decision, folded over the playout's events by the serving rule), never the true cards.
+        for event in g.observed_view_events(p):
+            _fold(est, event)
         t = er.Sim.__new__(er.Sim)
         t.geo, t.tile, t.port, t.rob, t.turn = geo, s.tile, s.port, g.robber_tile, g.turn
         t.hand = [[pl.resources[r] for r in res] for pl in g.players]
@@ -180,12 +210,12 @@ def play_game(task):
         t.lr, t.la, t.playeddev = g.longest_road_holder, g.largest_army_holder, g.played_development
         occ = [t.sett[q] | t.city[q] for q in range(4)]
         t.L = [er.lroad(geo, t.road[q], set().union(*[occ[k] for k in range(4) if k != q])) for q in range(4)]
-        t.est = [[[float(n) for n in h] for h in t.hand]] * 4
+        t.est = [[[h[r] for r in res] for h in est]] * 4
         return np.asarray(er.features(t, p), np.float16)
 
     def playout(plan, p, seed):
-        rng = random.Random(seed)
-        g, played = start(rng, p), [list(q) for q in s.pl]
+        g, played = start(seed, p), [list(q) for q in s.pl]
+        est = [dict(zip(res, s.hand[q] if q == p else s.est[p][q])) for q in range(4)]
         bots = [make_policy(policy, seed + q) for q in range(4)]
         todo, ends = list(plan), 0
         while g.winner is None:
@@ -202,16 +232,17 @@ def play_game(task):
                 a = bots[c].choose(Observation.for_policy(g, c, bots[c]), c)
             if a['type'] == 'end_turn' and c == p:
                 if ends == ROUNDS:
-                    return None, final_row(g, p, played)
+                    return None, final_row(g, p, played, est)
                 ends += 1
             if a['type'] == 'play_development' and a['card'] in er.DC[2:]:
                 played[c][er.DC.index(a['card']) - 2] += 1
+            g.rng.turn = g.turn
             g.apply(c, a)
             if ends and g.turn > s.turn + 60:
                 raise IllegalAction('no end')
         return float(g.winner == p), None
 
-    def settle(key, last):
+    def settle(key):
         """Play the items of this turn whose recorded root equals the current position."""
         left = []
         for i, it, st in want.get(key, ()):
@@ -223,23 +254,19 @@ def play_game(task):
                 try:
                     pair = [(i, k, side, *playout(it[side], it['seat'], seed)) for side in ('a', 'b')]
                 except IllegalAction as exc:
-                    lost[str(exc)[:40]] += 1
+                    lost.append((i, k, f'illegal: {exc}'[:60]))
                     continue
                 out.extend(pair)
-        if last:
-            lost['position not matched'] += len(left)
         want[key] = left
     for ev in rep['events']:
         if s.nset == 8 and s.rolled is not None and not ev['type'].startswith(('resourcesProduced', 'resourceStolen')):
-            p = s.turn % 4
-            if ev.get('player') and ev['type'] == 'turnEnded':
-                p = s.seat[ev['player']]
-                settle((s.turn, p), True)
-            else:
-                settle((s.turn, p), False)
+            settle((s.turn, s.seat[ev['player']] if ev['type'] == 'turnEnded' else s.turn % 4))
         s.ev(ev)
         if ev['type'] == 'turnEnded':
             s.endturn()
+    if s.errs or s.winner is None:
+        raise ValueError(f'game {rep["seed"]}: the replay broke a rule or has no winner: {s.errs[:3]}')
+    lost += [(i, None, 'position not matched') for left in want.values() for i, *_ in left]
     return out, lost
 
 
@@ -260,27 +287,56 @@ def play(args):
                 seed = int(line.rsplit('"seed":', 1)[1].split(',')[0].strip(' }\n'))
                 if (shard, seed) in by:
                     yield line, by[(shard, seed)], args.samples, args.policy
-    idx, rows, res, lost = [], [], [], collections.Counter()
+    idx, rows, res, lost = [], [], [], []
     with multiprocessing.get_context('spawn').Pool(args.workers) as pool:
         for n, (out, bad) in enumerate(pool.imap_unordered(play_game, tasks())):
-            lost.update(bad)
+            lost += bad
             for i, k, side, r, row in out:
                 idx.append((i, k, side == 'b'))
                 res.append(np.nan if r is None else r)
                 rows.append(np.zeros(1797, np.float16) if row is None else row)
             if n % 100 == 0:
-                print(n, len(by), len(idx), dict(lost.most_common(4)), flush=True)
-    np.savez(args.out, idx=np.asarray(idx, np.int64), res=np.asarray(res, np.float32), rows=np.asarray(rows))
-    print('done', len(chosen), 'items', len(idx), 'playouts', dict(lost))
+                print(n, len(by), len(idx), len(lost), flush=True)
+    idx = np.asarray(idx, np.int64).reshape(-1, 3)
+    why = reconcile(chosen, args.samples, idx, lost)
+    tmp = Path(f'{args.out}.tmp.npz')
+    np.savez(tmp, idx=idx, res=np.asarray(res, np.float32), rows=np.asarray(rows), chosen=np.asarray(chosen),
+             samples=args.samples, excluded=json.dumps(why))
+    tmp.replace(args.out)
+    print('done', len(chosen), 'items', len(idx), 'playouts', why)
+
+
+def reconcile(chosen, samples, idx, lost):
+    """{reason: sample pairs excluded}; raises unless every sampled pair was played on both sides or excluded once."""
+    seen = collections.Counter()
+    for i, k, side in np.asarray(idx).tolist():
+        seen[(i, k, side)] += 1
+    why, gone = collections.Counter(), collections.Counter()
+    for i, k, reason in lost:
+        for q in range(samples) if k is None else (k,):
+            gone[(i, q)] += 1
+            why[reason] += 1
+    for i in chosen:
+        for k in range(samples):
+            state = (seen.pop((i, k, 0), 0), seen.pop((i, k, 1), 0), gone.pop((i, k), 0))
+            if state not in ((1, 1, 0), (0, 0, 1)):
+                raise ValueError(f'item {i} sample {k}: played (a, b) and excluded {state}')
+    if seen or gone:
+        raise ValueError('playouts for items that were not sampled')
+    return dict(why)
 
 
 def judge(args):
     data = pickle.load(open(args.items, 'rb'))
     z = np.load(args.playouts)
-    idx, res, rows = z['idx'], z['res'], z['rows']
+    idx, res, rows, why = z['idx'], z['res'], z['rows'], json.loads(str(z['excluded']))
+    pairs = len(z['chosen']) * int(z['samples'])
+    if sum(why.values()) > .02 * pairs:
+        raise ValueError(f'{why} of {pairs} pairs excluded; more than 2% could bias the comparison')
     live = np.isnan(res)
     logits = scorer(dict(n.split('=') for n in args.nets), args.standardization, args.device)(rows[live])
-    report = {'decisions': data['decisions'], 'flips': data['flips'], 'types': data['types'], 'gain': {}}
+    report = {'decisions': data['decisions'], 'flips': data['flips'], 'types': data['types'], 'excluded_pairs': why,
+              'sampled_pairs': pairs, 'gain': {}}
     items = data['items']
     for name, l in logits.items():
         v = res.astype(np.float64).copy()

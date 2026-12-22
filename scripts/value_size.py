@@ -67,11 +67,14 @@ def make_order(args):
     random.Random(0).shuffle(train)
     u, m = 'value-data-r20-500k-ultra', 'value-data-r20-500k-mini'
     path = Path(args.dir) / 'order.json'
-    if path.exists():
-        raise SystemExit(f'{path} exists')
     order = {'train': train, 'val': [(u, 'train-0413'), (m, 'train-0052')],
              'test': [(u, f'test-{i:04d}') for i in range(22)] + [(m, f'test-{i:04d}') for i in range(3)]}
-    path.write_text(json.dumps({k: [(f, t, digest[f][t] if args.receipt else None) for f, t in v] for k, v in order.items()}))
+    order = {k: [[f, t, digest[f][t] if args.receipt else None] for f, t in v] for k, v in order.items()}
+    if path.exists():                                              # a restart: the same sealed order, or refuse
+        if json.loads(path.read_text()) != order:
+            raise SystemExit(f'{path} is not the order these seals give')
+        return
+    write_json(path, order)
 
 
 def shard_path(args, folder, stem, digest=None):
@@ -138,7 +141,7 @@ def make_net(torch, size, drop=DROP):
                 w, bias = l.self_attn.in_proj_weight, l.self_attn.in_proj_bias
                 q = F.linear(m[:, -1:] if last else m, w[:d], bias[:d])
                 k, v = F.linear(m, w[d:], bias[d:]).chunk(2, -1)
-                split = lambda a: a.view(b, -1, self.nh, d // self.nh).transpose(1, 2)  # noqa: E731
+                split = lambda a, b=b, d=d: a.view(b, -1, self.nh, d // self.nh).transpose(1, 2)
                 o = F.scaled_dot_product_attention(split(q), split(k), split(v), dropout_p=p)
                 h = (h[:, -1:] if last else h) + F.dropout(l.self_attn.out_proj(o.transpose(1, 2).reshape(b, -1, d)), p)
                 f = F.dropout(F.relu(l.linear1(l.norm2(h))), p)
@@ -214,6 +217,43 @@ def setup(args):
         tiles_v3.symmetry_index_v3(torch).to(dev)
 
 
+def recipe(args):
+    """What identifies a run: any difference refuses a resume or a reuse."""
+    return {'rows': args.rows, 'nets': args.nets, 'seed': args.seed, 'group': args.group, 'micro': args.micro,
+            'dropout': DROP, 'order': sha(Path(args.dir) / 'order.json'), 'standardization': sha(args.standardization)}
+
+
+def write_json(path, obj):
+    tmp = Path(f'{path}.tmp')
+    tmp.write_text(json.dumps(obj, indent=1))
+    os.replace(tmp, path)
+
+
+def check(args):
+    """Exit 0 when the run is finished under exactly this recipe with its nets and scores intact, 3 when training
+    is still to do, 4 when only scoring is; refuses (1) a finished run of another recipe."""
+    out = Path(args.dir) / 'runs' / args.name
+    if not (out / 'DONE.json').exists():
+        sys.exit(3)
+    done = json.loads((out / 'DONE.json').read_text())
+    if {k: done.get(k) for k in recipe(args)} != recipe(args):
+        raise SystemExit(f'{out} was trained under another recipe')
+    if {p.name: sha(p) for p in out.glob('*.pt')} != done['files']:
+        raise SystemExit(f'{out}: a net differs from its receipt')
+    if not (out / 'scores.npz').exists():
+        sys.exit(4)
+    bound(args, out / 'scores.npz', done['files'])
+
+
+def bound(args, path, files):
+    """The arrays of a scores file, refused unless it was made by these nets over this row order."""
+    z = np.load(path)
+    meta = json.loads(str(z['meta']))
+    if meta['order'] != sha(Path(args.dir) / 'order.json') or (files is not None and meta['files'] != files):
+        raise SystemExit(f'{path} was scored from other nets or another row order')
+    return z, meta
+
+
 def train(args):
     torch, dev, mean, sd, cols, perms = setup(args)
     F = torch.nn.functional
@@ -253,8 +293,7 @@ def train(args):
     state = out / 'state.pt'
     done_groups = step = 0
     history, spent = [], 0.
-    key = {'rows': args.rows, 'nets': args.nets, 'seed': args.seed, 'group': args.group, 'micro': args.micro, 'dropout': DROP,
-           'order': sha(Path(args.dir) / 'order.json'), 'standardization': sha(args.standardization)}
+    key = recipe(args)
     if state.exists():
         ck = torch.load(state, map_location='cpu', weights_only=False)
         if ck['key'] != key:
@@ -320,43 +359,56 @@ def train(args):
     for s, n in nets.items():
         torch.save({'size': s.split(':')[0], 'lr': spec[s], 'state': {k: v.cpu() for k, v in n.state_dict().items()}},
                    out / f'{s.replace(":", "_")}.pt')
-    state.unlink(missing_ok=True)
-    (out / 'DONE.json').write_text(json.dumps({'rows_trained': steps * BATCH,
+    write_json(out / 'DONE.json', {
+        'rows_trained': steps * BATCH, 'files': {p.name: sha(p) for p in out.glob('*.pt') if p != state},
         **key, 'torch': torch.__version__, 'threads': {k: os.environ.get(k) for k in ('OMP_NUM_THREADS', 'VECLIB_MAXIMUM_THREADS')},
         'head': subprocess.run(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip(),
-        'history': history, 'params': {s: sum(p.numel() for p in n.net.parameters()) for s, n in nets.items()}}, indent=1))
+        'history': history, 'params': {s: sum(p.numel() for p in n.net.parameters()) for s, n in nets.items()}})
+    state.unlink(missing_ok=True)
+
+
+LABELS = ('y', 'game', 'turn', 'lineup', 'bot')
 
 
 def score(args):
-    """Win logits of every net of a run on every held-out test row (``scores.npz``); labels once in ``test.npz``."""
+    """Win logits of every net of a run on every held-out test row, in one file with those rows' labels, a digest of
+    the rows and labels, and the digests of the nets and the row order (``scores.npz``, published atomically)."""
     torch, dev, mean, sd, cols, _ = setup(args)
     order = json.loads((Path(args.dir) / 'order.json').read_text())
     out = Path(args.dir) / 'runs' / args.name
-    nets = {}
-    for p in sorted(out.glob('*.pt')):
-        if p.stem != 'state':
-            ck = torch.load(p, map_location='cpu', weights_only=False)
-            nets[p.stem] = make_net(torch, ck['size']).to(dev).eval()
-            nets[p.stem].load_state_dict(ck['state'])
+    out.mkdir(parents=True, exist_ok=True)
+    nets, files = {}, {}
     if args.export:                                                # an exported net (c02v) in place of a trained run
         z = np.load(args.export)
         nets = {'c02v': make_net(torch, 'S').to(dev).eval()}
         nets['c02v'].net.load_state_dict({**{k[2:]: torch.from_numpy(z[k]) for k in z.files if k.startswith('w:')},
                                           **{k: torch.from_numpy(z[k]) for k in ('tidx', 'pidx', 'gidx', 'types')}})
-        out.mkdir(parents=True, exist_ok=True)
-    got, lab = {s: [] for s in nets}, []
+        files = {'export': sha(args.export)}
+    else:
+        for p in sorted(out.glob('*.pt')):
+            if p.stem != 'state':
+                ck = torch.load(p, map_location='cpu', weights_only=False)
+                nets[p.stem] = make_net(torch, ck['size']).to(dev).eval()
+                nets[p.stem].load_state_dict(ck['state'])
+                files[p.name] = sha(p)
+    got, lab, rows = {s: [] for s in nets}, [], hashlib.sha256()
     for r in order['test']:
         d = load_shard(shard_path(args, *r))
-        lab.append([d[2], *d[5:9]])
+        part = [d[2], *d[5:9]]
+        rows.update(json.dumps(r).encode())
+        for a in part:
+            rows.update(np.ascontiguousarray(a).tobytes())
+        lab.append(part)
         with torch.no_grad():
             for a in range(0, len(d[2]), 2000):
                 x = batch_x(d[0], d[1], np.arange(a, min(a + 2000, len(d[2]))), cols, torch, dev, mean, sd)
                 for s, n in nets.items():
                     got[s].append(n(x)[0].float().cpu().numpy())
-    np.savez(out / 'scores.npz', **{s: np.concatenate(v) for s, v in got.items()})
-    test = Path(args.dir) / 'test.npz'
-    if not test.exists():
-        np.savez(test, **{k: np.concatenate([x[i] for x in lab]) for i, k in enumerate(('y', 'game', 'turn', 'lineup', 'bot'))})
+    meta = {'files': files, 'order': sha(Path(args.dir) / 'order.json'), 'rows': rows.hexdigest()}
+    tmp = out / 'scores.tmp.npz'
+    np.savez(tmp, meta=json.dumps(meta), **{f'net:{s}': np.concatenate(v) for s, v in got.items()},
+             **{k: np.concatenate([x[i] for x in lab]) for i, k in enumerate(LABELS)})
+    os.replace(tmp, out / 'scores.npz')
 
 
 def boot(d, game, draws=2000, seed=31):
@@ -378,17 +430,18 @@ PHASES = ((0, 20), (20, 40), (40, 60), (60, 10 ** 6))
 def report(args):
     """Log-loss gain (S minus the other net; positive is better) of every net of a run over its S net and over c02v
     (``--reference`` scores), overall, at GoodSettler tables (lineup 1, one of our seats), by phase and seat type."""
-    work = Path(args.dir)
-    out = work / 'runs' / args.name
-    t, z = np.load(work / 'test.npz'), np.load(out / 'scores.npz')
+    out = Path(args.dir) / 'runs' / args.name
+    t, meta = bound(args, out / 'scores.npz', json.loads((out / 'DONE.json').read_text())['files'])
     y, game = t['y'].astype(np.float64), t['game']
-    bce = {k: np.logaddexp(0, z[k].astype(np.float64)) - y * z[k] for k in z.files}
-    base = {'S': next(k for k in z.files if k.startswith('S'))}
+    logit = {k[4:]: t[k].astype(np.float64) for k in t.files if k.startswith('net:')}
+    base = {'S': next(k for k in logit if k.startswith('S'))}
     if args.reference:
-        r = np.load(args.reference)
-        name = r.files[0]
-        bce['c02v'] = np.logaddexp(0, r[name].astype(np.float64)) - y * r[name]
+        ref, other = bound(args, args.reference, None)
+        if other['rows'] != meta['rows'] or not all(np.array_equal(ref[k], t[k]) for k in LABELS):
+            raise SystemExit(f'{args.reference} covers other rows or labels')
+        logit['c02v'] = ref['net:c02v'].astype(np.float64)
         base['c02v'] = 'c02v'
+    bce = {k: np.logaddexp(0, v) - y * v for k, v in logit.items()}
     cuts = {'all': np.ones(len(y), bool), 'gs3': t['lineup'] == 1, 'gs3 our seat': (t['lineup'] == 1) & (t['bot'] == 0),
             **{f'turn {a}-{b if b < 10 ** 6 else ""}': (t['turn'] >= a) & (t['turn'] < b) for a, b in PHASES}}
     rep = {'loss': {k: {c: float(v[m].mean()) for c, m in cuts.items()} for k, v in bce.items()}, 'gain': {}}
@@ -396,7 +449,7 @@ def report(args):
         for k in bce:
             if k != bk:
                 rep['gain'][f'{k} over {b}'] = {c: boot((bce[bk] - bce[k])[m], game[m]) for c, m in cuts.items()}
-    (out / 'report.json').write_text(json.dumps(rep, indent=1))
+    write_json(out / 'report.json', rep)
     print(json.dumps({k: {c: round(v[c]['gain'], 5) for c in v} for k, v in rep['gain'].items()}, indent=1))
 
 
@@ -404,6 +457,16 @@ def choose(args):
     """The validation-best rate of each size in a finished run, as ``--nets`` arguments."""
     h = json.loads((Path(args.dir) / 'runs' / args.name / 'DONE.json').read_text())['history'][-1]['val']
     print(' '.join(min((k for k in h if k.startswith(z)), key=h.get) for z in 'SML' if any(k.startswith(z) for k in h)))
+
+
+def rates(args):
+    """Each size's rate from the Mini search (``--search``: its last validation losses) and half of it."""
+    val = json.loads(Path(args.search).read_text())['val']
+    out = []
+    for size in SIZES:
+        lr = float(min((k for k in val if k.startswith(size)), key=val.get).split(':')[1])
+        out += [f'{size}:{lr:g}', f'{size}:{lr / 2:g}']
+    print(' '.join(out))
 
 
 def go(args):
@@ -416,7 +479,7 @@ def go(args):
 
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('mode', choices=('order', 'train', 'score', 'report', 'choose', 'go'))
+    p.add_argument('mode', choices=('order', 'train', 'check', 'score', 'report', 'rates', 'choose', 'go'))
     p.add_argument('--dir', required=True)
     p.add_argument('--name')
     p.add_argument('--runs', default='~/catan-rank/runs', help='folder of the shard roots')
@@ -424,6 +487,8 @@ if __name__ == '__main__':
     p.add_argument('--nets', nargs='+')
     p.add_argument('--standardization', help='an exported v3 npz whose mean / sd every net uses')
     p.add_argument('--receipt', help="order: c02v's training receipt, which seals every root")
+    p.add_argument('--search', default=str(ROOT / 'experiments' / 'valtargets' / 'value-size-rates.json'),
+                   help='rates: the Mini search result')
     p.add_argument('--export', help='score: this exported npz instead of the run\'s nets')
     p.add_argument('--reference', help="report: another run's scores.npz, one net (c02v)")
     p.add_argument('--device', default='mps')
@@ -436,4 +501,5 @@ if __name__ == '__main__':
     p.add_argument('--min-free-gb', type=float, default=8.6, help='8.6 GB is 8 GiB')
     p.add_argument('--low', choices=('stop', 'wait'), default='stop')
     a = p.parse_args()
-    {'order': make_order, 'train': train, 'score': score, 'report': report, 'choose': choose, 'go': go}[a.mode](a)
+    {'order': make_order, 'train': train, 'check': check, 'score': score, 'report': report, 'rates': rates, 'choose': choose,
+     'go': go}[a.mode](a)

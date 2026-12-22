@@ -1,8 +1,9 @@
 #!/bin/bash
-# The value-size test on Ultra (PR #654), one GPU process at a time: value_size_ultra.sh HEAD "S:a S:b M:a M:b L:a L:b"
-# Every step resumes: finished runs are skipped, a run stopped for memory continues from its last saved group.
+# The value-size test on Ultra (PR #654), one GPU process at a time: value_size_ultra.sh HEAD
+# Every step resumes: a finished run is reused only if its recipe, nets, scores and row order still match, and a run
+# stopped for memory continues from its last saved group. Learning rates come from the committed Mini search.
 set -uo pipefail
-HEAD=$1; RATES=$2
+HEAD=$1
 cd "$(dirname "$0")/.."
 W=$HOME/catan-rank/runs/value-size-v1; STD=$HOME/catan-rank/runs/vt-nets/value-c02v.npz
 NEED_GIB=22; DISK_GIB=60
@@ -22,22 +23,29 @@ admit() {
   done
 }
 mkdir -p "$W"
-[ -s "$W/order.json" ] || $PY order --dir "$W" --receipt "$HOME/catan-rank/runs/vt-c02v/c02v-train.json" || die order
+$PY order --dir "$W" --receipt "$HOME/catan-rank/runs/vt-c02v/c02v-train.json" || die order
 A="--dir $W --standardization $STD"
 run() {   # name rows seed nets...
-  local name=$1 rows=$2 seed=$3; shift 3
-  while [ ! -s "$W/runs/$name/DONE.json" ]; do
-    admit; say "START $name rows=$rows seed=$seed nets=$*"
-    $PY train $A --name "$name" --rows "$rows" --seed "$seed" --nets "$@" --marks 366
-    rc=$?; [ $rc = 0 ] && break
-    [ $rc = 75 ] || die "$name rc=$rc"
-    say "$name stopped for memory; it will resume"; sleep 300
+  local name=$1 rows=$2 seed=$3 rc; shift 3
+  local R="--name $name --rows $rows --seed $seed --marks 366 --nets $*"
+  while :; do
+    $PY check $A $R; rc=$?
+    case $rc in
+      0) break ;;
+      3) admit; say "START $name rows=$rows seed=$seed nets=$*"
+         $PY train $A $R; rc=$?
+         [ $rc = 75 ] && { say "$name stopped for memory; it will resume"; sleep 300; continue; }
+         [ $rc = 0 ] || die "$name rc=$rc" ;;
+      4) $PY score $A --name "$name" || die "score $name" ;;
+      *) die "check $name rc=$rc" ;;
+    esac
   done
-  [ -s "$W/runs/$name/scores.npz" ] || $PY score $A --name "$name" || die "score $name"
   $PY report --dir "$W" --name "$name" --reference "$W/runs/c02v/scores.npz" || die "report $name"
   say "DONE $name"
 }
-[ -s "$W/runs/c02v/scores.npz" ] || $PY score $A --name c02v --export "$STD" || die "score c02v"
+RATES=$($PY rates) || die rates
+say "rates: $RATES"
+$PY score $A --name c02v --export "$STD" || die "score c02v"
 run r8 8000000 0 $RATES
 B=$($PY choose --dir "$W" --name r8) || die choose
 say "rates carried forward: $B"
