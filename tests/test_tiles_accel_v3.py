@@ -200,3 +200,50 @@ def test_v2_kernel_source_is_untouched():
     pins = json.loads((ROOT / 'checkpoints' / 'planner_parameter.json').read_text())['source']
     for name in ('_tiles_accel.c', 'tiles_value.py'):
         assert hashlib.sha256((ROOT / 'src' / 'catan_ai' / name).read_bytes()).hexdigest() == pins[name]
+
+
+# ------------------------------------------------------------------------------------------------ constant inputs
+def _phase_net(dtype='float64'):
+    """A net trained, like every pinned v3 export, on end-of-turn rows only: rolled, free roads, phase and offer constant."""
+    w, mean, sd, _ = _v3_net()
+    fixed = [e3.XG0 + e3.G_ROLLED, *range(e3.XG0 + e3.G_PHASE, e3.WIDTH)]
+    mean[fixed], sd[fixed] = 0, 1e-6
+    mean[[e3.XG0 + e3.G_ROLLED, e3.XG0 + e3.G_PHASE + e3.PHASES.index('actions')]] = 1
+    return t3.TilesValueNetV3.from_arrays(w, mean, sd, dtype=dtype)
+
+
+@pytest.mark.parametrize('dtype', ['float64', 'float32'])
+def test_rows_that_are_not_end_of_turn_are_refused(dtype):
+    from dataclasses import replace
+    net = _phase_net(dtype)
+    if dtype == 'float32':
+        net._build_native_engine(_kernel('_tiles_accel_v3'))
+        assert net._native_engine is not None
+    end = e3.Context(played=((0, 0, 0),) * 4, phase='actions', rolled=True, played_development=False, free_roads=0,
+                     offer=None, pending_vertex=None, bought=(0,) * 5)
+    v2 = np.random.default_rng(5).uniform(0, 1, (3, e3.V2_WIDTH))
+    good = e3.extend(v2, end).astype(dtype)
+    assert np.isfinite(net.logits(good)).all() and len(net.logits(good[:0])) == 0
+    offer = (0, 1, (1, 0, 0, 0, 0), (0, 1, 0, 0, 0))
+    wrong = [{'phase': p} for p in e3.PHASES if p != 'actions']
+    for change in (*wrong, {'rolled': False}, {'free_roads': 1}, {'offer': offer}):
+        row = e3.extend(v2[:1], replace(end, **{'pending_vertex': 0, **change})).astype(dtype)
+        with pytest.raises(ValueError, match='end-of-turn rows only'):
+            net.logits(np.concatenate([good, row]))   # one bad row refuses its batch
+
+
+def test_a_net_trained_on_varying_phases_is_not_restricted():
+    w, mean, sd, rows = _v3_net()
+    net = t3.TilesValueNetV3.from_arrays(w, mean, sd)
+    assert len(net._fixed) == 0 and np.isfinite(net.logits(rows)).all()
+
+
+@pytest.mark.parametrize('stem', ['value-t16v3', 'value-c01vm', 'value-c02v'])
+def test_pinned_exports_restrict_exactly_the_end_of_turn_inputs(stem):
+    path = ROOT / 'checkpoints' / stem
+    if not path.with_name(f'{stem}.npz').exists():
+        pytest.skip(f'needs local {stem}.npz')
+    net = t3.load_tiles_value_net_v3(path)
+    end_turn = _phase_net()
+    assert net._fixed.tolist() == end_turn._fixed.tolist()
+    assert net._fixed_values.tolist() == end_turn._fixed_values.tolist()

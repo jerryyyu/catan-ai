@@ -43,7 +43,7 @@ overwrites an existing artifact whose hash differs from the pin.
 ```sh
 tmux new -d -s <name> "cd ~/Projects/catan-ai-<name> && uv run python scripts/screen_launch.py run \
     --pr N --head <40-hex> --config experiments/<name>.json --out runs/<name>-v1 --workers 8 \
-    --main <main prefix> --contract <CONTRACT sha16> --events <events.log>"
+    --events <events.log>"
 ```
 
 `guards` takes the same arguments without `--workers`. It runs every check and
@@ -59,7 +59,7 @@ stops before the arena, so use it for a dry run. Only `guards` accepts `--skip`;
 | `holds` | `<worktree>/hold`, `<log-dir>/hold` or any `--hold` path exists |
 | `verdict` | the latest `Codex PASS`/`Codex HOLD` comment on the PR is a HOLD, or is a PASS whose first line does not name the full head (this replaces `verdict_ok.py`) |
 | `fetch` | `git fetch origin` fails |
-| `main-contract` | origin main differs from `--main`, or `docs/CONTRACT.md` at that main cannot be read, is empty, or its sha256[:16] differs from `--contract`. The sha is taken in the same form as the shell pins. |
+| `main-contract` | origin main differs from `--main`, or `docs/CONTRACT.md` at that main cannot be read, is empty, or its sha256[:16] differs from `--contract`. The sha is taken in the same form as the shell pins. Both pins are optional, and new runs leave them unset (`AGENTS.md`, "Starting experiments"). |
 | `artifacts` | `prepare_screen_clone` in verify-only mode fails: an npz, a critic or an external is missing or mismatched, or `catanrl.identity` or OpenHex `verify` fails. This runs before the slow seed scan. |
 | `seeds` | any remote config's seed interval overlaps this config's block. Arena blocks on both sides are widened to all 4 seat rotations (`[s, s + 4n - 1]`). Only an identical interval from the same-named config counts as this config's own, and the check refuses if that declaration is on no remote ref. The batched `check_seed_blocks.remote_configs` does the reading, and any git failure refuses. |
 | `peers` | another arena (`--config` or `--admit-only`), `parallel_search_eval` or a training job is running. The launcher's own process tree (ancestors and children) is excluded, so a wrapper shell never matches itself. |
