@@ -34,7 +34,7 @@ ARMS = ('H1', 'H2', 'S')
 
 
 def make_arm(torch, arm, served):
-    return jp.make_net(torch, served) if arm == 'S' else jp.make_head(torch, served, {'H1': 0, 'H2': 2}[arm])
+    return jp.make_net(torch, served) if arm == 'S' else jp.make_head(torch, served, jp.HEAD_LAYERS[arm])
 
 
 def value_state(net):
@@ -43,7 +43,9 @@ def value_state(net):
             if not k.startswith('p_')}
 
 
-def fit(torch, np, arm, served, files, counts, args):
+def fit(torch, np, arm, served, files, counts, args, load=None, save=None):
+    """Train one arm; ``load`` reads a part (default ``load_part``), ``save(net, step)`` is called ten times a run."""
+    load = load or (lambda path: train.load_part(np, path))
     torch.manual_seed(args.seed)
     net = make_arm(torch, arm, served).to(args.device).train()
     before = value_state(net)
@@ -57,7 +59,7 @@ def fit(torch, np, arm, served, files, counts, args):
     total, step, t0, last = sum(len(s) for _, s in plans), 0, time.time(), []
     for epoch, (order, sizes) in enumerate(plans):
         used, q, stop = train.Ledger(np, files, counts), queue.Queue(8), threading.Event()
-        threading.Thread(target=train.produce, daemon=True, args=(np, files, order, sizes, used.start, [], {}, 0, 0.,
+        threading.Thread(target=train.produce, daemon=True, args=(np, files, order, sizes, used.start, [], {}, 0, load,
                                                                   args.group, args.seed + epoch, q, stop)).start()
         for d, _ in train.batches(q):
             used.mark(d['at'])
@@ -75,6 +77,8 @@ def fit(torch, np, arm, served, files, counts, args):
             step += 1
             if step % 100 == 0:
                 last = (last + [loss.item()])[-20:]
+            if save and step % max(total // 10, 1) == 0:
+                save(net, step)
             if step % 2000 == 0:
                 print(f'{arm} {epoch} {step}/{total} ce {sum(last) / len(last):.4f} {time.time() - t0:.0f} s', flush=True)
         used.check('decisions of')

@@ -111,7 +111,7 @@ HEAD_BEAM_FACTORIES = ('make_r20_head_full_cal_seat', 'make_r20_head_full_raw_se
 # its two halves. Each seat is qualified on its own traces and seals the artifact it loaded. The argument is a
 # ``joint_pv_export`` stem, pinned by the declaration's ``artifacts`` (never a value_swap_seat.PINS_V3 stem).
 JOINT_MODULE = 'plugin:scripts.joint_pv_seats:'
-JOINT_FACTORIES = ('make_policy_seat', 'make_search_seat', 'make_search_c01vm_seat')
+JOINT_FACTORIES = ('make_policy_seat', 'make_search_seat', 'make_search_c01vm_seat', 'make_search_served_seat')
 JOINT_STEMS = 'checkpoints/joint-'
 FAST_SEATS = {FAST_V3_MODULE: FAST_V3_FACTORY, RECORD_V3_MODULE: RECORD_V3_FACTORY, HEAD_V3_MODULE: HEAD_V3_FACTORY,
               TRADE_V3_MODULE: TRADE_V3_FACTORIES, HEAD_BEAM_MODULE: HEAD_BEAM_FACTORIES,

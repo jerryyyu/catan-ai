@@ -294,11 +294,12 @@ def value_arrays(net):
 
 
 KIND = 'joint-pv-v1'
+HEAD_LAYERS = {'H1': 0, 'H2': 2}   # architectures whose trunk is the frozen served value net
 
 
 @lru_cache(maxsize=4)
 def _read(stem):
-    """(npz sha256, state) of an exported artifact, refused unless its metadata names exactly these bytes."""
+    """(npz sha256, state, metadata) of an exported artifact, refused unless its metadata names exactly these bytes."""
     import hashlib
     import io
     import json
@@ -311,7 +312,12 @@ def _read(stem):
     if meta.get('kind') != KIND or meta.get('npz_sha256') != digest or meta.get('actions') != N_ACTIONS:
         raise ValueError(f'{stem}: not a joint policy + value artifact, or its weights differ from its metadata')
     with np.load(io.BytesIO(raw)) as z:
-        return digest, {k: z[k] for k in z.files}
+        return digest, {k: z[k] for k in z.files}, meta
+
+
+def served_stem(stem):
+    """The value export a policy artifact was trained beside (None: a joint net that carries its own value)."""
+    return _read(str(stem))[2].get('served')
 
 
 def artifact_sha256(stem):
@@ -320,9 +326,10 @@ def artifact_sha256(stem):
 
 @lru_cache(maxsize=4)
 def load(stem):
-    """The artifact's net on the CPU, ready for single-decision serving."""
+    """The artifact's net on the CPU, ready for single-decision serving. A head artifact carries its frozen trunk."""
     import torch
-    net = make_net(torch)
+    layers = HEAD_LAYERS.get(_read(str(stem))[2].get('arch'))
+    net = make_net(torch) if layers is None else make_head(torch, None, layers)
     net.load_state_dict({k: torch.from_numpy(v.copy()) for k, v in _read(str(stem))[1].items()})
     return net.eval()
 

@@ -3,6 +3,8 @@
     plugin:scripts.joint_pv_seats:make_policy_seat:STEM   the policy alone: its best legal move, no search
     plugin:scripts.joint_pv_seats:make_search_seat:STEM   Release 21's search on the checkpoint's two networks
     plugin:scripts.joint_pv_seats:make_search_c01vm_seat:STEM   the same with c01vm kept as the value
+    plugin:scripts.joint_pv_seats:make_search_served_seat:STEM  the release's search and value net (the one the policy
+        artifact names as ``served``), with the policy in u158's two roles
 
 The search seat is Release 21 (``r20_closer_dc`` arm C: closer, leader denial, value discards, trade checks) with two
 swaps: the policy half replaces u158 both as beam proposer and as the first-move prior (weight 0.05, cap 0.15, width 4
@@ -28,7 +30,7 @@ import joint_pv as jp  # noqa: E402
 
 STEM = 'checkpoints/value-c01vm'   # Release 21's value net, whose slot the value half takes
 FACTORIES = {'make_policy_seat': 'policy', 'make_search_seat': 'search',
-             'make_search_c01vm_seat': 'search-c01vm'}
+             'make_search_c01vm_seat': 'search-c01vm', 'make_search_served_seat': 'search-served'}
 
 
 def world_of(view):
@@ -154,15 +156,15 @@ def value_net(stem, dtype='float32'):
     return global_forward(net) if dtype == 'float32' else net
 
 
-def make_search_planner(stem, rng, dtype=None, joint_value=True):
+def make_search_planner(stem, rng, dtype=None, joint_value=True, value=STEM):
     """``dtype`` as ``r20_closer_dc.make_closer_planner``: None is an arena seat (float32, attested)."""
     from catan_ai.arena_tiles import attest
     from scripts.r20_closer_dc import make_closer_planner
     from scripts.vpto_trade_rules import rebind_choose
-    bot = make_closer_planner(STEM, rng, dtype, 'C')
+    bot = make_closer_planner(value, rng, dtype, 'C')
     bot.__class__ = joint_class(type(bot))
     bot.joint_net = jp.load(stem)
-    bot.joint_identity = {**identity(stem), 'value': 'joint' if joint_value else STEM}
+    bot.joint_identity = {**identity(stem), 'value': 'joint' if joint_value else value}
     rebind_choose(bot)
     if joint_value:
         bot.net.inner = value_net(stem, dtype or 'float32')
@@ -177,6 +179,11 @@ def identity(stem) -> dict:
 
 
 def make_planner(kind, stem, rng, dtype=None):
+    if kind == 'search-served':
+        served = jp.served_stem(stem)
+        if served is None:
+            raise ValueError(f'{stem} names no served value net')
+        return make_search_planner(stem, rng, dtype, joint_value=False, value=served)
     if kind.startswith('search'):
         return make_search_planner(stem, rng, dtype, joint_value=kind == 'search')
     bot = PolicyOnly(stem, rng)
@@ -223,3 +230,7 @@ def make_search_seat(*, client, color, seed, arg):
 
 def make_search_c01vm_seat(*, client, color, seed, arg):
     return _seat('search-c01vm', client=client, color=color, seed=seed, arg=arg)
+
+
+def make_search_served_seat(*, client, color, seed, arg):
+    return _seat('search-served', client=client, color=color, seed=seed, arg=arg)

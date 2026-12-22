@@ -164,9 +164,9 @@ def value_rows(np, value_files, starts, sizes, rng, stop):
         pos += n
 
 
-def stream(np, files, order, sizes, starts, value_files, value_starts, value_total, decision_value, group, seed, out,
-           stop):
-    """Producer thread for one epoch: (decisions, end-of-turn rows) per step; None ends the epoch."""
+def stream(np, files, order, sizes, starts, value_files, value_starts, value_total, load, group, seed, out, stop):
+    """Producer thread for one epoch: (decisions, end-of-turn rows) per step; None ends the epoch. ``load(path)`` reads a
+    decision part (``load_part``)."""
     rng = np.random.default_rng(seed)
     cuts = np.linspace(0, value_total, len(sizes) + 1).round().astype(int)
     values = value_rows(np, value_files, value_starts, np.diff(cuts).tolist(), rng, stop) if value_total else None
@@ -174,7 +174,7 @@ def stream(np, files, order, sizes, starts, value_files, value_starts, value_tot
     with concurrent.futures.ThreadPoolExecutor(min(group, 6)) as pool:
         for lo in range(0, len(order), group):
             chosen = [files[i] for i in order[lo:lo + group]]
-            parts = list(pool.map(lambda p: load_part(np, p, decision_value), chosen))
+            parts = list(pool.map(load, chosen))
             for path, d in zip(chosen, parts):
                 d['at'] = starts[str(path)] + np.arange(len(d['label']))
             data = {k: np.concatenate([p[k] for p in parts]) for k in ('x', 'legal', 'label', 'win', 'valued', 'weight', 'at')}
@@ -332,7 +332,7 @@ def main(argv=None):
         mine = slice(epoch, None, args.epochs)   # each value shard belongs to one epoch
         threading.Thread(target=produce, daemon=True, args=(
             np, files, order, sizes, decisions.start, value_files[mine], ends_used.start, sum(value_counts[mine]),
-            args.decision_value, args.group, args.seed + epoch, q, stop)).start()
+            lambda path: load_part(np, path, args.decision_value), args.group, args.seed + epoch, q, stop)).start()
         run_p = run_v = seen = 0.
         for d, ends in batches(q):
             n = len(d['label'])

@@ -199,7 +199,8 @@ def test_a_failed_loader_fails_the_training_run(tmp_path):
     q = queue.Queue(2)
     missing = tmp_path / 'gone.npz'
     threading.Thread(target=train.produce, daemon=True, args=(
-        np, [missing], [0], [8, 2], {str(missing): 0}, [], {}, 0, .02, 3, 0, q, threading.Event())).start()
+        np, [missing], [0], [8, 2], {str(missing): 0}, [], {}, 0,
+        lambda path: train.load_part(np, path, .02), 3, 0, q, threading.Event())).start()
     with pytest.raises(RuntimeError, match='loader failed'):
         next(train.batches(q))
 
@@ -219,7 +220,8 @@ def fake_data(folder, games=6, rows=40):
         legal[:, :5] = True
         np.savez(data / f'{name}.npz', x=rng.random((n, jp.V3_WIDTH + jp.EXTRA)).astype(np.float16),
                  legal=np.packbits(legal, 1), label=rng.integers(0, 5, n).astype(np.int16),
-                 win=rng.integers(0, 2, n).astype(np.uint8), phase=np.full(n, 3, np.int8))
+                 win=rng.integers(0, 2, n).astype(np.uint8), phase=np.full(n, 3, np.int8),
+                 game=np.repeat(np.arange(games), rows), seat=np.zeros(n, np.int8), played=np.zeros(n, np.int16))
         (data / f'{name}.json').write_text(json.dumps({
             'rows': n, 'source': {'replays.jsonl.gz': name}, 'slice': [0, games],
             'output_sha256': extract.file_sha256(data / f'{name}.npz')}))
@@ -240,15 +242,15 @@ def test_every_row_is_streamed_exactly_once(decisions, ends, monkeypatch):
     import threading
 
     import joint_pv_train as train
-    monkeypatch.setattr(train, 'load_part', lambda _np, path, share: {
-        k: np.arange(decisions[path]) for k in ('x', 'legal', 'label', 'win', 'valued', 'weight')})
+    def load(path):
+        return {k: np.arange(decisions[path]) for k in ('x', 'legal', 'label', 'win', 'valued', 'weight')}
     monkeypatch.setattr(train, 'load_value', lambda _np, name: {'y': np.arange(ends[int(name[1:])])})
     files, values = list(range(len(decisions))), [f'v{i}' for i in range(len(ends))]
     used = train.Ledger(np, values, ends)
     for epoch in range(2):
         order, sizes = train.plan(np, decisions, 2, 4, epoch)
         ledger, mine, q = train.Ledger(np, files, decisions), slice(epoch, None, 2), queue.Queue()
-        train.produce(np, files, order, sizes, ledger.start, values[mine], used.start, sum(ends[mine]), 0., 2, epoch, q,
+        train.produce(np, files, order, sizes, ledger.start, values[mine], used.start, sum(ends[mine]), load, 2, epoch, q,
                       threading.Event())
         got = list(train.batches(q))
         assert len(got) == len(sizes) and max(len(d['label']) for d, _ in got) <= 4
@@ -457,3 +459,46 @@ def test_a_frozen_head_leaves_the_served_value_bit_identical(layers):
     changed = x.clone()
     changed[:, jp.V3_WIDTH - 41 + 31] = .1   # a pending offer reaches the head though the served net ignores it
     assert torch.equal(net(changed)[1], value) and not torch.equal(net(changed)[0], net(x)[0])
+
+
+def test_advantage_credits_each_seats_own_decisions():
+    import joint_pv_policy as policy
+    value = np.array([.2, .5, .4, .3, .3])
+    game, seat, win = np.array([1, 1, 1, 1, 2]), np.array([0, 0, 0, 1, 1]), np.array([1, 1, 1, 0, 1])
+    lam = .9
+    a = policy.advantage(np, value, win, game, seat, lam)
+    last = 1 - .4
+    assert a == pytest.approx([.3 + lam * (-.1 + lam * last), -.1 + lam * last, last, 0 - .3, 1 - .3])
+    assert policy.advantage(np, value, win, game, seat, 1.) == pytest.approx(win - value)   # the plain result
+
+
+def test_weights_are_clipped_and_neutral_for_relabelled_moves():
+    import joint_pv_policy as policy
+    adv, same = np.array([0., .2, -.2, 9., -9., 9.]), np.array([1, 1, 1, 1, 1, 0], bool)
+    w = policy.weight(np, adv, .2, same)
+    assert w == pytest.approx([1, np.e, 1 / np.e, policy.CLIP[1], policy.CLIP[0], 1])
+
+
+def test_policy_training_and_export_end_to_end(tmp_path):
+    torch = pytest.importorskip('torch')
+    import json
+
+    import joint_pv_policy as policy
+    served = ROOT / 'checkpoints/value-c01vm'
+    if not Path(f'{served}.npz').exists():
+        pytest.skip('needs the local value export')
+    data, _ = fake_data(tmp_path)
+    common = ['--data', str(data), '--val', 'test-0000', '--served', str(served), '--device', 'cpu', '--batch', '64',
+              '--epochs', '1', '--arch', 'H2']
+    policy.main(['weigh', *common[:2], '--served', str(served), '--device', 'cpu', '--out', str(tmp_path / 'adv')])
+    for name, extra in (('P', []), ('W', ['--weights', str(tmp_path / 'adv')])):
+        policy.main(['train', *common, '--run', str(tmp_path / name), *extra])
+        log = json.loads((tmp_path / name / 'log.json').read_text())
+        assert log['decisions_per_epoch'] == 480 and log['value_tensors_equal']
+        stem = policy.export(tmp_path / name, name, out=tmp_path)
+        net = jp.load(str(stem))
+        x = np.random.default_rng(0).random((4, jp.V3_WIDTH + jp.EXTRA)).astype(np.float32)
+        x[:, jp.V3_WIDTH - 41:] = 0
+        want = jp.logits(jp.make_net(torch, str(served)).eval(), x)[1]
+        assert np.array_equal(jp.logits(net, x)[1], want)   # the served value, bit for bit
+        assert jp.served_stem(str(stem)) == str(served)
