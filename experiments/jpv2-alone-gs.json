@@ -1,0 +1,142 @@
+{
+  "kind": "openhex-arena",
+  "role": "dev",
+  "status": "ready",
+  "max_actions": 5000,
+  "declared": "2026-12-22, after the policies were trained and before any game of either",
+  "analysis": {
+    "alpha": 0.025,
+    "variance_floor": 0.25
+  },
+  "power": {
+    "power": 0.8,
+    "joint_pass_probability": 0.9995,
+    "gates": {
+      "F-alone-p": {
+        "pass_probability": 0.9997,
+        "point_threshold": 0.01083
+      },
+      "F-alone-w": {
+        "pass_probability": 0.9997,
+        "point_threshold": 0.01083
+      }
+    }
+  },
+  "tiles_dtype": "float32",
+  "tiles_accel": true,
+  "limitations": [
+    "One training seed for each policy.",
+    "GoodSettler is the offline approximation (qualified accel build), evaluation only.",
+    "Training data: Release 20 seats of value-data-r20-500k-ultra train-0000..0049 (50,000 games requested, two passes), no exploration."
+  ],
+  "name": "jpv2-alone-gs",
+  "multiplicity": 2,
+  "question": "Is a policy trained on 50,000 recorded games (two passes) clearly better alone than loop 1's 11.0%?",
+  "reported": [
+    {
+      "field": "F-w-minus-p",
+      "candidate": "gs-w",
+      "control": "gs-p"
+    }
+  ],
+  "next_stage": "The policy with more wins here goes into the search; a tie goes to P (scripts/joint_pv_declare.py choose). Stage 2 runs whatever these gates say.",
+  "seeds": [
+    28200000,
+    2048
+  ],
+  "ladder_config": {
+    "victory_points": 10,
+    "discard_limit": 7,
+    "num_players": 4,
+    "robber_mode": "normal",
+    "dice_mode": "random"
+  },
+  "matchups": [
+    {
+      "name": "gs-loop1",
+      "candidate": "plugin:scripts.joint_pv_seats:make_policy_seat:checkpoints/joint-loop1",
+      "opponents": [
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform"
+      ]
+    },
+    {
+      "name": "gs-p",
+      "candidate": "plugin:scripts.joint_pv_seats:make_policy_seat:checkpoints/joint-v2p",
+      "opponents": [
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform"
+      ]
+    },
+    {
+      "name": "gs-w",
+      "candidate": "plugin:scripts.joint_pv_seats:make_policy_seat:checkpoints/joint-v2w",
+      "opponents": [
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform"
+      ]
+    }
+  ],
+  "gates": [
+    {
+      "field": "F-alone-p",
+      "candidate": "gs-p",
+      "control": "gs-loop1",
+      "min_point": null,
+      "min_lcb": 0.0,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.03,
+      "planning_sigma": 0.25,
+      "meaning": "P alone beats loop 1's policy: one-sided LCB > 0"
+    },
+    {
+      "field": "F-alone-w",
+      "candidate": "gs-w",
+      "control": "gs-loop1",
+      "min_point": null,
+      "min_lcb": 0.0,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.03,
+      "planning_sigma": 0.25,
+      "meaning": "W alone beats loop 1's policy: one-sided LCB > 0"
+    }
+  ],
+  "tiles_qualification": {
+    "seed": 28208192,
+    "games": 8,
+    "rule": "every seat: float64 and float32 self-play traces identical on 8 seeds, strict (no near-tie opt-in)"
+  },
+  "goodsettler_accel_runtime": {
+    "binary_sha256": "7602641203b7fe9ce372a3a79c40401eb80a80ae5f6a3f2b1f49024cb6692981",
+    "source_sha256": "1aa679051fced52b59e7b12f898f4224fca43d9b57acc29b896fc991a691b5a8",
+    "purpose": "screen",
+    "qualification": "tools/openhex/goodsettler_accel_qualified.json (PASS, verdict_sha256 278a1ce39fc1bcc8a09aaf2c0bf5980cdf1fbd829e26cee2a80c503047817f7b)"
+  },
+  "artifacts": {
+    "loop1": {
+      "stem": "checkpoints/joint-loop1",
+      "npz_sha256": "0ad46ece8494dda5b2bd93d61e29176d52c3f0f5b8c44dc9c8070962e3f0eb26",
+      "meta_sha256": "ff49b56ae0889794f56fb96d91dd5d1169174fe3bd5b8543bf31646916c2e4dc"
+    },
+    "P": {
+      "stem": "checkpoints/joint-v2p",
+      "npz_sha256": "78f40299af75cf03a47fe5a2930dc7922368ce58237d747762f0bd0456bcf870",
+      "meta_sha256": "d80fbfd90605c4d39f1caf9dcdb00d3d4290680a419d75ffd2a30e2cc376259f"
+    },
+    "W": {
+      "stem": "checkpoints/joint-v2w",
+      "npz_sha256": "e97f2d3cb17623db2e0251396434bc26f872644f6437f1a5d20b206ffd740ffe",
+      "meta_sha256": "bfe7971c1422d5a5d31d34a864c01aafb85f182eae9c34f1fa8b2610985fba32"
+    },
+    "r13": {
+      "stem": "checkpoints/u158",
+      "npz_sha256": "0f60c29f02fcf25a9c4444062bb6394ca7e14bf879ae4e3652a20c18e653c7b4",
+      "meta_sha256": "00453f286a71ed2fb2d01a4b2bac16487a4b6b763ea1414fc328ed5c0092181a"
+    }
+  }
+}

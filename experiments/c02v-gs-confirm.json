@@ -1,0 +1,185 @@
+{
+  "kind": "openhex-arena",
+  "name": "c02v-gs-confirm",
+  "role": "dev",
+  "role_note": "role 'dev' is the arena's mechanism for a gated, admitted, power-checked declaration (tools/openhex/arena.py refuses gates under any other role; scripts/openhex_arena.bind_tiles admits float32 only for it). The stage is a DEV strength screen at the GoodSettler table: fresh seeds disjoint from every declared block, a fixed bar declared before any game, one run, no re-test without a new owner decision.",
+  "status": "ready",
+  "status_note": "Pin-filled after the c02v run (export npz 22a49b7c466c6a29..., meta fbcfd7aaa69fa93d..., pt f03760be3999f766...): checkpoints/value-c02v.meta.json, the value_swap_seat.PINS_V3 entry and artifacts.value_c02v; the waiters are armed only after this commit's Codex PASS. Runs on Ultra (28 workers) from a tmux waiter (qwait-c02vC) that fires only after the c02v training queue has ended: ~/catan-rank/runs/vt-c02v-r3-queue.log holds \"QUEUE DONE vt-c02v\" (or \"QUEUE STOPPED vt-c02v\" after the export line), and then no arena, onpolicy_rows, value_arms or value_decision_gate process runs; and only after the Mini gate (qwait-c02vC-gate) has written GO, after Codex PASS and green CI. Float32 Accelerate, strict trace qualification (no near-tie opt-in). Not run.",
+  "stage": "DEV confirmation screen on fresh seeds (paired OpenHex arena STRENGTH check at the GoodSettler table, accel backend), one arm: Release 21's seat (scripts/r20_closer_dc.py arm C: Release 20's fast v3 seat + closer, denial, belief, stop8, value-net discards) on checkpoints/value-c02v (the cycle-2 value retrain) vs the same seat on checkpoints/value-c01vm (Release 21 as screened in #636 and merged in #647), identical except for the value net, each as one seat against three qualified C++ Accelerate GoodSettler seats",
+  "declared": "2026-12-21, before c02v exists, before any game of this declaration and on seeds no game has used. The gate, power and seeds are fixed now, before the c02v offline gate or F1 result is read; neither result changes them (both are descriptive, Jerry 2026-12-21).",
+  "amendments": [
+    {
+      "date": "2026-12-21",
+      "when": "Written about 21:24 ET, before any game of this declaration, while c02v was still training: no export, offline gate or F1 result existed, so none had been read.",
+      "change": "Both seats move from Release 20's fast seat (plugin:scripts.vpto_perf_v3:make_r16_vp_to_v3_fast_seat) to Release 21's seat (plugin:scripts.r20_closer_dc:make_r20_closer_dc_seat, arm C). The comparison is now Release 21 on value-c02v vs Release 21 on value-c01vm. scripts/r20_closer_dc.SEAT_STEMS and scripts/openhex_arena._swap_seat admit value-c02v for arm C only.",
+      "why": "Release 21 (Release 20 + arm C) merged at main b0af485 (#647) after its screen passed (#636: +1.38 pp, LCB +0.96), so the question is whether c02v improves the current release. Jerry 2026-12-21: \"shouldnt we screen using r21 and new model vs r21?\"",
+      "queue": "The screen now follows the c02v training queue directly and runs before #637 (Jerry 2026-12-21); it was declared to follow #637.",
+      "unchanged": "Seeds (27,000,000 + 7,872 x 4, qualification block 27,031,488-27,031,495), size, gate (LCB > 0, one-sided alpha .05), power (0.8 at +0.7 pp, sigma .248), opponents, backend and matchup names."
+    }
+  ],
+  "decision": "Jerry 2026-12-21 (approved plan, shengji RT recipe): retrain the value net on all data including the R20 tranche (c02v, warm from c01vm), report the offline gate and F1 descriptively, and let a large fresh-seed confirmation vs Release 20 at the 3x accel GS table make the strength decision, with Jerry's bar: LCB > 0 at one-sided alpha .05, sized for power 0.8 at +0.7 pp, sigma .248. Amended the same day, before any game: the comparison is against Release 21 (see amendments).",
+  "arm_choice": "c02v is the only arm (the cycle's one retrain); one hypothesis, no multiplicity. Control is Release 21, whose value net is c01vm, on the same seat, so the screen isolates the cycle-2 value retrain. In this seat the value net also makes the discards (dc) and scores the belief-filled opponent rows, so those uses change net too.",
+  "dev_evidence": {
+    "c01vm-gs-confirm (#630)": "the cycle-1 analogue of this screen: c01vm vs t16v3 on Release 19's fast seat, 7,872 seeds 24,000,000+ x 4 rotations, +0.81 pp (16.92% vs 16.11%), LCB +0.35, PASS (verdict e77baa25...); Release 20 was promoted on it.",
+    "vt3-gs-dev (#628), disclosed": "c01vm vs t16v3 +0.71 pp, LCB -0.47 at alpha .05/3, FAIL on its +1.0 pp bar (stands).",
+    "c01v-gs-dev (#624), disclosed": "c01v (the cycle-1 retrain without aux heads) -0.81 pp, LCB -2.09 pp, FAIL. A retrain is not guaranteed to help; a null result here is plausible.",
+    "offline": "the c02v offline gate (value_v3_gate --candidate-run vs c01vm) and F1 (c01vm -> c02v) are run before this screen and reported descriptively; they do not gate it.",
+    "gs-accel-qualification (#564)": "Binary 7602641203b7fe9c... PASS (tools/openhex/goodsettler_accel_qualified.json, verdict 278a1ce39fc1bcc8...): parity 0/1,024 divergent, equivalence +0.00 pp, TOST 90% CI [-0.51, +0.51] pp; Release 18 (make_r16_vp_to_seat on t15c) won 0.1543 of 4,096 games against 3x accel and against 3x PyTorch GS (seeds 18904096+1024 x 4 rotations).",
+    "combo-r20-gs (#636)": "Release 21's seat (gs-r20-closer-dc, this screen's control) vs Release 20 at this table: +1.38 pp, LCB +0.96, PASS (16,384 seeds 25,000,000+ x 4 rotations)."
+  },
+  "hypothesis": "At the GoodSettler table (3x the qualified accel GS seat), Release 21's seat on value-c02v wins more often than the same seat on c01vm (paired lift > 0, one-sided LCB > 0 at alpha .05). Planned alternative +0.7 pp.",
+  "candidate": "plugin:scripts.r20_closer_dc:make_r20_closer_dc_seat:checkpoints/value-c02v",
+  "control": "plugin:scripts.r20_closer_dc:make_r20_closer_dc_seat:checkpoints/value-c01vm (Release 21; the arena builds it at float32, the ladder daemon at float64)",
+  "policy_identity_note": "Both seats are the same factory (scripts/r20_closer_dc.make_r20_closer_dc_seat, arm C; scripts/openhex_arena CLOSER_V3_MODULE); _swap_seat maps each to base planner_hybrid_158k_d12_ta_value_vh_to_vplace and they differ only in the PINS_V3 stem (value-c02v: arm c02v; value-c01vm: arm c01vm). The closer, denial and stop8 rules never read the value net; the belief fill and dc run on the seat's own net. bind_tiles qualifies each on its own float64/float32 traces, attests its own build and seals the same closer_dc flags for both. Code: origin/main (Release 21) + this PR (declarations, value_stream/F1 reporting, tests, and the arm C stem allowance in r20_closer_dc.SEAT_STEMS and openhex_arena._swap_seat; at pin-fill the c02v meta and PINS_V3 entry; no src/ change, no weights).",
+  "bridge": {
+    "choice": "the qualified C++/Accelerate GoodSettler backend (tools/openhex/goodsettler_accel.py, #481), binary 7602641203b7fe9c... (docs/SCREEN_LAUNCH.md section 4). One backend for both arms; never mixed.",
+    "seat": "plugin:tools.openhex.goodsettler_accel:make:uniform. Results are labelled as against the accel backend of the offline GoodSettler approximation (binary sha256 7602641203b7fe9ce372a3a79c40401eb80a80ae5f6a3f2b1f49024cb6692981), citing the qualification verdict 278a1ce39fc1bcc8... next to this receipt; not the live bot."
+  },
+  "multiplicity": 1,
+  "multiplicity_note": "One hypothesis, one gate: one-sided alpha .05 (analysis.alpha, arena.check_power multiplicity 1).",
+  "seeds": [
+    27000000,
+    7872
+  ],
+  "seed_check": "Rechecked for the amendment after git fetch origin --prune 2026-12-21 21:23 ET: scripts/check_seed_blocks.py 27000000 27031495 --self c02v-gs-confirm.json (658 declared intervals over every remote ref): 0 overlaps, rc 0. The block covers the arena seeds 27,000,000-27,031,487 (7,872 x 4 rotations) and the tiles qualification block 27,031,488-27,031,495. It lies above every declared block including #636 (25,000,000-25,065,543) and #637 (26,000,000-26,065,543), and below the learning loop's reservation 40,000,000-49,999,999 (experiments/loop/seed-plan.json). screen_launch's seeds guard reruns the remote scan at launch.",
+  "tiles_dtype": "float32",
+  "tiles_accel": true,
+  "tiles_qualification": {
+    "seed": 27031488,
+    "games": 8,
+    "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles, run by admission and --admit-only): both Release 21 seats (make_r20_closer_dc_seat on checkpoints/value-c02v and value-c01vm, r20_closer_dc.traces arm C) play 8 seeded native self-play games under float64 NumPy and float32 Accelerate; identical traces or admission refuses (strict: no near-tie opt-in). Each is then built float32 and attested and sealed into admission.tiles. Seeds 27031488-27031495: adjacent to and disjoint from the arena block."
+  },
+  "goodsettler_accel_runtime": {
+    "binary_sha256": "7602641203b7fe9ce372a3a79c40401eb80a80ae5f6a3f2b1f49024cb6692981",
+    "source_sha256": "1aa679051fced52b59e7b12f898f4224fca43d9b57acc29b896fc991a691b5a8",
+    "purpose": "screen",
+    "qualification": "tools/openhex/goodsettler_accel_qualified.json (PASS, verdict_sha256 278a1ce39fc1bcc8a09aaf2c0bf5980cdf1fbd829e26cee2a80c503047817f7b)",
+    "rule": "scripts/openhex_arena.admit_goodsettler_accel: argument 'uniform' only, opponents only; this process's accel runtime must report backend accel-fp32, one thread, Accelerate linked, the declared binary and source sha256 and the pinned GoodSettler source, weights and config, and the binary must have a PASS record, or admission refuses. The identity is sealed as admission.policies[<spec>].goodsettler_accel and checked at every accel position of every game (check_goodsettler_rows)."
+  },
+  "max_actions": 5000,
+  "ladder_config": {
+    "victory_points": 10,
+    "discard_limit": 7,
+    "num_players": 4,
+    "robber_mode": "normal",
+    "dice_mode": "random"
+  },
+  "fields": {
+    "F-gs-c02v": "3x accel GoodSettler (plugin:tools.openhex.goodsettler_accel:make:uniform, qualified binary 7602641203b7fe9c...): gs-c02v vs gs-c01vm, PRIMARY, gated; our seat rotates through all four turn-order positions on every seed."
+  },
+  "artifacts": {
+    "value_c02v": {
+      "stem": "checkpoints/value-c02v",
+      "npz_sha256": "22a49b7c466c6a291b266f43d23d0abbcbe26ab9789a10c4e6ff9f94c32dc888",
+      "meta_sha256": "fbcfd7aaa69fa93d0dba2a74177f9fac257ed75f709b2044162a4c166b9522e7"
+    },
+    "value_c01vm": {
+      "stem": "checkpoints/value-c01vm",
+      "npz_sha256": "4d53cac20f6771eccc898867ff2ba6063ce3d7f3e0cbb646351f3e197e406fdd",
+      "meta_sha256": "f0891a7215a308d4e082e998e8b9cdea3d58b888692eeecaba378816bbcc01d6"
+    },
+    "value": {
+      "stem": "checkpoints/value-t15c",
+      "npz_sha256": "e4781540472d6ea5e830e7102cd00ebe7688455c78af0157fd9269680ebee5a9",
+      "meta_sha256": "745958bcd440dd44420fc6a1c473c6c46c57ec639027918ef41413d1e0a77a96"
+    },
+    "r13": {
+      "stem": "checkpoints/u158",
+      "npz_sha256": "0f60c29f02fcf25a9c4444062bb6394ca7e14bf879ae4e3652a20c18e653c7b4",
+      "meta_sha256": "00453f286a71ed2fb2d01a4b2bac16487a4b6b763ea1414fc328ed5c0092181a"
+    }
+  },
+  "matchups": [
+    {
+      "name": "gs-c02v",
+      "candidate": "plugin:scripts.r20_closer_dc:make_r20_closer_dc_seat:checkpoints/value-c02v",
+      "opponents": [
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform"
+      ]
+    },
+    {
+      "name": "gs-c01vm",
+      "candidate": "plugin:scripts.r20_closer_dc:make_r20_closer_dc_seat:checkpoints/value-c01vm",
+      "opponents": [
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform"
+      ]
+    }
+  ],
+  "analysis": {
+    "alpha": 0.05,
+    "variance_floor": 0.25
+  },
+  "pairing": "scripts/openhex_arena.py --verdict: seed-clustered paired normal (gs-c02v vs gs-c01vm), one-sided alpha .05, SD floor .25, identical seeds, lineups, source and backend; clean tree required (gate_eligible)",
+  "gates": [
+    {
+      "field": "F-gs-c02v",
+      "candidate": "gs-c02v",
+      "control": "gs-c01vm",
+      "min_lcb": 0.0,
+      "min_point": 0.0,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.007,
+      "planning_sigma": 0.248,
+      "meaning": "C02V CONFIRMATION GATE (R21 seat on value-c02v vs on c01vm) in F-gs-c02v: paired point > 0 and paired LCB > 0 at one-sided alpha .05, 0 rejected actions, per-decision p95 <= 2 s. No +1.0 pp point bar (Jerry's bar: LCB > 0)."
+    }
+  ],
+  "min_point_note": "min_point 0.0 is the arena's point leg (verdict: point >= min_point; check_power passes it to catan_ai.power as minimum_paired_win_lift). Jerry's bar is LCB > 0 with no +1.0 pp point bar, so it is set to 0.0 rather than a positive bar. It never binds: LCB > 0 implies point > LCB > 0, so the gate is exactly \"point > 0 and LCB > 0\". 0.0 (not null, which check_power reads as -1.0) keeps the point leg visible in the verdict's checks.",
+  "bar_justification": "Declared 2026-12-21 before c02v exists and before any game on these seeds. Jerry's bar for this confirmation: LCB > 0 at one-sided alpha .05 (the #630 bar), paid for in games (power 0.8 at +0.7 pp). Fixed now and never changed after any result.",
+  "reported": [],
+  "win_share_report": {
+    "rule": "Reported for both arms (gs-c02v, gs-c01vm), descriptive only, never gating: the raw win share of our seat over all 31,488 games of the arm with (i) a seed-clustered 95% normal CI (per-seed mean over the 4 rotations, SD over the 7,872 seeds) and (ii) a Wilson 95% interval over games, each set beside Jerry's 25% upload bar. Computed from the sealed receipts' per_game rows (winner == our seat; truncated games count as non-wins and are counted separately).",
+    "upload_bar": 0.25,
+    "claim_rule": "Any statement about the 25% bar names the accel backend and binary 7602641203b7fe9c... and cites the qualification verdict 278a1ce39fc1bcc8... next to this receipt (docs/SCREEN_LAUNCH.md section 4). This is a DEV measurement against the offline approximation, not an upload decision."
+  },
+  "gate_rule": "c02v CONFIRMS iff verdict.gates['F-gs-c02v'].pass (equivalently the overall verdict, one gate). The paired point and its two-sided 90% interval are reported beside the gate. This screen's games are never pooled with any other screen. The win-share report never gates. Fixed now, never changed after any result. One run; no re-test without a new owner decision.",
+  "power": {
+    "power": 0.8,
+    "alternative_effect": 0.007,
+    "planning_sigma": 0.248,
+    "gates": {
+      "F-gs-c02v": {
+        "alternative": 0.007,
+        "planning_sigma": 0.248,
+        "pass_probability_at_7872": 0.8013,
+        "pass_probability_at_+0.005": 0.552,
+        "pass_probability_at_+0.010": 0.9725,
+        "pass_probability_at_zero": 0.0486,
+        "point_threshold_at_7872": 0.00463
+      }
+    },
+    "pass_probability_at_alternative": 0.8013,
+    "pass_probability_at_alternative_sigma_0.236": 0.8131,
+    "pass_probability_at_alternative_sigma_0.30": 0.6647,
+    "required_seeds_for_0.8_at_alternative": 7844,
+    "sizing": "7,872 seeds (123 x 64, the smallest multiple of 64 at or above the exact minimum). At one-sided alpha .05 the LCB binds: point threshold 1.645 x .25 / sqrt(7872) = +0.463 pp (the arena's 0.25 SD floor sets the margin because sigma .248 < .25; sigma .248 still governs sampling). Pass probability 0.8013 at +0.7 pp, sigma .248 (catan_ai.power.family_pass_probability and tools/openhex/arena.check_power agree). The exact minimum for 0.8 is 7,844 seeds (0.80003; 7,843 give 0.79999); 7,808 (122 x 64) give 0.798 and check_power refuses them. 2 matchups x 7,872 x 4 rotations = 62,976 games.",
+    "alternative_source": "+0.7 pp: the planned alternative Jerry set for this confirmation (2026-12-21), the size of the cycle-1 retrain's lifts at this table (#628 +0.71 pp, #630 +0.81 pp). It is the effect the screen is sized to resolve, not a bar.",
+    "planning_sigma_source": "0.248: the paired per-seed SD measured on c01v-gs-dev (#624) at this table, as #627/#628/#630 declared (Jerry 2026-12-21 named it). The arena's 0.25 floor still sets the LCB threshold.",
+    "method": "catan_ai.power.family_pass_probability, paired_normal, one gate, multiplicity 1 (alpha .05), gate {minimum_paired_win_lift 0.0, minimum_paired_lcb 0.0} at true lift 0.007, sigma 0.248, variance floor .25; enforced at admission by tools/openhex/arena.check_power"
+  },
+  "precision": "float32 on Apple Accelerate in both our seats: the encoder-v3 value net (c02v or c01vm) on the native kernel catan_ai._tiles_accel_v3, the P1 placement net on catan_ai._tiles_accel, including the vplace rollout batches and the trade-answer, trade-offer and discard value batches. Bound by this declaration (tiles_dtype/tiles_accel), qualified by the matched trace control for both plugin seats and attested in admission and each worker. The Release 13 joint policy prior (torch) is unchanged. The GoodSettler seats run the qualified accel-fp32 forward (one thread). Candidate and control share precision and backend.",
+  "transfer_check": "Arena results are OpenHex-bridge results against the accel backend of the offline GoodSettler approximation; no native or live-bot transfer check is run by this declaration. Whether one is needed is Jerry's call.",
+  "admission": {
+    "enforced_by": "scripts/openhex_arena.py -> bind_tiles, admit_goodsettler_accel, then tools/openhex/arena.admit on the lineups without the GoodSettler opponents (rc 2 on refusal)",
+    "checks": "artifacts.value_c02v matches checkpoints/value-c02v and artifacts.value_c01vm matches checkpoints/value-c01vm (each also value_swap_seat.PINS_V3, including the meta pt_sha256), artifacts.value matches checkpoints/value-t15c (installed for cython_run's bind) and artifacts.r13 matches checkpoints/u158; both seats build planner_hybrid_158k_d12 through devcard_planner.make (TA=value, VH arm to, ValuePlacementMixin), recomposed by vpto_perf_v3.fast_class with r20_closer_dc.CloserDCMixin (arm C) in front, and _swap_seat admits only the stems of r20_closer_dc.SEAT_STEMS; the v3 kernel is sealed; the accel GoodSettler seat is admitted only as in goodsettler_accel_runtime; the seed count reaches power.power at the gate; bind_tiles qualifies and attests both seats.",
+    "admit_only": "CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_arena.py --admit-only experiments/c02v-gs-confirm.json",
+    "launch": "Two waiters, armed only after the pin-fill commit's Codex PASS and green CI. (1) Ultra tmux qwait-c02vC (~/.cache/catan-screen-launch/c02v-gs-confirm/qwait-c02vC-r21.sh, outside the tree): waits until ~/catan-rank/runs/vt-c02v-r3-queue.log holds \"QUEUE DONE vt-c02v\", or \"QUEUE STOPPED vt-c02v\" after its export line (it never touches that queue or its tree), then until no arena, onpolicy_rows, value_arms or value_decision_gate process runs; requires the screen tree ~/Projects/screen-c02vC (detached at the PASS head); installs the local c02v export (~/catan-rank/runs/vt-nets/value-c02v.{npz,meta.json}, sha-verified against PINS_V3) into its checkpoints/ and runs prepare_screen_clone --from ~/Projects/screen-c01vmC (copies and sha-verifies the other pinned npz); writes READY and blocks for GO/NOGO. (2) Mini tmux qwait-c02vC-gate: after READY, in a clean tree at the PASS head, requires the fresh PR head == the PASS head and every CI check green, then runs scripts/screen_launch.py guards --main <reviewed main> --contract <reviewed CONTRACT sha16> (head, clean, pr-head, holds, latest Codex verdict a PASS naming the head, fetch, main-contract, seeds; artifacts/peers/ram/admit are Ultra checks); all ok writes GO (head, main, contract) on Ultra, any refusal or drift writes NOGO and Ultra stops with no game. (3) On GO, Ultra runs screen_launch.py guards --main <GO main> --contract <GO contract> --min-ram-gb 40 --skip pr-head --skip verdict --skip admit, then, under a memory/disk guard (host), cython_run -- env CATAN_TILES_ACCEL=1 <uv python> scripts/openhex_arena.py (config) experiments/c02v-gs-confirm.json --out runs/c02v-gs-confirm-v1 --workers 28 --quiet at nice 10 with single-thread math, then the verdict below.",
+    "verdict": "python scripts/openhex_arena.py --verdict experiments/c02v-gs-confirm.json runs/c02v-gs-confirm-v1 --out runs/c02v-gs-confirm-v1/verdict.json",
+    "local_install": "the launching tree needs checkpoints/u158, value-t15c, value-c01vm, value-c02v (sha-verified against the pins), value_tiles_va_t12s, value_tiles_va_p1 and value_tiles_va_t9 (npz + meta), the v3 kernel built in place (cython_run builds it), the local OpenHex reference (runs/external/openhex), the GoodSettler install (runs/external/good-settler) and the accel build in runs/goodsettler-accel-v1 (binary_sha256 7602641203b7fe9c...), or admission refuses.",
+    "host": "Ultra (30 cores, 96 GB), tmux qwait-c02vC, nice 10, 28 workers, only after the c02v training queue has ended and no arena, data-gen or value-training process runs (screen_launch's peers guard also refuses any arena or train_*.py process). Memory/disk guard (outside the launcher, scoped to its process tree): every 30 s it reads the memory pressure level, swap and free disk; on level >= 4, swap growth > 6 GB above the pre-run baseline or free disk < 25 GB it stops the tree rooted at the launcher's PID (literal PIDs, children first, SIGTERM) and logs why. Worker count does not change seeds or games."
+  },
+  "source": "Runs from a clean checkout of the commit carrying this declaration (gate_eligible requires a clean tree).",
+  "latency": {
+    "gate": "per-decision p95 <= 2000 ms for the gated candidate (arena.verdict)",
+    "reference": "combo-r20-gs (#636), Release 21's seat at the accel GS table on Ultra x 28: 33.4 ms p95 per decision, 0 rejected. c02v has the same architecture and tensor shapes as c01vm."
+  },
+  "cost": "2 matchups x 7,872 seeds x 4 rotations = 62,976 games.",
+  "runtime": "Ultra x 28 workers, matchups back to back: 62,976 games, about 2 h 15 min at #636's rate (327,680 games in 11 h 46 min). Receipts about 1.7 GB per matchup.",
+  "limitations": "GoodSettler here is the accel backend of the offline approximation, not the live bot. Only the value net differs; the rest is Release 21's code scored by each arm's own net. The gate has no point bar, so a PASS shows a positive lift, not a lift of any particular size; at +0.7 pp the screen passes with probability about 0.80, and at +0.5 pp about 0.55.",
+  "consequence": "PASS: c02v is a confirmed positive GS-table lift over Release 21 on fresh seeds (promotion is Jerry's call). FAIL: recorded as a result; c02v is not served; no re-test without a new owner decision.",
+  "note": "Predeclared 2026-12-21 before c02v exists and before any game on these seeds. Amended 2026-12-21 (Release 21 seats), still before any game."
+}

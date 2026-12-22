@@ -111,7 +111,7 @@ HEAD_BEAM_FACTORIES = ('make_r20_head_full_cal_seat', 'make_r20_head_full_raw_se
 # its two halves. Each seat is qualified on its own traces and seals the artifact it loaded. The argument is a
 # ``joint_pv_export`` stem, pinned by the declaration's ``artifacts`` (never a value_swap_seat.PINS_V3 stem).
 JOINT_MODULE = 'plugin:scripts.joint_pv_seats:'
-JOINT_FACTORIES = ('make_policy_seat', 'make_search_seat', 'make_search_c01vm_seat')
+JOINT_FACTORIES = ('make_policy_seat', 'make_search_seat', 'make_search_c01vm_seat', 'make_search_served_seat')
 JOINT_STEMS = 'checkpoints/joint-'
 FAST_SEATS = {FAST_V3_MODULE: FAST_V3_FACTORY, RECORD_V3_MODULE: RECORD_V3_FACTORY, HEAD_V3_MODULE: HEAD_V3_FACTORY,
               TRADE_V3_MODULE: TRADE_V3_FACTORIES, HEAD_BEAM_MODULE: HEAD_BEAM_FACTORIES,
@@ -187,9 +187,10 @@ def _swap_seat(spec: str) -> tuple[str, str] | None:
         if (factory != allowed if isinstance(allowed, str) else factory not in allowed) or stem not in PINS_V3:
             raise AdmissionRefused(f'{spec}: unknown fast v3 seat')
         if module == CLOSER_V3_MODULE:
-            from scripts.r20_closer_dc import STEM
-            if stem != STEM:
-                raise AdmissionRefused(f'{spec}: the closer/dc seats serve Release 20 ({STEM}) only')
+            from scripts.r20_closer_dc import SEAT_STEMS
+            allowed = SEAT_STEMS[_closer_arm(spec)]
+            if stem not in allowed:
+                raise AdmissionRefused(f'{spec}: this closer/dc arm serves {allowed} only')
         return stem, FACTORY_BASES['make_r16_vp_to_v3_seat']
     if not spec.startswith(SWAP_MODULE):
         return None
@@ -324,6 +325,10 @@ def _near_tie_policy(q: dict, games: int) -> tuple[float, int]:
 def near_tie(policy: str, seed: int, tolerance: float) -> dict:
     """The first-divergence near-tie record of a fast v3 seat (``tiles_near_tie.near_tie``) on qualification ``seed``."""
     from scripts.tiles_near_tie import near_tie as probe
+    if _joint(policy):
+        import functools
+        from scripts.joint_pv_seats import make_planner as make_joint_planner
+        return probe(_swap_seat(policy)[0], seed, tolerance, make=functools.partial(make_joint_planner, _joint(policy)))
     if _head_v3(policy):
         from scripts.vpto_head_prior import make_head_planner
         return probe(_swap_seat(policy)[0], seed, tolerance, make=make_head_planner)

@@ -19,17 +19,21 @@ A frozen bot that, within 2 s per decision on one core:
 Target: first quarter of 2027. The number is deliberately unreasonable; the
 bars below are the honest steps toward it.
 
-## Next steps after Release 21 (2026-12-21)
+## Next steps after Release 22 (2026-12-22)
 
-Release 21 (Release 20 + combo arm C; [CONTRACT](CONTRACT.md), [Release 21](AI_POLICIES.md#release-21)) is the current
-production release. It wins 18.2% at the 3× accel GoodSettler table (+1.38 pp over Release 20, LCB +0.96, #636), still
-well short of the 25% bar for an OpenHex upload. New candidates should use Release 21 as their control.
+Release 22 (Release 21 on the c02v value net; [CONTRACT](CONTRACT.md), [Release 22](AI_POLICIES.md#release-22)) is the
+current production release. It wins 18.6% at the 3× accel GoodSettler table (+0.77 pp over Release 21, LCB +0.30, #639),
+still well short of the 25% bar for an OpenHex upload. New candidates should use Release 22 as their control.
 
-1. **Screens already declared against Release 20** (r20-vpure #637, c02v #639) keep their declared control. Neither
-   includes arm C, so a PASS does not show the change helps Release 21: test the combination before promoting it.
-2. **Keep u158.** Release 20 without it lost 1.19 pp (LCB −1.51) and failed its −0.5 pp non-inferiority gate (#636).
-3. The Release 20 list below still stands: the joint value + prior update, iterated data generation, and the
-   GoodSettler-gap diagnostics.
+1. **Screens declared against an earlier release** keep their declared control: r20-vpure (#637, Release 20) and the
+   u158 ablation (#649, Release 21). Their results describe that release, not Release 22: test a change on
+   Release 22 before promoting it.
+2. **Keep u158 for now.** Release 20 without it lost 1.19 pp (LCB −1.51) and failed its −0.5 pp non-inferiority gate
+   (#636). #649 asks which of its two jobs matters.
+3. **Repeat the value cycle.** Two retrains on newer on-policy games have now each confirmed a gain (c01vm +0.81 pp,
+   c02v +0.77 pp).
+4. The Release 20 list below still stands where it is open: the joint value + prior update and the GoodSettler-gap
+   diagnostics.
 
 ## Next steps after Release 20 (2026-12-19)
 

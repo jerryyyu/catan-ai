@@ -95,7 +95,7 @@ changed:** the default ladder seat stays `--release r14` and `catanai-r14` keeps
 Releases 15–20, and adding or renaming a ladder bot needs Jerry's separate approval. Rollback is `--release r19`. Solo
 games stay on Release 13. See [Release 20](AI_POLICIES.md#release-20).
 
-**Current production release: Release 21** (owner promotion 2026-12-21, on the combo screen #636). Release 21 is Release
+Release 21 (previous production release; owner promotion 2026-12-21, on the combo screen #636). Release 21 is Release
 20 plus arm C of that screen (`scripts/r20_closer_dc.py`, #635): an exact own-turn win search at 7+ true points, no trades
 with a public leader, expected development cards in opponent-perspective value rows, no own offers at 8+ public points,
 and value-net discards. No new weights. Against Release 20 at the 3× accel GoodSettler table on 16,384 fresh seeds × 4
@@ -105,6 +105,17 @@ separate confirmation. It is served by `scripts/openhex_daemon.py --release r21`
 float64). **The OpenHex ladder is not changed:** the default ladder seat stays `--release r14` and `catanai-r14` keeps
 playing; no bot is registered for Releases 15–21, and adding or renaming a ladder bot needs Jerry's separate approval.
 Rollback is `--release r20`. Solo games stay on Release 13. See [Release 21](AI_POLICIES.md#release-21).
+
+**Current production release: Release 22** (owner promotion 2026-12-22, on the confirmation PASS #639). Release 22 is
+Release 21 with only its value net changed: the local c02v export (`scripts/value_swap_seat.PINS_V3`, npz 22a49b7c…;
+never committed) in place of c01vm at every value-net use. c02v is c01vm trained one more epoch with Release 20's
+500k-game data set added. Against Release 21 at the 3× accel GoodSettler table on 7,872 fresh seeds × 4 rotations: 18.57% vs 17.80%,
+**+0.77 pp, LCB +0.30** (bar LCB > 0 at one-sided α .05); p95 34.6 ms at float32; 0 rejected actions, crashes or
+truncations (verdict sha256 b4f6c1b6…). Strength was not measured at float64, on live OpenHex or against catanrl. It is
+served by `scripts/openhex_daemon.py --release r22` (opt-in, non-strict counted bridge, float64). **The OpenHex ladder is
+not changed:** the default ladder seat stays `--release r14` and `catanai-r14` keeps playing; no bot is registered for
+Releases 15–22, and adding or renaming a ladder bot needs Jerry's separate approval. Rollback is `--release r21`. Solo
+games stay on Release 13. See [Release 22](AI_POLICIES.md#release-22).
 
 ## Previous solo default
 

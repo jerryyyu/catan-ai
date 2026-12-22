@@ -32,7 +32,8 @@ Release 19 (docs/AI_POLICIES.md#release-19): the Release 18 seat with the encode
 (docs/AI_POLICIES.md#release-20): the Release 19 seat with the encoder-v3 value net c01vm (``PINS_V3``) in place of
 t16v3. ``--release r21`` plays Release 21 (docs/AI_POLICIES.md#release-21): the Release 20 seat with the endgame
 closer, leader denial, belief-filled opponent cards, no own offers at 8+ public points and value-net discards
-(``scripts.r20_closer_dc``, arm C; ``LADDER_CLOSER_ARM``). All seven are opt-in until their ladder bots are
+(``scripts.r20_closer_dc``, arm C; ``LADDER_CLOSER_ARM``). ``--release r22`` plays Release 22
+(docs/AI_POLICIES.md#release-22): the Release 21 seat with the value net c02v in place of c01vm. All eight are opt-in until their ladder bots are
 registered. ``--release r13`` / ``t9`` are the rollback seats (snapshot bridge). ``--policy NAME`` instead plays any policy on the snapshot bridge, with
 ``--count-cards`` opting it into counting, as before.
 
@@ -63,6 +64,7 @@ MODES = {'1v1': 2, '3p': 3, '4p': 4}
 # for rollback. A release in LADDER_VALUE_SWAP builds its policy per game as that policy with only its actions-phase
 # value net replaced by the pinned local export (scripts/value_swap_seat.PINS; local, never committed).
 LADDER_SEATS = {
+    'r22': (R14_POLICY, True),                # Release 22: Release 21 on the encoder-v3 value net c02v, non-strict counted
     'r21': (R14_POLICY, True),                # Release 21: Release 20 + closer/denial/belief/stop8/dc, non-strict counted
     'r20': (R14_POLICY, True),                # Release 20: Release 19 on the encoder-v3 value net c01vm, non-strict counted
     'r19': (R14_POLICY, True),                # Release 19: Release 18 on the encoder-v3 value net t16v3, non-strict counted
@@ -78,7 +80,7 @@ LADDER_RELEASE = 'r14'
 LADDER_VALUE_SWAP = {'r15': 'checkpoints/value-t15c', 'r16': 'checkpoints/value-t15c',
                      'r16vp': 'checkpoints/value-t15c', 'r18': 'checkpoints/value-t15c',
                      'r19': 'checkpoints/value-t16v3', 'r20': 'checkpoints/value-c01vm',
-                     'r21': 'checkpoints/value-c01vm'}
+                     'r21': 'checkpoints/value-c01vm', 'r22': 'checkpoints/value-c02v'}
 # The value_swap_seat base a value-swap release builds on, when not R14_BASE: Release 16 is the Release 15 planner with
 # trade_answers_r15.TradeAnswerMixin (arm 'value') in front, the base of the screened seat make_r15_ta_value_seat.
 # R16-VP is that Release 16 planner with value_placement.ValuePlacementMixin in front, the base of the screened seat
@@ -88,14 +90,16 @@ LADDER_VALUE_SWAP = {'r15': 'checkpoints/value-t15c', 'r16': 'checkpoints/value-
 # make_r16_vp_to_v3_seat: value_swap_seat._build binds the v3 net (tiles_value_v3.bind_planner) at every value-net use.
 # Release 20 is the same base on the encoder-v3 stem c01vm (PINS_V3): only the value net differs from Release 19.
 # Release 21 is Release 20's stem and base, plus LADDER_CLOSER_ARM below.
+# Release 22 is Release 21 on the encoder-v3 stem c02v (PINS_V3): only the value net differs.
 LADDER_SWAP_BASE = {'r16': 'planner_hybrid_158k_d12_ta_value', 'r16vp': 'planner_hybrid_158k_d12_ta_value_vplace',
                     'r18': 'planner_hybrid_158k_d12_ta_value_vh_to_vplace',
                     'r19': 'planner_hybrid_158k_d12_ta_value_vh_to_vplace',
                     'r20': 'planner_hybrid_158k_d12_ta_value_vh_to_vplace',
-                    'r21': 'planner_hybrid_158k_d12_ta_value_vh_to_vplace'}
-# The r20_closer_dc arm a release adds to its value-swap seat: r21 is arm C (closer + denial + belief + stop8 + dc), the
+                    'r21': 'planner_hybrid_158k_d12_ta_value_vh_to_vplace',
+                    'r22': 'planner_hybrid_158k_d12_ta_value_vh_to_vplace'}
+# The r20_closer_dc arm a release adds to its value-swap seat: r21 and r22 are arm C (closer + denial + belief + stop8 + dc), the
 # screened seat make_r20_closer_dc_seat. Its planner is the fast build of that base (vpto_perf_v3.make_fast_planner).
-LADDER_CLOSER_ARM = {'r21': 'C'}
+LADDER_CLOSER_ARM = {'r21': 'C', 'r22': 'C'}
 
 
 def seat_factory(release: str | None):
@@ -105,7 +109,7 @@ def seat_factory(release: str | None):
     ``make_r16_vplace_seat`` for r16vp on its value-placement base, ``make_r16_vp_to_seat`` for r18 on its stacked
     base, ``make_r16_vp_to_v3_seat`` for r19 on the same base with the v3 stem t16v3, and for r20 with the v3 stem
     c01vm). No arena dtype is bound on the ladder, so it builds float64 like ``make_policy``. A release in
-    ``LADDER_CLOSER_ARM`` (r21) builds ``r20_closer_dc.make_closer_planner(stem, random.Random(seed), 'float64', arm)``
+    ``LADDER_CLOSER_ARM`` (r21, r22) builds ``r20_closer_dc.make_closer_planner(stem, random.Random(seed), 'float64', arm)``
     instead: the screened seat ``make_r20_closer_dc_seat``'s planner at float64 (the arena binds float32)."""
     stem = LADDER_VALUE_SWAP.get(release)
     if stem is None:
@@ -119,10 +123,10 @@ def seat_factory(release: str | None):
         raise ValueError(f'{release}: unknown value-swap base {base!r}')
     arm = LADDER_CLOSER_ARM.get(release)
     if arm is not None:
-        from scripts.r20_closer_dc import STEM, make_closer_planner
+        from scripts.r20_closer_dc import SEAT_STEMS, make_closer_planner
         from scripts.value_swap_seat import FACTORY_BASES
-        if (stem, base) != (STEM, FACTORY_BASES['make_r16_vp_to_v3_seat']):
-            raise ValueError(f'{release}: the closer arms extend Release 20 only; re-declare the seat')
+        if stem not in SEAT_STEMS[arm] or base != FACTORY_BASES['make_r16_vp_to_v3_seat']:
+            raise ValueError(f'{release}: closer arm {arm} was not screened on {stem}, {base}; re-declare the seat')
 
         def closer_factory(derived_seed):
             return make_closer_planner(stem, random.Random(derived_seed), 'float64', arm)
