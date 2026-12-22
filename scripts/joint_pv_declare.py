@@ -96,6 +96,10 @@ def search(key, both):
     out['tiles_qualification'].update(near_tie={'tolerance': 1e-6, 'max_games': 1}, rule=(
         'float64 and float32 self-play traces on 8 seeds; a differing seed is accepted only as a rounding tie between '
         'trade offers within 1e-6 P(win) in both precisions, at most one game (scripts/tiles_near_tie.py)'))
+    out['strict_preflight'] = (
+        'Before the opt-in, at b560f1be: the strict check of jpv2-search-p-gs FAILED, float32 and float64 traces of '
+        'the P search seat differed on 1 of 8 seeds (28252772), first at decision 507. jpv2-search-w-gs had not '
+        'finished its strict check when both opted in.')
     return out
 
 

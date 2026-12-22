@@ -105,5 +105,6 @@
       "npz_sha256": "0f60c29f02fcf25a9c4444062bb6394ca7e14bf879ae4e3652a20c18e653c7b4",
       "meta_sha256": "00453f286a71ed2fb2d01a4b2bac16487a4b6b763ea1414fc328ed5c0092181a"
     }
-  }
+  },
+  "strict_preflight": "Before the opt-in, at b560f1be: the strict check of jpv2-search-p-gs FAILED, float32 and float64 traces of the P search seat differed on 1 of 8 seeds (28252772), first at decision 507. jpv2-search-w-gs had not finished its strict check when both opted in."
 }

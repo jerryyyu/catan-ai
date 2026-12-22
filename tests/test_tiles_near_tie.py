@@ -5,7 +5,7 @@ scripts/tiles_near_tie.near_tie / judge; rule to-offer-near-tie-v1).
 * opted in, a differing seed passes only when the probe accepts its first divergence, and the record is sealed;
 * a real divergence (a flipped term >= 1e-6 in either precision) refuses; more differing seeds than the cap refuse;
 * the judge accepts an exact tie and the seed-19704098 case (c01v-gs-dev's first preflight) and refuses a real gap;
-* only c01v-gs-dev opts in among the committed declarations."""
+* only c01v-gs-dev and loop v2's two search declarations opt in, the latter at 1e-6 and one of eight games."""
 import json
 from pathlib import Path
 import sys
@@ -143,7 +143,11 @@ def test_judge_refuses_a_build_against_an_offer_in_both_directions(move):
     assert mirrored['accepted']
 
 
-def test_only_c01v_opts_in():
-    opted = sorted(p.name for p in (ROOT / 'experiments').glob('*.json')
-                   if 'near_tie' in (json.loads(p.read_text()).get('tiles_qualification') or {}))
-    assert opted == ['c01v-gs-dev.json']
+def test_only_the_reviewed_declarations_opt_in():
+    opted = {p.name: json.loads(p.read_text())['tiles_qualification'] for p in (ROOT / 'experiments').glob('*.json')
+             if 'near_tie' in (json.loads(p.read_text()).get('tiles_qualification') or {})}
+    search = ['jpv2-search-p-gs.json', 'jpv2-search-w-gs.json']
+    assert sorted(opted) == ['c01v-gs-dev.json', *search]   # stage 1, jpv2-alone-gs, stays strict
+    for name in search:
+        assert opted[name]['games'] == 8 and opted[name]['near_tie'] == {'tolerance': 1e-6, 'max_games': 1}
+        assert cli._near_tie_policy(opted[name], 8) == (1e-6, 1)
