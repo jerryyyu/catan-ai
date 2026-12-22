@@ -111,11 +111,11 @@ HEAD_BEAM_FACTORIES = ('make_r20_head_full_cal_seat', 'make_r20_head_full_raw_se
 # its two halves. Each seat is qualified on its own traces and seals the artifact it loaded. The argument is a
 # ``joint_pv_export`` stem, pinned by the declaration's ``artifacts`` (never a value_swap_seat.PINS_V3 stem).
 JOINT_MODULE = 'plugin:scripts.joint_pv_seats:'
-JOINT_FACTORIES = ('make_policy_seat', 'make_search_seat')
+JOINT_FACTORIES = ('make_policy_seat', 'make_search_seat', 'make_search_c01vm_seat')
 JOINT_STEMS = 'checkpoints/joint-'
 FAST_SEATS = {FAST_V3_MODULE: FAST_V3_FACTORY, RECORD_V3_MODULE: RECORD_V3_FACTORY, HEAD_V3_MODULE: HEAD_V3_FACTORY,
               TRADE_V3_MODULE: TRADE_V3_FACTORIES, HEAD_BEAM_MODULE: HEAD_BEAM_FACTORIES,
-              CLOSER_V3_MODULE: CLOSER_V3_FACTORIES}
+              CLOSER_V3_MODULE: CLOSER_V3_FACTORIES, JOINT_MODULE: JOINT_FACTORIES}
 
 
 def _fast_v3(spec: str) -> bool:
@@ -164,7 +164,7 @@ def _closer_arm(spec: str) -> str | None:
 
 
 def _joint(spec: str) -> str | None:
-    """'policy' or 'search' for a joint policy + value seat spec; None for any other spec."""
+    """'policy', 'search' or 'search-c01vm' for a joint policy + value seat spec; None for any other spec."""
     if not spec.startswith(JOINT_MODULE):
         return None
     from scripts.joint_pv_seats import FACTORIES
@@ -293,7 +293,7 @@ def _accel_binary_v3(seats: list[str]) -> dict:
     """The verified encoder-v3 kernel identity when a seat serves an encoder-v3 net (``value_swap_seat.PINS_V3``)."""
     stems = [swap[0] for swap in map(_swap_seat, seats) if swap]
     from scripts.value_swap_seat import PINS_V3, native_kernel_v3
-    if not any(stem in PINS_V3 for stem in stems) and not any(_joint(seat) == 'search' for seat in seats):
+    if not any(stem in PINS_V3 for stem in stems) and not any((_joint(seat) or '').startswith('search') for seat in seats):
         return {}
     kernel = native_kernel_v3()
     if kernel is None:

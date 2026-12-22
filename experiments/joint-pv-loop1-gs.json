@@ -1,0 +1,161 @@
+{
+  "kind": "openhex-arena",
+  "name": "joint-pv-loop1-gs",
+  "role": "dev",
+  "status": "ready",
+  "stage": "DEV prototype on the Mini: one turn of joint policy + value expert iteration at the GoodSettler table.",
+  "declared": "2026-12-21, before any evaluation game of the network. Replaces experiments/joint-pv-loop1.json (Codex HOLD @ce1ea7ea), which never played a game; fresh seeds.",
+  "questions": {
+    "1 policy strength": "gs-policy, the joint policy with no search. Descriptive win share, no gate.",
+    "2 search gain": "F-search-gain: the same network with search minus without.",
+    "3 loop turn": "F-loop-turn: the jointly trained pair inside Release 21's search minus Release 21."
+  },
+  "reading": "Each gate is read on its own. The overall verdict is PASS only if both pass. Partial receipts are progress, never a result.",
+  "matchups": [
+    {
+      "name": "gs-policy",
+      "candidate": "plugin:scripts.joint_pv_seats:make_policy_seat:checkpoints/joint-loop1",
+      "opponents": [
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform"
+      ]
+    },
+    {
+      "name": "gs-search",
+      "candidate": "plugin:scripts.joint_pv_seats:make_search_seat:checkpoints/joint-loop1",
+      "opponents": [
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform"
+      ]
+    },
+    {
+      "name": "gs-search-c01vm",
+      "candidate": "plugin:scripts.joint_pv_seats:make_search_c01vm_seat:checkpoints/joint-loop1",
+      "opponents": [
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform"
+      ]
+    },
+    {
+      "name": "gs-r21",
+      "candidate": "plugin:scripts.r20_closer_dc:make_r20_closer_dc_seat:checkpoints/value-c01vm",
+      "opponents": [
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform"
+      ]
+    }
+  ],
+  "seeds": [
+    28020000,
+    1024
+  ],
+  "max_actions": 5000,
+  "ladder_config": {
+    "victory_points": 10,
+    "discard_limit": 7,
+    "num_players": 4,
+    "robber_mode": "normal",
+    "dice_mode": "random"
+  },
+  "analysis": {
+    "alpha": 0.05,
+    "variance_floor": 0.25
+  },
+  "gates": [
+    {
+      "field": "F-search-gain",
+      "candidate": "gs-search",
+      "control": "gs-policy",
+      "min_point": 0.02,
+      "min_lcb": 0.0,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.05,
+      "planning_sigma": 0.25,
+      "meaning": "paired point >= +2.0 pp and one-sided 95% LCB > 0"
+    },
+    {
+      "field": "F-loop-turn",
+      "candidate": "gs-search",
+      "control": "gs-r21",
+      "min_point": null,
+      "min_lcb": 0.0,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.02,
+      "planning_sigma": 0.25,
+      "meaning": "one-sided 95% LCB > 0"
+    }
+  ],
+  "reported": [
+    {
+      "field": "F-policy-half",
+      "candidate": "gs-search-c01vm",
+      "control": "gs-r21"
+    },
+    {
+      "field": "F-value-half",
+      "candidate": "gs-search",
+      "control": "gs-search-c01vm"
+    }
+  ],
+  "reported_note": "Descriptive only, never gated: the new policy with c01vm kept as value separates the policy half (against Release 21) from the value half (gs-search against it).",
+  "checkpoint_choice": "Limit set during training, before any epoch of this run was read: use the final epoch unless its held-out end-of-turn log loss is more than 0.001 above the starting 0.4824 (0.4834), then the latest epoch that meets it. Epochs gave 0.4858, 0.4850, 0.4847, 0.4841. THE LIMIT WAS MISSED BY EVERY EPOCH; the final one is 0.0017 above the start, 0.0007 past the limit. The rule had no answer for that case. The final epoch was chosen anyway, before any game, as the best of the four on this loss and on policy agreement.",
+  "power": {
+    "power": 0.8,
+    "joint_pass_probability": 0.8199,
+    "gates": {
+      "F-search-gain": {
+        "pass_probability": 0.9999,
+        "point_threshold": 0.02
+      },
+      "F-loop-turn": {
+        "pass_probability": 0.8199,
+        "point_threshold": 0.01285
+      }
+    }
+  },
+  "tiles_dtype": "float32",
+  "tiles_accel": true,
+  "tiles_qualification": {
+    "seed": 28024096,
+    "games": 8,
+    "rule": "every seat: float64 and float32 self-play traces identical on 8 seeds, strict (no near-tie opt-in)"
+  },
+  "goodsettler_accel_runtime": {
+    "binary_sha256": "7602641203b7fe9ce372a3a79c40401eb80a80ae5f6a3f2b1f49024cb6692981",
+    "source_sha256": "1aa679051fced52b59e7b12f898f4224fca43d9b57acc29b896fc991a691b5a8",
+    "purpose": "screen",
+    "qualification": "tools/openhex/goodsettler_accel_qualified.json (PASS, verdict_sha256 278a1ce39fc1bcc8a09aaf2c0bf5980cdf1fbd829e26cee2a80c503047817f7b)"
+  },
+  "artifacts": {
+    "joint": {
+      "stem": "checkpoints/joint-loop1",
+      "npz_sha256": "0ad46ece8494dda5b2bd93d61e29176d52c3f0f5b8c44dc9c8070962e3f0eb26",
+      "meta_sha256": "ff49b56ae0889794f56fb96d91dd5d1169174fe3bd5b8543bf31646916c2e4dc"
+    },
+    "value_c01vm": {
+      "stem": "checkpoints/value-c01vm",
+      "npz_sha256": "4d53cac20f6771eccc898867ff2ba6063ce3d7f3e0cbb646351f3e197e406fdd",
+      "meta_sha256": "f0891a7215a308d4e082e998e8b9cdea3d58b888692eeecaba378816bbcc01d6"
+    },
+    "r13": {
+      "stem": "checkpoints/u158",
+      "npz_sha256": "0f60c29f02fcf25a9c4444062bb6394ca7e14bf879ae4e3652a20c18e653c7b4",
+      "meta_sha256": "00453f286a71ed2fb2d01a4b2bac16487a4b6b763ea1414fc328ed5c0092181a"
+    }
+  },
+  "data": "Policy targets: Release 20 seats of value-data-r20-500k-mini train-0000..0007, final search moves, relabelled where Release 21's closer, denial and discard rules decide (scripts/joint_pv_extract.py). Value targets: game results on those decisions and on the end-of-turn rows of every train shard. No GoodSettler move is a target.",
+  "limitations": [
+    "One training seed.",
+    "The planned loop-turn effect is +2.0 pp. A true +0.7 pp, the size a value retrain has given, passes this design only about a quarter of the time, so a FAIL does not rule it out.",
+    "GoodSettler is the offline approximation (qualified accel build), not the live bot.",
+    "The recorded data holds no exploration.",
+    "The joint value half is slightly worse than c01vm offline (see checkpoint_choice). F-loop-turn alone cannot tell a weak policy from a weaker value; the descriptive arm is there for that.",
+    "A first training run overfitted its value half and was discarded on validation loss alone, before any game."
+  ]
+}
