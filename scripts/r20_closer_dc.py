@@ -94,6 +94,9 @@ ARMS = {'off': (), 'A': ('closer', 'denial', 'belief', 'stop8'), 'B': ('dc',),
         'C': ('closer', 'denial', 'belief', 'stop8', 'dc')}
 FACTORIES = {'make_r20_closer_seat': 'A', 'make_r20_dc_seat': 'B', 'make_r20_closer_dc_seat': 'C'}
 STEM = 'checkpoints/value-c01vm'   # Release 20's value net (openhex_daemon.LADDER_VALUE_SWAP['r20'])
+# Value nets each arm's arena seat may serve. Arm C is Release 21's seat; c02v is its value-net challenger
+# (experiments/c02v-gs-confirm.json). Every stem must also be pinned in value_swap_seat.PINS_V3.
+SEAT_STEMS = {'A': (STEM,), 'B': (STEM,), 'C': (STEM, 'checkpoints/value-c02v')}
 IDENTITY = 'r20-closer-dc-v1'
 
 
@@ -677,8 +680,8 @@ def _seat(arm, *, client, color, seed, arg, counting=True):
 
     from tools.openhex.decide_counted import R14_POLICY, policy_seat
 
-    if arg != STEM:
-        raise ValueError(f'the closer/dc seats serve Release 20 ({STEM}) only, not {arg!r}')
+    if arg not in SEAT_STEMS[arm]:
+        raise ValueError(f'the closer/dc arm {arm} seat serves {SEAT_STEMS[arm]} only, not {arg!r}')
     make_closer_planner(arg, random.Random(0), arm=arm)   # fail closed at seat construction
     made = []
 

@@ -167,9 +167,10 @@ def _swap_seat(spec: str) -> tuple[str, str] | None:
         if (factory != allowed if isinstance(allowed, str) else factory not in allowed) or stem not in PINS_V3:
             raise AdmissionRefused(f'{spec}: unknown fast v3 seat')
         if module == CLOSER_V3_MODULE:
-            from scripts.r20_closer_dc import STEM
-            if stem != STEM:
-                raise AdmissionRefused(f'{spec}: the closer/dc seats serve Release 20 ({STEM}) only')
+            from scripts.r20_closer_dc import SEAT_STEMS
+            allowed = SEAT_STEMS[_closer_arm(spec)]
+            if stem not in allowed:
+                raise AdmissionRefused(f'{spec}: this closer/dc arm serves {allowed} only')
         return stem, FACTORY_BASES['make_r16_vp_to_v3_seat']
     if not spec.startswith(SWAP_MODULE):
         return None
