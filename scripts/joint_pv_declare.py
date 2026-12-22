@@ -28,7 +28,8 @@ COMMON = {
     'tiles_accel': True,
     'limitations': ['One training seed for each policy.',
                     'GoodSettler is the offline approximation (qualified accel build), evaluation only.',
-                    'Training data: Release 20 seats of value-data-r20-500k-ultra train-0000..0099, no exploration.']}
+                    'Training data: Release 20 seats of value-data-r20-500k-ultra train-0000..0049 (50,000 games requested, two passes), no '
+                    'exploration.']}
 
 
 def pin(stem):
@@ -63,7 +64,7 @@ def declarations():
         [gate('F-alone-p', 'gs-p', 'gs-loop1', .03, 'P alone beats loop 1\'s policy: one-sided LCB > 0'),
          gate('F-alone-w', 'gs-w', 'gs-loop1', .03, 'W alone beats loop 1\'s policy: one-sided LCB > 0')],
         {k: pin(v) for k, v in STEMS.items()}, multiplicity=2, analysis={'alpha': .025, 'variance_floor': .25},
-        question='Is a policy trained on 100,000 recorded games clearly better alone than loop 1\'s 11.0%?',
+        question='Is a policy trained on 50,000 recorded games (two passes) clearly better alone than loop 1\'s 11.0%?',
         reported=[{'field': 'F-w-minus-p', 'candidate': 'gs-w', 'control': 'gs-p'}],
         next_stage='The policy with more wins here goes into the search; a tie goes to P (scripts/joint_pv_declare.py '
                    'choose). Stage 2 runs whatever these gates say.')
@@ -82,16 +83,23 @@ def declarations():
     return out
 
 
-def choose(folder):
-    """'P' or 'W' from stage 1's complete, healthy receipts."""
+def choose(folder, declaration=ROOT / 'experiments/jpv2-alone-gs.json'):
+    """('P' or 'W', wins) from stage 1's three receipts, through the arena's own checks: the committed declaration, its
+    seats and seed block, one sealed admission, GoodSettler's runtime in every game, summary totals, and no unhealthy
+    game in any arm. The stage's gates may pass or fail; more wins goes on, a tie goes to P."""
     sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
-    from tools.openhex.arena import row_healthy, verify_inventory
-    wins = {}
-    for key, name in (('P', 'gs-p'), ('W', 'gs-w')):
-        rows = verify_inventory(json.loads((Path(folder) / f'{name}.json').read_text()), name)
-        if len(rows) != 4 * BLOCKS['jpv2-alone-gs'][1] or not all(map(row_healthy, rows)):
-            raise ValueError(f'{name}: incomplete or unhealthy')
-        wins[key] = sum(r['candidate_won'] for r in rows)
+    from scripts.openhex_arena import check_goodsettler_rows, check_totals
+    from tools.openhex import arena
+    config = json.loads(Path(declaration).read_text())
+    receipts = {}
+    for m in config['matchups']:
+        r = json.loads((Path(folder) / f'{m["name"]}.json').read_text())
+        check_goodsettler_rows(r)
+        receipts[m['name']] = check_totals(r, m['name'])
+        if not all(map(arena.row_healthy, r['per_game'])) or r['truncated']:
+            raise arena.PairingRefused(f'{m["name"]}: an unhealthy or truncated game')
+    arena.verdict(config, receipts)   # raises on any other declaration, seat, seed block or admission
+    wins = {key: receipts[name]['candidate']['wins'] for key, name in (('P', 'gs-p'), ('W', 'gs-w'))}
     return ('W' if wins['W'] > wins['P'] else 'P'), wins
 
 
