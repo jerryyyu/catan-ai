@@ -221,8 +221,10 @@ def test_train_and_gate_end_to_end(tmp_path):
         assert key in saved
     assert saved['primary']['decisions'] == 8 and saved['primary']['games'] == 4 and g['smoke']
     assert set(saved['baselines']) == {'served', 'random'}
-    assert saved['rollout_truncation']['status'] == 'unknown' and saved['primary']['eligible'] is False
-    assert saved['primary']['verdict'] in ('FAIL', 'NOT_ELIGIBLE')
+    # The declaration counts censored playouts as losses (#37), so unknown truncation does not make the gate ineligible.
+    assert cfg['truncation_estimand'] == 'losses' == saved['rollout_truncation']['estimand']
+    assert saved['rollout_truncation']['status'] == 'unknown' and saved['primary']['eligible'] is True
+    assert saved['primary']['verdict'] == ('PASS' if saved['primary']['pass'] else 'FAIL')
     # a changed training file breaks the provenance check
     edit_game(root, LO, lambda g: g.update(turns=51))
     (out / 'gate.json').unlink()
