@@ -273,7 +273,7 @@ def train(args):
     lam = lambda t: (t + 1) / warm if t < warm else .5 * (1 + math.cos(math.pi * min(1., (t - warm) / max(1, steps - warm))))  # noqa: E731
     opts = {s: torch.optim.AdamW(n.parameters(), lr=spec[s], weight_decay=.05, fused=True) for s, n in nets.items()}
     val = [np.concatenate(c) for c in zip(*[load_shard(shard_path(args, *v))[:5] for v in order['val']])]
-    vi = np.sort(np.random.default_rng(0).choice(len(val[2]), 60_000, replace=False))
+    vi = np.sort(np.random.default_rng(0).choice(len(val[2]), args.val_rows, replace=False))
 
     def validate():
         rec = {}
@@ -370,6 +370,13 @@ def train(args):
 LABELS = ('y', 'game', 'turn', 'lineup', 'bot')
 
 
+def add_rows(digest, entry, labels):
+    """Fold one test shard (its order entry and label arrays) into the digest that binds scores to their rows."""
+    digest.update(json.dumps(entry).encode())
+    for a in labels:
+        digest.update(np.ascontiguousarray(a).tobytes())
+
+
 def score(args):
     """Win logits of every net of a run on every held-out test row, in one file with those rows' labels, a digest of
     the rows and labels, and the digests of the nets and the row order (``scores.npz``, published atomically)."""
@@ -395,9 +402,7 @@ def score(args):
     for r in order['test']:
         d = load_shard(shard_path(args, *r))
         part = [d[2], *d[5:9]]
-        rows.update(json.dumps(r).encode())
-        for a in part:
-            rows.update(np.ascontiguousarray(a).tobytes())
+        add_rows(rows, r, part)
         lab.append(part)
         with torch.no_grad():
             for a in range(0, len(d[2]), 2000):
@@ -480,7 +485,7 @@ def go(args):
 def main(extra=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('mode', choices=('order', 'train', 'check', 'score', 'report', 'rates', 'choose', 'go', *(extra or {})))
-    p.add_argument('--dir', required=True)
+    p.add_argument('--dir')
     p.add_argument('--name')
     p.add_argument('--runs', default='~/catan-rank/runs', help='folder of the shard roots')
     p.add_argument('--rows', type=int)
@@ -490,11 +495,13 @@ def main(extra=None):
     p.add_argument('--search', default=str(ROOT / 'experiments' / 'valtargets' / 'value-size-rates.json'),
                    help='rates: the Mini search result')
     p.add_argument('--export', help='score: this exported npz instead of the run\'s nets')
+    p.add_argument('--against', help='value_corner compare: the size run')
     p.add_argument('--reference', help="report: another run's scores.npz, one net (c02v)")
     p.add_argument('--device', default='mps')
     p.add_argument('--seed', type=int, default=0)
     p.add_argument('--workers', type=int, default=2)
     p.add_argument('--marks', type=int, default=100, help='steps between validations')
+    p.add_argument('--val-rows', type=int, default=60_000, help='rows per validation')
     p.add_argument('--group', type=int, default=8, help='shards shuffled together')
     p.add_argument('--micro', type=int, default=1024)
     p.add_argument('--save-groups', type=int, default=2)

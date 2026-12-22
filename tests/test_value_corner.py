@@ -44,3 +44,45 @@ def test_params_near_s_and_boost_starts_neutral():
     x = torch.randn(4, e.WIDTH)
     with torch.no_grad():
         assert torch.allclose(n['B'](x)[0], n['C'](x)[0], atol=2e-6)
+
+
+def test_train_score_and_compare_end_to_end(tmp_path):
+    """The whole declared path on tiny data through the command line, S / M / L in one run and C / B in another."""
+    pytest.importorskip('torch')
+    import json
+    import subprocess
+    rng = np.random.default_rng(0)
+    ic = vc.vs.int_columns()
+    (tmp_path / 'root').mkdir()
+    for stem in ('a', 'b', 'v', 't'):
+        n = 5000 if stem in 'ab' else 400
+        x = np.zeros((n, e.WIDTH), np.float16)
+        x[:, ic] = rng.integers(0, 2, (n, int(ic.sum())), dtype=np.uint8)
+        np.savez(tmp_path / 'root' / f'{stem}.npz', x=x, y=rng.integers(0, 2, n).astype(np.uint8), game=np.arange(n) // 8,
+                 turn=rng.integers(0, 90, n), lineup=rng.integers(0, 3, n), bot=rng.integers(0, 2, n),
+                 final_vp=rng.integers(2, 10, (n, 4)).astype(np.uint8), rank=rng.integers(1, 5, n).astype(np.uint8))
+    sha = {s: vc.vs.sha(tmp_path / 'root' / f'{s}.npz') for s in 'abvt'}
+    work = tmp_path / 'work'
+    work.mkdir()
+    (work / 'order.json').write_text(json.dumps({'train': [['root', s, sha[s]] for s in 'ab'], 'val': [['root', 'v', sha['v']]],
+                                                 'test': [['root', 't', sha['t']]]}))
+    std = tmp_path / 'std.npz'
+    np.savez(std, mean=np.zeros(e.WIDTH, np.float32), sd=np.ones(e.WIDTH, np.float32))
+    script = str(Path(vc.__file__))
+
+    def go(mode, *more, ok=True):
+        done = subprocess.run([sys.executable, script, mode, '--dir', str(work), '--runs', str(tmp_path), '--standardization',
+                               str(std), '--device', 'cpu', '--workers', '1', '--min-free-gb', '0', '--val-rows', '200', *more],
+                              capture_output=True, text=True)
+        assert (done.returncode == 0) == ok, done.stdout + done.stderr
+        return done.stdout
+    for name, nets in (('a', ['S:0.001', 'M:0.001', 'L:0.001']), ('c', ['C:0.001', 'B:0.001'])):
+        go('train', '--name', name, '--rows', '4096', '--group', '1', '--nets', *nets)
+        go('score', '--name', name)
+    go('contested')
+    out = json.loads(go('compare', '--name', 'c', '--against', 'a'))
+    assert set(out['bar']) >= {'value 1: at least 0.0020 overall', 'value 2: beats M', 'policy 2: at least 0.0015 on contested'}
+    assert {'C over S', 'B over S', 'C over M', 'B over C'} <= set(out)
+    z = dict(np.load(work / 'contested.npz'))
+    np.savez(work / 'contested.npz', **{**z, 'rows': 'other'})
+    go('compare', '--name', 'c', '--against', 'a', ok=False)

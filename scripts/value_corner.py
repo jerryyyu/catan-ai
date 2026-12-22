@@ -8,10 +8,14 @@ tile-tile neighbour), starting at zero. Both read exactly the 1,797 columns the 
 Every ``value_size`` mode works with sizes C and B through this file:
 
     value_corner.py train --dir WORK --name c16 --rows 16000000 --nets C:0.0014 B:0.0014 --standardization C02V.npz
+    value_corner.py score --dir WORK --name c16 --standardization C02V.npz
     value_corner.py contested --dir WORK            # the contested flags of every test row, from inputs alone
+    value_corner.py compare --dir WORK --name c16 --against a16      # C and B against the size run's S and M
 """
+import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import sys
 
@@ -140,20 +144,71 @@ def contested_flags(x):
 def contested(args):
     order = json.loads((Path(args.dir) / 'order.json').read_text())
     ic = vs.int_columns()
-    out = []
+    out, digest = [], hashlib.sha256()
     for r in order['test']:
         d = vs.load_shard(vs.shard_path(args, *r))
+        vs.add_rows(digest, r, [d[2], *d[5:9]])
         x = np.empty((len(d[2]), 1797), np.float16)
         x[:, ic], x[:, ~ic] = d[0], d[1]
         out.append(np.stack(contested_flags(x), 1))
     flags = np.concatenate(out)
-    np.savez(Path(args.dir) / 'contested.npz', expansion=flags[:, 0], road=flags[:, 1])
+    tmp = Path(args.dir) / 'contested.tmp.npz'
+    np.savez(tmp, expansion=flags[:, 0], road=flags[:, 1], rows=digest.hexdigest())
+    os.replace(tmp, Path(args.dir) / 'contested.npz')
     print(json.dumps({'rows': len(flags), 'expansion': float(flags[:, 0].mean()), 'road': float(flags[:, 1].mean()),
                       'either': float(flags.any(1).mean())}))
+
+
+def scored(args, name):
+    """A run's scores, refused unless they came from the nets now in its folder over this row order."""
+    out = Path(args.dir) / 'runs' / name
+    return vs.bound(args, out / 'scores.npz', {p.name: vs.sha(p) for p in out.glob('*.pt') if p.stem != 'state'})
+
+
+def compare(args):
+    """Log-loss gains (positive: the first net is better) of the corner nets over the size run's S and M and of B over
+    C, and of the size run's M and L over S, on every declared cut; and the loss parts of the declared bar."""
+    a, ma = scored(args, args.against)
+    b, mb = scored(args, args.name)
+    c = np.load(Path(args.dir) / 'contested.npz')
+    if not ma['rows'] == mb['rows'] == str(c['rows']) or not all(np.array_equal(a[k], b[k]) for k in vs.LABELS):
+        raise SystemExit('the two runs and the contested flags do not cover the same rows in the same order')
+    y, game, turn = a['y'].astype(np.float64), a['game'], a['turn']
+    if not len(y) == len(c['road']) == len(c['expansion']):
+        raise SystemExit('contested flags of another length')
+    loss = {}
+    for z, sizes in ((a, 'SML'), (b, 'CB')):
+        for size in sizes:
+            got = [k for k in z.files if k.startswith(f'net:{size}_')]
+            if len(got) != 1:
+                raise SystemExit(f'expected one {size} net, found {got}')
+            v = z[got[0]].astype(np.float64)
+            if not np.isfinite(v).all():
+                raise SystemExit(f'{got[0]} has a score that is not finite')
+            loss[size] = np.logaddexp(0, v) - y * v
+    gs = a['lineup'] == 1
+    cuts = {'all': np.ones(len(y), bool), 'gs3': gs, 'gs3 our seat': gs & (a['bot'] == 0),
+            'contested': c['expansion'] | c['road'], 'contested expansion': c['expansion'], 'contested road': c['road'],
+            'not contested': ~(c['expansion'] | c['road']),
+            **{f'turn {lo}-{hi if hi < 10 ** 6 else ""}': (turn >= lo) & (turn < hi) for lo, hi in vs.PHASES}}
+    cuts = {k: m for k, m in cuts.items() if m.any()}
+    gain = {f'{p} over {q}': {k: vs.boot((loss[q] - loss[p])[m], game[m]) for k, m in cuts.items()}
+            for p, q in ('CS', 'BS', 'CM', 'BM', 'BC', 'MS', 'LS')}
+    best = min('CB', key=lambda k: loss[k].mean())
+    g, hot = gain[f'{best} over S']['all'], gain[f'{best} over S'].get('contested')
+    bar = {'better corner net': best,
+           'value 1: at least 0.0020 overall': g['gain'] >= .0020 and g['lcb99'] > 0,
+           'value 2: beats M': bool(loss[best].mean() < loss['M'].mean()),
+           'policy 1: at least 0.0010 overall': g['gain'] >= .0010 and g['lcb99'] > 0,
+           'policy 2: at least 0.0015 on contested': bool(hot and hot['gain'] >= .0015 and hot['lcb99'] > 0)}
+    rep = {'loss': {k: {n: float(v[m].mean()) for n, m in cuts.items()} for k, v in loss.items()},
+           'share': {k: float(m.mean()) for k, m in cuts.items()}, 'gain': gain, 'bar': bar}
+    vs.write_json(Path(args.dir) / 'runs' / args.name / 'compare.json', rep)
+    print(json.dumps({'bar': bar, **{k: {n: round(q['gain'], 5) for n, q in v.items()} for k, v in gain.items()}}, indent=1))
 
 
 vs.make_net = make_net
 vs.SIZES.update(C=SHAPE, B=SHAPE)
 
 if __name__ == '__main__':
-    vs.main({'contested': contested})
+    vs.main({'contested': contested, 'compare': compare})
