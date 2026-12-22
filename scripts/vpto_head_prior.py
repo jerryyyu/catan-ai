@@ -183,7 +183,8 @@ class HeadPriorMixin:
     _head_cap = None
 
     def admission_identity(self):
-        return {**super().admission_identity(), 'search_head_prior': self.search_head.identity}
+        out = super().admission_identity()   # a head-beam arm may run with no head loaded (vpto_head_beam)
+        return out if self.search_head is None else {**out, 'search_head_prior': self.search_head.identity}
 
     def _pick(self, view, seat, fixed=True):
         if not fixed or not self.ranking or not self.enabled or self._head_cap is not None:

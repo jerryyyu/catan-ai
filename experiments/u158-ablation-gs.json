@@ -1,0 +1,252 @@
+{
+  "kind": "openhex-arena",
+  "name": "u158-ablation-gs",
+  "role": "dev",
+  "role_note": "role 'dev' is the arena's mechanism for a gated, admitted, power-checked declaration (tools/openhex/arena.py refuses gates under any other role; scripts/openhex_arena.bind_tiles admits float32 only for it). The stage is a DEV strength screen at the GoodSettler table: fresh seeds disjoint from every declared block, a fixed bar declared before any game, one run, no re-test without a new owner decision.",
+  "status": "ready",
+  "status_note": "Declared for Codex review. Runs on Ultra (28 workers) only after the c02v confirmation (#639, experiments/c02v-gs-confirm.json) has ended and after Codex PASS and green CI on this head. Float32 Accelerate, strict trace qualification (no near-tie opt-in). Not run.",
+  "stage": "DEV diagnosis on fresh seeds (paired OpenHex arena at the GoodSettler table, accel backend): Release 21 (gs-r21) and two arms that each change one of u158's two jobs (gs-r21-no-nudge, gs-r21-head-proposes), each as one seat against three qualified C++ Accelerate GoodSettler seats, same seeds and all four rotations. Not a promotion screen: neither arm is a release candidate.",
+  "declared": "2026-12-21, before any game of this declaration and on seeds no game has used. The gates, margin, power and the reading of every outcome were fixed before any game.",
+  "amendments": [],
+  "decision": "Jerry 2026-12-21: pause P1 removal (#637) and remove u158 first. Combo arm D (#636) replaced u158 as plan proposer with the c01 policy head and also dropped the first-move nudge, and lost 1.19 pp to Release 20 (LCB -1.51 pp). This screen finds which change cost it, which says what a replacement policy must do well. The replacement itself comes from the joint policy + value network (#648) and is not part of this work.",
+  "arms": {
+    "control gs-r21": "Release 21 (scripts/r20_closer_dc.py arm C on c01vm): u158 proposes the beam plans and gives the capped first-move penalty min(0.15, 0.05 x (peak - prior)).",
+    "gs-r21-no-nudge": "u158 proposes exactly Release 21's plans; the first-move penalty is zero, so the pick is value plus the seat's bonuses (vpto_head_beam beam u158, prior none).",
+    "gs-r21-head-proposes": "The c01 search head ranks the moves inside the same beam (width 4, depth 5, BEAM_SCALE as in arm D) and so proposes other plans; u158 still gives the first-move penalty (vpto_head_beam beam head, prior u158). As in arm D, the head cannot spend beam slots on moves without a deterministic afterstate (knight, monopoly); u158 could, and the beam skips them either way.",
+    "one_change_each": "Everything else is Release 21: value net, production menu, dev-card plans, offers, answers, placement, closer, denial, belief, stop8, discards. u158 is loaded in both arms. tests/test_r21_u158_ablation.py: with both jobs on u158 the arm build replays Release 21; on the same positions the no-nudge arm has Release 21's menu and a zero prior, and the head-proposes arm has Release 21's u158 prior and another menu."
+  },
+  "dev_evidence": {
+    "combo-r20-gs arm D (#636)": "both changes at once on Release 20: -1.19 pp, LCB -1.51 pp (one-sided alpha .05), 16,384 seeds 25,000,000+ x 4 rotations. FAIL on non-inferiority at -0.5 pp.",
+    "head_beam_offline (#634)": "500 ranked picks of Release 20 at this table: the head beam proposes a different plan set at 21.0% of picks and keeps 14 of the 16 picks only the beam proposed; dropping the nudge with the head beam changes 15.2% of picks. So both jobs are active and neither is known to be the costly one."
+  },
+  "hypothesis": "Each change costs Release 21 win share: Release 21 beats gs-r21-no-nudge, and Release 21 beats gs-r21-head-proposes. Planned at a cost of 0.6 pp each, which is how arm D's 1.19 pp would split if the two changes shared it equally.",
+  "candidate": "plugin:scripts.r21_u158_ablation:make_r21_no_nudge_seat:checkpoints/value-c01vm",
+  "candidates": {
+    "gs-r21-no-nudge": "plugin:scripts.r21_u158_ablation:make_r21_no_nudge_seat:checkpoints/value-c01vm",
+    "gs-r21-head-proposes": "plugin:scripts.r21_u158_ablation:make_r21_head_proposes_seat:checkpoints/value-c01vm"
+  },
+  "control": "plugin:scripts.r20_closer_dc:make_r20_closer_dc_seat:checkpoints/value-c01vm (Release 21)",
+  "policy_identity_note": "All three seats are the fast v3 seat on checkpoints/value-c01vm with r20_closer_dc arm C in front (_swap_seat maps each to base planner_hybrid_158k_d12_ta_value_vh_to_vplace). The arms are built by scripts/r21_u158_ablation.make_ablation_planner: vpto_head_beam's build with Release 21's flags composed as r20_closer_dc.make_closer_planner composes them. Admission seals head_beam (beam, prior, scales, head sha) and closer_dc for both arms. The control's receipts also carry closer_dc counters in the diagnostics; the arms' do not. Code: origin/main (Release 21) + this PR.",
+  "bridge": {
+    "choice": "the qualified C++/Accelerate GoodSettler backend (tools/openhex/goodsettler_accel.py, #481), binary 7602641203b7fe9c... (docs/SCREEN_LAUNCH.md section 4). One backend for both arms; never mixed.",
+    "seat": "plugin:tools.openhex.goodsettler_accel:make:uniform. Results are labelled as against the accel backend of the offline GoodSettler approximation (binary sha256 7602641203b7fe9ce372a3a79c40401eb80a80ae5f6a3f2b1f49024cb6692981), citing the qualification verdict 278a1ce39fc1bcc8... next to this receipt; not the live bot."
+  },
+  "multiplicity": 2,
+  "multiplicity_note": "Two gates, one per change, in a Bonferroni family of two: one-sided alpha .025 each. The reported comparisons use the same alpha.",
+  "seeds": [
+    29000000,
+    17792
+  ],
+  "seed_check": "After git fetch origin --prune 2026-12-21: scripts/check_seed_blocks.py 29000000 29071175 (659 declared intervals over every remote ref): 0 overlaps, rc 0. The block covers the arena seeds 29,000,000-29,071,167 (17,792 x 4 rotations) and the tiles qualification block 29,071,168-29,071,175. It lies above #639 (27,000,000-27,031,495) and below the learning loop reservation (40,000,000+, experiments/loop/seed-plan.json). Unit tests use 28,990,000-28,990,002, outside the block. The block was moved from 28,000,000 before any game: 28,000,000+ is reserved for #648. screen_launch reruns the remote scan at launch.",
+  "tiles_dtype": "float32",
+  "tiles_accel": true,
+  "tiles_qualification": {
+    "seed": 29071168,
+    "games": 8,
+    "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles, run by admission and --admit-only): each of the three seats plays 8 seeded native self-play games under float64 NumPy and float32 Accelerate; identical traces or admission refuses (strict: no near-tie opt-in). Each is then built float32, attested and sealed into admission.tiles. Seeds 29,071,168-29,071,175: adjacent to and disjoint from the arena block."
+  },
+  "goodsettler_accel_runtime": {
+    "binary_sha256": "7602641203b7fe9ce372a3a79c40401eb80a80ae5f6a3f2b1f49024cb6692981",
+    "source_sha256": "1aa679051fced52b59e7b12f898f4224fca43d9b57acc29b896fc991a691b5a8",
+    "purpose": "screen",
+    "qualification": "tools/openhex/goodsettler_accel_qualified.json (PASS, verdict_sha256 278a1ce39fc1bcc8a09aaf2c0bf5980cdf1fbd829e26cee2a80c503047817f7b)",
+    "rule": "scripts/openhex_arena.admit_goodsettler_accel: argument 'uniform' only, opponents only; this process's accel runtime must report backend accel-fp32, one thread, Accelerate linked, the declared binary and source sha256 and the pinned GoodSettler source, weights and config, and the binary must have a PASS record, or admission refuses. The identity is sealed as admission.policies[<spec>].goodsettler_accel and checked at every accel position of every game (check_goodsettler_rows)."
+  },
+  "max_actions": 5000,
+  "ladder_config": {
+    "victory_points": 10,
+    "discard_limit": 7,
+    "num_players": 4,
+    "robber_mode": "normal",
+    "dice_mode": "random"
+  },
+  "fields": {
+    "F-gs-nudge-cost": "gs-r21 vs gs-r21-no-nudge: what dropping the nudge costs. Gated.",
+    "F-gs-proposer-cost": "gs-r21 vs gs-r21-head-proposes: what replacing u158 as proposer costs. Gated."
+  },
+  "artifacts": {
+    "value_c01vm": {
+      "stem": "checkpoints/value-c01vm",
+      "npz_sha256": "4d53cac20f6771eccc898867ff2ba6063ce3d7f3e0cbb646351f3e197e406fdd",
+      "meta_sha256": "f0891a7215a308d4e082e998e8b9cdea3d58b888692eeecaba378816bbcc01d6"
+    },
+    "value": {
+      "stem": "checkpoints/value-t15c",
+      "npz_sha256": "e4781540472d6ea5e830e7102cd00ebe7688455c78af0157fd9269680ebee5a9",
+      "meta_sha256": "745958bcd440dd44420fc6a1c473c6c46c57ec639027918ef41413d1e0a77a96"
+    },
+    "r13": {
+      "stem": "checkpoints/u158",
+      "npz_sha256": "0f60c29f02fcf25a9c4444062bb6394ca7e14bf879ae4e3652a20c18e653c7b4",
+      "meta_sha256": "00453f286a71ed2fb2d01a4b2bac16487a4b6b763ea1414fc328ed5c0092181a"
+    }
+  },
+  "matchups": [
+    {
+      "name": "gs-r21",
+      "candidate": "plugin:scripts.r20_closer_dc:make_r20_closer_dc_seat:checkpoints/value-c01vm",
+      "opponents": [
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform"
+      ]
+    },
+    {
+      "name": "gs-r21-no-nudge",
+      "candidate": "plugin:scripts.r21_u158_ablation:make_r21_no_nudge_seat:checkpoints/value-c01vm",
+      "opponents": [
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform"
+      ]
+    },
+    {
+      "name": "gs-r21-head-proposes",
+      "candidate": "plugin:scripts.r21_u158_ablation:make_r21_head_proposes_seat:checkpoints/value-c01vm",
+      "opponents": [
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform"
+      ]
+    }
+  ],
+  "analysis": {
+    "alpha": 0.025,
+    "variance_floor": 0.25
+  },
+  "pairing": "scripts/openhex_arena.py --verdict: seed-clustered paired normal, one-sided alpha .025, SD floor .25, identical seeds, lineups, source and backend; clean tree required (gate_eligible).",
+  "gates": [
+    {
+      "field": "F-gs-nudge-cost",
+      "candidate": "gs-r21",
+      "control": "gs-r21-no-nudge",
+      "min_lcb": 0.0,
+      "min_point": 0.0,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.006,
+      "planning_sigma": 0.248,
+      "meaning": "COST GATE: the gate's candidate is Release 21 and its control is the arm, so 'pass' means dropping the nudge costs win share (paired LCB of Release 21 minus the arm > 0 at one-sided alpha .025). It is not a promotion gate."
+    },
+    {
+      "field": "F-gs-proposer-cost",
+      "candidate": "gs-r21",
+      "control": "gs-r21-head-proposes",
+      "min_lcb": 0.0,
+      "min_point": 0.0,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.006,
+      "planning_sigma": 0.248,
+      "meaning": "COST GATE: the gate's candidate is Release 21 and its control is the arm, so 'pass' means replacing u158 as proposer with the c01 head costs win share (paired LCB of Release 21 minus the arm > 0 at one-sided alpha .025). It is not a promotion gate."
+    }
+  ],
+  "min_point_note": "min_point 0.0 never binds (LCB > 0 implies point > 0); kept so the point leg is visible.",
+  "reported": [
+    {
+      "field": "F-gs-nudge-cost",
+      "candidate": "gs-r21-no-nudge",
+      "control": "gs-r21"
+    },
+    {
+      "field": "F-gs-proposer-cost",
+      "candidate": "gs-r21-head-proposes",
+      "control": "gs-r21"
+    },
+    {
+      "field": "F-gs-arm-contrast",
+      "candidate": "gs-r21-no-nudge",
+      "control": "gs-r21-head-proposes"
+    },
+    {
+      "field": "F-gs-arm-contrast",
+      "candidate": "gs-r21-head-proposes",
+      "control": "gs-r21-no-nudge"
+    }
+  ],
+  "reported_note": "The first two are each arm minus Release 21; minus their LCB is the upper bound on that change's cost, which the reading below uses. The last two are the direct difference between the arms, each way.",
+  "bar_justification": "Declared before any game on these seeds. 0.6 pp is half of arm D's loss, the smallest cost per change that must be resolved to explain it. Fixed now and never changed after any result.",
+  "reading": {
+    "per_change": {
+      "COSTS": "its gate passes: LCB of the cost > 0.",
+      "CHEAP": "the upper bound of the cost is < 0.6 pp (reported LCB of arm minus Release 21 > -0.006). With the 0.25 SD floor no result can be both COSTS and CHEAP.",
+      "UNRESOLVED": "neither. Reported as unresolved with its interval; no conclusion is drawn from the point estimate.",
+      "note": "If the LCB of arm minus Release 21 is > 0, the change helps and is reported as such (it counts as CHEAP below)."
+    },
+    "outcomes": {
+      "nudge COSTS, proposer CHEAP": "The replacement policy must rank first moves as well as u158 does. The existing c01 head is good enough at proposing plans.",
+      "nudge CHEAP, proposer COSTS": "The replacement policy must propose plans the c01 head misses. The nudge can be dropped, so its first-move calibration does not matter.",
+      "both COST": "The replacement must do both jobs at least as well as u158.",
+      "both CHEAP": "Neither change alone explains arm D's loss. The likely reading is that u158 in either job covers for the other, so a replacement must do at least one of them well. This is a hypothesis: the seats, value-net uses and base release also differ from #636's.",
+      "any UNRESOLVED": "State what is known about the other change only. No extension or re-test without a new owner decision."
+    },
+    "which_costs_more": "The arm contrast says one change costs more than the other only if its LCB is > 0 in that direction; otherwise the two costs are not separated.",
+    "sum": "The two costs are compared with arm D's 1.19 pp descriptively only: different seeds, a different base release and possible interaction."
+  },
+  "win_share_report": {
+    "rule": "Reported for all three matchups, descriptive only, never gating: the raw win share of our seat over all 71,168 games of the matchup with (i) a seed-clustered 95% normal CI and (ii) a Wilson 95% interval, each beside Jerry's 25% upload bar. Truncated games count as non-wins and are counted separately.",
+    "upload_bar": 0.25,
+    "claim_rule": "Any statement about the 25% bar names the accel backend and binary 7602641203b7fe9c... and cites the qualification verdict 278a1ce39fc1bcc8... next to this receipt (docs/SCREEN_LAUNCH.md section 4). This is a DEV measurement against the offline approximation, not an upload decision."
+  },
+  "gate_rule": "Each gate is read on its own through 'reading'. The top-level verdict is PASS only if both changes cost win share, so a top-level FAIL is an ordinary diagnostic outcome, not a failed release. Fixed now, never changed after any result. One run.",
+  "power": {
+    "power": 0.8,
+    "alternative_effect": 0.006,
+    "planning_sigma": 0.248,
+    "gates": {
+      "F-gs-nudge-cost": {
+        "alternative": 0.006,
+        "planning_sigma": 0.248,
+        "alpha": 0.025,
+        "pass_probability_at_17792": 0.8946,
+        "pass_probability_at_+0.003": 0.3586,
+        "pass_probability_at_+0.004": 0.5697,
+        "pass_probability_at_+0.008": 0.99,
+        "pass_probability_at_+0.0119": 1.0,
+        "pass_probability_at_zero": 0.0241,
+        "point_threshold_at_17792": 0.00367
+      },
+      "F-gs-proposer-cost": {
+        "alternative": 0.006,
+        "planning_sigma": 0.248,
+        "alpha": 0.025,
+        "pass_probability_at_17792": 0.8946,
+        "pass_probability_at_+0.003": 0.3586,
+        "pass_probability_at_+0.004": 0.5697,
+        "pass_probability_at_+0.008": 0.99,
+        "pass_probability_at_+0.0119": 1.0,
+        "pass_probability_at_zero": 0.0241,
+        "point_threshold_at_17792": 0.00367
+      }
+    },
+    "joint_pass_probability_at_alternative": 0.8003,
+    "pass_probability_per_gate_at_alternative_sigma_0.30": 0.7605,
+    "cheap_probability_at_zero_cost": 0.8946,
+    "required_seeds": 17783,
+    "sizing": "Both gates must pass together with probability 0.8 when each change costs 0.6 pp, the even split of arm D's loss. That needs 17,783 seeds (arena.check_power, one-sided alpha .025 each, SD floor .25); 17,792 = 278 x 64 gives 0.8003 jointly and 0.8946 per gate. A gate passes at a point cost of 0.367 pp. By symmetry a change that costs nothing has its upper bound below 0.6 pp with probability 0.8946. A change is UNRESOLVED when its point cost lands between 0.233 and 0.367 pp; at a true cost of 0.3 pp the readings COSTS, CHEAP and UNRESOLVED have probability 0.3586, 0.3586 and 0.2828. The arm contrast has the same precision as each gate. The joint figure treats the two gates as independent, as the arena does; they share the control. 3 matchups x 17,792 x 4 rotations = 213,504 games.",
+    "alternative_source": "0.6 pp: half of arm D's 1.19 pp, the effect size Jerry's request names.",
+    "planning_sigma_source": "0.248: the paired per-seed SD on c01v-gs-dev (#624) at this table, as #627, #628, #630, #636 and #639 declared.",
+    "method": "catan_ai.power.family_pass_probability, paired_normal, two gates, multiplicity 2 (alpha .025), gate {minimum_paired_win_lift 0.0, minimum_paired_lcb 0.0}, variance floor .25; enforced at admission by tools/openhex/arena.check_power."
+  },
+  "precision": "float32 on Apple Accelerate in every one of our seats: the encoder-v3 c01vm value net on catan_ai._tiles_accel_v3 and the P1 placement net on catan_ai._tiles_accel; bound by tiles_dtype/tiles_accel, qualified by the matched trace control per seat and attested in admission and each worker. u158 (torch) is unchanged in all three seats; gs-r21-head-proposes also runs the c01 head and its frozen trunk in torch float32. The GoodSettler seats run the qualified accel-fp32 forward (one thread).",
+  "transfer_check": "Arena results are OpenHex-bridge results against the accel backend of the offline GoodSettler approximation; no native or live-bot transfer check is run by this declaration. Whether one is needed is Jerry's call.",
+  "admission": {
+    "enforced_by": "scripts/openhex_arena.py -> bind_tiles, admit_goodsettler_accel, then tools/openhex/arena.admit on the lineups without the GoodSettler opponents (rc 2 on refusal)",
+    "checks": "artifacts.value_c01vm matches checkpoints/value-c01vm (also value_swap_seat.PINS_V3), artifacts.value matches checkpoints/value-t15c (installed for cython_run's bind) and artifacts.r13 matches checkpoints/u158; the c01 head and trunk match vpto_head_prior.PINS when gs-r21-head-proposes is built; the v3 kernel is sealed; the accel GoodSettler seat is admitted only as in goodsettler_accel_runtime; the joint pass probability reaches power.power (arena.check_power); bind_tiles qualifies and attests all three seats.",
+    "admit_only": "CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 uv run --group native --with numpy --with torch==2.15.0 python scripts/openhex_arena.py --admit-only experiments/u158-ablation-gs.json",
+    "launch": "Two waiters, armed after Codex PASS and green CI. (1) Ultra tmux qwait-u158abl (~/.cache/catan-screen-launch/u158-ablation-gs/qwait-u158abl.sh, outside the tree): waits until ~/.cache/catan-screen-launch/c02v-gs-confirm/queue.log holds \"QUEUE DONE c02v-gs-confirm\" or \"QUEUE STOPPED c02v-gs-confirm\" (it never touches that screen's tree, session or waiters), then until no arena, data-gen, value-training or F1 process runs; checks out ~/Projects/screen-u158abl at the PASS head; runs prepare_screen_clone --from ~/Projects/screen-combo; copies the c01 head and trunk from ~/catan-rank/runs (sha256 checked against vpto_head_prior.PINS); writes READY and blocks for GO/NOGO. (2) Mini tmux qwait-u158abl-gate: after READY, in a clean tree at the PASS head, requires the fresh PR head == the PASS head and every CI check green, then runs scripts/screen_launch.py guards --main <reviewed main> --contract <reviewed CONTRACT sha16> (head, clean, pr-head, holds, latest Codex verdict a PASS naming the head, fetch, main-contract, seeds); all ok writes GO on Ultra, any refusal or drift writes NOGO and Ultra stops with no game. (3) On GO, Ultra runs screen_launch.py guards --min-ram-gb 40 --skip pr-head --skip verdict --skip admit, then, under a memory/disk guard (host), cython_run -- env CATAN_TILES_ACCEL=1 <uv python> scripts/openhex_arena.py (config) experiments/u158-ablation-gs.json --out runs/u158-ablation-gs-v1 --workers 28 --quiet at nice 10 with single-thread math, then the verdict below.",
+    "verdict": "python scripts/openhex_arena.py --verdict experiments/u158-ablation-gs.json runs/u158-ablation-gs-v1 --out runs/u158-ablation-gs-v1/verdict.json",
+    "host": "Ultra (30 cores, 96 GB), nice 10, 28 workers. Memory/disk guard scoped to the launcher's process tree: every 30 s; on pressure level >= 4, swap growth > 6 GB or free disk < 25 GB it stops the tree by literal PID (children first) and logs why. Worker count does not change seeds or games."
+  },
+  "source": "Runs from a clean checkout of the commit carrying this declaration (gate_eligible requires a clean tree).",
+  "latency": {
+    "gate": "per-decision p95 <= 2000 ms for the gate's candidate, Release 21 (arena.verdict); the arms' p95 is in 'reported'.",
+    "reference": "#636 on Ultra x 28: Release 21's seat p95 33.4 ms; arm D (head beam) 32.3 ms."
+  },
+  "health_note": "The gates check rejected actions for Release 21 only. An arm with any rejected action, crash or bridge error makes its comparison invalid; it is then reported as a fault, not read.",
+  "cost": "3 matchups x 17,792 seeds x 4 rotations = 213,504 games.",
+  "runtime": "Ultra x 28 workers, matchups back to back: about 7 h 35 min of games at #636's 470 games/min, plus about 15 min of admission. Receipts about 3.8 GB per matchup.",
+  "limitations": "GoodSettler here is the accel backend of the offline approximation, not the live bot. The proposer result is about the c01 head as the replacement, not about any other policy. A CHEAP change may still cost up to 0.6 pp. If Release 21's value net changes after #639, this diagnosis still describes the c01vm seat.",
+  "consequence": "Sets what the replacement policy (#648) must do well. Changes no release.",
+  "note": "Predeclared 2026-12-21 before any game on these seeds."
+}
