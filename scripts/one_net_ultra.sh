@@ -25,12 +25,13 @@ train)
   busy=$(pgrep -fl 'openhex_arena\.py|onpolicy_rows\.py|value_arms\.py|td_actions\.py|turn_rows\.py' || true)
   [[ -z "$busy" ]] || { echo "something else is live: $busy"; exit 1 }
   grep -q '"pending"' $plan && { echo "the two pins are not filled in"; exit 1 }
+  window=$(python3 -c "import json;print(json.load(open('$plan'))['streaming']['buffer_rows'])")
   for arm in c03n c03v c03m; do
     out=$runs/vt-$arm
     if [[ ! -e $out/DONE.json ]]; then
       echo "$(date) train $arm"
       nice $py scripts/value_arms.py --config $plan --arm $arm --runs $runs --out $out --stream --require-all-rows \
-        --buffer-rows 1000000 --read-workers 4 --view-workers 6 --device mps > $out.log 2>&1
+        --buffer-rows $window --read-workers 4 --view-workers 6 --device mps > $out.log 2>&1
     fi
     [[ -e $runs/vt-nets/value-$arm.npz ]] || $py scripts/tiles_v3.py export --pt $out/$arm.pt \
       --npz $runs/vt-nets/value-$arm.npz --meta $runs/vt-nets/value-$arm.meta.json --source-run "vt-$arm (ultra)"

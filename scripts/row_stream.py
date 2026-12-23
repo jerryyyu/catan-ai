@@ -238,7 +238,9 @@ def check_disjoint_roots(roots, shared=None):
     (any root, any split) with overlapping seed blocks. ``shared`` {root: other}: a root that declares ``games_from``
     holds other rows of ``other``'s very games (``turn_rows``: positions inside turns beside the ends of turns). It may
     overlap that root alone, shard for shard under the same stem and seeds, and never its validation games."""
-    shared = shared or {}
+    shared = {name: other for name, other in (shared or {}).items() if name in roots and other in roots}
+    if len(set(shared.values())) != len(shared) or set(shared) & set(shared.values()):
+        raise ValueError(f'games_from pairs one root with one other, not {shared}')
     where = {}
     for r in roots.values():
         for d in r.dirs:
@@ -259,13 +261,12 @@ def check_disjoint_roots(roots, shared=None):
                 blocks.append((lo, hi, r.name, split, s[1]))
     blocks.sort()
     for name, other in shared.items():
-        if other in roots:
-            theirs = {b[3:]: b[:2] for b in blocks if b[2] == other}
-            for lo, hi, _, *shard in [b for b in blocks if b[2] == name]:
-                if theirs.get(tuple(shard)) != (lo, hi):
-                    raise ValueError(f'{name}/{shard[1]}: not the games of {other}/{shard[1]}')
-    # an accepted sharer is judged as its partner: any third root overlapping either still refuses
-    blocks = [b for b in blocks if shared.get(b[2]) not in roots]
+        theirs = {b[3:]: b[:2] for b in blocks if b[2] == other}
+        for lo, hi, _, *shard in [b for b in blocks if b[2] == name]:
+            if theirs.get(tuple(shard)) != (lo, hi):
+                raise ValueError(f'{name}/{shard[1]}: not the games of {other}/{shard[1]}')
+    # each sharer's blocks are now exactly some of its one partner's, so a third root overlapping either still refuses
+    blocks = [b for b in blocks if b[2] not in shared]
     for (_, hi, *a), (lo, _, *b) in zip(blocks, blocks[1:]):
         if lo <= hi:
             raise ValueError(f'{b[0]}/{b[2]}: seed block overlaps {a[0]}/{a[2]} (games would count twice)')

@@ -208,11 +208,26 @@ def _values():
         from tiles_value_v3 import TilesValueNetV3
         from two_nets import PAIR, PLAN, TURN, check_pair
         check_pair(PAIR[PLAN][0])
-        for net in (PLAN, TURN):
-            loaded = TilesValueNetV3(str(ROOT / PAIR[net][0]), dtype='float32')
-            _NETS[net] = lambda x, loaded=loaded: 1 / (1 + np.exp(-loaded.logits(x).astype(np.float64)))
-        _NETS['pair'] = (_NETS[PLAN], _NETS[TURN])
+        nets = {net: TilesValueNetV3(str(ROOT / PAIR[net][0]), dtype='float32') for net in (PLAN, TURN)}
+        _NETS['loaded'] = nets
+        _NETS['pair'] = tuple(lambda x, net=net: 1 / (1 + np.exp(-net.logits(x).astype(np.float64))) for net in nets.values())
     return _NETS['pair']
+
+
+def engines():
+    """What reads the values in a worker: each net's weights, precision and kernel, and the thread budget. Refused unless
+    both run float32 on Accelerate, as Release 23's screened seat."""
+    import os
+    import platform
+    _values()
+    out = {'host': platform.node(), 'threads': {k: os.environ.get(k) for k in ('OMP_NUM_THREADS', 'VECLIB_MAXIMUM_THREADS')},
+           'nets': {name: {'npz_sha256': net.meta['npz_sha256'], 'dtype': net.dtype_name,
+                           'kernel': 'accelerate' if net._native_engine is not None else 'numpy'}
+                    for name, net in _NETS['loaded'].items()}}
+    wrong = {n: v for n, v in out['nets'].items() if (v['dtype'], v['kernel']) != ('float32', 'accelerate')}
+    if wrong:
+        raise ValueError(f'the values must come from float32 Accelerate nets, not {wrong}')
+    return out
 
 
 def _work(job):
@@ -251,7 +266,7 @@ def finished(root, stem):
     return (root / 'ok' / f'{stem}.json').exists()
 
 
-def one_shard(np, pool, config, root, out, stem, seeds):
+def one_shard(np, pool, config, root, out, stem, seeds, ran=None):
     path = out / f'{stem}.npz'
     recorded = json.loads((root / 'ok' / f'{stem}.json').read_text())['sha256']
     want = {'inputs_sha256': {k: sha(root / f'{stem}.{k}') for k in INPUTS},
@@ -301,7 +316,7 @@ def one_shard(np, pool, config, root, out, stem, seeds):
     tmp.rename(path)
     meta = {'split': stem.split('-')[0], 'seeds': seeds, 'rows': len(arrays['y']),
             'row_games': [int(arrays['game'].min()), int(arrays['game'].max())], 'npz_sha256': sha(path),
-            'source_sha256': producer['source_sha256'], **want,
+            'source_sha256': producer['source_sha256'], **want, 'made_by': ran,
             'by_moment': {m: int((arrays['moment'] == i).sum()) for i, m in enumerate(MOMENTS)}}
     (out / f'{stem}.json').write_text(json.dumps(meta))
     return {'shard': stem, 'games': len(jobs), 'rows': meta['rows'], 'seconds': round(time.time() - t0)}
@@ -312,20 +327,22 @@ def extract(args, config):
     args.out.mkdir(parents=True, exist_ok=True)
     todo = [s for s in shard_list(config) if args.shards is None or s[0] in args.shards]
     with concurrent.futures.ProcessPoolExecutor(args.workers, multiprocessing.get_context('spawn')) as pool:
+        ran = pool.submit(engines).result()
+        print(json.dumps({'values': ran, 'workers': args.workers}), flush=True)
         while todo:
-            ready = [s for s in todo if finished(args.root, s[0])]
-            for stem, seeds in ready:
-                if (args.out / 'STOP').exists():
-                    print('stopped by STOP')
-                    return
-                done = one_shard(np, pool, config, args.root, args.out, stem, seeds)
-                if done:
-                    print(json.dumps(done), flush=True)
-                todo.remove((stem, seeds))
-            if todo and not ready:
+            if (args.out / 'STOP').exists():   # looked at before every shard and at every poll, also when idle
+                print('stopped by STOP')
+                return
+            ready = next((s for s in todo if finished(args.root, s[0])), None)
+            if ready is None:
                 if not args.follow:
                     raise SystemExit(f'{len(todo)} shards are not finished yet, first {todo[0][0]} (--follow waits)')
                 time.sleep(WAIT_S)
+                continue
+            done = one_shard(np, pool, config, args.root, args.out, *ready, {'values': ran, 'workers': args.workers})
+            if done:
+                print(json.dumps(done), flush=True)
+            todo.remove(ready)
 
 
 def seal(args, config):
@@ -339,12 +356,13 @@ def seal(args, config):
         if differ or meta['seeds'] != seeds or sha(args.out / f'{stem}.npz') != meta['npz_sha256']:
             raise ValueError(f'{stem}: its inputs {differ} are not the sealed batch\'s, or its rows changed')
         shards[stem] = meta['npz_sha256']
-        code.add(json.dumps(meta['code_sha256'], sort_keys=True))
+        code.add(json.dumps([meta['code_sha256'], meta['made_by']['values']['nets']], sort_keys=True))
     if len(code) != 1:
-        raise ValueError('the shards were made by different code')
+        raise ValueError('the shards were made by different code or nets')
     if {p.stem for p in args.out.glob('*.npz')} != set(shards):
         raise ValueError(f'{args.out} holds other shards as well')
-    done = {'config': config, 'shards': shards, 'code_sha256': json.loads(code.pop()),
+    code_sha256, nets = json.loads(code.pop())
+    done = {'config': config, 'shards': shards, 'code_sha256': code_sha256, 'nets': nets,
             'batch_done_sha256': sha(args.root / 'DONE.json'),
             'arrays_sha256': hashlib.sha256(''.join(shards[s] for s in sorted(shards)).encode()).hexdigest()}
     (args.out / 'DONE.json').write_text(json.dumps(done, indent=1))

@@ -51,7 +51,7 @@ def made(tmp_path, root):
     out.mkdir(exist_ok=True)
     np.savez(out / 'train-0000.npz', y=np.zeros(1))
     (out / 'train-0000.json').write_text(json.dumps({
-        'seeds': [100, 109], 'npz_sha256': tr.sha(out / 'train-0000.npz'), 'code_sha256': {'a': 'b'},
+        'seeds': [100, 109], 'npz_sha256': tr.sha(out / 'train-0000.npz'), 'code_sha256': {'a': 'b'}, 'made_by': {'values': {'nets': {}}},
         'inputs_sha256': {k: tr.sha(root / f'train-0000.{k}') for k in tr.INPUTS}}))
     return out
 
@@ -88,6 +88,71 @@ def test_a_shard_counts_once_the_batch_recorded_it_and_only_with_those_files(tmp
         tr.one_shard(np, None, CONFIG, root, tmp_path, 'train-0000', [100, 109])
 
 
+class Pool:
+    """A process pool in this process, whose nets are said to run as they should."""
+
+    def __init__(self, *_):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def submit(self, _f):
+        from types import SimpleNamespace
+        return SimpleNamespace(result=lambda: {'nets': {}})
+
+
+def test_stop_ends_an_idle_follower(tmp_path, monkeypatch):
+    """Nothing is finished and nothing will be: STOP must still be seen, before the first wait and after any other."""
+    from types import SimpleNamespace
+    monkeypatch.setattr(tr.concurrent.futures, 'ProcessPoolExecutor', Pool)
+    out = tmp_path / 'rows'
+    args = SimpleNamespace(root=tmp_path, out=out, shards=None, workers=1, follow=True)
+    waits = []
+
+    def wait(seconds):
+        waits.append(seconds)
+        assert len(waits) < 4, 'STOP was not looked at while waiting'
+        if len(waits) == 2:
+            (out / 'STOP').touch()
+    monkeypatch.setattr(tr.time, 'sleep', wait)
+    tr.extract(args, CONFIG)
+    assert len(waits) == 2
+    tr.extract(args, CONFIG)                                       # STOP is still there: it does not even start
+    assert len(waits) == 2
+
+
+def test_rows_are_made_only_by_the_screened_engines(monkeypatch):
+    from types import SimpleNamespace
+    net = lambda dtype, engine: SimpleNamespace(meta={'npz_sha256': 'x'}, dtype_name=dtype, _native_engine=engine)  # noqa: E731
+    monkeypatch.setattr(tr, '_values', lambda: None)
+    monkeypatch.setitem(tr._NETS, 'loaded', {'plan net': net('float32', 1), 'turn net': net('float32', 1)})
+    assert {v['kernel'] for v in tr.engines()['nets'].values()} == {'accelerate'}
+    for bad in (net('float64', 1), net('float32', None)):
+        monkeypatch.setitem(tr._NETS, 'loaded', {'plan net': net('float32', 1), 'turn net': bad})
+        with pytest.raises(ValueError, match='float32 Accelerate'):
+            tr.engines()
+
+
+def test_every_group_of_the_one_net_holds_positions_inside_turns():
+    """The launcher uses the plan's window, and at that window no stretch of training goes without mid-turn rows."""
+    from types import SimpleNamespace
+    launcher = (ROOT / 'scripts/one_net_ultra.sh').read_text()
+    window = PLAN['streaming']['buffer_rows']
+    assert "['streaming']['buffer_rows']" in launcher and '--buffer-rows $window' in launcher and '1000000' not in launcher
+    assert f'{window} rows' in PLAN['streaming']['rows'] or str(window) in PLAN['streaming']['loader']
+    fit = lambda root, shards, rows: [SimpleNamespace(root=root, key=(0, f'train-{i:04d}'), fit=np.ones(rows, bool))  # noqa: E731
+                                      for i in range(shards)]
+    plans = [*fit('old', 1340, 1000), *fit('r22_500k', 470, 1000), *fit('r22_turns', 98, 1000)]
+    rows = 91_000_000 + 32_000_000 + 57_000_000
+    for size, empty in ((window, False), (1_000_000, True)):
+        groups = rs.plan_epoch(plans, ['old', 'r22_500k', 'r22_turns'], -(-rows // size), 0, 0)
+        assert any(all(p.root != 'r22_turns' for p in g) for g in groups) is empty
+
+
 def test_the_declared_rows_are_whole_shards_of_the_batch_and_no_validation_game():
     stems = tr.shard_list(ROWS)
     split = BATCH['hosts']['ultra']['split']
@@ -119,6 +184,10 @@ def test_only_a_declared_sharer_may_hold_the_same_games():
         rs.check_disjoint_roots({'ends': ends, 'turns': Root('turns', {'train-0000': [30, 39]}, 'b')}, {'turns': 'ends'})
     with pytest.raises(ValueError, match='count twice'):         # a third root is not covered
         rs.check_disjoint_roots({'ends': ends, 'turns': turns, 'x': Root('x', {'train-0000': [5, 14]}, 'c')}, {'turns': 'ends'})
+    third = Root('third', {'train-0000': [0, 9]}, 'c')           # two sharers of one partner, or a chain, are no pair
+    for pairs in ({'turns': 'ends', 'third': 'ends'}, {'turns': 'ends', 'third': 'turns'}):
+        with pytest.raises(ValueError, match='one root with one other'):
+            rs.check_disjoint_roots({'ends': ends, 'turns': turns, 'third': third}, pairs)
     with pytest.raises(ValueError, match='count twice'):         # nor when the partner is absent
         rs.check_disjoint_roots({'turns': turns, 'x': Root('x', {'train-0000': [5, 14]}, 'c')}, {'turns': 'ends'})
 
