@@ -1,4 +1,6 @@
+import json
 from pathlib import Path
+import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
@@ -31,3 +33,44 @@ def test_a_changed_declaration_selects_the_tests_that_read_every_declaration():
              'tests/test_c.py': 'nothing'}
     assert preflight.tests_for(['experiments/new-gs.json'], tests) == ['tests/test_a.py']
     assert preflight.tests_for(['scripts/td_actions.py', 'tests/test_c.py'], tests) == ['tests/test_b.py', 'tests/test_c.py']
+
+
+def test_a_changed_declaration_is_checked_against_fresh_remote_branches(tmp_path, monkeypatch):
+    """#670 lost a round because its seeds were already reserved on another open branch."""
+    def run(cwd, *args):
+        return subprocess.check_output(['git', '-c', 'user.email=t@example.org', '-c', 'user.name=T', *args], cwd=cwd, text=True)
+
+    def declare(repo, name, first):
+        (repo / 'experiments').mkdir(exist_ok=True)
+        (repo / f'experiments/{name}.json').write_text(json.dumps({'kind': 'openhex-arena', 'seeds': [first, 10]}))
+        run(repo, 'add', '.')
+        run(repo, 'commit', '-qm', name)
+        run(repo, 'push', '-q', 'origin', f'HEAD:{name}')
+    run(tmp_path, 'init', '-q', '--bare', 'origin.git')
+    for name in ('mine', 'peer'):
+        run(tmp_path, 'clone', '-q', 'origin.git', name)
+    monkeypatch.setattr(preflight, 'ROOT', tmp_path / 'mine')
+    monkeypatch.chdir(tmp_path / 'mine')
+    declare(tmp_path / 'mine', 'ours', 33_300_000)
+    assert preflight.seed_problems(['experiments/ours.json', 'scripts/x.py']) == []
+    declare(tmp_path / 'peer', 'theirs', 33_300_030)                   # inside our block only once widened to 4 seats
+    assert 'overlap 33300030-' in preflight.seed_problems(['experiments/ours.json'])[0]
+    assert preflight.seed_problems(['scripts/x.py']) == []
+
+
+def test_heavy_steps_queue_once_and_run_on_the_right_engine(monkeypatch, capfd):
+    ran = []
+    monkeypatch.setattr(preflight, 'git', lambda *a: 'tests/test_preflight.py\nscripts/mini_slot.py' if a[0] == 'diff'
+                        else '' if a[0] == 'status' else 'x')
+    monkeypatch.setattr(preflight, 'native_command', lambda: ['NATIVE'])
+    monkeypatch.setattr(preflight.subprocess, 'run', lambda cmd, **k: ran.append(cmd) or subprocess.CompletedProcess(cmd, 0))
+    monkeypatch.delenv('MINI_SLOT_HELD', raising=False)
+    assert preflight.main(['--smoke', 'true', '--slots', '3']) == 0
+    assert 'scripts/mini_slot.py' in ran[-1] and ran[-1][-4:] == ['--smoke', 'true', '--slots', '3'] and len(ran) == 2
+    ran.clear()
+    monkeypatch.setenv('MINI_SLOT_HELD', '3')
+    assert preflight.main(['--smoke', 'true', '--slots', '3']) == 0
+    _, plain, native, smoke = ran
+    assert 'CATAN_ENGINE=python' in plain[2] and [a for a in plain if a.startswith('tests/')] == ['tests/test_preflight.py']
+    assert native[0] == 'NATIVE' and 'tests/test_mini_slot.py' in native and '--maxfail=3' in native and smoke[-1] == 'true'
+    assert 'preflight took' in capfd.readouterr().out

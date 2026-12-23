@@ -1,22 +1,37 @@
 """The one command to run before asking Codex to review a run. It repeats the checks that caused most HOLDs.
 
-    uv run python scripts/preflight.py --smoke 'scripts/my_run.sh --tiny'
+    uv run --group native python scripts/preflight.py --smoke 'scripts/my_run.sh --tiny'
 
-It checks the branch against ``--base``: committed and pushed, lint, run scripts that carry on after a failure or
-reuse a file because it exists, decisions made on rounded numbers, the tests that mention a changed file, and the
-whole run from first step to final report on tiny data. It prints the lines to paste into the ask, or stops with exit 1.
-Tests and the tiny run wait for a slot on the Mini (scripts/mini_slot.py).
+It checks the branch against ``--base``, cheapest first, and stops at the first problem:
+
+1. committed and pushed; run scripts that carry on after a failure or reuse a file because it exists; decisions made
+   on rounded numbers; lint;
+2. if a declaration changed: its seeds against every remote branch, freshly fetched, as ``screen_launch.py`` does;
+3. the changed tests on plain Python in a fresh clone, without local weights and builds, as in CI; then every test that mentions a changed file on the native engine
+   (``cython_run.py``, with CATAN_TILES_ACCEL=1 on a Mac); each stops after three failures;
+4. the whole run, first step to final report, on tiny data.
+
+From step 3 on it holds ``--slots`` Mini slots (scripts/mini_slot.py), taken once. It prints how long each step took and
+the lines to paste into the ask, or exits 1. The other tests on plain Python are left to CI.
 """
 from __future__ import annotations
 
 import argparse
 import ast
+import importlib.util
+import json
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'scripts'))
+import check_seed_blocks  # noqa: E402
+import cython_run  # noqa: E402
+import screen_launch  # noqa: E402
 REUSE = re.compile(r'\[ +-[sef] [^]]*\]+ *\|\|(?! *(die|exit|return|continue|mkdir|touch|say|log|date|\{ *(echo|log|say))\b)')
 
 
@@ -87,19 +102,51 @@ def git(*args) -> str:
     return subprocess.run(['git', *args], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
 
 
+def seed_problems(changed) -> list[str]:
+    """Overlaps of the changed declarations with any remote branch. ``seed_reuse`` replays have their own check."""
+    configs = [(p, json.loads((ROOT / p).read_text())) for p in changed if re.fullmatch(r'experiments/[^/]+\.json', p)]
+    configs = [(p, c) for p, c in configs if isinstance(c, dict) and 'seed_reuse' not in c and screen_launch.own_block(c)]
+    if not configs:
+        return []
+    git('fetch', '-q', 'origin')
+    remote, out = list(check_seed_blocks.remote_configs()), []
+    for path, config in configs:
+        try:
+            hits = screen_launch.seed_hits(config, Path(path).name, remote)[2]
+        except screen_launch.GuardError as error:
+            out.append(f'{path}: {error}')
+            continue
+        out += [f'{path}: seeds overlap {first}-{last} of {name}' for first, last, name in hits[:3]]
+    return out
+
+
+def native_command() -> list[str]:
+    """How to run on the native engine here, or [] if it is neither built nor buildable."""
+    env = dict(os.environ, CATAN_ENGINE='cython', PYTHONPATH=str(ROOT / 'src'))
+    if sys.platform == 'darwin':
+        env['CATAN_TILES_ACCEL'] = '1'
+    if not importlib.util.find_spec('Cython') and not cython_run.engine_ready(env):
+        return []
+    accel = ['env', 'CATAN_TILES_ACCEL=1'] if sys.platform == 'darwin' else []
+    return [*accel, sys.executable, 'scripts/cython_run.py', '--']
+
+
 def main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--base', default='origin/main')
     smoke = ap.add_mutually_exclusive_group(required=True)
     smoke.add_argument('--smoke', help='the real run, first step to final report, on tiny data')
     smoke.add_argument('--no-smoke', metavar='REASON')
     smoke.add_argument('--files', nargs='+', help='only read these scripts, in any repository, and report problems')
-    ap.add_argument('--slots', default='1', help='busy processes the tiny run starts at once')
+    ap.add_argument('--slots', type=int, default=2, choices=(1, 2, 3), help='test workers, and processes of the tiny run')
     args = ap.parse_args(argv)
     if args.files:
         problems = [p for path in args.files for p in file_problems(path)]
         print('\n'.join(problems) or 'no problems found')
         return bool(problems)
+    os.chdir(ROOT)
+    began, took = time.monotonic(), []
     head = git('rev-parse', 'HEAD')
     changed = git('diff', '--name-only', '--diff-filter=d', f'{args.base}...HEAD').splitlines()
     problems = []
@@ -108,23 +155,40 @@ def main(argv=None) -> int:
     if not git('branch', '-r', '--contains', head):
         problems.append('HEAD is not pushed')
     problems += [p for path in changed for p in file_problems(ROOT / path)]
+    problems = problems or seed_problems(changed)
+    if not problems and subprocess.run([sys.executable, '-m', 'ruff', 'check', 'src', 'tests', 'scripts']).returncode:
+        problems.append('ruff failed')
+    if not problems and not os.environ.get('MINI_SLOT_HELD'):   # queue once, then start again inside the slots
+        return subprocess.run([sys.executable, 'scripts/mini_slot.py', '-n', str(args.slots), '--',
+                               sys.executable, 'scripts/preflight.py', *argv]).returncode
     tests = tests_for(changed, {str(p.relative_to(ROOT)): p.read_text() for p in (ROOT / 'tests').glob('test_*.py')})
-    slot = [sys.executable, 'scripts/mini_slot.py', '-n']
-    steps = [('ruff', [sys.executable, '-m', 'ruff', 'check', 'src', 'tests', 'scripts'])]
-    if tests:
-        steps.append((f'{len(tests)} test files', [*slot, '1', '--', sys.executable, '-m', 'pytest', '-q', *tests]))
+    own, native = [t for t in tests if t in changed], native_command()
+    pytest = [sys.executable, '-m', 'pytest', '-q', '--maxfail=3', '-p', 'no:cacheprovider', '--durations=5',
+              '-n', str(args.slots), '--dist', 'loadfile']
+    steps = []
+    if own:
+        steps.append((f'{len(own)} changed test files on plain Python', [
+            'bash', '-euc', 'd=$(mktemp -d); trap \'rm -rf "$d"\' EXIT; git clone -q --shared . "$d/clone"; cd "$d/clone"; '
+            'env -u CATAN_TILES_ACCEL CATAN_ENGINE=python PYTHONPATH="$PWD/src:$PWD" "$@"', 'plain', *pytest, *own]))
+    if tests and native:
+        steps.append((f'{len(tests)} test files on the native engine', [*native, *pytest, *tests]))
+    elif tests:
+        steps.append((f'{len(tests)} test files on plain Python ONLY, the native engine is not built', [*pytest, *tests]))
     if args.smoke:
-        steps.append(('tiny run', [*slot, args.slots, '--', 'bash', '-euo', 'pipefail', '-c', args.smoke]))
+        steps.append(('tiny run', ['bash', '-euo', 'pipefail', '-c', args.smoke]))
     for name, command in steps:
         if problems:
-            break   # cheap findings first; do not spend a slot on a branch that needs an edit
-        if subprocess.run(command, cwd=ROOT).returncode:
+            break
+        start = time.monotonic()
+        if subprocess.run(command).returncode:
             problems.append(f'{name} failed')
+        took.append(f'{name}: {time.monotonic() - start:.0f} s')
+    total = f'preflight took {(time.monotonic() - began) / 60:.1f} minutes, without the wait for a slot'
     if problems:
-        print('PREFLIGHT STOPPED\n' + '\n'.join(f'- {p}' for p in problems))
+        print('PREFLIGHT STOPPED\n' + '\n'.join(f'- {p}' for p in [*problems, *took, total]))
         return 1
-    print(f'PREFLIGHT PASSED at {head}\n- {", ".join(name for name, _ in steps)}\n- tiny run: '
-          + (f'`{args.smoke}`' if args.smoke else f'none ({args.no_smoke})'))
+    print('\n'.join([f'PREFLIGHT PASSED at {head}', *(f'- {t}' for t in took), f'- {total}', '- tiny run: '
+                     + (f'`{args.smoke}`' if args.smoke else f'none ({args.no_smoke})')]))
     return 0
 
 
