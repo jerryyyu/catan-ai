@@ -579,6 +579,50 @@ def admit_goodsettler_accel(config: dict, qualified=qualified_accel_binaries) ->
                          'qualification': status} for spec in seats}
 
 
+SCRATCH_SEAT = 'plugin:tools.openhex.scratch_opponent:make:'
+
+
+def admit_scratch(config: dict) -> tuple[dict, dict]:
+    """(the config without the from-scratch opponents, {spec: sealed policy}), as ``admit_goodsettler``: an opponent only,
+    in a DEV measurement only, and only the pinned network, seat code and build (``tools/openhex/scratch_opponent.py``)."""
+    specs = {spec for m in config['matchups'] for spec in [m['candidate'], *m['opponents']]}
+    seats = sorted(s for s in specs if s.startswith(SCRATCH_SEAT))
+    if not seats:
+        return config, {}
+    if MEASUREMENT not in config or any(m['candidate'] in seats for m in config['matchups']):
+        raise AdmissionRefused('a from-scratch seat is admitted only as an opponent in a measurement')
+    from tools.openhex.scratch_opponent import identity
+    try:
+        sealed = {s: {'scratch': identity(s[len(SCRATCH_SEAT):])} for s in seats}
+    except (OSError, ValueError) as exc:
+        raise AdmissionRefused(str(exc)) from exc
+    rest = dict(config, matchups=[dict(m, opponents=[o for o in m['opponents'] if o not in seats])
+                                  for m in config['matchups']])
+    return rest, sealed
+
+
+# A DEV run that only measures: ``measurement: {effect, sigma, power}`` instead of gates. Everything else is checked as for a
+# screen (artifacts, precision, identities, seeds). It can never be read by ``--verdict``.
+MEASUREMENT = 'measurement'
+
+
+def measurement_admission(config: dict) -> dict:
+    """``config`` as ``arena.admit`` can take it. That function insists on a powered gate and is pinned, so it gets a gate that
+    decides nothing (an effect of a whole win); ``admit_with_tiles`` then seals the measurement's own numbers in its place."""
+    block = config[MEASUREMENT]
+    if any(config.get(k) for k in ('gates', OUTSIDE_FAMILY, 'reported', 'power', 'control_bank')):
+        raise AdmissionRefused('a measurement declares no gates, reported pairs, power or control bank')
+    if config.get('role') != DEV_ROLE or not isinstance(block, dict) or not all(
+            isinstance(block.get(k), float) and 0 < block[k] < 1 for k in ('effect', 'sigma', 'power')):
+        raise AdmissionRefused('a measurement is a DEV config with effect, sigma and power, each between 0 and 1')
+    names = [m['name'] for m in config['matchups']]
+    if len(names) < 2:
+        raise AdmissionRefused('a measurement compares at least two matchups')
+    return dict(config, power={'power': .8}, gates=[{
+        'field': 'not-a-gate', 'candidate': names[0], 'control': names[1], 'min_lcb': 0.0, 'min_point': None,
+        'max_p95_ms': 1e9, 'max_rejected': 0, 'alternative': 1.0, 'planning_sigma': .5}])
+
+
 def check_goodsettler_rows(receipt: dict) -> None:
     """Refuse a receipt whose GoodSettler seats did not run the sealed GoodSettler runtime.
 
@@ -770,7 +814,13 @@ def admit_with_tiles(config: dict) -> dict | None:
     rest, accel = admit_goodsettler_accel(config)   # first: it compares the unstripped declaration
     rest, goodsettler = admit_goodsettler(rest)
     goodsettler.update(accel)
-    record = admit(rest)
+    rest, scratch = admit_scratch(rest)
+    goodsettler.update(scratch)
+    if MEASUREMENT in config:
+        record = admit(measurement_admission(rest))
+        record['power'] = {MEASUREMENT: dict(config[MEASUREMENT])}
+    else:
+        record = admit(rest)
     if record is not None and goodsettler:
         record['policies'].update(goodsettler)
     if tiles is not None:
@@ -949,6 +999,9 @@ def _dispatch(parser, args) -> int:
         if args.out:
             refuse_existing(args.out)
         config, config_sha = load_config(args.verdict[0])
+        if MEASUREMENT in config:
+            print('verdict refused: a measurement has no gate (read it with scripts/second_table.py)', file=sys.stderr)
+            return 2
         names = {g[k] for g in [*(config.get('gates') or []), *(config.get('reported') or []),
                                 *(config.get(OUTSIDE_FAMILY) or [])]
                  for k in ('candidate', 'control')}
