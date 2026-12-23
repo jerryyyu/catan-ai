@@ -201,3 +201,36 @@ def test_a_real_failed_playout_live_plays_the_release_23_plan(monkeypatch, capsy
     bots = play(seed, watch=watch)
     failed = sum(b.look_stats['failed'] for b in bots)
     assert failed > 10 and capsys.readouterr().err.count('LOOK-AHEAD FAILED') == failed
+
+
+@ready
+@pytest.mark.parametrize('change', ['replace', 'remove'])
+def test_the_network_is_bound_when_the_seat_is_built(tmp_path, monkeypatch, change):
+    """The file may change or vanish between the check at the start and the first close decision (Codex HOLD @25c7869)."""
+    from catan_ai.engine import Game
+    from catan_ai.observation import Observation
+    net = tmp_path / 'fastroll-1m.bin'
+    net.write_bytes(la.NET.read_bytes())
+    monkeypatch.setattr(la.LookMixin, 'look_sims', 4)
+    seed = 8460
+    want = []
+    play(seed, watch=lambda bot, view, action: want.append(action))
+    monkeypatch.setattr(la, 'NET', net)
+    bots = [la.make_release24_planner(la.STEM, random.Random(seed * 17 + i + 1), 'float32') for i in range(4)]
+    if change == 'remove':
+        net.unlink()
+        with pytest.raises(FileNotFoundError):
+            la.make_release24_planner(la.STEM, random.Random(0), 'float32')
+    else:
+        raw = bytearray(net.read_bytes())
+        raw[-4] ^= 1                                        # one bit
+        net.write_bytes(raw)
+        for refused in (la.Bridge, lambda: la.make_release24_planner(la.STEM, random.Random(0), 'float32')):
+            with pytest.raises(ValueError, match='not the pinned playout network'):
+                refused()
+    game, got = Game.new([f'value-swap-{i}' for i in range(4)], seed), []
+    while game.winner is None and game.turn < 1000:
+        s = game.current
+        got.append(bots[s].choose(Observation.for_policy(game, s, bots[s]), s))
+        game.apply(s, got[-1])
+    assert got == want and sum(b.look_stats['searched'] for b in bots) > 20

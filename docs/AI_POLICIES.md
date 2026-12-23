@@ -974,7 +974,8 @@ replies and the robber after a 7, and is refused as a judge. The exact search fo
 
 The library is compiled on the machine that plays: `python scripts/lookahead.py build` (needs clang++ on Apple silicon). The seat
 refuses to start if a file is missing or different, if the sources are not the screened ones, or if the library is missing
-or was built from other sources. The weights are never committed; copies with a hash list are in `~/catan-rank/runs/vt-nets/`
+or was built from other sources. Each seat holds its own copy of the checked network from its construction, so a file that changes
+or disappears during a game has no effect on it. The weights are never committed; copies with a hash list are in `~/catan-rank/runs/vt-nets/`
 on Ultra and on the Mini. `checkpoints/fastroll-1m.meta.json` says where the network comes from: one million self-play games from
 random play, no other bot in training.
 
