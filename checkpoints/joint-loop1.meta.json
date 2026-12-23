@@ -1,0 +1,394 @@
+{
+ "actions": 324,
+ "code_sha256": {
+  "joint_pv.py": "f26249d63fd4232eb7bed9e52ff448a78957c1799ebe3389c05f70ac253f2e1e",
+  "joint_pv_extract.py": "90a30efce80e39b29edc0f9f870958e3e3fca6aaa7a20ac7637b5efa607599ce",
+  "joint_pv_train.py": "c44a73a0b36f8111f00eefa9b94e9af1cf701a7a544e87511a53bb68ffc7ee2b"
+ },
+ "data_sha256": {
+  "test-0000-00.npz": "80479a45c89b6bd3045bb73ffbc224fa9282430e1615aae252ed31d6b459c75a",
+  "test-0000-01.npz": "4a898e56181aabbf48284cacff86ed8c2497ee80d6e204d594ba6f6fa5823f0f",
+  "test-0000-02.npz": "efe8cc8e0c17ce803d62c5856def76a2a066572b13871b78380a379ce6227b3c",
+  "test-0000-03.npz": "7eec8a4b0c6533dccaff1c555185beac77ba866f2422a68d9d00ace628520f5a",
+  "train-0000-00.npz": "254c217230fd7f32e6af76f281825d62d8906fc92cb4f4d9160b2d7d693eeef4",
+  "train-0000-01.npz": "4ed42d1b4e85dbd23034b879e3c4505e335e357c8f99a36540936ab2c1ad2c7d",
+  "train-0000-02.npz": "1a18a8c0624c80368597ae91b4e22471db442cc982744e25a2ec5dd761b7eb3f",
+  "train-0000-03.npz": "7b8f19da8582fff746e2cb548dd0cfbb27b987667ef9b3b48b0e0485dc5b662e",
+  "train-0001-00.npz": "c0f0424dcc65b839e10264c861200df3470798fff4113b475ef5ade6e71496d3",
+  "train-0001-01.npz": "8da78a96dd413148c1c3f712ffaf697e16b7ccb69bbdcc23dc8873bc334dfafb",
+  "train-0001-02.npz": "4ee0fddad3b8ae56c15f4bf9064f05f5fe9cfa9d7dd86c991b880d87001d9af7",
+  "train-0001-03.npz": "3833089603fdb9b22fa9eb1ffd3a49dbffc92f56382c74a55c5e15747a2eb1d2",
+  "train-0002-00.npz": "f2780e9812097d170e6ce5c611d1b7661cb6e53de5882f75638282a33e51c2bb",
+  "train-0002-01.npz": "3b2d3b307626dc30ef0c53961e95412972ca64dd8af0da070826b35266e3cc44",
+  "train-0002-02.npz": "91cddc532e0dc29e528cd05d328a39e86eb673b770c7222d1dc4a8d2c9c8cf52",
+  "train-0002-03.npz": "5e484db444b601e9c291e6ee7310c6b78ec912cbc84b6e4c028a0c790ac8d020",
+  "train-0003-00.npz": "47e68abbf0ab164cbdf786afcbef82e1c7a55fb36c5d82bdfcd6a0f146eeacc4",
+  "train-0003-01.npz": "0691de40e5fcf5675c0ab3c2e5c185a47e060c9d5800340b775fb59570f8e11e",
+  "train-0003-02.npz": "f1e4e173e083eb6deee31681996cf212bc534f0e66f756f76e63e4e076c16023",
+  "train-0003-03.npz": "1180dd7fed35e84a0e32a495bafe59ef082f1b731620b391cf2018023ab3f539",
+  "train-0004-00.npz": "5ca9b30c71a90e3c3b199ee1bbcefc2d5e61025a4b5041b7ebc16196007fcb5d",
+  "train-0004-01.npz": "6cd4068fc15254572cfadb71d623aa6eb20dde22a9fb55681100c93322a8d840",
+  "train-0004-02.npz": "44c02816d54967c9bbc0b04779f6faf72bb6c2a861440647d95c026e49f07bdc",
+  "train-0004-03.npz": "de4ac320cd3a823f66a51e93b899daef47f0f954544943be08f3ba3e9bb43860",
+  "train-0005-00.npz": "2a317b0dc95797bbbbd5dbc99ee6365ce9a504401dd536c5faff42f2deb6b111",
+  "train-0005-01.npz": "4836325dc20a35d5301d310c71351fdefd13e4f262e45d8d9f1b63c579626dd8",
+  "train-0005-02.npz": "f230d6f62b3e4681a22bf8b2a6ad0719d481669a847d5d34475a37b727c67f4a",
+  "train-0005-03.npz": "aa3164a6d1333002e32a88726298fc944d2aa9a7803e4e4fd9e3597a963fd68a",
+  "train-0006-00.npz": "c930e715ee36322b544bf0edc2c99f421ef39b845a7ce90bab69daffc7fde6bd",
+  "train-0006-01.npz": "479322cd17563e7b7b45759cc1ca48c4c9867a2ce2a3e47cf5ed9505f1b5eb29",
+  "train-0006-02.npz": "df525a755fee97b9a173777004040ce3c2af42582e7e463ecb46a2b24bb3b820",
+  "train-0006-03.npz": "822be6f3c1f754eb14889f7cb3420e01e4a81e753d0ef97bc85538c4b867ecd3",
+  "train-0007-00.npz": "a00158a9c0469bd0e0cc2125a0fe0184469c33eb337b9fe5e7a003f56891f461",
+  "train-0007-01.npz": "376848f53538f4a4147fbb5bd0c562ddae64c08791b0e8486ea599a5f0a8d1ff",
+  "train-0007-02.npz": "283d17cba80927bd54ff937d1705af37f36a994a14a20dbc7cf6b6fe9ede2ae7",
+  "train-0007-03.npz": "06bbb085759dd218a1bfb022c918f16d19fffae0d76dfa2285caef4279236a48"
+ },
+ "epoch": 3,
+ "kind": "joint-pv-v1",
+ "npz_sha256": "0ad46ece8494dda5b2bd93d61e29176d52c3f0f5b8c44dc9c8070962e3f0eb26",
+ "pt_sha256": "28ba417b1e2491639b2d79d9c50b437af3dc576f195dce7ff4f96f84ef817242",
+ "training": {
+  "args": {
+   "batch": "1024",
+   "data": "[PosixPath('runs/jpv-data')]",
+   "decision_value": "0.02",
+   "device": "mps",
+   "epochs": "4",
+   "init": "checkpoints/value-c01vm",
+   "lr_head": "0.001",
+   "lr_trunk": "0.0002",
+   "run": "runs/jpv-1",
+   "seed": "28000",
+   "teacher": "0.5",
+   "val": "['test-0000']",
+   "value_root": "/Users/jerryyu/catan-rank/runs/value-data-r20-500k-mini",
+   "value_share": "0.25",
+   "value_weight": "1.0"
+  },
+  "epochs": [
+   {
+    "by_phase": {
+     "actions": [
+      179662,
+      0.6875,
+      0.883
+     ],
+     "discard": [
+      9920,
+      0.8441,
+      0.3733
+     ],
+     "free_roads": [
+      1743,
+      0.4555,
+      1.5706
+     ],
+     "robber": [
+      13164,
+      0.4599,
+      1.5064
+     ],
+     "roll": [
+      18047,
+      0.9227,
+      0.1634
+     ],
+     "setup_road": [
+      4792,
+      0.5676,
+      0.9243
+     ],
+     "setup_settlement": [
+      4792,
+      0.4401,
+      1.6191
+     ],
+     "steal": [
+      7947,
+      0.8007,
+      0.4335
+     ],
+     "trade_response": [
+      139031,
+      0.9175,
+      0.2313
+     ]
+    },
+    "ce": 0.6216050386428833,
+    "epoch": 0,
+    "seconds": 564,
+    "step": 3918,
+    "top1": 0.7759049111311587,
+    "value_ll_decisions": 0.4851490557193756,
+    "value_ll_end_turn": 0.48577791452407837
+   },
+   {
+    "by_phase": {
+     "actions": [
+      179662,
+      0.7106,
+      0.8039
+     ],
+     "discard": [
+      9920,
+      0.8587,
+      0.3344
+     ],
+     "free_roads": [
+      1743,
+      0.4945,
+      1.4484
+     ],
+     "robber": [
+      13164,
+      0.5214,
+      1.3247
+     ],
+     "roll": [
+      18047,
+      0.9279,
+      0.1528
+     ],
+     "setup_road": [
+      4792,
+      0.5918,
+      0.8765
+     ],
+     "setup_settlement": [
+      4792,
+      0.4804,
+      1.4825
+     ],
+     "steal": [
+      7947,
+      0.8124,
+      0.4
+     ],
+     "trade_response": [
+      139031,
+      0.9225,
+      0.2045
+     ]
+    },
+    "ce": 0.5628786683082581,
+    "epoch": 1,
+    "seconds": 1156,
+    "step": 7836,
+    "top1": 0.7926683865385732,
+    "value_ll_decisions": 0.48613423109054565,
+    "value_ll_end_turn": 0.48498111963272095
+   },
+   {
+    "by_phase": {
+     "actions": [
+      179662,
+      0.7224,
+      0.7675
+     ],
+     "discard": [
+      9920,
+      0.8632,
+      0.3188
+     ],
+     "free_roads": [
+      1743,
+      0.5123,
+      1.4147
+     ],
+     "robber": [
+      13164,
+      0.5651,
+      1.1892
+     ],
+     "roll": [
+      18047,
+      0.9286,
+      0.1521
+     ],
+     "setup_road": [
+      4792,
+      0.5989,
+      0.8657
+     ],
+     "setup_settlement": [
+      4792,
+      0.4883,
+      1.4224
+     ],
+     "steal": [
+      7947,
+      0.8216,
+      0.3827
+     ],
+     "trade_response": [
+      139031,
+      0.9264,
+      0.19
+     ]
+    },
+    "ce": 0.5337052345275879,
+    "epoch": 2,
+    "seconds": 1761,
+    "step": 11754,
+    "top1": 0.801848070947354,
+    "value_ll_decisions": 0.48725903034210205,
+    "value_ll_end_turn": 0.48470574617385864
+   },
+   {
+    "by_phase": {
+     "actions": [
+      179662,
+      0.7267,
+      0.7565
+     ],
+     "discard": [
+      9920,
+      0.8709,
+      0.3073
+     ],
+     "free_roads": [
+      1743,
+      0.5198,
+      1.4045
+     ],
+     "robber": [
+      13164,
+      0.5708,
+      1.1728
+     ],
+     "roll": [
+      18047,
+      0.9322,
+      0.1466
+     ],
+     "setup_road": [
+      4792,
+      0.6043,
+      0.8596
+     ],
+     "setup_settlement": [
+      4792,
+      0.5017,
+      1.4009
+     ],
+     "steal": [
+      7947,
+      0.8263,
+      0.379
+     ],
+     "trade_response": [
+      139031,
+      0.9275,
+      0.1854
+     ]
+    },
+    "ce": 0.525275707244873,
+    "epoch": 3,
+    "seconds": 2361,
+    "step": 15673,
+    "top1": 0.8052640741971733,
+    "value_ll_decisions": 0.48817184567451477,
+    "value_ll_end_turn": 0.48407191038131714
+   }
+  ],
+  "part_files": [
+   "/Users/jerryyu/Projects/catan-ai-policyrl/runs/jpv-data/train-0000-00.npz",
+   "/Users/jerryyu/Projects/catan-ai-policyrl/runs/jpv-data/train-0000-01.npz",
+   "/Users/jerryyu/Projects/catan-ai-policyrl/runs/jpv-data/train-0000-02.npz",
+   "/Users/jerryyu/Projects/catan-ai-policyrl/runs/jpv-data/train-0000-03.npz",
+   "/Users/jerryyu/Projects/catan-ai-policyrl/runs/jpv-data/train-0001-00.npz",
+   "/Users/jerryyu/Projects/catan-ai-policyrl/runs/jpv-data/train-0001-01.npz",
+   "/Users/jerryyu/Projects/catan-ai-policyrl/runs/jpv-data/train-0001-02.npz",
+   "/Users/jerryyu/Projects/catan-ai-policyrl/runs/jpv-data/train-0001-03.npz",
+   "/Users/jerryyu/Projects/catan-ai-policyrl/runs/jpv-data/train-0002-00.npz",
+   "/Users/jerryyu/Projects/catan-ai-policyrl/runs/jpv-data/train-0002-01.npz",
+   "/Users/jerryyu/Projects/catan-ai-policyrl/runs/jpv-data/train-0002-02.npz",
+   "/Users/jerryyu/Projects/catan-ai-policyrl/runs/jpv-data/train-0002-03.npz",
+   "/Users/jerryyu/Projects/catan-ai-policyrl/runs/jpv-data/train-0003-00.npz",
+   "/Users/jerryyu/Projects/catan-ai-policyrl/runs/jpv-data/train-0003-01.npz",
+   "/Users/jerryyu/Projects/catan-ai-policyrl/runs/jpv-data/train-0003-02.npz",
+   "/Users/jerryyu/Projects/catan-ai-policyrl/runs/jpv-data/train-0003-03.npz",
+   "/Users/jerryyu/Projects/catan-ai-policyrl/runs/jpv-data/train-0004-00.npz",
+   "/Users/jerryyu/Projects/catan-ai-policyrl/runs/jpv-data/train-0004-01.npz",
+   "/Users/jerryyu/Projects/catan-ai-policyrl/runs/jpv-data/train-0004-02.npz",
+   "/Users/jerryyu/Projects/catan-ai-policyrl/runs/jpv-data/train-0004-03.npz",
+   "/Users/jerryyu/Projects/catan-ai-policyrl/runs/jpv-data/train-0005-00.npz",
+   "/Users/jerryyu/Projects/catan-ai-policyrl/runs/jpv-data/train-0005-01.npz",
+   "/Users/jerryyu/Projects/catan-ai-policyrl/runs/jpv-data/train-0005-02.npz",
+   "/Users/jerryyu/Projects/catan-ai-policyrl/runs/jpv-data/train-0005-03.npz",
+   "/Users/jerryyu/Projects/catan-ai-policyrl/runs/jpv-data/train-0006-00.npz",
+   "/Users/jerryyu/Projects/catan-ai-policyrl/runs/jpv-data/train-0006-01.npz",
+   "/Users/jerryyu/Projects/catan-ai-policyrl/runs/jpv-data/train-0006-02.npz",
+   "/Users/jerryyu/Projects/catan-ai-policyrl/runs/jpv-data/train-0006-03.npz",
+   "/Users/jerryyu/Projects/catan-ai-policyrl/runs/jpv-data/train-0007-00.npz",
+   "/Users/jerryyu/Projects/catan-ai-policyrl/runs/jpv-data/train-0007-01.npz",
+   "/Users/jerryyu/Projects/catan-ai-policyrl/runs/jpv-data/train-0007-02.npz",
+   "/Users/jerryyu/Projects/catan-ai-policyrl/runs/jpv-data/train-0007-03.npz",
+   "/Users/jerryyu/Projects/catan-ai-policyrl/runs/jpv-data/test-0000-00.npz",
+   "/Users/jerryyu/Projects/catan-ai-policyrl/runs/jpv-data/test-0000-01.npz",
+   "/Users/jerryyu/Projects/catan-ai-policyrl/runs/jpv-data/test-0000-02.npz",
+   "/Users/jerryyu/Projects/catan-ai-policyrl/runs/jpv-data/test-0000-03.npz"
+  ],
+  "parts": 32,
+  "start": {
+   "by_phase": {
+    "actions": [
+     179662,
+     0.0504,
+     3.1005
+    ],
+    "discard": [
+     9920,
+     0.2116,
+     1.1929
+    ],
+    "free_roads": [
+     1743,
+     0.0769,
+     2.2355
+    ],
+    "robber": [
+     13164,
+     0.0005,
+     2.9495
+    ],
+    "roll": [
+     18047,
+     0.2138,
+     1.2859
+    ],
+    "setup_road": [
+     4792,
+     0.3195,
+     1.1795
+    ],
+    "setup_settlement": [
+     4792,
+     0.0175,
+     3.6118
+    ],
+    "steal": [
+     7947,
+     0.4897,
+     0.7102
+    ],
+    "trade_response": [
+     139031,
+     0.3971,
+     0.6959
+    ]
+   },
+   "ce": 2.005174160003662,
+   "top1": 0.20015141203593795,
+   "value_ll_decisions": 0.4934360682964325,
+   "value_ll_end_turn": 0.4823596179485321
+  },
+  "train_rows": 3013945,
+  "val": [
+   "test-0000-00.npz",
+   "test-0000-01.npz",
+   "test-0000-02.npz",
+   "test-0000-03.npz"
+  ]
+ }
+}

@@ -107,9 +107,15 @@ CLOSER_V3_FACTORIES = ('make_r20_closer_seat', 'make_r20_dc_seat', 'make_r20_clo
 HEAD_BEAM_MODULE = 'plugin:scripts.vpto_head_beam:'
 HEAD_BEAM_FACTORIES = ('make_r20_head_full_cal_seat', 'make_r20_head_full_raw_seat', 'make_r20_head_noprior_seat',
                        'make_r20_head_prior_cal_seat')
+# The joint policy + value network (scripts/joint_pv_seats.py): its policy with no search, or Release 21's search on
+# its two halves. Each seat is qualified on its own traces and seals the artifact it loaded. The argument is a
+# ``joint_pv_export`` stem, pinned by the declaration's ``artifacts`` (never a value_swap_seat.PINS_V3 stem).
+JOINT_MODULE = 'plugin:scripts.joint_pv_seats:'
+JOINT_FACTORIES = ('make_policy_seat', 'make_search_seat', 'make_search_c01vm_seat')
+JOINT_STEMS = 'checkpoints/joint-'
 FAST_SEATS = {FAST_V3_MODULE: FAST_V3_FACTORY, RECORD_V3_MODULE: RECORD_V3_FACTORY, HEAD_V3_MODULE: HEAD_V3_FACTORY,
               TRADE_V3_MODULE: TRADE_V3_FACTORIES, HEAD_BEAM_MODULE: HEAD_BEAM_FACTORIES,
-              CLOSER_V3_MODULE: CLOSER_V3_FACTORIES}
+              CLOSER_V3_MODULE: CLOSER_V3_FACTORIES, JOINT_MODULE: JOINT_FACTORIES}
 
 
 def _fast_v3(spec: str) -> bool:
@@ -157,8 +163,22 @@ def _closer_arm(spec: str) -> str | None:
     return FACTORIES[factory]
 
 
+def _joint(spec: str) -> str | None:
+    """'policy', 'search' or 'search-c01vm' for a joint policy + value seat spec; None for any other spec."""
+    if not spec.startswith(JOINT_MODULE):
+        return None
+    from scripts.joint_pv_seats import FACTORIES
+    factory, _, stem = spec[len(JOINT_MODULE):].partition(':')
+    if factory not in FACTORIES or not stem.startswith(JOINT_STEMS):
+        raise AdmissionRefused(f'{spec}: unknown joint seat')
+    return FACTORIES[factory]
+
+
 def _swap_seat(spec: str) -> tuple[str, str] | None:
-    """(value stem, base policy) of a value-swap (or fast v3) plugin seat spec; None for any other spec."""
+    """(value stem, base policy) of a value-swap, fast v3 or joint plugin seat spec; None for any other spec."""
+    if _joint(spec):
+        from scripts.value_swap_seat import FACTORY_BASES
+        return spec[len(JOINT_MODULE):].partition(':')[2], FACTORY_BASES['make_r16_vp_to_v3_seat']
     if _fast_v3(spec):
         from scripts.value_swap_seat import FACTORY_BASES, PINS_V3
         module = next(m for m in FAST_SEATS if spec.startswith(m))
@@ -190,6 +210,10 @@ def _attested(policy: str):
     """The float32-attested seat of ``policy`` (an ``ours`` policy name or a value-swap seat spec)."""
     from catan_ai.arena_tiles import attest
     swap = _swap_seat(policy)
+    if swap and _joint(policy):
+        import random
+        from scripts.joint_pv_seats import make_planner as make_joint_planner
+        return make_joint_planner(_joint(policy), swap[0], random.Random(0))   # the search seat attests float32
     if swap and _head_beam(policy):
         import random
         from scripts.vpto_head_beam import make_head_beam_planner
@@ -225,6 +249,9 @@ def _attested(policy: str):
 
 def _traces(policy: str, seed: int, games: int, dtype: str) -> list[str]:
     swap = _swap_seat(policy)
+    if swap and _joint(policy):
+        from scripts.joint_pv_seats import traces as joint_traces
+        return joint_traces(_joint(policy), swap[0], seed, games, dtype)
     if swap and _head_beam(policy):
         from scripts.vpto_head_beam import traces as head_beam_traces
         return head_beam_traces(swap[0], seed, games, dtype, *_head_beam(policy))
@@ -267,7 +294,7 @@ def _accel_binary_v3(seats: list[str]) -> dict:
     """The verified encoder-v3 kernel identity when a seat serves an encoder-v3 net (``value_swap_seat.PINS_V3``)."""
     stems = [swap[0] for swap in map(_swap_seat, seats) if swap]
     from scripts.value_swap_seat import PINS_V3, native_kernel_v3
-    if not any(stem in PINS_V3 for stem in stems):
+    if not any(stem in PINS_V3 for stem in stems) and not any((_joint(seat) or '').startswith('search') for seat in seats):
         return {}
     kernel = native_kernel_v3()
     if kernel is None:
@@ -381,6 +408,8 @@ def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
         try:
             bot = _attested(policy)
             identities[policy] = identity(bot)
+            if _joint(policy):
+                identities[policy]['joint'] = dict(bot.joint_identity)
             if _head_v3(policy):
                 identities[policy]['search_head_prior'] = dict(bot.search_head.identity)
             if _trade_rules(policy):
