@@ -4,9 +4,10 @@
 #                                             Lowest priority, 2 workers beside the batch. Stop: touch OUT/STOP
 #   one_net_ultra.sh HEAD openings [WORKERS]  after the batch is sealed: opening positions, their seal and pin, and the ends of turns
 #                                             inside playouts for the checks. May run beside training. Stop: touch OUT/STOP
+#   one_net_ultra.sh HEAD spots [WORKERS]     after check 1 of experiments/opening-playouts-62k.json: opening spots played out, their seal and pin
 #   one_net_ultra.sh HEAD seal                after the batch is sealed: bind the rows inside turns to it, print the two pins to commit
-#   one_net_ultra.sh HEAD train               after those two pins are committed: c03n, c03v, c03m, then c03o if the openings' pin is
-#                                             committed as well. A finished net is skipped, so a later commit can add c03o
+#   one_net_ultra.sh HEAD train               after those two pins are committed: c03n, c03v, c03m, then c03o if the pins of openings
+#                                             and spots are committed as well. A finished net is skipped, so a later commit can add c03o
 #   one_net_ultra.sh HEAD check               the offline limits of every net that is there
 # Every step that ends in a result goes through run_step.py. After a later commit, MADE_AT=<the commit that made it> accepts a
 # finished step; name it in the ask.
@@ -16,7 +17,8 @@ cd "$(dirname "$0")/.."
 [[ "$(git rev-parse HEAD)" == "$head" && -z "$(git status --porcelain --untracked-files=no)" ]] || { echo "not a clean $head"; exit 1 }
 runs=$HOME/catan-rank/runs batch=$HOME/catan-rank/runs/value-data-r22-500k turns=$HOME/catan-rank/runs/turn-rows-r22-100k
 open=$HOME/catan-rank/runs/opening-rows-r22-370k playouts=$HOME/catan-rank/runs/playout-ends-r22.npz
-rows=experiments/turn-rows-r22-100k.json openings=experiments/opening-rows-r22-370k.json plan=experiments/valtargets/c03.json
+older=$HOME/catan-rank/runs/value-data-r20-500k-ultra spots=$HOME/catan-rank/runs/opening-playouts-62k
+rows=experiments/turn-rows-r22-100k.json openings=experiments/opening-rows-r22-370k.json played=experiments/opening-playouts-62k.json plan=experiments/valtargets/c03.json
 export PATH=/opt/homebrew/bin:$HOME/.local/bin:$PATH PYTHONPATH=src:.:scripts PYTHONHASHSEED=0
 export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1
 py=(uv run -q --group native --with numpy --with torch==2.15.0 python)
@@ -38,18 +40,24 @@ openings)
   $py scripts/lookahead.py build
   step --in $batch/DONE.json --in checkpoints/fastroll-1m.bin --out $playouts -- nice -n 19 $py scripts/cython_run.py -- \
     env CATAN_TILES_ACCEL=1 CATAN_ARENA_TILES_DTYPE=float32 $py scripts/playout_ends.py --root $batch --games 10000 --out $playouts --workers ${3:-12} ;;
+spots)
+  $py scripts/opening_playouts.py build
+  native $py scripts/opening_playouts.py extract --config $played --root $older --out $spots --workers ${3:-12}
+  [[ ! -e $spots/STOP ]] || exit 1
+  step --in $older/DONE.json --out $spots/DONE.json -- $py scripts/opening_playouts.py seal --config $played --root $older --out $spots
+  echo "r20_spots $(sha $spots/DONE.json)" ;;
 seal)
   step --in $batch/DONE.json --out $turns/DONE.json -- $py scripts/turn_rows.py seal --config $rows --root $batch --out $turns
   echo "r22_500k $(sha $batch/DONE.json)"; echo "r22_turns $(sha $turns/DONE.json)" ;;
 train)
-  busy=$(pgrep -fl 'openhex_arena\.py|onpolicy_rows\.py|value_arms\.py|td_actions\.py|turn_rows\.py' || true)   # opening_rows may run
+  busy=$(pgrep -fl 'openhex_arena\.py|onpolicy_rows\.py|value_arms\.py|td_actions\.py|turn_rows\.py' || true)   # making openings may go on
   [[ -z "$busy" ]] || { echo "something else is live: $busy"; exit 1 }
   pinned r22_500k r22_turns || { echo "the two pins are not filled in"; exit 1 }
-  arms=(c03n c03v c03m); if pinned r22_open; then arms+=(c03o); fi
+  arms=(c03n c03v c03m); if pinned r22_open r20_spots; then arms+=(c03o); fi
   window=$(python3 -c "import json;print(json.load(open('$plan'))['streaming']['buffer_rows'])")
   for arm in $arms; do
     out=$runs/vt-$arm data=(--in $plan --in $batch/DONE.json --in $turns/DONE.json)
-    if [[ $arm == c03o ]]; then data+=(--in $open/DONE.json); fi
+    if [[ $arm == c03o ]]; then data+=(--in $open/DONE.json $spots/DONE.json); fi
     echo "$(date) train $arm"
     step $data --out $out/$arm.pt --out $out/DONE.json -- nice $py scripts/value_arms.py --config $plan --arm $arm --runs $runs --out $out \
       --stream --require-all-rows --buffer-rows $window --read-workers 4 --view-workers 6 --device mps > $out.log 2>&1
@@ -67,5 +75,5 @@ check)
     step $data --out $nets/check-c03-$3.json -- $py scripts/one_net_check.py --plan $nets/value-$1 --turn $nets/value-$2 \
       --batch $batch --turns $turns --playouts $playouts $extra --out $nets/check-c03-$3.json
   done ;;
-*) echo "rows, openings, seal, train or check"; exit 2 ;;
+*) echo "rows, openings, spots, seal, train or check"; exit 2 ;;
 esac

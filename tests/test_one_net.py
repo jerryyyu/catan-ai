@@ -247,10 +247,11 @@ def test_the_nets_differ_only_in_their_rows():
     assert PLAN['common'] == old['common'] and all(PLAN['roots'][r] == old['roots'][r] for r in old['roots'])
     ends = [*old['roots'], 'r22_500k']
     assert {a: spec['data'] for a, spec in arms.items()} == {
-        'c03n': [*ends, 'r22_turns'], 'c03v': ends, 'c03m': ['r22_turns'], 'c03o': [*ends, 'r22_turns', 'r22_open']}
+        'c03n': [*ends, 'r22_turns'], 'c03v': ends, 'c03m': ['r22_turns'], 'c03o': [*ends, 'r22_turns', 'r22_open', 'r20_spots']}
     assert list(arms)[-1] == 'c03o'                               # trained last: nothing waits for it
     assert all(s['aux'] == old['arms']['c02v']['aux'] and s['init_from'] == 'init' for s in arms.values())
     assert [a for a, s in arms.items() if s.get('open_inputs')] == ['c03n', 'c03m', 'c03o']
+    assert {a: s.get('weight') for a, s in arms.items() if s.get('weight')} == {'c03o': {'r20_spots': 4.0}}
     if PLAN['status'] != 'ready':
         assert PLAN['roots']['r22_500k']['pin']['done_sha256'] == 'pending'
 
@@ -316,7 +317,7 @@ def test_the_openings_come_from_games_the_other_rows_left_out():
     assert len(train) == 370 and not turns & set(train) and len(stems) == 395
     assert max(b for s, (_, b) in stems.items() if s in train) == first + n - PLAN['common']['validation_games'] - 1
     root = PLAN['roots']['r22_open']
-    assert root['games_from'] == 'r22_500k' and root['declaration'] == 'opening-rows-r22-370k.json' and 'weight' not in PLAN['arms']['c03o']
+    assert root['games_from'] == 'r22_500k' and root['declaration'] == 'opening-rows-r22-370k.json'
 
 
 def test_the_trainer_and_the_producers_name_the_same_shards():
@@ -554,3 +555,27 @@ def test_the_pinned_playout_sources_are_not_part_of_the_new_entry(monkeypatch):
     monkeypatch.setattr(la, 'SOURCES_SHA256', 'another')
     with pytest.raises(ValueError, match='not the pinned'):
         ops.sources()
+
+
+def test_every_judges_spot_meets_the_same_cards_and_dice():
+    import opening_duel as od
+    from catan_ai.engine import Game
+    game = Game.new(list('abcd'), 9)
+    seat, before = game.current, game.rng.getstate()
+    spots = [a['vertex'] for a in game.legal_actions(seat)][:2]
+    forks = [od.placed(game, seat, v) for v in spots]
+    assert forks[0].rng is not forks[1].rng and forks[0].deck == forks[1].deck == game.deck
+    assert [[f.rng.randint(1, 6) for _ in range(20)] for f in forks[:1]] == [[f.rng.randint(1, 6) for _ in range(20)] for f in forks[1:]]
+    assert game.rng.getstate() == before and not game.players[seat].settlements and len(forks[0].events) == len(game.events) + 1
+
+
+def test_the_release_check_compares_seed_by_seed_and_declares_its_seeds():
+    import check_seed_blocks
+    import opening_duel as od
+    rule = json.loads((ROOT / 'experiments/opening-playouts-62k.json').read_text())['release_check']
+    assert rule['limit'] == .01 and any(name == 'opening-playouts-62k.json' and lo == rule['seeds'][0]
+                                        for lo, _, name in check_seed_blocks.intervals(ROOT))
+    row = lambda a, b, c: {'won': dict(zip(od.JUDGES, (a, b, c))), 'spots': dict(zip(od.JUDGES, (1, 1 + (a != b), 3))), 'games': 2}  # noqa: E731
+    same = od.read(np, [row(1, 1, 0), row(0, 0, 1)] * 500, rule['limit'])
+    assert same['pass'] and same['against P1'] == {'gain': 0, 'se': 0, 'low': 0, 'same spot': 1} and same['against plan net']['gain'] == 0
+    assert not od.read(np, [row(0, 1, 0)] * 30 + [row(1, 1, 1)] * 970, rule['limit'])['pass']
