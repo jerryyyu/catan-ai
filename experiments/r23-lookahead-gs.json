@@ -67,7 +67,7 @@
   "weight": 0.5,
   "rollout_players": "the from-scratch network after 1M self-play games, in all four seats",
   "unchanged": "the turn net for offers, replies and the robber after a 7; discards, setup and every rule that acts before plan search",
-  "changed since #664": "every changed plan is played (in #664 about 8% were not, because the seat read its plan from before look-ahead again); the random stream no longer depends on the number of events, so equal plans get equal playouts before and after an offer nobody took; and the hang of #664 is fixed: the rounded hands always fit the bank, no seat is dealt a card we know it does not hold, and a playout that cannot go on stops the game with an error"
+  "changed since #664": "every changed plan is played (in #664 about 8% were not, because the seat read its plan from before look-ahead again); the random stream no longer depends on the number of events, so equal plans get equal playouts before and after an offer nobody took; and the hang of #664 is fixed: the rounded hands always fit the bank, no seat is dealt a card we know it does not hold (a matching of cards to seats; a decision for which no such deal exists keeps the plan of Release 23 and is counted), and a playout that cannot go on stops the game with an error"
  },
  "offline": {
   "sample": "1,289 close decisions of a live Release 22 seat in 92 games against three GoodSettlers, measured again on 2026-12-23 with the corrected dealing on the same decisions and the same rule; the rule was written after the first 5 games. Not repeated on Release 23",

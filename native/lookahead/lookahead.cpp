@@ -46,14 +46,28 @@ bool step(const Board& b, State& s, int me, Act x, Rng& cards) {
   int c = x.t == A_STEAL ? s.sampleCard(x.a, cards) : x.t == A_BUYDEV ? s.sampleDev(cards) : 0; s.apply(b, me, x, c); return true; }
 }
 
-// ``deal`` gives out the last cards wherever there is room, so a seat can get a card our seat knows it does not hold (expected
-// count 0). Such a card is exchanged for one that both seats may hold. Hand sizes and the bank stay as they are.
-void deal_known(const Look& L, State& s, Rng& g) {
-  const View& w = L.w; deal(L.b, w, s, g); Rng c(g.s[0] ^ 0x9E3779B97F4A7C15ull); auto may = [&](int p, int r) { return w.h[p][r] > 1e-4f; }; bool moved = false;
-  for (int turn = 0; turn < 2; turn++) for (int p = 0; p < 4; p++) if (p != w.me) for (int r = 0; r < 5; r++) while (s.hand[p][r] > 0 && !may(p, r)) {
-    int n = 0, bq = -1, bx = -1; for (int pass = 0; pass < 2 && bq < 0; pass++) for (int q = 0; q < 4; q++) if (q != w.me && q != p && may(q, r)) for (int x = 0; x < 5; x++) if (x != r && s.hand[q][x] > 0 && (may(p, x) || (pass && !may(q, x)))) for (int k = 0; k < s.hand[q][x]; k++) if (c.below(++n) == 0) bq = q, bx = x;
-    if (bq < 0) break; s.hand[p][r]--; s.hand[bq][r]++; s.hand[bq][bx]--; s.hand[p][bx]++; moved = true; }
-  if (moved) for (auto& t : s.tr) for (int p = 0; p < 4; p++) for (int r = 0; r < 5; r++) t.e[p][r] = s.hand[p][r]; }
+inline bool may(const View& w, int p, int r) { return p != w.me && w.h[p][r] > 1e-4f; }   // our seat does not rule out this card there
+// Can cards of these totals be handed out so that every seat gets its number and no card our seat rules out? Hall's condition:
+// for every group of seats, the cards only they may hold must fit into their hands.
+bool placeable(const View& w, const int total[5]) {
+  for (int S = 0; S < 16; S++) if (!(S >> w.me & 1)) { int cards = 0, room = 0; for (int p = 0; p < 4; p++) if (S >> p & 1) room += w.hsize[p]; for (int r = 0; r < 5; r++) { bool only = true; for (int p = 0; p < 4; p++) only &= !may(w, p, r) || (S >> p & 1); if (only) cards += total[r]; } if (cards > room) return false; }
+  return true; }
+// Gives card r to a seat that may hold it. If that seat is full it passes one of its cards on, and so on: an augmenting path in
+// the matching of cards to seats. ``seen``: seats already asked. Order is random, so no seat or card is preferred.
+bool place(const View& w, State& s, int room[4], int r, int seen, Rng& c) {
+  int q[4], n = 0; for (int p = 0; p < 4; p++) if (may(w, p, r) && !(seen >> p & 1)) q[n++] = p; for (int i = n - 1; i > 0; i--) std::swap(q[i], q[c.below(i + 1)]);
+  for (int i = 0; i < n; i++) if (room[q[i]] > 0) { room[q[i]]--; s.hand[q[i]][r]++; return true; }
+  for (int i = 0; i < n; i++) { int p = q[i], x[5] = {0, 1, 2, 3, 4}; for (int k = 4; k > 0; k--) std::swap(x[k], x[c.below(k + 1)]); seen |= 1 << p;
+    for (int k : x) if (k != r && s.hand[p][k] > 0) { s.hand[p][k]--; if (place(w, s, room, k, seen, c)) { s.hand[p][r]++; return true; } s.hand[p][k]++; } }
+  return false; }
+// ``deal`` hands out the last cards wherever there is room, so a seat can get a card our seat knows it does not hold. Those cards
+// are taken back and matched again. Hand sizes and the bank stay as they are. False if no such deal exists.
+bool deal_known(const Look& L, State& s, Rng& g) {
+  const View& w = L.w; deal(L.b, w, s, g); Rng c(g.s[0] ^ 0x9E3779B97F4A7C15ull); int room[4] = {}, back[95], n = 0;
+  for (int p = 0; p < 4; p++) if (p != w.me) for (int r = 0; r < 5; r++) while (s.hand[p][r] > 0 && !may(w, p, r)) s.hand[p][r]--, room[p]++, back[n++] = r;
+  if (!n) return true;
+  for (int i = 0; i < n; i++) if (!place(w, s, room, back[i], 0, c)) return false;
+  for (auto& t : s.tr) for (int p = 0; p < 4; p++) for (int r = 0; r < 5; r++) t.e[p][r] = s.hand[p][r]; return true; }
 
 // Writes down the position of a playout that could not go on, and returns -1.
 int stopped(Look& L, int sim, int plan, u64 seed) {
@@ -71,13 +85,14 @@ void la_topology(int* tiles, int* edges) { for (int h = 0; h < NH; h++) tiles[2 
 void la_board(Look* L, const uint8_t* res, const uint8_t* num, const int8_t* port, const int* tile, const int* edge) { memcpy(L->b.res, res, NH); memcpy(L->b.num, num, NH); memcpy(L->b.port, port, NV); L->b.finish(); memcpy(L->tile, tile, sizeof L->tile); memcpy(L->edge, edge, sizeof L->edge); }
 // i: me phase cur robber devPlayed turn lr la, bank5, hsize4, devOld4, devNew4, knights4, own old5, own new5, played by seat 4x3
 // (monopoly, year of plenty, road building); every number is checked before it goes into a byte. m: per seat settlements, cities, roads low, roads high. h: expected hands 4x5.
-// Returns the four road lengths, or -1 if the hands, the bank and the hand sizes cannot all be true.
+// Returns the four road lengths, -1 if the hands, the bank and the hand sizes cannot all be true, or -2 if the cards of
+// these totals cannot be handed out without a card our seat rules out.
 int la_view(Look* L, const int* i, const u64* m, const float* h) {
   { int me = i[0], out = 0, own = 0, rest = 0; for (int r = 0; r < 5; r++) { int mine = int(h[5 * me + r] + .5f), left = 19 - i[8 + r] - mine; if (i[8 + r] < 0 || left < 0) return -1; out += left; own += mine; } for (int p = 0; p < 4; p++) { if (i[13 + p] < 0) return -1; if (p != me) rest += i[13 + p]; } if (out != rest || own != i[13 + me]) return -1; }
   View& w = L->w; memset((void*)&w, 0, sizeof w); w.winner = w.pendV = -1; w.setupIdx = 8; w.ret = MAIN; w.me = *i++; w.phase = *i++; w.cur = *i++; w.robber = *i++; w.devPlayed = *i++; w.turn = *i++; w.lr = *i++; w.la = *i++;
   for (auto& x : w.bank) x = *i++; for (auto& x : w.hsize) x = *i++; for (auto& x : w.devOld) x = *i++; for (auto& x : w.devNew) x = *i++; for (auto& x : w.knights) x = *i++; for (auto& x : w.dOld) x = *i++; for (auto& x : w.dNew) x = *i++; for (auto& q : L->pl) for (auto& x : q) x = *i++;
   int held = 0, gone = 0; for (int p = 0; p < 4; p++) { w.sett[p] = *m++; w.city[p] = *m++; u64 lo = *m++, hi = *m++; w.roads[p] = u128(hi) << 64 | lo; w.allRoads |= w.roads[p]; w.occ |= w.build(p); held += w.devOld[p] + w.devNew[p]; w.played[KNIGHT] += w.knights[p]; w.played[MONO] += L->pl[p][0]; w.played[YOP] += L->pl[p][1]; w.played[ROADB] += L->pl[p][2]; }
-  FORBITS(v, w.occ) w.blocked |= T.adj[v]; for (int x : w.played) gone += x; w.deckLeft = 25 - held - gone; for (int p = 0; p < 4; p++) w.rlen[p] = w.longest(p); memcpy(w.h, h, sizeof w.h); w.seen(); w.calcGeo(L->b); return w.rlen[0] | w.rlen[1] << 8 | w.rlen[2] << 16 | w.rlen[3] << 24; }
+  FORBITS(v, w.occ) w.blocked |= T.adj[v]; for (int x : w.played) gone += x; w.deckLeft = 25 - held - gone; for (int p = 0; p < 4; p++) w.rlen[p] = w.longest(p); memcpy(w.h, h, sizeof w.h); { int total[5]; for (int r = 0; r < 5; r++) total[r] = 19 - w.bank[r] - int(w.h[w.me][r] + .5f); if (!placeable(w, total)) return -2; } w.seen(); w.calcGeo(L->b); return w.rlen[0] | w.rlen[1] << 8 | w.rlen[2] << 16 | w.rlen[3] << 24; }
 // One deal, exactly as the rollouts make it: hands 4x5, held cards 4x5, deck 5, for the tests.
 void la_deal(Look* L, u64 seed, int* o) { State s; Rng g(seed); deal_known(*L, s, g); for (auto& q : s.hand) for (int x : q) *o++ = x; for (int p = 0; p < 4; p++) for (int t = 0; t < 5; t++) *o++ = s.dev[p][t] + s.devN[p][t]; for (int x : s.deck) *o++ = x; }
 // The position right after a plan, one deal: its row for the seat, and public counts to compare with the planner's engine:
@@ -93,7 +108,7 @@ int la_after(Look* L, const int* plan, int n, u64 seed, float* x, int* o, int ex
 int la_run(Look* L, const int* plans, const int* len, int n, int sims, int horizon, int rounds, u64 seed, float* x, float* done, float* fast) {
   Table& t = L->t; const View& w = L->w; int me = w.me, bad = 0; t.b = L->b; t.rec = false; Rng g(seed); State s0;
   for (int p = 0; p < 4; p++) { t.who[p] = Player(); t.who[p].net = &L->net; t.who[p].offerRounds = rounds; Policy& q = t.pol[p]; q.likely = true; q.b = &t.b; q.ev.n = &L->net; q.maxOffers = 3; q.eps = 0; q.ev.reset(); }
-  for (int k = 0; k < sims; k++) { deal_known(*L, s0, g); memcpy(s0.pl, L->pl, sizeof s0.pl); u64 sd = g.next(), so = g.next(), sc = g.next(); const int* pl = plans;
+  for (int k = 0; k < sims; k++) { t.stuck = nullptr; t.steps = 0; if (!deal_known(*L, s0, g)) { t.s = s0; t.stuck = "no deal fits what we know"; return stopped(*L, k, 0, seed); } memcpy(s0.pl, L->pl, sizeof s0.pl); u64 sd = g.next(), so = g.next(), sc = g.next(); const int* pl = plans;
     for (int i = 0; i < n; i++, x += W3, done++, fast++) { t.s = s0; t.dice = Rng(sd); Rng o(so), c(sc); t.g = &o; t.out = {}; t.ver++; t.rounds = 0; t.stopSeat = me; t.stopEnds = horizon; t.stopValue = -1; t.maxTurns = w.turn + 4 * horizon + 1; t.haveEnd = false; t.stuck = nullptr; t.steps = 0; t.maxSteps = L->limit;
       for (int j = 0; j < len[i] && t.s.phase != OVER; j++) bad += !step(t.b, t.s, me, Act{uint8_t(pl[j] >> 16), uint8_t(pl[j] >> 8), uint8_t(pl[j])}, c); pl += len[i];
       if (t.s.phase == MAIN && t.s.cur == me) t.s.apply(t.b, me, Act{A_END}); t.ver++; if (t.s.phase != OVER) t.loop(); L->most = std::max(L->most, t.steps); if (t.stuck || (t.s.phase != OVER && !t.haveEnd)) return stopped(*L, k, i, seed);

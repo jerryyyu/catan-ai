@@ -51,13 +51,15 @@ def test_close_plans_keep_one_plan_per_first_move():
     assert la.close_plans([([], math.inf), ([road], 1.)], []) == []
 
 
-def decisions(games, hook, seed=8100, dtype='float32'):
+def decisions(games, hook, seed=8100, dtype='float32', seen=None):
     """Native games of four seats with look-ahead's hook on every close decision; the served plan is always played."""
     from catan_ai.engine import Game
     from catan_ai.observation import Observation
     for g in range(games):
         game = Game.new(list('abcd'), seed + g)
         bots = [la.make_look_planner(STEM, random.Random(seed * 17 + g * 4 + i), dtype) for i in range(4)]
+        if seen is not None:
+            seen += bots
         for bot in bots:
             bot.look_hook = lambda view, seat, pick, plans, bot=bot, game=game: hook(game, bot, view, seat, pick, plans)
         while game.winner is None and game.turn < 400:
@@ -257,6 +259,84 @@ def inputs(monkeypatch, n, seed):
     decisions(1, hook, seed=seed)
     monkeypatch.setattr(la, 'library', lambda: lib)
     return found
+
+
+def cards_only(hands, size, own=(0, 0, 0, 0, 0), me=0):
+    """A bridge whose view has these expected hands of the other three seats, and the rounded totals; no board."""
+    bridge, total = la.Bridge(), la.totals(hands, size, [19 - n for n in own])
+    if total is None:
+        return bridge, None, None
+    rows, sizes = [list(h) for h in hands], list(size)
+    rows.insert(me, list(own))
+    sizes.insert(me, sum(own))
+    bank = [19 - a - b for a, b in zip(own, total)]
+    ints = [me, la.MAIN, me, 0, 0, 5, -1, -1, *bank, *sizes, *[0] * 34]
+    return bridge, total, send(bridge, ints, [0] * 16, [x for h in rows for x in h])
+
+
+def dealt(bridge, seed):
+    o = (C.c_int * 45)()
+    la.library().la_deal(bridge.handle, seed, o)
+    return [list(o[5 * s:5 * s + 5]) for s in range(4)]
+
+
+@ready
+def test_a_cycle_over_three_seats_is_dealt():
+    """Codex's case (#670): only seat 3 can take resource 0, and what it holds cannot go straight to seat 1."""
+    hands = [(0, .6, 0, .4, 0), (0, .4, .6, 0, 0), (.7, 0, .3, 0, 0)]
+    bridge, total, answer = cards_only(hands, [1, 1, 1])
+    assert total == [1, 1, 1, 0, 0] and answer >= 0
+    for seed in range(500):
+        assert dealt(bridge, seed)[1:] == [[0, 1, 0, 0, 0], [0, 0, 1, 0, 0], [1, 0, 0, 0, 0]]
+
+
+@ready
+def test_random_hands_are_dealt_or_refused_as_a_full_search_says():
+    from itertools import product
+    fits = none = 0
+    for seed in range(1500):
+        r = random.Random(seed)
+        size = [r.randrange(0, 5) for _ in range(3)]
+        exact = seed % 3                                    # two in three: rows that sum to the hand sizes, as real estimates do
+        hands = []
+        for n in size:
+            row = [r.random() * (r.random() < .5) for _ in range(5)]
+            if not any(row):
+                row[r.randrange(5)] = 1.
+            hands.append([x * n / sum(row) for x in row] if exact else row)
+        bridge, total, answer = cards_only(hands, size)
+        if total is None:
+            assert not exact, (hands, size)                 # with exact rows a rounding always exists
+            none += 1
+            continue
+        assert answer >= 0 and sum(total) == sum(size)
+        fits += 1
+        for k in range(6):
+            got = dealt(bridge, k)[1:]
+            assert [sum(g) for g in got] == size and [sum(c) for c in zip(*got)] == total
+            assert not any(n and h[x] <= la.KNOWN_NONE for g, h in zip(got, hands) for x, n in enumerate(g))
+        if max(size) <= 2 and sum(size) <= 5:               # Hall's condition against every way to hand the cards out
+            ways = [[h for h in product(range(3), repeat=5) if sum(h) == n and all(not c or row[x] > la.KNOWN_NONE for x, c in enumerate(h))]
+                    for n, row in zip(size, hands)]
+            reachable = {tuple(map(sum, zip(*w))) for w in product(*ways)}
+            for t in {tuple(total), *(tuple(r.randrange(3) for _ in range(5)) for _ in range(20))}:
+                if sum(t) == sum(size):
+                    assert la.placeable(t, hands, size) == (t in reachable)
+    assert fits > 900 and none > 20
+
+
+@ready
+def test_a_decision_without_a_deal_keeps_the_releases_plan(monkeypatch):
+    monkeypatch.setattr(la.LookMixin, 'look_sims', 2)
+    monkeypatch.setattr(la, 'totals', lambda *a: None)
+    bots = []
+
+    def hook(game, bot, view, seat, pick, plans):
+        raise AssertionError('no playout may follow')
+    try:
+        decisions(1, hook, seed=8505, seen=bots)
+    finally:
+        assert sum(b.look_stats['no_deal'] for b in bots) > 5 and not any(b.look_stats['changed'] for b in bots)
 
 
 def send(bridge, ints, masks, hands):

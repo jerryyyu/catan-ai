@@ -39,6 +39,7 @@ FLAGS = ('-O3', '-mcpu=native', '-ffast-math', '-std=c++17', '-shared', '-fPIC')
 TOP, GAP, WEIGHT, SIMS, HORIZON = 5, 0.15, 0.5, 64, 1      # GAP in log-odds: the prior penalty's cap, so no close plan was skipped
 ROUNDS = 1                                                 # trade rounds a seat may start per turn inside a rollout
 WIDTH = 1797
+KNOWN_NONE = 1e-4                                          # an expected count up to this means: known not to hold it
 STEM = 'checkpoints/value-c02v'                             # Release 22's value net, the only one this seat serves
 ROLL, END, ROAD, SETT, CITY, BUY, KNIGHT, RB, YOP, MONO, BANK, ROBBER, STEAL = range(13)
 MAIN = 3
@@ -118,7 +119,8 @@ class Bridge:
         self.board = board
 
     def set_view(self, view, world):
-        """``view``: our observation. ``world``: the planner's card-counted world (opponents' expected hands)."""
+        """``view``: our observation. ``world``: the planner's card-counted world (opponents' expected hands). None, and no
+        playout may follow, if no deal of whole cards fits what our seat knows."""
         from catan_ai.engine import RESOURCES
         from encoding_v3 import context
         self.set_board(view.board)
@@ -126,8 +128,11 @@ class Bridge:
         own = [int(players[me].resources[r]) for r in RESOURCES]
         hands = [own if s == me else [float(world.players[s].resources[r]) for r in RESOURCES] for s in range(4)]
         size = [p.resource_count for p in players]
-        bank = [19 - a - b for a, b in zip(own, whole([sum(hands[s][r] for s in range(4) if s != me) for r in range(5)],
-                                                      sum(size) - size[me], [19 - a for a in own]))]
+        others = [s for s in range(4) if s != me]
+        held_by_others = totals([hands[s] for s in others], [size[s] for s in others], [19 - a for a in own])
+        if held_by_others is None:
+            return None
+        bank = [19 - a - b for a, b in zip(own, held_by_others)]
         new = [int(t == view.turn) for t in players[me].development_turns]
         cards = [[sum(c == d and n == k for c, n in zip(players[me].development, new)) for d in DEV] for k in (0, 1)]
         held = [p.development_count for p in players]
@@ -144,8 +149,10 @@ class Bridge:
             masks += [sum(1 << v for v in p.settlements), sum(1 << v for v in p.cities), roads & (1 << 64) - 1, roads >> 64]
         lengths = library().la_view(self.handle, (C.c_int * len(ints))(*ints), (C.c_uint64 * 16)(*masks),
                                     (C.c_float * 20)(*(x for h in hands for x in h)))
+        if lengths == -2:                                   # the library's own check of the same condition
+            return None
         if lengths < 0:
-            raise RuntimeError(f'look-ahead: hands {own}, sizes {size} and bank {bank} cannot all be true')
+            raise RuntimeError(f'look-ahead: hands {hands}, sizes {size} and bank {bank} cannot all be true ({lengths})')
         return lengths
 
     def encode(self, plan):
@@ -200,6 +207,30 @@ def whole(parts, total, most):
                 key=lambda k: (parts[k] - out[k]) * (1 if up else -1))
         out[k] += 1 if up else -1
     return out
+
+
+def placeable(total, hands, size):
+    """Can cards of these totals be handed out so that every seat gets its ``size`` and no card it is known not to hold
+    (expected count 0 in ``hands``)? Hall's condition over the groups of seats, as in the library."""
+    may = [sum(1 << s for s, h in enumerate(hands) if h[r] > KNOWN_NONE) for r in range(5)]
+    return all(sum(n for n, m in zip(total, may) if m & ~group == 0) <= sum(n for s, n in enumerate(size) if group >> s & 1)
+               for group in range(1 << len(size)))
+
+
+def totals(hands, size, most):
+    """Whole cards of each resource in the other hands: the nearest rounding of the expected totals that can be handed out.
+    Rounding every total up or down is enough when each expected hand sums to its size (a flow with whole capacities has a
+    whole solution); otherwise there may be none, and the answer is None."""
+    parts, cards = [sum(h[r] for h in hands) for r in range(5)], sum(size)
+    if not cards <= sum(most):
+        return None
+    best = whole(parts, cards, most)
+    if placeable(best, hands, size):
+        return best
+    down = [min(math.floor(p + 1e-6), m) for p, m in zip(parts, most)]
+    near = sorted(([d + (k >> r & 1) for r, d in enumerate(down)] for k in range(32)),
+                  key=lambda t: sum((a - p) ** 2 for a, p in zip(t, parts)))
+    return next((t for t in near if sum(t) == cards and all(a <= m for a, m in zip(t, most)) and placeable(t, hands, size)), None)
 
 
 def sigmoid(v):
@@ -315,7 +346,9 @@ class LookMixin:
         t0 = time.perf_counter()
         if self._bridge is None:
             self._bridge = Bridge()
-        self._bridge.set_view(view, self._world(view))
+        if self._bridge.set_view(view, self._world(view)) is None:
+            stats['no_deal'] += 1                           # counted, and the release's own plan is played
+            return pick
         if self.look_hook is not None:
             return self.look_hook(view, seat, pick, plans)
         x, done, _, bad = self._bridge.run([p for p, _ in plans], self.look_sims, stream(view))
@@ -343,7 +376,7 @@ def make_look_planner(arg, rng, dtype=None, on=True, arm='C'):
     bot = make_closer_planner(arg, rng, dtype, arm)
     bot.__class__ = look_class(type(bot), on)
     rebind_choose(bot)
-    bot.look_stats = {'decisions': 0, 'searched': 0, 'changed': 0, 'refused_steps': 0, 'overruled': [], 'ms': []}
+    bot.look_stats = {'decisions': 0, 'searched': 0, 'changed': 0, 'refused_steps': 0, 'no_deal': 0, 'overruled': [], 'ms': []}
     return bot
 
 
