@@ -86,7 +86,7 @@
     }
   ],
   "sizing": "10,240 seeds x 4 rotations: a true +0.7 pp passes about 81% of the time in each gate at one-sided alpha .025. No interim look, no re-screen.",
-  "next_stage": "Any arm that passes is a release candidate; if both pass, the one with more wins. If neither passes, this net stops here.",
+  "next_stage": "The arm whose gate passes is a release candidate, whatever the other gate says. If both pass, the arm with more wins over the 40,960 games; on equal wins the trades arm, the smaller change. If neither passes, this net stops here.",
   "prior_evidence": {
     "#466 (value-heuristics-r16-dev), disclosed": "a value-net robber on Release 16 (net t15c, rows posed as the end of a turn, our P(win) minus the best rival's) against catanrl tables: -0.12 pp, LCB -1.21, FAIL. This arm differs in the net, the rows, the rule (our P(win) only) and the table."
   },
@@ -106,7 +106,7 @@
   "tiles_qualification": {
     "seed": 33090960,
     "games": 8,
-    "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles, run by admission and --admit-only): both Release 21 seats (make_r20_closer_dc_seat on checkpoints/value-c02v and value-c01vm, r20_closer_dc.traces arm C) play 8 seeded native self-play games under float64 NumPy and float32 Accelerate; identical traces or admission refuses (strict: no near-tie opt-in). Each is then built float32 and attested and sealed into admission.tiles. Seeds 27031488-27031495: adjacent to and disjoint from the arena block."
+    "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles, run by admission and --admit-only): each of the three seats, Release 22 (r20_closer_dc arm C) and the two-net arms D and E, plays 8 seeded native self-play games under float64 NumPy and float32 Accelerate; identical traces or admission refuses (strict: no near-tie opt-in). Each is then built float32 and attested, all its value nets included: c02v, the placement net and, for D and E, the every-action net c02m, whose weights, precision and kernel are sealed into admission.tiles. Seeds 33090960-33090967: right after the arena block 33050000-33090959."
   },
   "goodsettler_accel_runtime": {
     "binary_sha256": "7602641203b7fe9ce372a3a79c40401eb80a80ae5f6a3f2b1f49024cb6692981",
@@ -151,5 +151,6 @@
         "point_threshold": 0.00484
       }
     }
-  }
+  },
+  "reading": "The arena's overall verdict is PASS only if both gates pass; it is not the decision here. Each gate is read on its own at one-sided .025, provided every health check of the run passes: F-trades decides the trades arm, F-both the trades-and-robber arm."
 }

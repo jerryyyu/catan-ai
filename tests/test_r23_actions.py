@@ -137,6 +137,14 @@ def test_posing_reaches_the_named_seats_only_and_ends():
             with net.seat_rows(1):
                 pass
     assert net.inner == 'c02v' and net.rows is plain
+    for wrong in ({2: tp.WAIT}, {}):                       # refused at the door: the deciding seat has no moment
+        with pytest.raises(RuntimeError, match='seat 0 has no moment'):
+            with net.posing(wrong):
+                raise AssertionError('entered')
+        assert (net.inner, net.rows, net._codes) == ('c02v', plain, None)
+    with net.posing({0: tp.WAIT}):                         # and the next good call works
+        assert net.inner == 'mid-turn net' and code() == tp.WAIT
+    assert net.inner == 'c02v' and net.rows is plain
 
 
 class _Planner:
@@ -217,6 +225,18 @@ def test_the_robber_arm_plays_whole_legal_games(untrained):
     assert sum(b.actions_stats['robber'] for b in bots) > 0
 
 
+@needs_nets
+def test_admission_seals_the_second_nets_precision_and_kernel(untrained, monkeypatch):
+    bot = cd.make_closer_planner(C02V, random.Random(0), 'float32', 'E')
+    ran = bot.middle_identity()
+    assert (ran['dtype'], ran['kernel']) == ('float32', 'accelerate') and ran['npz_sha256'] == r23.MIDDLE_PINS[0]
+    assert cd.make_closer_planner(C02V, random.Random(0), 'float64', 'E').middle_identity()['dtype'] == 'float64'
+    monkeypatch.setattr(r23, 'middle_net', lambda _dtype, real=r23.middle_net: real('float64'))
+    bot = cd.make_closer_planner(C02V, random.Random(0), 'float32', 'C')
+    with pytest.raises(ValueError, match='every-action net runs'):
+        r23.attach(bot, ('trades',), attested=True)
+
+
 def test_the_screen_names_the_seats_it_means():
     from scripts import openhex_arena as oa
     from tools.openhex.arena import check_power
@@ -228,6 +248,10 @@ def test_the_screen_names_the_seats_it_means():
     assert flags == {'gs-r22': (rules, ()), 'gs-trades': (rules, ('trades',)), 'gs-trades-robber': (rules, ('trades', 'robber'))}
     assert [(g['candidate'], g['control']) for g in config['gates']] == [('gs-trades', 'gs-r22'), ('gs-trades-robber', 'gs-r22')]
     assert all(g['pass_probability'] >= .8 for g in check_power(config)['gates'].values())
+    q = config['tiles_qualification']
+    first, n = config['seeds']
+    assert q['seed'] == first + 4 * n and f'{q["seed"]}-{q["seed"] + q["games"] - 1}' in q['rule']
+    assert 'on its own' in config['reading'] and 'equal wins' in config['next_stage']
     pins = config['artifacts']['value_c02m']
     assert (pins['npz_sha256'], pins['meta_sha256']) == r23.MIDDLE_PINS and pins['stem'] == r23.MIDDLE
     meta = json.loads((ROOT / f'{r23.MIDDLE}.meta.json').read_text())

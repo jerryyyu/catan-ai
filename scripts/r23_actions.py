@@ -99,6 +99,13 @@ class ActionsMixin:
     def admission_identity(self):
         return {**super().admission_identity(), 'actions': f'{IDENTITY}: {"+".join(sorted(self.ACTIONS)) or "off"}, {MIDDLE} {MIDDLE_PINS[0][:16]}'}
 
+    def middle_identity(self):
+        """The every-action net as it is loaded: weights, precision and kernel. Sealed at admission."""
+        from catan_ai.arena_tiles import identity
+        from types import SimpleNamespace
+        ran = identity(SimpleNamespace(net=self.net.middle))
+        return {'npz_sha256': self.net.middle.meta['npz_sha256'], 'dtype': ran['tiles_dtype'], 'kernel': ran['tiles_kernel']}
+
     def ranked_offers(self, view, seat):
         if 'trades' not in self.ACTIONS:
             return super().ranked_offers(view, seat)
@@ -131,8 +138,9 @@ def attach(bot, flags, attested=False):
     from scripts.vpto_trade_rules import rebind_choose
     bot.net.__class__ = posed_net_class(type(bot.net))
     bot.net.middle = middle_net(bot.net.dtype_name)
-    if attested and bot.net.middle._native_engine is None:
-        raise ValueError('the every-action net must run on the same native kernel as the seat')
     bot.__class__ = actions_class(type(bot), tuple(flags))
     bot.actions_stats = {'robber': 0, 'robber_changed': 0}
+    ran = bot.middle_identity()
+    if attested and (ran['dtype'], ran['kernel']) != ('float32', 'accelerate'):
+        raise ValueError(f'declared float32 Accelerate, but the every-action net runs {ran}')
     return rebind_choose(bot)

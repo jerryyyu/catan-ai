@@ -58,11 +58,12 @@ def posed_net_class(base):
         def posing(self, codes):
             if self._codes is not None:
                 raise RuntimeError('posing is already set')
-            self._codes, rows, inner = codes, self.rows, self.inner
-            if self.middle is not None:
-                self.inner = self.middle
-            self.rows = self._posed(rows, self.view.seat)
-            try:
+            rows, inner = self.rows, self.inner
+            try:   # a refused entry must leave the served net and its rows as they were, too
+                self._codes = codes
+                self.rows = self._posed(rows, self.view.seat)
+                if self.middle is not None:
+                    self.inner = self.middle
                 yield self
             finally:
                 self._codes, self.rows, self.inner = None, rows, inner
