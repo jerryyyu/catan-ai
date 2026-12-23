@@ -1,6 +1,7 @@
 """Look-ahead on Release 23 (scripts/lookahead.py, scripts/two_nets.py): off it is Release 23, the turn net never judges a
 playout, every changed plan is the plan that is played, and an offer nobody took does not reopen the choice before it."""
 import json
+import os
 from pathlib import Path
 import random
 import sys
@@ -12,8 +13,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'scripts'), str(ROOT / 'tests')]
 from scripts import lookahead as la, turn_phase as tp, two_nets as tn  # noqa: E402
 
-ready = pytest.mark.skipif(not (la.NET.exists() and la.LIBRARY.exists() and all(
-    (ROOT / f'checkpoints/{n}.npz').exists() for n in ('value-c02v', 'value-c02m'))), reason='needs the library and the nets')
+NATIVE = os.environ.get('CATAN_ENGINE') == 'cython' and os.environ.get('CATAN_TILES_ACCEL') == '1'    # as the screen runs
+ready = pytest.mark.skipif(not (NATIVE and la.NET.exists() and la.LIBRARY.exists() and all(
+    (ROOT / f'checkpoints/{n}.npz').exists() for n in ('value-c02v', 'value-c02m'))), reason='needs cython_run with CATAN_TILES_ACCEL=1, the library and the nets')
 
 
 def play(seed, on=True, dtype='float32', watch=None, turns=1000):

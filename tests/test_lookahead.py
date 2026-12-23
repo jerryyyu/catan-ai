@@ -3,6 +3,7 @@ with look-ahead off the seat is Release 22."""
 import ctypes as C
 import json
 import math
+import os
 from pathlib import Path
 import random
 import sys
@@ -15,8 +16,9 @@ sys.path[:0] = [str(ROOT), str(ROOT / 'scripts')]
 from scripts import lookahead as la  # noqa: E402
 
 STEM = 'checkpoints/value-c02v'
-ready = pytest.mark.skipif(not (la.NET.exists() and la.LIBRARY.exists() and (ROOT / f'{STEM}.npz').exists()),
-                           reason='needs the built library, the fast network and c02v')
+NATIVE = os.environ.get('CATAN_ENGINE') == 'cython' and os.environ.get('CATAN_TILES_ACCEL') == '1'    # as the screen runs
+ready = pytest.mark.skipif(not (NATIVE and la.NET.exists() and la.LIBRARY.exists() and (ROOT / f'{STEM}.npz').exists()),
+                           reason='needs cython_run with CATAN_TILES_ACCEL=1, the built library, the fast network and c02v')
 
 
 def test_whole_counts_add_up_and_fit():
@@ -333,10 +335,8 @@ def test_a_decision_without_a_deal_keeps_the_releases_plan(monkeypatch):
 
     def hook(game, bot, view, seat, pick, plans):
         raise AssertionError('no playout may follow')
-    try:
-        decisions(1, hook, seed=8505, seen=bots)
-    finally:
-        assert sum(b.look_stats['no_deal'] for b in bots) > 5 and not any(b.look_stats['changed'] for b in bots)
+    decisions(1, hook, seed=8505, seen=bots)
+    assert sum(b.look_stats['no_deal'] for b in bots) > 5 and not any(b.look_stats['changed'] for b in bots)
 
 
 def send(bridge, ints, masks, hands):
