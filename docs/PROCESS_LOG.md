@@ -55,3 +55,11 @@ Its default, a load under 4 for a minute, is a cautious guess and not a measurem
 **Check on 2026-12-30.** Count HOLDs per PASS (was 0.94) and the median time from HOLD to PASS (was 31 minutes) on new
 run asks, and how many findings fall in rows 1, 3, 5 and 6 (was 22 of 41). Read the waits and the load in
 `~/.cache/mini-slots/log.jsonl`. Remove what did not help.
+
+## 2026-12-23: preflight under ten minutes, on the right engine
+
+On #670 the preflight ran 25 minutes on plain Python and failed 17 tests that need the native engine. It now runs every
+test that mentions a changed file as CI does, and only the tests close to the change natively with local weights. On
+#670's commit, in one slot, that took 4.2 minutes before the tiny run. All 70 files natively passed but took 47 minutes.
+What it no longer covers: 65 of those files without their local weights, which CI does not cover either. Use `--all`
+when a change could alter an older release.

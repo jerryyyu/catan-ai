@@ -81,3 +81,15 @@ def test_heavy_steps_queue_once_and_run_on_the_right_engine(monkeypatch, capfd):
     assert native[0] == 'NATIVE' and files[1] == ['tests/test_mini_slot.py', 'tests/test_preflight.py']
     assert '--maxfail=3' in plain and '--maxfail=3' in native and smoke[-1] == 'true'
     assert 'preflight took' in capfd.readouterr().out
+
+
+def test_the_native_engine_needs_local_weights_and_a_build(tmp_path, monkeypatch):
+    (tmp_path / 'checkpoints').mkdir()
+    monkeypatch.setattr(preflight, 'ROOT', tmp_path)
+    assert preflight.native_command() == []
+    (tmp_path / 'checkpoints/x.npz').touch()
+    monkeypatch.setattr(preflight.importlib.util, 'find_spec', lambda name: None)
+    monkeypatch.setattr(preflight.cython_run, 'engine_ready', lambda env: env['CATAN_ENGINE'] == 'cython')
+    assert preflight.native_command()[-2:] == ['scripts/cython_run.py', '--']
+    monkeypatch.setattr(preflight.cython_run, 'engine_ready', lambda env: False)
+    assert preflight.native_command() == []

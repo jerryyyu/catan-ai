@@ -136,7 +136,9 @@ def seed_problems(changed) -> list[str]:
 
 
 def native_command() -> list[str]:
-    """How to run on the native engine here, or [] if it is neither built nor buildable."""
+    """How to run on the native engine here, or [] without weights (``cython_run`` binds them) or a build."""
+    if not list((ROOT / 'checkpoints').glob('*.npz')):
+        return []
     env = dict(os.environ, CATAN_ENGINE='cython', PYTHONPATH=str(ROOT / 'src'))
     if sys.platform == 'darwin':
         env['CATAN_TILES_ACCEL'] = '1'
@@ -189,8 +191,8 @@ def main(argv=None) -> int:
             'env -u CATAN_TILES_ACCEL -u VIRTUAL_ENV -u PYTHONPATH CATAN_ENGINE=python '
             'uv run -q --locked --group ci python -m "$@"', 'ci', *pytest, *tests]))
     if near:
-        where = 'the native engine' if native else 'plain Python ONLY: the native engine is not built'
-        steps.append((f'{len(near)} test files with local weights on {where}', [*native, sys.executable, '-m', *pytest, *near]))
+        where = 'the native engine with local weights' if native else 'plain Python ONLY: no local weights or native build'
+        steps.append((f'{len(near)} test files on {where}', [*native, sys.executable, '-m', *pytest, *near]))
     if args.smoke:
         steps.append(('tiny run', ['bash', '-euo', 'pipefail', '-c', args.smoke]))
     for name, command in steps:
