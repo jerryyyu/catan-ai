@@ -48,12 +48,15 @@ PAIR = {
            '57dbf33a5c45c6e57d69de35bb3c66e65f1a8d117ed4c08951125684affb603b'),
 }
 IDENTITY = 'r23-two-nets-v2'
-# Every pair a seat may use, by its arm in ``r20_closer_dc``. The two candidates (experiments/valtargets/c03.json) are
+# Every pair a seat may use, by its arm in ``r20_closer_dc``. The candidates (experiments/valtargets/c03.json) are
 # refused until their nets exist and their pins are filled in here. One net in both places is a pair of the same file.
 _ONE = ('checkpoints/value-c03n', 'pending', 'pending')
+_OPEN = ('checkpoints/value-c03o', 'pending', 'pending')      # has also learned from openings
 PAIRS = {
     'R23': PAIR,
     'C03_ONE': {PLAN: _ONE, TURN: _ONE},
+    'C03_OPEN': {PLAN: _OPEN, TURN: _OPEN},
+    'C03_ALONE': {PLAN: _OPEN, TURN: _OPEN},                   # and P1 is not loaded at all
     'C03_PAIR': {PLAN: ('checkpoints/value-c03v', 'pending', 'pending'), TURN: ('checkpoints/value-c03m', 'pending', 'pending')},
 }
 
@@ -83,7 +86,7 @@ def check_pair(plan_stem, arm='R23'):
     return files[TURN]
 
 
-@lru_cache(maxsize=6)
+@lru_cache(maxsize=10)
 def _turn_net(dtype, arm='R23'):
     from scripts.vpto_perf_v3 import global_forward
     from tiles_value_v3 import TilesValueNetV3

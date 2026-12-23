@@ -43,7 +43,7 @@ TOP, GAP, WEIGHT, SIMS, HORIZON = 5, 0.15, 0.5, 64, 1      # GAP in log-odds: th
 ROUNDS = 1                                                 # trade rounds a seat may start per turn inside a rollout
 WIDTH = 1797
 KNOWN_NONE = 1e-4                                          # an expected count up to this means: known not to hold it
-STEM = 'checkpoints/value-c02v'                             # Release 22's value net, the only one this seat serves
+STEM = 'checkpoints/value-c02v'                             # Release 22's value net, the only one Release 24 serves
 ROLL, END, ROAD, SETT, CITY, BUY, KNIGHT, RB, YOP, MONO, BANK, ROBBER, STEAL = range(13)
 MAIN = 3
 RES = ('brick', 'lumber', 'wool', 'grain', 'ore')          # the engine's order and the library's
@@ -304,9 +304,15 @@ def close_plans(scored, pick, gap=GAP, top=TOP):
     return [best[mine], *rest[:top - 1]]
 
 
-def plan_net(net):
+def judge_of(arm):
+    """(stem, npz sha256) of the arm's plan net. Where one net fills both places, that net judges the playouts, too."""
+    from scripts.two_nets import PAIRS, PLAN
+    return PAIRS[arm][PLAN][:2] if arm in PAIRS else (STEM, JUDGE_SHA256)
+
+
+def plan_net(net, sha256=JUDGE_SHA256):
     """The seat's plan net, the only judge of a playout. Release 23's turn net has not learned from ends of turns."""
-    if getattr(net, '_moments', None) is not None or net.inner.meta['npz_sha256'] != JUDGE_SHA256:
+    if getattr(net, '_moments', None) is not None or net.inner.meta['npz_sha256'] != sha256:
         raise RuntimeError('look-ahead was asked while another net than the plan net is in place')
     return net
 
@@ -331,6 +337,7 @@ class LookMixin:
 
     LOOK = True
     look_sims, look_weight = SIMS, WEIGHT
+    look_judge = JUDGE_SHA256                               # the plan net this seat was built on
     look_live = False                                       # True in the daemon only: a failed playout costs one look, not the game
     look_hook = None                                        # measurements only: called with every close decision
     _look_scored = _bridge = _changed = None
@@ -402,7 +409,7 @@ class LookMixin:
         if self.look_hook is not None:
             return self.look_hook(view, seat, pick, plans)
         x, done, _, bad = self._bridge.run([p for p, _ in plans], self.look_sims, stream(view))
-        ahead = judge(plan_net(self.net), x, done).mean(0)
+        ahead = judge(plan_net(self.net, self.look_judge), x, done).mean(0)
         score = combine([sigmoid(v) for _, v in plans], ahead, self.look_weight)
         k = max(range(len(plans)), key=lambda k: (score[k], -k))
         stats['searched'] += 1
@@ -428,6 +435,7 @@ def make_look_planner(arg, rng, dtype=None, on=True, arm='C'):
     rebind_choose(bot)
     if on:
         bot._bridge = Bridge()                              # the network is in memory from here on, whatever happens to its file
+    bot.look_judge = judge_of(arm)[1]
     bot.look_stats = {'decisions': 0, 'searched': 0, 'changed': 0, 'refused_steps': 0, 'no_deal': 0, 'failed': 0, 'overruled': [], 'ms': []}
     return bot
 
@@ -486,6 +494,22 @@ def make_r22_look_seat(*, client, color, seed, arg, counting: bool = True):
 def make_r23_look_seat(*, client, color, seed, arg, counting: bool = True):
     """Arena plugin factory: Release 23 with look-ahead."""
     return look_seat(client, color, seed, arg, counting, build_planner=partial(make_look_planner, arm='R23'))
+
+
+# Release 24 on other nets (experiments/c03-one-net-gs.json): {arena plugin factory: arm of two_nets.PAIRS}
+CANDIDATES = {'make_c03_one_look_seat': 'C03_ONE', 'make_c03_open_look_seat': 'C03_OPEN',
+              'make_c03_alone_look_seat': 'C03_ALONE', 'make_c03_pair_look_seat': 'C03_PAIR'}
+
+
+def _candidate(arm):
+    def factory(*, client, color, seed, arg, counting: bool = True):
+        if arg != judge_of(arm)[0]:
+            raise ValueError(f'the {arm} seat serves {judge_of(arm)[0]} only, not {arg!r}')
+        return look_seat(client, color, seed, arg, counting, build_planner=partial(make_look_planner, arm=arm))
+    return factory
+
+
+globals().update({name: _candidate(arm) for name, arm in CANDIDATES.items()})
 
 
 if __name__ == '__main__':
