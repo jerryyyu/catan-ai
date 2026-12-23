@@ -163,8 +163,9 @@ def main(argv=None) -> int:
                                sys.executable, 'scripts/preflight.py', *argv]).returncode
     tests = tests_for(changed, {str(p.relative_to(ROOT)): p.read_text() for p in (ROOT / 'tests').glob('test_*.py')})
     own, native = [t for t in tests if t in changed], native_command()
-    pytest = [sys.executable, '-m', 'pytest', '-q', '--maxfail=3', '-p', 'no:cacheprovider', '--durations=5',
-              '-n', str(args.slots), '--dist', 'loadfile']
+    pytest = [sys.executable, '-m', 'pytest', '-q', '--maxfail=3', '-p', 'no:cacheprovider', '--durations=5']
+    if importlib.util.find_spec('xdist'):   # uv sync --group ci
+        pytest += ['-n', str(args.slots), '--dist', 'loadfile']
     steps = []
     if own:
         steps.append((f'{len(own)} changed test files on plain Python', [
