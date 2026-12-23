@@ -100,7 +100,7 @@ TRADE_V3_FACTORIES = ('make_r16_vp_to_v3_trade_a_seat', 'make_r16_vp_to_v3_trade
 # screen (scripts/r20_closer_dc.py): one factory per arm (A, B, C). Admitted exactly as the fast seat, on its own
 # traces; the arm's flags are sealed in its admission identity.
 CLOSER_V3_MODULE = 'plugin:scripts.r20_closer_dc:'
-CLOSER_V3_FACTORIES = ('make_r20_closer_seat', 'make_r20_dc_seat', 'make_r20_closer_dc_seat')
+CLOSER_V3_FACTORIES = ('make_r20_closer_seat', 'make_r20_dc_seat', 'make_r20_closer_dc_seat', 'make_r23_seat')
 # The fast seat with the c01 search head in u158's roles (scripts/vpto_head_beam.py): beam proposals and/or the re-rank
 # prior, one factory per arm (vpto_head_beam.ARMS); the full-replacement arms never load u158. Admitted exactly as the
 # fast seat, on its own traces; the arm, scales and head identity are sealed in its admission identity.
@@ -389,6 +389,9 @@ def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
                 identities[policy]['head_beam'] = bot.admission_identity()['head_beam']
             if _closer_arm(policy):
                 identities[policy]['closer_dc'] = bot.admission_identity()['closer_dc']
+                if hasattr(bot, 'turn_net_identity'):   # Release 23's second value net is attested and sealed as well
+                    identities[policy]['two_nets'] = bot.admission_identity()['two_nets']
+                    identities[policy]['turn_net'] = bot.turn_net_identity()
         except ValueError as exc:
             environ.pop(ENV, None)
             raise AdmissionRefused(f'{policy if _swap_seat(policy) else "ours:" + policy}: {exc}') from exc
