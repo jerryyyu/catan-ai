@@ -219,6 +219,8 @@ def test_reader_refuses_mixed_up_or_unsealed_receipts():
                           (lambda r: r['per_game'][0]['plugin_diagnostics'].update({'2': {'runtime': {'name': 'x'}}}), 'sealed|runtime')):
         with pytest.raises((st.Refused, arena.PairingRefused), match=match):
             st.read(cfg, broken('gs-scr-r14--r23', change))
+    with pytest.raises(st.Refused, match='only a part'):
+        st.read(cfg, broken('gs3--r19', lambda r: r.update(shard=[0, 64])))
     dirty = {k: {**v, 'source': {'head': 'h', 'dirty': True}} for k, v in world.items()}
     with pytest.raises(st.Refused, match='uncommitted'):
         st.read(cfg, dirty.__getitem__)

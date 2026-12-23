@@ -39,12 +39,14 @@ def interval(diffs, floor):
             'one_sided_95': 100 * (point - Z90 * max(se, floor / math.sqrt(n)))}
 
 
-def boards(receipt, config, name):
+def boards(receipt, config, name, smoke=False):
     """({board: wins of 4}, void boards) of one checked receipt."""
     from scripts import openhex_arena as oa
     from tools.openhex import arena
     if receipt.get('config') != config:
         raise Refused(f'{name}: receipt of another declaration')
+    if list(receipt.get('shard', [0, 1])) != [0, 1] and not smoke:
+        raise Refused(f'{name}: only a part of the boards {receipt["shard"]}')
     arena.check_declared(receipt, name=name, config=config, label=name)
     oa.check_goodsettler_rows(receipt)
     oa.check_totals(receipt, name)
@@ -65,7 +67,7 @@ def boards(receipt, config, name):
     return wins, void
 
 
-def read(config, load):
+def read(config, load, smoke=False):
     """The reading; ``load(name)`` returns a receipt (one at a time: each is large)."""
     releases, floor = config['releases'], config['analysis']['variance_floor']
     share, void, admission, source = {}, {t: set() for t in config['tables']}, None, None
@@ -77,10 +79,10 @@ def read(config, load):
                 admission, source = receipt['admission'], receipt['source']
             if receipt['admission'] != admission or receipt['source'] != source or source.get('dirty', True):
                 raise Refused(f'{name}: another admission or source, or uncommitted code')
-            share[lineup, release], bad = boards(receipt, config, name)
+            share[lineup, release], bad = boards(receipt, config, name, smoke)
             void[table] |= bad
             del receipt
-    out = {'source': source, 'tables': {}, 'void_boards': {t: sorted(v) for t, v in void.items()}}
+    out = {**({'smoke': True} if smoke else {}), 'source': source, 'tables': {}, 'void_boards': {t: sorted(v) for t, v in void.items()}}
     per = {}
     for table, lineups in config['tables'].items():
         keep = sorted(set(share[lineups[0], releases[0]]) - void[table])
@@ -120,11 +122,12 @@ def main(argv=None):
     parser.add_argument('config', type=Path)
     parser.add_argument('receipts', type=Path)
     parser.add_argument('--out', type=Path)
+    parser.add_argument('--smoke', action='store_true', help='accept a part of the boards; the output says so')
     args = parser.parse_args(argv)
     from tools.openhex.arena import PairingRefused, load_config
     config, sha = load_config(args.config)
     try:
-        out = {'declaration_sha256': sha, **read(config, lambda n: json.loads((args.receipts / f'{n}.json').read_text()))}
+        out = {'declaration_sha256': sha, **read(config, lambda n: json.loads((args.receipts / f'{n}.json').read_text()), args.smoke)}
     except (Refused, PairingRefused) as exc:
         print(f'refused: {exc}', file=sys.stderr)
         return 2
