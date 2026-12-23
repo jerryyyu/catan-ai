@@ -1,0 +1,169 @@
+{
+  "name": "one-net-c03o",
+  "status": "prepared, not run",
+  "stage": "c03n (c03.json) that has also learned from openings, so that it can take over from the placement net P1. Everything not about openings is c03.json, word for word; the limits are there, too.",
+  "producer": "scripts/value_arms.py --stream",
+  "encoder": "v3",
+  "init": {
+    "arm": "c02v",
+    "declaration": "valtargets/c02v.json",
+    "pt": "vt-c02v/c02v.pt",
+    "pt_sha256": "f03760be3999f766f66f74c556c95c38580f15423678d6204b55f39633aa4361"
+  },
+  "init_note": "It starts from c02v with its auxiliary heads and its standardization, as c02v started from c01vm.",
+  "roots": {
+    "t13_v3": {
+      "shards": "value-data-v3-t13-shards",
+      "declaration": "value-data-v3-t13.json"
+    },
+    "t14a_v3": {
+      "shards": "value-data-v3-t14a-shards",
+      "declaration": "value-data-v3-t14a.json"
+    },
+    "t14b_v3": {
+      "shards": "value-data-v3-t14b-shards",
+      "declaration": "value-data-v3-t14b.json"
+    },
+    "catanrl_v3": {
+      "shards": "value-data-v3-catanrl-tiles",
+      "declaration": "value-data-v3-catanrl-tiles.json"
+    },
+    "catanrl_all_v3": {
+      "shards": "value-data-v3-catanrl-tiles-all",
+      "declaration": "value-data-v3-catanrl-tiles-all.json",
+      "validation_games": 0
+    },
+    "r19_500k_ultra": {
+      "shards": "value-data-r19-500k-ultra",
+      "declaration": "value-data-r19-500k.json",
+      "host": "ultra",
+      "pin": {
+        "done_sha256": "0229c48c1e2455925dd0181c8c6d8d31ec54fd0dc5d0d79709c07207872045bc"
+      }
+    },
+    "r19_500k_mini": {
+      "shards": "value-data-r19-500k-mini",
+      "declaration": "value-data-r19-500k.json",
+      "host": "mini",
+      "pin": {
+        "done_sha256": "4e587d4892826c807faec3001b45d41f9aa3cf7b3579fb14b58ddf17b69cb59e"
+      }
+    },
+    "r20_500k_ultra": {
+      "shards": "value-data-r20-500k-ultra",
+      "declaration": "value-data-r20-500k.json",
+      "host": "ultra",
+      "pin": {
+        "done_sha256": "a16cbde83665a74fe117fb3c1e56aeaa6e5d9adfcc24d027c01d6a65c30b23c2"
+      }
+    },
+    "r20_500k_mini": {
+      "shards": "value-data-r20-500k-mini",
+      "declaration": "value-data-r20-500k.json",
+      "host": "mini",
+      "pin": {
+        "done_sha256": "468cee17005e35ff951f7dff687a8db5cf03370922833293ba6fa6f9a566e882"
+      }
+    },
+    "r22_500k": {
+      "shards": "value-data-r22-500k",
+      "declaration": "value-data-r22-500k.json",
+      "host": "ultra",
+      "pin": {
+        "done_sha256": "pending"
+      }
+    },
+    "r22_turns": {
+      "shards": "turn-rows-r22-100k",
+      "declaration": "turn-rows-r22-100k.json",
+      "games_from": "r22_500k",
+      "validation_games": 2000,
+      "pin": {
+        "done_sha256": "pending"
+      }
+    },
+    "r22_open": {
+      "shards": "opening-rows-r22-370k",
+      "declaration": "opening-rows-r22-370k.json",
+      "games_from": "r22_500k",
+      "validation_games": 5000,
+      "pin": {
+        "done_sha256": "pending"
+      }
+    },
+    "r20_spots": {
+      "shards": "opening-playouts-62k",
+      "declaration": "opening-playouts-62k.json",
+      "games_from": "r20_500k_ultra",
+      "validation_games": 5000,
+      "pin": {
+        "done_sha256": "pending"
+      }
+    }
+  },
+  "new_root": null,
+  "roots_note": "Every root of c02v, unchanged, plus three from the 500k Release 22 games (#653): the ends of turns of all of them, the positions inside turns of the first 100,000 (scripts/turn_rows.py) and the openings of the other 370,000 (scripts/opening_rows.py). For c03o also opening spots played out from setups of the Release 20 batch (scripts/opening_playouts.py). The new pins are filled when the batch and the rows are sealed. c03n, c03v and c03m do not wait for c03o's two.",
+  "selection": [
+    "r22_500k",
+    "r22_turns"
+  ],
+  "selection_note": "Reported only: one epoch leaves one candidate. The last 5,000 training games of the batch stay out of every arm. The positions inside turns of the last 2,000 of the 100,000 games stay out as rows only: c03n and c03v do learn from the ends of turns of those same games, so that number is descriptive and no estimate on unseen games. The offline limits use test games, which no arm sees in any form.",
+  "storage": "compact-u8f16",
+  "streaming": {
+    "loader": "shard-streaming, every row of every root, shuffled within a window of 4000000 rows, seed 0",
+    "rows": "every row (no subsampling)",
+    "buffer_rows": 4000000,
+    "buffer_note": "Read by scripts/one_net_ultra.sh. At this window every group of the one net holds positions inside turns; at 1M (c02v's, beside a screen) about 82 of 180 groups would have held none."
+  },
+  "common": {
+    "optimizer": "adamw",
+    "learning_rate": 0.0003,
+    "weight_decay": 0.05,
+    "schedule": "cosine",
+    "warmup_fraction": 0.03,
+    "epochs": 1,
+    "batch": 4096,
+    "augment": "one of the 12 hex symmetries per row per batch (encoding_v3.symmetry_permutations)",
+    "validation_games": 5000,
+    "epoch_selection": "single joint pass (t17w: 1 epoch warm at lr 3e-4 matched scratch at 1/8 the cost)",
+    "seed": 0
+  },
+  "arms": {
+    "c03o": {
+      "purpose": "c03n that has also learned from openings, so that it can take over from the placement net P1. Trained last; nothing waits for it.",
+      "encoder": "v3",
+      "init_from": "init",
+      "data": [
+        "t13_v3",
+        "t14a_v3",
+        "t14b_v3",
+        "catanrl_v3",
+        "catanrl_all_v3",
+        "r19_500k_ultra",
+        "r19_500k_mini",
+        "r20_500k_ultra",
+        "r20_500k_mini",
+        "r22_500k",
+        "r22_turns",
+        "r22_open",
+        "r20_spots"
+      ],
+      "aux": {
+        "margin": {
+          "weight": 0.5,
+          "scale": 5.0
+        },
+        "rank": {
+          "weight": 0.25
+        }
+      },
+      "aux_init": "init",
+      "open_inputs": true,
+      "weight": {
+        "r20_spots": 4.0
+      }
+    }
+  },
+  "shares": "About 123M ends of turns and 57M positions inside turns: ends carry about two thirds of the one net's loss without any weighting. The last shared net (#662) had 3.4M ends of turns and lost ground there. c03o adds 7.4M rows of recorded openings, 4% of its loss, and 1M spots played out 4 times each at weight 4, as P1's own fork rows had, 2%.",
+  "c03o_note": "A pilot with recorded openings alone did not teach ranking of spots (experiments/opening-playouts-62k.json), so c03o waits for the played-out spots. If these fail their first check they are not made, c03o is not trained, and P1 stays."
+}

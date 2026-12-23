@@ -30,6 +30,7 @@ import opening_playouts as ops  # noqa: E402
 
 JUDGES = ('playout network', 'P1', 'plan net')
 MAX_TURNS = 1000
+SPARE = 100          # seeds in front of the declared block, for tiny runs
 _READY = {}
 
 
@@ -117,10 +118,12 @@ def main(argv=None):
     ap.add_argument('--read', type=Path)
     ap.add_argument('--choices', type=int, help='tiny runs only: this many choices, on the 100 seeds before the declared ones')
     args = ap.parse_args(argv)
+    if args.choices is not None and not 1 <= args.choices <= SPARE:
+        ap.error(f'--choices takes 1 to {SPARE}: more would play declared seeds')
     rule = json.loads(args.config.read_text())['release_check']
     first, n = rule['seeds']
-    if args.choices:
-        first, n = first - 100, args.choices
+    if args.choices is not None:
+        first, n = first - SPARE, args.choices
     if args.read:
         import numpy as np
         rows = [json.loads(line) for line in args.read.read_text().splitlines()]

@@ -16,6 +16,7 @@ import row_stream as rs  # noqa: E402
 import turn_rows as tr  # noqa: E402
 
 PLAN = json.loads((ROOT / 'experiments/valtargets/c03.json').read_text())
+OPEN_PLAN = json.loads((ROOT / 'experiments/valtargets/c03o.json').read_text())   # c03o alone
 ROWS = json.loads((ROOT / 'experiments/turn-rows-r22-100k.json').read_text())
 BATCH = json.loads((ROOT / 'experiments/value-data-r22-500k.json').read_text())
 
@@ -247,11 +248,13 @@ def test_the_nets_differ_only_in_their_rows():
     assert PLAN['common'] == old['common'] and all(PLAN['roots'][r] == old['roots'][r] for r in old['roots'])
     ends = [*old['roots'], 'r22_500k']
     assert {a: spec['data'] for a, spec in arms.items()} == {
-        'c03n': [*ends, 'r22_turns'], 'c03v': ends, 'c03m': ['r22_turns'], 'c03o': [*ends, 'r22_turns', 'r22_open', 'r20_spots']}
-    assert list(arms)[-1] == 'c03o'                               # trained last: nothing waits for it
+        'c03n': [*ends, 'r22_turns'], 'c03v': ends, 'c03m': ['r22_turns']}
     assert all(s['aux'] == old['arms']['c02v']['aux'] and s['init_from'] == 'init' for s in arms.values())
-    assert [a for a, s in arms.items() if s.get('open_inputs')] == ['c03n', 'c03m', 'c03o']
-    assert {a: s.get('weight') for a, s in arms.items() if s.get('weight')} == {'c03o': {'r20_spots': 4.0}}
+    assert [a for a, s in arms.items() if s.get('open_inputs')] == ['c03n', 'c03m']
+    c03o, = OPEN_PLAN['arms'].values()                            # c03n and two more roots, nothing else
+    assert c03o == {**arms['c03n'], 'purpose': c03o['purpose'], 'data': [*arms['c03n']['data'], 'r22_open', 'r20_spots'], 'weight': {'r20_spots': 4.0}}
+    assert all(OPEN_PLAN[k] == PLAN[k] for k in ('init', 'common', 'selection', 'streaming', 'storage'))
+    assert {k: v for k, v in OPEN_PLAN['roots'].items() if k not in ('r22_open', 'r20_spots')} == PLAN['roots']
     if PLAN['status'] != 'ready':
         assert PLAN['roots']['r22_500k']['pin']['done_sha256'] == 'pending'
 
@@ -316,7 +319,7 @@ def test_the_openings_come_from_games_the_other_rows_left_out():
     first, n = BATCH['hosts']['ultra']['split']['train']
     assert len(train) == 370 and not turns & set(train) and len(stems) == 395
     assert max(b for s, (_, b) in stems.items() if s in train) == first + n - PLAN['common']['validation_games'] - 1
-    root = PLAN['roots']['r22_open']
+    root = OPEN_PLAN['roots']['r22_open']
     assert root['games_from'] == 'r22_500k' and root['declaration'] == 'opening-rows-r22-370k.json'
 
 
@@ -579,3 +582,37 @@ def test_the_release_check_compares_seed_by_seed_and_declares_its_seeds():
     same = od.read(np, [row(1, 1, 0), row(0, 0, 1)] * 500, rule['limit'])
     assert same['pass'] and same['against P1'] == {'gain': 0, 'se': 0, 'low': 0, 'same spot': 1} and same['against plan net']['gain'] == 0
     assert not od.read(np, [row(0, 1, 0)] * 30 + [row(1, 1, 1)] * 970, rule['limit'])['pass']
+
+
+def test_a_tiny_run_of_the_release_check_cannot_touch_its_declared_seeds(tmp_path, monkeypatch):
+    import opening_duel as od
+    config = ROOT / 'experiments/opening-playouts-62k.json'
+    first, n = json.loads(config.read_text())['release_check']['seeds']
+    asked = []
+
+    class Here(Pool):
+        def map(self, _f, seeds, chunksize):
+            asked.append(list(seeds))
+            return []
+    monkeypatch.setattr(od.concurrent.futures, 'ProcessPoolExecutor', Here)
+    monkeypatch.setattr(od.ops, 'library', lambda: None)
+    run = lambda name, *more: od.main(['--config', str(config), '--out', str(tmp_path / name), *more])  # noqa: E731
+    for bad in ('0', '-1', '101'):
+        with pytest.raises(SystemExit):
+            run('bad', '--choices', bad)
+        with pytest.raises(SystemExit):
+            run('bad', '--choices', bad, '--read', 'nothing')
+    assert not asked and not (tmp_path / 'bad').exists()
+    run('one', '--choices', '1')
+    run('most', '--choices', '100')
+    run('all')
+    assert asked == [[first - 100], list(range(first - 100, first)), list(range(first, first + n))]
+
+
+def test_the_first_check_stops_at_its_own_95_percent_bound():
+    """Codex's example: 228 games up by 1/8 and 272 down by 1/8. The 99% bound of the other limits would miss it."""
+    import opening_playouts as ops
+    gain = oc.interval(np, np.r_[np.full(228, .125), np.full(272, -.125)], np.arange(500))
+    rule = ops.stop_rule(gain)
+    assert gain[2] > 0 and rule['stop'] and abs(rule['one-sided 95% upper bound'] + .001831) < 2e-6
+    assert not ops.stop_rule([.0, -.01, .01])['stop']

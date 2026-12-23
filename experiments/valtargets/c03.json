@@ -1,7 +1,7 @@
 {
   "name": "one-net-c03",
   "status": "prepared, not run",
-  "stage": "One value net in place of Release 24's two (plan net c02v, turn net c02m), the same with openings so that the placement net can go as well, and a refreshed pair from the same rows to compare with.",
+  "stage": "One value net in place of Release 24's two (plan net c02v, turn net c02m), and a refreshed pair from the same rows to compare with. c03o, which also learns openings, has its own plan (c03o.json), so that filling its pins later changes nothing here.",
   "producer": "scripts/value_arms.py --stream",
   "encoder": "v3",
   "init": {
@@ -10,7 +10,7 @@
     "pt": "vt-c02v/c02v.pt",
     "pt_sha256": "f03760be3999f766f66f74c556c95c38580f15423678d6204b55f39633aa4361"
   },
-  "init_note": "All four arms start from c02v with its auxiliary heads and its standardization, as c02v started from c01vm.",
+  "init_note": "All three arms start from c02v with its auxiliary heads and its standardization, as c02v started from c01vm.",
   "roots": {
     "t13_v3": {
       "shards": "value-data-v3-t13-shards",
@@ -81,28 +81,10 @@
       "pin": {
         "done_sha256": "pending"
       }
-    },
-    "r22_open": {
-      "shards": "opening-rows-r22-370k",
-      "declaration": "opening-rows-r22-370k.json",
-      "games_from": "r22_500k",
-      "validation_games": 5000,
-      "pin": {
-        "done_sha256": "pending"
-      }
-    },
-    "r20_spots": {
-      "shards": "opening-playouts-62k",
-      "declaration": "opening-playouts-62k.json",
-      "games_from": "r20_500k_ultra",
-      "validation_games": 5000,
-      "pin": {
-        "done_sha256": "pending"
-      }
     }
   },
   "new_root": null,
-  "roots_note": "Every root of c02v, unchanged, plus three from the 500k Release 22 games (#653): the ends of turns of all of them, the positions inside turns of the first 100,000 (scripts/turn_rows.py) and the openings of the other 370,000 (scripts/opening_rows.py). For c03o also opening spots played out from setups of the Release 20 batch (scripts/opening_playouts.py). The new pins are filled when the batch and the rows are sealed. c03n, c03v and c03m do not wait for c03o's two.",
+  "roots_note": "Every root of c02v, unchanged, plus two from the 500k Release 22 games (#653): the ends of turns of all of them and the positions inside turns of the first 100,000 (scripts/turn_rows.py). The two new pins are filled when the batch and the rows are sealed.",
   "selection": [
     "r22_500k",
     "r22_turns"
@@ -203,43 +185,9 @@
       },
       "aux_init": "init",
       "open_inputs": true
-    },
-    "c03o": {
-      "purpose": "c03n that has also learned from openings, so that it can take over from the placement net P1. Trained last; nothing waits for it.",
-      "encoder": "v3",
-      "init_from": "init",
-      "data": [
-        "t13_v3",
-        "t14a_v3",
-        "t14b_v3",
-        "catanrl_v3",
-        "catanrl_all_v3",
-        "r19_500k_ultra",
-        "r19_500k_mini",
-        "r20_500k_ultra",
-        "r20_500k_mini",
-        "r22_500k",
-        "r22_turns",
-        "r22_open",
-        "r20_spots"
-      ],
-      "aux": {
-        "margin": {
-          "weight": 0.5,
-          "scale": 5.0
-        },
-        "rank": {
-          "weight": 0.25
-        }
-      },
-      "aux_init": "init",
-      "open_inputs": true,
-      "weight": {
-        "r20_spots": 4.0
-      }
     }
   },
-  "shares": "About 123M ends of turns and 57M positions inside turns: ends carry about two thirds of the one net's loss without any weighting. The last shared net (#662) had 3.4M ends of turns and lost ground there. c03o adds 7.4M rows of recorded openings, 4% of its loss, and 1M spots played out 4 times each at weight 4, as P1's own fork rows had, 2%.",
+  "shares": "About 123M ends of turns and 57M positions inside turns: ends carry about two thirds of the one net's loss without any weighting. The last shared net (#662) had 3.4M ends of turns and lost ground there.",
   "check": {
     "script": "scripts/one_net_check.py",
     "written": "2026-12-23, before the batch was finished and before any of these nets existed",
@@ -250,6 +198,5 @@
     "why (b)": "Log loss barely sees placement: P1 gains 0.0007 over a constant guess. On (b) c02v, which never saw a setup, picks spots that win 1.13 points less often than P1's (SE 0.26), so P1 does know something. A net as good as P1 passes about 93% of the time and one no better than c02v about 0.2%. Both numbers are of nets that existed before; the limit was fixed before c03o did.",
     "rule": "A net or pair that fails does not enter the screen. The one net of the screen is c03o if it also replaces P1, else c03n. The arm without P1 plays only if c03o replaces P1.",
     "why these": "From the spread between earlier nets, a net exactly as good as today's passes each limit about 50 to 90% of the time. A flat 0.0003 would have failed it at GoodSettler tables three times in four."
-  },
-  "c03o_note": "A pilot with recorded openings alone did not teach ranking of spots (experiments/opening-playouts-62k.json), so c03o waits for the played-out spots. If these fail their first check they are not made, c03o is not trained, and P1 stays."
+  }
 }

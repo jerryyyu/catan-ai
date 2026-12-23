@@ -263,6 +263,14 @@ def _older(path):
     return record['seed'], out
 
 
+def stop_rule(gain):
+    """Check 1 of the declaration, from unrounded [mean, one-sided 99% low, 99% high]: stop if the one-sided 95% upper bound of the
+    gain over P1 is below 0."""
+    from one_net_check import SURE
+    high = gain[0] + 1.6449 * (gain[2] - gain[0]) / SURE
+    return {'one-sided 95% upper bound': high, 'stop': high < 0}
+
+
 def compare(args):
     """Its best spot per choice against P1's favourite, both judged by the old bots' playouts, which chose neither. And the other
     way round: how the favourites of P1 and of the plan net do when the playout network plays on."""
@@ -284,7 +292,8 @@ def compare(args):
     def against(new, other, judge):
         found = oc.picks(np, new, other, judge, game)
         return {k: found[k] for k in ('gain', 'wins', 'against', 'any spot')}
-    out = {'choices': n, 'judged by the old bots': {'playout network against P1': against(score, old, won),
+    main = against(score, old, won)
+    out = {'choices': n, 'check 1': stop_rule(main['gain']), 'judged by the old bots': {'playout network against P1': main,
                                                     'plan net against P1': against(plan, old, won)},
            'judged by the playout network': {'plan net against P1': against(plan, old, first)}}
     inside = lambda a, b: float(((a - a.mean(1, keepdims=True)) * (b - b.mean(1, keepdims=True))).sum(1).mean() / 15)  # noqa: E731
