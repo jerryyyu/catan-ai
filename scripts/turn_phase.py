@@ -6,6 +6,7 @@ a turn must look different, or "my turn is over" and "I can still build" are the
     END    "actions"                       the turn is over (every plan-net row)
     ACT    "actions" + "trade_response"    the seat's own turn, it may still act
     WAIT   none                            another seat's turn, nothing to decide
+    OPEN   "setup_road"                    setup: our settlement stands, its road is still to come (``opening_rows``)
 """
 from __future__ import annotations
 
@@ -17,7 +18,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-END, ACT, WAIT = ('actions',), ('actions', 'trade_response'), ()
+END, ACT, WAIT, OPEN = ('actions',), ('actions', 'trade_response'), (), ('setup_road',)
 
 
 @lru_cache(maxsize=1)
