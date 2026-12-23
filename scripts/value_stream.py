@@ -25,6 +25,14 @@ Optional, stream-only arm keys (absent: the recipe above, unchanged):
   "bot_ours": [codes]}`` multiplies each row's root weight by ``a`` or ``b``. ``bot``: the row's ``bot`` column
   decides (codes in ``bot_ours`` are ours); every trained root must be named.
 
+* ``open_inputs`` (``true``, encoder-v3 warm arms): the inputs the init never saw vary (its spread of them is the 1e-6
+  floor: phase, rolled, free roads, pending offer) start at zero weight with a spread of 1, so the init's values of the
+  rows it knows are unchanged and the arm may learn from the rows that vary them (``turn_rows``). Inputs that still never
+  varied in the fit rows get the tiny spread back in the checkpoint, so the seat's input guard goes on refusing them.
+
+A root whose shards carry a ``target`` column (``turn_rows``) is taught that number instead of the result ``y``; the
+auxiliary heads and every reported validation number still use the result.
+
 Reported, never used for training or selection (the receipt's ``stream.row_shares`` and
 ``stream.validation_strata``): per root and producer lineup / seat type, the fit and validation row counts after the
 masks (validation games, stride, dedup); and the selection-validation rows split by lineup (the root declaration's
@@ -51,7 +59,7 @@ import value_arms as va  # noqa: E402
 from artifact_guard import producer_provenance as provenance, publish  # noqa: E402
 from train_value_v2 import make_optimizer, symmetry_index  # noqa: E402
 
-STREAM_KEYS = ('require_all_rows', 'aux', 'seat_weight', 'aux_init')
+STREAM_KEYS = ('require_all_rows', 'aux', 'seat_weight', 'aux_init', 'open_inputs')
 BOT_LABELS = ('ours', 'gs', 'catanrl')   # onpolicy_rows.LABELS (producer bot codes 0, 1, 2)
 AUX_KEYS = {'margin': {'weight', 'scale'}, 'rank': {'weight'}}
 RANKS = 4
@@ -95,6 +103,9 @@ def stream_spec(cfg, arm):
 
 def check_options(spec, names):
     """Validate the optional ``aux`` / ``seat_weight`` blocks (module docstring)."""
+    if spec.get('open_inputs') not in (None, True) or spec.get('open_inputs') and (
+            encoder_of(spec) != 'v3' or spec.get('init_from') != 'init'):
+        raise ValueError('open_inputs must be true, on an encoder-v3 arm that starts from init')
     aux = spec.get('aux')
     if aux is not None:
         if not aux or set(aux) - set(AUX_KEYS):
@@ -256,6 +267,20 @@ def check_request(args, cfg, spec, selection):
     return require
 
 
+TINY = 1e-3          # a stored spread below this marks an input that never varied (the floor is 1e-6)
+
+
+def open_inputs(torch, net, sd):
+    """(sd, opened): the global inputs that never varied, at zero weight and spread 1 from here on (in place on ``net``).
+    Board inputs that never varied are fixed by the board's geometry and stay as they are."""
+    opened = torch.zeros_like(sd, dtype=torch.bool)
+    gidx = net.gidx.cpu()
+    opened[gidx] = sd[gidx] < TINY
+    with torch.no_grad():
+        net.glob.weight[:, opened[gidx]] = 0
+    return torch.where(opened, torch.ones_like(sd), sd), opened
+
+
 class Prepass:
     """The scan's visitor: selection-validation rows, per-root integer columns, standardization sums, identities."""
 
@@ -268,9 +293,13 @@ class Prepass:
         self.texts = {n: [] for n in names}
         self.digests = {n: [] for n in names}
         self.width = None
+        self.watch = None      # open_inputs: (columns, their usual value, whether each varied in the fit rows)
 
     def __call__(self, plan, arrays):
         x = self.view(arrays)
+        if self.watch is not None and plan.fit.any():
+            columns, usual, varied = self.watch
+            varied |= (np.abs(x[plan.fit][:, columns] - usual) > TINY).any(0)
         if self.width is None:
             self.width = x.shape[1]
         elif x.shape[1] != self.width:
@@ -351,7 +380,7 @@ def fill_group(roots, group, view, int_cols, compact, phase_of, weight_of, worke
     y, ph, wt = np.empty(total, np.uint8), np.empty(total, np.float32), np.empty(total, np.float32)
     if targets is not None:
         targets.update(margin=np.empty(total, np.float32), rank=np.empty(total, np.int8))
-    spans, at = [], 0
+    spans, at, soft = [], 0, None
     for plan, arrays in rs.read_group(roots, group, workers, None, encoder, processes):
         local = np.flatnonzero(plan.fit)
         rows = view(arrays)[local]
@@ -363,12 +392,20 @@ def fill_group(roots, group, view, int_cols, compact, phase_of, weight_of, worke
         else:
             x[at:at + k] = rows
         y[at:at + k] = arrays['y'][local]
+        if 'target' in arrays:
+            t = arrays['target'][local]
+            if not (np.isfinite(t).all() and (t >= 0).all() and (t <= 1).all()):
+                raise ValueError(f'{plan.label}: targets outside [0, 1]')
+            soft = np.full(total, np.nan, np.float32) if soft is None else soft
+            soft[at:at + k] = t
         ph[at:at + k] = phase_of[plan.root]
         wt[at:at + k] = weight_of[plan.root] * seat_multiplier(seat_weight, plan.root, arrays, local)
         if targets is not None:
             targets['margin'][at:at + k], targets['rank'][at:at + k] = aux_targets(arrays, local)
         spans.append((plan, local, slice(at, at + k)))
         at += k
+    if soft is not None:   # what the win head is taught: a root's own target where it has one, else the result
+        y = np.where(np.isnan(soft), y, soft).astype(np.float32)
     return x, y, ph, wt, spans
 
 
@@ -391,6 +428,10 @@ def train_stream(args, cfg):
     net, reference, size = va.init_net(torch, view_cfg, spec, args.runs, board, use_phase)
     view = row_view(spec)
     pre = Prepass(view_cfg, names, view, compact, scratch=reference is None)
+    if spec.get('open_inputs'):
+        opened_sd, opened = open_inputs(torch, net, reference['sd'])
+        columns = np.flatnonzero(opened.numpy())
+        pre.watch = (columns, reference['mean'].numpy()[columns], np.zeros(len(columns), bool))
     started = time.monotonic()
     plans, passes = rs.scan(view_cfg, roots, names, selection, visit=pre, read_workers=args.read_workers,
                             encoder=encoder_of(spec), processes=args.view_workers)
@@ -410,7 +451,7 @@ def train_stream(args, cfg):
     if not n_fit or not len(vy):
         raise ValueError('empty fit or selection-validation rows')
     if reference is not None:
-        mean, sd = reference['mean'], reference['sd']
+        mean, sd = reference['mean'], opened_sd if spec.get('open_inputs') else reference['sd']
     else:
         mean, sd = pre.standardization(torch, perms_cpu)
     net = net.to(device)
@@ -536,17 +577,23 @@ def train_stream(args, cfg):
               'scan_passes_s': passes, 'scan_s': scan_s, 'load_s': timing['load_s'], 'train_s': timing['train_s'],
               'rows_per_s': timing['rows'] / max(1e-9, timing['load_s'] + timing['train_s']),
               'train_rows_per_s': timing['rows'] / max(1e-9, timing['train_s'])}
+    if spec.get('open_inputs'):
+        columns, _, varied = pre.watch
+        sd = sd.clone()
+        sd[torch.from_numpy(columns[~varied])] = reference['sd'][torch.from_numpy(columns[~varied])]
+        stream['opened_inputs'] = {'varied': columns[varied].tolist(), 'still_refused': columns[~varied].tolist()}
     path = args.out / f'{args.arm}.pt'
     publish(path, lambda tmp: torch.save({
         'arm': 'tiles', 'value_arm': args.arm, **({'encoder': 'v3'} if encoder_of(spec) == 'v3' else {}),
         'state': best[2], **({'aux': aux, 'aux_state': best[3]} if aux else {}),
         **({'seat_weight': spec['seat_weight']} if spec.get('seat_weight') else {}),
-        **({'aux_init': spec['aux_init']} if spec.get('aux_init') else {}), 'mean': mean, 'sd': sd, 'size': size, 'epoch': best[1], 'val_bce': best[0],
+        **({'aux_init': spec['aux_init']} if spec.get('aux_init') else {}),
+        **({'open_inputs': True} if spec.get('open_inputs') else {}), 'mean': mean, 'sd': sd, 'size': size, 'epoch': best[1], 'val_bce': best[0],
         'config': cfg, 'train': ident, 'params': params, 'smoke': smoke,
         'init_from_sha256': va.init_sha256(cfg, spec) if reference is not None else None,
         'step0_parity': parity, 'peak_rss_bytes': va.peak_rss(), 'stream': stream,
         'provenance': provenance(), **storage}, tmp))
-    return {'arm': args.arm, **{k: spec[k] for k in ('aux', 'seat_weight', 'aux_init') if spec.get(k)}, 'fit_rows': n_fit, 'selection_val_rows': len(vy), 'chosen_epoch': best[1],
+    return {'arm': args.arm, **{k: spec[k] for k in STREAM_KEYS[1:] if spec.get(k)}, 'fit_rows': n_fit, 'selection_val_rows': len(vy), 'chosen_epoch': best[1],
             'chosen_val_bce': best[0], 'history': history, 'params': params, 'device': str(device), 'smoke': smoke,
             'train': ident, 'model_sha256': va.sha256(path), 'seconds': time.monotonic() - started,
             'step0_parity': parity, 'peak_rss_bytes': va.peak_rss(), 'stream': stream,

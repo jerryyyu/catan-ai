@@ -93,14 +93,16 @@ FLAGS = ('closer', 'denial', 'belief', 'stop8', 'dc')
 ARMS = {'off': (), 'A': ('closer', 'denial', 'belief', 'stop8'), 'B': ('dc',),
         'C': ('closer', 'denial', 'belief', 'stop8', 'dc')}
 TWO_NETS = 'R23'                    # Release 23: arm C plus the second value net (scripts/two_nets.py)
-ARMS[TWO_NETS] = ARMS['C']
+NET_ARMS = (TWO_NETS, 'C03_ONE', 'C03_PAIR')   # two_nets.PAIRS: Release 23, and its candidates on other nets
+ARMS.update(dict.fromkeys(NET_ARMS, ARMS['C']))
 FACTORIES = {'make_r20_closer_seat': 'A', 'make_r20_dc_seat': 'B', 'make_r20_closer_dc_seat': 'C',
-             'make_r23_seat': TWO_NETS}
+             'make_r23_seat': TWO_NETS, 'make_c03_one_seat': 'C03_ONE', 'make_c03_pair_seat': 'C03_PAIR'}
 STEM = 'checkpoints/value-c01vm'   # Release 20's value net (openhex_daemon.LADDER_VALUE_SWAP['r20'])
 # Value nets each arm's arena seat may serve. Arm C is Release 21's seat; c02v is its value-net challenger
 # (experiments/c02v-gs-confirm.json). Every stem must also be pinned in value_swap_seat.PINS_V3.
 SEAT_STEMS = {'A': (STEM,), 'B': (STEM,), 'C': (STEM, 'checkpoints/value-c02v'),
-              TWO_NETS: ('checkpoints/value-c02v',)}
+              TWO_NETS: ('checkpoints/value-c02v',), 'C03_ONE': ('checkpoints/value-c03n',),
+              'C03_PAIR': ('checkpoints/value-c03v',)}
 IDENTITY = 'r20-closer-dc-v1'
 
 
@@ -638,16 +640,16 @@ def make_closer_planner(arg, rng, dtype=None, arm: str = 'off'):
     from scripts.vpto_trade_rules import rebind_choose
     if arm not in ARMS:
         raise ValueError(f'unknown closer/dc arm {arm!r}')
-    if arm == TWO_NETS:
+    if arm in NET_ARMS:
         from scripts import two_nets
-        two_nets.check_pair(arg)   # both nets' files, before either is loaded
+        two_nets.check_pair(arg, arm)   # both nets' files, before either is loaded
     bot = make_fast_planner(arg, rng) if dtype is None else make_fast_planner(arg, rng, dtype)
     bot.__class__ = flags_class(type(bot), arm)
     rebind_choose(bot)
     if 'belief' in ARMS[arm]:
         bot.net.__class__ = belief_net_class(type(bot.net))
-    if arm == TWO_NETS:
-        two_nets.attach(bot, attested=dtype is None)
+    if arm in NET_ARMS:
+        two_nets.attach(bot, attested=dtype is None, arm=arm)
     bot._cd_state()
     return bot
 
@@ -736,3 +738,13 @@ def make_r20_closer_dc_seat(*, client, color, seed, arg, counting: bool = True):
 def make_r23_seat(*, client, color, seed, arg, counting: bool = True):
     """Arena plugin factory, Release 23: arm C with the turn net for offers, replies and the robber after a 7."""
     return _seat(TWO_NETS, client=client, color=color, seed=seed, arg=arg, counting=counting)
+
+
+def make_c03_one_seat(*, client, color, seed, arg, counting: bool = True):
+    """Arena plugin factory: Release 23 with the one net c03n in both places."""
+    return _seat('C03_ONE', client=client, color=color, seed=seed, arg=arg, counting=counting)
+
+
+def make_c03_pair_seat(*, client, color, seed, arg, counting: bool = True):
+    """Arena plugin factory: Release 23 with the refreshed pair, c03v and c03m."""
+    return _seat('C03_PAIR', client=client, color=color, seed=seed, arg=arg, counting=counting)

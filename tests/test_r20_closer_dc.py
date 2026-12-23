@@ -550,7 +550,7 @@ def test_stop8_suppresses_our_offers_at_eight_public():
 
 
 def test_arms_and_factories():
-    assert set(cd.FACTORIES.values()) == {'A', 'B', 'C', cd.TWO_NETS} and cd.ARMS[cd.TWO_NETS] == cd.ARMS['C']
+    assert set(cd.FACTORIES.values()) == {'A', 'B', 'C', *cd.NET_ARMS} and all(cd.ARMS[a] == cd.ARMS['C'] for a in cd.NET_ARMS)
     assert set(cd.ARMS['C']) == set(cd.ARMS['A']) | set(cd.ARMS['B']) and 'stop8' in cd.ARMS['A']
     with pytest.raises(ValueError):
         cd.flags_class(_Stub, 'D')
@@ -560,7 +560,9 @@ def test_arms_and_factories():
 
 
 def test_arena_routes_the_closer_seats(monkeypatch):
-    from scripts import openhex_arena as oa
+    from scripts import openhex_arena as oa, value_swap_seat as seat
+    for stem in ('checkpoints/value-c03n', 'checkpoints/value-c03v'):   # candidates: routed once their nets are pinned
+        monkeypatch.setitem(seat.PINS_V3, stem, seat.PINS_V3.get(stem, ('c03', 'n', 'm', 'p')))
     for factory, arm in cd.FACTORIES.items():
         stem = cd.SEAT_STEMS[arm][-1]
         spec = f'plugin:scripts.r20_closer_dc:{factory}:{stem}'
@@ -581,8 +583,9 @@ def test_only_arm_c_may_serve_the_challenger_net(monkeypatch):
     from scripts import openhex_arena as oa
     from scripts import value_swap_seat as seat
     c02v = 'checkpoints/value-c02v'
-    assert cd.SEAT_STEMS == {'A': (STEM,), 'B': (STEM,), 'C': (STEM, c02v), cd.TWO_NETS: (c02v,)}
-    assert all(s in ({**seat.PINS_V3, c02v: None}) for stems in cd.SEAT_STEMS.values() for s in stems)
+    assert cd.SEAT_STEMS == {'A': (STEM,), 'B': (STEM,), 'C': (STEM, c02v), cd.TWO_NETS: (c02v,),
+                             'C03_ONE': ('checkpoints/value-c03n',), 'C03_PAIR': ('checkpoints/value-c03v',)}
+    assert all(s in ({**seat.PINS_V3, c02v: None}) for k in ('A', 'B', 'C', cd.TWO_NETS) for s in cd.SEAT_STEMS[k])
     spec = f'plugin:scripts.r20_closer_dc:make_r20_closer_dc_seat:{c02v}'
     unpinned = {k: v for k, v in seat.PINS_V3.items() if k != c02v}
     monkeypatch.setattr(seat, 'PINS_V3', unpinned)

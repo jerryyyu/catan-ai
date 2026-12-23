@@ -1,0 +1,198 @@
+{
+  "name": "one-net-c03",
+  "status": "prepared, not run",
+  "stage": "One value net in place of Release 23's two (plan net c02v, turn net c02m), and a refreshed pair from the same rows to compare it with.",
+  "producer": "scripts/value_arms.py --stream",
+  "encoder": "v3",
+  "init": {
+    "arm": "c02v",
+    "declaration": "valtargets/c02v.json",
+    "pt": "vt-c02v/c02v.pt",
+    "pt_sha256": "f03760be3999f766f66f74c556c95c38580f15423678d6204b55f39633aa4361"
+  },
+  "init_note": "All three arms start from c02v with its auxiliary heads and its standardization, as c02v started from c01vm.",
+  "roots": {
+    "t13_v3": {
+      "shards": "value-data-v3-t13-shards",
+      "declaration": "value-data-v3-t13.json"
+    },
+    "t14a_v3": {
+      "shards": "value-data-v3-t14a-shards",
+      "declaration": "value-data-v3-t14a.json"
+    },
+    "t14b_v3": {
+      "shards": "value-data-v3-t14b-shards",
+      "declaration": "value-data-v3-t14b.json"
+    },
+    "catanrl_v3": {
+      "shards": "value-data-v3-catanrl-tiles",
+      "declaration": "value-data-v3-catanrl-tiles.json"
+    },
+    "catanrl_all_v3": {
+      "shards": "value-data-v3-catanrl-tiles-all",
+      "declaration": "value-data-v3-catanrl-tiles-all.json",
+      "validation_games": 0
+    },
+    "r19_500k_ultra": {
+      "shards": "value-data-r19-500k-ultra",
+      "declaration": "value-data-r19-500k.json",
+      "host": "ultra",
+      "pin": {
+        "done_sha256": "0229c48c1e2455925dd0181c8c6d8d31ec54fd0dc5d0d79709c07207872045bc"
+      }
+    },
+    "r19_500k_mini": {
+      "shards": "value-data-r19-500k-mini",
+      "declaration": "value-data-r19-500k.json",
+      "host": "mini",
+      "pin": {
+        "done_sha256": "4e587d4892826c807faec3001b45d41f9aa3cf7b3579fb14b58ddf17b69cb59e"
+      }
+    },
+    "r20_500k_ultra": {
+      "shards": "value-data-r20-500k-ultra",
+      "declaration": "value-data-r20-500k.json",
+      "host": "ultra",
+      "pin": {
+        "done_sha256": "a16cbde83665a74fe117fb3c1e56aeaa6e5d9adfcc24d027c01d6a65c30b23c2"
+      }
+    },
+    "r20_500k_mini": {
+      "shards": "value-data-r20-500k-mini",
+      "declaration": "value-data-r20-500k.json",
+      "host": "mini",
+      "pin": {
+        "done_sha256": "468cee17005e35ff951f7dff687a8db5cf03370922833293ba6fa6f9a566e882"
+      }
+    },
+    "r22_500k": {
+      "shards": "value-data-r22-500k",
+      "declaration": "value-data-r22-500k.json",
+      "host": "ultra",
+      "pin": {
+        "done_sha256": "pending"
+      }
+    },
+    "r22_turns": {
+      "shards": "turn-rows-r22-100k",
+      "declaration": "turn-rows-r22-100k.json",
+      "games_from": "r22_500k",
+      "validation_games": 2000,
+      "pin": {
+        "done_sha256": "pending"
+      }
+    }
+  },
+  "new_root": null,
+  "roots_note": "Every root of c02v, unchanged, plus the ends of turns of the 500k Release 22 games (#653) and the positions inside turns of the first 100,000 of them (scripts/turn_rows.py). The two new pins are filled when the batch and the rows are sealed.",
+  "selection": [
+    "r22_500k",
+    "r22_turns"
+  ],
+  "selection_note": "Reported only: one epoch leaves one candidate. Two blocks stay out of every arm's fit: the last 5,000 training games of the batch, and the positions inside turns of the last 2,000 games of the 100,000.",
+  "storage": "compact-u8f16",
+  "streaming": {
+    "loader": "shard-streaming, every row of every root, shuffled within a window of 4000000 rows, seed 0",
+    "rows": "every row (no subsampling)"
+  },
+  "common": {
+    "optimizer": "adamw",
+    "learning_rate": 0.0003,
+    "weight_decay": 0.05,
+    "schedule": "cosine",
+    "warmup_fraction": 0.03,
+    "epochs": 1,
+    "batch": 4096,
+    "augment": "one of the 12 hex symmetries per row per batch (encoding_v3.symmetry_permutations)",
+    "validation_games": 5000,
+    "epoch_selection": "single joint pass (t17w: 1 epoch warm at lr 3e-4 matched scratch at 1/8 the cost)",
+    "seed": 0
+  },
+  "arms": {
+    "c03n": {
+      "purpose": "the one net: ends of turns with the game's result, positions inside turns with their targets, each row marked by its moment",
+      "encoder": "v3",
+      "init_from": "init",
+      "data": [
+        "t13_v3",
+        "t14a_v3",
+        "t14b_v3",
+        "catanrl_v3",
+        "catanrl_all_v3",
+        "r19_500k_ultra",
+        "r19_500k_mini",
+        "r20_500k_ultra",
+        "r20_500k_mini",
+        "r22_500k",
+        "r22_turns"
+      ],
+      "aux": {
+        "margin": {
+          "weight": 0.5,
+          "scale": 5.0
+        },
+        "rank": {
+          "weight": 0.25
+        }
+      },
+      "aux_init": "init",
+      "open_inputs": true
+    },
+    "c03v": {
+      "purpose": "the refreshed plan net: c02v's recipe on every end of a turn",
+      "encoder": "v3",
+      "init_from": "init",
+      "data": [
+        "t13_v3",
+        "t14a_v3",
+        "t14b_v3",
+        "catanrl_v3",
+        "catanrl_all_v3",
+        "r19_500k_ultra",
+        "r19_500k_mini",
+        "r20_500k_ultra",
+        "r20_500k_mini",
+        "r22_500k"
+      ],
+      "aux": {
+        "margin": {
+          "weight": 0.5,
+          "scale": 5.0
+        },
+        "rank": {
+          "weight": 0.25
+        }
+      },
+      "aux_init": "init"
+    },
+    "c03m": {
+      "purpose": "the refreshed turn net: the positions inside turns only",
+      "encoder": "v3",
+      "init_from": "init",
+      "data": [
+        "r22_turns"
+      ],
+      "aux": {
+        "margin": {
+          "weight": 0.5,
+          "scale": 5.0
+        },
+        "rank": {
+          "weight": 0.25
+        }
+      },
+      "aux_init": "init",
+      "open_inputs": true
+    }
+  },
+  "shares": "About 123M ends of turns and 57M positions inside turns: ends carry about two thirds of the one net's loss without any weighting. The last shared net (#662) had 3.4M ends of turns and lost ground there.",
+  "check": {
+    "script": "scripts/one_net_check.py",
+    "written": "2026-12-23, before the batch was finished and before any of these nets existed",
+    "rows": "test games only: the ends of turns of all 25 test shards (25,000 games), and the positions inside turns of the first 10 (10,000 games)",
+    "one net": "at ends of turns at most 0.0003 more log loss than the plan net c02v (0.0006 at GoodSettler tables), and inside turns at most 0.0005 more than the turn net c02m (0.0010 at GoodSettler tables), at the upper one-sided 99% bound",
+    "refreshed pair": "the same limits, c03v against c02v and c03m against c02m",
+    "rule": "a net or pair that fails does not enter the screen",
+    "why these": "From the spread between earlier nets, a net exactly as good as today's passes each limit about 50 to 90% of the time. A flat 0.0003 would have failed it at GoodSettler tables three times in four."
+  }
+}

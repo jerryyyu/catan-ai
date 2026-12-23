@@ -1,0 +1,17 @@
+{
+  "name": "turn-rows-r22-100k",
+  "kind": "turn-rows",
+  "status": "prepared, not run",
+  "purpose": "Positions inside turns from 100,000 training games of the Release 22 batch (#653), plus 10,000 of its test games for the held-out check. Our seats only; no GoodSettler decision is read.",
+  "producer": "scripts/turn_rows.py",
+  "encoder": "v3",
+  "roots": null,
+  "point": "inside_turn",
+  "stride": 1,
+  "max_turns": null,
+  "shard_games": 1000,
+  "split": {"train": [30000000, 100000], "test": [30475000, 10000]},
+  "producer_declaration": "value-data-r22-500k.json",
+  "producer_split": {"train": 30000000, "test": 30475000},
+  "note": "The batch's validation games (the last 5,000 of its training block) are not among these. Replaying recorded games is a one-off: the next batch should write these rows while it plays."
+}
