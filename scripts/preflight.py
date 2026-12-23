@@ -154,7 +154,7 @@ def main(argv=None) -> int:
     smoke.add_argument('--smoke', help='the real run, first step to final report, on tiny data')
     smoke.add_argument('--no-smoke', metavar='REASON')
     smoke.add_argument('--files', nargs='+', help='only read these scripts, in any repository, and report problems')
-    ap.add_argument('--slots', type=int, default=2, choices=(1, 2, 3), help='test workers, and processes of the tiny run')
+    ap.add_argument('--slots', type=int, default=1, choices=(1, 2, 3), help='test workers, and busy processes of the tiny run')
     ap.add_argument('--all', action='store_true', help='step 4 for every test that mentions a changed file; slow')
     args = ap.parse_args(argv)
     if args.files:
