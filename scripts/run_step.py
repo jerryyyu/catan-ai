@@ -8,7 +8,8 @@ the code (committed src, scripts, tools, experiments), and the sha256 of every i
 - Finished and nothing differs: exit 0 without running. Anything differs: exit 2 and say what. Nothing is deleted.
 - An output that this tool did not make is refused. A pinned input must match before anything runs.
 - A failed command, a missing or empty output, or an input that changed during the run leaves no finished record.
-- Outputs are files, not folders. Each one is locked until the record is written, so two steps never share one.
+- Settings in the environment are not recorded: put them in the command (``env NAME=value CMD``).
+- Outputs are files, not folders. Each belongs to the first step that names it, also after a failure.
 - An unfinished step is refused. Give it a new output path, or pass ``--resume`` if CMD continues from its own partial
   files. A trainer that refuses existing files (value_arms.py after its .pt, before DONE) needs the new path.
 - One start at a time: the kernel drops the lock when the job dies, so a crash never leaves a stale claim.
@@ -36,7 +37,7 @@ class StepError(RuntimeError):
 def claim(path):
     """An exclusive lock on ``path``, held until every process that inherits the descriptor has ended."""
     Path(path).parent.mkdir(parents=True, exist_ok=True)
-    handle = open(path, 'a')
+    handle = open(path, 'a+')
     try:
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
@@ -60,6 +61,8 @@ def digest(path) -> str:
 
 
 def code(commit='HEAD') -> str:
+    if commit == 'HEAD' and subprocess.run(['git', 'status', '--porcelain', '--', *CODE], capture_output=True).stdout:
+        raise StepError('the code has uncommitted changes')
     listing = subprocess.run(['git', 'ls-tree', commit, *CODE], capture_output=True, text=True)
     if listing.returncode or not listing.stdout:
         raise StepError(f'cannot read the code at {commit}')
@@ -67,8 +70,6 @@ def code(commit='HEAD') -> str:
 
 
 def run(command, inputs, outputs, pins=None, made_at=None, resume=False) -> int:
-    if subprocess.run(['git', 'diff', '--quiet', 'HEAD', '--', *CODE]).returncode:
-        raise StepError('tracked code has uncommitted changes')
     record = Path(str(Path(outputs[0]).resolve()) + '.step.json')
     outputs = sorted({str(Path(p).resolve()) for p in outputs})
     if any(Path(p).is_dir() for p in outputs):
@@ -76,7 +77,16 @@ def run(command, inputs, outputs, pins=None, made_at=None, resume=False) -> int:
     locks = []
     try:
         for path in outputs:   # every output, in one order, until the record is written
-            locks.append(claim(path + '.step.lock'))
+            lock = claim(path + '.step.lock')
+            locks.append(lock)
+            lock.seek(0)
+            if lock.read() not in ('', str(record)):
+                raise StepError(f'{path} belongs to another step; use a new output path')
+        for lock in locks:   # the owner stays after the lock is gone, so a retry cannot replace another step's file
+            lock.seek(0)
+            if not lock.read():
+                lock.write(str(record))
+                lock.flush()
         return locked(command, [*inputs, *(pins or {})], outputs, record, pins or {}, made_at, resume, locks)
     finally:
         for lock in locks:
@@ -116,8 +126,8 @@ def locked(command, inputs, outputs, record, pins, made_at, resume, locks) -> in
     if rc:
         print(f'run_step: command failed (rc {rc})', file=sys.stderr)
         return rc if rc > 0 else 128 - rc
-    if hashes() != want['inputs']:
-        raise StepError('an input changed while the step ran')
+    if code() != want['code'] or hashes() != want['inputs']:
+        raise StepError('the code or an input changed while the step ran')
     if any(Path(p).is_dir() for p in outputs):
         raise StepError('an output is a folder; name the files the step makes')
     write({**want, 'done': {p: digest(p) for p in outputs}})

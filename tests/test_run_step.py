@@ -69,6 +69,24 @@ def test_an_unfinished_step_never_crosses_a_code_change(repo):
     assert again.returncode == 2 and 'different code' in again.stderr and (repo / 'out').read_text() == '1\n'
 
 
+def test_an_output_of_an_unfinished_step_stays_its_own(repo):
+    def run(name, command, *flags):
+        return subprocess.run([sys.executable, SCRIPT, *flags, '--out', name, 'shared', '--', 'sh', '-c', command],
+                              cwd=repo).returncode
+    a = 'test -e ready || exit 1; echo a > a; echo a > shared'
+    assert run('a', a) == 1
+    assert run('b', 'echo b > b; echo b > shared') == 2 and not (repo / 'shared').exists()
+    (repo / 'ready').touch()
+    assert run('a', a, '--resume') == 0 and (repo / 'shared').read_text() == 'a\n'
+
+
+@pytest.mark.parametrize('change', ['echo 3 > scripts/x.py', 'echo 3 > scripts/new.py',
+                                    'echo 3 > scripts/x.py; git -c user.email=t@example.org -c user.name=T commit -qam c'])
+def test_code_that_changes_during_the_run_is_refused(repo, change):
+    assert step(repo, f'cat in > out; {change}').returncode == 2
+    assert 'done' not in json.loads((repo / 'out.step.json').read_text())
+
+
 def test_a_folder_is_refused_as_an_output(repo):
     (repo / 'folder').mkdir()
     assert 'folder' in step(repo, 'true', '--out', 'folder').stderr
