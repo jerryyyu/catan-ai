@@ -118,13 +118,32 @@ def test_a_machine_that_never_gets_quiet_is_reported_and_nothing_runs(start, tmp
 def test_quiet_means_a_full_minute_without_load_or_urgent_jobs(tmp_path, monkeypatch, loads, urgent, quiet_at):
     now = [0.0]
     monkeypatch.setattr(mini_slot, 'FOLDER', tmp_path)
-    monkeypatch.setattr(mini_slot.time, 'time', lambda: now[0])
+    monkeypatch.setattr(mini_slot.time, 'monotonic', lambda: now[0])
     monkeypatch.setattr(mini_slot.time, 'sleep', lambda s: now.__setitem__(0, now[0] + s))
     monkeypatch.setattr(mini_slot.os, 'getloadavg', lambda: (loads[min(int(now[0] / 5), len(loads) - 1)], 0, 0))
     job = mini_slot.start_urgent('build') if urgent else None
     assert mini_slot.wait_quiet(4, 600) is (quiet_at is not None)
     assert quiet_at is None or now[0] == quiet_at
     del job
+
+
+def test_a_short_urgent_job_restarts_the_minute_and_the_deadline_wins(tmp_path, monkeypatch):
+    now, runs = [0.0], []
+
+    def sleep(seconds):
+        now[0] += seconds
+        if now[0] == 30 and runs:
+            mini_slot.start_urgent('short').close()                     # started and ended between two polls
+    monkeypatch.setattr(mini_slot, 'FOLDER', tmp_path)
+    monkeypatch.setattr(mini_slot.time, 'monotonic', lambda: now[0])
+    monkeypatch.setattr(mini_slot.time, 'sleep', sleep)
+    monkeypatch.setattr(mini_slot.os, 'getloadavg', lambda: (1, 0, 0))
+    assert mini_slot.wait_quiet(4, 59) is False and now[0] == 59
+    now[0] = 0
+    assert mini_slot.wait_quiet(4, 60) is True
+    now[0] = 0
+    runs.append(1)
+    assert mini_slot.wait_quiet(4, 600) is True and now[0] == 90
 
 
 def test_a_quiet_run_starts_at_normal_priority_holding_every_slot(start, tmp_path, monkeypatch):

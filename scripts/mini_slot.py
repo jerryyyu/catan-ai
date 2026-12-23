@@ -48,7 +48,7 @@ def take(n, deadline=None, poll=1.0):
     held, free = [], [open(FOLDER / f'slot-{i}', 'a+') for i in range(SLOTS)]
     with open(FOLDER / 'turn', 'a') as turn:
         while deadline and not try_lock(turn):
-            if time.time() > deadline:
+            if time.monotonic() > deadline:
                 return None
             time.sleep(poll)
         fcntl.flock(turn, fcntl.LOCK_EX)
@@ -59,7 +59,7 @@ def take(n, deadline=None, poll=1.0):
                     free.remove(handle)
             if len(held) == n:
                 return held
-            if deadline and time.time() > deadline:
+            if deadline and time.monotonic() > deadline:
                 return None
             time.sleep(poll)
 
@@ -79,22 +79,25 @@ def start_urgent(what):
         handle.truncate(0)
     fcntl.flock(handle, fcntl.LOCK_SH)
     handle.write(what + '\n')
+    handle.flush()
     return handle
 
 
 def wait_quiet(max_load, deadline, poll=5.0) -> bool:
-    since = None
+    since = started = None
     while True:
-        now = time.time()
-        if not os.getloadavg()[0] < max_load or urgent_jobs():
+        now, busy = time.monotonic(), bool(urgent_jobs()) or not os.getloadavg()[0] < max_load
+        last = (FOLDER / 'urgent').stat().st_mtime_ns   # changes at every urgent start, also one that ended between polls
+        if busy:
             since = None
-        elif since is None:
+        elif since is None or last != started:
             since = now
-        elif now - since >= QUIET_SECONDS:
+        started = last
+        if since is not None and now - since >= QUIET_SECONDS and now <= deadline:
             return True
-        if now > deadline:
+        if now >= deadline:
             return False
-        time.sleep(poll)
+        time.sleep(min(poll, deadline - now))
 
 
 def status() -> int:
@@ -138,7 +141,7 @@ def main(argv=None) -> int:
     if not outer:
         FOLDER.mkdir(parents=True, exist_ok=True)
         start = time.time()
-        deadline = start + args.wait * 60 if args.quiet else None
+        deadline = time.monotonic() + args.wait * 60 if args.quiet else None
         what = f'pid {os.getpid()} in {Path.cwd().name}: {" ".join(command)[:120]}'
         held = [start_urgent(f'{args.urgent} ({what})')] if args.urgent else take(n, deadline)
         for handle in held or []:
