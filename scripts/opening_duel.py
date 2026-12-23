@@ -115,11 +115,12 @@ def main(argv=None):
     ap.add_argument('--out', type=Path, required=True)
     ap.add_argument('--workers', type=int, default=1)
     ap.add_argument('--read', type=Path)
-    ap.add_argument('--choices', type=int, help='tiny runs only: this many of the declared seeds')
+    ap.add_argument('--choices', type=int, help='tiny runs only: this many choices, on the 100 seeds before the declared ones')
     args = ap.parse_args(argv)
     rule = json.loads(args.config.read_text())['release_check']
     first, n = rule['seeds']
-    n = args.choices or n
+    if args.choices:
+        first, n = first - 100, args.choices
     if args.read:
         import numpy as np
         rows = [json.loads(line) for line in args.read.read_text().splitlines()]
