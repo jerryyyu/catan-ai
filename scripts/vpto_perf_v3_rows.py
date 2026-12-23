@@ -4,13 +4,36 @@ Keep features in float64 through the offer patches. Both model kernels stay
 float32. No registration, global replacement or changes to checkpoint caches.
 """
 from contextlib import contextmanager
+from enum import Enum
+
+
+class Build(Enum):
+    """Opt in with build_dir=Build.CHECKOUT in an isolated, fixed checkout.
+
+    Both encoders key their fast path by object identity. Keep the original
+    Path objects so repeated row and board lookups avoid filesystem walks.
+    Never move builds or change symlinks during a run.
+    """
+    CHECKOUT = 'checkout'
+
+
+def _directory(requested, encoder, *, setup=False):
+    if requested is not Build.CHECKOUT:
+        return requested / 'setup' if setup else requested
+    path = encoder.DEFAULT_BUILD
+    if str(path.resolve()) != encoder._DEFAULT_BUILD_KEY or str(path) != encoder._DEFAULT_BUILD_KEY:
+        raise ValueError('checkout build path must be stable and symlink-free')
+    return path
 
 
 def make_native_planner(arg, rng, *, build_dir, verify=False, record_eager=False):
     """Use verify=True for differential testing only, never for timing."""
     from scripts.value_swap_seat import _v3
     from scripts.vpto_perf_v3 import make_fast_planner
+    from tools.openhex import v3_accel
     from tools.openhex.v3_accel import extend_v3, load_library
+
+    build_dir = _directory(build_dir, v3_accel)
 
     bot = make_fast_planner(arg, rng, record_eager=record_eager)
     serving = bot.net
@@ -125,7 +148,10 @@ def _placement(bot, build_dir, reuse_p1, rotations, *, v3):
     from catan_ai.arena_tiles import attest
     from scripts import value_placement as vp
     from scripts.vpto_perf_v3 import global_forward
+    from tools.openhex import fast_encode
     from tools.openhex.fast_encode import fast_choose_setup, load_library
+
+    setup_dir = _directory(build_dir, fast_encode, setup=True)
 
     if reuse_p1 and rotations is not None:
         raise ValueError('rotation reuse needs independent per-decision batches')
@@ -138,7 +164,7 @@ def _placement(bot, build_dir, reuse_p1, rotations, *, v3):
     if p1 is bot.setup_net:
         raise TypeError('cannot isolate P1')
     bot.setup_net = global_forward(p1)
-    load_library(build_dir / 'setup')
+    load_library(setup_dir)
     original = bot.choose
     pending = None
     bot.p1_rollout_rows = 0
@@ -165,7 +191,7 @@ def _placement(bot, build_dir, reuse_p1, rotations, *, v3):
         def compute():
             return fast_choose_setup(
                 bot, view, seat, k_top=vp.K, n_rollouts=vp.N, tau=vp.TAU,
-                m_support=vp.M, build_dir=build_dir / 'setup', persistent_cache=cache)
+                m_support=vp.M, build_dir=setup_dir, persistent_cache=cache)
 
         if rotations is None:
             action, diag = compute()

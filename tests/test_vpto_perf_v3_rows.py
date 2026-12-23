@@ -360,3 +360,19 @@ def test_record_eager_keeps_scoring_and_v3_offers():
             'base': True, 'offline_vpto': f'{mode}-offer-v3-global-v1'}
     with pytest.raises(TypeError, match='original eager'):
         fast_class(lazy, record_eager=True)
+
+
+@pytest.mark.parametrize('setup', [False, True])
+def test_checkout_build_identity_and_redirect(tmp_path, setup):
+    from types import SimpleNamespace
+    from scripts.vpto_perf_v3_rows import Build, _directory
+    target = tmp_path.resolve() / 'native'
+    encoder = SimpleNamespace(DEFAULT_BUILD=target, _DEFAULT_BUILD_KEY=str(target))
+    assert _directory(Build.CHECKOUT, encoder, setup=setup) is target
+    # An explicitly supplied path never opts into the checkout fast path.
+    custom = Path(str(target))
+    assert _directory(custom, encoder, setup=setup) is not target
+    assert _directory(custom, encoder, setup=setup) == (custom / 'setup' if setup else custom)
+    target.symlink_to(tmp_path.resolve(), target_is_directory=True)
+    with pytest.raises(ValueError, match='stable'):
+        _directory(Build.CHECKOUT, encoder, setup=setup)
