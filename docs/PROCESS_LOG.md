@@ -63,3 +63,10 @@ test that mentions a changed file as CI does, and only the tests close to the ch
 #670's commit, in one slot, that took 4.2 minutes before the tiny run. All 70 files natively passed but took 47 minutes.
 What it no longer covers: 65 of those files without their local weights, which CI does not cover either. `--all`
 runs them, and the preflight requires it when shared code changes (engine, policies, encodings, release identity).
+
+## 2026-12-23: each project's share of the Mini is enforced
+
+At 16:20 ET Catan jobs held all six slots, against the agreed three: five agents had each taken one or two.
+`mini_slot.py` now counts slots per project (catan, or other). A job that would give its project a fourth slot waits.
+With `--short`, for jobs under 20 minutes, it may use free slots while no job of the other project waits for one. The
+preflight is marked short unless it runs with `--all`. The 20 minutes are not enforced; `--status` shows who is over.

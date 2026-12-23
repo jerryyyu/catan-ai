@@ -11,7 +11,7 @@ import pytest
 SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/mini_slot.py'
 sys.path.insert(0, str(SCRIPT.parent))
 import mini_slot  # noqa: E402
-from mini_slot import SLOTS  # noqa: E402
+from mini_slot import SHARE, SLOTS  # noqa: E402
 
 
 @pytest.fixture
@@ -19,8 +19,8 @@ def start(tmp_path):
     jobs = []
     env = {k: v for k, v in os.environ.items() if k != 'MINI_SLOT_HELD'} | {'MINI_SLOTS_DIR': str(tmp_path / 'slots')}
 
-    def run(name, n=1, shell='sleep 30'):
-        jobs.append(subprocess.Popen([sys.executable, SCRIPT, '-n', str(n), '--', 'sh', '-c', f'touch {name}; exec {shell}'],
+    def run(name, n=1, shell='sleep 30', options=('--short',)):
+        jobs.append(subprocess.Popen([sys.executable, SCRIPT, '-n', str(n), *options, '--', 'sh', '-c', f'touch {name}; exec {shell}'],
                                      cwd=tmp_path, env=env))
         return jobs[-1]
     run.env = env
@@ -90,7 +90,7 @@ def test_an_urgent_job_skips_a_full_queue_and_is_logged_and_shown(start, tmp_pat
     start.env['OMP_NUM_THREADS'] = '8'
     script = f'echo $OMP_NUM_THREADS > threads; {sys.executable} {SCRIPT} --status'
     done = slot(start, tmp_path, '--urgent', 'release build', '--', 'sh', '-c', script)
-    assert done.returncode == 0 and 'urgent: release build (pid' in done.stdout and 'load over' in done.stdout
+    assert done.returncode == 0 and 'urgent: release build (other pid' in done.stdout and 'load over' in done.stdout
     assert (tmp_path / 'threads').read_text().strip() == '8'
     last = json.loads((tmp_path / 'slots/log.jsonl').read_text().splitlines()[-1])
     assert last['urgent'] == 'release build' and last['n'] == 0 and last['waited_s'] <= 5
@@ -152,3 +152,96 @@ def test_a_quiet_run_starts_at_normal_priority_holding_every_slot(start, tmp_pat
     done = subprocess.run([sys.executable, '-c', script], cwd=tmp_path, env=start.env | {'PYTHONPATH': str(SCRIPT.parent)},
                           capture_output=True, text=True, timeout=30)
     assert done.stdout.count('busy') == SLOTS and int(done.stdout.split()[0]) == os.nice(0)
+
+
+CATAN, OTHER, SHORT = ('--project', 'catan'), ('--project', 'other'), ('--project', 'catan', '--short')
+
+
+def test_a_project_at_its_share_leaves_the_free_slots_to_the_other_one(start, tmp_path):
+    """16:20 ET on 2026-12-23: five agents of one project held all six slots with one or two each."""
+    first = start('a', 2, options=CATAN)
+    assert appears(tmp_path / 'a')
+    start('b', 1, options=CATAN)
+    assert appears(tmp_path / 'b')
+    start('fourth', 1, options=CATAN)
+    assert not appears(tmp_path / 'fourth', 2.5)
+    start('theirs', SHARE, options=OTHER)                              # the waiting job does not hold up the queue
+    assert appears(tmp_path / 'theirs')
+    first.kill()
+    assert appears(tmp_path / 'fourth')
+    shown = slot(start, tmp_path, '--status').stdout
+    assert shown.count('min, catan pid') == 2 and shown.count('min, other pid') == SHARE and 'waiting: none' in shown
+
+
+def test_a_short_job_borrows_free_slots_only_while_the_other_project_does_not_wait(start, tmp_path):
+    start('share', SHARE, options=CATAN)
+    assert appears(tmp_path / 'share')
+    start('borrowed', 1, options=SHORT)
+    assert appears(tmp_path / 'borrowed')
+    theirs = start('theirs', SHARE, options=OTHER)                     # two slots are free, it needs three
+    time.sleep(1.5)
+    assert 'waiting: other for 3' in slot(start, tmp_path, '--status').stdout
+    start('late', 1, options=SHORT)
+    assert not appears(tmp_path / 'late', 2.5) and not (tmp_path / 'theirs').exists()
+    theirs.kill()
+    assert appears(tmp_path / 'late')
+
+
+def test_a_short_job_does_not_take_a_slot_while_the_other_project_is_registered(start, tmp_path):
+    (tmp_path / 'slots').mkdir()
+    start('share', SHARE, options=CATAN)
+    assert appears(tmp_path / 'share')
+    with open(tmp_path / 'slots/waiting-other-1', 'a') as asked:         # it has asked but not reached the queue yet
+        mini_slot.fcntl.flock(asked, mini_slot.fcntl.LOCK_SH)
+        start('borrowed', 1, options=SHORT)
+        assert not appears(tmp_path / 'borrowed', 2.5)
+    assert appears(tmp_path / 'borrowed')
+
+
+def test_a_job_whose_share_frees_up_goes_before_a_later_short_job(start, tmp_path):
+    first = start('one', 1, options=OTHER)
+    start('two', SHARE - 1, options=OTHER)
+    start('share', SHARE, options=CATAN)
+    assert all(appears(tmp_path / name) for name in ('one', 'two', 'share'))
+    start('theirs', 1, options=OTHER)
+    time.sleep(1.5)                                                    # it has been told to wait for its share
+    assert 'waiting: other for 1' in slot(start, tmp_path, '--status').stdout
+    first.kill()
+    first.wait()
+    for i in range(4):                                                 # shorts arriving in its one-second pause
+        start(f'short{i}', 1, options=SHORT)
+    assert appears(tmp_path / 'theirs')
+    assert not list(tmp_path.glob('short*'))
+
+
+def test_a_waiting_job_that_is_over_its_own_share_does_not_block_a_short_one(start, tmp_path):
+    start('two', 2, options=OTHER)
+    start('share', SHARE, options=CATAN)
+    assert appears(tmp_path / 'two') and appears(tmp_path / 'share')
+    start('theirs', 2, options=OTHER)                                  # 2 + 2 is over its share, one slot is free
+    time.sleep(1)
+    start('short', 1, options=SHORT)
+    assert appears(tmp_path / 'short')
+
+
+def test_a_long_job_larger_than_the_share_is_refused(start):
+    assert start('huge', SHARE + 1, options=CATAN).wait(timeout=20) == 2
+
+
+def test_the_project_comes_from_the_path_or_the_git_checkout_and_old_copies_are_counted(tmp_path):
+    review = tmp_path / 'r670/web'
+    review.mkdir(parents=True)
+    assert mini_slot.project_of(tmp_path / 'catan-ai-td/x') == 'catan' and mini_slot.project_of(review) == 'other'
+    (tmp_path / 'r670/.git').write_text('gitdir: /somewhere/catan-ai/.git/worktrees/r670\n')
+    assert mini_slot.project_of(review) == 'catan'
+    assert mini_slot.owner('catan short pid 1 in web: x') == 'catan' and mini_slot.owner('other pid 1 in catan-x: y') == 'other'
+    assert mini_slot.owner('pid 1 in catan-ai-td: x') == 'catan' and mini_slot.owner('pid 1 in web: catan') == 'other'
+
+
+def test_status_names_a_short_job_that_runs_too_long(start, tmp_path):
+    start('a', 1, options=SHORT)
+    assert appears(tmp_path / 'a')
+    assert 'OVER' not in slot(start, tmp_path, '--status').stdout
+    old = time.time() - 21 * 60
+    os.utime(next(p for p in (tmp_path / 'slots').glob('slot-*') if p.read_text()), (old, old))
+    assert 'busy 21 min OVER ITS 20 MINUTES, catan short pid' in slot(start, tmp_path, '--status').stdout

@@ -195,7 +195,8 @@ def main(argv=None) -> int:
     if not problems and subprocess.run([sys.executable, '-m', 'ruff', 'check', 'src', 'tests', 'scripts']).returncode:
         problems.append('ruff failed')
     if not problems and not os.environ.get('MINI_SLOT_HELD'):   # queue once, then start again inside the slots
-        return subprocess.run([sys.executable, 'scripts/mini_slot.py', '-n', str(args.slots), '--',
+        return subprocess.run([sys.executable, 'scripts/mini_slot.py', '-n', str(args.slots),
+                               *([] if args.all else ['--short']), '--',
                                sys.executable, 'scripts/preflight.py', *argv]).returncode
     tests = tests_for(changed, tests)
     near = tests if args.all else close_to(changed, tests)
