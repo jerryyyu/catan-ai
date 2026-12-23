@@ -12,8 +12,10 @@ chain of positions (its ends of turns included, taken from the batch's own rows)
 the net that serves it in Release 23: the plan net at ends of turns, the turn net inside turns.
 
 The output is an ordinary sealed root (``row_stream``): encoder-v3 rows, one shard per producer shard, same stems and
-seeds. ``extract`` works on finished producer shards while the batch still runs: it needs only a shard's own files.
-``seal`` runs once the batch is sealed, and refuses unless every input byte is the one the batch's DONE.json names.
+seeds. ``extract`` works on finished producer shards while the batch still runs. A shard is finished when the batch has
+written its ``ok/`` record, the last thing it writes; the files must be the ones that record names. ``seal`` runs once the
+batch is sealed, and refuses unless every input byte is still the one the batch's DONE.json names (a shard the batch
+quarantined and played again is not).
 
     turn_rows.py extract --config experiments/turn-rows-r22-100k.json --root BATCH --out OUT --workers 2 [--follow]
     turn_rows.py seal    --config experiments/turn-rows-r22-100k.json --root BATCH --out OUT
@@ -40,7 +42,7 @@ INPUTS = ('npz', 'json', 'games.jsonl.gz', 'replays.jsonl.gz')
 CODE = ('turn_rows.py', 'turn_phase.py', 'replay_table.py', 'encoding_v3.py', 'two_nets.py')
 SKIP = ('cancelTrade', 'withdrawTradeAnswer', 'counterTrade', 'leaveGame')
 END = 'end of turn'
-CLOSE_S = 60         # --follow: a shard counts as finished once its files have been still this long
+WAIT_S = 60          # --follow: how often to look for newly finished shards
 
 
 # ------------------------------------------------------------------------------------------------ one game
@@ -244,16 +246,19 @@ def shard_list(config):
     return out
 
 
-def finished(root, stem, now=None):
-    """A producer shard whose every file is there and has been still for ``CLOSE_S``."""
-    files = [root / f'{stem}.{k}' for k in INPUTS]
-    return all(f.exists() for f in files) and (now or time.time()) - max(f.stat().st_mtime for f in files) >= CLOSE_S
+def finished(root, stem):
+    """Whether the batch has recorded this shard as finished. Files alone prove nothing: until then they may be deleted."""
+    return (root / 'ok' / f'{stem}.json').exists()
 
 
 def one_shard(np, pool, config, root, out, stem, seeds):
     path = out / f'{stem}.npz'
+    recorded = json.loads((root / 'ok' / f'{stem}.json').read_text())['sha256']
     want = {'inputs_sha256': {k: sha(root / f'{stem}.{k}') for k in INPUTS},
             'code_sha256': {c: sha(ROOT / 'scripts' / c) for c in CODE}, 'lambda': LAMBDA}
+    differ = [k for k in INPUTS if want['inputs_sha256'][k] != recorded[k]]
+    if differ:
+        raise ValueError(f'{stem}: its {differ} are not the files the batch recorded')
     if path.exists():
         have = json.loads((out / f'{stem}.json').read_text())
         if any(have.get(k) != v for k, v in want.items()) or have['npz_sha256'] != sha(path):
@@ -320,7 +325,7 @@ def extract(args, config):
             if todo and not ready:
                 if not args.follow:
                     raise SystemExit(f'{len(todo)} shards are not finished yet, first {todo[0][0]} (--follow waits)')
-                time.sleep(CLOSE_S)
+                time.sleep(WAIT_S)
 
 
 def seal(args, config):

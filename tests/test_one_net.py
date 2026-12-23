@@ -74,13 +74,18 @@ def test_rows_made_early_are_sealed_only_against_the_same_batch(tmp_path):
         tr.seal(args, CONFIG)
 
 
-def test_a_shard_in_flight_is_left_alone(tmp_path):
+def test_a_shard_counts_once_the_batch_recorded_it_and_only_with_those_files(tmp_path):
     root = batch(tmp_path)
-    newest = max((root / f'train-0000.{k}').stat().st_mtime for k in tr.INPUTS)
-    assert not tr.finished(root, 'train-0000', newest + tr.CLOSE_S - 1)
-    assert tr.finished(root, 'train-0000', newest + tr.CLOSE_S)
-    (root / 'train-0000.json').unlink()
-    assert not tr.finished(root, 'train-0000', newest + 10 * tr.CLOSE_S)
+    assert not tr.finished(root, 'train-0000')          # all four files are there, but the batch may still delete them
+    (root / 'ok').mkdir()
+    good = {k: tr.sha(root / f'train-0000.{k}') for k in tr.INPUTS}
+    (root / 'ok/train-0000.json').write_text(json.dumps({'sha256': {**good, 'games.jsonl.gz': 'another file'}}))
+    assert tr.finished(root, 'train-0000')
+    with pytest.raises(ValueError, match='games.jsonl.gz.*not the files the batch recorded'):
+        tr.one_shard(np, None, CONFIG, root, tmp_path, 'train-0000', [100, 109])
+    (root / 'ok/train-0000.json').write_text(json.dumps({'sha256': good}))
+    with pytest.raises(json.JSONDecodeError):           # past the check: it goes on to read the made-up shard itself
+        tr.one_shard(np, None, CONFIG, root, tmp_path, 'train-0000', [100, 109])
 
 
 def test_the_declared_rows_are_whole_shards_of_the_batch_and_no_validation_game():
