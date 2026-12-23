@@ -18,7 +18,8 @@ Writes one receipt per matchup (``<out>/<matchup>.json``) and ``<out>/summary.js
 any game is unhealthy (a rejected action, bridge error, crash or failed audit), 2 on a refused pairing, merge,
 verdict or DEV admission (``tools.openhex.arena.admit``: pinned artifacts, every seat loads, declared
 power; a ``control_bank`` declaration also refuses on a bank miss, see ``scripts/control_bank.py``), 3 when an output path already exists (checked before any game; every receipt, merge and pairing is
-published exclusively through ``scripts/artifact_guard.publish``, so a retry never replaces a completed one).
+published exclusively through ``scripts/artifact_guard.publish``, so a retry never replaces a completed one), 4 when
+one game ran for 10 minutes (``ARENA STALLED`` with its seed; that arm writes no receipt).
 A config whose ``status`` is not ``ready`` is refused (declarations such as the calibration run).
 
 A DEV declaration with ``control_bank: {path, sha256, control, canary_seeds, max_screens, use}`` never plays its
@@ -40,7 +41,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'src'))
 
+from scripts import arena_watch  # noqa: E402
 from scripts.artifact_guard import publish, refuse_existing  # noqa: E402
+from tools.openhex import arena  # noqa: E402
 from tools.openhex.arena import (DEV_ROLE, SD_FLOOR, AdmissionRefused, PairingRefused, admit,  # noqa: E402
                                  load_config, merge, pair, receipt_p95, resolve_workers, row_healthy, run_matchup,
                                  verdict)
@@ -846,6 +849,7 @@ def run(config_path: Path, out: Path, workers: int, shard: tuple[int, int], only
                'matchups': {}}
     healthy = True
     for matchup in selected:
+        print(f'arena: playing {matchup["name"]}', file=sys.stderr, flush=True)
         receipt = run_matchup(config, sha, matchup, workers=workers, shard=shard, log=log, admission=admission)
         try:
             check_goodsettler_rows(receipt)
@@ -1005,7 +1009,14 @@ def _dispatch(parser, args) -> int:
     if not (args.config and args.out):
         parser.error('--config and --out are required to run games')
     k, _, n = args.shard.partition('/')
-    return run(args.config, args.out, args.workers, (int(k), int(n)), args.matchup, args.quiet)
+    plain, arena.run_games = arena.run_games, arena_watch.run_games   # every arm and the canary replay
+    try:
+        return run(args.config, args.out, args.workers, (int(k), int(n)), args.matchup, args.quiet)
+    except arena_watch.ArenaStalled as exc:
+        print(exc, file=sys.stderr, flush=True)
+        return 4
+    finally:
+        arena.run_games = plain
 
 
 if __name__ == '__main__':

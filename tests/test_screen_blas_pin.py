@@ -34,5 +34,7 @@ def test_single_worker_leaves_env_alone(monkeypatch):
 def test_arena_and_screen_runner_pools_are_pinned():
     from tools.openhex import arena
     assert 'single_thread_blas(workers)' in inspect.getsource(arena.run_games)
+    from scripts import arena_watch
+    assert 'single_thread_blas(workers)' in inspect.getsource(arena_watch.run_games)
     source = (ROOT / 'scripts' / 'parallel_search_eval.py').read_text()
     assert 'single_thread_blas(args.process_cap), ThreadPoolExecutor(' in source

@@ -9,6 +9,7 @@ import copy
 import hashlib
 import json
 import math
+import os
 import random
 import sys
 import textwrap
@@ -21,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'scripts'))
 
+from scripts import arena_watch  # noqa: E402
 from tools.openhex import arena  # noqa: E402
 from tools.openhex.client import REFERENCE  # noqa: E402
 
@@ -236,12 +238,89 @@ def test_declaration_configs_are_refused_by_the_runner(tmp_path):
     assert rc == 2 and not (tmp_path / 'x').exists()
 
 
+# ------------------------------------------------------------------------------- progress and the stall alarm
+def _fake_games(tmp_path, monkeypatch, body, ticks=5):
+    """Spawned workers play ``body`` in place of a game: ``seed`` and ``rotation`` in, a result out."""
+    (tmp_path / 'fake_games.py').write_text('import os, time\ndef task(args):\n    seed, rotation, *_ = args\n'
+                                            + textwrap.indent(textwrap.dedent(body), '    '))
+    monkeypatch.syspath_prepend(str(tmp_path))
+    sys.modules.pop('fake_games', None)
+    import fake_games
+    monkeypatch.setattr(arena, '_task', fake_games.task)
+    monkeypatch.setattr(arena_watch, 'PROGRESS_SECONDS', 0.4)
+    monkeypatch.setattr(arena_watch, 'STALL_TICKS', ticks)
+    return [(s, r, SPECS, 5000) for s in range(70, 80) for r in range(4)]
+
+
+def test_one_stuck_game_stops_the_arm_while_others_still_finish(tmp_path, monkeypatch, capfd):
+    tasks = _fake_games(tmp_path, monkeypatch, """
+        (__import__('pathlib').Path(__file__).parent / f'pid-{os.getpid()}').touch()
+        while (seed, rotation) == (70, 2):
+            pass
+        time.sleep(0.3)
+        return 'a won', []
+    """)
+    with pytest.raises(arena_watch.ArenaStalled) as stalled:
+        arena_watch.run_games(tasks, 2)
+    assert 'ARENA STALLED: 1 of ' in str(stalled.value) and str(stalled.value).endswith('seed/rotation 70/2')
+    lines = capfd.readouterr().err.splitlines()
+    assert any('of 40 games finished' in line for line in lines) and not any('won' in line for line in lines)
+    for pid in tmp_path.glob('pid-*'):                                 # the stuck worker is gone too
+        with pytest.raises(ProcessLookupError):
+            os.kill(int(pid.name[4:]), 0)
+
+
+def test_a_stall_leaves_other_processes_of_the_caller_alone(tmp_path, monkeypatch):
+    import multiprocessing
+    import time
+    tasks = _fake_games(tmp_path, monkeypatch, 'time.sleep(60)')
+    other = multiprocessing.get_context('spawn').Process(target=time.sleep, args=(1,))
+
+    def stalled(*args):
+        other.start()
+        raise arena_watch.ArenaStalled('x')
+    monkeypatch.setattr(arena_watch, '_watch', stalled)
+    with pytest.raises(arena_watch.ArenaStalled):
+        arena_watch.run_games(tasks, 2)
+    other.join()
+    assert other.exitcode == 0
+
+
+def test_slow_games_are_not_a_stall_and_keep_their_order(tmp_path, monkeypatch, capfd):
+    tasks = _fake_games(tmp_path, monkeypatch, 'time.sleep(0.5 if rotation else 0)\nreturn (seed, rotation), []\n')
+    assert [row for row, _ in arena_watch.run_games(tasks, 4)] == [t[:2] for t in tasks]
+    assert 'games finished' in capfd.readouterr().err and arena_watch.run_games([], 2) == []
+
+
+def test_a_failed_game_raises_even_while_another_is_stuck(tmp_path, monkeypatch):
+    tasks = _fake_games(tmp_path, monkeypatch, """
+        while rotation == 0:
+            time.sleep(1)
+        raise ValueError('bad game')
+    """, ticks=10**6)
+    with pytest.raises(ValueError, match='bad game'):
+        arena_watch.run_games(tasks, 2)
+
+
+def test_a_stalled_run_exits_4_and_names_the_seeds(tmp_path, monkeypatch, capsys):
+    import openhex_arena
+
+    def stalled(*args):
+        assert arena.run_games is arena_watch.run_games                # what run_matchup and the canary replay call
+        raise arena_watch.ArenaStalled('ARENA STALLED: seed/rotation 7/1')
+    plain = arena.run_games
+    monkeypatch.setattr(openhex_arena, 'run', stalled)
+    assert openhex_arena.main(['--config', 'c.json', '--out', str(tmp_path / 'x'), '--quiet']) == 4
+    assert 'ARENA STALLED' in capsys.readouterr().err
+    assert arena.run_games is plain
+
+
 # ------------------------------------------------------------------------------- games on the reference engine
 @needs_reference
 def test_results_do_not_depend_on_the_worker_count(plugins):
     tasks = [(s, r, SPECS, 5000) for s in (21, 22) for r in range(4)]
     one = arena.run_games(tasks, workers=1)
-    three = arena.run_games(tasks, workers=3)
+    three = arena_watch.run_games(tasks, workers=3)                    # also: watching changes no result
     assert _without_timing([r for r, _ in one]) == _without_timing([r for r, _ in three])
     assert [len(t) for _, t in one] == [len(t) for _, t in three]
     rows = [r for r, _ in one]
