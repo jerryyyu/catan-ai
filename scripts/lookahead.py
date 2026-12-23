@@ -130,14 +130,16 @@ class Bridge:
     """One seat in the fast engine: only its own cards, public facts and its expected hands go in. It holds its own copy of the
     checked network from construction until it is freed with the seat."""
 
+    library = staticmethod(library)                         # ``opening_playouts`` has its own, with this one's functions in it
+
     def __init__(self):
         with tempfile.NamedTemporaryFile() as own:          # the library reads a path: give it a private copy of the checked bytes
             own.write(network())
             own.flush()
-            self.handle = library().la_new(own.name.encode())
+            self.handle = self.library().la_new(own.name.encode())
         if not self.handle:
             raise RuntimeError('cannot load the fast network')
-        self.close = weakref.finalize(self, library().la_free, self.handle)    # frees once: on close() or when collected
+        self.close = weakref.finalize(self, self.library().la_free, self.handle)    # frees once: on close() or when collected
         self.board = None
 
     def set_board(self, board):
@@ -155,7 +157,7 @@ class Bridge:
                 port[v] = 5 if kind is None else RES.index(kind.value)
         self.edge = {tuple(sorted(e)): edges[tuple(sorted(e))] for e in board.edges}
         self.tile = tile
-        library().la_board(self.handle, (C.c_uint8 * 19)(*res), (C.c_uint8 * 19)(*num), (C.c_int8 * 54)(*port),
+        self.library().la_board(self.handle, (C.c_uint8 * 19)(*res), (C.c_uint8 * 19)(*num), (C.c_int8 * 54)(*port),
                            (C.c_int * 19)(*tile), (C.c_int * 72)(*(self.edge[tuple(sorted(e))] for e in board.edges)))
         self.board = board
 

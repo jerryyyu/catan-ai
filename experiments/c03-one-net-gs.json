@@ -20,17 +20,18 @@
   },
   "name": "c03-one-net-gs",
   "status": "pending-pins",
-  "status_note": "The three nets are not trained yet. An arm whose nets fail scripts/one_net_check.py is removed before the pins are filled; nothing else changes. One commit then fills the pins (value_swap_seat.PINS_V3, two_nets.PAIRS, artifacts) and sets ready.",
-  "declared": "2026-12-23, before the 500k batch was finished and before any of the three nets existed",
-  "question": "Can one net, c03n, do both jobs of Release 23's pair without loss, and is a refreshed pair stronger?",
+  "status_note": "The nets are not trained yet. Which arms play is fixed by the rule in valtargets/c03.json: if c03o may not replace P1, gs-one plays c03n (make_c03_one_look_seat) and gs-alone is removed; a net or pair that fails its limits is removed. One commit then fills the pins (value_swap_seat.PINS_V3, two_nets.PAIRS, artifacts) and sets ready.",
+  "declared": "2026-12-23, before the 500k batch was finished and before any of these nets existed. Moved the same day from Release 23 to Release 24, and gs-alone added; no game had been played.",
+  "question": "Can one net do both jobs of Release 24's pair without loss, can it then also place the opening settlements so that P1 goes, and is a refreshed pair stronger?",
+  "setting": "Every seat is Release 24: Release 23 with look-ahead on close plans, the same playout network (fastroll-1m) and settings in all of them. The playouts are judged by the arm's own plan net, so in gs-one and gs-alone the one net also judges playouts, and in gs-pair c03v does. gs-alone does not load P1: the one net places by scripts/net_placement.py (best 16 spots one step ahead, one greedy playout of the setup, the finished setup scored).",
   "seeds": [
     33300000,
-    20480
+    21504
   ],
   "matchups": [
     {
-      "name": "gs-r23",
-      "candidate": "plugin:scripts.r20_closer_dc:make_r23_seat:checkpoints/value-c02v",
+      "name": "gs-r24",
+      "candidate": "plugin:scripts.lookahead:make_r23_look_seat:checkpoints/value-c02v",
       "opponents": [
         "plugin:tools.openhex.goodsettler_accel:make:uniform",
         "plugin:tools.openhex.goodsettler_accel:make:uniform",
@@ -39,7 +40,16 @@
     },
     {
       "name": "gs-one",
-      "candidate": "plugin:scripts.r20_closer_dc:make_c03_one_seat:checkpoints/value-c03n",
+      "candidate": "plugin:scripts.lookahead:make_c03_open_look_seat:checkpoints/value-c03o",
+      "opponents": [
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform"
+      ]
+    },
+    {
+      "name": "gs-alone",
+      "candidate": "plugin:scripts.lookahead:make_c03_alone_look_seat:checkpoints/value-c03o",
       "opponents": [
         "plugin:tools.openhex.goodsettler_accel:make:uniform",
         "plugin:tools.openhex.goodsettler_accel:make:uniform",
@@ -48,7 +58,7 @@
     },
     {
       "name": "gs-pair",
-      "candidate": "plugin:scripts.r20_closer_dc:make_c03_pair_seat:checkpoints/value-c03v",
+      "candidate": "plugin:scripts.lookahead:make_c03_pair_look_seat:checkpoints/value-c03v",
       "opponents": [
         "plugin:tools.openhex.goodsettler_accel:make:uniform",
         "plugin:tools.openhex.goodsettler_accel:make:uniform",
@@ -60,26 +70,38 @@
     {
       "field": "F-one",
       "candidate": "gs-one",
-      "control": "gs-r23",
+      "control": "gs-r24",
       "min_point": null,
       "min_lcb": -0.005,
       "max_p95_ms": 2000,
       "max_rejected": 0,
       "alternative": 0.0,
-      "planning_sigma": 0.25,
-      "meaning": "one net in both places is not worse than Release 23 by 0.5 pp or more: one-sided LCB > -0.5 pp"
+      "planning_sigma": 0.26,
+      "meaning": "one net in both places is not worse than Release 24 by 0.5 pp or more: one-sided lower bound > -0.5 pp"
+    },
+    {
+      "field": "F-alone",
+      "candidate": "gs-alone",
+      "control": "gs-r24",
+      "min_point": null,
+      "min_lcb": -0.005,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.0,
+      "planning_sigma": 0.26,
+      "meaning": "read only if F-one passes, at the same level: without P1 the one net is still not worse than Release 24 by 0.5 pp or more"
     },
     {
       "field": "F-pair",
       "candidate": "gs-pair",
-      "control": "gs-r23",
+      "control": "gs-r24",
       "min_point": null,
       "min_lcb": 0.0,
       "max_p95_ms": 2000,
       "max_rejected": 0,
       "alternative": 0.005,
-      "planning_sigma": 0.25,
-      "meaning": "the refreshed pair beats Release 23: one-sided LCB > 0"
+      "planning_sigma": 0.26,
+      "meaning": "the refreshed pair beats Release 24: one-sided lower bound > 0"
     }
   ],
   "analysis": {
@@ -94,22 +116,24 @@
       "control": "gs-pair"
     },
     {
-      "field": "F-one-better",
-      "candidate": "gs-one",
-      "control": "gs-r23"
+      "field": "F-p1",
+      "candidate": "gs-alone",
+      "control": "gs-one"
     }
   ],
-  "sizing": "20,480 seeds x 4 rotations. A net exactly as strong as Release 23 passes F-one about 82% of the time; a pair 0.5 pp stronger passes F-pair about 82% of the time. No interim look, no re-screen.",
+  "family": "Two families of one-sided .025: F-one then F-alone in that fixed order (F-alone counts only after F-one has passed, so it costs no level), and F-pair.",
+  "sizing": "21,504 seeds x 4 rotations. SD per seed 0.26, as #670 measured between two seats that differ in a few decisions. A net exactly as strong as Release 24 passes F-one about 81% of the time, and F-alone likewise; a pair 0.5 pp stronger passes F-pair about 81% of the time. About 3.9 hours for each arm at 28 workers (#670: 5,635 s for 34,816 games), 15.5 hours for four. No interim look, no re-screen.",
   "reading": "Each gate is read on its own at one-sided .025, provided the run is healthy; the overall flag is not the decision.",
-  "next_stage": "If F-one passes, the one net is the candidate, even when it is not stronger, unless the refreshed pair passes F-pair and beats the one net with a one-sided .025 lower bound above 0 (F-sharing, reversed); then the pair is. If only F-pair passes, the pair is. If neither passes, Release 23 stays.",
+  "next_stage": "The one-net candidate is gs-alone if F-one and F-alone pass, gs-one if only F-one does, even when it is not stronger. The refreshed pair is the candidate instead if it passes F-pair and beats that candidate with a one-sided .025 lower bound above 0, or if F-one fails. If neither F-one nor F-pair passes, Release 24 stays.",
   "limitations": [
     "One training seed for each net.",
-    "GoodSettler is the offline approximation (qualified accel build), evaluation only."
+    "GoodSettler is the offline approximation (qualified accel build), evaluation only.",
+    "The playout network stays as it is; it was trained by self-play without any of these nets."
   ],
   "tiles_qualification": {
-    "seed": 33381920,
+    "seed": 33386016,
     "games": 8,
-    "rule": "Before any game each of the three seats plays 8 seeded native games (from 33381920) at float64 and float32; identical traces or admission refuses. Every value net's precision and kernel is sealed."
+    "rule": "Before any game each seat plays 8 seeded native games (from 33386016) at float64 and float32; identical traces or admission refuses. Every value net's precision and kernel is sealed."
   },
   "artifacts": {
     "value_c02v": {
@@ -133,8 +157,8 @@
       "meta_sha256": "57dbf33a5c45c6e57d69de35bb3c66e65f1a8d117ed4c08951125684affb603b",
       "pt_sha256": "8628cc0684a115ac87bbc790bbdd36e3f4447acce5e700811ab049a19be787b0"
     },
-    "value_c03n": {
-      "stem": "checkpoints/value-c03n",
+    "value_c03o": {
+      "stem": "checkpoints/value-c03o",
       "npz_sha256": "pending",
       "meta_sha256": "pending",
       "pt_sha256": "pending"
@@ -152,17 +176,25 @@
       "pt_sha256": "pending"
     }
   },
+  "look_ahead_artifacts": {
+    "fast network": "fastroll-1m.bin in the checkpoints folder, sha256 709e92cabbeeca0753f83161d17d040aa636ffc9a3cab4ff44fc3bdb6f102481 (local, never committed); the seat refuses any other",
+    "library": "built on the host by scripts/lookahead.py build; the seat refuses one not built from this commit's sources, and its hash is sealed at admission"
+  },
   "power": {
-    "power": 0.65,
-    "joint_pass_probability": 0.6667,
+    "power": 0.5,
+    "joint_pass_probability": 0.5219,
     "gates": {
       "F-one": {
-        "pass_probability": 0.8165,
-        "point_threshold": -0.00158
+        "pass_probability": 0.8051,
+        "point_threshold": -0.00152
+      },
+      "F-alone": {
+        "pass_probability": 0.8051,
+        "point_threshold": -0.00152
       },
       "F-pair": {
-        "pass_probability": 0.8165,
-        "point_threshold": 0.00342
+        "pass_probability": 0.8051,
+        "point_threshold": 0.00348
       }
     }
   }

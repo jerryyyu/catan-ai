@@ -1,0 +1,35 @@
+{
+ "name": "opening-playouts-62k",
+ "kind": "opening-playouts",
+ "status": "prepared, not run",
+ "purpose": "62,800 settlement choices from recorded setups of our own four seats, 16 spots each, every spot played out 4 times by Release 24's playout network: which spot wins, on the same board after the same placements.",
+ "approval": "Jerry, 2026-12-23 (relayed by the coordinating session): only if the pilot shows that recorded games alone do not teach ranking of spots, and with a check by Release 24 seats before anyone relies on the labels.",
+ "producer": "scripts/opening_playouts.py",
+ "encoder": "v3",
+ "roots": null,
+ "point": "opening_spots",
+ "stride": 1,
+ "max_turns": null,
+ "shard_games": 1000,
+ "split": {
+  "train": [
+   23000000,
+   157000
+  ],
+  "test": [
+   23418000,
+   10000
+  ]
+ },
+ "producer_declaration": "value-data-r20-500k.json",
+ "producer_split": {
+  "train": 23000000,
+  "test": 23418000
+ },
+ "note": "Boards and earlier placements come from the self-play games (400 of every 1,000) of the sealed Release 20 batch on Ultra, value-data-r20-500k-ultra. No GoodSettler game is used. One choice per game, drawn evenly from its eight. Spots: the 10 the plan net c02v likes best one step ahead, and 6 others at random.",
+ "order": [
+  "1. scripts/opening_playouts.py compare on the 4,000 older choices. If the playout network's best spots win clearly less often than P1's there (upper one-sided 95% bound below 0), stop.",
+  "2. The rows, and their seal.",
+  "3. Release 24 seats play the network's favourite spot against P1's from the same setups, before a net trained on these rows is used."
+ ]
+}

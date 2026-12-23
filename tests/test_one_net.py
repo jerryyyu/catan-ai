@@ -184,10 +184,16 @@ def test_only_a_declared_sharer_may_hold_the_same_games():
         rs.check_disjoint_roots({'ends': ends, 'turns': Root('turns', {'train-0000': [30, 39]}, 'b')}, {'turns': 'ends'})
     with pytest.raises(ValueError, match='count twice'):         # a third root is not covered
         rs.check_disjoint_roots({'ends': ends, 'turns': turns, 'x': Root('x', {'train-0000': [5, 14]}, 'c')}, {'turns': 'ends'})
-    third = Root('third', {'train-0000': [0, 9]}, 'c')           # two sharers of one partner, or a chain, are no pair
-    for pairs in ({'turns': 'ends', 'third': 'ends'}, {'turns': 'ends', 'third': 'turns'}):
-        with pytest.raises(ValueError, match='one root with one other'):
-            rs.check_disjoint_roots({'ends': ends, 'turns': turns, 'third': third}, pairs)
+    third = Root('third', {'train-0000': [0, 9]}, 'c')
+    with pytest.raises(ValueError, match='holds its own games'):  # a sharer's rows cannot be shared on
+        rs.check_disjoint_roots({'ends': ends, 'turns': turns, 'third': third}, {'turns': 'ends', 'third': 'turns'})
+    with pytest.raises(ValueError, match='already shared with'):  # two sharers of one partner may not hold the same game,
+        rs.check_disjoint_roots({'ends': ends, 'turns': turns, 'third': third}, {'turns': 'ends', 'third': 'ends'})
+    opens = Root('opens', {'train-0001': [10, 19]}, 'c')          # but other games of it they may
+    rs.check_disjoint_roots({'ends': ends, 'turns': turns, 'opens': opens}, {'turns': 'ends', 'opens': 'ends'})
+    with pytest.raises(ValueError, match='count twice'):          # and none that the partner does not have
+        rs.check_disjoint_roots({'ends': Root('ends', {'train-0000': [0, 9]}, 'a'), 'opens': Root('opens', {'train-0001': [5, 14]}, 'c'),
+                                 'x': Root('x', {'train-0001': [5, 14]}, 'd')}, {'x': 'opens'} | {})
     with pytest.raises(ValueError, match='count twice'):         # nor when the partner is absent
         rs.check_disjoint_roots({'turns': turns, 'x': Root('x', {'train-0000': [5, 14]}, 'c')}, {'turns': 'ends'})
 
@@ -236,14 +242,15 @@ def test_a_root_with_targets_is_taught_them_and_others_the_result(monkeypatch):
         ask(plans)
 
 
-def test_the_three_nets_differ_only_in_their_rows():
+def test_the_nets_differ_only_in_their_rows():
     arms, old = PLAN['arms'], json.loads((ROOT / 'experiments/valtargets/c02v.json').read_text())
     assert PLAN['common'] == old['common'] and all(PLAN['roots'][r] == old['roots'][r] for r in old['roots'])
     ends = [*old['roots'], 'r22_500k']
     assert {a: spec['data'] for a, spec in arms.items()} == {
-        'c03n': [*ends, 'r22_turns'], 'c03v': ends, 'c03m': ['r22_turns']}
+        'c03n': [*ends, 'r22_turns'], 'c03v': ends, 'c03m': ['r22_turns'], 'c03o': [*ends, 'r22_turns', 'r22_open']}
+    assert list(arms)[-1] == 'c03o'                               # trained last: nothing waits for it
     assert all(s['aux'] == old['arms']['c02v']['aux'] and s['init_from'] == 'init' for s in arms.values())
-    assert [a for a, s in arms.items() if s.get('open_inputs')] == ['c03n', 'c03m']
+    assert [a for a, s in arms.items() if s.get('open_inputs')] == ['c03n', 'c03m', 'c03o']
     if PLAN['status'] != 'ready':
         assert PLAN['roots']['r22_500k']['pin']['done_sha256'] == 'pending'
 
@@ -260,22 +267,31 @@ def test_the_limits_are_decided_unrounded_at_both_tables():
     assert not oc.verdict(np, noisy, game, table, oc.ENDS_LIMIT)['pass']      # an average of 0 is not enough
 
 
-def test_the_candidate_seats_are_refused_until_their_nets_are_pinned():
+def test_the_candidate_seats_are_release_24_and_refused_until_their_nets_are_pinned():
     import random
-    from scripts import openhex_arena as oa, r20_closer_dc as cd, two_nets as tn
+    from scripts import lookahead as la, openhex_arena as oa, r20_closer_dc as cd, two_nets as tn
     from tools.openhex.arena import check_power
     screen = json.loads((ROOT / 'experiments/c03-one-net-gs.json').read_text())
-    arms = {m['name']: oa._closer_arm(m['candidate']) for m in screen['matchups']}
-    assert arms == {'gs-r23': 'R23', 'gs-one': 'C03_ONE', 'gs-pair': 'C03_PAIR'} and set(tn.PAIRS) == set(cd.NET_ARMS)
-    assert tn.PAIRS['C03_ONE'][tn.PLAN] == tn.PAIRS['C03_ONE'][tn.TURN]
+    specs = {m['name']: m['candidate'] for m in screen['matchups']}
+    assert {k: oa._look(v) for k, v in specs.items()} == {
+        'gs-r24': 'R23', 'gs-one': 'C03_OPEN', 'gs-alone': 'C03_ALONE', 'gs-pair': 'C03_PAIR'}
+    assert set(tn.PAIRS) == set(cd.NET_ARMS) and {'C03_' + a for a in ('ONE', 'OPEN', 'ALONE', 'PAIR')} == set(la.CANDIDATES.values())
+    assert {**la.CANDIDATES, 'make_r22_look_seat': 'C', 'make_r23_look_seat': 'R23'} == oa.LOOK_FACTORIES
+    assert all(callable(getattr(la, f)) for f in oa.LOOK_FACTORIES)
+    for arm in ('C03_ONE', 'C03_OPEN', 'C03_ALONE'):               # one net everywhere, judge of playouts included
+        assert tn.PAIRS[arm][tn.PLAN] == tn.PAIRS[arm][tn.TURN] and la.judge_of(arm)[0] == tn.PAIRS[arm][tn.PLAN][0]
+    assert la.judge_of('R23') == la.judge_of('C') == (la.STEM, la.JUDGE_SHA256) and cd.WITHOUT_P1 == ('C03_ALONE',)
     assert all(cd.SEAT_STEMS[a] == (tn.PAIRS[a][tn.PLAN][0],) and cd.ARMS[a] == cd.ARMS['C'] for a in cd.NET_ARMS)
+    assert all(spec.endswith(':' + la.judge_of(oa._look(spec))[0]) for spec in specs.values())
     assert [(g['candidate'], g['control'], g['min_lcb']) for g in screen['gates']] == [
-        ('gs-one', 'gs-r23', -.005), ('gs-pair', 'gs-r23', 0.0)]
+        ('gs-one', 'gs-r24', -.005), ('gs-alone', 'gs-r24', -.005), ('gs-pair', 'gs-r24', 0.0)]
     assert all(g['pass_probability'] >= .8 for g in check_power(screen)['gates'].values())
     if screen['status'] == 'pending-pins':
-        for arm in ('C03_ONE', 'C03_PAIR'):
+        for arm in la.CANDIDATES.values():
             with pytest.raises((FileNotFoundError, ValueError)):
                 cd.make_closer_planner(tn.PAIRS[arm][tn.PLAN][0], random.Random(0), 'float64', arm)
+        with pytest.raises(oa.AdmissionRefused):
+            oa._swap_seat(specs['gs-one'])
 
 
 def test_a_changed_test_shard_is_refused(tmp_path):
@@ -286,3 +302,255 @@ def test_a_changed_test_shard_is_refused(tmp_path):
     np.savez(tmp_path / 'test-0000.npz', y=np.ones(1))
     with pytest.raises(ValueError, match='differs from its seal'):
         list(oc.shards(tmp_path))
+
+
+# ------------------------------------------------------------------------------------------------ openings
+OPENINGS = json.loads((ROOT / 'experiments/opening-rows-r22-370k.json').read_text())
+
+
+def test_the_openings_come_from_games_the_other_rows_left_out():
+    stems = dict(tr.shard_list(OPENINGS))
+    turns = {s for s, _ in tr.shard_list(ROWS) if s.startswith('train')}
+    train = [s for s in stems if s.startswith('train')]
+    first, n = BATCH['hosts']['ultra']['split']['train']
+    assert len(train) == 370 and not turns & set(train) and len(stems) == 395
+    assert max(b for s, (_, b) in stems.items() if s in train) == first + n - PLAN['common']['validation_games'] - 1
+    root = PLAN['roots']['r22_open']
+    assert root['games_from'] == 'r22_500k' and root['declaration'] == 'opening-rows-r22-370k.json' and 'weight' not in PLAN['arms']['c03o']
+
+
+def test_the_trainer_and_the_producers_name_the_same_shards():
+    playouts = json.loads((ROOT / 'experiments/opening-playouts-62k.json').read_text())
+    for config in (ROWS, OPENINGS, playouts):
+        named = {}
+        for split in config['split']:
+            named.update(rs.named_shards(config, split))
+        assert named == dict(tr.shard_list(config))
+    assert 'train-0100' in rs.named_shards(OPENINGS, 'train') and 'train-0000' in rs.named_shards(ROWS, 'train')
+
+
+def test_a_net_replaces_p1_only_if_its_favourite_spots_win_as_often():
+    rng = np.random.default_rng(0)
+    game, chance = np.repeat(np.arange(500), 8), rng.uniform(0, .5, (4000, 16))
+    won = rng.binomial(8, chance) / 8
+    old = chance + rng.normal(0, .1, chance.shape)
+    same, blind = oc.picks(np, old, old, won, game), oc.picks(np, rng.normal(size=chance.shape), old, won, game)
+    assert same['pass'] and same['gain'] == [0, 0, 0] and not blind['pass'] and blind['gain'][0] < -.1
+    edge = old.copy()                                             # one point worse on average is not good enough
+    edge[:160] = -old[:160]
+    assert -.02 < oc.picks(np, edge, old, won, game)['gain'][0] < -.005 and not oc.picks(np, edge, old, won, game)['pass']
+
+
+def opened(tmp_path, monkeypatch, arm):
+    """c02v's weights with the inputs opened that mark a moment: it plays, unmoved by the marks. As ``arm``'s one net."""
+    from scripts import r20_closer_dc as cd, turn_phase as tp, two_nets as tn, value_swap_seat as seat
+    from tiles_value_v3 import TilesValueNetV3
+    phase, offer = tp.columns()
+    marks = [*phase.values(), *range(offer.start, offer.stop)]
+    with np.load(ROOT / 'checkpoints/value-c02v.npz') as z:
+        w = {k: z[k] for k in z.files}
+    x = w['parity_x'].copy()
+    x[:, w['sd'] < 1e-3] = w['mean'][w['sd'] < 1e-3]
+    w['parity_x'], w['parity_logit'] = x, TilesValueNetV3(str(ROOT / 'checkpoints/value-c02v'), dtype='float64').logits(x)
+    glob, sd = w['w:glob.weight'].copy(), w['sd'].copy()
+    glob[:, [int(np.flatnonzero(w['gidx'] == c)[0]) for c in marks]] = 0
+    sd[marks] = 1
+    w['w:glob.weight'], w['sd'] = glob, sd
+    stem = str(tmp_path / 'opened')
+    np.savez(f'{stem}.npz', **w)
+    digest = hashlib.sha256(Path(f'{stem}.npz').read_bytes()).hexdigest()
+    Path(f'{stem}.meta.json').write_text(json.dumps({'encoder': 'v3', 'npz_sha256': digest, 'pt_sha256': 'p', 'value_arm': 'opened'}))
+    meta = hashlib.sha256(Path(f'{stem}.meta.json').read_bytes()).hexdigest()
+    monkeypatch.setitem(seat.PINS_V3, stem, ('opened', digest, meta, 'p'))
+    monkeypatch.setitem(tn.PAIRS, arm, dict.fromkeys((tn.PLAN, tn.TURN), (stem, digest, meta)))
+    monkeypatch.setitem(cd.SEAT_STEMS, arm, (stem,))
+    tn._turn_net.cache_clear()
+    return stem
+
+
+needs_nets = pytest.mark.skipif(not all((ROOT / 'checkpoints' / f).exists() for f in (
+    'value-c02v.npz', 'value-c02m.npz', 'u158.npz', 'fastroll-1m.bin')) or not (ROOT / 'native/lookahead/build').exists(),
+    reason='needs the local exports and the playout library')
+
+
+@needs_nets
+def test_the_seat_without_p1_never_opens_it_and_asks_only_what_the_openings_taught(tmp_path, monkeypatch):
+    """A whole game of the seat ``C03_ALONE`` at every seat. P1's file is never read. In the setup the net is asked exactly the
+    rows ``opening_rows`` makes from such a setup, among the other options; later the marks are those of the two nets."""
+    import random
+    import opening_rows as op
+    from catan_ai.engine import Game
+    from catan_ai.observation import Observation
+    from scripts import lookahead as la, net_placement as np1, turn_phase as tp
+    from tiles_value_v3 import TilesValueNetV3
+    stem = opened(tmp_path, monkeypatch, 'C03_ALONE')
+    opened_files, read = [], Path.read_bytes
+    monkeypatch.setattr(Path, 'read_bytes', lambda self: opened_files.append(str(self)) or read(self))
+    phase, _ = tp.columns()
+    asked, real = [], TilesValueNetV3.logits
+
+    def spy(self, rows):
+        asked.append(np.asarray(rows, np.float32))
+        return real(self, rows)
+    game = Game.new([f'value-swap-{i}' for i in range(4)], 28499200)
+    bots = [la.make_look_planner(stem, random.Random(i), 'float64', arm='C03_ALONE') for i in range(4)]
+    assert opened_files and not any('va_p1' in f for f in opened_files)
+    monkeypatch.setattr(TilesValueNetV3, 'logits', spy)
+    marks = lambda: {tuple(p for p, c in phase.items() if r[c]) for x in asked for r in x}  # noqa: E731
+    setter = op.Setter()
+    while game.phase.startswith('setup'):
+        seat, view = game.current, Observation.for_policy(game, game.current, bots[game.current])
+        asked.clear()
+        action = bots[seat].choose(view, seat)
+        assert action in view.legal_actions(seat) and marks() <= {tp.OPEN, tp.WAIT, tp.END} and tp.END in marks()
+        setter.queue = [action]
+        setter.choose(view, seat)
+        row = setter.rows[-1][2].astype(np.float32)
+        if view.phase == 'setup_settlement':                      # a road is not scored alone: its finished setup is
+            assert any((x == row).all(1).any() for x in asked)
+        game.apply(seat, action)
+    assert any((x == setter.set_up()[seat][2].astype(np.float32)).all(1).any() for x in asked)
+    assert [k for _, k, _ in setter.rows] == [0, 1] * 8 and all(b.net_placed == 4 and b.setup_net is None for b in bots)
+    asked.clear()
+    while game.winner is None and game.turn < 200:
+        seat = game.current
+        game.apply(seat, bots[seat].choose(Observation.for_policy(game, seat, bots[seat]), seat))
+    assert game.winner is not None and marks() == {tp.END, tp.ACT, tp.WAIT} and sum(b.look_stats['searched'] for b in bots)
+    assert 'no P1' in bots[0].admission_identity()['placement'] and np1.KEEP == 16
+
+
+@needs_nets
+def test_placing_without_p1_reads_nothing_hidden(tmp_path, monkeypatch):
+    """The deck shuffled and the opponents' cards replaced: the same choice at every setup decision."""
+    import copy
+    import random
+    from catan_ai.engine import Game, Resource
+    from catan_ai.observation import Observation
+    from scripts import r20_closer_dc as cd
+    bot = cd.make_closer_planner(opened(tmp_path, monkeypatch, 'C03_ALONE'), random.Random(1), 'float64', 'C03_ALONE')
+    game, rng = Game.new(list('abcd'), 41), random.Random(5)
+    while game.phase.startswith('setup'):
+        seat, other = game.current, copy.deepcopy(game)
+        rng.shuffle(other.deck)
+        for s, p in enumerate(other.players):
+            if s != seat:
+                cards = [rng.choice(list(Resource)) for _ in range(sum(p.resources.values()))]
+                p.resources = {r: cards.count(r) for r in Resource}
+        action = bot.choose(Observation.for_policy(game, seat, bot), seat)
+        assert bot.choose(Observation.for_policy(other, seat, bot), seat) == action
+        game.apply(seat, action)
+
+
+def test_the_setup_is_played_out_by_each_seats_own_best():
+    """``finish`` against a plain loop, on a stand-in net whose scores depend on who asks and on the moment."""
+    from contextlib import contextmanager
+    from catan_ai.encoding import encode_world
+    from catan_ai.engine import Game
+    from scripts import net_placement as npl
+
+    class Net:
+        seat = moment = None
+        weights = np.random.default_rng(3).normal(size=1324)
+
+        @contextmanager
+        def seat_rows(self, seat):
+            self.seat = seat
+            yield self
+            self.seat = None
+
+        @contextmanager
+        def asking(self, moments):
+            self.moment, = set(moments.values())
+            yield self
+            self.moment = None
+
+        def logits(self, rows):
+            w = np.roll(self.weights, 7 * self.seat + 3 * len(self.moment))
+            return np.asarray(rows)[:, :1324] @ w
+    net = Net()
+    start = Game.new(list('abcd'), 77)
+    first = start.current
+    games = []
+    for action in start.legal_actions(first)[:5]:
+        games.append(start.clone())
+        games[-1].apply(first, action)
+    plain = [g.clone() for g in games]
+    npl.finish(net, games, encode_world)
+    for g in plain:
+        while g.phase in npl.SETUP:
+            seat, legal = g.current, g.legal_actions(g.current)
+            after = []
+            for a in legal:
+                after.append(g.clone())
+                after[-1].apply(seat, a)
+            moment = npl.OPEN if g.phase == 'setup_settlement' else npl.WAIT
+            g.apply(seat, legal[npl.best(npl.values(net, [encode_world(x, seat) for x in after], seat, moment))])
+    placed = lambda gs: [[(sorted(p.settlements), sorted(p.roads)) for p in g.players] for g in gs]  # noqa: E731
+    assert placed(games) == placed(plain) and len({str(p) for p in placed(games)}) > 1
+
+
+# ------------------------------------------------------------------------------------------------ opening spots played out
+@needs_nets
+def test_spots_are_played_from_the_exact_setup_with_the_same_luck():
+    """Rebuilding a setup from its rows gives back its placements; the engine refuses what the rules refuse; the same seed gives
+    the same games; and the seat that wins is counted, over all four seats once."""
+    import random
+    import opening_playouts as ops
+    from catan_ai.encoding import encode_world
+    from catan_ai.engine import Game
+    from scripts.value_placement import spot_row
+    ops.build()
+    player, rng = ops.Player(), random.Random(3)
+    game, steps = Game.new(list('abcd'), 4242), []
+    for index in range(8):
+        seat = game.current
+        legal = [a['vertex'] for a in game.legal_actions(seat)]
+        spots = rng.sample(legal, 4)
+        rows = [{'vertex': v, 'x': [round(float(q), 5) for q in spot_row(game, seat, v, encode_world)]} for v in spots]
+        board, again = ops.older_choice({'seed': 4242}, {'seat': seat, 'setup_index': index, 'candidates': rows})
+        played = player.play(game.board, steps, spots, 6, 11)
+        assert (played == player.play(board, again, spots, 6, 11)).all() and played.shape == (4, 6) and set(played.ravel()) <= {0, 1}
+        with pytest.raises(ValueError, match='illegal spot'):
+            player.play(game.board, steps, [next(v for v in range(54) if v not in legal)] if index else [54], 1, 0)
+        game.apply(seat, {'type': 'build_settlement', 'vertex': spots[0]})
+        edge = game.legal_actions(seat)[0]['edge']
+        game.apply(seat, {'type': 'build_road', 'edge': edge})
+        steps.append((spots[0], tuple(edge)))
+    with pytest.raises(ValueError, match='illegal placement'):
+        player.play(game.board, steps, [0], 1, 0)                 # the setup is over
+    start = [player.play(game.board, [], [v], 200, 5).mean() for v in (steps[0][0],)]
+    assert 0 < start[0] < .7
+
+
+def test_the_playouts_only_continue_games_of_our_own_seats(tmp_path, monkeypatch):
+    import gzip
+    import opening_playouts as ops
+    root, out = tmp_path / 'batch', tmp_path / 'out'
+    root.mkdir()
+    out.mkdir()
+    seats = {1: ['ours'] * 4, 2: ['ours', 'gs', 'gs', 'gs'], 3: ['ours', 'ours', 'gs', 'gs'], 4: ['ours'] * 4}
+    for kind, line in (('games.jsonl.gz', lambda s: {'seats': seats[s]}), ('replays.jsonl.gz', lambda s: {'seed': s})):
+        with gzip.open(root / f'train-0000.{kind}', 'wt') as f:
+            f.writelines(json.dumps(line(s)) + '\n' for s in seats)
+    (root / 'train-0000.npz').write_text('')
+    (root / 'train-0000.json').write_text(json.dumps({'seeds': [1, 4], 'source_sha256': {}}))
+    asked = []
+
+    class Here:
+        @staticmethod
+        def map(_f, lines, chunksize):
+            for line in lines:
+                asked.append(json.loads(line)['seed'])
+                yield asked[-1], {'x': np.zeros((2, 3)), 'y': np.zeros(2), 'target': np.array([.25, .5])}, None
+    monkeypatch.setattr(ops, 'sources', lambda: 's')
+    done = ops.one_shard(np, Here, {}, root, out, 'train-0000', [1, 4], {})
+    assert asked == [1, 4] and done['choices'] == 2 and done['rows'] == 4
+
+
+def test_the_pinned_playout_sources_are_not_part_of_the_new_entry(monkeypatch):
+    from scripts import lookahead as la
+    import opening_playouts as ops
+    assert la.SOURCE not in ops.SOURCE.parents and la.sources() == la.SOURCES_SHA256
+    monkeypatch.setattr(la, 'SOURCES_SHA256', 'another')
+    with pytest.raises(ValueError, match='not the pinned'):
+        ops.sources()

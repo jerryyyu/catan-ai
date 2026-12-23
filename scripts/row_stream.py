@@ -278,6 +278,16 @@ def check_disjoint_roots(roots, shared=None):
             raise ValueError(f'{b[0]}/{b[2]}: seed block overlaps {a[0]}/{a[2]} (games would count twice)')
 
 
+def named_shards(config, split):
+    """``expected_shards``, for a root made from some shards of a batch: it keeps that batch's stems, whose numbering starts at
+    ``producer_split`` (``turn_rows.shard_list``)."""
+    first = (config.get('producer_split') or {}).get(split)
+    if first is None:
+        return expected_shards(config, split)
+    skipped = (config['split'][split][0] - first) // config['shard_games']
+    return {f'{split}-{int(stem.split("-")[1]) + skipped:04d}': seeds for stem, seeds in expected_shards(config, split).items()}
+
+
 class Root:
     """One root's verified shard inventory across its slices. Shard keys are ``(slice index, stem)``."""
 
@@ -294,7 +304,7 @@ class Root:
         for i, (d, done) in enumerate(zip(self.dirs, self.done)):
             if split not in (done['config'].get('split') or {}):   # train-only roots (t14a, catanrl_all): no test
                 raise ValueError(f'{self.name}: {d.name} declares no {split} split')
-            expected = expected_shards(done['config'], split)
+            expected = named_shards(done['config'], split)
             sealed = done.get('shards') if isinstance(done.get('shards'), dict) else None
             names = sorted(s for s in sealed if s.startswith(f'{split}-')) if sealed is not None else sorted(expected)
             for stem in names:

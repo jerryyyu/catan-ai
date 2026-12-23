@@ -79,8 +79,8 @@ class Setter:
         return [(s, 2, V3Rows(view, s)([encode_world(world, s)])[0]) for s in range(4)]
 
 
-def positions(replay):
-    """[(seat, moment number, x)] of one recorded game, in the order the positions came up."""
+def positions(replay, watch=None):
+    """[(seat, moment number, x)] of one recorded game, in the order the positions came up. ``watch``: a ``Setter`` to use."""
     from scripts import replay_table
     from tools.openhex.board import board_map
     from tools.openhex.decide_counted import R14_POLICY, CountedBridge, local_events
@@ -88,7 +88,7 @@ def positions(replay):
     table = replay_table.open_table(replay)
     board = table.static_board()['board']
     m, seats = board_map(board), Seats(table.colors)
-    watch = Setter()
+    watch = watch or Setter()
     bridge = {c: CountedBridge(R14_POLICY, seed=0, factory=lambda _s: watch, events_for=local_events(table.client(c)))
               for c in table.colors}
     for entry in replay['actionLog']:
