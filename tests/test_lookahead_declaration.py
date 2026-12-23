@@ -49,24 +49,3 @@ def test_only_c02v_and_the_known_factory_are_admitted(cfg, release, arm, factory
     for bad in (spec.replace('value-c02v', 'value-c01vm'), spec.replace(f'make_{release}_look_seat', 'make_other_seat')):
         with pytest.raises(oa.AdmissionRefused):
             oa._swap_seat(bad)
-
-
-def test_a_minute_line_names_the_oldest_game_still_out(monkeypatch, capsys):
-    from concurrent.futures import Future, ProcessPoolExecutor
-    import time
-    plain = ProcessPoolExecutor.submit
-    monkeypatch.setattr(oa, 'PROGRESS_SECONDS', .02)
-    made = []
-
-    def fake(pool, fn, *args):
-        made.append(Future())
-        return made[-1]
-    monkeypatch.setattr(ProcessPoolExecutor, 'submit', fake)
-    with oa.progress_lines('gs-look'):
-        for seed in (71, 72, 73):
-            ProcessPoolExecutor.submit(None, None, (seed, 0))
-        made[0].set_result(1)
-        made[2].set_result(1)
-        time.sleep(.2)
-    assert ProcessPoolExecutor.submit is fake is not plain
-    assert 'arena gs-look: 2/3 games back, 0 min, first still out: ((72, 0),)' in capsys.readouterr().err

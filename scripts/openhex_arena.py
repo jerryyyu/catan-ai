@@ -29,14 +29,11 @@ same seeds (``docs/CONTROL_BANK.md``).
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
 import hashlib
 import json
 import os
 import subprocess
 import sys
-import threading
-import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -815,39 +812,6 @@ def _play_canary(config: dict, sha: str, block: dict, bank: dict, admission: dic
             'admission': admission, 'comparison': compare_rows(lookup(bank, seeds), rows), 'per_game': rows}
 
 
-PROGRESS_SECONDS = 60
-
-
-@contextmanager
-def progress_lines(name: str):
-    """A line on stderr each minute while ``run_matchup`` plays: games back and the longest one still out, so a game that never
-    returns shows. The games, their order and their processes are ``arena.run_games``' own."""
-    from tools.openhex import arena
-    task, lines, stop = arena.concurrent.futures.ProcessPoolExecutor.submit, [], threading.Event()
-    started = time.monotonic()
-
-    def submit(pool, fn, *args, **kwargs):
-        future = task(pool, fn, *args, **kwargs)
-        lines.append((future, args))
-        return future
-
-    def tell():
-        while not stop.wait(PROGRESS_SECONDS):
-            out = [args for future, args in list(lines) if not future.done()]
-            first = f', first still out: {str(out[0])[:120]}' if out else ''
-            print(f'arena {name}: {len(lines) - len(out)}/{len(lines)} games back, {(time.monotonic() - started) / 60:.0f} min{first}',
-                  file=sys.stderr, flush=True)
-    arena.concurrent.futures.ProcessPoolExecutor.submit = submit
-    teller = threading.Thread(target=tell, daemon=True)
-    teller.start()
-    try:
-        yield
-    finally:
-        arena.concurrent.futures.ProcessPoolExecutor.submit = task
-        stop.set()
-        teller.join()
-
-
 def run(config_path: Path, out: Path, workers: int, shard: tuple[int, int], only: list[str] | None, quiet: bool) -> int:
     from scripts.control_bank import BankRefused, check_identity, control_identity, pre_game_stand_in
     config, sha = load_config(config_path)
@@ -882,8 +846,7 @@ def run(config_path: Path, out: Path, workers: int, shard: tuple[int, int], only
                'matchups': {}}
     healthy = True
     for matchup in selected:
-        with progress_lines(matchup['name']):
-            receipt = run_matchup(config, sha, matchup, workers=workers, shard=shard, log=log, admission=admission)
+        receipt = run_matchup(config, sha, matchup, workers=workers, shard=shard, log=log, admission=admission)
         try:
             check_goodsettler_rows(receipt)
         except PairingRefused as exc:
