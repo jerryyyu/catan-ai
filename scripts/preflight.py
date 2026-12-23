@@ -8,7 +8,7 @@ It checks the branch against ``--base``, cheapest first, and stops at the first 
    on rounded numbers; lint;
 2. if a declaration changed: its seeds against every remote branch, freshly fetched, as ``screen_launch.py`` does;
 3. every test that mentions a changed file, as CI runs it: plain Python in a fresh clone with CI's packages, so no
-   local weights, builds, numpy or torch;
+   local weights, builds or torch;
 4. the changed tests, and those named after a changed file, on the native engine with local weights (``cython_run.py``,
    with CATAN_TILES_ACCEL=1 on a Mac);
 5. the whole run, first step to final report, on tiny data.
@@ -82,9 +82,13 @@ def rounding_problems(text) -> list[str]:
     return [f'{line}: compares a rounded number; round only for display' for line in sorted(out)]
 
 
+def stems(changed) -> set[str]:
+    return {Path(p).stem for p in changed if p.endswith(('.py', '.sh', '.json')) and not p.startswith('tests/')}
+
+
 def tests_for(changed, tests) -> list[str]:
     """Changed tests, tests that name a changed file, and tests that read every declaration if one changed."""
-    names = {Path(p).stem for p in changed if p.endswith(('.py', '.sh', '.json')) and not p.startswith('tests/')}
+    names = stems(changed)
     words = re.compile(r'\b(' + '|'.join(map(re.escape, sorted(names))) + r')\b') if names else None
     every = any(p.startswith('experiments/') for p in changed)
     return sorted(p for p, text in tests.items() if p in changed or (words and words.search(text))
@@ -93,7 +97,7 @@ def tests_for(changed, tests) -> list[str]:
 
 def close_to(changed, tests) -> list[str]:
     """The changed tests among ``tests``, and those named after a changed file: test_<name>*.py."""
-    names = tuple('tests/test_' + Path(p).stem.replace('-', '_') for p in changed if not p.startswith('tests/'))
+    names = tuple('tests/test_' + name.replace('-', '_') for name in stems(changed))
     return [t for t in tests if t in changed or t.startswith(names)]
 
 

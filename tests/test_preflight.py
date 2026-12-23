@@ -60,7 +60,7 @@ def test_a_changed_declaration_is_checked_against_fresh_remote_branches(tmp_path
 
 def test_only_tests_close_to_the_change_need_local_weights():
     tests = ['tests/test_lookahead.py', 'tests/test_lookahead_r23.py', 'tests/test_release_seat.py', 'tests/test_x.py']
-    assert preflight.close_to(['scripts/lookahead.py', 'tests/test_x.py'], tests) == [tests[0], tests[1], tests[3]]
+    assert preflight.close_to(['scripts/lookahead.py', 'native/release.h', 'tests/test_x.py'], tests) == [tests[0], tests[1], tests[3]]
 
 
 def test_heavy_steps_queue_once_and_run_on_the_right_engine(monkeypatch, capfd):
