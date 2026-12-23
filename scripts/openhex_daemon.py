@@ -123,7 +123,8 @@ def seat_factory(release: str | None):
     c01vm). No arena dtype is bound on the ladder, so it builds float64 like ``make_policy``. A release in
     ``LADDER_CLOSER_ARM`` (r21, r22, r23, r24) builds ``r20_closer_dc.make_closer_planner(stem, random.Random(seed), 'float64', arm)``
     instead: the screened seat ``make_r20_closer_dc_seat``'s planner at float64 (the arena binds float32). A release in
-    ``LADDER_LOOK`` (r24) builds ``lookahead.make_release24_planner`` on top of its arm, which first checks its whole pinned set."""
+    ``LADDER_LOOK`` (r24) builds ``lookahead.make_release24_planner`` on top of its arm, which first checks its whole pinned set and, live,
+    plays on without look-ahead for a decision whose playout fails."""
     stem = LADDER_VALUE_SWAP.get(release)
     if stem is None:
         return None
@@ -142,7 +143,7 @@ def seat_factory(release: str | None):
             raise ValueError(f'{release}: closer arm {arm} was not screened on {stem}, {base}; re-declare the seat')
         if release in LADDER_LOOK:
             from scripts.lookahead import make_release24_planner
-            return lambda derived_seed: make_release24_planner(stem, random.Random(derived_seed), 'float64')
+            return lambda derived_seed: make_release24_planner(stem, random.Random(derived_seed), 'float64', live=True)
 
         def closer_factory(derived_seed):
             return make_closer_planner(stem, random.Random(derived_seed), 'float64', arm)

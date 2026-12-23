@@ -110,11 +110,12 @@ ladder bot), needs `checkpoints/value-c02m.npz` (sha256 `1591cc83…`; never com
 runs float64 under `cython_run.py`. Both nets are checked together: if either differs from its pin, the seat is refused. Its
 `meta.json` `value_net` is Release 22's plus `turn_net`. Roll back with `--release r22`.
 
-`--release r24` plays Release 24, Release 23 with look-ahead on its close whole-turn plans (`scripts/lookahead.py`; release candidate,
-owner approval pending), nothing else changed. It is opt-in (no OpenHex upload, no ladder bot). It needs `checkpoints/fastroll-1m.bin`
+`--release r24` plays Release 24, Release 23 with look-ahead on its close whole-turn plans (`scripts/lookahead.py`; owner-approved
+2026-12-23), nothing else changed. It is opt-in (no OpenHex upload, no ladder bot). It needs `checkpoints/fastroll-1m.bin`
 (sha256 `709e92ca…`; never committed) beside Release 23's local weights, and the playout library built on this machine with
 `python scripts/lookahead.py build`. It runs float64 under `cython_run.py`. All parts are checked together: if one is missing or
-differs from its pin, the seat is refused. Its `meta.json` `value_net` is Release 23's plus `lookahead`. Roll back with `--release r23`.
+differs from its pin, the seat is refused. If a playout cannot go on, the daemon plays
+Release 23's plan and logs one line that starts with `LOOK-AHEAD FAILED`. Its `meta.json` `value_net` is Release 23's plus `lookahead`. Roll back with `--release r23`.
 
 Ladder bots (4p): `catanai-t9` (registered 2026-12-10, T9 then paused for Release 14) and `catanai-r14`
 (Release 14, owner-approved 2026-12-14). Releases 15, 16, R16-VP, 18, 19, 20, 21, 22, 23 and 24 have no ladder bot yet. One daemon per bot, each with its own API key file (0600, passed as

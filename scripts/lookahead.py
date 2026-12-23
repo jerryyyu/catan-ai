@@ -26,6 +26,7 @@ import json
 import math
 import os
 from pathlib import Path
+import sys
 import time
 import weakref
 
@@ -98,12 +99,14 @@ def check_release(stem):
         raise ValueError(f'{LIBRARY} was not built from these sources; run: python scripts/lookahead.py build')
 
 
-def make_release24_planner(arg, rng, dtype=None):
+def make_release24_planner(arg, rng, dtype=None, live=False):
     """Release 24: Release 23 with look-ahead, once the whole pinned set is in place. The library is loaded here, so a seat that
-    cannot look ahead never starts."""
+    cannot look ahead never starts. ``live``: on a failed playout play Release 23's plan and log the position, do not stop."""
     check_release(arg)
     library()
-    return make_look_planner(arg, rng, dtype, arm='R23')
+    bot = make_look_planner(arg, rng, dtype, arm='R23')
+    bot.look_live = live
+    return bot
 
 
 @lru_cache(maxsize=1)
@@ -111,6 +114,10 @@ def topology():
     t, e = (C.c_int * 38)(), (C.c_int * 144)()
     library().la_topology(t, e)
     return ({(t[2 * k], t[2 * k + 1]): k for k in range(19)}, {(e[2 * k], e[2 * k + 1]): k for k in range(72)})
+
+
+class PlayoutError(RuntimeError):
+    """A playout that could not start or go on; the message holds the position."""
 
 
 class Bridge:
@@ -176,7 +183,7 @@ class Bridge:
         if lengths == -2:                                   # the library's own check of the same condition
             return None
         if lengths < 0:
-            raise RuntimeError(f'look-ahead: hands {hands}, sizes {size} and bank {bank} cannot all be true ({lengths})')
+            raise PlayoutError(f'look-ahead: hands {hands}, sizes {size} and bank {bank} cannot all be true ({lengths})')
         return lengths
 
     def encode(self, plan):
@@ -216,7 +223,7 @@ class Bridge:
         bad = library().la_run(self.handle, (C.c_int * max(1, len(flat)))(*flat), (C.c_int * n)(*map(len, codes)), n, sims,
                                horizon, rounds, seed, x.ctypes.data, done.ctypes.data, fast.ctypes.data)
         if bad < 0:
-            raise RuntimeError('look-ahead: ' + library().la_why(self.handle).decode())
+            raise PlayoutError('look-ahead: ' + library().la_why(self.handle).decode())
         return x, done, fast, bad
 
 
@@ -314,6 +321,7 @@ class LookMixin:
 
     LOOK = True
     look_sims, look_weight = SIMS, WEIGHT
+    look_live = False                                       # True in the daemon only: a failed playout costs one look, not the game
     look_hook = None                                        # measurements only: called with every close decision
     _look_scored = _bridge = _changed = None
     _counted = False
@@ -359,6 +367,16 @@ class LookMixin:
         return pick
 
     def _look(self, view, seat, pick, scored):
+        try:
+            return self._looked(view, seat, pick, scored)
+        except PlayoutError as exc:
+            if not self.look_live:
+                raise                                       # in the arena a fault must show
+            self.look_stats['failed'] += 1
+            print(f'LOOK-AHEAD FAILED at turn {view.turn}, seat {seat}: playing the plan without it. {exc}', file=sys.stderr, flush=True)
+            return pick
+
+    def _looked(self, view, seat, pick, scored):
         stats = self.look_stats
         stats['decisions'] += not self._counted             # distinct decisions, however often plan search is asked
         self._counted = True
@@ -400,7 +418,7 @@ def make_look_planner(arg, rng, dtype=None, on=True, arm='C'):
     bot = make_closer_planner(arg, rng, dtype, arm)
     bot.__class__ = look_class(type(bot), on)
     rebind_choose(bot)
-    bot.look_stats = {'decisions': 0, 'searched': 0, 'changed': 0, 'refused_steps': 0, 'no_deal': 0, 'overruled': [], 'ms': []}
+    bot.look_stats = {'decisions': 0, 'searched': 0, 'changed': 0, 'refused_steps': 0, 'no_deal': 0, 'failed': 0, 'overruled': [], 'ms': []}
     return bot
 
 
@@ -461,7 +479,6 @@ def make_r23_look_seat(*, client, color, seed, arg, counting: bool = True):
 
 
 if __name__ == '__main__':
-    import sys
     if sys.argv[1:] != ['build']:
         raise SystemExit('usage: lookahead.py build')
     build()

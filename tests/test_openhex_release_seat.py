@@ -297,16 +297,16 @@ def test_release24_seat_is_release23_plus_the_screened_look_ahead(monkeypatch):
         'playouts': 64, 'weight': .5, 'gap': .15, 'top': 5, 'horizon': 1,
         'playout_net_sha256': la.NET_SHA256, 'library_sources_sha256': la.SOURCES_SHA256}}
     built = []
-    monkeypatch.setattr(la, 'make_release24_planner', lambda *a: built.append(a) or 'bot')
+    monkeypatch.setattr(la, 'make_release24_planner', lambda *a, live=False: built.append((*a, live)) or 'bot')
     assert od.seat_factory('r24')(11) == 'bot'
-    (stem, rng, dtype), = built
-    assert (stem, dtype) == ('checkpoints/value-c02v', 'float64') and rng.getstate() == random.Random(11).getstate()
+    (stem, rng, dtype, live), = built
+    assert live and (stem, dtype) == ('checkpoints/value-c02v', 'float64') and rng.getstate() == random.Random(11).getstate()
 
 
 def test_release24_refuses_an_incomplete_or_changed_set_before_anything_loads(tmp_path, monkeypatch):
     from scripts import lookahead as la, two_nets
     monkeypatch.setattr(two_nets, 'check_pair', lambda stem: None)          # its own tests: test_two_nets.py
-    monkeypatch.setattr(la, 'make_look_planner', lambda *a, **k: 'seat')
+    monkeypatch.setattr(la, 'make_look_planner', lambda *a, **k: type('Seat', (), {})())
     monkeypatch.setattr(la, 'library', lambda: None)
     net, lib = tmp_path / 'net.bin', tmp_path / 'lib.dylib'
     monkeypatch.setattr(la, 'NET', net)
@@ -327,7 +327,8 @@ def test_release24_refuses_an_incomplete_or_changed_set_before_anything_loads(tm
         with pytest.raises(ValueError, match='was not built from these sources'):
             build()
     note.write_text(json.dumps({'sources': la.SOURCES_SHA256, 'binary': la._sha(lib)}))
-    assert build() == 'seat'
+    assert build().look_live
+    assert not la.make_release24_planner('checkpoints/value-c02v', None).look_live      # only the daemon plays on after a failed playout
     monkeypatch.setattr(la, 'sources', lambda: 'changed since the screen')
     with pytest.raises(ValueError, match='not the playout sources'):
         build()

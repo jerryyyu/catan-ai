@@ -159,3 +159,45 @@ def test_an_offer_nobody_took_does_not_reopen_the_choice(monkeypatch):
     for seed in range(8440, 8443):
         play(seed, watch=watch)
     assert len(same) > 20
+
+
+def test_a_failed_playout_stops_the_arena_and_costs_the_daemon_one_look(capsys):
+    """In the arena a fault must show. In a live game Release 23's plan is played and the position is logged."""
+    class Seat(la.LookMixin):
+        look_stats = {'failed': 0}
+
+        def _looked(self, view, seat, pick, scored):
+            raise self.error
+    seat, view = Seat(), type('View', (), {'turn': 31})()
+    seat.error = la.PlayoutError('too many steps: seed 77, turn 33, hands [1 0 2 0 0]')
+    with pytest.raises(la.PlayoutError, match='seed 77'):
+        seat._look(view, 2, ['plan'], [])
+    seat.look_live = True
+    assert seat._look(view, 2, ['plan'], []) == ['plan'] and seat.look_stats['failed'] == 1
+    logged = capsys.readouterr().err
+    assert logged.count('\n') == 1 and 'LOOK-AHEAD FAILED at turn 31, seat 2' in logged and 'hands [1 0 2 0 0]' in logged
+    seat.error = RuntimeError('look-ahead was asked while another net than the plan net is in place')
+    with pytest.raises(RuntimeError, match='another net'):  # anything else still stops, live as well
+        seat._look(view, 2, ['plan'], [])
+
+
+@ready
+def test_a_real_failed_playout_live_plays_the_release_23_plan(monkeypatch, capsys):
+    """Every playout is stopped after one step: the whole game is Release 23's, move for move."""
+    from scripts.r20_closer_dc import make_closer_planner
+    monkeypatch.setattr(la.LookMixin, 'look_live', True)
+    monkeypatch.setattr(la.LookMixin, 'look_sims', 1)
+    real = la.Bridge.set_view
+
+    def short(self, view, world):
+        la.library().la_limit(self.handle, 1)
+        return real(self, view, world)
+    monkeypatch.setattr(la.Bridge, 'set_view', short)
+    seed = 8450
+    other = [make_closer_planner(la.STEM, random.Random(seed * 17 + i + 1), 'float32', 'R23') for i in range(4)]
+
+    def watch(bot, view, action):
+        assert json.dumps(action, sort_keys=True) == json.dumps(other[view.seat].choose(view, view.seat), sort_keys=True)
+    bots = play(seed, watch=watch)
+    failed = sum(b.look_stats['failed'] for b in bots)
+    assert failed > 10 and capsys.readouterr().err.count('LOOK-AHEAD FAILED') == failed
