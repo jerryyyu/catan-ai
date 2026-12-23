@@ -18,7 +18,11 @@ a matched control arm's full checkpoint (``runs/<its out_dir>/<arm>.pt``, traine
 training roots checked as here) on each named test root, each a ``control_<root>_auc`` check (lower bound > bar).
 ``compare`` = {``arm``, ``declaration``, ``tests``: [root], ``receipt``} (value-t17w.json) pairs the arm against
 another arm's full checkpoint on the same rows, reported only and never a check; while that checkpoint does not
-exist the receipt records ``compare: {status: pending}``. A warm-started arm (``init_from``) must record the
+exist the receipt records ``compare: {status: pending}``. ``forgetting`` = {``arm``, ``declaration``, ``pt_sha256``,
+``tests``: {root: bar}} (value-t18.json) pairs the arm against its pinned init arm the same way as ``control``, each a
+``forgetting_<root>_auc`` check. ``subsets`` = {``id_lists``: {name: {declaration, path, count, sha256}}, ``roots``:
+{root: {subset: {label, exclude: [id list]}}}} reports a test root again on game subsets (each test game kept unless
+its id is in an excluded list) against the reference, the control and the forgetting arm; reported only, never a check. A warm-started arm (``init_from``) must record the
 declaration's pinned init sha256 (``init_from_sha256``) or the gate refuses it.
 
     value_arms_gate.py --arm t9 --runs runs --xeval runs/value-arms-v1/t9-xeval.json \\
@@ -98,9 +102,10 @@ def verdict(arm, gate, parts, xe, xr, binding):
     allb = gate['all_arms']
     checks = {f'{root}_auc': None if root not in parts else bool(parts[root]['lcb_1pct'] > bar)
               for root, bar in test_bars(gate).items()}
-    for root, bar in (gate.get('control') or {}).get('tests', {}).items():
-        part = (parts.get('control') or {}).get(root)
-        checks[f'control_{root}_auc'] = None if part is None else bool(part['lcb_1pct'] > bar)
+    for key in ('control', 'forgetting'):
+        for root, bar in (gate.get(key) or {}).get('tests', {}).items():
+            part = (parts.get(key) or {}).get(root)
+            checks[f'{key}_{root}_auc'] = None if part is None else bool(part['lcb_1pct'] > bar)
     ok = not binding and xe is not None and xr is not None
     checks['xeval'] = bool(xe['eligible_for_next_gate'] and xe['pick_minus_served'] >= xr['pick_minus_served'] - allb['xeval_margin']) if ok else None
     cap = gate['capacity_arms']
@@ -130,6 +135,75 @@ def parity_check(cfg, arm, saved):
 def load_control(torch, gate, runs):
     """(declaration, checkpoint) of the matched control arm, or None; refuses anything but its full checkpoint."""
     return load_arm(torch, gate.get('control'), runs, 'gate.control')
+
+
+def load_forgetting(torch, gate, runs):
+    """(declaration, checkpoint, sha256) of the pinned init arm the forgetting check pairs against, or None."""
+    return load_arm(torch, gate.get('forgetting'), runs, 'gate.forgetting')
+
+
+def id_list(spec):
+    """One declared game-id list (``declaration`` file, key ``path``), refused unless its count and its sha256 (of the
+    sorted ids joined by newlines, the openhex_replay_native_rows.text_sha256 form) match the declaration."""
+    import hashlib
+    node = json.loads((ROOT / 'experiments' / spec['declaration']).read_text())
+    for key in spec['path']:
+        node = node[key]
+    ids = sorted(node)
+    digest = hashlib.sha256('\n'.join(ids).encode()).hexdigest()
+    if len(ids) != spec['count'] or len(set(ids)) != len(ids) or digest != spec['sha256']:
+        raise ValueError(f'{spec["declaration"]} {"/".join(spec["path"])} differs from its pinned count or sha256')
+    return set(ids)
+
+
+def declared_test_ids(root):
+    """{game index: game id} of a ``declaration_root`` root's test split, from its pinned data declaration: the
+    declared test id list, in order, must hash to the block's ``test_ids_sha256`` (which check_roots binds to the
+    sealed DONE.json) and have exactly ``split.test[1]`` distinct ids; index ``split.test[0] + i`` is id ``i``."""
+    import hashlib
+    decl = json.loads((ROOT / 'experiments' / root['declaration']).read_text())
+    block = decl['roots'][root['declaration_root']]
+    ids = block['game_ids']['test']
+    lo, n = block['split']['test']
+    if (hashlib.sha256('\n'.join(ids).encode()).hexdigest() != block['test_ids_sha256'] or len(ids) != n
+            or len(set(ids)) != n):
+        raise ValueError(f'{root["declaration"]} {root["declaration_root"]}: test ids differ from test_ids_sha256 or split')
+    return {lo + i: g for i, g in enumerate(ids)}
+
+
+def sidecar_game_ids(path):
+    """{game index: game id} from the test sidecars of a shard root that records ``game_ids``; refuses an index that
+    two sidecars both name."""
+    out = {}
+    for meta in sorted(Path(path).glob('test-*.json')):
+        for k, v in json.loads(meta.read_text())['game_ids'].items():
+            if int(k) in out:
+                raise ValueError(f'{path}: test game index {k} appears in more than one sidecar')
+            out[int(k)] = v
+    if not out:
+        raise ValueError(f'{path}: test sidecars record no game_ids')
+    return out
+
+
+def subset_masks(subsets, root, path, games, root_cfg):
+    """{subset: (label, row mask, declared test games kept)} for one test root. Game identity comes from the pinned
+    declaration (``declared_test_ids``), never from the sidecars alone: the sidecar index->id map must equal it
+    exactly (Codex HOLD @953b477: swapped sidecar ids moved a GoodSettler fidelity game into a clean subset)."""
+    decl = (subsets or {}).get('roots', {}).get(root)
+    if not decl:
+        return {}
+    lists = {name: id_list(spec) for name, spec in subsets['id_lists'].items()}
+    ids = declared_test_ids(root_cfg)
+    if sidecar_game_ids(path) != ids:
+        raise ValueError(f'{root}: test sidecar game ids differ from the pinned declaration')
+    if not set(np.unique(games).tolist()) <= set(ids):
+        raise ValueError(f'{root}: test rows of games the declaration does not name')
+    out = {}
+    for name, spec in decl.items():
+        drop = set().union(*(lists[e] for e in spec['exclude']))
+        keep = {g for g, i in ids.items() if i not in drop}
+        out[name] = (spec['label'], np.isin(games, sorted(keep)), len(keep))
+    return out
 
 
 def load_compare(torch, gate, runs):
@@ -203,9 +277,11 @@ def main(argv=None):
     device = ab.device_of(torch, args.device)
     control = load_control(torch, gate, args.runs)
     compare = load_compare(torch, gate, args.runs)
+    forgetting = load_forgetting(torch, gate, args.runs)
     nets = {}
     for name, saved in ((('new', new), ('ref', ref)) + ((('control', control[1]),) if control else ())
-                        + ((('compare', compare[1]),) if compare else ())):
+                        + ((('compare', compare[1]),) if compare else ())
+                        + ((('forgetting', forgetting[1]),) if forgetting else ())):
         net = ab.make_net(torch, 'tiles', ab.layout(), size=saved.get('size'), phase='phase_vec' in saved['state'])
         net.load_state_dict(saved['state'])
         nets[name] = (net.to(device), saved)
@@ -213,11 +289,12 @@ def main(argv=None):
     control_tests = list((gate.get('control') or {}).get('tests', {}))
     reported = list(gate.get('reported_tests', []))
     compare_tests = list((gate.get('compare') or {}).get('tests', []))
+    forgetting_tests = list((gate.get('forgetting') or {}).get('tests', {}))
     roots = va.check_roots(cfg, args.runs, list(dict.fromkeys([*test_bars(gate), *control_tests, *reported,
-                                                               *compare_tests])))
+                                                               *compare_tests, *forgetting_tests])))
     if 'endnow' in cfg['roots'] and (args.runs / cfg['roots']['endnow']['shards'] / 'DONE.json').exists():
         roots.update(va.check_roots(cfg, args.runs, ['endnow']))  # end-now diagnostic, reported once complete
-    parts, control_parts, compare_parts = {}, {}, {}
+    parts, control_parts, compare_parts, forgetting_parts, subset_parts = {}, {}, {}, {}, {}
     for label, (path, split) in roots.items():
         test = ab.subsample(shards(path, 'test'), args.max_rows, 0)
         lo, n = split['test']
@@ -232,6 +309,15 @@ def main(argv=None):
             control_parts[label] = paired_auc(preds['new'], preds['control'], test['y'].astype(np.float64), test['game'])
         if compare and label in compare_tests:
             compare_parts[label] = paired_auc(preds['new'], preds['compare'], test['y'].astype(np.float64), test['game'])
+        if forgetting and label in forgetting_tests:
+            forgetting_parts[label] = paired_auc(preds['new'], preds['forgetting'], test['y'].astype(np.float64),
+                                                 test['game'])
+        for name, (text, mask, declared) in subset_masks(gate.get('subsets'), label, path, test['game'],
+                                                                  cfg['roots'][label]).items():
+            y_s, g_s = test['y'][mask].astype(np.float64), test['game'][mask]
+            subset_parts.setdefault(label, {})[name] = {
+                'label': text, 'declared_games': declared,
+                **{f'vs_{k}': paired_auc(preds['new'][mask], preds[k][mask], y_s, g_s) for k in preds if k != 'new'}}
     diagnostic = parts.pop('endnow', None)
     corpus = None
     if args.pv2_data is not None:
@@ -246,6 +332,8 @@ def main(argv=None):
                       if label in parts and label not in test_bars(gate)}
     if control:
         parts['control'] = control_parts
+    if forgetting:
+        parts['forgetting'] = forgetting_parts
     checks, passed = verdict(args.arm, gate, parts, xe, xr, binding)
     parity = parity_check(cfg, args.arm, new)
     if parity is not None:
@@ -257,7 +345,8 @@ def main(argv=None):
            'model_sha256': va.sha256(model), 'reference_sha256': cfg['reference']['pt_sha256'], 'parts': parts,
            'endnow_diagnostic': diagnostic, 'reported_parts': reported_parts,
            'control_sha256': control and control[2], 'compare': compare_receipt(gate, args.runs, compare, compare_parts),
-           'init_from_sha256': new.get('init_from_sha256'), 'checks': checks, 'pass': passed, 'smoke': smoke,
+           'init_from_sha256': new.get('init_from_sha256'), 'forgetting_sha256': forgetting and forgetting[2],
+           'subset_parts': subset_parts, 'checks': checks, 'pass': passed, 'smoke': smoke,
            'xeval': xe and {k: xe.get(k) for k in ('pick_minus_served', 'pick_minus_served_lcb95', 'eligible_for_next_gate',
                                                    'city_ranked_above_end_by_model')},
            'reference_xeval': xr and {k: xr.get(k) for k in ('pick_minus_served', 'city_ranked_above_end_by_model')},
