@@ -74,6 +74,19 @@ def test_targets_prefer_teacher_then_search_softmax_then_chosen(temperature):
                                                      m.row_x[m.row_start[1]:m.row_start[1] + m.row_len[1]]]))
 
 
+def test_missing_rows_only_ignored_for_excluded_teacher():
+    import search_head as sh
+    searched = [(0, INF, -1., True, False, 1), (1, 0., -1., False, False, 1)]
+    # A finite teacher has zero target mass here but still needs rows.
+    # A NaN teacher triggers chosen fallback and is excluded before the row check.
+    m = sh.build_menus(_arrays([searched + [(2, score, NAN, False, True, 0)]
+                                for score in (0., NAN)]), 1.)
+    assert m.stats['dropped']['plan_without_rows'] == 1
+    assert m.stats['sources'] == {'teacher': 0, 'search': 0, 'chosen': 1}
+    assert list(m.plan_teacher) == [False, False]
+    assert list(m.group_target) == [1., 0.]
+
+
 def test_malformed_search_arrays_refuse():
     import search_head as sh
     a = _arrays(CASES[:1])
