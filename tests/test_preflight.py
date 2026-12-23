@@ -3,6 +3,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import preflight  # noqa: E402
 
@@ -55,12 +57,30 @@ def test_a_changed_declaration_is_checked_against_fresh_remote_branches(tmp_path
     assert preflight.seed_problems(['experiments/ours.json', 'scripts/x.py']) == []
     declare(tmp_path / 'peer', 'theirs', 33_300_030)                   # inside our block only once widened to 4 seats
     assert 'overlap 33300030-' in preflight.seed_problems(['experiments/ours.json'])[0]
-    assert preflight.seed_problems(['scripts/x.py']) == []
+    assert preflight.seed_problems(['scripts/x.py', 'experiments/deleted.json']) == []
+    ours = tmp_path / 'mine/experiments/ours.json'
+    ours.write_text(json.dumps({'kind': 'openhex-arena', 'seeds': [33_300_000, 10], 'seed_reuse': None}))
+    assert 'overlap' in preflight.seed_problems(['experiments/ours.json'])[0]             # not a valid replay marker
+    ours.write_text(json.dumps({'kind': 'openhex-arena', 'seeds': [999_999, 100]}))
+    assert 'no seed block' in preflight.seed_problems(['experiments/ours.json'])[0]
 
 
 def test_only_tests_close_to_the_change_need_local_weights():
     tests = ['tests/test_lookahead.py', 'tests/test_lookahead_r23.py', 'tests/test_release_seat.py', 'tests/test_x.py']
     assert preflight.close_to(['scripts/lookahead.py', 'native/release.h', 'tests/test_x.py'], tests) == [tests[0], tests[1], tests[3]]
+
+
+def test_a_test_named_after_a_changed_file_is_selected_even_if_it_never_mentions_it():
+    tests = {'tests/test_vpto_perf_tiles.py': 'byte parity', 'tests/test_other.py': ''}
+    assert preflight.tests_for(['scripts/vpto_perf_tiles.py'], tests) == ['tests/test_vpto_perf_tiles.py']
+
+
+@pytest.mark.parametrize('args, native, reason', [([], ['NATIVE'], 'run with --all'), (['--all'], [], 'needs the native engine')])
+def test_shared_code_needs_all_tests_on_a_confirmed_native_engine(monkeypatch, capsys, args, native, reason):
+    monkeypatch.setattr(preflight, 'git', lambda *a: 'src/catan_ai/engine.py' if a[0] == 'diff' else '' if a[0] == 'status' else 'x')
+    monkeypatch.setattr(preflight, 'native_command', lambda: native)
+    monkeypatch.setattr(preflight.subprocess, 'run', lambda *a, **k: pytest.fail('ran something'))
+    assert preflight.main(['--no-smoke', 'x', *args]) == 1 and reason in capsys.readouterr().out
 
 
 def test_heavy_steps_queue_once_and_run_on_the_right_engine(monkeypatch, capfd):

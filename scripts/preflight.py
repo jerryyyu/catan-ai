@@ -17,7 +17,8 @@ From step 3 on it holds ``--slots`` Mini slots (scripts/mini_slot.py), taken onc
 the lines to paste into the ask, or exits 1. Tests stop after three failures.
 
 Left out to stay under ten minutes: tests that only mention a changed file and need local weights, mostly replays of old
-releases (47 minutes for #670, 2026-12-23). CI skips them too. The output counts their files; ``--all`` runs them.
+releases (47 minutes for #670, 2026-12-23). CI skips them too. The output counts their files; ``--all`` runs them, and
+is required when shared code changes: the engine, policies, encodings or a release's identity (``SHARED``).
 """
 from __future__ import annotations
 
@@ -38,6 +39,10 @@ import check_seed_blocks  # noqa: E402
 import cython_run  # noqa: E402
 import screen_launch  # noqa: E402
 REUSE = re.compile(r'\[ +-[sef] [^]]*\]+ *\|\|(?! *(die|exit|return|continue|mkdir|touch|say|log|date|\{ *(echo|log|say))\b)')
+
+
+SHARED = re.compile(r'src/catan_ai/|tools/openhex/|checkpoints/|scripts/(encoding_v3|tiles_v3|tiles_value_v3|_tiles_accel_v3'
+                    r'|value_swap_seat|r20_closer_dc|two_nets|openhex_daemon)\.')
 
 
 def shell_problems(text) -> list[str]:
@@ -87,11 +92,12 @@ def stems(changed) -> set[str]:
 
 
 def tests_for(changed, tests) -> list[str]:
-    """Changed tests, tests that name a changed file, and tests that read every declaration if one changed."""
+    """The tests close to the change, tests that name a changed file, and tests that read every declaration if one changed."""
     names = stems(changed)
     words = re.compile(r'\b(' + '|'.join(map(re.escape, sorted(names))) + r')\b') if names else None
     every = any(p.startswith('experiments/') for p in changed)
-    return sorted(p for p, text in tests.items() if p in changed or (words and words.search(text))
+    near = set(close_to(changed, tests))
+    return sorted(p for p, text in tests.items() if p in near or (words and words.search(text))
                   or (every and 'experiments' in text and 'glob(' in text))
 
 
@@ -103,7 +109,7 @@ def close_to(changed, tests) -> list[str]:
 
 def file_problems(path) -> list[str]:
     path = Path(path)
-    if path.suffix not in ('.sh', '.py') or path.name.startswith('test_'):
+    if path.suffix not in ('.sh', '.py') or path.name.startswith('test_') or not path.exists():
         return []
     text = path.read_text()
     if path.suffix == '.py':
@@ -118,9 +124,11 @@ def git(*args) -> str:
 
 
 def seed_problems(changed) -> list[str]:
-    """Overlaps of the changed declarations with any remote branch. ``seed_reuse`` replays have their own check."""
-    configs = [(p, json.loads((ROOT / p).read_text())) for p in changed if re.fullmatch(r'experiments/[^/]+\.json', p)]
-    configs = [(p, c) for p, c in configs if isinstance(c, dict) and 'seed_reuse' not in c and screen_launch.own_block(c)]
+    """Overlaps of the changed declarations with any remote branch. A valid control-bank replay has its own check."""
+    configs = [(p, json.loads((ROOT / p).read_text())) for p in changed
+               if re.fullmatch(r'experiments/[^/]+\.json', p) and (ROOT / p).exists()]
+    configs = [(p, c) for p, c in configs if isinstance(c, dict) and not check_seed_blocks.replay_source(c)
+               and (c.get('kind') == 'openhex-arena' or screen_launch.own_block(c))]
     if not configs:
         return []
     git('fetch', '-q', 'origin')
@@ -166,13 +174,18 @@ def main(argv=None) -> int:
     os.chdir(ROOT)
     began, took = time.monotonic(), []
     head = git('rev-parse', 'HEAD')
-    changed = git('diff', '--name-only', '--diff-filter=d', f'{args.base}...HEAD').splitlines()
+    changed = git('diff', '--name-only', '--no-renames', f'{args.base}...HEAD').splitlines()
     problems = []
     if git('status', '--porcelain', '--untracked-files=no'):
         problems.append('tracked files are not committed')
     if not git('branch', '-r', '--contains', head):
         problems.append('HEAD is not pushed')
     problems += [p for path in changed for p in file_problems(ROOT / path)]
+    native, shared = native_command(), [p for p in changed if SHARED.match(p)]
+    if shared and not args.all:
+        problems.append(f'shared code changed ({shared[0]}): run with --all')
+    if args.all and not native:
+        problems.append('--all needs the native engine and local weights: run it where they are')
     problems = problems or seed_problems(changed)
     if not problems and subprocess.run([sys.executable, '-m', 'ruff', 'check', 'src', 'tests', 'scripts']).returncode:
         problems.append('ruff failed')
@@ -180,7 +193,7 @@ def main(argv=None) -> int:
         return subprocess.run([sys.executable, 'scripts/mini_slot.py', '-n', str(args.slots), '--',
                                sys.executable, 'scripts/preflight.py', *argv]).returncode
     tests = tests_for(changed, {str(p.relative_to(ROOT)): p.read_text() for p in (ROOT / 'tests').glob('test_*.py')})
-    near, native = tests if args.all else close_to(changed, tests), native_command()
+    near = tests if args.all else close_to(changed, tests)
     pytest = ['pytest', '-q', '--maxfail=3', '-p', 'no:cacheprovider', '--durations=5']
     if importlib.util.find_spec('xdist'):   # uv sync --group ci
         pytest += ['-n', str(args.slots), '--dist', 'loadfile']

@@ -61,5 +61,5 @@ run asks, and how many findings fall in rows 1, 3, 5 and 6 (was 22 of 41). Read 
 On #670 the preflight ran 25 minutes on plain Python and failed 17 tests that need the native engine. It now runs every
 test that mentions a changed file as CI does, and only the tests close to the change natively with local weights. On
 #670's commit, in one slot, that took 4.2 minutes before the tiny run. All 70 files natively passed but took 47 minutes.
-What it no longer covers: 65 of those files without their local weights, which CI does not cover either. Use `--all`
-when a change could alter an older release.
+What it no longer covers: 65 of those files without their local weights, which CI does not cover either. `--all`
+runs them, and the preflight requires it when shared code changes (engine, policies, encodings, release identity).
