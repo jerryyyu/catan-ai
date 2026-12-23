@@ -426,6 +426,9 @@ def run_locked(args) -> int:
         rc = subprocess.run(cmd, cwd=launch.worktree, env=launch.env, stdout=out, stderr=err).returncode
     summary = launch.worktree / launch.out / 'summary.json'
     launch.log(f'END {launch.name} arena rc={rc} (summary.json {"present" if summary.exists() else "absent"})')
+    for line in (launch.log_dir / 'arena.err').read_text(errors='replace').splitlines():
+        if line.startswith('ARENA STALLED'):   # names the stuck seeds, never a result
+            launch.log(line)
     if not (rc == 0 or (rc == 1 and summary.exists())):
         launch.log(f'VERDICT skipped (arena rc={rc})')
         launch.log(stop)
