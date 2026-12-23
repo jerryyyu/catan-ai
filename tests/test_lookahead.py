@@ -45,6 +45,7 @@ def test_combine_uses_differences_only():
 
 
 def test_close_plans_keep_one_plan_per_first_move():
+    pytest.importorskip('torch')                            # joint_rank, which names a plan's first move, needs it
     road = {'type': 'build_road', 'edge': [1, 2]}
     city = {'type': 'build_city', 'vertex': 3}
     scored = [([], 0.0), ([road], .05), ([road, city], .10), ([city], -.02), ([{'type': 'buy_development'}], -.5)]
