@@ -307,8 +307,11 @@ class NativeTable:
             raise NativeReplayError('; '.join(problems[:6]))
 
 
-def native_replay(replay, on_end_turn=None, on_compared=None):
+def native_replay(replay, on_end_turn=None, on_compared=None, table_type=None):
     """Replay ``replay`` in the reference and native engines in lockstep; returns the finished native Game.
+
+    ``table_type`` (default ``NativeTable``) lets a caller subclass the native side (openhex_replay_native_rows.py:
+    public games whose seats discard out of seat order).
 
     ``on_end_turn(game, seat)`` sees the native game just before each native end_turn; ``on_compared(table,
     state_json, j)`` (tests) sees each agreed pair after the action whose primary event is ``j``."""
@@ -319,7 +322,7 @@ def native_replay(replay, on_end_turn=None, on_compared=None):
     state = oh.GameState.new_game(config, game_log_from_json(replay)[1], turn_order)
     rng = ScriptedRng()
     engine = fast_engine_type()(rng=rng)   # typed state copy (TYPED_COPY): exact, refuses unpinned OpenHex
-    table = NativeTable(replay)
+    table = (table_type or NativeTable)(replay)
     hook = (lambda seat: on_end_turn(table.game, seat)) if on_end_turn else (lambda seat: None)
     events = replay['events']
     i = 0

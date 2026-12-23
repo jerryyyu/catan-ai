@@ -6,6 +6,8 @@ __pycache__/
 web/node_modules/
 web/dist/
 runs/
+# third-party OpenHex replays (scripts/openhex_replay_harvest.py): hash-pinned, never committed
+runs/openhex-replays/
 web/test-results/
 web/playwright-report/
 build/
