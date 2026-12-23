@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'scripts'))
 
+from scripts import arena_watch  # noqa: E402
 from tools.openhex import arena  # noqa: E402
 from tools.openhex.client import REFERENCE  # noqa: E402
 
@@ -246,8 +247,8 @@ def _fake_games(tmp_path, monkeypatch, body, ticks=5):
     sys.modules.pop('fake_games', None)
     import fake_games
     monkeypatch.setattr(arena, '_task', fake_games.task)
-    monkeypatch.setattr(arena, 'PROGRESS_SECONDS', 0.4)
-    monkeypatch.setattr(arena, 'STALL_TICKS', ticks)
+    monkeypatch.setattr(arena_watch, 'PROGRESS_SECONDS', 0.4)
+    monkeypatch.setattr(arena_watch, 'STALL_TICKS', ticks)
     return [(s, r, SPECS, 5000) for s in range(70, 80) for r in range(4)]
 
 
@@ -259,9 +260,9 @@ def test_one_stuck_game_stops_the_arm_while_others_still_finish(tmp_path, monkey
         time.sleep(0.3)
         return 'a won', []
     """)
-    with pytest.raises(arena.ArenaStalled) as stalled:
-        arena.run_games(tasks, 2, 'arm-x')
-    assert 'ARENA STALLED arm-x: 1 of ' in str(stalled.value) and str(stalled.value).endswith('seed/rotation 70/2')
+    with pytest.raises(arena_watch.ArenaStalled) as stalled:
+        arena_watch.run_games(tasks, 2)
+    assert 'ARENA STALLED: 1 of ' in str(stalled.value) and str(stalled.value).endswith('seed/rotation 70/2')
     lines = capfd.readouterr().err.splitlines()
     assert any('of 40 games finished' in line for line in lines) and not any('won' in line for line in lines)
     for pid in tmp_path.glob('pid-*'):                                 # the stuck worker is gone too
@@ -271,8 +272,8 @@ def test_one_stuck_game_stops_the_arm_while_others_still_finish(tmp_path, monkey
 
 def test_slow_games_are_not_a_stall_and_keep_their_order(tmp_path, monkeypatch, capfd):
     tasks = _fake_games(tmp_path, monkeypatch, 'time.sleep(0.5 if rotation else 0)\nreturn (seed, rotation), []\n')
-    assert [row for row, _ in arena.run_games(tasks, 4)] == [t[:2] for t in tasks]
-    assert 'games finished' in capfd.readouterr().err and arena.run_games([], 2) == []
+    assert [row for row, _ in arena_watch.run_games(tasks, 4)] == [t[:2] for t in tasks]
+    assert 'games finished' in capfd.readouterr().err and arena_watch.run_games([], 2) == []
 
 
 def test_a_failed_game_raises_even_while_another_is_stuck(tmp_path, monkeypatch):
@@ -282,17 +283,20 @@ def test_a_failed_game_raises_even_while_another_is_stuck(tmp_path, monkeypatch)
         raise ValueError('bad game')
     """, ticks=10**6)
     with pytest.raises(ValueError, match='bad game'):
-        arena.run_games(tasks, 2)
+        arena_watch.run_games(tasks, 2)
 
 
 def test_a_stalled_run_exits_4_and_names_the_seeds(tmp_path, monkeypatch, capsys):
     import openhex_arena
 
     def stalled(*args):
-        raise arena.ArenaStalled('ARENA STALLED x: seed/rotation 7/1')
+        assert arena.run_games is arena_watch.run_games                # what run_matchup and the canary replay call
+        raise arena_watch.ArenaStalled('ARENA STALLED: seed/rotation 7/1')
+    plain = arena.run_games
     monkeypatch.setattr(openhex_arena, 'run', stalled)
     assert openhex_arena.main(['--config', 'c.json', '--out', str(tmp_path / 'x'), '--quiet']) == 4
-    assert 'ARENA STALLED x' in capsys.readouterr().err
+    assert 'ARENA STALLED' in capsys.readouterr().err
+    assert arena.run_games is plain
 
 
 # ------------------------------------------------------------------------------- games on the reference engine
@@ -300,7 +304,7 @@ def test_a_stalled_run_exits_4_and_names_the_seeds(tmp_path, monkeypatch, capsys
 def test_results_do_not_depend_on_the_worker_count(plugins):
     tasks = [(s, r, SPECS, 5000) for s in (21, 22) for r in range(4)]
     one = arena.run_games(tasks, workers=1)
-    three = arena.run_games(tasks, workers=3)
+    three = arena_watch.run_games(tasks, workers=3)                    # also: watching changes no result
     assert _without_timing([r for r, _ in one]) == _without_timing([r for r, _ in three])
     assert [len(t) for _, t in one] == [len(t) for _, t in three]
     rows = [r for r, _ in one]

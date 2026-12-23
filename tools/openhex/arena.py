@@ -45,8 +45,6 @@ import multiprocessing
 import os
 import random
 import subprocess
-import sys
-import threading
 import time
 from pathlib import Path
 from statistics import NormalDist, mean, stdev
@@ -64,8 +62,6 @@ MAX_UNHEALTHY_FRACTION = 0.01
 SD_FLOOR = 0.25          # catan_ai.inference.DEFAULT_SD_FLOOR
 MIN_LCB_SEEDS = 128      # catan_ai.inference.paired_normal_lcb returns None below this
 MIN_SEEDS_BELOW_FLOOR = 512
-PROGRESS_SECONDS = 60
-STALL_TICKS = 10         # progress lines, so 10 minutes; the longest of 61,232 recorded games took 53 s (2026-12-23)
 
 
 class NativeRandomBot:
@@ -510,42 +506,8 @@ def resolve_workers(value):
     return workers
 
 
-class ArenaStalled(RuntimeError):
-    pass
-
-
-def _watch(futures: list, tasks: list[tuple], workers: int, name: str) -> None:
-    """Return when every game is finished or one has failed. Prints how many games are finished, never a result.
-
-    Raises ``ArenaStalled`` when one game has been running for ``STALL_TICKS`` progress lines. Counting lines and not
-    the clock keeps a paused or sleeping run from looking stalled.
-    """
-    finished, over, lock, ticks = [0], threading.Event(), threading.Lock(), {}
-
-    def count(future):
-        with lock:   # early games are counted in this thread, later ones in the pool's
-            finished[0] += 1
-            if finished[0] == len(futures) or future.exception():
-                over.set()
-    for future in futures:
-        future.add_done_callback(count)
-    while futures and not over.wait(PROGRESS_SECONDS):
-        # Games start in order. The pool also calls one queued game "running": it is the last, so it is cut off.
-        running = [i for i, future in enumerate(futures) if future.running()][:workers]
-        ticks = {i: ticks.get(i, 0) + 1 for i in running}
-        print(f'arena {name}: {finished[0]} of {len(futures)} games finished', file=sys.stderr, flush=True)
-        stuck = [i for i in running if ticks[i] >= STALL_TICKS]
-        if stuck:
-            raise ArenaStalled(f'ARENA STALLED {name}: {len(stuck)} of {len(running)} running games did not finish in '
-                               f'{STALL_TICKS * PROGRESS_SECONDS / 60:g} minutes; seed/rotation '
-                               + ', '.join('{}/{}'.format(*tasks[i][:2]) for i in stuck))
-
-
-def run_games(tasks: list[tuple], workers: int, name: str = 'games') -> list[tuple[dict, list[float]]]:
-    """Play ``tasks`` in ``workers`` spawned processes (``PYTHONHASHSEED=0``); results in task order.
-
-    A failed or stalled run stops its own workers at once, since a stuck game would never let the pool close.
-    """
+def run_games(tasks: list[tuple], workers: int) -> list[tuple[dict, list[float]]]:
+    """Play ``tasks`` in ``workers`` spawned processes (``PYTHONHASHSEED=0``); results in task order."""
     if workers < 1:
         raise ValueError('workers must be >= 1')
     previous = os.environ.get('PYTHONHASHSEED')
@@ -555,18 +517,7 @@ def run_games(tasks: list[tuple], workers: int, name: str = 'games') -> list[tup
         context = multiprocessing.get_context('spawn')
         with single_thread_blas(workers), \
                 concurrent.futures.ProcessPoolExecutor(max_workers=workers, mp_context=context) as pool:
-            others = set(multiprocessing.active_children())
-            try:
-                futures = [pool.submit(_task, task) for task in tasks]
-                _watch(futures, tasks, workers, name)
-                for future in futures:   # a failed game raises here, before an unfinished one is waited for
-                    if future.done():
-                        future.result()
-                return [future.result() for future in futures]
-            except BaseException:
-                for worker in set(multiprocessing.active_children()) - others:
-                    worker.kill()   # the pool sees it, fails what is left and closes
-                raise
+            return list(pool.map(_task, tasks, chunksize=1))
     finally:
         if previous is None:
             os.environ.pop('PYTHONHASHSEED', None)
@@ -596,7 +547,7 @@ def run_matchup(config: dict, config_sha256: str, matchup: dict, *, workers: int
     seeds = shard_seeds(config['seeds'], shard)
     tasks = [(s, r, specs, max_actions) for s in seeds for r in range(4)]
     started = time.time()
-    results = run_games(tasks, workers, matchup['name'])
+    results = run_games(tasks, workers)
     elapsed = time.time() - started
     rows = [row for row, _ in results]
     think = [t for _, ts in results for t in ts]

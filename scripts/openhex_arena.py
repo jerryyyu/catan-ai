@@ -41,8 +41,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'src'))
 
+from scripts import arena_watch  # noqa: E402
 from scripts.artifact_guard import publish, refuse_existing  # noqa: E402
-from tools.openhex.arena import (DEV_ROLE, SD_FLOOR, AdmissionRefused, ArenaStalled, PairingRefused, admit,  # noqa: E402
+from tools.openhex import arena  # noqa: E402
+from tools.openhex.arena import (DEV_ROLE, SD_FLOOR, AdmissionRefused, PairingRefused, admit,  # noqa: E402
                                  load_config, merge, pair, receipt_p95, resolve_workers, row_healthy, run_matchup,
                                  verdict)
 
@@ -819,6 +821,7 @@ def run(config_path: Path, out: Path, workers: int, shard: tuple[int, int], only
                'matchups': {}}
     healthy = True
     for matchup in selected:
+        print(f'arena: playing {matchup["name"]}', file=sys.stderr, flush=True)
         receipt = run_matchup(config, sha, matchup, workers=workers, shard=shard, log=log, admission=admission)
         try:
             check_goodsettler_rows(receipt)
@@ -978,11 +981,14 @@ def _dispatch(parser, args) -> int:
     if not (args.config and args.out):
         parser.error('--config and --out are required to run games')
     k, _, n = args.shard.partition('/')
+    plain, arena.run_games = arena.run_games, arena_watch.run_games   # every arm and the canary replay
     try:
         return run(args.config, args.out, args.workers, (int(k), int(n)), args.matchup, args.quiet)
-    except ArenaStalled as exc:
+    except arena_watch.ArenaStalled as exc:
         print(exc, file=sys.stderr, flush=True)
         return 4
+    finally:
+        arena.run_games = plain
 
 
 if __name__ == '__main__':
