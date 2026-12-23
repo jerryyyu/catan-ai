@@ -2,11 +2,11 @@
 # The c03 nets on Ultra (experiments/valtargets/c03.json). Only the stage duel plays games.
 #   one_net_ultra.sh HEAD rows [WORKERS]      positions inside turns from finished shards of the running batch; waits for the rest.
 #                                             Lowest priority, 2 workers beside the batch. Stop: touch OUT/STOP
-#   one_net_ultra.sh HEAD openings [WORKERS]  after the batch is sealed: opening positions, their seal and pin, and the ends of turns
-#                                             inside playouts for the checks. May run beside training. Stop: touch OUT/STOP
-#   one_net_ultra.sh HEAD spots [WORKERS]     after check 1 of experiments/opening-playouts-62k.json: opening spots played out, their seal and pin
+#   one_net_ultra.sh HEAD openings [WORKERS]  ON HOLD with c03o: opening positions, their seal and pin
+#   one_net_ultra.sh HEAD ends [WORKERS]      after the batch is sealed: ends of turns inside playouts, for the checks
+#   one_net_ultra.sh HEAD spots [WORKERS]     STOPPED by check 1 of experiments/opening-playouts-62k.json: opening spots played out
 #   one_net_ultra.sh HEAD seal                after the batch is sealed: bind the rows inside turns to it, print the two pins to commit
-#   one_net_ultra.sh HEAD train [open]        after those two pins are committed: c03n, c03v, c03m. With "open": c03o alone, from its own plan
+#   one_net_ultra.sh HEAD train [open]        after those two pins are committed: c03n, c03v, c03m. With "open" (on hold): c03o alone, from its own plan
 #                                             (c03o.json), once that plan's four pins are committed
 #   one_net_ultra.sh HEAD check [open]        the offline limits of the one net and the refreshed pair; with "open": of c03o
 #   one_net_ultra.sh HEAD duel [WORKERS]      look-ahead in the setup against Release 24 (experiments/setup-lookahead-duel.json): self-play
@@ -33,6 +33,9 @@ step() { $py scripts/run_step.py ${MADE_AT:+--made-at $MADE_AT} "$@"; }
 native() { nice -n 19 $py scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 "$@"; }
 sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
 echo "$(date) $stage at $head on $(hostname -s), one math thread per process"
+if [[ $stage == (openings|spots) || $which == open ]] && grep -q '"status": "on hold' $plan_open; then
+  echo "$stage: c03o is on hold ($plan_open)"; exit 1
+fi
 case $stage in
 rows)
   native $py scripts/turn_rows.py extract --config $rows --root $batch --out $turns --workers ${3:-2} --follow ;;
@@ -40,7 +43,8 @@ openings)
   native $py scripts/opening_rows.py extract --config $openings --root $batch --out $open --workers ${3:-12}
   [[ ! -e $open/STOP ]] || exit 1
   step --in $batch/DONE.json --out $open/DONE.json -- $py scripts/opening_rows.py seal --config $openings --root $batch --out $open
-  echo "r22_open $(sha $open/DONE.json)"
+  echo "r22_open $(sha $open/DONE.json)" ;;
+ends)
   $py scripts/lookahead.py build
   step --in $batch/DONE.json --in checkpoints/fastroll-1m.bin --out $playouts -- nice -n 19 $py scripts/cython_run.py -- \
     env CATAN_TILES_ACCEL=1 CATAN_ARENA_TILES_DTYPE=float32 $py scripts/playout_ends.py --root $batch --games 10000 --out $playouts --workers ${3:-12} ;;
@@ -119,5 +123,5 @@ check)
     step --in $data --out $nets/check-c03-$3.json -- $py scripts/one_net_check.py --plan $nets/value-$1 --turn $nets/value-$2 \
       --batch $batch --turns $turns --playouts $playouts $extra --out $nets/check-c03-$3.json
   done ;;
-*) echo "rows, openings, spots, clock, duel, seal, train or check"; exit 2 ;;
+*) echo "rows, openings, ends, spots, clock, duel, seal, train or check"; exit 2 ;;
 esac

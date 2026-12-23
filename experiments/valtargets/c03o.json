@@ -1,7 +1,7 @@
 {
   "name": "one-net-c03o",
-  "status": "prepared, not run",
-  "stage": "c03n (c03.json) that has also learned from openings, so that it can take over from the placement net P1. Everything not about openings is c03.json, word for word; the limits are there, too.",
+  "status": "on hold, not to be trained (2026-12-23)",
+  "stage": "c03n (c03.json) that has also learned from openings, so that it could take over from the placement net P1. Everything not about openings is c03.json, word for word.",
   "producer": "scripts/value_arms.py --stream",
   "encoder": "v3",
   "init": {
@@ -165,5 +165,5 @@
     }
   },
   "shares": "About 123M ends of turns and 57M positions inside turns: ends carry about two thirds of the one net's loss without any weighting. The last shared net (#662) had 3.4M ends of turns and lost ground there. c03o adds 7.4M rows of recorded openings, 4% of its loss, and 1M spots played out 4 times each at weight 4, as P1's own fork rows had, 2%.",
-  "c03o_note": "A pilot with recorded openings alone did not teach ranking of spots (experiments/opening-playouts-62k.json), so c03o waits for the played-out spots. If these fail their first check they are not made, c03o is not trained, and P1 stays."
+  "c03o_note": "A pilot with recorded openings alone did not teach ranking of spots, and the played-out spots were stopped by their first check (experiments/opening-playouts-62k.json). So c03o is not trained and P1 stays. Training it needs Jerry's yes to those rows after all, and a new limit for replacing P1, set by games between Release 24 seats and not by the old bots' playouts that scripts/one_net_check.py --placements reads."
 }

@@ -99,6 +99,12 @@ def test_the_openings_net_is_trained_later_and_alone(bench):
     assert [r for r in ran if r.startswith('value_arms')] == ['value_arms.py c03n', 'value_arms.py c03v', 'value_arms.py c03m']
     made = {p: p.read_bytes() for p in bench.runs.rglob('*.step.json')}
     assert len(made) == 6
+    for stage in (('train', 'open'), ('check', 'open'), ('openings',), ('spots',)):       # stopped by check 1
+        code, said, ran = bench.run(*stage)
+        assert code == 1 and 'on hold' in said and not ran
+    plan = bench.repo / 'experiments/valtargets/c03o.json'
+    plan.write_text(json.dumps({**json.loads(plan.read_text()), 'status': 'prepared, not run'}))
+    bench.commit()
     code, said, ran = bench.run('train', 'open')
     assert code == 1 and 'c03o.json are not filled in' in said and not ran
     bench.pin('c03o', ('r22_500k', 'r22_turns', 'r22_open', 'r20_spots'))
@@ -130,7 +136,6 @@ def test_a_changed_turn_net_cannot_inherit_the_pairs_check(bench):
         code, said, ran = bench.run('check')
         assert code != 0 and not ran, said
         (nets / f'value-c03m.{kind}').write_text('c03m A')
-    assert bench.run('check', 'open')[0] != 0                       # c03o does not exist yet
 
 
 def test_the_duel_plays_both_versions_once_beside_training_but_not_beside_other_games(bench):

@@ -254,6 +254,8 @@ def test_the_nets_differ_only_in_their_rows():
     c03o, = OPEN_PLAN['arms'].values()                            # c03n and two more roots, nothing else
     assert c03o == {**arms['c03n'], 'purpose': c03o['purpose'], 'data': [*arms['c03n']['data'], 'r22_open', 'r20_spots'], 'weight': {'r20_spots': 4.0}}
     assert all(OPEN_PLAN[k] == PLAN[k] for k in ('init', 'common', 'selection', 'streaming', 'storage'))
+    assert {k: v['pin'] if 'pin' in v else None for k, v in OPEN_PLAN['roots'].items() if k in ('r22_open', 'r20_spots')} == dict.fromkeys(
+        ('r22_open', 'r20_spots'), {'done_sha256': 'pending'})     # on hold: its stage refuses
     assert {k: v for k, v in OPEN_PLAN['roots'].items() if k not in ('r22_open', 'r20_spots')} == PLAN['roots']
     if PLAN['status'] != 'ready':
         assert PLAN['roots']['r22_500k']['pin']['done_sha256'] == 'pending'
@@ -278,7 +280,7 @@ def test_the_candidate_seats_are_release_24_and_refused_until_their_nets_are_pin
     screen = json.loads((ROOT / 'experiments/c03-one-net-gs.json').read_text())
     specs = {m['name']: m['candidate'] for m in screen['matchups']}
     assert {k: oa._look(v) for k, v in specs.items()} == {
-        'gs-r24': 'R23', 'gs-one': 'C03_OPEN', 'gs-alone': 'C03_ALONE', 'gs-pair': 'C03_PAIR'}
+        'gs-r24': 'R23', 'gs-one': 'C03_ONE', 'gs-pair': 'C03_PAIR'}
     assert set(tn.PAIRS) == set(cd.NET_ARMS) and {'C03_' + a for a in ('ONE', 'OPEN', 'ALONE', 'PAIR')} == set(la.CANDIDATES.values())
     assert {**la.CANDIDATES, 'make_r22_look_seat': 'C', 'make_r23_look_seat': 'R23'} == oa.LOOK_FACTORIES
     assert all(callable(getattr(la, f)) for f in oa.LOOK_FACTORIES)
@@ -288,7 +290,7 @@ def test_the_candidate_seats_are_release_24_and_refused_until_their_nets_are_pin
     assert all(cd.SEAT_STEMS[a] == (tn.PAIRS[a][tn.PLAN][0],) and cd.ARMS[a] == cd.ARMS['C'] for a in cd.NET_ARMS)
     assert all(spec.endswith(':' + la.judge_of(oa._look(spec))[0]) for spec in specs.values())
     assert [(g['candidate'], g['control'], g['min_lcb']) for g in screen['gates']] == [
-        ('gs-one', 'gs-r24', -.005), ('gs-alone', 'gs-r24', -.005), ('gs-pair', 'gs-r24', 0.0)]
+        ('gs-one', 'gs-r24', -.005), ('gs-pair', 'gs-r24', 0.0)]
     assert all(g['pass_probability'] >= .8 for g in check_power(screen)['gates'].values())
     if screen['status'] == 'pending-pins':
         for arm in la.CANDIDATES.values():

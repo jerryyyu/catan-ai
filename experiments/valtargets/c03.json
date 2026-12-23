@@ -1,7 +1,7 @@
 {
   "name": "one-net-c03",
   "status": "prepared, not run",
-  "stage": "One value net in place of Release 24's two (plan net c02v, turn net c02m), and a refreshed pair from the same rows to compare with. c03o, which also learns openings, has its own plan (c03o.json), so that filling its pins later changes nothing here.",
+  "stage": "One value net in place of Release 24's two (plan net c02v, turn net c02m), and a refreshed pair from the same rows to compare with. c03o (c03o.json) is not trained.",
   "producer": "scripts/value_arms.py --stream",
   "encoder": "v3",
   "init": {
@@ -191,12 +191,10 @@
   "check": {
     "script": "scripts/one_net_check.py",
     "written": "2026-12-23, before the batch was finished and before any of these nets existed",
-    "rows": "test games only: the ends of turns of all 25 test shards (25,000 games), the positions inside turns of the first 10 (10,000 games), ends of turns inside playouts from positions of the first 10,000 games (scripts/playout_ends.py), and for c03o the openings of all 25",
+    "rows": "test games only: the ends of turns of all 25 test shards (25,000 games), the positions inside turns of the first 10 (10,000 games), and ends of turns inside playouts from positions of the first 10,000 games (scripts/playout_ends.py)",
     "one net": "at ends of turns at most 0.0003 more log loss than the plan net c02v (0.0006 at GoodSettler tables), inside turns at most 0.0005 more than the turn net c02m (0.0010 at GoodSettler tables), and at ends of turns inside playouts at most 0.0006 more than c02v (0.0012 at GoodSettler tables), at the upper one-sided 99% bound",
     "refreshed pair": "the same limits, c03v against c02v and c03m against c02m",
-    "replaces P1": "c03o only, after the limits above: (a) after a settlement at most 0.0002 more log loss than P1; (b) on 4,000 older settlement choices with 16 spots, each played out 8 times, the spot it likes best wins at most 1.0 percentage point less often than P1's, at the lower one-sided 99% bound",
-    "why (b)": "Log loss barely sees placement: P1 gains 0.0007 over a constant guess. On (b) c02v, which never saw a setup, picks spots that win 1.13 points less often than P1's (SE 0.26), so P1 does know something. A net as good as P1 passes about 93% of the time and one no better than c02v about 0.2%. Both numbers are of nets that existed before; the limit was fixed before c03o did.",
-    "rule": "A net or pair that fails does not enter the screen. The one net of the screen is c03o if it also replaces P1, else c03n. The arm without P1 plays only if c03o replaces P1.",
+    "rule": "A net or pair that fails does not enter the screen.",
     "why these": "From the spread between earlier nets, a net exactly as good as today's passes each limit about 50 to 90% of the time. A flat 0.0003 would have failed it at GoodSettler tables three times in four."
   }
 }
