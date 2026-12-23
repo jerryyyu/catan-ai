@@ -2,8 +2,8 @@
  "kind": "openhex-arena",
  "name": "r22-lookahead-gs",
  "role": "dev",
- "status": "ready",
- "status_note": "Not run. Ultra, after Codex PASS and at a time the coordinator names.",
+ "status": "stopped",
+ "status_note": "Run on Ultra on 2026-12-23 at 47d6f19f (#664) and stopped with no result: 23 games of the look-ahead arm hung. Replaced by r23-lookahead-gs.",
  "declared": "2026-12-22, after the repeatability measurement below and before any game in which a look-ahead choice was played against GoodSettler",
  "question": "Does Release 22 win more against GoodSettler when its close whole-turn plans are played on to the end of its next turn before it chooses?",
  "seeds": [
