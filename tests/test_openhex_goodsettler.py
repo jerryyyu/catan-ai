@@ -83,3 +83,37 @@ def test_offline_repeatable():
         assert row['healthy'] and not row['truncated']
         assert not any(row['rejected'])
     assert (a['vp'], a['actions'], a['turns']) == (b['vp'], b['actions'], b['turns'])
+
+
+@pytest.mark.skipif(not (HOME / '.venv/bin/python').exists(), reason='requires local GoodSettler')
+def test_replay_reuses_only_matching_inputs_within_one_request():
+    subprocess.run([HOME / '.venv/bin/python', '-I', '-c', """
+import sys
+sys.path.append('.')
+import numpy as np
+from tools.openhex.goodsettler_worker import _ReplayPolicy, _placeholder_cards, _apportion
+
+for n in range(256):
+    assert _placeholder_cards(n) == _apportion([1] * 5, n)
+
+class Counting:
+    calls = 0
+    def logits(self, obs, hidden):
+        self.calls += 1
+        return self.calls, object()
+
+net = Counting()
+pair = _ReplayPolicy(net)
+h = object()
+x = np.zeros(1084, dtype=np.float32)
+first = pair.logits(x, h)
+second = pair.logits(x, first[1])
+assert pair.logits(x.copy(), h) is first
+assert pair.logits(x.copy(), first[1]) is second
+assert net.calls == 2
+x[1] = 1
+assert pair.logits(x, first[1])[0] == 3
+x[1] = 0
+assert pair.logits(x, object())[0] == 4
+assert _ReplayPolicy(net).logits(x, h)[0] == 5
+"""], check=True, cwd=ROOT)
