@@ -65,6 +65,16 @@ def test_a_changed_declaration_is_checked_against_fresh_remote_branches(tmp_path
     assert 'no seed block' in preflight.seed_problems(['experiments/ours.json'])[0]
 
 
+def test_rows_of_a_recorded_batch_may_cover_its_seeds_but_a_screen_may_not(tmp_path, monkeypatch):
+    (tmp_path / 'experiments').mkdir()
+    monkeypatch.setattr(preflight, 'ROOT', tmp_path)
+    for name, config in {'batch': {}, 'rows': {'kind': 'turn-rows', 'producer_declaration': 'batch.json'},
+                         'screen': {'kind': 'openhex-arena', 'producer_declaration': 'batch.json'}}.items():
+        (tmp_path / f'experiments/{name}.json').write_text(json.dumps(config))
+    assert [preflight.batch_of(f'{n}.json') for n in ('batch', 'rows', 'screen', 'only on another branch')] == [
+        'batch.json', 'batch.json', 'screen.json', 'only on another branch.json']
+
+
 def test_only_tests_close_to_the_change_need_local_weights():
     tests = ['tests/test_lookahead.py', 'tests/test_lookahead_r23.py', 'tests/test_release_seat.py', 'tests/test_x.py']
     assert preflight.close_to(['scripts/lookahead.py', 'native/release.h', 'tests/test_x.py'], tests) == [tests[0], tests[1], tests[3]]
