@@ -2,7 +2,7 @@
 (Release 15 with value-net trade answers), R16-VP (Release 16 with value-net placement), Release 18 (R16-VP with
 value-net trade offers), Release 19 (Release 18 on the encoder-v3 value net t16v3), Release 20 (Release 19 on the
 encoder-v3 value net c01vm), Release 21 (Release 20 + combo arm C) and Release 22 (Release 21 on the value net c02v) are
-the opt-in ``--release r15`` / ``r16`` / ``r16vp`` / ``r18`` / ``r19`` / ``r20`` / ``r21`` / ``r22`` / ``r23`` seats pending their
+the opt-in ``--release r15`` / ``r16`` / ``r16vp`` / ``r18`` / ``r19`` / ``r20`` / ``r21`` / ``r22`` / ``r23`` / ``r24`` seats pending their
 ladder bots; Release 14, 13 and T9 stay constructible for rollback."""
 import json
 from pathlib import Path
@@ -94,7 +94,7 @@ def test_release18_seat_is_r16vp_with_value_net_trade_offers():
     assert openhex_daemon.LADDER_RELEASE == 'r14'
     assert openhex_daemon.LADDER_SEATS['r18'] == openhex_daemon.LADDER_SEATS['r16vp'] == (dc.R14_POLICY, True)
     assert {release: stem for release, stem in openhex_daemon.LADDER_VALUE_SWAP.items()
-            if release not in ('r19', 'r20', 'r21', 'r22', 'r23')} == {
+            if release not in ('r19', 'r20', 'r21', 'r22', 'r23', 'r24')} == {
         'r15': 'checkpoints/value-t15c', 'r16': 'checkpoints/value-t15c', 'r16vp': 'checkpoints/value-t15c',
         'r18': 'checkpoints/value-t15c'}
     assert openhex_daemon.LADDER_SWAP_BASE['r16'] == vs.FACTORY_BASES['make_r15_ta_value_seat']
@@ -279,6 +279,61 @@ def test_release23_seat_is_release22_plus_the_turn_net(monkeypatch):
     assert (stem, dtype, arm) == ('checkpoints/value-c02v', 'float64', 'R23') and rng.getstate() == random.Random(11).getstate()
 
 
+def test_release24_seat_is_release23_plus_the_screened_look_ahead(monkeypatch):
+    """``--release r24`` is the arm ``gs-look`` of #670; its control is Release 23. Every table agrees with Release 23's, and
+    look-ahead comes on top. Release 23 is unchanged, and the default stays Release 14."""
+    import random
+    from scripts import lookahead as la
+    od = openhex_daemon
+    assert od.LADDER_RELEASE == 'r14' and od.LADDER_LOOK == ('r24',)
+    for table in (od.LADDER_SEATS, od.LADDER_SWAP_BASE, od.LADDER_VALUE_SWAP, od.LADDER_CLOSER_ARM):
+        assert table['r24'] == table['r23']
+    screen = json.loads((ROOT / 'experiments' / 'r23-lookahead-gs.json').read_text())
+    look, note = screen['setting'], screen['look_ahead_artifacts']['fast network']
+    assert (la.SIMS, la.WEIGHT) == (look['playouts'], look['weight']) and la.NET_SHA256 in note
+    assert json.loads((ROOT / 'checkpoints' / 'fastroll-1m.meta.json').read_text())['sha256'] == la.NET_SHA256
+    assert la.sources() == la.SOURCES_SHA256                # the committed library sources are the screened ones
+    assert od.value_net('r24') == {**od.value_net('r23'), 'lookahead': {
+        'playouts': 64, 'weight': .5, 'gap': .15, 'top': 5, 'horizon': 1,
+        'playout_net_sha256': la.NET_SHA256, 'library_sources_sha256': la.SOURCES_SHA256}}
+    built = []
+    monkeypatch.setattr(la, 'make_release24_planner', lambda *a, live=False: built.append((*a, live)) or 'bot')
+    assert od.seat_factory('r24')(11) == 'bot'
+    (stem, rng, dtype, live), = built
+    assert live and (stem, dtype) == ('checkpoints/value-c02v', 'float64') and rng.getstate() == random.Random(11).getstate()
+
+
+def test_release24_refuses_an_incomplete_or_changed_set_before_anything_loads(tmp_path, monkeypatch):
+    from scripts import lookahead as la, two_nets
+    monkeypatch.setattr(two_nets, 'check_pair', lambda stem: None)          # its own tests: test_two_nets.py
+    monkeypatch.setattr(la, 'make_look_planner', lambda *a, **k: type('Seat', (), {})())
+    monkeypatch.setattr(la, 'library', lambda: None)
+    net, lib = tmp_path / 'net.bin', tmp_path / 'lib.dylib'
+    monkeypatch.setattr(la, 'NET', net)
+    monkeypatch.setattr(la, 'LIBRARY', lib)
+    build = lambda: openhex_daemon.seat_factory('r24')(3)  # noqa: E731
+    with pytest.raises(FileNotFoundError):
+        build()
+    net.write_bytes(b'another network')
+    with pytest.raises(ValueError, match='not the pinned playout network'):
+        build()
+    monkeypatch.setattr(la, 'NET_SHA256', la._sha(net))
+    with pytest.raises(FileNotFoundError, match='build it with'):
+        build()
+    lib.write_bytes(b'library')
+    note = lib.with_suffix('.json')
+    for sources, binary in (('older sources', la._sha(lib)), (la.SOURCES_SHA256, 'another binary')):
+        note.write_text(json.dumps({'sources': sources, 'binary': binary}))
+        with pytest.raises(ValueError, match='was not built from these sources'):
+            build()
+    note.write_text(json.dumps({'sources': la.SOURCES_SHA256, 'binary': la._sha(lib)}))
+    assert build().look_live
+    assert not la.make_release24_planner('checkpoints/value-c02v', None).look_live      # only the daemon plays on after a failed playout
+    monkeypatch.setattr(la, 'sources', lambda: 'changed since the screen')
+    with pytest.raises(ValueError, match='not the playout sources'):
+        build()
+
+
 @pytest.mark.parametrize('release', ['r20', 'r21', 'r22'])
 def test_c01vm_and_c02v_releases_fail_closed_on_other_bytes(tmp_path, monkeypatch, release):
     """The Release 20, 21 and 22 factories verify their npz and meta against PINS_V3 before anything loads: a missing file,
@@ -333,6 +388,7 @@ def test_value_swap_factories_build_on_their_screened_bases(monkeypatch):
     ('r21', None, False, False, ('r21', 'planner_hybrid_158k_d12', True)),
     ('r22', None, False, False, ('r22', 'planner_hybrid_158k_d12', True)),
     ('r23', None, False, False, ('r23', 'planner_hybrid_158k_d12', True)),
+    ('r24', None, False, False, ('r24', 'planner_hybrid_158k_d12', True)),
     ('r13', None, False, False, ('r13', 'planner_hybrid_158k', False)),
     ('t9', None, False, False, ('t9', POLICY, False)),
     (None, 'planner_hybrid_158k', False, False, (None, 'planner_hybrid_158k', False)),
@@ -369,7 +425,7 @@ def test_default_launch_is_the_non_strict_counted_release14_seat(monkeypatch):
     assert bridge.factory is None
 
 
-@pytest.mark.parametrize('release', ['r15', 'r16', 'r16vp', 'r18', 'r19', 'r20', 'r21', 'r22', 'r23'])
+@pytest.mark.parametrize('release', ['r15', 'r16', 'r16vp', 'r18', 'r19', 'r20', 'r21', 'r22', 'r23', 'r24'])
 def test_value_swap_launch_is_the_non_strict_counted_seat_with_the_swap_factory(monkeypatch, release):
     seen = _launch(monkeypatch, ['--release', release, '--mode', '4p', '--games', '1'])
     bridge = seen['bridge']
@@ -428,7 +484,7 @@ def test_ladder_counting_falls_back_with_a_sanitized_reason(exc):
     assert 'payload' not in json.dumps(policy.last)
 
 
-@pytest.mark.parametrize('release', ['r14', 'r15', 'r16', 'r16vp', 'r18', 'r19', 'r20', 'r21', 'r22', 'r23'])
+@pytest.mark.parametrize('release', ['r14', 'r15', 'r16', 'r16vp', 'r18', 'r19', 'r20', 'r21', 'r22', 'r23', 'r24'])
 def test_release_is_recorded_per_game(tmp_path, monkeypatch, release):
     """Each ladder game's meta.json names the release and the counting identity (verification reads these)."""
     class Client:
@@ -459,17 +515,18 @@ def test_release_is_recorded_per_game(tmp_path, monkeypatch, release):
     meta = json.loads((tmp_path / 'g1' / 'meta.json').read_text())
     assert meta['release'] == release and meta['policy'] == 'planner_hybrid_158k_d12'
     assert meta['card_counting'] == dc.IDENTITY
-    if release in ('r15', 'r16', 'r16vp', 'r18', 'r19', 'r20', 'r21', 'r22', 'r23'):
+    if release in ('r15', 'r16', 'r16vp', 'r18', 'r19', 'r20', 'r21', 'r22', 'r23', 'r24'):
         assert meta['value_net'] == openhex_daemon.value_net(release)
         assert meta['value_net']['value_arm'] == {'r19': 't16v3', 'r20': 'c01vm', 'r21': 'c01vm',
-                                                    'r22': 'c02v', 'r23': 'c02v'}.get(release, 't15c')
-        assert meta['value_net'].get('encoder') == ('v3' if release in ('r19', 'r20', 'r21', 'r22', 'r23') else None)
+                                                    'r22': 'c02v', 'r23': 'c02v', 'r24': 'c02v'}.get(release, 't15c')
+        assert meta['value_net'].get('encoder') == ('v3' if release in ('r19', 'r20', 'r21', 'r22', 'r23', 'r24') else None)
         assert meta['value_net'].get('trade_answers') == (None if release == 'r15' else 'value')
-        assert meta['value_net'].get('placement') == ('value' if release in ('r16vp', 'r18', 'r19', 'r20', 'r21', 'r22', 'r23')
+        assert meta['value_net'].get('placement') == ('value' if release in ('r16vp', 'r18', 'r19', 'r20', 'r21', 'r22', 'r23', 'r24')
                                                          else None)
-        assert meta['value_net'].get('trade_offers') == ('value' if release in ('r18', 'r19', 'r20', 'r21', 'r22', 'r23') else None)
-        assert ('closer_dc' in meta['value_net']) == (release in ('r21', 'r22', 'r23'))
-        assert ('turn_net' in meta['value_net']) == (release == 'r23')
+        assert meta['value_net'].get('trade_offers') == ('value' if release in ('r18', 'r19', 'r20', 'r21', 'r22', 'r23', 'r24') else None)
+        assert ('closer_dc' in meta['value_net']) == (release in ('r21', 'r22', 'r23', 'r24'))
+        assert ('turn_net' in meta['value_net']) == (release in ('r23', 'r24'))
+        assert ('lookahead' in meta['value_net']) == (release == 'r24')
     else:
         assert 'value_net' not in meta
 
@@ -835,21 +892,25 @@ def test_release22_seat_constructs_and_is_release21_on_c02v():
     assert out.hexdigest() != cd.play(cd.STEM, seed, 'float64', 'C')[0]
 
 
-@pytest.mark.parametrize('release', ['r21', 'r22', 'r23'])
+@pytest.mark.parametrize('release', ['r21', 'r22', 'r23', 'r24'])
 def test_closer_release_bridge_submits_the_arm_c_arena_seats_actions(monkeypatch, release):
-    """The daemon's own bridge (non-strict ``CountedBridge`` on the r21 or r22 factory) at a local OpenHex table submits every
-    action the screened arena seat ``make_r20_closer_dc_seat`` submits, partner gates included, with no counting
+    """The daemon's own bridge (non-strict ``CountedBridge`` on the release's factory) at a local OpenHex table submits every
+    action the screened arena seat submits, partner gates included, with no counting
     fallback. The arena seat runs its declared float32 when this process binds it
     (``CATAN_ARENA_TILES_DTYPE`` and the Accelerate kernels), else float64."""
-    _closer_weights(openhex_daemon.LADDER_VALUE_SWAP[release].split('/')[1], *(['value-c02m'] if release == 'r23' else []))
+    _closer_weights(openhex_daemon.LADDER_VALUE_SWAP[release].split('/')[1], *(['value-c02m'] if release in ('r23', 'r24') else []))
     from catan_ai.arena_tiles import bound_dtype
     from scripts import r20_closer_dc as cd
     from tools.openhex import arena
     from tools.openhex.client import REFERENCE, LocalTable, SeatDriver
     if not (REFERENCE / 'openhex/engine.py').exists():
         pytest.skip('needs local OpenHex')
-    seat = 'make_r23_seat' if release == 'r23' else 'make_r20_closer_dc_seat'
-    spec = f'plugin:scripts.r20_closer_dc:{seat}:{openhex_daemon.LADDER_VALUE_SWAP[release]}'
+    seat = {'r23': 'r20_closer_dc:make_r23_seat', 'r24': 'lookahead:make_r23_look_seat'}.get(release, 'r20_closer_dc:make_r20_closer_dc_seat')
+    spec = f'plugin:scripts.{seat}:{openhex_daemon.LADDER_VALUE_SWAP[release]}'
+    if release == 'r24':
+        from scripts import lookahead as la
+        if not (la.NET.exists() and la.LIBRARY.exists()):
+            pytest.skip('needs the playout network and the built library')
     make = cd.make_closer_planner
     if bound_dtype() is None:
         monkeypatch.setattr(cd, 'make_closer_planner', lambda stem, rng, dtype=None, arm='off': make(stem, rng, 'float64', arm))

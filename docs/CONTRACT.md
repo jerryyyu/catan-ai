@@ -117,7 +117,7 @@ not changed:** the default ladder seat stays `--release r14` and `catanai-r14` k
 Releases 15–22, and adding or renaming a ladder bot needs Jerry's separate approval. Rollback is `--release r21`. Solo
 games stay on Release 13. See [Release 22](AI_POLICIES.md#release-22).
 
-**Current production release: Release 23** (owner promotion 2026-12-23 ET, on the screen PASS #663). Release 23 is Release
+Release 23 (previous production release; owner promotion 2026-12-23 ET, on the screen PASS #663). Release 23 is Release
 22 with a second value net. c02v, the plan net, still judges whole plans, discards and setup; c02m, the turn net, answers
 our trade offers, offers made to us, and the robber after a 7 (`scripts/two_nets.py`; both nets local, never committed, and
 pinned together). Against Release 22 at the 3× accel GoodSettler table on 10,240 fresh seeds × 4 rotations: 20.47% vs
@@ -127,6 +127,16 @@ served by `scripts/openhex_daemon.py --release r23` (opt-in, non-strict counted 
 not changed:** the default ladder seat stays `--release r14` and `catanai-r14` keeps playing; no bot is registered for
 Releases 15–23, and adding or renaming a ladder bot needs Jerry's separate approval. Rollback is `--release r22`. Solo
 games stay on Release 13. See [Release 23](AI_POLICIES.md#release-23).
+
+**Current production release: Release 24** (owner promotion 2026-12-23, on the screen PASS #670). Release 24 is Release 23 with look-ahead on its close
+whole-turn plans (`scripts/lookahead.py`). Against Release 23 at the 3× accel GoodSettler table on 8,704 fresh seeds × 4 rotations:
+21.48% vs 20.78%, **+0.70 pp, LCB +0.25** (bar LCB > 0 at one-sided α .05); p95 107 ms at float32; 0 rejected actions, crashes or
+truncations (verdict sha256 9dc474e7…). It is served by `scripts/openhex_daemon.py --release r24` (opt-in, non-strict counted
+bridge, float64) and needs the playout library built on the host. Nets, playout network and library sources are pinned together
+and the weights are never committed. Strength was not measured at float64, on live OpenHex or against catanrl. **The OpenHex
+ladder is not changed:** the default ladder seat stays `--release r14` and `catanai-r14` keeps playing; no bot is registered for
+Releases 15–24, and adding or renaming a ladder bot needs Jerry's separate approval. Rollback is `--release r23`. Solo games
+stay on Release 13. See [Release 24](AI_POLICIES.md#release-24).
 
 ## Previous solo default
 

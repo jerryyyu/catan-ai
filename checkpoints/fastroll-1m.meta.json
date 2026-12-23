@@ -1,0 +1,14 @@
+{
+ "what": "Playout network of Release 24 (scripts/lookahead.py): moves all four seats in the look-ahead playouts. Local, never committed.",
+ "file": "fastroll-1m.bin",
+ "sha256": "709e92cabbeeca0753f83161d17d040aa636ffc9a3cab4ff44fc3bdb6f102481",
+ "bytes": 1108668,
+ "made_by": "the from-scratch project (catan-scratch): one small network trained by self-play from random play, no imitation and no other bot in training",
+ "self_play_games": 1000000,
+ "source_file": "catan-scratch/runs/m/m-1000k.bin",
+ "engine_copied_from": "catan-scratch d4ec65edb7ec58d2c2f4e1ab2f76a566a41050c2 (native/lookahead)",
+ "kept_in": [
+  "Ultra ~/catan-rank/runs/vt-nets/",
+  "Mini ~/catan-rank/runs/vt-nets/"
+ ]
+}

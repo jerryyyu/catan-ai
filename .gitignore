@@ -18,6 +18,7 @@ src/catan_ai/_native_manifest.json
 # learned weights stay local artifacts (metadata/hashes only in git)
 checkpoints/*.npz
 checkpoints/*.pt
+checkpoints/*.bin
 *.pt
 
 # built atlas page (published as an artifact; source is docs/atlas/registry.json)
