@@ -1,15 +1,14 @@
-"""Do the playout network's favourite opening spots hold up when Release 24 plays on? The check before a net trained on
-``opening_playouts`` is used (Jerry's condition, 2026-12-23).
+"""Does look-ahead in the setup win games? One seat of ``setup_lookahead`` against three Release 24 seats, in self-play.
 
-One choice per fresh seed. Four Release 24 seats place until that choice comes up. Three judges each name a spot: the playout
-network (most wins over ``playouts`` games of the ten spots the plan net likes best), P1 and the plan net (best one step ahead, of
-all legal spots). From the same table, deck and dice each different spot is then placed and four fresh Release 24 seats play the game
-to its end. A judge's score is how often the seat that had the choice wins; two judges who agree tie on that seed.
+Four equal seats win a quarter of the games each, exactly, so the seat's win rate is compared with 25% and needs no control games.
+Every seed is played with the new seat in each of the four places. It differs from the other three in its four opening decisions
+only. The same games answer Jerry's condition on ``opening_playouts``: if a seat that places by the playouts alone does not lose
+to Release 24, the playouts' labels are good enough to learn from.
 
-This is self-play of our own seats. The games are for this check only, never for training, and are not recorded as rows.
+The playout network's own simulated wins decide nothing here. These games are for this check only, never for training.
 
-    cython_run.py -- env CATAN_TILES_ACCEL=1 python scripts/opening_duel.py --config experiments/opening-playouts-62k.json --out F.jsonl --workers 28
-    python scripts/opening_duel.py --read F.jsonl --config ... --out F.json
+    cython_run.py -- env CATAN_TILES_ACCEL=1 python scripts/opening_duel.py --config experiments/setup-lookahead-duel.json --version combined --out F.jsonl --workers 28
+    python scripts/opening_duel.py --config ... --read F1.jsonl F2.jsonl --out F.json
 """
 from __future__ import annotations
 
@@ -26,87 +25,51 @@ for _p in (ROOT, ROOT / 'src', ROOT / 'scripts'):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-import opening_playouts as ops  # noqa: E402
-
-JUDGES = ('playout network', 'P1', 'plan net')
 MAX_TURNS = 1000
 SPARE = 100          # seeds in front of the declared block, for tiny runs
-_READY = {}
 
 
-def table(seed):
-    """Four Release 24 seats, as ``lookahead.traces`` builds them."""
-    from scripts import lookahead as la
-    return [la.make_look_planner(la.STEM, random.Random(seed * 17 + i + 1), 'float32', arm='R23') for i in range(4)]
-
-
-def play_on(game, bots, until=lambda game: False):
-    from catan_ai.observation import Observation
-    while game.winner is None and game.turn < MAX_TURNS and not until(game):
-        seat = game.current
-        game.apply(seat, bots[seat].choose(Observation.for_policy(game, seat, bots[seat]), seat))
-    return game
-
-
-def placed(game, seat, spot):
-    """A copy of the table with ``spot`` taken: its own copy of the dice and the deck, so every spot meets the same luck, and
-    the history that the seats count cards from."""
-    fork = game.clone(copy_rng=True, copy_events=True)
-    fork.apply(seat, {'type': 'build_settlement', 'vertex': spot})
-    return fork
-
-
-def favourites(bot, view, steps, seed):
-    """{judge: vertex} at one settlement choice; everything read from the seat's own view."""
-    import numpy as np
-    from one_net_check import p1
-    if not _READY:
-        _READY.update(player=ops.Player(), p1=p1()[0])
-    spots = [a['vertex'] for a in view.legal_actions(view.seat)]
-    x = ops.spot_rows(view, spots)
-    plan = bot.net.inner.logits(x)
-    tops = np.argsort(-plan, kind='stable')[:ops.BEST]
-    first = _READY['player'].play(view.board, steps, [spots[i] for i in tops], ops.FIRST, ops.seed_of('duel', seed)).mean(1)
-    finals = np.argsort(-first, kind='stable')[:ops.TOP]
-    more = _READY['player'].play(view.board, steps, [spots[tops[i]] for i in finals], ops.MORE, ops.seed_of('duel again', seed)).mean(1)
-    best = finals[int(np.argmax(ops.FIRST * first[finals] + ops.MORE * more))]
-    return {'playout network': spots[tops[best]], 'P1': spots[int(np.argmax(_READY['p1'](x)))], 'plan net': spots[int(np.argmax(plan))]}
-
-
-def one_seed(seed):
+def one_game(job):
+    import time
     from catan_ai.engine import Game
     from catan_ai.observation import Observation
-    index, steps = seed % 8, []
-    game, bots = Game.new([f'value-swap-{i}' for i in range(4)], seed), table(seed)
-
-    def reached(game):
-        return game.phase == 'setup_settlement' and game.setup_index == index
-    while not reached(game):
-        seat, phase = game.current, game.phase
+    from scripts import lookahead as la, setup_lookahead as sl
+    seed, place, version, budget = job
+    game, bots, clock = Game.new([f'value-swap-{i}' for i in range(4)], seed), [], []
+    for i in range(4):
+        rng = random.Random(seed * 17 + i + 1)               # as every self-play trace of these seats
+        bots.append(sl.make_planner(la.STEM, rng, 'float32', version, budget) if i == place
+                    else la.make_look_planner(la.STEM, rng, 'float32', arm='R23'))
+    while game.winner is None and game.turn < MAX_TURNS:
+        seat, t0 = game.current, time.perf_counter()
+        setup = game.phase.startswith('setup')
         action = bots[seat].choose(Observation.for_policy(game, seat, bots[seat]), seat)
-        steps.append(action['vertex'] if phase == 'setup_settlement' else tuple(sorted(action['edge'])))
+        if setup and seat == place:
+            clock.append(round(time.perf_counter() - t0, 3))
         game.apply(seat, action)
-    seat = game.current
-    view = Observation.for_policy(game, seat, bots[seat])
-    pick = favourites(bots[seat], view, list(zip(steps[::2], steps[1::2])), seed)
-    won = {}
-    for spot in sorted(set(pick.values())):
-        fork = play_on(placed(game, seat, spot), table(seed))
-        if fork.winner is None:
-            raise ValueError(f'seed {seed}, spot {spot}: no winner after {MAX_TURNS} turns')
-        won[spot] = int(fork.winner == seat)
-    return {'seed': seed, 'choice': index, 'spots': pick, 'won': {j: won[v] for j, v in pick.items()}, 'games': len(won)}
+    if game.winner is None:
+        raise ValueError(f'seed {seed}: no winner after {MAX_TURNS} turns')
+    return {'version': version, 'seed': seed, 'place': place, 'won': int(game.winner == place), 'turns': game.turn,
+            'changed': bots[place].setup_stats['changed'], 'setup_s': clock}
 
 
-def read(np, rows, limit):
-    """The playout network's favourites against each other judge's, one choice per seed. Never rounded."""
-    out = {'choices': len(rows), 'games': sum(r['games'] for r in rows), 'wins': {j: float(np.mean([r['won'][j] for r in rows])) for j in JUDGES}}
-    for other in JUDGES[1:]:
-        d = np.array([r['won'][JUDGES[0]] - r['won'][other] for r in rows], float)
-        se = d.std(ddof=1) / len(d) ** .5
-        out[f'against {other}'] = {'gain': float(d.mean()), 'se': float(se), 'low': float(d.mean() - 1.645 * se),
-                                   'same spot': float(np.mean([r['spots'][JUDGES[0]] == r['spots'][other] for r in rows]))}
-    out['pass'] = out['against P1']['low'] > -limit
+def read(np, rows, rule):
+    """Each version's win rate against 25%, clustered by seed. Never rounded."""
+    out = {}
+    for version in rule['versions']:
+        some = [r for r in rows if r['version'] == version]
+        by_seed = np.zeros((len(some) // 4, 4))
+        seeds = {s: i for i, s in enumerate(sorted({r['seed'] for r in some}))}
+        for r in some:
+            by_seed[seeds[r['seed']], r['place']] = r['won']
+        rate = by_seed.mean(1)
+        se = rate.std(ddof=1) / len(rate) ** .5
+        gain = rate.mean() - .25
+        out[version] = {'games': len(some), 'gain over 25%': float(gain), 'se': float(se), 'low 97.5%': float(gain - 1.95996 * se),
+                        'low 95%': float(gain - 1.64485 * se), 'setup choices changed': float(np.mean([r['changed'] for r in some]) / 4),
+                        'slowest setup decision (s)': max(max(r['setup_s']) for r in some)}
+        out[version]['wins'] = out[version]['low 97.5%'] > 0
+    out['labels hold up'] = out['alone']['low 95%'] > -rule['label_limit']
     return out
 
 
@@ -115,27 +78,33 @@ def main(argv=None):
     ap.add_argument('--config', type=Path, required=True)
     ap.add_argument('--out', type=Path, required=True)
     ap.add_argument('--workers', type=int, default=1)
-    ap.add_argument('--read', type=Path)
-    ap.add_argument('--choices', type=int, help='tiny runs only: this many choices, on the 100 seeds before the declared ones')
+    ap.add_argument('--version')
+    ap.add_argument('--read', type=Path, nargs='+')
+    ap.add_argument('--tiny', type=int, help='tiny runs only: this many seeds, from the 100 before the declared ones')
     args = ap.parse_args(argv)
-    if args.choices is not None and not 1 <= args.choices <= SPARE:
-        ap.error(f'--choices takes 1 to {SPARE}: more would play declared seeds')
-    rule = json.loads(args.config.read_text())['release_check']
+    if args.tiny is not None and not 1 <= args.tiny <= SPARE:
+        ap.error(f'--tiny takes 1 to {SPARE}: more would play declared seeds')
+    rule = json.loads(args.config.read_text())
+    if bool(args.read) == bool(args.version) or args.version not in (None, *rule['versions']):
+        ap.error(f'either --read or --version, one of {rule["versions"]}')
     first, n = rule['seeds']
-    if args.choices is not None:
-        first, n = first - SPARE, args.choices
+    if args.tiny is not None:
+        first, n = first - SPARE, args.tiny
+    jobs = [(seed, place) for seed in range(first, first + n) for place in range(4)]
     if args.read:
         import numpy as np
-        rows = [json.loads(line) for line in args.read.read_text().splitlines()]
-        if sorted(r['seed'] for r in rows) != list(range(first, first + n)):
-            raise ValueError(f'{args.read}: not one row for each declared seed')
-        result = read(np, rows, rule['limit'])
+        rows = [json.loads(line) for path in args.read for line in path.read_text().splitlines()]
+        if sorted((r['version'], r['seed'], r['place']) for r in rows) != sorted((v, *j) for v in rule['versions'] for j in jobs):
+            raise ValueError('not one game for every version, declared seed and place')
+        result = read(np, rows, rule)
         args.out.write_text(json.dumps(result, indent=1))
         print(json.dumps(result, indent=1))
         return
+    from scripts import lookahead as la, opening_playouts as ops
+    la.check_release(la.STEM)
     ops.library()
     with concurrent.futures.ProcessPoolExecutor(args.workers, multiprocessing.get_context('spawn')) as pool, args.out.open('x') as f:
-        for row in pool.map(one_seed, range(first, first + n), chunksize=1):
+        for row in pool.map(one_game, [(*j, args.version, rule['budget']) for j in jobs]):
             f.write(json.dumps(row) + '\n')
             f.flush()
 

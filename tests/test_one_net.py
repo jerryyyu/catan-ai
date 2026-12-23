@@ -514,15 +514,17 @@ def test_spots_are_played_from_the_exact_setup_with_the_same_luck():
         board, again = ops.older_choice({'seed': 4242}, {'seat': seat, 'setup_index': index, 'candidates': rows})
         played = player.play(game.board, steps, spots, 6, 11)
         assert (played == player.play(board, again, spots, 6, 11)).all() and played.shape == (4, 6) and set(played.ravel()) <= {0, 1}
-        with pytest.raises(ValueError, match='illegal spot'):
+        with pytest.raises(ValueError, match='illegal option'):
             player.play(game.board, steps, [next(v for v in range(54) if v not in legal)] if index else [54], 1, 0)
         game.apply(seat, {'type': 'build_settlement', 'vertex': spots[0]})
-        edge = game.legal_actions(seat)[0]['edge']
+        roads = [tuple(a['edge']) for a in game.legal_actions(seat)]
+        assert player.play(game.board, [*steps, spots[0]], roads, 3, 11).shape == (len(roads), 3)     # roads are options, too
+        edge = roads[0]
         game.apply(seat, {'type': 'build_road', 'edge': edge})
-        steps.append((spots[0], tuple(edge)))
+        steps += [spots[0], tuple(edge)]
     with pytest.raises(ValueError, match='illegal placement'):
         player.play(game.board, steps, [0], 1, 0)                 # the setup is over
-    start = [player.play(game.board, [], [v], 200, 5).mean() for v in (steps[0][0],)]
+    start = [player.play(game.board, [], [v], 200, 5).mean() for v in (steps[0],)]
     assert 0 < start[0] < .7
 
 
@@ -560,53 +562,115 @@ def test_the_pinned_playout_sources_are_not_part_of_the_new_entry(monkeypatch):
         ops.sources()
 
 
-def test_every_judges_spot_meets_the_same_cards_and_dice():
-    import opening_duel as od
-    from catan_ai.engine import Game
-    game = Game.new(list('abcd'), 9)
-    seat, before = game.current, game.rng.getstate()
-    spots = [a['vertex'] for a in game.legal_actions(seat)][:2]
-    forks = [od.placed(game, seat, v) for v in spots]
-    assert forks[0].rng is not forks[1].rng and forks[0].deck == forks[1].deck == game.deck
-    assert [[f.rng.randint(1, 6) for _ in range(20)] for f in forks[:1]] == [[f.rng.randint(1, 6) for _ in range(20)] for f in forks[1:]]
-    assert game.rng.getstate() == before and not game.players[seat].settlements and len(forks[0].events) == len(game.events) + 1
+DUEL = ROOT / 'experiments/setup-lookahead-duel.json'
 
 
-def test_the_release_check_compares_seed_by_seed_and_declares_its_seeds():
+def test_the_duel_counts_wins_against_a_quarter_and_declares_its_seeds():
     import check_seed_blocks
     import opening_duel as od
-    rule = json.loads((ROOT / 'experiments/opening-playouts-62k.json').read_text())['release_check']
-    assert rule['limit'] == .01 and any(name == 'opening-playouts-62k.json' and lo == rule['seeds'][0]
-                                        for lo, _, name in check_seed_blocks.intervals(ROOT))
-    row = lambda a, b, c: {'won': dict(zip(od.JUDGES, (a, b, c))), 'spots': dict(zip(od.JUDGES, (1, 1 + (a != b), 3))), 'games': 2}  # noqa: E731
-    same = od.read(np, [row(1, 1, 0), row(0, 0, 1)] * 500, rule['limit'])
-    assert same['pass'] and same['against P1'] == {'gain': 0, 'se': 0, 'low': 0, 'same spot': 1} and same['against plan net']['gain'] == 0
-    assert not od.read(np, [row(0, 1, 0)] * 30 + [row(1, 1, 1)] * 970, rule['limit'])['pass']
+    rule = json.loads(DUEL.read_text())
+    assert any(name == DUEL.name and lo == rule['seeds'][0] for lo, _, name in check_seed_blocks.intervals(ROOT))
+    game = lambda version, seed, place, won: {'version': version, 'seed': seed, 'place': place, 'won': won, 'changed': 2, 'setup_s': [.5]}  # noqa: E731
+    rows = [game('alone', s, p, int(p == s % 4)) for s in range(400) for p in range(4)]                         # one in four
+    rows += [game('combined', s, p, int(p == s % 4 or (p == 0 and s % 5 == 1))) for s in range(400) for p in range(4)]
+    got = od.read(np, rows[::-1], rule)
+    assert got['alone']['gain over 25%'] == 0 and not got['alone']['wins'] and got['labels hold up']
+    assert abs(got['combined']['gain over 25%'] - .05 * .75) < 1e-12 and got['combined']['wins'] and got['combined']['setup choices changed'] == .5
+    worse = [dict(r, won=r['won'] and r['seed'] % 9 > 0) if r['version'] == 'alone' else r for r in rows]
+    assert not od.read(np, worse, rule)['labels hold up']
 
 
-def test_a_tiny_run_of_the_release_check_cannot_touch_its_declared_seeds(tmp_path, monkeypatch):
+def test_a_tiny_duel_cannot_touch_the_declared_seeds(tmp_path, monkeypatch):
     import opening_duel as od
-    config = ROOT / 'experiments/opening-playouts-62k.json'
-    first, n = json.loads(config.read_text())['release_check']['seeds']
+    from scripts import lookahead as la, opening_playouts as ops
+    first, n = json.loads(DUEL.read_text())['seeds']
     asked = []
 
     class Here(Pool):
-        def map(self, _f, seeds, chunksize):
-            asked.append(list(seeds))
+        def map(self, _f, jobs):
+            asked.append(jobs)
             return []
     monkeypatch.setattr(od.concurrent.futures, 'ProcessPoolExecutor', Here)
-    monkeypatch.setattr(od.ops, 'library', lambda: None)
-    run = lambda name, *more: od.main(['--config', str(config), '--out', str(tmp_path / name), *more])  # noqa: E731
-    for bad in ('0', '-1', '101'):
+    monkeypatch.setattr(ops, 'library', lambda: None)
+    monkeypatch.setattr(la, 'check_release', lambda stem: None)
+    run = lambda name, *more: od.main(['--config', str(DUEL), '--out', str(tmp_path / name), *more])  # noqa: E731
+    for more in (('--version', 'alone', '--tiny', '0'), ('--version', 'alone', '--tiny', '-1'), ('--version', 'alone', '--tiny', '101'),
+                 ('--read', 'x', '--tiny', '101'), (), ('--version', 'other'), ('--version', 'alone', '--read', 'x')):
         with pytest.raises(SystemExit):
-            run('bad', '--choices', bad)
-        with pytest.raises(SystemExit):
-            run('bad', '--choices', bad, '--read', 'nothing')
+            run('bad', *more)
     assert not asked and not (tmp_path / 'bad').exists()
-    run('one', '--choices', '1')
-    run('most', '--choices', '100')
-    run('all')
-    assert asked == [[first - 100], list(range(first - 100, first)), list(range(first, first + n))]
+    run('one', '--version', 'alone', '--tiny', '1')
+    run('most', '--version', 'alone', '--tiny', '100')
+    run('all', '--version', 'combined')
+    seeds = [sorted({job[0] for job in jobs}) for jobs in asked]
+    assert seeds == [[first - 100], list(range(first - 100, first)), list(range(first, first + n))]
+    assert all(len(jobs) == 4 * len(s) for jobs, s in zip(asked, seeds)) and asked[2][0] == (first, 0, 'combined', 200)
+
+
+# ------------------------------------------------------------------------------------------------ look-ahead in the setup
+def test_playouts_count_by_how_many_there_are_and_go_to_the_better_options():
+    from types import SimpleNamespace
+    from scripts import setup_lookahead as sl
+    view_of = [.30, .28, .26, .24, .22, .20, .18]
+    few = sl.scores(view_of, [1, 0, 0, 0, 2, 0, 0], [5] * 7, 'setup_settlement', 'combined')
+    many = sl.scores(view_of, [200, 0, 0, 0, 400, 0, 0], [1000] * 7, 'setup_settlement', 'combined')
+    assert max(range(7), key=few.__getitem__) == 0 and max(range(7), key=many.__getitem__) == 4        # few playouts hardly move it
+    assert sl.scores(view_of, [1, 0, 0, 0, 2, 0, 0], [5] * 7, 'setup_settlement', 'alone') == [.2, 0, 0, 0, .4, 0, 0]
+    asked = []
+
+    class Fake:
+        def play(self, _board, _placed, options, n, seed):
+            asked.append((list(options), n, seed))
+            return np.array([[o == 14] * n for o in options], np.uint8)
+    view = SimpleNamespace(seat=1, phase='setup_settlement', board=SimpleNamespace(tiles=[]))
+    for how in ('alone', 'combined'):
+        asked.clear()
+        k, wins, games = sl.look(Fake(), view, [], list(range(10, 17)), view_of, 210, how)
+        assert k == 4 and [(len(o), n) for o, n, _ in asked] == [(7, 10), (4, 17), (3, 23)] and games[4] == 50 == wins[4]
+        assert len({s for *_, s in asked}) == 3 and sum(games) <= 210 and asked[2][0][0] == 14
+
+
+@needs_nets
+def test_setup_lookahead_starts_from_release_24s_own_choice_and_reads_nothing_hidden():
+    """Release 24's choice is always the first candidate and its state is kept; the history gives the placements; another deck and
+    other hidden cards give the same decision; after the setup the seat is Release 24 move for move."""
+    import copy
+    import random
+    from catan_ai.engine import Game, Resource
+    from catan_ai.observation import Observation
+    from scripts import lookahead as la, opening_playouts as ops, setup_lookahead as sl
+    ops.build()
+    make = lambda: (sl.make_planner(la.STEM, random.Random(1), 'float64', budget=30), la.make_look_planner(la.STEM, random.Random(1), 'float64', arm='R23'))  # noqa: E731
+    new, old = make()
+    game, rng, steps = Game.new(list('abcd'), 41), random.Random(5), []
+    while game.phase.startswith('setup'):
+        seat, other = game.current, copy.deepcopy(game)
+        rng.shuffle(other.deck)
+        for s, p in enumerate(other.players):
+            if s != seat:
+                cards = [rng.choice(list(Resource)) for _ in range(sum(p.resources.values()))]
+                p.resources = {r: cards.count(r) for r in Resource}
+        view = Observation.for_policy(game, seat, new)
+        assert sl.placements(view) == steps
+        action, served = new.choose(view, seat), old.choose(view, seat)
+        assert sl.candidates(new, view, seat)[0][0] == served and new.rng.getstate() == old.rng.getstate()
+        assert action in view.legal_actions(seat) and new.choose(Observation.for_policy(other, seat, new), seat) == action
+        old.choose(view, seat)
+        steps.append(sl.option(action))
+        game.apply(seat, action)
+    assert new.setup_stats == {'looked': 32, 'changed': new.setup_stats['changed']}
+    view = Observation.for_policy(game, game.current, new)
+    broken = copy.copy(view)
+    object.__setattr__(broken, 'events', view.events[1:])
+    with pytest.raises(ValueError, match='history'):
+        sl.placements(broken)
+    (new, old), moves = make(), 0
+    while game.winner is None and moves < 150:
+        view = Observation.for_policy(game, game.current, new)
+        action = new.choose(view, game.current)
+        assert action == old.choose(view, game.current)
+        game.apply(game.current, action)
+        moves += 1
 
 
 def test_the_first_check_stops_at_its_own_95_percent_bound():

@@ -12,7 +12,7 @@ pytestmark = pytest.mark.skipif(not shutil.which('zsh') or not shutil.which('sha
 # Stands in for uv: "uv run ... python SCRIPT ARGS". run_step.py runs for real; a producer writes what it was given.
 UV = f'''#!{sys.executable}
 import json, os, pathlib, sys
-args = sys.argv[sys.argv.index('python') + 1:]
+args = sys.argv[sys.argv.index('python') + 1:]   # what follows the first python
 name, get = args[0].split('/')[-1], lambda flag: args[args.index(flag) + 1]
 if name == 'run_step.py':
     os.execv(sys.executable, [sys.executable, *args])
@@ -25,6 +25,10 @@ if name == 'value_arms.py':
 elif name == 'tiles_v3.py':
     for k in ('--npz', '--meta'):
         pathlib.Path(get(k)).write_text('exported')
+elif name == 'cython_run.py':   # ... -- env NAME=VALUE uv run ... python SCRIPT ARGS
+    os.execv(sys.executable, [sys.executable, __file__, *args[args.index('env') + 2:]])
+elif name == 'opening_duel.py':
+    pathlib.Path(get('--out')).write_text(get('--version') if '--version' in args else 'verdict')
 elif name == 'one_net_check.py':
     pathlib.Path(get('--out')).write_text(pathlib.Path(get('--turn') + '.npz').read_text())
 '''
@@ -45,7 +49,8 @@ class Bench:
         for name, text in (('uv', UV), ('pgrep', '#!/bin/sh\nexit 1\n')):
             (self.home / '.local/bin' / name).write_text(text)
             (self.home / '.local/bin' / name).chmod(0o755)
-        for name in ('scripts/one_net_ultra.sh', 'scripts/run_step.py', 'experiments/valtargets/c03.json', 'experiments/valtargets/c03o.json'):
+        for name in ('scripts/one_net_ultra.sh', 'scripts/run_step.py', 'experiments/valtargets/c03.json', 'experiments/valtargets/c03o.json',
+                     'experiments/setup-lookahead-duel.json'):
             (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / name, self.repo / name)
         for name in ('src/a', 'tools/a', 'checkpoints/a'):
@@ -114,3 +119,17 @@ def test_a_changed_turn_net_cannot_inherit_the_pairs_check(bench):
         assert code != 0 and not ran, said
         (nets / f'value-c03m.{kind}').write_text('c03m A')
     assert bench.run('check', 'open')[0] != 0                       # c03o does not exist yet
+
+
+def test_the_duel_plays_both_versions_once_and_never_beside_training(bench):
+    pgrep = bench.home / '.local/bin/pgrep'
+    pgrep.write_text('#!/bin/sh\ncase "$2" in *value_arms*opening_rows*) echo "1 python scripts/value_arms.py";; *) exit 1;; esac\n')
+    code, said, ran = bench.run('duel')
+    assert code == 1 and 'something else is live' in said and not ran
+    pgrep.write_text('#!/bin/sh\nexit 1\n')
+    code, said, ran = bench.run('duel')
+    folder = bench.runs / 'setup-lookahead-duel'
+    assert code == 0 and [(folder / f'{v}.jsonl').read_text() for v in ('alone', 'combined')] == ['alone', 'combined'], said
+    assert (folder / 'verdict.json').read_text() == 'verdict' and ran.count('opening_duel.py') == 3
+    code, said, ran = bench.run('duel')
+    assert code == 0 and 'opening_duel.py' not in ran, said

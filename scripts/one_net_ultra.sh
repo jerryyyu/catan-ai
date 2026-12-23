@@ -1,5 +1,5 @@
 #!/bin/zsh
-# The c03 nets on Ultra (experiments/valtargets/c03.json). No stage plays a game.
+# The c03 nets on Ultra (experiments/valtargets/c03.json). Only the stage duel plays games.
 #   one_net_ultra.sh HEAD rows [WORKERS]      positions inside turns from finished shards of the running batch; waits for the rest.
 #                                             Lowest priority, 2 workers beside the batch. Stop: touch OUT/STOP
 #   one_net_ultra.sh HEAD openings [WORKERS]  after the batch is sealed: opening positions, their seal and pin, and the ends of turns
@@ -9,6 +9,8 @@
 #   one_net_ultra.sh HEAD train [open]        after those two pins are committed: c03n, c03v, c03m. With "open": c03o alone, from its own plan
 #                                             (c03o.json), once that plan's four pins are committed
 #   one_net_ultra.sh HEAD check [open]        the offline limits of the one net and the refreshed pair; with "open": of c03o
+#   one_net_ultra.sh HEAD duel [WORKERS]      look-ahead in the setup against Release 24 (experiments/setup-lookahead-duel.json): self-play
+#                                             games, so never beside training or another batch
 # Every step that ends in a result goes through run_step.py. After a later commit, MADE_AT=<the commit that made it> accepts a
 # finished step; name it in the ask.
 set -euo pipefail
@@ -46,6 +48,22 @@ spots)
   [[ ! -e $spots/STOP ]] || exit 1
   step --in $older/DONE.json --out $spots/DONE.json -- $py scripts/opening_playouts.py seal --config $played --root $older --out $spots
   echo "r20_spots $(sha $spots/DONE.json)" ;;
+duel)
+  busy=$(pgrep -fl 'openhex_arena\.py|onpolicy_rows\.py|value_arms\.py|td_actions\.py|turn_rows\.py|opening_rows\.py|opening_playouts\.py' || true)
+  [[ -z "$busy" ]] || { echo "something else is live: $busy"; exit 1 }
+  duel=experiments/setup-lookahead-duel.json played=()
+  $py scripts/lookahead.py build
+  $py scripts/opening_playouts.py build
+  mkdir -p $runs/setup-lookahead-duel
+  for version in alone combined; do
+    played+=($runs/setup-lookahead-duel/$version.jsonl)
+    echo "$(date) duel $version"
+    step --in $duel checkpoints/fastroll-1m.bin checkpoints/value-c02v.npz checkpoints/value-c02m.npz --out $played[-1] -- \
+      nice $py scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 $py scripts/opening_duel.py --config $duel --version $version \
+      --out $played[-1] --workers ${3:-28}
+  done
+  step --in $duel $played --out $runs/setup-lookahead-duel/verdict.json -- $py scripts/opening_duel.py --config $duel --read $played \
+    --out $runs/setup-lookahead-duel/verdict.json ;;
 seal)
   step --in $batch/DONE.json --out $turns/DONE.json -- $py scripts/turn_rows.py seal --config $rows --root $batch --out $turns
   echo "r22_500k $(sha $batch/DONE.json)"; echo "r22_turns $(sha $turns/DONE.json)" ;;
@@ -79,5 +97,5 @@ check)
     step --in $data --out $nets/check-c03-$3.json -- $py scripts/one_net_check.py --plan $nets/value-$1 --turn $nets/value-$2 \
       --batch $batch --turns $turns --playouts $playouts $extra --out $nets/check-c03-$3.json
   done ;;
-*) echo "rows, openings, spots, seal, train or check"; exit 2 ;;
+*) echo "rows, openings, spots, duel, seal, train or check"; exit 2 ;;
 esac

@@ -1,0 +1,31 @@
+{
+ "name": "setup-lookahead-duel",
+ "kind": "self-play-check",
+ "status": "prepared, not run",
+ "declared": "2026-12-23, before any of its games and before the comparison on 4,000 older choices was read. It replaces the release_check first written in opening-playouts-62k.json, which had not been played either.",
+ "question": "Does Release 24 win more with its four opening decisions played out to the end of the game first?",
+ "seeds": [
+  37000100,
+  2500
+ ],
+ "versions": [
+  "alone",
+  "combined"
+ ],
+ "budget": 200,
+ "label_limit": 0.01,
+ "games": "2,500 seeds x 4 places x 2 versions = 20,000 games, each one new seat against three Release 24 seats. Four equal seats win 25% each, so there is no control arm.",
+ "gates": {
+  "wins": "a version is worth a screen if its win rate is above 25% at the one-sided 97.5% bound (two versions). If both are, the one with the higher win rate goes on.",
+  "labels hold up": "the version 'alone' may lose at most 1.0 percentage point to Release 24 at the one-sided 95% bound. Otherwise no net trained on opening-playouts-62k is used."
+ },
+ "size": "Standard error about 0.43 points. A true gain of 1.2 points passes 'wins' about 80% of the time; a version exactly as strong as Release 24 passes 'labels hold up' about 75% of the time.",
+ "budget_note": "200 playouts a decision, the version meant for a screen. 3,000 (about 30 s, for OpenHex) are only measured for repeatability on recorded setups (scripts/setup_lookahead.py); no game is played with them here.",
+ "limits": [
+  "All four seats are ours; GoodSettler does not play. A screen at GoodSettler tables decides.",
+  "The playouts are played by the small playout network in all four seats. Its own simulated wins decide nothing."
+ ],
+ "why_a_runner": "Needs self-play with one changed seat and no control, which the arena does not offer; the seats, engine and loop are those of the releases' own traces.",
+ "cost": "28 to 40 CPU seconds a game on a crowded Mini. Ultra: about 3.5 to 4.5 hours for all 20,000 games at 28 workers, to be timed there first on spare seeds.",
+ "before_it": "setup_lookahead.TRUST (how far the playouts' and c02v's view of an option truly differ) is a guess until measured on recorded setups; the measured values are committed before the first game of the declared seeds."
+}

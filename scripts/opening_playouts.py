@@ -78,18 +78,20 @@ class Player(la.Bridge):
 
     library = staticmethod(library)
 
-    def play(self, board, steps, spots, playouts, seed):
-        """won [spots, playouts] of the seat that places next, after ``steps``: every (vertex, edge) so far, in order."""
+    def play(self, board, placed, options, playouts, seed):
+        """won [options, playouts] of the seat that places next. ``placed``: vertex, edge, vertex, ... so far, in order. ``options``:
+        vertices, or edges if a settlement still waits for its road."""
         import numpy as np
         self.set_board(board)
         at = {tuple(sorted(e)): i for i, e in enumerate(board.edges)}
-        flat = [x for v, e in steps for x in (v, at[tuple(sorted(e))])]
-        won = np.empty((len(spots), playouts), np.uint8)
-        turns = self.library().op_play(self.handle, (C.c_int * max(1, len(flat)))(*flat), len(steps), (C.c_int * len(spots))(*spots),
-                                       len(spots), playouts, seed, won.ctypes.data)
+        code = lambda i, x: at[tuple(sorted(x))] if i % 2 else x  # noqa: E731
+        flat, chosen = [code(i, x) for i, x in enumerate(placed)], [code(len(placed), x) for x in options]
+        won = np.empty((len(chosen), playouts), np.uint8)
+        turns = self.library().op_play(self.handle, (C.c_int * max(1, len(flat)))(*flat), len(flat), (C.c_int * len(chosen))(*chosen),
+                                       len(chosen), playouts, seed, won.ctypes.data)
         if turns < 0:
-            raise ValueError(f'opening playouts: {({-1: "an illegal placement", -2: "an illegal spot", -3: "a playout without end"})[turns]} '
-                             f'after {steps}')
+            raise ValueError(f'opening playouts: {({-1: "an illegal placement", -2: "an illegal option", -3: "a playout without end"})[turns]} '
+                             f'after {placed}')
         return won
 
 
@@ -99,7 +101,7 @@ def seed_of(*what):
 
 # ------------------------------------------------------------------------------------------------ rows
 def choice(replay, index):
-    """(world before settlement ``index`` of the recorded setup, its view, the placements before it, the recorded spot)."""
+    """(the view at settlement ``index`` of the recorded setup, the placements before it, the recorded spot)."""
     import opening_rows as op
     setter = op.Setter()
     seen, take = [], setter.choose
@@ -108,12 +110,12 @@ def choice(replay, index):
         if view.phase == 'setup_settlement':
             seen.append((view, setter.queue[0]['vertex']))
         else:
-            made.append((view.pending_setup_vertex, tuple(sorted(setter.queue[0]['edge']))))
+            made.extend((view.pending_setup_vertex, tuple(sorted(setter.queue[0]['edge']))))
         return take(view, seat)
     made, setter.choose = [], choose
     op.positions(replay, setter)
     view, spot = seen[index]
-    return view, made[:index], spot
+    return view, made[:2 * index], spot
 
 
 def spot_rows(view, spots):
@@ -238,7 +240,7 @@ def older_choice(record, decision):
                 v, e = own[s].pop(0)
                 game.apply(s, {'type': 'build_settlement', 'vertex': v})
                 game.apply(s, {'type': 'build_road', 'edge': list(e)})
-                steps.append((v, e))
+                steps += [v, e]
             if np.allclose(spot_row(game, seat, first['vertex'], encode_world), x, rtol=0, atol=1e-5):    # stored to five digits
                 return board, steps
     raise ValueError(f'game {record["seed"]}, choice {index}: no setup gives the recorded rows')

@@ -30,20 +30,8 @@
  "order": [
   "1. scripts/opening_playouts.py compare on the 4,000 older choices. If the playout network's best spots win clearly less often than P1's there (upper one-sided 95% bound below 0), stop.",
   "2. The rows, and their seal.",
-  "3. Release 24 seats play the network's favourite spot against P1's from the same setups, before a net trained on these rows is used."
+  "3. Before a net trained on these rows is used: a Release 24 seat that places by these playouts alone must hold up against three Release 24 seats (setup-lookahead-duel.json, \"labels hold up\")."
  ],
- "release_check": {
-  "seeds": [
-   37000100,
-   10000
-  ],
-  "limit": 0.01,
-  "script": "scripts/opening_duel.py",
-  "written": "2026-12-23, before any game of it and before the 4,000-choice comparison was read",
-  "rule": "The playout network's favourite spots must win at most 1.0 percentage point less often than P1's when four Release 24 seats play on, at the lower one-sided 95% bound. If they do not, no net trained on these rows is used.",
-  "size": "10,000 choices, about 20,000 games. With a standard error of about 0.4 points (fewer when the two agree on the spot), a network exactly as good as P1 passes about 80% of the time.",
-  "cost": "about 22 CPU seconds a choice on the Mini, so about 2.2 hours on 28 cores of Ultra"
- },
  "pilot": {
   "result": "2026-12-23: c02v taught openings from 57,000 recorded games (1.14M rows, one pass) still picks spots that win 1.04 points less often than P1's, against 1.14 before. Reading fixed before the run: worse than 0.57 means recorded games alone do not teach ranking.",
   "limits": "One seventh of the games c03o will see; judged by the old bots' playouts."
