@@ -10,7 +10,9 @@
 #                                             (c03o.json), once that plan's four pins are committed
 #   one_net_ultra.sh HEAD check [open]        the offline limits of the one net and the refreshed pair; with "open": of c03o
 #   one_net_ultra.sh HEAD duel [WORKERS]      look-ahead in the setup against Release 24 (experiments/setup-lookahead-duel.json): self-play
-#                                             games, so never beside training or another batch
+#                                             games. May run beside training: its playouts are counted, not timed, so a shared machine
+#                                             changes the hours and not the result. Not beside other games or row making
+#   one_net_ultra.sh HEAD clock               before both, on the quiet machine: seconds per setup decision and per game, one worker
 # Every step that ends in a result goes through run_step.py. After a later commit, MADE_AT=<the commit that made it> accepts a
 # finished step; name it in the ask.
 set -euo pipefail
@@ -48,13 +50,33 @@ spots)
   [[ ! -e $spots/STOP ]] || exit 1
   step --in $older/DONE.json --out $spots/DONE.json -- $py scripts/opening_playouts.py seal --config $played --root $older --out $spots
   echo "r20_spots $(sha $spots/DONE.json)" ;;
-duel)
-  busy=$(pgrep -fl 'openhex_arena\.py|onpolicy_rows\.py|value_arms\.py|td_actions\.py|turn_rows\.py|opening_rows\.py|opening_playouts\.py' || true)
-  [[ -z "$busy" ]] || { echo "something else is live: $busy"; exit 1 }
-  duel=experiments/setup-lookahead-duel.json played=()
+clock)
+  busy=$(pgrep -fl 'openhex_arena\.py|onpolicy_rows\.py|value_arms\.py|td_actions\.py|turn_rows\.py|opening_rows\.py|opening_playouts\.py|opening_duel\.py' || true)
+  [[ -z "$busy" ]] || { echo "not a quiet machine: $busy"; exit 1 }
   $py scripts/lookahead.py build
   $py scripts/opening_playouts.py build
   mkdir -p $runs/setup-lookahead-duel
+  clock=$runs/setup-lookahead-duel/clock.$head[1,8]
+  time $py scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 $py scripts/opening_duel.py --config experiments/setup-lookahead-duel.json \
+    --version combined --tiny 5 --out $clock.jsonl
+  python3 -c "
+import json, sys
+s = sorted(x for line in open(sys.argv[1]) for x in json.loads(line)['setup_s'])
+print(f'{len(s)} setup decisions: median {s[len(s) // 2]:.2f} s, 95% under {s[int(.95 * len(s))]:.2f} s, slowest {s[-1]:.2f} s')" $clock.jsonl ;;
+duel)
+  busy=$(pgrep -fl 'openhex_arena\.py|onpolicy_rows\.py|turn_rows\.py|opening_rows\.py|opening_playouts\.py' || true)   # training may run
+  [[ -z "$busy" ]] || { echo "something else is live: $busy"; exit 1 }
+  mkdir -p $runs/setup-lookahead-duel
+  log=$runs/setup-lookahead-duel/log.txt rc=0
+  echo "DUEL START $(date) $head" >> $log
+  zsh scripts/one_net_ultra.sh $head duelling ${3:-28} || rc=$?
+  # The next run on this machine waits for one of these two lines. To stop the games, kill opening_duel.py, not this script.
+  if [[ $rc == 0 ]]; then echo "DUEL DONE $(date) rc 0" >> $log; else echo "DUEL STOPPED $(date) rc $rc" >> $log; fi
+  exit $rc ;;
+duelling)   # the work of "duel", in a process of its own so that every failure gets its line in the log
+  duel=experiments/setup-lookahead-duel.json played=()
+  $py scripts/lookahead.py build
+  $py scripts/opening_playouts.py build
   for version in alone combined; do
     played+=($runs/setup-lookahead-duel/$version.jsonl)
     echo "$(date) duel $version"
@@ -68,7 +90,7 @@ seal)
   step --in $batch/DONE.json --out $turns/DONE.json -- $py scripts/turn_rows.py seal --config $rows --root $batch --out $turns
   echo "r22_500k $(sha $batch/DONE.json)"; echo "r22_turns $(sha $turns/DONE.json)" ;;
 train)
-  busy=$(pgrep -fl 'openhex_arena\.py|onpolicy_rows\.py|value_arms\.py|td_actions\.py|turn_rows\.py' || true)   # making openings may go on
+  busy=$(pgrep -fl 'onpolicy_rows\.py|value_arms\.py|td_actions\.py|turn_rows\.py' || true)   # making openings and games may go on
   [[ -z "$busy" ]] || { echo "something else is live: $busy"; exit 1 }
   if [[ $which == open ]]; then
     plan=$plan_open arms=(c03o) data=($batch $turns $open $spots)
@@ -97,5 +119,5 @@ check)
     step --in $data --out $nets/check-c03-$3.json -- $py scripts/one_net_check.py --plan $nets/value-$1 --turn $nets/value-$2 \
       --batch $batch --turns $turns --playouts $playouts $extra --out $nets/check-c03-$3.json
   done ;;
-*) echo "rows, openings, spots, duel, seal, train or check"; exit 2 ;;
+*) echo "rows, openings, spots, clock, duel, seal, train or check"; exit 2 ;;
 esac

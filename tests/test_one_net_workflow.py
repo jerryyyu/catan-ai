@@ -28,7 +28,10 @@ elif name == 'tiles_v3.py':
 elif name == 'cython_run.py':   # ... -- env NAME=VALUE uv run ... python SCRIPT ARGS
     os.execv(sys.executable, [sys.executable, __file__, *args[args.index('env') + 2:]])
 elif name == 'opening_duel.py':
-    pathlib.Path(get('--out')).write_text(get('--version') if '--version' in args else 'verdict')
+    if os.path.exists(os.environ['HOME'] + '/break'):
+        sys.exit(3)
+    tiny = (json.dumps(dict(setup_s=[1.5, 2.5])) + '\\n') * 2
+    pathlib.Path(get('--out')).write_text(tiny if '--tiny' in args else get('--version') if '--version' in args else 'verdict')
 elif name == 'one_net_check.py':
     pathlib.Path(get('--out')).write_text(pathlib.Path(get('--turn') + '.npz').read_text())
 '''
@@ -104,6 +107,15 @@ def test_the_openings_net_is_trained_later_and_alone(bench):
     assert {p: p.read_bytes() for p in made} == made                # the first three receipts are as they were
 
 
+def test_training_may_start_beside_games_but_not_beside_other_training(bench):
+    bench.pin('c03', ('r22_500k', 'r22_turns'))
+    pgrep = bench.home / '.local/bin/pgrep'
+    for other, starts in (('value_arms', False), ('onpolicy_rows', False), ('openhex_arena', True)):
+        pgrep.write_text(f'#!/bin/sh\necho "$2" | grep -q {other} && echo "1 python scripts/{other}" || exit 1\n')
+        code, said, ran = bench.run('train')
+        assert (code == 0 and len(ran) == 6) is starts and ('else is live' in said) is not starts, said
+
+
 def test_a_changed_turn_net_cannot_inherit_the_pairs_check(bench):
     nets = bench.runs / 'vt-nets'
     for net in ('c03n', 'c03v', 'c03m'):
@@ -121,15 +133,31 @@ def test_a_changed_turn_net_cannot_inherit_the_pairs_check(bench):
     assert bench.run('check', 'open')[0] != 0                       # c03o does not exist yet
 
 
-def test_the_duel_plays_both_versions_once_and_never_beside_training(bench):
+def test_the_duel_plays_both_versions_once_beside_training_but_not_beside_other_games(bench):
     pgrep = bench.home / '.local/bin/pgrep'
-    pgrep.write_text('#!/bin/sh\ncase "$2" in *value_arms*opening_rows*) echo "1 python scripts/value_arms.py";; *) exit 1;; esac\n')
-    code, said, ran = bench.run('duel')
-    assert code == 1 and 'something else is live' in said and not ran
-    pgrep.write_text('#!/bin/sh\nexit 1\n')
-    code, said, ran = bench.run('duel')
+    live = '#!/bin/sh\necho "$2" | grep -q %s && echo "1 python scripts/%s" || exit 1\n'
+    for other in ('openhex_arena', 'onpolicy_rows', 'opening_rows'):
+        pgrep.write_text(live % (other, other))
+        code, said, ran = bench.run('duel')
+        assert code == 1 and 'something else is live' in said and not ran
+    pgrep.write_text(live % ('value_arms', 'value_arms'))
+    code, said, ran = bench.run('clock')
+    assert code == 1 and 'not a quiet machine' in said and not ran
     folder = bench.runs / 'setup-lookahead-duel'
+    assert not folder.exists()                                      # a refused start writes no line
+    (bench.home / 'break').write_text('')
+    code, said, ran = bench.run('duel')                             # training is live
+    log = (folder / 'log.txt').read_text().splitlines()
+    assert code == 3 and [line.split()[:2] for line in log] == [['DUEL', 'START'], ['DUEL', 'STOPPED']] and log[1].endswith('rc 3'), said
+    (bench.home / 'break').unlink()
+    (folder / 'alone.jsonl.step.json').unlink()
+    code, said, ran = bench.run('duel')
+    log = (folder / 'log.txt').read_text().splitlines()
+    assert [line.split()[1] for line in log[2:]] == ['START', 'DONE'] and log[3].endswith('rc 0'), said
     assert code == 0 and [(folder / f'{v}.jsonl').read_text() for v in ('alone', 'combined')] == ['alone', 'combined'], said
     assert (folder / 'verdict.json').read_text() == 'verdict' and ran.count('opening_duel.py') == 3
     code, said, ran = bench.run('duel')
     assert code == 0 and 'opening_duel.py' not in ran, said
+    pgrep.write_text('#!/bin/sh\nexit 1\n')
+    code, said, ran = bench.run('clock')
+    assert code == 0 and 'slowest 2.50 s' in said, said

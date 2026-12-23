@@ -27,5 +27,6 @@
  ],
  "why_a_runner": "Needs self-play with one changed seat and no control, which the arena does not offer; the seats, engine and loop are those of the releases' own traces.",
  "cost": "28 to 40 CPU seconds a game on a crowded Mini. Ultra: about 3.5 to 4.5 hours for all 20,000 games at 28 workers, to be timed there first on spare seeds.",
- "before_it": "setup_lookahead.TRUST (how far the playouts' and c02v's view of an option truly differ) is a guess until measured on recorded setups; the measured values are committed before the first game of the declared seeds."
+ "before_it": "setup_lookahead.TRUST (how far the playouts' and c02v's view of an option truly differ) is a guess until measured on recorded setups; the measured values are committed before the first game of the declared seeds.",
+ "where": "Ultra, once the Release 22 batch is sealed, beside the training of the c03 nets (the coordinating session, 2026-12-23). The playouts are a fixed number, so sharing the machine changes the hours and not the result. Seconds per decision are measured first on the quiet machine. If training slows by more than about 25%, fewer workers play."
 }
