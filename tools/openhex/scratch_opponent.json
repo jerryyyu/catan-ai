@@ -1,1 +1,12 @@
-{}
+{
+ "indep-v1": {
+  "what": "The from-scratch project's own recipe (its 1M network, runs/m/m-1000k.bin) trained again from random weights with seed 2. Self-play only. Never used by a release or in playouts.",
+  "commit": "704a5048b0d675fcda9f98cca81c041eacadb951",
+  "net_sha256": "aac47a92f0d7a9a82264a65cd79055fdeb5756007caa85cd905f7e0f7ab337b4",
+  "seat_sha256": "dc2ff7592e26902d39f71cc8bef48d94b12b7e5dc4030d1d446f829a672a8b49",
+  "options": "cap=6,likely=1",
+  "options_note": "at most 6 offers a turn, only offers its own network expects the partner to like, no look-ahead: the settings of its scored results",
+  "trained": "Ultra, 2026-12-23 13:16 to 13:55 ET, scripts/scratch_opponent_train.sh, seed 2, 6 threads; kept at ~/Projects/catan-scratch-table/repo/opponent-seed2/net.bin",
+  "check": "one final network against three of its own 333k: 29.15% +- 1.33 over 4,000 games; the original line took 30.5% +- 1.3"
+ }
+}

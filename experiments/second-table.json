@@ -3,8 +3,8 @@
  "name": "second-table",
  "role": "dev",
  "role_note": "'dev' is the arena's mechanism for pinned, attested float32 seats. This is a measurement: it has no gate, and nothing is accepted or rejected by it.",
- "status": "pending-pins",
- "status_note": "Becomes 'ready' when tools/openhex/scratch_opponent.json holds the trained network's hashes. The arena refuses any other status.",
+ "status": "ready",
+ "status_note": "The from-scratch opponent is trained and pinned in tools/openhex/scratch_opponent.json. Runs on Ultra after the 500k batch, on Codex's PASS. Not run.",
  "declared": "2026-12-23, before any of these games and before the from-scratch opponent was trained.",
  "question": "Do our releases' gains at the three-GoodSettler table hold against other bots, in the same order?",
  "seeds": [
