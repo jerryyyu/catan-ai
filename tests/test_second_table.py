@@ -131,6 +131,15 @@ def test_a_measurement_has_no_verdict(tmp_path, capsys):
     assert 'no gate' in capsys.readouterr().err
 
 
+def test_catanrl_times_are_summed_at_a_table_with_other_outside_bots():
+    crl = {'poll_ms': [1.0, 3.0], 'upstream_ms': [.5]}
+    rows = [{'plugin_diagnostics': {'1': crl, '2': {'runtime': {}}, '3': {'scratch': {}, 'errors': 0}}}, {}]
+    with pytest.raises(KeyError):
+        arena.external_poll_summary(rows)
+    only = [{'plugin_diagnostics': {'1': crl}}, {}]
+    assert oa.catanrl_poll_summary(rows) == arena.external_poll_summary(only) == oa.catanrl_poll_summary(only)
+
+
 # ------------------------------------------------------------------------------------------------ the reader
 RATE = {'r19': .20, 'r22': .30, 'r23': .32, 'r24': .33}
 

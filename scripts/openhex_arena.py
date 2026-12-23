@@ -992,6 +992,13 @@ def admit_only(config_path: Path) -> int:
     return 0
 
 
+def catanrl_poll_summary(rows: list[dict], summary=arena.external_poll_summary) -> dict:
+    """``arena.external_poll_summary`` over the catanrl seats only. The pinned function reads every plugin seat of a table with
+    catanrl in it and fails on one that reports no poll times (GoodSettler, the from-scratch bot), after all its games."""
+    return summary([{'plugin_diagnostics': {k: d for k, d in (r.get('plugin_diagnostics') or {}).items() if 'poll_ms' in d}}
+                    for r in rows])
+
+
 def _dispatch(parser, args) -> int:
     if args.admit_only:
         return admit_only(args.admit_only)
@@ -1063,13 +1070,14 @@ def _dispatch(parser, args) -> int:
         parser.error('--config and --out are required to run games')
     k, _, n = args.shard.partition('/')
     plain, arena.run_games = arena.run_games, arena_watch.run_games   # every arm and the canary replay
+    polls, arena.external_poll_summary = arena.external_poll_summary, catanrl_poll_summary
     try:
         return run(args.config, args.out, args.workers, (int(k), int(n)), args.matchup, args.quiet)
     except arena_watch.ArenaStalled as exc:
         print(exc, file=sys.stderr, flush=True)
         return 4
     finally:
-        arena.run_games = plain
+        arena.run_games, arena.external_poll_summary = plain, polls
 
 
 if __name__ == '__main__':
