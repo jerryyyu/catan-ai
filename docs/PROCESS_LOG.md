@@ -29,11 +29,12 @@ judge of strength, host checks before launch.
 ## 2026-12-23: one check before the ask, and a shared limit on the Mini (one-week trial, Jerry)
 
 **Why.** On #648 to #664, 2026-12-22 and the night after, Codex wrote 16 HOLDs and 17 PASSes, plus one HOLD on the
-Ultra package on #1. From the first HOLD to the next PASS took a median of 31 minutes. The 41 findings by cause:
+Ultra package on #1. From the first HOLD to the next PASS took a median of 31 minutes. The 41 findings by cause.
+The last column is an estimate from reading them (15 of 41 in all), not a replay of each mistake:
 
 | Cause | Findings | Now |
 |---|---:|---|
-| Old, changed or same-named file accepted | 9 | `run_step.py` refuses 8 where it is used; `preflight.py` flags `[ -s file ] \|\| cmd` |
+| Old, changed or same-named file accepted | 9 | `run_step.py` should refuse 8 where it is used; `preflight.py` flags `[ -s file ] \|\| cmd` |
 | Error in the logic of new code | 6 | Review |
 | Failed check or missing data does not stop the run | 5 | `preflight.py` flags 1 (a shell script without `set -euo pipefail`) |
 | Rows or games counted wrong, repeated or in both train and test | 5 | Review |

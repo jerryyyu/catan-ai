@@ -94,6 +94,7 @@ def main(argv=None) -> int:
     smoke.add_argument('--smoke', help='the real run, first step to final report, on tiny data')
     smoke.add_argument('--no-smoke', metavar='REASON')
     smoke.add_argument('--files', nargs='+', help='only read these scripts, in any repository, and report problems')
+    ap.add_argument('--slots', default='1', help='busy processes the tiny run starts at once')
     args = ap.parse_args(argv)
     if args.files:
         problems = [p for path in args.files for p in file_problems(path)]
@@ -108,12 +109,12 @@ def main(argv=None) -> int:
         problems.append('HEAD is not pushed')
     problems += [p for path in changed for p in file_problems(ROOT / path)]
     tests = tests_for(changed, {str(p.relative_to(ROOT)): p.read_text() for p in (ROOT / 'tests').glob('test_*.py')})
-    slot = [sys.executable, 'scripts/mini_slot.py', '--']
+    slot = [sys.executable, 'scripts/mini_slot.py', '-n']
     steps = [('ruff', [sys.executable, '-m', 'ruff', 'check', 'src', 'tests', 'scripts'])]
     if tests:
-        steps.append((f'{len(tests)} test files', [*slot, sys.executable, '-m', 'pytest', '-q', *tests]))
+        steps.append((f'{len(tests)} test files', [*slot, '1', '--', sys.executable, '-m', 'pytest', '-q', *tests]))
     if args.smoke:
-        steps.append(('tiny run', [*slot, 'bash', '-euo', 'pipefail', '-c', args.smoke]))
+        steps.append(('tiny run', [*slot, args.slots, '--', 'bash', '-euo', 'pipefail', '-c', args.smoke]))
     for name, command in steps:
         if problems:
             break   # cheap findings first; do not spend a slot on a branch that needs an edit

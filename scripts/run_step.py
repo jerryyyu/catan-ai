@@ -8,10 +8,12 @@ the code (committed src, scripts, tools, experiments), and the sha256 of every i
 - Finished and nothing differs: exit 0 without running. Anything differs: exit 2 and say what. Nothing is deleted.
 - An output that this tool did not make is refused. A pinned input must match before anything runs.
 - A failed command, a missing or empty output, or an input that changed during the run leaves no finished record.
-- After a crash the same step runs again, so CMD must resume or replace its own partial output.
+- Outputs are files, not folders. Each one is locked until the record is written, so two steps never share one.
+- An unfinished step is refused. Give it a new output path, or pass ``--resume`` if CMD continues from its own partial
+  files. A trainer that refuses existing files (value_arms.py after its .pt, before DONE) needs the new path.
 - One start at a time: the kernel drops the lock when the job dies, so a crash never leaves a stale claim.
 
-``--made-at COMMIT`` accepts a step finished by the code of an earlier commit. Name it in the review ask.
+``--made-at COMMIT`` accepts a completed step, never an unfinished one, made by the code of an earlier commit. Name it in the review ask.
 """
 from __future__ import annotations
 
@@ -64,45 +66,61 @@ def code(commit='HEAD') -> str:
     return hashlib.sha256(listing.stdout.encode()).hexdigest()
 
 
-def run(command, inputs, outputs, pins=None, made_at=None) -> int:
+def run(command, inputs, outputs, pins=None, made_at=None, resume=False) -> int:
     if subprocess.run(['git', 'diff', '--quiet', 'HEAD', '--', *CODE]).returncode:
         raise StepError('tracked code has uncommitted changes')
-    outputs = [str(Path(p).absolute()) for p in outputs]
-    record = Path(outputs[0] + '.step.json')
-    with claim(outputs[0] + '.step.lock') as lock:
-        def hashes():
-            return {str(Path(p).absolute()): digest(p) for p in [*inputs, *(pins or {})]}
-        want = {'command': command, 'code': code(), 'inputs': hashes(), 'outputs': outputs}
-        for path, sha in (pins or {}).items():
-            if want['inputs'][str(Path(path).absolute())] != sha:
-                raise StepError(f'{path} does not match its pin')
-        if record.exists():
-            old = json.loads(record.read_text())
-            changed = [k for k in want if old.get(k) != want[k]]
-            if changed == ['code'] and made_at and old.get('code') == code(made_at):
-                changed = []
-            if changed:
-                raise StepError(f'{record} was made with a different {", ".join(changed)}; use a new output path')
-            if old.get('done'):
-                if old['done'] != {p: digest(p) for p in outputs}:
-                    raise StepError(f'an output changed after {record} was written')
-                print(f'step already finished: {record}', flush=True)
-                return 0
-        elif any(Path(p).exists() for p in outputs):
-            raise StepError(f'an output exists without {record}; use a new output path')
+    record = Path(str(Path(outputs[0]).resolve()) + '.step.json')
+    outputs = sorted({str(Path(p).resolve()) for p in outputs})
+    if any(Path(p).is_dir() for p in outputs):
+        raise StepError('an output is a folder; name the files the step makes')
+    locks = []
+    try:
+        for path in outputs:   # every output, in one order, until the record is written
+            locks.append(claim(path + '.step.lock'))
+        return locked(command, [*inputs, *(pins or {})], outputs, record, pins or {}, made_at, resume, locks)
+    finally:
+        for lock in locks:
+            lock.close()
 
-        def write(body):
-            tmp = record.with_name(record.name + '.tmp')
-            tmp.write_text(json.dumps(body, indent=1))
-            os.replace(tmp, record)
-        write(want)
-        rc = subprocess.run(command, pass_fds=(lock.fileno(),)).returncode
-        if rc:
-            print(f'run_step: command failed (rc {rc})', file=sys.stderr)
-            return rc if rc > 0 else 128 - rc
-        if hashes() != want['inputs']:
-            raise StepError('an input changed while the step ran')
-        write({**want, 'done': {p: digest(p) for p in outputs}})
+
+def locked(command, inputs, outputs, record, pins, made_at, resume, locks) -> int:
+    def hashes():
+        return {str(Path(p).resolve()): digest(p) for p in inputs}
+    want = {'command': command, 'code': code(), 'inputs': hashes(), 'outputs': outputs}
+    for path, sha in pins.items():
+        if want['inputs'][str(Path(path).resolve())] != sha:
+            raise StepError(f'{path} does not match its pin')
+    if record.exists():
+        old = json.loads(record.read_text())
+        changed = [k for k in want if old.get(k) != want[k]]
+        if changed == ['code'] and old.get('done') and made_at and old['code'] == code(made_at):
+            changed = []
+        if changed:
+            raise StepError(f'{record} was made with a different {", ".join(changed)}; use a new output path')
+        if old.get('done'):
+            if old['done'] != {p: digest(p) for p in outputs}:
+                raise StepError(f'an output changed after {record} was written')
+            print(f'step already finished: {record}', flush=True)
+            return 0
+        if not resume:
+            raise StepError(f'{record} is unfinished; use a new output path, or --resume if the command can continue')
+    elif any(Path(p).exists() for p in outputs):
+        raise StepError(f'an output exists without {record}; use a new output path')
+
+    def write(body):
+        tmp = record.with_name(record.name + '.tmp')
+        tmp.write_text(json.dumps(body, indent=1))
+        os.replace(tmp, record)
+    write(want)
+    rc = subprocess.run(command, pass_fds=[lock.fileno() for lock in locks]).returncode
+    if rc:
+        print(f'run_step: command failed (rc {rc})', file=sys.stderr)
+        return rc if rc > 0 else 128 - rc
+    if hashes() != want['inputs']:
+        raise StepError('an input changed while the step ran')
+    if any(Path(p).is_dir() for p in outputs):
+        raise StepError('an output is a folder; name the files the step makes')
+    write({**want, 'done': {p: digest(p) for p in outputs}})
     return 0
 
 
@@ -113,12 +131,14 @@ def main(argv=None) -> int:
     ap.add_argument('--pin', action='append', default=[], metavar='FILE=SHA256')
     ap.add_argument('--out', nargs='+', action='extend', required=True)
     ap.add_argument('--made-at', metavar='COMMIT')
+    ap.add_argument('--resume', action='store_true', help='CMD can continue its own unfinished output')
     if '--' not in argv or argv[-1] == '--':
         ap.error('the command goes after --')
     cut = argv.index('--')
     args = ap.parse_args(argv[:cut])
     try:
-        return run(argv[cut + 1:], args.inputs, args.out, dict(p.rsplit('=', 1) for p in args.pin), args.made_at)
+        return run(argv[cut + 1:], args.inputs, args.out, dict(p.rsplit('=', 1) for p in args.pin), args.made_at,
+                   args.resume)
     except (StepError, OSError, ValueError) as error:
         print(f'run_step: REFUSED: {error}', file=sys.stderr)
         return 2

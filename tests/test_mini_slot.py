@@ -63,12 +63,17 @@ def test_a_killed_waiter_does_not_block_the_queue(start, tmp_path):
 
 
 def test_the_job_keeps_its_exit_code_runs_nicely_and_may_nest(start, tmp_path):
-    inner = f'{sys.executable} {SCRIPT} -n {SLOTS} -- sh -c "ps -o ni= -p $$ > nice; echo $OMP_NUM_THREADS > threads; exit 7"'
-    start.env.pop('OMP_NUM_THREADS', None)
+    inner = f'{sys.executable} {SCRIPT} -n {SLOTS} -- sh -c "ps -o ni= -p $$ > nice; echo $OMP_NUM_THREADS $NUMEXPR_NUM_THREADS > threads; exit 7"'
+    start.env.update(OMP_NUM_THREADS='8', NUMEXPR_NUM_THREADS='8')
     assert start('outer', SLOTS, inner).wait(timeout=20) == 7
     assert int((tmp_path / 'nice').read_text()) >= 15
-    assert (tmp_path / 'threads').read_text().strip() == '1'
+    assert (tmp_path / 'threads').read_text().strip() == '1 1'
 
 
 def test_too_many_workers_are_refused(start):
     assert start('huge', SLOTS + 1).wait(timeout=20) == 2
+
+
+def test_a_nested_job_cannot_take_more_than_its_parent_holds(start, tmp_path):
+    assert start('outer', 1, f'{sys.executable} {SCRIPT} -n 2 -- touch inner').wait(timeout=20) == 2
+    assert not (tmp_path / 'inner').exists()

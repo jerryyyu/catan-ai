@@ -59,6 +59,22 @@ def test_changed_code_is_refused_unless_the_earlier_commit_is_named(repo):
     assert step(repo, 'cat in > out; echo ran >> count', '--made-at', first).returncode == 0 and ran(repo) == 1
 
 
+def test_an_unfinished_step_never_crosses_a_code_change(repo):
+    first = git(repo, 'rev-parse', 'HEAD').strip()
+    shell = 'cat scripts/x.py >> out; grep -q 2 scripts/x.py'
+    assert step(repo, shell).returncode == 1
+    (repo / 'scripts/x.py').write_text('2\n')
+    commit(repo)
+    again = step(repo, shell, '--made-at', first, '--resume')
+    assert again.returncode == 2 and 'different code' in again.stderr and (repo / 'out').read_text() == '1\n'
+
+
+def test_a_folder_is_refused_as_an_output(repo):
+    (repo / 'folder').mkdir()
+    assert 'folder' in step(repo, 'true', '--out', 'folder').stderr
+    assert 'folder' in step(repo, 'cat in > out; mkdir made; cp in made', '--out', 'made').stderr
+
+
 def test_a_file_from_elsewhere_or_a_wrong_pin_is_refused(repo):
     assert step(repo, 'cat in > out', '--pin', 'in=' + '0' * 64).returncode == 2 and not (repo / 'out').exists()
     (repo / 'out').write_text('copied by hand')
@@ -74,7 +90,8 @@ def test_a_failed_or_empty_step_is_never_finished_and_can_run_again(repo):
     assert step(repo, 'echo half > out; test -e fixed').returncode == 2         # resume with changed inputs
     (repo / 'in').write_text('a')
     (repo / 'fixed').touch()
-    assert step(repo, 'echo half > out; test -e fixed').returncode == 0
+    assert 'unfinished' in step(repo, 'echo half > out; test -e fixed').stderr
+    assert step(repo, 'echo half > out; test -e fixed', '--resume').returncode == 0
     empty = [sys.executable, SCRIPT, '--out', 'none', '--', 'sh', '-c', ': > none']
     assert subprocess.run(empty, cwd=repo, capture_output=True).returncode == 2
 
@@ -92,3 +109,17 @@ def test_two_starts_cannot_both_run(repo):
     first.kill()                                                       # the job itself still runs, so still locked
     first.wait()
     assert 'already running' in step(repo).stderr
+
+
+def test_a_second_output_is_locked_too_whatever_the_order_or_spelling(repo):
+    first = subprocess.Popen([sys.executable, SCRIPT, '--out', 'a', 'shared', '--', 'sh', '-c',
+                              'echo a > a; while [ ! -e go ]; do sleep 0.05; done; echo a > shared'], cwd=repo)
+    while not (repo / 'a').exists():
+        time.sleep(0.02)
+    (repo / 'link').symlink_to(repo)
+    for outs in (['b', 'shared'], ['link/shared', 'b']):
+        second = subprocess.run([sys.executable, SCRIPT, '--out', *outs, '--', 'sh', '-c', 'echo b > b; echo b > shared'],
+                                cwd=repo, capture_output=True, text=True)
+        assert second.returncode == 2 and 'already running' in second.stderr
+    (repo / 'go').touch()
+    assert first.wait() == 0 and (repo / 'shared').read_text() == 'a\n' and not (repo / 'b').exists()

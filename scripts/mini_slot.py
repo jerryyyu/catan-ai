@@ -6,7 +6,7 @@
 
 It waits its turn, then becomes the job (exec), so signals, output and the exit code are the job's own. A slot is a
 kernel file lock: it is freed when the job ends, however it ends. It never looks at or signals any other process.
-Jobs start in the order they asked. Every start adds a line to ~/.cache/mini-slots/log.jsonl with how long it waited.
+Math libraries are held to one thread per process. Jobs start in the order they asked. Every start adds a line to ~/.cache/mini-slots/log.jsonl with how long it waited.
 """
 from __future__ import annotations
 
@@ -21,7 +21,8 @@ import time
 SLOTS = 4   # Catan alone. 6 for the whole machine once every project uses this (docs/PROCESS_LOG.md, 2026-12-23)
 NICE = 15
 FOLDER = Path(os.environ.get('MINI_SLOTS_DIR') or Path.home() / '.cache/mini-slots')
-THREADS = ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS', 'VECLIB_MAXIMUM_THREADS')
+THREADS = ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS', 'VECLIB_MAXIMUM_THREADS',
+           'NUMEXPR_NUM_THREADS')
 
 
 def try_lock(handle) -> bool:
@@ -71,7 +72,10 @@ def main(argv=None) -> int:
         ap.error('the command goes after --')
     if not 1 <= args.n <= SLOTS:
         ap.error(f'-n must be 1 to {SLOTS}; run the job with fewer workers')
-    if not os.environ.get('MINI_SLOT_HELD'):   # a job inside a slot must not wait for a second one
+    outer = os.environ.get('MINI_SLOT_HELD')   # a job inside a slot must not wait for a second one
+    if outer and args.n > int(outer):
+        ap.error(f'inside a job that holds {outer} slots; start the outer job with -n {args.n}')
+    if not outer:
         start = time.time()
         held = take(args.n)
         what = f'pid {os.getpid()} in {Path.cwd().name}: {" ".join(command)[:120]}'
@@ -84,9 +88,8 @@ def main(argv=None) -> int:
             log.write(json.dumps({'time': int(start), 'waited_s': round(time.time() - start), 'n': args.n,
                                   'folder': Path.cwd().name, 'load': round(os.getloadavg()[0], 1)}) + '\n')
         os.environ['MINI_SLOT_HELD'] = str(args.n)
-        for name in THREADS:
-            os.environ.setdefault(name, '1')
         os.nice(max(0, NICE - os.nice(0)))
+    os.environ.update(dict.fromkeys(THREADS, '1'))   # one slot is one busy thread
     try:
         os.execvp(command[0], command)
     except OSError as error:
