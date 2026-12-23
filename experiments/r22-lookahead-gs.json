@@ -1,0 +1,122 @@
+{
+ "kind": "openhex-arena",
+ "name": "r22-lookahead-gs",
+ "role": "dev",
+ "status": "ready",
+ "status_note": "Not run. Ultra, after Codex PASS and at a time the coordinator names.",
+ "declared": "2026-12-22, after the repeatability measurement below and before any game in which a look-ahead choice was played against GoodSettler",
+ "question": "Does Release 22 win more against GoodSettler when its close whole-turn plans are played on to the end of its next turn before it chooses?",
+ "seeds": [
+  33200000,
+  8192
+ ],
+ "max_actions": 5000,
+ "ladder_config": {
+  "victory_points": 10,
+  "discard_limit": 7,
+  "num_players": 4,
+  "robber_mode": "normal",
+  "dice_mode": "random"
+ },
+ "matchups": [
+  {
+   "name": "gs-r22",
+   "candidate": "plugin:scripts.r20_closer_dc:make_r20_closer_dc_seat:checkpoints/value-c02v",
+   "opponents": [
+    "plugin:tools.openhex.goodsettler_accel:make:uniform",
+    "plugin:tools.openhex.goodsettler_accel:make:uniform",
+    "plugin:tools.openhex.goodsettler_accel:make:uniform"
+   ]
+  },
+  {
+   "name": "gs-look",
+   "candidate": "plugin:scripts.lookahead:make_r22_look_seat:checkpoints/value-c02v",
+   "opponents": [
+    "plugin:tools.openhex.goodsettler_accel:make:uniform",
+    "plugin:tools.openhex.goodsettler_accel:make:uniform",
+    "plugin:tools.openhex.goodsettler_accel:make:uniform"
+   ]
+  }
+ ],
+ "gates": [
+  {
+   "field": "F-look",
+   "candidate": "gs-look",
+   "control": "gs-r22",
+   "min_point": null,
+   "min_lcb": 0.0,
+   "max_p95_ms": 2000,
+   "max_rejected": 0,
+   "alternative": 0.007,
+   "planning_sigma": 0.253,
+   "meaning": "Release 22 with look-ahead beats Release 22: one-sided 95% lower bound above 0"
+  }
+ ],
+ "analysis": {
+  "alpha": 0.05,
+  "variance_floor": 0.25
+ },
+ "multiplicity": 1,
+ "sizing": "8,192 seeds x 4 rotations. A true gain of 0.7 pp passes about 80% of the time; SD per seed 0.253, as measured in the c02v confirmation (#639). No interim look, no second screen.",
+ "next_stage": "PASS: a release candidate, for Jerry to decide. FAIL: this setting stops here.",
+ "setting": {
+  "plans": "the best plan of each first move, up to 5, within 0.15 log-odds of the served plan",
+  "playouts": 64,
+  "horizon": "the end of our next turn",
+  "judge": "c02v at that point, the real result if the game ended",
+  "weight": 0.5,
+  "rollout_players": "the from-scratch network after 1M self-play games, in all four seats",
+  "unchanged": "trades, replies, discards, the robber after a 7, setup and every rule that acts before plan search"
+ },
+ "offline": {
+  "sample": "1,289 close decisions of a live Release 22 seat in 92 games against three GoodSettlers; the rule was written after the first 5 games",
+  "same change by an independent set of playouts": "62.6% [57.2, 67.7]; the rule asked for 60%",
+  "gain of a change, measured by the other set": "+1.39 pp [+1.11, +1.68]",
+  "plans changed per game": 3.5,
+  "added time per decision, 95th percentile, busy Mini": "0.29 s"
+ },
+ "limitations": [
+  "The offline gain is measured inside the playouts, where all four seats play like the fast network. The from-scratch bot gained 11.5 points against copies of itself and 1.8 [0.15, 3.45] against GoodSettler from the same idea.",
+  "In the playouts our own seat plays on with the fast network, not with Release 22.",
+  "The plan being tested ends the turn at once: offers Release 22 would still make this turn are not played out, for any plan.",
+  "GoodSettler is the offline approximation (qualified accel build)."
+ ],
+ "tiles_dtype": "float32",
+ "tiles_accel": true,
+ "tiles_qualification": {
+  "seed": 33232768,
+  "games": 8,
+  "rule": "Both seats play 8 seeded native self-play games at float64 and float32; identical traces or admission refuses (strict, no near-tie opt-in). Seeds 33232768-33232775, right after the arena block 33200000-33232767."
+ },
+ "goodsettler_accel_runtime": {
+  "binary_sha256": "7602641203b7fe9ce372a3a79c40401eb80a80ae5f6a3f2b1f49024cb6692981",
+  "source_sha256": "1aa679051fced52b59e7b12f898f4224fca43d9b57acc29b896fc991a691b5a8",
+  "purpose": "screen",
+  "qualification": "tools/openhex/goodsettler_accel_qualified.json (PASS, verdict_sha256 278a1ce39fc1bcc8a09aaf2c0bf5980cdf1fbd829e26cee2a80c503047817f7b)",
+  "rule": "scripts/openhex_arena.admit_goodsettler_accel: argument 'uniform' only, opponents only; this process's accel runtime must report backend accel-fp32, one thread, Accelerate linked, the declared binary and source sha256 and the pinned GoodSettler source, weights and config, and the binary must have a PASS record, or admission refuses. The identity is sealed as admission.policies[<spec>].goodsettler_accel and checked at every accel position of every game (check_goodsettler_rows)."
+ },
+ "artifacts": {
+  "value_c02v": {
+   "stem": "checkpoints/value-c02v",
+   "npz_sha256": "22a49b7c466c6a291b266f43d23d0abbcbe26ab9789a10c4e6ff9f94c32dc888",
+   "meta_sha256": "fbcfd7aaa69fa93d0dba2a74177f9fac257ed75f709b2044162a4c166b9522e7"
+  },
+  "value": {
+   "stem": "checkpoints/value-t15c",
+   "npz_sha256": "e4781540472d6ea5e830e7102cd00ebe7688455c78af0157fd9269680ebee5a9",
+   "meta_sha256": "745958bcd440dd44420fc6a1c473c6c46c57ec639027918ef41413d1e0a77a96"
+  },
+  "r13": {
+   "stem": "checkpoints/u158",
+   "npz_sha256": "0f60c29f02fcf25a9c4444062bb6394ca7e14bf879ae4e3652a20c18e653c7b4",
+   "meta_sha256": "00453f286a71ed2fb2d01a4b2bac16487a4b6b763ea1414fc328ed5c0092181a"
+  }
+ },
+ "look_ahead_artifacts": {
+  "fast network": "checkpoints/fastroll-1m.bin, sha256 709e92cabbeeca0753f83161d17d040aa636ffc9a3cab4ff44fc3bdb6f102481 (local, never committed); the seat refuses any other",
+  "library": "built on the host by scripts/lookahead.py build; the seat refuses one not built from this commit's sources, and its hash is sealed at admission"
+ },
+ "power": {
+  "power": 0.8
+ }
+}

@@ -34,6 +34,7 @@ FLAGS = ('-O3', '-mcpu=native', '-ffast-math', '-std=c++17', '-shared', '-fPIC')
 TOP, GAP, WEIGHT, SIMS, HORIZON = 5, 0.15, 0.5, 64, 1      # GAP in log-odds: the prior penalty's cap, so no close plan was skipped
 ROUNDS = 1                                                 # trade rounds a seat may start per turn inside a rollout
 WIDTH = 1797
+STEM = 'checkpoints/value-c02v'                             # Release 22's value net, the only one this seat serves
 ROLL, END, ROAD, SETT, CITY, BUY, KNIGHT, RB, YOP, MONO, BANK, ROBBER, STEAL = range(13)
 MAIN = 3
 RES = ('brick', 'lumber', 'wool', 'grain', 'ore')          # the engine's order and the library's
@@ -240,6 +241,12 @@ class LookMixin:
     look_hook = None                                        # measurements only: called with every close decision
     _look_scored = _bridge = None
 
+    def admission_identity(self):
+        made = json.loads(LIBRARY.with_suffix('.json').read_text())
+        return {**super().admission_identity(), 'lookahead': {
+            'on': self.LOOK, 'playouts': self.look_sims, 'weight': self.look_weight, 'gap': GAP, 'top': TOP, 'horizon': HORIZON,
+            'trade_rounds': ROUNDS, 'fast_net_sha256': NET_SHA256, 'sources_sha256': made['sources'], 'binary_sha256': made['binary']}}
+
     def _argmax(self, scored):
         from scripts.joint_rank import adjust
         out = super()._argmax(scored)
@@ -298,6 +305,27 @@ def make_look_planner(arg, rng, dtype=None, on=True):
     rebind_choose(bot)
     bot.look_stats = {'plans': 0, 'searched': 0, 'changed': 0, 'refused_steps': 0, 'ms': []}
     return bot
+
+
+def traces(stem, seed, games, dtype):
+    """Per-game action-trace sha256 of seeded self-play of four look-ahead seats (``openhex_arena.bind_tiles``)."""
+    import random
+
+    from catan_ai.engine import Game
+    from catan_ai.observation import Observation
+    out = []
+    for s in range(seed, seed + games):
+        game = Game.new([f'value-swap-{i}' for i in range(4)], s)
+        bots = [make_look_planner(stem, random.Random(s * 17 + i + 1), dtype) for i in range(4)]
+        digest = hashlib.sha256()
+        while game.winner is None and game.turn < 1000:
+            seat = game.current
+            action = bots[seat].choose(Observation.for_policy(game, seat, bots[seat]), seat)
+            digest.update(json.dumps([seat, action], sort_keys=True).encode())
+            game.apply(seat, action)
+        digest.update(json.dumps([game.winner, game.turn]).encode())
+        out.append(digest.hexdigest())
+    return out
 
 
 def look_seat(client, color, seed, arg, counting=True, *, build_planner=make_look_planner):

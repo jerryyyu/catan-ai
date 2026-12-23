@@ -107,9 +107,12 @@ CLOSER_V3_FACTORIES = ('make_r20_closer_seat', 'make_r20_dc_seat', 'make_r20_clo
 HEAD_BEAM_MODULE = 'plugin:scripts.vpto_head_beam:'
 HEAD_BEAM_FACTORIES = ('make_r20_head_full_cal_seat', 'make_r20_head_full_raw_seat', 'make_r20_head_noprior_seat',
                        'make_r20_head_prior_cal_seat')
+# Release 22 with look-ahead on its close plans (scripts/lookahead.py): qualified on its own traces; its settings, fast
+# network and compiled library are sealed in its admission identity.
+LOOK_MODULE, LOOK_FACTORY = 'plugin:scripts.lookahead:', 'make_r22_look_seat'
 FAST_SEATS = {FAST_V3_MODULE: FAST_V3_FACTORY, RECORD_V3_MODULE: RECORD_V3_FACTORY, HEAD_V3_MODULE: HEAD_V3_FACTORY,
               TRADE_V3_MODULE: TRADE_V3_FACTORIES, HEAD_BEAM_MODULE: HEAD_BEAM_FACTORIES,
-              CLOSER_V3_MODULE: CLOSER_V3_FACTORIES}
+              CLOSER_V3_MODULE: CLOSER_V3_FACTORIES, LOOK_MODULE: LOOK_FACTORY}
 
 
 def _fast_v3(spec: str) -> bool:
@@ -157,6 +160,10 @@ def _closer_arm(spec: str) -> str | None:
     return FACTORIES[factory]
 
 
+def _look(spec: str) -> bool:
+    return spec.startswith(LOOK_MODULE)
+
+
 def _swap_seat(spec: str) -> tuple[str, str] | None:
     """(value stem, base policy) of a value-swap (or fast v3) plugin seat spec; None for any other spec."""
     if _fast_v3(spec):
@@ -171,6 +178,10 @@ def _swap_seat(spec: str) -> tuple[str, str] | None:
             allowed = SEAT_STEMS[_closer_arm(spec)]
             if stem not in allowed:
                 raise AdmissionRefused(f'{spec}: this closer/dc arm serves {allowed} only')
+        if _look(spec):
+            from scripts.lookahead import STEM
+            if stem != STEM:
+                raise AdmissionRefused(f'{spec}: the look-ahead seat serves {STEM} only')
         return stem, FACTORY_BASES['make_r16_vp_to_v3_seat']
     if not spec.startswith(SWAP_MODULE):
         return None
@@ -190,6 +201,10 @@ def _attested(policy: str):
     """The float32-attested seat of ``policy`` (an ``ours`` policy name or a value-swap seat spec)."""
     from catan_ai.arena_tiles import attest
     swap = _swap_seat(policy)
+    if swap and _look(policy):
+        import random
+        from scripts.lookahead import make_look_planner
+        return make_look_planner(swap[0], random.Random(0))   # fast attestation first
     if swap and _head_beam(policy):
         import random
         from scripts.vpto_head_beam import make_head_beam_planner
@@ -225,6 +240,9 @@ def _attested(policy: str):
 
 def _traces(policy: str, seed: int, games: int, dtype: str) -> list[str]:
     swap = _swap_seat(policy)
+    if swap and _look(policy):
+        from scripts.lookahead import traces as look_traces
+        return look_traces(swap[0], seed, games, dtype)
     if swap and _head_beam(policy):
         from scripts.vpto_head_beam import traces as head_beam_traces
         return head_beam_traces(swap[0], seed, games, dtype, *_head_beam(policy))
@@ -301,6 +319,8 @@ def near_tie(policy: str, seed: int, tolerance: float) -> dict:
     if _head_v3(policy):
         from scripts.vpto_head_prior import make_head_planner
         return probe(_swap_seat(policy)[0], seed, tolerance, make=make_head_planner)
+    if _look(policy):
+        raise AdmissionRefused('the look-ahead seat takes no near-tie opt-in')
     if _head_beam(policy):
         import functools
         from scripts.vpto_head_beam import make_head_beam_planner
@@ -389,6 +409,8 @@ def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
                 identities[policy]['head_beam'] = bot.admission_identity()['head_beam']
             if _closer_arm(policy):
                 identities[policy]['closer_dc'] = bot.admission_identity()['closer_dc']
+            if _look(policy):
+                identities[policy].update({k: bot.admission_identity()[k] for k in ('closer_dc', 'lookahead')})
         except ValueError as exc:
             environ.pop(ENV, None)
             raise AdmissionRefused(f'{policy if _swap_seat(policy) else "ours:" + policy}: {exc}') from exc
