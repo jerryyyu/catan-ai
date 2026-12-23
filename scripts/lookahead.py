@@ -208,8 +208,8 @@ def sigmoid(v):
 
 def stream(view):
     """A seed from our own cards and pieces and the turn. An offer nobody took changes none of them, so equal
-    plans are then judged from the same deals and dice. The choice before it reopens only if what we learned from the refusals
-    changes the release's own plan."""
+    plans are then judged from the same deals and dice. The choice before it can change only through what
+    the refusals tell us about the other hands."""
     me = view.players[view.seat]
     text = repr((view.seat, view.turn, sorted((r.value, n) for r, n in me.resources.items()),
                  sorted(me.development), sorted(me.roads), sorted(me.settlements), sorted(me.cities)))

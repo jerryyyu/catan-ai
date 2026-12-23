@@ -132,12 +132,13 @@ def test_an_overruled_plan_is_counted_with_the_move_played(monkeypatch):
 
 @ready
 def test_an_offer_nobody_took_does_not_reopen_the_choice(monkeypatch):
-    """Refusals change our estimate of the other hands, so Release 23's own plan can change after them. Look-ahead adds nothing."""
+    """With the same scored plans and the same estimate of the other hands, look-ahead chooses the same again. Refusals can change
+    that estimate, and then the choice may change, as it does in Release 23."""
     monkeypatch.setattr(la.LookMixin, 'look_sims', 8)
     own, look = {}, la.LookMixin._look
 
     def remember(self, view, seat, pick, scored):
-        own[seat] = pick
+        own[seat] = (pick, [(p, v) for p, v, *_ in scored], [list(p.resources.values()) for p in self._world(view).players])
         return look(self, view, seat, pick, scored)
     monkeypatch.setattr(la.LookMixin, '_look', remember)
     before, same = {}, []
@@ -155,4 +156,4 @@ def test_an_offer_nobody_took_does_not_reopen_the_choice(monkeypatch):
         before[view.seat] = (now, own.get(view.seat)) if action['type'] == 'offer_trade' else (None, None)
     for seed in range(8440, 8443):
         play(seed, watch=watch)
-    assert len(same) > 100
+    assert len(same) > 20
