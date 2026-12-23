@@ -18,7 +18,8 @@ Writes one receipt per matchup (``<out>/<matchup>.json``) and ``<out>/summary.js
 any game is unhealthy (a rejected action, bridge error, crash or failed audit), 2 on a refused pairing, merge,
 verdict or DEV admission (``tools.openhex.arena.admit``: pinned artifacts, every seat loads, declared
 power; a ``control_bank`` declaration also refuses on a bank miss, see ``scripts/control_bank.py``), 3 when an output path already exists (checked before any game; every receipt, merge and pairing is
-published exclusively through ``scripts/artifact_guard.publish``, so a retry never replaces a completed one).
+published exclusively through ``scripts/artifact_guard.publish``, so a retry never replaces a completed one), 4 when
+one game ran for 10 minutes (``ARENA STALLED`` with its seed; that arm writes no receipt).
 A config whose ``status`` is not ``ready`` is refused (declarations such as the calibration run).
 
 A DEV declaration with ``control_bank: {path, sha256, control, canary_seeds, max_screens, use}`` never plays its
@@ -40,7 +41,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'src'))
 
+from scripts import arena_watch  # noqa: E402
 from scripts.artifact_guard import publish, refuse_existing  # noqa: E402
+from tools.openhex import arena  # noqa: E402
 from tools.openhex.arena import (DEV_ROLE, SD_FLOOR, AdmissionRefused, PairingRefused, admit,  # noqa: E402
                                  load_config, merge, pair, receipt_p95, resolve_workers, row_healthy, run_matchup,
                                  verdict)
@@ -108,9 +111,12 @@ CLOSER_V3_FACTORIES = ('make_r20_closer_seat', 'make_r20_dc_seat', 'make_r20_clo
 HEAD_BEAM_MODULE = 'plugin:scripts.vpto_head_beam:'
 HEAD_BEAM_FACTORIES = ('make_r20_head_full_cal_seat', 'make_r20_head_full_raw_seat', 'make_r20_head_noprior_seat',
                        'make_r20_head_prior_cal_seat')
+# Release 22 or 23 with look-ahead on its close plans (scripts/lookahead.py): qualified on its own traces; its settings,
+# fast network and compiled library are sealed in its admission identity. {factory: closer/dc arm of the release}
+LOOK_MODULE, LOOK_FACTORIES = 'plugin:scripts.lookahead:', {'make_r22_look_seat': 'C', 'make_r23_look_seat': 'R23'}
 FAST_SEATS = {FAST_V3_MODULE: FAST_V3_FACTORY, RECORD_V3_MODULE: RECORD_V3_FACTORY, HEAD_V3_MODULE: HEAD_V3_FACTORY,
               TRADE_V3_MODULE: TRADE_V3_FACTORIES, HEAD_BEAM_MODULE: HEAD_BEAM_FACTORIES,
-              CLOSER_V3_MODULE: CLOSER_V3_FACTORIES}
+              CLOSER_V3_MODULE: CLOSER_V3_FACTORIES, LOOK_MODULE: tuple(LOOK_FACTORIES)}
 
 
 def _fast_v3(spec: str) -> bool:
@@ -158,6 +164,16 @@ def _closer_arm(spec: str) -> str | None:
     return FACTORIES[factory]
 
 
+def _look(spec: str) -> str | None:
+    """The closer/dc arm of the release a look-ahead seat is built on; None for any other spec."""
+    if not spec.startswith(LOOK_MODULE):
+        return None
+    factory = spec[len(LOOK_MODULE):].partition(':')[0]
+    if factory not in LOOK_FACTORIES:
+        raise AdmissionRefused(f'{spec}: unknown look-ahead seat')
+    return LOOK_FACTORIES[factory]
+
+
 def _swap_seat(spec: str) -> tuple[str, str] | None:
     """(value stem, base policy) of a value-swap (or fast v3) plugin seat spec; None for any other spec."""
     if _fast_v3(spec):
@@ -172,6 +188,10 @@ def _swap_seat(spec: str) -> tuple[str, str] | None:
             allowed = SEAT_STEMS[_closer_arm(spec)]
             if stem not in allowed:
                 raise AdmissionRefused(f'{spec}: this closer/dc arm serves {allowed} only')
+        if _look(spec):
+            from scripts.lookahead import STEM
+            if stem != STEM:
+                raise AdmissionRefused(f'{spec}: the look-ahead seat serves {STEM} only')
         return stem, FACTORY_BASES['make_r16_vp_to_v3_seat']
     if not spec.startswith(SWAP_MODULE):
         return None
@@ -191,6 +211,10 @@ def _attested(policy: str):
     """The float32-attested seat of ``policy`` (an ``ours`` policy name or a value-swap seat spec)."""
     from catan_ai.arena_tiles import attest
     swap = _swap_seat(policy)
+    if swap and _look(policy):
+        import random
+        from scripts.lookahead import make_look_planner
+        return make_look_planner(swap[0], random.Random(0), arm=_look(policy))   # fast attestation first
     if swap and _head_beam(policy):
         import random
         from scripts.vpto_head_beam import make_head_beam_planner
@@ -226,6 +250,9 @@ def _attested(policy: str):
 
 def _traces(policy: str, seed: int, games: int, dtype: str) -> list[str]:
     swap = _swap_seat(policy)
+    if swap and _look(policy):
+        from scripts.lookahead import traces as look_traces
+        return look_traces(swap[0], seed, games, dtype, _look(policy))
     if swap and _head_beam(policy):
         from scripts.vpto_head_beam import traces as head_beam_traces
         return head_beam_traces(swap[0], seed, games, dtype, *_head_beam(policy))
@@ -302,6 +329,8 @@ def near_tie(policy: str, seed: int, tolerance: float) -> dict:
     if _head_v3(policy):
         from scripts.vpto_head_prior import make_head_planner
         return probe(_swap_seat(policy)[0], seed, tolerance, make=make_head_planner)
+    if _look(policy):
+        raise AdmissionRefused('the look-ahead seat takes no near-tie opt-in')
     if _head_beam(policy):
         import functools
         from scripts.vpto_head_beam import make_head_beam_planner
@@ -390,9 +419,11 @@ def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
                 identities[policy]['head_beam'] = bot.admission_identity()['head_beam']
             if _closer_arm(policy):
                 identities[policy]['closer_dc'] = bot.admission_identity()['closer_dc']
-                if hasattr(bot, 'turn_net_identity'):   # Release 23's second value net is attested and sealed as well
-                    identities[policy]['two_nets'] = bot.admission_identity()['two_nets']
-                    identities[policy]['turn_net'] = bot.turn_net_identity()
+            if _look(policy):
+                identities[policy].update({k: bot.admission_identity()[k] for k in ('closer_dc', 'lookahead')})
+            if hasattr(bot, 'turn_net_identity'):   # Release 23's second value net is attested and sealed as well
+                identities[policy]['two_nets'] = bot.admission_identity()['two_nets']
+                identities[policy]['turn_net'] = bot.turn_net_identity()
         except ValueError as exc:
             environ.pop(ENV, None)
             raise AdmissionRefused(f'{policy if _swap_seat(policy) else "ours:" + policy}: {exc}') from exc
@@ -819,6 +850,7 @@ def run(config_path: Path, out: Path, workers: int, shard: tuple[int, int], only
                'matchups': {}}
     healthy = True
     for matchup in selected:
+        print(f'arena: playing {matchup["name"]}', file=sys.stderr, flush=True)
         receipt = run_matchup(config, sha, matchup, workers=workers, shard=shard, log=log, admission=admission)
         try:
             check_goodsettler_rows(receipt)
@@ -978,7 +1010,14 @@ def _dispatch(parser, args) -> int:
     if not (args.config and args.out):
         parser.error('--config and --out are required to run games')
     k, _, n = args.shard.partition('/')
-    return run(args.config, args.out, args.workers, (int(k), int(n)), args.matchup, args.quiet)
+    plain, arena.run_games = arena.run_games, arena_watch.run_games   # every arm and the canary replay
+    try:
+        return run(args.config, args.out, args.workers, (int(k), int(n)), args.matchup, args.quiet)
+    except arena_watch.ArenaStalled as exc:
+        print(exc, file=sys.stderr, flush=True)
+        return 4
+    finally:
+        arena.run_games = plain
 
 
 if __name__ == '__main__':

@@ -34,10 +34,12 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import check_seed_blocks  # noqa: E402
 import prepare_screen_clone  # noqa: E402
+import run_step  # noqa: E402
 
 REPO = 'jerryyyu/catan-ai'
 ET = ZoneInfo('America/New_York')
 UV_PYTHON = ('uv', 'run', '-q', '--group', 'native', '--with', 'numpy', '--with', 'torch==2.15.0', 'python')
+RUN_LOCK = Path.home() / '.cache/catan-screen-launch/run.lock'  # one screen at a time on a host
 ROTATIONS = 4  # the arena plays every seed in 4 seat rotations: block [s, s + 4n - 1]
 HEX40 = re.compile(r'[0-9a-f]{40}')
 # A peer arena (games or admission) or a training job on this host. Matched against full command lines; the
@@ -400,6 +402,15 @@ def cmd_guards(args) -> int:
 
 
 def cmd_run(args) -> int:
+    try:
+        lock = run_step.claim(RUN_LOCK)   # the peer and out-absent guards look before they start; two launches can both pass
+    except run_step.StepError as error:
+        raise GuardError(str(error)) from error
+    with lock:
+        return run_locked(args)
+
+
+def run_locked(args) -> int:
     launch = Launch(args)
     stop = f'QUEUE STOPPED {launch.name}'
     launch.log(f'START {launch.name}: #{args.pr} @ {args.head[:12]} {args.config} -> {args.out}, {args.workers} workers')
@@ -415,6 +426,9 @@ def cmd_run(args) -> int:
         rc = subprocess.run(cmd, cwd=launch.worktree, env=launch.env, stdout=out, stderr=err).returncode
     summary = launch.worktree / launch.out / 'summary.json'
     launch.log(f'END {launch.name} arena rc={rc} (summary.json {"present" if summary.exists() else "absent"})')
+    for line in (launch.log_dir / 'arena.err').read_text(errors='replace').splitlines():
+        if line.startswith('ARENA STALLED'):   # names the stuck seeds, never a result
+            launch.log(line)
     if not (rc == 0 or (rc == 1 and summary.exists())):
         launch.log(f'VERDICT skipped (arena rc={rc})')
         launch.log(stop)

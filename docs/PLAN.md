@@ -19,16 +19,16 @@ A frozen bot that, within 2 s per decision on one core:
 Target: first quarter of 2027. The number is deliberately unreasonable; the
 bars below are the honest steps toward it.
 
-## Next steps after Release 23 (2026-12-23)
+## Next steps after Release 24 (2026-12-23)
 
-Release 23 (Release 22 plus a turn net; [CONTRACT](CONTRACT.md), [Release 23](AI_POLICIES.md#release-23)) is the current
-production release. It wins 20.5% at the 3× accel GoodSettler table (+1.36 pp over Release 22, LCB +0.86, #663), still short
-of the 25% bar for an OpenHex upload. New candidates should use Release 23 as their control.
+Release 24 (Release 23 with look-ahead on close plans; [CONTRACT](CONTRACT.md), [Release 24](AI_POLICIES.md#release-24)) is the
+current production release. It wins 21.5% at the 3× accel GoodSettler table (+0.70 pp over Release 23, LCB +0.25, #670), still
+short of the 25% bar for an OpenHex upload. New candidates should use Release 24 as their control.
 
 1. **One net instead of two.** Train the next value net on the 500k Release 22 games, on ends of turns and on positions
    inside turns together, and replace the pair if it is not weaker.
 2. **Screens declared against an earlier release** keep their declared control: r20-vpure (#637, Release 20) and the
-   u158 ablation (#649, Release 21). Their results describe that release: test a change on Release 23 before promoting it.
+   u158 ablation (#649, Release 21). Their results describe that release: test a change on Release 24 before promoting it.
 3. **Keep u158 for now.** Release 20 without it lost 1.19 pp (LCB −1.51) and failed its −0.5 pp non-inferiority gate
    (#636). #649 asks which of its two jobs matters.
 4. **Repeat the value cycle.** Two retrains on newer on-policy games have each confirmed a gain (c01vm +0.81 pp,
