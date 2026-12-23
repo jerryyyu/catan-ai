@@ -24,6 +24,7 @@ import math
 import os
 from pathlib import Path
 import time
+import weakref
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'native' / 'lookahead'
@@ -67,7 +68,7 @@ def library():
     if _sha(NET) != NET_SHA256:
         raise RuntimeError(f'{NET}: not the pinned fast network')
     lib, p, i, u = C.CDLL(str(LIBRARY)), C.c_void_p, C.c_int, C.c_uint64
-    for name, out, args in (('la_new', p, [C.c_char_p]), ('la_topology', None, [p, p]), ('la_board', None, [p] * 6),
+    for name, out, args in (('la_new', p, [C.c_char_p]), ('la_free', None, [p]), ('la_topology', None, [p, p]), ('la_board', None, [p] * 6),
                             ('la_view', i, [p] * 4), ('la_deal', None, [p, u, p]), ('la_after', i, [p, p, i, u, p, p, i]),
                             ('la_run', i, [p, p, p, i, i, i, i, u, p, p, p])):
         f = getattr(lib, name)
@@ -89,6 +90,7 @@ class Bridge:
         self.handle = library().la_new(str(NET).encode())
         if not self.handle:
             raise RuntimeError('cannot load the fast network')
+        self.close = weakref.finalize(self, library().la_free, self.handle)    # frees once: on close() or when collected
         self.board = None
 
     def set_board(self, board):
@@ -174,6 +176,8 @@ class Bridge:
         done, fast = np.empty((sims, n), np.float32), np.empty((sims, n), np.float32)
         bad = library().la_run(self.handle, (C.c_int * max(1, len(flat)))(*flat), (C.c_int * n)(*map(len, codes)), n, sims,
                                horizon, rounds, seed, x.ctypes.data, done.ctypes.data, fast.ctypes.data)
+        if bad < 0:
+            raise RuntimeError('a playout ended without an end position')
         return x, done, fast, bad
 
 

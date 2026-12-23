@@ -169,3 +169,61 @@ def test_off_is_release_22_move_for_move(seed):
         assert json.dumps(x, sort_keys=True) == json.dumps(y, sort_keys=True)
         game.apply(s, x)
     assert sum(q.look_stats['searched'] for q in a) == 0
+
+
+def close_positions(n, seed):
+    """The first ``n`` close decisions of a native game: (game, bot, seat, plans)."""
+    found = []
+
+    def hook(game, bot, view, seat, pick, plans):
+        if len(found) < n:
+            found.append((game.clone(copy_events=True), bot, seat, [p for p, _ in plans]))
+        return pick
+    decisions(1, hook, seed=seed)
+    return found
+
+
+@ready
+def test_every_playout_has_its_own_end_position_at_any_turn():
+    """The end rows depend on this call's position and seed only, also when the game has passed turn 400."""
+    from catan_ai.observation import Observation
+    game, bot, seat, plans = close_positions(1, 8100)[0]
+
+    def play(bridge, turn, seed):
+        late = game.clone(copy_events=True)
+        for p in late.players:
+            p.development = [(c, turn if t == late.turn else t) for c, t in p.development]
+        late.turn = turn
+        view = Observation.for_policy(late, seat, bot)
+        bridge.set_view(view, bot._world(view))
+        x, done, fast, bad = bridge.run(plans, 8, seed)
+        assert not bad
+        return np.where(done[..., None] < 0, x, 0), done, fast
+    used = la.Bridge()
+    play(used, game.turn, 123)
+    for turn in (game.turn, 395, 396, 399, 400, 640):
+        got, want = play(used, turn, 456), play(la.Bridge(), turn, 456)
+        assert all(np.array_equal(a, b) for a, b in zip(got, want))
+        live = got[1] < 0
+        assert live.any() and np.allclose(got[0][live][:, 1304 + 10], min(turn + 4, 400) / 400)    # the end of our next turn
+        play(used, game.turn, 123)
+
+
+@ready
+def test_native_memory_is_released(monkeypatch):
+    import gc
+    lib, freed = la.library(), []
+    monkeypatch.setattr(la, 'library', lambda: type('Lib', (), {
+        '__getattr__': lambda s, k: (lambda h: (freed.append(h), lib.la_free(h))) if k == 'la_free' else getattr(lib, k)})())
+    one = la.Bridge()
+    one.close()
+    one.close()
+    del one
+    assert len(freed) == 1
+    made = []
+    for seed in range(8500, 8503):
+        for _, bot, _, _ in close_positions(1, seed):
+            made.append(bot._bridge.handle)
+        del bot
+        gc.collect()
+    assert len(made) == 3 and set(made) <= set(freed[1:]) and len(freed[1:]) >= len(made)

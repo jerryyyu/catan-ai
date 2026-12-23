@@ -66,14 +66,15 @@ int la_after(Look* L, const int* plan, int n, u64 seed, float* x, int* o, int ex
   for (; k < n; k++) if (!step(L->b, s, me, Act{uint8_t(plan[k] >> 16), uint8_t(plan[k] >> 8), uint8_t(plan[k])}, c)) break;
   row(*L, s, me, x); for (int v : s.hand[me]) *o++ = v; for (int v : s.dev[me]) *o++ = v; for (int v : s.devN[me]) *o++ = v; for (int v : s.hsize) *o++ = v; for (int v : s.bank) *o++ = v; for (int v : s.rlen) *o++ = v; *o++ = s.lr; *o++ = s.la; *o++ = s.robber; *o++ = s.phase; *o++ = s.winner; *o++ = s.vp(me); return k; }
 // Plays every plan ``sims`` times to the end of my next turn. x [sims][plans][1797]: rows for the judge; done [sims][plans]:
-// 1 I won, 0 another seat won, -1 judge x; fast [sims][plans]: the fast network's own value there. Returns plan steps refused.
+// 1 I won, 0 another seat won, -1 judge x; fast [sims][plans]: the fast network's own value there. The turn limit follows the
+// decision's turn, so every playout reaches that end or the game's. Returns plan steps refused, or -1 without an end position.
 int la_run(Look* L, const int* plans, const int* len, int n, int sims, int horizon, int rounds, u64 seed, float* x, float* done, float* fast) {
   Table& t = L->t; const View& w = L->w; int me = w.me, bad = 0; t.b = L->b; t.rec = false; Rng g(seed); State s0;
   for (int p = 0; p < 4; p++) { t.who[p] = Player(); t.who[p].net = &L->net; t.who[p].offerRounds = rounds; Policy& q = t.pol[p]; q.likely = true; q.b = &t.b; q.ev.n = &L->net; q.maxOffers = 3; q.eps = 0; q.ev.reset(); }
   for (int k = 0; k < sims; k++) { deal(L->b, w, s0, g); memcpy(s0.pl, L->pl, sizeof s0.pl); u64 sd = g.next(), so = g.next(), sc = g.next(); const int* pl = plans;
-    for (int i = 0; i < n; i++, x += W3, done++, fast++) { t.s = s0; t.dice = Rng(sd); Rng o(so), c(sc); t.g = &o; t.out = {}; t.ver++; t.rounds = 0; t.stopSeat = me; t.stopEnds = horizon; t.stopValue = -1; t.maxTurns = 400; t.haveEnd = false;
+    for (int i = 0; i < n; i++, x += W3, done++, fast++) { t.s = s0; t.dice = Rng(sd); Rng o(so), c(sc); t.g = &o; t.out = {}; t.ver++; t.rounds = 0; t.stopSeat = me; t.stopEnds = horizon; t.stopValue = -1; t.maxTurns = w.turn + 4 * horizon + 1; t.haveEnd = false;
       for (int j = 0; j < len[i] && t.s.phase != OVER; j++) bad += !step(t.b, t.s, me, Act{uint8_t(pl[j] >> 16), uint8_t(pl[j] >> 8), uint8_t(pl[j])}, c); pl += len[i];
       if (t.s.phase == MAIN && t.s.cur == me) t.s.apply(t.b, me, Act{A_END}); t.ver++; if (t.s.phase != OVER) t.loop();
-      if (t.s.phase == OVER) *done = *fast = t.s.winner == me; else { *done = -1; *fast = t.stopValue; row(*L, t.atEnd, me, x); } } }
+      if (t.s.phase == OVER) *done = *fast = t.s.winner == me; else { if (!t.haveEnd) return -1; *done = -1; *fast = t.stopValue; row(*L, t.atEnd, me, x); } } }
   return bad; }
 }
