@@ -87,6 +87,12 @@ def test_code_that_changes_during_the_run_is_refused(repo, change):
     assert 'done' not in json.loads((repo / 'out.step.json').read_text())
 
 
+def test_a_step_refused_before_it_starts_reserves_nothing(repo):
+    assert step(repo, 'true', '--out', 'shared', '--pin', 'in=typo').returncode == 2
+    other = [sys.executable, SCRIPT, '--out', 'b', 'shared', '--', 'sh', '-c', 'echo b > b; echo b > shared']
+    assert subprocess.run(other, cwd=repo).returncode == 0
+
+
 def test_a_folder_is_refused_as_an_output(repo):
     (repo / 'folder').mkdir()
     assert 'folder' in step(repo, 'true', '--out', 'folder').stderr

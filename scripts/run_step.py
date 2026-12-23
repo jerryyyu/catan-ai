@@ -9,7 +9,7 @@ the code (committed src, scripts, tools, experiments), and the sha256 of every i
 - An output that this tool did not make is refused. A pinned input must match before anything runs.
 - A failed command, a missing or empty output, or an input that changed during the run leaves no finished record.
 - Settings in the environment are not recorded: put them in the command (``env NAME=value CMD``).
-- Outputs are files, not folders. Each belongs to the first step that names it, also after a failure.
+- Outputs are files, not folders. Each belongs to the first step that starts with it, also after a failure.
 - An unfinished step is refused. Give it a new output path, or pass ``--resume`` if CMD continues from its own partial
   files. A trainer that refuses existing files (value_arms.py after its .pt, before DONE) needs the new path.
 - One start at a time: the kernel drops the lock when the job dies, so a crash never leaves a stale claim.
@@ -82,11 +82,6 @@ def run(command, inputs, outputs, pins=None, made_at=None, resume=False) -> int:
             lock.seek(0)
             if lock.read() not in ('', str(record)):
                 raise StepError(f'{path} belongs to another step; use a new output path')
-        for lock in locks:   # the owner stays after the lock is gone, so a retry cannot replace another step's file
-            lock.seek(0)
-            if not lock.read():
-                lock.write(str(record))
-                lock.flush()
         return locked(command, [*inputs, *(pins or {})], outputs, record, pins or {}, made_at, resume, locks)
     finally:
         for lock in locks:
@@ -121,6 +116,11 @@ def locked(command, inputs, outputs, record, pins, made_at, resume, locks) -> in
         tmp = record.with_name(record.name + '.tmp')
         tmp.write_text(json.dumps(body, indent=1))
         os.replace(tmp, record)
+    for lock in locks:   # the owner outlives the lock, so a retry cannot replace another step's file
+        lock.seek(0)
+        if not lock.read():
+            lock.write(str(record))
+            lock.flush()
     write(want)
     rc = subprocess.run(command, pass_fds=[lock.fileno() for lock in locks]).returncode
     if rc:

@@ -48,6 +48,10 @@ The last column is an estimate from reading them (15 of 41 in all), not a replay
 got 0.35 to 0.6 of a core. Adding short test jobs, 6 at once finished 4.5 a second and 10 at once 5.6, so more than 6
 mostly adds waiting. Use 6 for the whole machine once every project takes slots.
 
+**Same day, second step.** The limit is now 6 for the whole machine, to share with Sheng Ji. `--urgent REASON` skips the
+queue and is logged. `--quiet` waits for a quiet machine for a timing run, and exits without running if it never comes.
+Its default, a load under 4 for a minute, is a cautious guess and not a measurement.
+
 **Check on 2026-12-30.** Count HOLDs per PASS (was 0.94) and the median time from HOLD to PASS (was 31 minutes) on new
 run asks, and how many findings fall in rows 1, 3, 5 and 6 (was 22 of 41). Read the waits and the load in
 `~/.cache/mini-slots/log.jsonl`. Remove what did not help.
