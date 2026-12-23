@@ -561,11 +561,9 @@ def test_arms_and_factories():
 
 
 def test_arena_routes_the_closer_seats(monkeypatch):
-    from scripts import openhex_arena as oa, value_swap_seat as seat
-    new = 'checkpoints/value-c02a'   # arms D and E serve this net only, once it is pinned
-    monkeypatch.setitem(seat.PINS_V3, new, seat.PINS_V3.get(new, ('c02a', 'n', 'm', 'p')))
+    from scripts import openhex_arena as oa
     for factory, arm in cd.FACTORIES.items():
-        stem = new if arm in cd.ACTION_ARMS else STEM
+        stem = 'checkpoints/value-c02v' if arm in cd.ACTION_ARMS else STEM
         spec = f'plugin:scripts.r20_closer_dc:{factory}:{stem}'
         assert oa._fast_v3(spec) and oa._closer_arm(spec) == arm and oa._trade_rules(spec) is None
         assert oa._swap_seat(spec)[0] == stem

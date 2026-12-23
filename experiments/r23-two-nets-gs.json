@@ -1,0 +1,155 @@
+{
+  "kind": "openhex-arena",
+  "name": "r23-two-nets-gs",
+  "role": "dev",
+  "status": "ready",
+  "status_note": "Not run. Ultra only, as a pause in the 500k batch, after Codex PASS and at a time the coordinator names.",
+  "declared": "2026-12-22, after the offline results of the every-action net were known and before any game of either arm",
+  "question": "Does Release 22 win more when a second value net, trained on every action, scores its offers and replies, and when that net also chooses the robber after a 7?",
+  "seeds": [
+    33050000,
+    10240
+  ],
+  "max_actions": 5000,
+  "ladder_config": {
+    "victory_points": 10,
+    "discard_limit": 7,
+    "num_players": 4,
+    "robber_mode": "normal",
+    "dice_mode": "random"
+  },
+  "matchups": [
+    {
+      "name": "gs-r22",
+      "candidate": "plugin:scripts.r20_closer_dc:make_r20_closer_dc_seat:checkpoints/value-c02v",
+      "opponents": [
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform"
+      ]
+    },
+    {
+      "name": "gs-trades",
+      "candidate": "plugin:scripts.r20_closer_dc:make_r23_actions_seat:checkpoints/value-c02v",
+      "opponents": [
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform"
+      ]
+    },
+    {
+      "name": "gs-trades-robber",
+      "candidate": "plugin:scripts.r20_closer_dc:make_r23_actions_robber_seat:checkpoints/value-c02v",
+      "opponents": [
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform"
+      ]
+    }
+  ],
+  "gates": [
+    {
+      "field": "F-trades",
+      "candidate": "gs-trades",
+      "control": "gs-r22",
+      "min_point": null,
+      "min_lcb": 0.0,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.007,
+      "planning_sigma": 0.25,
+      "meaning": "offers and replies scored by the every-action net beat Release 22: one-sided LCB > 0"
+    },
+    {
+      "field": "F-both",
+      "candidate": "gs-trades-robber",
+      "control": "gs-r22",
+      "min_point": null,
+      "min_lcb": 0.0,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.007,
+      "planning_sigma": 0.25,
+      "meaning": "the same, with that net also choosing the robber after a 7, beats Release 22: one-sided LCB > 0"
+    }
+  ],
+  "analysis": {
+    "alpha": 0.025,
+    "variance_floor": 0.25
+  },
+  "multiplicity": 2,
+  "reported": [
+    {
+      "field": "F-robber",
+      "candidate": "gs-trades-robber",
+      "control": "gs-trades"
+    }
+  ],
+  "sizing": "10,240 seeds x 4 rotations: a true +0.7 pp passes about 81% of the time in each gate at one-sided alpha .025. No interim look, no re-screen.",
+  "next_stage": "Any arm that passes is a release candidate; if both pass, the one with more wins. If neither passes, this net stops here.",
+  "prior_evidence": {
+    "#466 (value-heuristics-r16-dev), disclosed": "a value-net robber on Release 16 (net t15c, rows posed as the end of a turn, our P(win) minus the best rival's) against catanrl tables: -0.12 pp, LCB -1.21, FAIL. This arm differs in the net, the rows, the rule (our P(win) only) and the table."
+  },
+  "offline": {
+    "end-of-turn check of #662": "FAIL: +0.00064 loss, upper bound 0.00089, bar 0.0003. The net never scores an end of a turn here.",
+    "inside turns, 1,000 held-out games": "-0.0038 [-0.0051, -0.0025]; -0.0031 after best offsets",
+    "250 public ladder games": "-0.0065 [-0.0088, -0.0043]; -0.0040 after best offsets"
+  },
+  "limitations": [
+    "The offline results do not show that changed choices are better, only that positions are read better.",
+    "One training seed.",
+    "GoodSettler is the offline approximation (qualified accel build).",
+    "Most of the robber arm's change is a value net instead of the hand-written rule: c02v itself would differ from that rule on 70% of hexes."
+  ],
+  "tiles_dtype": "float32",
+  "tiles_accel": true,
+  "tiles_qualification": {
+    "seed": 33090960,
+    "games": 8,
+    "rule": "Matched control before any game (scripts/openhex_arena.bind_tiles, run by admission and --admit-only): both Release 21 seats (make_r20_closer_dc_seat on checkpoints/value-c02v and value-c01vm, r20_closer_dc.traces arm C) play 8 seeded native self-play games under float64 NumPy and float32 Accelerate; identical traces or admission refuses (strict: no near-tie opt-in). Each is then built float32 and attested and sealed into admission.tiles. Seeds 27031488-27031495: adjacent to and disjoint from the arena block."
+  },
+  "goodsettler_accel_runtime": {
+    "binary_sha256": "7602641203b7fe9ce372a3a79c40401eb80a80ae5f6a3f2b1f49024cb6692981",
+    "source_sha256": "1aa679051fced52b59e7b12f898f4224fca43d9b57acc29b896fc991a691b5a8",
+    "purpose": "screen",
+    "qualification": "tools/openhex/goodsettler_accel_qualified.json (PASS, verdict_sha256 278a1ce39fc1bcc8a09aaf2c0bf5980cdf1fbd829e26cee2a80c503047817f7b)",
+    "rule": "scripts/openhex_arena.admit_goodsettler_accel: argument 'uniform' only, opponents only; this process's accel runtime must report backend accel-fp32, one thread, Accelerate linked, the declared binary and source sha256 and the pinned GoodSettler source, weights and config, and the binary must have a PASS record, or admission refuses. The identity is sealed as admission.policies[<spec>].goodsettler_accel and checked at every accel position of every game (check_goodsettler_rows)."
+  },
+  "artifacts": {
+    "value_c02v": {
+      "stem": "checkpoints/value-c02v",
+      "npz_sha256": "22a49b7c466c6a291b266f43d23d0abbcbe26ab9789a10c4e6ff9f94c32dc888",
+      "meta_sha256": "fbcfd7aaa69fa93d0dba2a74177f9fac257ed75f709b2044162a4c166b9522e7"
+    },
+    "value": {
+      "stem": "checkpoints/value-t15c",
+      "npz_sha256": "e4781540472d6ea5e830e7102cd00ebe7688455c78af0157fd9269680ebee5a9",
+      "meta_sha256": "745958bcd440dd44420fc6a1c473c6c46c57ec639027918ef41413d1e0a77a96"
+    },
+    "r13": {
+      "stem": "checkpoints/u158",
+      "npz_sha256": "0f60c29f02fcf25a9c4444062bb6394ca7e14bf879ae4e3652a20c18e653c7b4",
+      "meta_sha256": "00453f286a71ed2fb2d01a4b2bac16487a4b6b763ea1414fc328ed5c0092181a"
+    },
+    "value_c02m": {
+      "stem": "checkpoints/value-c02m",
+      "npz_sha256": "1591cc83fd8748b49a37c0a12b3daaef5d59dd8d6f8e7694e08909a32cd87416",
+      "meta_sha256": "57dbf33a5c45c6e57d69de35bb3c66e65f1a8d117ed4c08951125684affb603b",
+      "pt_sha256": "8628cc0684a115ac87bbc790bbdd36e3f4447acce5e700811ab049a19be787b0"
+    }
+  },
+  "power": {
+    "power": 0.65,
+    "joint_pass_probability": 0.6541,
+    "gates": {
+      "F-trades": {
+        "pass_probability": 0.8088,
+        "point_threshold": 0.00484
+      },
+      "F-both": {
+        "pass_probability": 0.8088,
+        "point_threshold": 0.00484
+      }
+    }
+  }
+}

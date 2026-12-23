@@ -1,5 +1,5 @@
-"""Release 22 on a net trained on every action (scripts/r23_actions.py): same game when the net learned nothing new, the
-right moment in every row, and the robber rule."""
+"""Release 22 with a second value net for decisions inside a turn (scripts/r23_actions.py): the same game when that net
+learned nothing new, which net scores what at which moment, and the robber rule."""
 import json
 from pathlib import Path
 import random
@@ -26,34 +26,57 @@ def untrained(tmp_path, monkeypatch):
     torch = pytest.importorskip('torch')
     import joint_pv as jp
     import td_actions as td
-    from scripts import value_swap_seat as seat
     phase, offer = tp.columns()
     varied = np.zeros(jp.V3_WIDTH, bool)
     varied[[*phase.values(), *range(offer.start, offer.stop)]] = True
     torch.save({'served_sha256': td.pinned(ROOT / C02V), 'net': jp.make_net(torch, str(ROOT / C02V)).state_dict(), 'varied': torch.from_numpy(varied)},
                tmp_path / 'net.pt')
     td.export(SimpleNamespace(run=tmp_path, served=str(ROOT / C02V), out=tmp_path, name='c02a', unchecked=True))
-    stem = str(tmp_path / 'value-c02a')
-    meta = json.loads(Path(f'{stem}.meta.json').read_text())
+    use_middle(monkeypatch, tmp_path / 'value-c02a')
+    return str(tmp_path / 'value-c02a')
+
+
+def use_middle(monkeypatch, stem):
     import hashlib
-    monkeypatch.setitem(seat.PINS_V3, stem, ('c02a', meta['npz_sha256'],
-                                             hashlib.sha256(Path(f'{stem}.meta.json').read_bytes()).hexdigest(),
-                                             meta['pt_sha256']))
-    return stem
+    monkeypatch.setattr(r23, 'MIDDLE', str(stem))
+    monkeypatch.setattr(r23, 'MIDDLE_PINS', tuple(hashlib.sha256(Path(f'{stem}.{k}').read_bytes()).hexdigest()
+                                                  for k in ('npz', 'meta.json')))
+    r23.middle_net.cache_clear()
 
 
 @needs_nets
-def test_an_untrained_net_plays_release_22s_game_and_writes_true_moments(untrained, monkeypatch):
-    seen, real = {}, tp.pose
-
-    def spy(rows, code):
-        seen[code] = seen.get(code, 0) + len(rows)
-        return real(rows, code)
+def test_an_untrained_second_net_plays_release_22s_game(untrained, monkeypatch):
+    """And it is really asked: offers and replies at their true moment, with every seat's moment named; nothing else."""
+    scored, real = {'middle': 0, 'c02v': 0}, {}
     want = cd.play(C02V, 28499200, 'float64', 'C')[0]
-    monkeypatch.setattr(tp, 'pose', spy)
-    got, bots = cd.play(untrained, 28499200, 'float64', 'D')
+    from tiles_value_v3 import TilesValueNetV3
+    middle = r23.middle_net('float64')
+    phase, _ = tp.columns()
+    seen = set()
+
+    def spy(self, rows):
+        x = np.asarray(rows)
+        scored['middle' if self is middle else 'c02v'] += len(x)
+        if self is middle:
+            seen.update(tuple(p for p, c in phase.items() if row[c]) for row in x)
+        else:
+            assert (x[:, phase['actions']] == 1).all() and not x[:, phase['trade_response']].any()
+        return real['logits'](self, rows)
+    real['logits'] = TilesValueNetV3.logits
+    monkeypatch.setattr(TilesValueNetV3, 'logits', spy)
+    got, bots = cd.play(C02V, 28499200, 'float64', 'D')
     assert got == want
-    assert {tp.ACT, tp.WAIT} <= seen.keys() and all(b.actions_stats['robber'] == 0 for b in bots)
+    assert seen == {tp.ACT, tp.WAIT} and scored['middle'] > 100 and scored['c02v'] > 100
+    assert all(b.actions_stats['robber'] == 0 for b in bots)
+
+
+@needs_nets
+def test_other_weights_are_refused_as_the_second_net(untrained, monkeypatch):
+    monkeypatch.setattr(r23, 'MIDDLE_PINS', ('0' * 64, r23.MIDDLE_PINS[1]))
+    r23.middle_net.cache_clear()
+    with pytest.raises(ValueError, match='not the pinned'):
+        cd.make_closer_planner(C02V, random.Random(0), 'float64', 'D')
+    r23.middle_net.cache_clear()
 
 
 @needs_nets
@@ -82,6 +105,7 @@ def test_posing_reaches_the_named_seats_only_and_ends():
     class Base:
         def __init__(self):
             self.view, self.rows = SimpleNamespace(seat=0), lambda x: np.full((1, 1797), 7.)
+            self.inner = 'c02v'
 
         @contextmanager
         def seat_rows(self, seat):
@@ -106,6 +130,13 @@ def test_posing_reaches_the_named_seats_only_and_ends():
             with net.posing({}):
                 pass
     assert net.rows is plain
+    net.middle = 'mid-turn net'                            # two nets: it scores inside, and only named seats
+    with net.posing({0: tp.ACT}):
+        assert net.inner == 'mid-turn net'
+        with pytest.raises(RuntimeError, match='no moment'):
+            with net.seat_rows(1):
+                pass
+    assert net.inner == 'c02v' and net.rows is plain
 
 
 class _Planner:
@@ -182,21 +213,22 @@ def test_the_robber_takes_the_best_choice_and_keeps_denial(monkeypatch):
 
 @needs_nets
 def test_the_robber_arm_plays_whole_legal_games(untrained):
-    trace, bots = cd.play(untrained, 28499201, 'float64', 'E')
+    trace, bots = cd.play(C02V, 28499201, 'float64', 'E')
     assert sum(b.actions_stats['robber'] for b in bots) > 0
 
 
-def test_the_screen_separates_the_net_from_the_robber_and_cannot_run_unpinned():
-    from scripts import openhex_arena as oa, value_swap_seat as seat
+def test_the_screen_names_the_seats_it_means():
+    from scripts import openhex_arena as oa
     from tools.openhex.arena import check_power
-    config = json.loads((ROOT / 'experiments/r23-actions-gs.json').read_text())
+    config = json.loads((ROOT / 'experiments/r23-two-nets-gs.json').read_text())
     arms = {m['name']: m['candidate'] for m in config['matchups']}
-    flags = {name: (cd.ARMS[oa._closer_arm(s)], cd.ACTION_ARMS.get(oa._closer_arm(s), ())) for name, s in arms.items()}
+    assert {n: oa._swap_seat(s)[0] for n, s in arms.items()} == dict.fromkeys(arms, C02V)
+    flags = {n: (cd.ARMS[oa._closer_arm(s)], cd.ACTION_ARMS.get(oa._closer_arm(s), ())) for n, s in arms.items()}
     rules = cd.ARMS['C']
-    assert flags == {'gs-r22': (rules, ()), 'gs-net': (rules, ('phase',)), 'gs-net-robber': (rules, ('phase', 'robber'))}
-    assert [(g['candidate'], g['control']) for g in config['gates']] == [('gs-net', 'gs-r22'), ('gs-net-robber', 'gs-net')]
+    assert flags == {'gs-r22': (rules, ()), 'gs-trades': (rules, ('trades',)), 'gs-trades-robber': (rules, ('trades', 'robber'))}
+    assert [(g['candidate'], g['control']) for g in config['gates']] == [('gs-trades', 'gs-r22'), ('gs-trades-robber', 'gs-r22')]
     assert all(g['pass_probability'] >= .8 for g in check_power(config)['gates'].values())
-    if 'checkpoints/value-c02a' not in seat.PINS_V3:
-        assert config['status'] == 'pending-pins'
-        with pytest.raises(oa.AdmissionRefused):
-            oa._swap_seat(arms['gs-net'])
+    pins = config['artifacts']['value_c02m']
+    assert (pins['npz_sha256'], pins['meta_sha256']) == r23.MIDDLE_PINS and pins['stem'] == r23.MIDDLE
+    meta = json.loads((ROOT / f'{r23.MIDDLE}.meta.json').read_text())
+    assert meta['npz_sha256'] == pins['npz_sha256'] and 'inside a turn only' in meta['role']

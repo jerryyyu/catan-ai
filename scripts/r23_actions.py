@@ -1,17 +1,20 @@
-"""Release 22 with a value net trained on every action (``td_actions``), and the robber after a 7 chosen by that net.
+"""Release 22 with two value nets: c02v for whole plans, as today, and an every-action net for offers and replies.
 
-    plugin:scripts.r20_closer_dc:make_r23_actions_seat:STEM          arm D: ``phase``
-    plugin:scripts.r20_closer_dc:make_r23_actions_robber_seat:STEM   arm E: ``phase`` and ``robber``
+    plugin:scripts.r20_closer_dc:make_r23_actions_seat:checkpoints/value-c02v          arm D: ``trades``
+    plugin:scripts.r20_closer_dc:make_r23_actions_robber_seat:checkpoints/value-c02v   arm E: ``trades`` and ``robber``
 
-``phase``: the decisions Release 22 already scores inside a turn write the true moment instead of the end of our turn
-(``turn_phase``). Nothing else changes: same candidates, rules, denial, closer, plan search.
+The every-action net (``MIDDLE``, from ``td_actions``) reads positions inside turns better than c02v and ends of turns
+slightly worse (#662), so it scores only decisions taken inside a turn, each row at its true moment (``turn_phase``):
 
     our offers          our rows ACT, a recipient's rows WAIT
     replies             our rows WAIT, the proposer's rows ACT
-    discards            ROBBER when the 7 was ours (we move it next), else WAIT
 
-``robber``: after a 7 (not a knight plan the search is following), every legal hex and victim is scored by the net: our
-P(win) with the robber there and one card taken, averaged over the victim's counted hand; our rows ACT. Highest wins;
+Plan search, discards, placement and every rule stay on c02v, unchanged. The two nets' values never meet in one
+comparison: an offer or a reply is judged against "no trade" scored in the same block by the same net, and an offer is
+only looked for once plan search has chosen to end the turn, a fixed order that compares no values.
+
+``robber``: after a 7 (not a knight plan the search is following), every legal hex and victim is scored by the same net:
+our P(win) with the robber there and one card taken, averaged over the victim's counted hand; our rows ACT. Highest wins;
 ties keep the lower hex, then the lower victim. Release 22 uses its hand-written position score, ours minus a share of
 the strongest rival's. Leader denial stays: while some rival is a threat (``r20_closer_dc.threat``), only choices that
 block or rob a threat are considered, if there are any. #466 tried a value-net robber on Release 16 with another rule
@@ -28,9 +31,26 @@ for _p in (ROOT, ROOT / 'src', ROOT / 'scripts'):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from scripts.turn_phase import ACT, ROBBER, WAIT, posed_net_class  # noqa: E402
+from scripts.turn_phase import ACT, WAIT, posed_net_class  # noqa: E402
 
-IDENTITY = 'r23-actions-v1'
+IDENTITY = 'r23-two-nets-v1'
+MIDDLE = 'checkpoints/value-c02m'
+# npz and meta sha256 of the every-action net; it is no full value net, so it is not in value_swap_seat.PINS_V3
+MIDDLE_PINS = ('1591cc83fd8748b49a37c0a12b3daaef5d59dd8d6f8e7694e08909a32cd87416',
+               '57dbf33a5c45c6e57d69de35bb3c66e65f1a8d117ed4c08951125684affb603b')
+
+
+@lru_cache(maxsize=4)
+def middle_net(dtype):
+    """The pinned every-action net at ``dtype``, on the same kernel as the seat's own net."""
+    import hashlib
+    from scripts.vpto_perf_v3 import global_forward
+    from tiles_value_v3 import TilesValueNetV3
+    npz, meta = ((ROOT / f'{MIDDLE}.{kind}').read_bytes() for kind in ('npz', 'meta.json'))
+    if (hashlib.sha256(npz).hexdigest(), hashlib.sha256(meta).hexdigest()) != MIDDLE_PINS:
+        raise ValueError(f'{MIDDLE}: not the pinned every-action net')
+    net = TilesValueNetV3(str(ROOT / MIDDLE), dtype=dtype, _meta_bytes=meta, _npz_bytes=npz)
+    return global_forward(net) if dtype == 'float32' else net
 
 
 def robber_options(planner, view, seat):
@@ -77,20 +97,17 @@ class ActionsMixin:
     ACTIONS: frozenset = frozenset()
 
     def admission_identity(self):
-        return {**super().admission_identity(), 'actions': f'{IDENTITY}: {"+".join(sorted(self.ACTIONS)) or "off"}'}
+        return {**super().admission_identity(), 'actions': f'{IDENTITY}: {"+".join(sorted(self.ACTIONS)) or "off"}, {MIDDLE} {MIDDLE_PINS[0][:16]}'}
 
     def ranked_offers(self, view, seat):
-        if 'phase' not in self.ACTIONS:
+        if 'trades' not in self.ACTIONS:
             return super().ranked_offers(view, seat)
         with self.net.posing({s: ACT if s == seat else WAIT for s in range(4)}):
             return super().ranked_offers(view, seat)
 
     def choose(self, view, seat):
-        if 'phase' in self.ACTIONS and view.phase == 'trade_response' and view.trade_offer is not None:
+        if 'trades' in self.ACTIONS and view.phase == 'trade_response' and view.trade_offer is not None:
             with self.net.posing({seat: WAIT, view.trade_offer['owner']: ACT}):
-                return super().choose(view, seat)
-        if 'phase' in self.ACTIONS and view.phase == 'discard':
-            with self.net.posing({seat: ROBBER if view.turn % 4 == seat else WAIT}):
                 return super().choose(view, seat)
         followed = self.dev_stats['d2_followed']
         action = super().choose(view, seat)
@@ -109,10 +126,13 @@ def actions_class(base, flags):
     return type(f'Actions_{"_".join(flags)}_{base.__name__}', (ActionsMixin, base), {'ACTIONS': frozenset(flags)})
 
 
-def attach(bot, flags):
+def attach(bot, flags, attested=False):
     """Recompose a built arm C planner in place (``r20_closer_dc.make_closer_planner``)."""
     from scripts.vpto_trade_rules import rebind_choose
     bot.net.__class__ = posed_net_class(type(bot.net))
+    bot.net.middle = middle_net(bot.net.dtype_name)
+    if attested and bot.net.middle._native_engine is None:
+        raise ValueError('the every-action net must run on the same native kernel as the seat')
     bot.__class__ = actions_class(type(bot), tuple(flags))
     bot.actions_stats = {'robber': 0, 'robber_changed': 0}
     return rebind_choose(bot)
