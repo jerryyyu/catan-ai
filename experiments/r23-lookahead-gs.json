@@ -7,7 +7,7 @@
  "declared": "2026-12-23. Written while #664 ran; the fixes and this wording were added after it was stopped. No look-ahead result has been seen",
  "question": "Does Release 23 win more against GoodSettler when its close whole-turn plans are played on to the end of its next turn before it chooses?",
  "seeds": [
-  33300000,
+  36000000,
   8704
  ],
  "max_actions": 5000,
@@ -85,9 +85,9 @@
  "tiles_dtype": "float32",
  "tiles_accel": true,
  "tiles_qualification": {
-  "seed": 33334816,
+  "seed": 36034816,
   "games": 8,
-  "rule": "Both seats play 8 seeded native self-play games at float64 and float32; identical traces or admission refuses (strict, no near-tie opt-in). Seeds 33334816-33334823, right after the arena block 33300000-33334815."
+  "rule": "Both seats play 8 seeded native self-play games at float64 and float32; identical traces or admission refuses (strict, no near-tie opt-in). Seeds 36034816-36034823, right after the arena block 36000000-36034815."
  },
  "goodsettler_accel_runtime": {
   "binary_sha256": "7602641203b7fe9ce372a3a79c40401eb80a80ae5f6a3f2b1f49024cb6692981",
