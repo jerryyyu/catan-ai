@@ -57,11 +57,11 @@ def _project(net, x, key, sep='.'):
     return result.reshape(*x.shape[:2], result.shape[-1])
 
 
-def _dense(net, x, *, compact=False):
+def _dense(net, x, *, compact=False, softmax=None):
     h = np.concatenate([net._lin(x[:, net.tidx], 'tile'), net._lin(x[:, net.pidx], 'player'),
                         net._lin(x[:, net.gidx], 'glob')[:, None]], axis=1)
     h += net.embed
-    last = _encode(net, h, compact=compact)
+    last = _encode(net, h, compact=compact, softmax=softmax)
     return net._lin(net._ln(last, 'norm'), 'head')[:, 0]
 
 
@@ -89,7 +89,7 @@ def _shared(net, x):
     return net._lin(net._ln(last, 'norm'), 'head')[:, 0]
 
 
-def _encode(net, h, *, compact=False, first=None):
+def _encode(net, h, *, compact=False, first=None, softmax=None):
     n, tokens, _ = h.shape
     for i in range(LAYERS):
         p = f'encoder.layers.{i}'
@@ -101,10 +101,13 @@ def _encode(net, h, *, compact=False, first=None):
             qkv = _project(net, norm, p + '.self_attn.in_proj', '_')
         q, k, v = qkv.reshape(n, tokens, 3, HEADS, D // HEADS).transpose(2, 0, 3, 1, 4)
         s = q[:, :, -width:] @ k.swapaxes(-1, -2)
-        s /= net._sqrt_hd
-        s -= s.max(-1, keepdims=True)
-        np.exp(s, out=s)
-        s /= s.sum(-1, keepdims=True)
+        if softmax is None:
+            s /= net._sqrt_hd
+            s -= s.max(-1, keepdims=True)
+            np.exp(s, out=s)
+            s /= s.sum(-1, keepdims=True)
+        else:
+            softmax(s, net._sqrt_hd)
         a = (s @ v).transpose(0, 2, 1, 3).reshape(n, width, D)
         if compact and i == LAYERS - 1 and n > 1:
             # The head sees only this token. Group global rows across the
