@@ -270,6 +270,22 @@ def test_one_stuck_game_stops_the_arm_while_others_still_finish(tmp_path, monkey
             os.kill(int(pid.name[4:]), 0)
 
 
+def test_a_stall_leaves_other_processes_of_the_caller_alone(tmp_path, monkeypatch):
+    import multiprocessing
+    import time
+    tasks = _fake_games(tmp_path, monkeypatch, 'time.sleep(60)')
+    other = multiprocessing.get_context('spawn').Process(target=time.sleep, args=(1,))
+
+    def stalled(*args):
+        other.start()
+        raise arena_watch.ArenaStalled('x')
+    monkeypatch.setattr(arena_watch, '_watch', stalled)
+    with pytest.raises(arena_watch.ArenaStalled):
+        arena_watch.run_games(tasks, 2)
+    other.join()
+    assert other.exitcode == 0
+
+
 def test_slow_games_are_not_a_stall_and_keep_their_order(tmp_path, monkeypatch, capfd):
     tasks = _fake_games(tmp_path, monkeypatch, 'time.sleep(0.5 if rotation else 0)\nreturn (seed, rotation), []\n')
     assert [row for row, _ in arena_watch.run_games(tasks, 4)] == [t[:2] for t in tasks]

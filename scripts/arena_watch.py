@@ -56,7 +56,6 @@ def run_games(tasks, workers):
         context = multiprocessing.get_context('spawn')
         with single_thread_blas(workers), \
                 concurrent.futures.ProcessPoolExecutor(max_workers=workers, mp_context=context) as pool:
-            others = set(multiprocessing.active_children())
             try:
                 futures = [pool.submit(arena._task, task) for task in tasks]
                 _watch(futures, tasks, workers)
@@ -65,7 +64,8 @@ def run_games(tasks, workers):
                         future.result()
                 return [future.result() for future in futures]
             except BaseException:
-                for worker in set(multiprocessing.active_children()) - others:
+                # Only this pool's workers. ``kill_workers`` is new in Python 3.14; the project supports 3.11.
+                for worker in list((pool._processes or {}).values()):
                     worker.kill()   # the pool sees it, fails what is left and closes
                 raise
     finally:
