@@ -13,7 +13,9 @@
 #      file AND this declaration's workload (split, exact shard names, selected seat, declaration digest):
 #      then exit 0 without playing; a malformed or broken seal refuses (exit 2, nothing deleted);
 #   4. the pinned weights the generator loads match their pins (value_swap_seat.verify, u158 meta);
-#   5. the producer through scripts/cython_run.py with CATAN_TILES_ACCEL=1 (bind_tiles qualifies float32 first).
+#   5. a native-recorder declaration first passes scripts/recorder_check.py on this host (plain and native recorders give
+#      identical data; both speeds logged). It runs at every start; any difference exits 5 and nothing is generated;
+#   6. the producer through scripts/cython_run.py with CATAN_TILES_ACCEL=1 (bind_tiles qualifies float32 first).
 #
 # Other declarations and hosts (experiments/value-data-r19-500k.json: search recording, two hosts):
 #   GEN_CONFIG=experiments/value-data-r19-500k.json GEN_HOST=ultra GEN_WORKERS=28 GEN_STEM=checkpoints/value-t16v3 \
@@ -68,6 +70,13 @@ assert hashlib.sha256(open('checkpoints/u158.npz', 'rb').read()).hexdigest() == 
 print('weights ok')"
 
 export CATAN_TILES_ACCEL=1
+if grep -q '"record_rows"' "$CONFIG"; then
+  log "recorder check: plain against native on this host"
+  "${PYRUN[@]}" scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 "${PYRUN[@]}" scripts/recorder_check.py \
+    --config "$CONFIG" --host "$GEN_HOST" --workers "$WORKERS" --out "$OUT.recorder-check" \
+    || { log "refusing: the recorder check did not pass; no batch game was played"; exit 5; }
+  if [[ -e $OUT/HOLD ]]; then log "held during the recorder check: rm $OUT/HOLD to resume"; exit 4; fi
+fi
 log "session start"
 rc=0
 CATAN_TILES_ACCEL=1 "${PYRUN[@]}" scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 "${PYRUN[@]}" \
