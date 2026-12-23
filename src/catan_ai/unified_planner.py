@@ -220,11 +220,65 @@ class UnifiedPlanner(ParameterPlanner):
         if rb >= 1 and rl >= 1:
             roads = node.roads
             if roads is None:
-                roads = []
-                for edge in node.state._legal_roads(seat):
-                    child = node.state.clone()
-                    child.apply_trusted(seat, {'type': 'build_road', 'edge': list(edge)})
-                    roads.append(self._seat_hand_parts(child, seat))
+                state = node.state
+                legal_roads = state._legal_roads(seat)
+                if not legal_roads:
+                    roads = []
+                else:
+                    players = state.players
+                    player = players[seat]
+                    holder = state.longest_road_holder
+                    occupied = state.occupied()
+                    fresh = [
+                        longest_road(p.roads, {v for v, owner in occupied.items() if owner != s})
+                        for s, p in enumerate(players)
+                    ]
+                    node_parts = node.parts
+                    fast_ok = (
+                        node_parts is not None
+                        and award_holder(fresh, 5, holder) == holder
+                        and player.longest_road_award == (seat == holder)
+                    )
+                    seat_blocked = {v for v, owner in occupied.items() if owner != seat} if fast_ok else None
+                    w3 = self.weights[3]
+                    use_race = getattr(self, 'race', False)
+                    best_const = None
+                    by_key = {}
+                    for edge in legal_roads:
+                        if not fast_ok:
+                            child = state.clone()
+                            child.apply_trusted(seat, {'type': 'build_road', 'edge': list(edge)})
+                            rp, rc = self._seat_hand_parts(child, seat)
+                        else:
+                            player.roads.add(edge)
+                            try:
+                                post = list(fresh)
+                                post[seat] = longest_road(player.roads, seat_blocked)
+                                flipped = award_holder(post, 5, holder) != holder
+                                if not flipped:
+                                    t3 = w3 * self._geometry(state, seat)
+                                    race_bonus = self._race_value(state, seat) if use_race else 0.0
+                                    rp = (node_parts[0], t3, node_parts[2], node_parts[3], node_parts[4], race_bonus)
+                                    rc = None
+                            finally:
+                                player.roads.remove(edge)
+                            if flipped:
+                                child = state.clone()
+                                child.apply_trusted(seat, {'type': 'build_road', 'edge': list(edge)})
+                                rp, rc = self._seat_hand_parts(child, seat)
+                        # Collapse dominated road options: with identical (p01, t4, t5, k_bonus, race_bonus),
+                        # IEEE-754 addition is monotonic in t3, so only the max-t3 road can win for any hand.
+                        if rp is None:
+                            if best_const is None or rc > best_const:
+                                best_const = rc
+                        else:
+                            key = (rp[0], rp[2], rp[3], rp[4], rp[5])
+                            prev = by_key.get(key)
+                            if prev is None or rp[1] > prev[1]:
+                                by_key[key] = rp
+                    roads = [(rp, None) for rp in by_key.values()]
+                    if best_const is not None:
+                        roads.append((None, best_const))
                 node.roads = roads
             rb1, rl1 = rb - 1, rl - 1
             for r_parts, r_const in roads:
@@ -256,11 +310,24 @@ class UnifiedPlanner(ParameterPlanner):
             cities = node.cities
             if cities is None:
                 cities = []
-                for vertex in node.settlements:
-                    child = node.state.clone()
-                    child.apply_trusted(seat, {'type': 'build_city', 'vertex': vertex})
-                    cp, cc = self._seat_hand_parts(child, seat)
-                    cities.append(_PlanNode(child, seat, cp, cc) if depth == 0 else (cp, cc))
+                state = node.state
+                if depth == 0:
+                    for vertex in node.settlements:
+                        child = state.clone(copy_seats=(seat,))
+                        child.apply_trusted(seat, {'type': 'build_city', 'vertex': vertex})
+                        cp, cc = self._seat_hand_parts(child, seat)
+                        cities.append(_PlanNode(child, seat, cp, cc))
+                else:
+                    player = state.players[seat]
+                    for vertex in node.settlements:
+                        player.settlements.remove(vertex)
+                        player.cities.add(vertex)
+                        try:
+                            cp, cc = self._seat_hand_parts(state, seat)
+                        finally:
+                            player.cities.remove(vertex)
+                            player.settlements.add(vertex)
+                        cities.append((cp, cc))
                 node.cities = cities
             rg2, ro3 = rg - 2, ro - 3
             if depth == 0:
@@ -557,12 +624,28 @@ class SharedScorePlanner(UnifiedPlanner):
     def _race_value(self, game, seat):
         player, points = game.players[seat], self.weights[0]
         bonus = 0.
-        if game.longest_road_holder != seat and len(player.roads) < 15:
-            lengths = self._road_lengths(game)
-            holder = game.longest_road_holder
-            gap = (5 if holder is None else lengths[holder] + 1) - lengths[seat]
-            if 1 <= gap <= 3:
-                bonus += 2 * points * RACE_DISCOUNT ** gap
+        holder = game.longest_road_holder
+        if holder != seat and len(player.roads) < 15:
+            if holder is not None or len(player.roads) >= 2:
+                players = game.players
+                seat_blocked = set()
+                for s, p in enumerate(players):
+                    if s != seat:
+                        seat_blocked.update(p.settlements)
+                        seat_blocked.update(p.cities)
+                seat_len = longest_road(player.roads, seat_blocked)
+                if holder is None:
+                    target = 5
+                else:
+                    holder_blocked = set()
+                    for s, p in enumerate(players):
+                        if s != holder:
+                            holder_blocked.update(p.settlements)
+                            holder_blocked.update(p.cities)
+                    target = longest_road(players[holder].roads, holder_blocked) + 1
+                gap = target - seat_len
+                if 1 <= gap <= 3:
+                    bonus += 2 * points * RACE_DISCOUNT ** gap
         if game.largest_army_holder != seat:
             holder = game.largest_army_holder
             gap = (3 if holder is None else game.players[holder].knights + 1) - player.knights

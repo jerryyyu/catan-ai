@@ -22,12 +22,124 @@ import math
 from pathlib import Path
 
 from .encoding import encode_world, encode_world_purchase_variants
+from .engine import RESOURCES
 from .tactical import public_projection
 from .turn_encoder import TurnRootEncoder
 from .unified_planner import AcceptanceOfferPlanner
 
 DECK_PRIOR = (('knight', 14), ('victory_point', 5), ('road_building', 2), ('year_of_plenty', 2), ('monopoly', 2))
 REPLACEABLE = ('build_city', 'build_settlement', 'build_road', 'bank_trade', 'buy_development', 'end_turn', 'offer_trade')
+_STR_RESOURCE = {r.value: r for r in RESOURCES}
+_BIT = tuple(int(1) << i for i in range(64))
+
+
+def _action_key(action):
+    kind = action['type']
+    n = len(action)
+    if n == 1:
+        return (kind,)
+    if n == 2:
+        if 'vertex' in action:
+            return (kind, 'vertex', action['vertex'])
+        if 'edge' in action:
+            e = action['edge']
+            return (kind, 'edge', e[0], e[1])
+        if 'card' in action:
+            return (kind, 'card', action['card'])
+    if kind == 'bank_trade' and n == 3:
+        return ('bank_trade', action['give'], action['receive'])
+    return json.dumps(action, sort_keys=True)
+
+
+def _is_legal_action(world, seat, action):
+    """Exact single-action equivalent of ``action in world.legal_actions(seat)``."""
+    if world.winner is not None or seat != world.current:
+        return False
+    phase = world.phase
+    kind = action.get('type')
+    if kind == 'build_city':
+        if phase != 'actions' or len(action) != 2 or 'vertex' not in action:
+            return False
+        p = world.players[seat]
+        return p.can_afford('city') and len(p.cities) < 4 and action['vertex'] in p.settlements
+    if kind == 'build_settlement':
+        if phase == 'setup_settlement':
+            return action in world.legal_actions(seat)
+        if phase != 'actions' or len(action) != 2 or 'vertex' not in action:
+            return False
+        p = world.players[seat]
+        if not p.can_afford('settlement') or len(p.settlements) >= 5:
+            return False
+        v = action['vertex']
+        if not isinstance(v, int) or v < 0 or v >= len(world.board.vertices):
+            return False
+        if not any(a == v or b == v for a, b in p.roads):
+            return False
+        adj_v = world.board._adj_mask[v]
+        for pl in world.players:
+            for s in pl.settlements:
+                if adj_v & _BIT[s]:
+                    return False
+            for s in pl.cities:
+                if adj_v & _BIT[s]:
+                    return False
+        return True
+    if kind == 'build_road':
+        if len(action) != 2 or 'edge' not in action:
+            return False
+        if phase == 'actions':
+            p = world.players[seat]
+            if not p.can_afford('road'):
+                return False
+        elif phase == 'free_roads':
+            p = world.players[seat]
+        else:
+            return action in world.legal_actions(seat)
+        if len(p.roads) >= 15:
+            return False
+        edge = action['edge']
+        if not isinstance(edge, list) or len(edge) != 2:
+            return False
+        e = (edge[0], edge[1])
+        if e not in world.board._edge_index:
+            return False
+        a, b = e
+        a_enemy = False
+        b_enemy = False
+        for s, pl in enumerate(world.players):
+            if e in pl.roads:
+                return False
+            if s != seat:
+                if a in pl.settlements or a in pl.cities:
+                    a_enemy = True
+                if b in pl.settlements or b in pl.cities:
+                    b_enemy = True
+        if a in p.settlements or a in p.cities or b in p.settlements or b in p.cities:
+            return True
+        if not a_enemy:
+            for u, w in p.roads:
+                if u == a or w == a:
+                    return True
+        if not b_enemy:
+            for u, w in p.roads:
+                if u == b or w == b:
+                    return True
+        return False
+    if kind == 'bank_trade':
+        if phase != 'actions' or len(action) != 3 or 'give' not in action or 'receive' not in action:
+            return False
+        give = _STR_RESOURCE.get(action['give'])
+        recv = _STR_RESOURCE.get(action['receive'])
+        if give is None or recv is None or give == recv:
+            return False
+        return world.players[seat].resources[give] >= world.trade_rate(seat, give) and world.bank[recv] > 0
+    if kind == 'end_turn':
+        return phase == 'actions' and len(action) == 1
+    if kind == 'play_development':
+        if phase not in ('actions', 'roll'):
+            return False
+        return action in world._development_actions(seat)
+    return action in world.legal_actions(seat)
 
 
 def served_sequences(planner, view, seat):
@@ -48,6 +160,7 @@ def served_sequences(planner, view, seat):
     nodes = 0
     for depth in range(3):
         successors = []
+        expand = depth < 2
         for game, path, actions in frontier:
             for action in actions:
                 kind = action['type']
@@ -59,20 +172,27 @@ def served_sequences(planner, view, seat):
                 if nodes >= 128:
                     break
                 nodes += 1
-                child = game.clone(copy_seats=(seat,)) if buy else game.clone()
+                own_only = (
+                    buy
+                    or kind == 'bank_trade'
+                    or kind == 'build_city'
+                    or (kind == 'play_development' and action['card'] in {'year_of_plenty', 'road_building'})
+                )
+                child = game.clone(copy_seats=(seat,)) if own_only else game.clone()
                 if buy:
                     child.players[seat].pay('development')
                 else:
                     child.apply_trusted(seat, action)  # action is from this state's legal set
                 score = planner._leaf(child, seat) + (planner.purchase_value if buy else 0) - .01 * (depth + 1)
                 seq = path + [action]
-                key = json.dumps(seq[0], sort_keys=True)
+                key = _action_key(seq[0])
                 if key not in best or score > best[key][0]:
                     best[key] = (score, seq)
-                if not buy and child.winner is None:
+                if expand and not buy and child.winner is None:
                     successors.append((score, child, seq))
-        successors.sort(key=lambda row: row[0], reverse=True)
-        frontier = [(game, seq, game.legal_actions(seat)) for _, game, seq in successors[:8]]
+        if expand:
+            successors.sort(key=lambda row: row[0], reverse=True)
+            frontier = [(game, seq, game.legal_actions(seat)) for _, game, seq in successors[:8]]
     return sorted(best.values(), key=lambda t: -t[0])
 
 
@@ -91,7 +211,7 @@ def _replay(world, seat, seq):
                 return None
             world.players[seat].pay('development')
             return world, True  # the purchase ends the sequence (served search never continues past it)
-        if action not in world.legal_actions(seat):
+        if not _is_legal_action(world, seat, action):
             return None
         world.apply_trusted(seat, action)  # membership just checked on this state
     return world, False
