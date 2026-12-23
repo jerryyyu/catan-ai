@@ -423,6 +423,9 @@ def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
                 identities[policy]['head_beam'] = bot.admission_identity()['head_beam']
             if _closer_arm(policy):
                 identities[policy]['closer_dc'] = bot.admission_identity()['closer_dc']
+                if hasattr(bot, 'middle_identity'):   # arms with a second value net: it is attested and sealed as well
+                    identities[policy]['actions'] = bot.admission_identity()['actions']
+                    identities[policy]['middle'] = bot.middle_identity()
         except ValueError as exc:
             environ.pop(ENV, None)
             raise AdmissionRefused(f'{policy if _swap_seat(policy) else "ours:" + policy}: {exc}') from exc

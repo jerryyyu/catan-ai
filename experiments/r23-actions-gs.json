@@ -2,8 +2,8 @@
   "kind": "openhex-arena",
   "name": "r23-actions-gs",
   "role": "dev",
-  "status": "pending-pins",
-  "status_note": "c02a is not trained yet. After td_actions.py check passes, one commit fills its hashes (value_swap_seat.PINS_V3, artifacts, checkpoints/value-c02a.meta.json) and sets ready; nothing else changes. If the check fails, this screen is never run.",
+  "status": "closed",
+  "status_note": "Never run: the every-action net failed its end-of-turn check (#662), so it was not exported as a full value net and its seats no longer exist. Its successor is r23-two-nets-gs, a new design on new seeds.",
   "declared": "2026-12-22, before c02a was trained and before any game of either arm",
   "question": "Does a value net trained on the position after every action improve Release 22, and does that net choose the robber after a 7 better than the hand-written rule?",
   "seeds": [

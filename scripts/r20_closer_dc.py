@@ -92,17 +92,17 @@ DECK = (5, 14, 2, 2, 2)
 FLAGS = ('closer', 'denial', 'belief', 'stop8', 'dc')
 ARMS = {'off': (), 'A': ('closer', 'denial', 'belief', 'stop8'), 'B': ('dc',),
         'C': ('closer', 'denial', 'belief', 'stop8', 'dc')}
-# Release 22 on a net trained on every action (scripts/r23_actions.py): D writes the true moment into the rows of offers,
-# replies and discards; E also lets that net choose the robber after a 7. Both keep every rule of arm C.
-ACTION_ARMS = {'D': ('phase',), 'E': ('phase', 'robber')}
+# Release 22 with a second value net for offers and replies (scripts/r23_actions.py): D; E also lets that net choose the
+# robber after a 7. Both keep every rule of arm C, and c02v goes on scoring plans, discards and placement.
+ACTION_ARMS = {'D': ('trades',), 'E': ('trades', 'robber')}
 ARMS.update(dict.fromkeys(ACTION_ARMS, ARMS['C']))
 FACTORIES = {'make_r20_closer_seat': 'A', 'make_r20_dc_seat': 'B', 'make_r20_closer_dc_seat': 'C',
              'make_r23_actions_seat': 'D', 'make_r23_actions_robber_seat': 'E'}
 STEM = 'checkpoints/value-c01vm'   # Release 20's value net (openhex_daemon.LADDER_VALUE_SWAP['r20'])
 # Value nets each arm's arena seat may serve. Arm C is Release 21's seat; c02v is its value-net challenger
 # (experiments/c02v-gs-confirm.json). Every stem must also be pinned in value_swap_seat.PINS_V3.
-SEAT_STEMS = {'A': (STEM,), 'B': (STEM,), 'C': (STEM, 'checkpoints/value-c02v'), 'D': ('checkpoints/value-c02a',),
-              'E': ('checkpoints/value-c02a',)}
+SEAT_STEMS = {'A': (STEM,), 'B': (STEM,), 'C': (STEM, 'checkpoints/value-c02v'), 'D': ('checkpoints/value-c02v',),
+              'E': ('checkpoints/value-c02v',)}
 IDENTITY = 'r20-closer-dc-v1'
 
 
@@ -647,7 +647,7 @@ def make_closer_planner(arg, rng, dtype=None, arm: str = 'off'):
         bot.net.__class__ = belief_net_class(type(bot.net))
     if arm in ACTION_ARMS:
         from scripts.r23_actions import attach
-        attach(bot, ACTION_ARMS[arm])
+        attach(bot, ACTION_ARMS[arm], attested=dtype is None)
     bot._cd_state()
     return bot
 
@@ -734,7 +734,7 @@ def make_r20_closer_dc_seat(*, client, color, seed, arg, counting: bool = True):
 
 
 def make_r23_actions_seat(*, client, color, seed, arg, counting: bool = True):
-    """Arena plugin factory, arm D: arm C on a net trained on every action, true moments in its rows."""
+    """Arena plugin factory, arm D: arm C with the every-action net for offers and replies."""
     return _seat('D', client=client, color=color, seed=seed, arg=arg, counting=counting)
 
 

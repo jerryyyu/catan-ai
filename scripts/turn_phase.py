@@ -44,24 +44,34 @@ def pose(rows, code):
 @lru_cache(maxsize=4)
 def posed_net_class(base):
     """A serving net (``tiles_value_v3.V3ServingNet`` or its belief-filled class) that can write rows for another moment
-    than the end of a turn: inside ``posing({seat: code})``, each named seat's rows carry its code."""
+    than the end of a turn: inside ``posing({seat: code})``, each named seat's rows carry its code.
+
+    With ``middle`` set, that other net (``TilesValueNetV3``) scores everything inside ``posing`` and nothing outside it.
+    A decision's options and its "do nothing" are always scored in one ``posing`` block, so the two nets' values never
+    meet in one comparison; a row of a seat that ``posing`` does not name is refused while ``middle`` scores."""
 
     class PosedServingNet(base):
         _codes = None
+        middle = None
 
         @contextmanager
         def posing(self, codes):
             if self._codes is not None:
                 raise RuntimeError('posing is already set')
-            self._codes, rows = codes, self.rows
-            self.rows = self._posed(rows, self.view.seat)
-            try:
+            rows, inner = self.rows, self.inner
+            try:   # a refused entry must leave the served net and its rows as they were, too
+                self._codes = codes
+                self.rows = self._posed(rows, self.view.seat)
+                if self.middle is not None:
+                    self.inner = self.middle
                 yield self
             finally:
-                self._codes, self.rows = None, rows
+                self._codes, self.rows, self.inner = None, rows, inner
 
         def _posed(self, rows, seat):
             code = self._codes.get(seat)
+            if code is None and self.middle is not None:
+                raise RuntimeError(f'seat {seat} has no moment in a decision of the middle net')
             return rows if code is None else lambda v2: pose(rows(v2), code)
 
         @contextmanager
