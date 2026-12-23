@@ -206,6 +206,15 @@ def test_a_catanrl_crash_voids_the_board_for_every_release_and_other_faults_stop
     for r in cfg['releases']:   # the board is gone for all, not only for the release it hit
         left = [x['candidate_won'] for n in cfg['tables']['mixed'] for x in world[f'{n}--{r}']['per_game'] if x['seed'] != 1002]
         assert got['tables']['mixed']['win_share'][r] == pytest.approx(100 * sum(left) / len(left))
+    known = row['crash']
+    for change in ({'rejected': [1, 0, 0, 0]}, {'bridge_errors': [0, 1, 0, 0]}, {'audit_failures': 1}, {'truncated': True}):   # Codex HOLD @0606de3
+        row.update(change)
+        _resum(world['gs-crl-r14--r22'])
+        with pytest.raises(st.Refused, match='explain it first'):
+            st.read(cfg, world.__getitem__)
+        row.update(crash=known, rejected=[0] * 4, bridge_errors=[0] * 4, audit_failures=0, truncated=False)
+    _resum(world['gs-crl-r14--r22'])
+    assert st.read(cfg, world.__getitem__)['void_boards'] == {'mixed': [1002], 'gs3': []}
     for change in ({'crash': 'RuntimeError: other'}, {'crash': None, 'rejected': [1, 0, 0, 0]}, {'crash': None, 'healthy': True, 'truncated': True}):
         row.update({'rejected': [0] * 4, 'truncated': False, 'healthy': False, **change})
         _resum(world['gs-crl-r14--r22'])

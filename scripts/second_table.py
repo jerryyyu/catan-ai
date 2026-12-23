@@ -59,7 +59,10 @@ def boards(receipt, config, name, smoke=False):
                 seen = ((row.get('plugin_diagnostics') or {}).get(str(position)) or {}).get('runtime')
                 if seen != sealed[spec]['scratch']:
                     raise Refused(f'{name} board {row["seed"]}: the from-scratch seat is not the sealed one')
-        if KNOWN_CRASH in crash and any('catanrl' in s for s in row['seats']):
+        known = KNOWN_CRASH in crash and any('catanrl' in s for s in row['seats'])
+        # the known crash excuses itself only: any other fault in the same game still stops the reading
+        rest = {**row, 'crash': None, 'healthy': None} if known else row
+        if known and arena.row_healthy(rest) and not row.get('truncated'):
             void.add(row['seed'])
         elif not arena.row_healthy(row) or row.get('truncated'):
             raise Refused(f'{name} board {row["seed"]} seat {row["rotation"]}: unhealthy or cut short ({crash or "no crash"}); explain it first')

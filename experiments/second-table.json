@@ -243,7 +243,7 @@
   "crashes": "A game that ends in catanrl's known ReplayError voids its board for every release and line-up of that table, and the count is reported. Any other unhealthy game stops the reading until it is explained."
  },
  "timing_note": "Runs beside #666's training on the same machine. Nothing here is gated on time per decision, and moves do not depend on the clock, so sharing the machine cannot change a result.",
- "cost": "5 line-ups x 4 releases x 1,792 boards x 4 seats = 143,360 games, about 8 hours on Ultra with 28 workers (estimate).",
+ "cost": "5 line-ups x 4 releases x 1,792 boards x 4 seats = 143,360 games. About 9.5 hours on Ultra with 28 workers (estimate from a tiny run), longer with fewer workers.",
  "limitations": "GoodSettler is the offline approximation, not the live bot. Release 14 is our own family. The from-scratch opponent shares its method, not its weights, with Release 24's playout network, so a small advantage for Release 24 cannot be excluded; the line-up without it (gs-crl-r14) is the check.",
  "tiles_dtype": "float32",
  "tiles_accel": true,
@@ -290,5 +290,7 @@
  "look_ahead_artifacts": {
   "fast network": "fastroll-1m.bin in the checkpoints folder, sha256 709e92cabbeeca0753f83161d17d040aa636ffc9a3cab4ff44fc3bdb6f102481 (local, never committed); the seat refuses any other",
   "library": "built on the host by scripts/lookahead.py build; the seat refuses one not built from this commit's sources, and its hash is sealed at admission"
- }
+ },
+ "order": "Ultra, after the 500k batch is sealed: first the setup look-ahead check of #666, then this run as soon as that check has ended, then the screens. #666's training may run beside it.",
+ "workers": "At most 28. Fewer if #666's training slows by more than about 25% beside such a load, or if less than 8 GiB of memory would stay free. The number changes only how long the run takes."
 }
