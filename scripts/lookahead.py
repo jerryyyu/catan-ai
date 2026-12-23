@@ -27,6 +27,7 @@ import math
 import os
 from pathlib import Path
 import sys
+import tempfile
 import time
 import weakref
 
@@ -72,8 +73,6 @@ def library():
     made = json.loads(LIBRARY.with_suffix('.json').read_text())
     if made != {'sources': sources(), 'binary': _sha(LIBRARY)}:
         raise RuntimeError('the look-ahead library was not built from these sources; run scripts/lookahead.py build')
-    if _sha(NET) != NET_SHA256:
-        raise RuntimeError(f'{NET}: not the pinned fast network')
     lib, p, i, u = C.CDLL(str(LIBRARY)), C.c_void_p, C.c_int, C.c_uint64
     for name, out, args in (('la_new', p, [C.c_char_p]), ('la_free', None, [p]), ('la_why', C.c_char_p, [p]), ('la_most', i, [p]), ('la_limit', None, [p, i]),
                             ('la_topology', None, [p, p]), ('la_board', None, [p] * 6),
@@ -84,13 +83,20 @@ def library():
     return lib
 
 
+def network():
+    """The playout network's bytes, once they are exactly the pinned ones."""
+    raw = NET.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != NET_SHA256:
+        raise ValueError(f'{NET}: not the pinned playout network')
+    return raw
+
+
 def check_release(stem):
     """Release 24's one pinned set: plan net, turn net, playout network and playout library. Refuses, before a net is loaded,
     a missing or other file, library sources other than the screened ones, and a library not built from them."""
     from scripts import two_nets
     two_nets.check_pair(stem)
-    if _sha(NET) != NET_SHA256:
-        raise ValueError(f'{NET}: not the pinned playout network')
+    network()
     if sources() != SOURCES_SHA256:
         raise ValueError(f'{SOURCE}: not the playout sources Release 24 was screened with')
     if not (LIBRARY.exists() and LIBRARY.with_suffix('.json').exists()):
@@ -101,7 +107,7 @@ def check_release(stem):
 
 def make_release24_planner(arg, rng, dtype=None, live=False):
     """Release 24: Release 23 with look-ahead, once the whole pinned set is in place. The library is loaded here, so a seat that
-    cannot look ahead never starts. ``live``: on a failed playout play Release 23's plan and log the position, do not stop."""
+    cannot look ahead never starts, and the seat holds the checked network from here on. ``live``: on a failed playout play Release 23's plan and log the position, do not stop."""
     check_release(arg)
     library()
     bot = make_look_planner(arg, rng, dtype, arm='R23')
@@ -121,10 +127,14 @@ class PlayoutError(RuntimeError):
 
 
 class Bridge:
-    """One seat's decision in the fast engine: only its own cards, public facts and its expected hands go in."""
+    """One seat in the fast engine: only its own cards, public facts and its expected hands go in. It holds its own copy of the
+    checked network from construction until it is freed with the seat."""
 
     def __init__(self):
-        self.handle = library().la_new(str(NET).encode())
+        with tempfile.NamedTemporaryFile() as own:          # the library reads a path: give it a private copy of the checked bytes
+            own.write(network())
+            own.flush()
+            self.handle = library().la_new(own.name.encode())
         if not self.handle:
             raise RuntimeError('cannot load the fast network')
         self.close = weakref.finalize(self, library().la_free, self.handle)    # frees once: on close() or when collected
@@ -386,8 +396,6 @@ class LookMixin:
         if len(plans) < 2:
             return pick
         t0 = time.perf_counter()
-        if self._bridge is None:
-            self._bridge = Bridge()
         if self._bridge.set_view(view, self._world(view)) is None:
             stats['no_deal'] += 1                           # counted, and the release's own plan is played
             return pick
@@ -418,6 +426,8 @@ def make_look_planner(arg, rng, dtype=None, on=True, arm='C'):
     bot = make_closer_planner(arg, rng, dtype, arm)
     bot.__class__ = look_class(type(bot), on)
     rebind_choose(bot)
+    if on:
+        bot._bridge = Bridge()                              # the network is in memory from here on, whatever happens to its file
     bot.look_stats = {'decisions': 0, 'searched': 0, 'changed': 0, 'refused_steps': 0, 'no_deal': 0, 'failed': 0, 'overruled': [], 'ms': []}
     return bot
 
