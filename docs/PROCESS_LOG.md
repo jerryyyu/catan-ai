@@ -25,3 +25,28 @@ judge of strength, host checks before launch.
 
 | Date | Run | Skipped | Slipped through |
 |---|---|---|---|
+
+## 2026-12-23: one check before the ask, and a shared limit on the Mini (one-week trial, Jerry)
+
+**Why.** On #648 to #664, 2026-12-22 and the night after, Codex wrote 16 HOLDs and 17 PASSes, plus one HOLD on the
+Ultra package on #1. From the first HOLD to the next PASS took a median of 31 minutes. The 41 findings by cause:
+
+| Cause | Findings | Now |
+|---|---:|---|
+| Old, changed or same-named file accepted | 9 | `run_step.py` refuses 8 where it is used; `preflight.py` flags `[ -s file ] \|\| cmd` |
+| Error in the logic of new code | 6 | Review |
+| Failed check or missing data does not stop the run | 5 | `preflight.py` flags 1 (a shell script without `set -euo pipefail`) |
+| Rows or games counted wrong, repeated or in both train and test | 5 | Review |
+| A step, a test or lint fails on first use | 4 | `preflight.py` runs lint, the tests that mention a changed file, and the tiny run |
+| Rounding before a comparison, or a time checked too early | 4 | `preflight.py` flags 1 (Python only) |
+| Bar, power or wording of the declaration | 3 | Shared arena checks power; review |
+| Two starts, a bypassed launcher, or the wrong process stopped | 3 | `run_step.py` and `screen_launch.py run` hold a lock: 1 |
+| Memory grows over a run; main moved | 2 | Review |
+
+**The Mini.** `mini_slot.py` lets Catan jobs use 4 slots at low priority. With 11 busy processes on the 10 cores, each
+got 0.35 to 0.6 of a core. Adding short test jobs, 6 at once finished 4.5 a second and 10 at once 5.6, so more than 6
+mostly adds waiting. Use 6 for the whole machine once every project takes slots.
+
+**Check on 2026-12-30.** Count HOLDs per PASS (was 0.94) and the median time from HOLD to PASS (was 31 minutes) on new
+run asks, and how many findings fall in rows 1, 3, 5 and 6 (was 22 of 41). Read the waits and the load in
+`~/.cache/mini-slots/log.jsonl`. Remove what did not help.

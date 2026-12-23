@@ -43,6 +43,9 @@ Adopted by Jerry on 2026-12-22, with the reasons and the ten-run check in `docs/
 - **Reuse the shared launcher, arena and trainers.** A new runner needs a stated reason in its PR.
 - **Ask once.** One request covers the outcomes you expect, with the rule that chooses between them written first.
 - **Every limit names its source:** a real setting or a measured run.
+- **Before an ask run `scripts/preflight.py`; in run scripts use `scripts/run_step.py`; on the Mini start jobs with `scripts/mini_slot.py`.**
+- **Quiet work:** send a message only for a blocker, a result or a hand-off. No acknowledgements.
+- **Every final report names the author's biggest slowdown and what it cost in time.**
 
 ## Agent bus
 
