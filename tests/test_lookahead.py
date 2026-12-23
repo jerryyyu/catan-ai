@@ -1,0 +1,171 @@
+"""Look-ahead (scripts/lookahead.py): the fast engine agrees with ours after every plan, no hidden card reaches it, and
+with look-ahead off the seat is Release 22."""
+import ctypes as C
+import json
+import math
+from pathlib import Path
+import random
+import sys
+
+import pytest
+
+np = pytest.importorskip('numpy')
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / 'scripts')]
+from scripts import lookahead as la  # noqa: E402
+
+STEM = 'checkpoints/value-c02v'
+ready = pytest.mark.skipif(not (la.NET.exists() and la.LIBRARY.exists() and (ROOT / f'{STEM}.npz').exists()),
+                           reason='needs the built library, the fast network and c02v')
+
+
+def test_whole_counts_add_up():
+    assert la.whole([1.5, 0.5, 0.0, 2.0, 1.0], 5) in ([2, 0, 0, 2, 1], [1, 1, 0, 2, 1])
+    for seed in range(200):
+        r = random.Random(seed)
+        parts = [r.random() * 4 for _ in range(5)]
+        total = max(0, round(sum(parts)) + r.randrange(-2, 3))
+        got = la.whole(parts, total)
+        assert sum(got) == total and min(got) >= 0
+
+
+def test_combine_uses_differences_only():
+    now, ahead = [.30, .29, .28], [.40, .42, .35]
+    base = la.combine(now, ahead, .5)
+    assert base[0] == now[0] and max(range(3), key=base.__getitem__) == 1
+    shifted = la.combine(now, [a + .1 for a in ahead], .5)      # an error every plan shares changes nothing
+    assert all(math.isclose(a, b) for a, b in zip(base, shifted))
+    assert la.combine(now, ahead, 0) == now
+
+
+def test_close_plans_keep_one_plan_per_first_move():
+    road = {'type': 'build_road', 'edge': [1, 2]}
+    city = {'type': 'build_city', 'vertex': 3}
+    scored = [([], 0.0), ([road], .05), ([road, city], .10), ([city], -.02), ([{'type': 'buy_development'}], -.5)]
+    got = la.close_plans(scored, [road, city], gap=.15)
+    assert [p for p, _ in got] == [[road, city], [], [city]]
+    assert la.close_plans([([], math.inf), ([road], 1.)], []) == []
+
+
+def decisions(games, hook, seed=8100, dtype='float32'):
+    """Native games of four seats with look-ahead's hook on every close decision; the served plan is always played."""
+    from catan_ai.engine import Game
+    from catan_ai.observation import Observation
+    for g in range(games):
+        game = Game.new(list('abcd'), seed + g)
+        bots = [la.make_look_planner(STEM, random.Random(seed * 17 + g * 4 + i), dtype) for i in range(4)]
+        for bot in bots:
+            bot.look_hook = lambda view, seat, pick, plans, bot=bot, game=game: hook(game, bot, view, seat, pick, plans)
+        while game.winner is None and game.turn < 400:
+            s = game.current
+            game.apply(s, bots[s].choose(Observation.for_policy(game, s, bots[s]), s))
+
+
+def after(bridge, plan, seed=1, exact=1):
+    x, o, codes = np.empty(la.WIDTH, np.float32), (C.c_int * 64)(), bridge.encode(plan)
+    n = la.library().la_after(bridge.handle, (C.c_int * max(1, len(codes)))(*codes), len(codes), seed, x.ctypes.data, o, exact)
+    return n, x, list(o[:40])
+
+
+@ready
+def test_engines_agree_after_every_plan():
+    from catan_ai.encoding import encode_world
+    from catan_ai.engine import RESOURCES
+    from catan_ai.pv_search import _replay
+    seen = {'plans': 0, 'rows': 0, 'random': 0}
+
+    def hook(game, bot, view, seat, pick, plans):
+        world = bot._world(view)
+        for plan, _ in plans:
+            kinds = {a.get('card') or a['type'] for a in plan}
+            replayed = _replay(world.clone(), seat, [a for a in plan if a['type'] != 'steal'])    # a steal draws a card
+            assert replayed is not None
+            mine = replayed[0].players[seat]
+            n, x, o = after(bot._bridge, plan)
+            assert n == len(plan), (plan, n)
+            seen['plans'] += 1
+            assert o[30] == bot._bridge.tile[replayed[0].robber_tile]
+            assert (o[28] if o[28] >= 0 else None, o[29] if o[29] >= 0 else None) == \
+                (replayed[0].longest_road_holder, replayed[0].largest_army_holder)
+            if kinds & {'steal', 'buy_development', 'monopoly'}:
+                seen['random'] += 1
+                continue
+            assert o[:5] == [round(mine.resources[r]) for r in RESOURCES], plan
+            assert (o[32] == seat) == (replayed[0].winner == seat)
+            want = bot.net.rows([encode_world(replayed[0], seat)])[0]
+            bad = np.flatnonzero(np.abs(want - x) > 1e-5)
+            assert not len(bad), (plan, bad[:10], want[bad[:5]], x[bad[:5]])
+            seen['rows'] += 1
+        return pick
+    decisions(2, hook)
+    print(seen)
+    assert seen['rows'] > 100 and seen['random'] > 20
+
+
+@ready
+def test_no_hidden_card_reaches_the_rollouts():
+    """Redeal what our seat cannot see: opponents' hands, their development cards and the deck. Nothing may change."""
+    from catan_ai.observation import Observation
+    checked = []
+
+    def hook(game, bot, view, seat, pick, plans):
+        if len(checked) >= 12 or random.random() < .5:
+            return pick
+        other = game.clone(copy_events=True)
+        rng = random.Random(len(checked))
+        rivals = [p for i, p in enumerate(other.players) if i != seat]
+        cards = [r for p in rivals for r, n in p.resources.items() for _ in range(n)]
+        rng.shuffle(cards)
+        for p in rivals:
+            n = sum(p.resources.values())
+            take, cards = cards[:n], cards[n:]
+            p.resources = {r: take.count(r) for r in p.resources}
+        pool = [c for p in rivals for c, _ in p.development] + other.deck
+        rng.shuffle(pool)
+        for p in rivals:
+            p.development = [(pool.pop(), t) for _, t in p.development]
+        other.deck = pool
+        x, done, fast, _ = bot._bridge.run([p for p, _ in plans], 6, 5)
+        again = Observation.for_policy(other, seat, bot)
+        bot._bridge.set_view(again, bot._world(again))
+        y, done2, fast2, _ = bot._bridge.run([p for p, _ in plans], 6, 5)
+        assert np.array_equal(done, done2) and np.array_equal(fast, fast2) and np.array_equal(x[done < 0], y[done < 0])
+        checked.append(1)
+        return pick
+    decisions(1, hook, seed=8200)
+    assert len(checked) == 12
+
+
+@ready
+def test_deals_fit_what_the_seat_knows():
+    checked = []
+
+    def hook(game, bot, view, seat, pick, plans):
+        o = (C.c_int * 45)()
+        for seed in range(5):
+            la.library().la_deal(bot._bridge.handle, seed, o)
+            for s, p in enumerate(view.players):
+                assert sum(o[5 * s:5 * s + 5]) == p.resource_count and sum(o[20 + 5 * s:25 + 5 * s]) == p.development_count
+            assert all(sum(o[5 * s + r] for s in range(4)) <= 19 for r in range(5))
+        checked.append(1)
+        return pick
+    decisions(1, hook, seed=8300)
+    assert checked
+
+
+@ready
+@pytest.mark.parametrize('seed', [8400, 8401])
+def test_off_is_release_22_move_for_move(seed):
+    from catan_ai.engine import Game
+    from catan_ai.observation import Observation
+    from scripts.r20_closer_dc import make_closer_planner
+    game = Game.new(list('abcd'), seed)
+    a = [la.make_look_planner(STEM, random.Random(seed + i), 'float32', on=False) for i in range(4)]
+    b = [make_closer_planner(STEM, random.Random(seed + i), 'float32', 'C') for i in range(4)]
+    while game.winner is None and game.turn < 400:
+        s = game.current
+        view = Observation.for_policy(game, s, a[s])
+        x, y = a[s].choose(view, s), b[s].choose(view, s)
+        assert json.dumps(x, sort_keys=True) == json.dumps(y, sort_keys=True)
+        game.apply(s, x)
+    assert sum(q.look_stats['searched'] for q in a) == 0
