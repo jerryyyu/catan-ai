@@ -7,12 +7,17 @@ It checks the branch against ``--base``, cheapest first, and stops at the first 
 1. committed and pushed; run scripts that carry on after a failure or reuse a file because it exists; decisions made
    on rounded numbers; lint;
 2. if a declaration changed: its seeds against every remote branch, freshly fetched, as ``screen_launch.py`` does;
-3. the changed tests on plain Python in a fresh clone, without local weights and builds, as in CI; then every test that mentions a changed file on the native engine
-   (``cython_run.py``, with CATAN_TILES_ACCEL=1 on a Mac); each stops after three failures;
-4. the whole run, first step to final report, on tiny data.
+3. every test that mentions a changed file, as CI runs it: plain Python in a fresh clone with CI's packages, so no
+   local weights, builds, numpy or torch;
+4. the changed tests, and those named after a changed file, on the native engine with local weights (``cython_run.py``,
+   with CATAN_TILES_ACCEL=1 on a Mac);
+5. the whole run, first step to final report, on tiny data.
 
 From step 3 on it holds ``--slots`` Mini slots (scripts/mini_slot.py), taken once. It prints how long each step took and
-the lines to paste into the ask, or exits 1. The other tests on plain Python are left to CI.
+the lines to paste into the ask, or exits 1. Tests stop after three failures.
+
+Left out to stay under ten minutes: tests that only mention a changed file and need local weights, mostly replays of old
+releases (47 minutes for #670, 2026-12-23). CI skips them too. The output counts their files; ``--all`` runs them.
 """
 from __future__ import annotations
 
@@ -86,6 +91,12 @@ def tests_for(changed, tests) -> list[str]:
                   or (every and 'experiments' in text and 'glob(' in text))
 
 
+def close_to(changed, tests) -> list[str]:
+    """The changed tests among ``tests``, and those named after a changed file: test_<name>*.py."""
+    names = tuple('tests/test_' + Path(p).stem.replace('-', '_') for p in changed if not p.startswith('tests/'))
+    return [t for t in tests if t in changed or t.startswith(names)]
+
+
 def file_problems(path) -> list[str]:
     path = Path(path)
     if path.suffix not in ('.sh', '.py') or path.name.startswith('test_'):
@@ -140,6 +151,7 @@ def main(argv=None) -> int:
     smoke.add_argument('--no-smoke', metavar='REASON')
     smoke.add_argument('--files', nargs='+', help='only read these scripts, in any repository, and report problems')
     ap.add_argument('--slots', type=int, default=2, choices=(1, 2, 3), help='test workers, and processes of the tiny run')
+    ap.add_argument('--all', action='store_true', help='step 4 for every test that mentions a changed file; slow')
     args = ap.parse_args(argv)
     if args.files:
         problems = [p for path in args.files for p in file_problems(path)]
@@ -162,19 +174,19 @@ def main(argv=None) -> int:
         return subprocess.run([sys.executable, 'scripts/mini_slot.py', '-n', str(args.slots), '--',
                                sys.executable, 'scripts/preflight.py', *argv]).returncode
     tests = tests_for(changed, {str(p.relative_to(ROOT)): p.read_text() for p in (ROOT / 'tests').glob('test_*.py')})
-    own, native = [t for t in tests if t in changed], native_command()
-    pytest = [sys.executable, '-m', 'pytest', '-q', '--maxfail=3', '-p', 'no:cacheprovider', '--durations=5']
+    near, native = tests if args.all else close_to(changed, tests), native_command()
+    pytest = ['pytest', '-q', '--maxfail=3', '-p', 'no:cacheprovider', '--durations=5']
     if importlib.util.find_spec('xdist'):   # uv sync --group ci
         pytest += ['-n', str(args.slots), '--dist', 'loadfile']
     steps = []
-    if own:
-        steps.append((f'{len(own)} changed test files on plain Python', [
-            'bash', '-euc', 'd=$(mktemp -d); trap \'rm -rf "$d"\' EXIT; git clone -q --shared . "$d/clone"; cd "$d/clone"; '
-            'env -u CATAN_TILES_ACCEL CATAN_ENGINE=python PYTHONPATH="$PWD/src:$PWD" "$@"', 'plain', *pytest, *own]))
-    if tests and native:
-        steps.append((f'{len(tests)} test files on the native engine', [*native, *pytest, *tests]))
-    elif tests:
-        steps.append((f'{len(tests)} test files on plain Python ONLY, the native engine is not built', [*pytest, *tests]))
+    if tests:
+        steps.append((f'{len(tests)} test files as in CI', [
+            'bash', '-euc', 'd=$(mktemp -d); trap \'rm -rf "$d"\' EXIT; git -c advice.detachedHead=false clone -q --shared . "$d/clone"; cd "$d/clone"; '
+            'env -u CATAN_TILES_ACCEL -u VIRTUAL_ENV -u PYTHONPATH CATAN_ENGINE=python '
+            'uv run -q --locked --group ci python -m "$@"', 'ci', *pytest, *tests]))
+    if near:
+        where = 'the native engine' if native else 'plain Python ONLY: the native engine is not built'
+        steps.append((f'{len(near)} test files with local weights on {where}', [*native, sys.executable, '-m', *pytest, *near]))
     if args.smoke:
         steps.append(('tiny run', ['bash', '-euo', 'pipefail', '-c', args.smoke]))
     for name, command in steps:
@@ -185,6 +197,8 @@ def main(argv=None) -> int:
             problems.append(f'{name} failed')
         took.append(f'{name}: {time.monotonic() - start:.0f} s')
     total = f'preflight took {(time.monotonic() - began) / 60:.1f} minutes, without the wait for a slot'
+    if len(near) < len(tests):
+        took.append(f'{len(tests) - len(near)} of these test files did not run with local weights (--all runs them)')
     if problems:
         print('PREFLIGHT STOPPED\n' + '\n'.join(f'- {p}' for p in [*problems, *took, total]))
         return 1

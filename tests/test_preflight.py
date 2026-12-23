@@ -58,6 +58,11 @@ def test_a_changed_declaration_is_checked_against_fresh_remote_branches(tmp_path
     assert preflight.seed_problems(['scripts/x.py']) == []
 
 
+def test_only_tests_close_to_the_change_need_local_weights():
+    tests = ['tests/test_lookahead.py', 'tests/test_lookahead_r23.py', 'tests/test_release_seat.py', 'tests/test_x.py']
+    assert preflight.close_to(['scripts/lookahead.py', 'tests/test_x.py'], tests) == [tests[0], tests[1], tests[3]]
+
+
 def test_heavy_steps_queue_once_and_run_on_the_right_engine(monkeypatch, capfd):
     ran = []
     monkeypatch.setattr(preflight, 'git', lambda *a: 'tests/test_preflight.py\nscripts/mini_slot.py' if a[0] == 'diff'
@@ -71,6 +76,8 @@ def test_heavy_steps_queue_once_and_run_on_the_right_engine(monkeypatch, capfd):
     monkeypatch.setenv('MINI_SLOT_HELD', '3')
     assert preflight.main(['--smoke', 'true', '--slots', '3']) == 0
     _, plain, native, smoke = ran
-    assert 'CATAN_ENGINE=python' in plain[2] and [a for a in plain if a.startswith('tests/')] == ['tests/test_preflight.py']
-    assert native[0] == 'NATIVE' and 'tests/test_mini_slot.py' in native and '--maxfail=3' in native and smoke[-1] == 'true'
+    files = [[a for a in step if a.startswith('tests/')] for step in (plain, native)]
+    assert 'CATAN_ENGINE=python uv run' in plain[2] and set(files[0]) >= set(files[1])
+    assert native[0] == 'NATIVE' and files[1] == ['tests/test_mini_slot.py', 'tests/test_preflight.py']
+    assert '--maxfail=3' in plain and '--maxfail=3' in native and smoke[-1] == 'true'
     assert 'preflight took' in capfd.readouterr().out
