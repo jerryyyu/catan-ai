@@ -72,20 +72,24 @@ def owner(text) -> str:
     return first if first in PROJECTS else 'catan' if 'catan' in text.split(':', 1)[0] else 'other'
 
 
-def waiting(project) -> bool:
-    with open(FOLDER / f'waiting-{project}', 'a') as handle:
-        return not try_lock(handle)
+def waiting(project) -> list[int]:
+    """The sizes of the jobs of ``project`` that wait, 0 for --quiet. A job holds its size's file while it waits."""
+    sizes = []
+    for n in range(SLOTS + 1):
+        with open(FOLDER / f'waiting-{project}-{n}', 'a') as handle:
+            sizes += [] if try_lock(handle) else [n]
+    return sizes
 
 
 def take(n, project, what, short=False, quiet=False, deadline=None, poll=1.0):
     """``n`` locked slot files that say ``what``, or None at the deadline.
 
     One job collects at a time, so two large jobs never block each other. A job over its project's share gives up its
-    turn, and does not count as waiting, until it is within the share or, if short, the free slots are nobody else's.
+    turn until it is within the share or, if short, no job of another project that fits in that project's share waits.
     """
     FOLDER.mkdir(parents=True, exist_ok=True)
     slots = [open(FOLDER / f'slot-{i}', 'a+') for i in range(SLOTS)]
-    asked, told = open(FOLDER / f'waiting-{project}', 'a'), False
+    asked, told = open(FOLDER / f'waiting-{project}-{0 if quiet else n}', 'a'), False
     fcntl.flock(asked, fcntl.LOCK_SH)
     with open(FOLDER / 'turn', 'a') as turn:
         while True:
@@ -95,9 +99,11 @@ def take(n, project, what, short=False, quiet=False, deadline=None, poll=1.0):
                 time.sleep(poll)
             fcntl.flock(turn, fcntl.LOCK_EX)
             held = [handle for handle in slots if try_lock(handle)]
-            mine = sum(owner(read(handle)) == project for handle in slots if handle not in held)
+            owners = [owner(read(handle)) for handle in slots if handle not in held]
+            mine = owners.count(project)
             within = quiet or mine + n <= SHARE
-            if within or (short and len(held) >= n and not any(waiting(p) for p in PROJECTS if p != project)):
+            if within or (short and len(held) >= n and not any(
+                    size == 0 or owners.count(p) + size <= SHARE for p in PROJECTS if p != project for size in waiting(p))):
                 while len(held) < n:
                     if deadline and time.monotonic() > deadline:
                         return None
@@ -110,7 +116,7 @@ def take(n, project, what, short=False, quiet=False, deadline=None, poll=1.0):
                     handle.write(what)
                     handle.flush()
                 return held[:n]
-            for handle in (*held, asked, turn):
+            for handle in (*held, turn):
                 fcntl.flock(handle, fcntl.LOCK_UN)
             if not told:
                 told = True
@@ -158,6 +164,8 @@ def wait_quiet(max_load, deadline, poll=5.0) -> bool:
 
 def status() -> int:
     FOLDER.mkdir(parents=True, exist_ok=True)
+    turn = open(FOLDER / 'turn', 'a')
+    try_lock(turn)   # looking at a free slot locks it for a moment: keep others from counting it as busy
     for i in range(SLOTS):
         with open(FOLDER / f'slot-{i}', 'a+') as handle:
             if try_lock(handle):
@@ -166,7 +174,7 @@ def status() -> int:
             text, minutes = read(handle), (time.time() - os.stat(handle.fileno()).st_mtime) / 60
             late = f' OVER ITS {SHORT_MINUTES} MINUTES' if text.startswith(owner(text) + ' short') and minutes > SHORT_MINUTES else ''
             print(f'slot {i}: busy {minutes:.0f} min{late}, {"" if text.startswith(PROJECTS) else owner(text) + " "}{text}')
-    print('waiting within its share: ' + (', '.join(p for p in PROJECTS if waiting(p)) or 'none'))
+    print('waiting: ' + (', '.join(f'{p} for {n or "a quiet machine"}' for p in PROJECTS for n in waiting(p)) or 'none'))
     print(f'urgent: {urgent_jobs() or "none"}')
     print('load over 1, 5 and 15 minutes: ' + ', '.join(f'{x:.1f}' for x in os.getloadavg()))
     return 0

@@ -170,7 +170,7 @@ def test_a_project_at_its_share_leaves_the_free_slots_to_the_other_one(start, tm
     first.kill()
     assert appears(tmp_path / 'fourth')
     shown = slot(start, tmp_path, '--status').stdout
-    assert shown.count('min, catan pid') == 2 and shown.count('min, other pid') == SHARE and 'waiting within its share: none' in shown
+    assert shown.count('min, catan pid') == 2 and shown.count('min, other pid') == SHARE and 'waiting: none' in shown
 
 
 def test_a_short_job_borrows_free_slots_only_while_the_other_project_does_not_wait(start, tmp_path):
@@ -180,7 +180,7 @@ def test_a_short_job_borrows_free_slots_only_while_the_other_project_does_not_wa
     assert appears(tmp_path / 'borrowed')
     theirs = start('theirs', SHARE, options=OTHER)                     # two slots are free, it needs three
     time.sleep(1.5)
-    assert 'waiting within its share: other' in slot(start, tmp_path, '--status').stdout
+    assert 'waiting: other for 3' in slot(start, tmp_path, '--status').stdout
     start('late', 1, options=SHORT)
     assert not appears(tmp_path / 'late', 2.5) and not (tmp_path / 'theirs').exists()
     theirs.kill()
@@ -191,11 +191,37 @@ def test_a_short_job_does_not_take_a_slot_while_the_other_project_is_registered(
     (tmp_path / 'slots').mkdir()
     start('share', SHARE, options=CATAN)
     assert appears(tmp_path / 'share')
-    with open(tmp_path / 'slots/waiting-other', 'a') as asked:         # it has asked but not reached the queue yet
+    with open(tmp_path / 'slots/waiting-other-1', 'a') as asked:         # it has asked but not reached the queue yet
         mini_slot.fcntl.flock(asked, mini_slot.fcntl.LOCK_SH)
         start('borrowed', 1, options=SHORT)
         assert not appears(tmp_path / 'borrowed', 2.5)
     assert appears(tmp_path / 'borrowed')
+
+
+def test_a_job_whose_share_frees_up_goes_before_a_later_short_job(start, tmp_path):
+    first = start('one', 1, options=OTHER)
+    start('two', SHARE - 1, options=OTHER)
+    start('share', SHARE, options=CATAN)
+    assert all(appears(tmp_path / name) for name in ('one', 'two', 'share'))
+    start('theirs', 1, options=OTHER)
+    time.sleep(1.5)                                                    # it has been told to wait for its share
+    assert 'waiting: other for 1' in slot(start, tmp_path, '--status').stdout
+    first.kill()
+    first.wait()
+    for i in range(4):                                                 # shorts arriving in its one-second pause
+        start(f'short{i}', 1, options=SHORT)
+    assert appears(tmp_path / 'theirs')
+    assert not list(tmp_path.glob('short*'))
+
+
+def test_a_waiting_job_that_is_over_its_own_share_does_not_block_a_short_one(start, tmp_path):
+    start('two', 2, options=OTHER)
+    start('share', SHARE, options=CATAN)
+    assert appears(tmp_path / 'two') and appears(tmp_path / 'share')
+    start('theirs', 2, options=OTHER)                                  # 2 + 2 is over its share, one slot is free
+    time.sleep(1)
+    start('short', 1, options=SHORT)
+    assert appears(tmp_path / 'short')
 
 
 def test_a_long_job_larger_than_the_share_is_refused(start):
