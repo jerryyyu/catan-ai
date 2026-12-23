@@ -114,18 +114,19 @@ def test_malformed_inputs_rejected_before_native_dispatch(tmp_path: Path):
         table._lib = saved_lib
 
 
+class LinearSetupNet:
+    dtype = np.float64
+
+    def __init__(self, seed: int, sha: str | None = None):
+        self.w = np.random.default_rng(seed).normal(0.0, 0.25, size=fe.TOTAL_SIZE).astype(np.float64)
+        self.meta = {'npz_sha256': sha} if sha is not None else {}
+
+    def logits(self, rows):
+        return np.asarray(rows, dtype=np.float64) @ self.w
+
+
 def test_fast_setup_rollouts_cache_scoping_perspectives_support_net_and_board(tmp_path: Path):
     build_dir = tmp_path / 'cache_scope'
-
-    class LinearSetupNet:
-        dtype = np.float64
-
-        def __init__(self, seed: int, sha: str | None = None):
-            self.w = np.random.default_rng(seed).normal(0.0, 0.25, size=fe.TOTAL_SIZE).astype(np.float64)
-            self.meta = {'npz_sha256': sha} if sha is not None else {}
-
-        def logits(self, rows):
-            return np.asarray(rows, dtype=np.float64) @ self.w
 
     class Planner:
         def __init__(self, net):
@@ -219,3 +220,44 @@ def test_fast_choose_setup_persistent_cache_reduces_p1_rows(tmp_path: Path):
     assert act1_cached == act1_fresh
     assert diag1_cached['scores'] == diag1_fresh['scores']
     assert diag1_cached['p1_rows'] < diag1_fresh['p1_rows']
+
+
+def test_setup_resolves_custom_build_once_per_choice(tmp_path, monkeypatch):
+    game = Game.new(['a', 'b', 'c', 'd'], 42)
+    seat = game.current
+    view = Observation.from_game(game, seat, include_events=False)
+
+    class Planner:
+        setup_net = LinearSetupNet(11)
+        net = LinearSetupNet(12)
+
+        def _world(self, _view):
+            return game.clone()
+
+    link = tmp_path / 'active'
+    first, second = tmp_path / 'first', tmp_path / 'second'
+    first.mkdir()
+    second.mkdir()
+    link.symlink_to(first, target_is_directory=True)
+    resolve = Path.resolve
+    calls = []
+
+    def track(path, *args, **kwargs):
+        if path == link:
+            calls.append(path)
+        return resolve(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'resolve', track)
+    kwargs = dict(k_top=4, n_rollouts=2, build_dir=link)
+    reference = fe.fast_choose_setup(Planner(), view, seat, **kwargs)
+    assert len(calls) > 1
+    calls.clear()
+    for target in (first, second):
+        if target == second:
+            link.unlink()
+            link.symlink_to(second, target_is_directory=True)
+        actual = fe.fast_choose_setup(Planner(), view, seat, resolve_build_once=True, **kwargs)
+        assert actual == reference
+        assert calls == [link]
+        calls.clear()
+        fe.verify_build(target)
