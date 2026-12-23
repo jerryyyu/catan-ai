@@ -1,0 +1,129 @@
+{
+ "kind": "openhex-arena",
+ "name": "r23-lookahead-gs",
+ "role": "dev",
+ "status": "ready",
+ "status_note": "Not run. It replaces #664 (r22-lookahead-gs), which hung and was stopped with no result: Release 23 is the release now. The first version of this file waited for #664 to pass; the coordinator withdrew that condition, which only saved time, before anyone saw a result. Ultra, after Codex PASS and at a time the coordinator names.",
+ "declared": "2026-12-23. Written while #664 ran; the fixes and this wording were added after it was stopped. No look-ahead result has been seen",
+ "question": "Does Release 23 win more against GoodSettler when its close whole-turn plans are played on to the end of its next turn before it chooses?",
+ "seeds": [
+  33300000,
+  8704
+ ],
+ "max_actions": 5000,
+ "ladder_config": {
+  "victory_points": 10,
+  "discard_limit": 7,
+  "num_players": 4,
+  "robber_mode": "normal",
+  "dice_mode": "random"
+ },
+ "matchups": [
+  {
+   "name": "gs-r23",
+   "candidate": "plugin:scripts.r20_closer_dc:make_r23_seat:checkpoints/value-c02v",
+   "opponents": [
+    "plugin:tools.openhex.goodsettler_accel:make:uniform",
+    "plugin:tools.openhex.goodsettler_accel:make:uniform",
+    "plugin:tools.openhex.goodsettler_accel:make:uniform"
+   ]
+  },
+  {
+   "name": "gs-look",
+   "candidate": "plugin:scripts.lookahead:make_r23_look_seat:checkpoints/value-c02v",
+   "opponents": [
+    "plugin:tools.openhex.goodsettler_accel:make:uniform",
+    "plugin:tools.openhex.goodsettler_accel:make:uniform",
+    "plugin:tools.openhex.goodsettler_accel:make:uniform"
+   ]
+  }
+ ],
+ "gates": [
+  {
+   "field": "F-look",
+   "candidate": "gs-look",
+   "control": "gs-r23",
+   "min_point": null,
+   "min_lcb": 0.0,
+   "max_p95_ms": 2000,
+   "max_rejected": 0,
+   "alternative": 0.007,
+   "planning_sigma": 0.26,
+   "meaning": "Release 23 with look-ahead beats Release 23: one-sided 95% lower bound above 0"
+  }
+ ],
+ "analysis": {
+  "alpha": 0.05,
+  "variance_floor": 0.25
+ },
+ "multiplicity": 1,
+ "sizing": "8,704 seeds x 4 rotations, 69,632 games. A true gain of 0.7 pp passes about 80% of the time. SD per seed 0.26: #663's own result implies 0.257 for Release 23 against Release 22. No interim look, no second screen.",
+ "next_stage": "PASS: a release candidate, for Jerry to decide. FAIL: this setting stops here.",
+ "setting": {
+  "plans": "the best plan of each first move, up to 5, within 0.15 log-odds of the served plan",
+  "playouts": 64,
+  "horizon": "the end of our next turn",
+  "judge": "c02v, the plan net, at that point; the real result if the game ended. The turn net c02m is refused as a judge",
+  "weight": 0.5,
+  "rollout_players": "the from-scratch network after 1M self-play games, in all four seats",
+  "unchanged": "the turn net for offers, replies and the robber after a 7; discards, setup and every rule that acts before plan search",
+  "changed since #664": "every changed plan is played (in #664 about 8% were not, because the seat read its plan from before look-ahead again); the random stream no longer depends on the number of events, so equal plans get equal playouts before and after an offer nobody took; and the hang of #664 is fixed: the rounded hands always fit the bank, no seat is dealt a card we know it does not hold, and a playout that cannot go on stops the game with an error"
+ },
+ "offline": {
+  "sample": "1,289 close decisions of a live Release 22 seat in 92 games against three GoodSettlers, measured again on 2026-12-23 with the corrected dealing on the same decisions and the same rule; the rule was written after the first 5 games. Not repeated on Release 23",
+  "same change by an independent set of playouts": "62.9% [57.1, 68.2]; the rule asked for 60%. Before the correction 62.6% [57.2, 67.7]",
+  "gain of a change, measured by the other set": "+1.41 pp [+1.12, +1.70]",
+  "plans changed per game": 3.5,
+  "added time per decision, 95th percentile, busy Mini": "0.25 s"
+ },
+ "limitations": [
+  "The offline gain is measured inside the playouts, where all four seats play like the fast network. The from-scratch bot gained 11.5 points against copies of itself and 1.8 [0.15, 3.45] against GoodSettler from the same idea.",
+  "In the playouts our own seat plays on with the fast network, not with Release 23.",
+  "The plan being tested ends the turn at once: offers Release 23 would still make this turn are not played out, for any plan.",
+  "GoodSettler is the offline approximation (qualified accel build)."
+ ],
+ "tiles_dtype": "float32",
+ "tiles_accel": true,
+ "tiles_qualification": {
+  "seed": 33334816,
+  "games": 8,
+  "rule": "Both seats play 8 seeded native self-play games at float64 and float32; identical traces or admission refuses (strict, no near-tie opt-in). Seeds 33334816-33334823, right after the arena block 33300000-33334815."
+ },
+ "goodsettler_accel_runtime": {
+  "binary_sha256": "7602641203b7fe9ce372a3a79c40401eb80a80ae5f6a3f2b1f49024cb6692981",
+  "source_sha256": "1aa679051fced52b59e7b12f898f4224fca43d9b57acc29b896fc991a691b5a8",
+  "purpose": "screen",
+  "qualification": "tools/openhex/goodsettler_accel_qualified.json (PASS, verdict_sha256 278a1ce39fc1bcc8a09aaf2c0bf5980cdf1fbd829e26cee2a80c503047817f7b)",
+  "rule": "scripts/openhex_arena.admit_goodsettler_accel: argument 'uniform' only, opponents only; this process's accel runtime must report backend accel-fp32, one thread, Accelerate linked, the declared binary and source sha256 and the pinned GoodSettler source, weights and config, and the binary must have a PASS record, or admission refuses. The identity is sealed as admission.policies[<spec>].goodsettler_accel and checked at every accel position of every game (check_goodsettler_rows)."
+ },
+ "artifacts": {
+  "value_c02v": {
+   "stem": "checkpoints/value-c02v",
+   "npz_sha256": "22a49b7c466c6a291b266f43d23d0abbcbe26ab9789a10c4e6ff9f94c32dc888",
+   "meta_sha256": "fbcfd7aaa69fa93d0dba2a74177f9fac257ed75f709b2044162a4c166b9522e7"
+  },
+  "value": {
+   "stem": "checkpoints/value-t15c",
+   "npz_sha256": "e4781540472d6ea5e830e7102cd00ebe7688455c78af0157fd9269680ebee5a9",
+   "meta_sha256": "745958bcd440dd44420fc6a1c473c6c46c57ec639027918ef41413d1e0a77a96"
+  },
+  "r13": {
+   "stem": "checkpoints/u158",
+   "npz_sha256": "0f60c29f02fcf25a9c4444062bb6394ca7e14bf879ae4e3652a20c18e653c7b4",
+   "meta_sha256": "00453f286a71ed2fb2d01a4b2bac16487a4b6b763ea1414fc328ed5c0092181a"
+  },
+  "value_c02m": {
+   "stem": "checkpoints/value-c02m",
+   "npz_sha256": "1591cc83fd8748b49a37c0a12b3daaef5d59dd8d6f8e7694e08909a32cd87416",
+   "meta_sha256": "57dbf33a5c45c6e57d69de35bb3c66e65f1a8d117ed4c08951125684affb603b",
+   "pt_sha256": "8628cc0684a115ac87bbc790bbdd36e3f4447acce5e700811ab049a19be787b0"
+  }
+ },
+ "look_ahead_artifacts": {
+  "fast network": "fastroll-1m.bin in the checkpoints folder, sha256 709e92cabbeeca0753f83161d17d040aa636ffc9a3cab4ff44fc3bdb6f102481 (local, never committed); the seat refuses any other",
+  "library": "built on the host by scripts/lookahead.py build; the seat refuses one not built from this commit's sources, and its hash is sealed at admission"
+ },
+ "power": {
+  "power": 0.8
+ }
+}

@@ -6,10 +6,11 @@
 #include "search.h"
 
 namespace {
+constexpr int MAX_STEPS = 5000;   // table steps (moves, trades, discards) of one playout
 constexpr int V0 = 152, E0 = 908, P0 = 1196, G0 = 1304, XV = 1324, XE = 1648, XP = 1720, XG = 1756, W3 = 1797;
 struct Look {
   Net net; bool ok = false; Board b; int tile[NH], edge[NE];   // tile/edge: the planner's index -> ours (corners share numbers)
-  View w; uint8_t pl[4][3]; Table t;
+  View w; uint8_t pl[4][3]; Table t; char why[600] = {}; int most = 0, limit = MAX_STEPS;   // why: the position of a playout that could not go on
 };
 inline double p_any_vp(const double pool[5], int h) { double u = 0; for (int i = 0; i < 5; i++) u += pool[i]; if (pool[0] <= 0) return 0; double none = 1; for (int i = 0; i < h; i++) none *= u - i > 0 ? std::max(0., u - pool[0] - i) / (u - i) : 0; return 1 - none; }
 
@@ -45,36 +46,57 @@ bool step(const Board& b, State& s, int me, Act x, Rng& cards) {
   int c = x.t == A_STEAL ? s.sampleCard(x.a, cards) : x.t == A_BUYDEV ? s.sampleDev(cards) : 0; s.apply(b, me, x, c); return true; }
 }
 
+// ``deal`` gives out the last cards wherever there is room, so a seat can get a card our seat knows it does not hold (expected
+// count 0). Such a card is exchanged for one that both seats may hold. Hand sizes and the bank stay as they are.
+void deal_known(const Look& L, State& s, Rng& g) {
+  const View& w = L.w; deal(L.b, w, s, g); Rng c(g.s[0] ^ 0x9E3779B97F4A7C15ull); auto may = [&](int p, int r) { return w.h[p][r] > 1e-4f; }; bool moved = false;
+  for (int turn = 0; turn < 2; turn++) for (int p = 0; p < 4; p++) if (p != w.me) for (int r = 0; r < 5; r++) while (s.hand[p][r] > 0 && !may(p, r)) {
+    int n = 0, bq = -1, bx = -1; for (int pass = 0; pass < 2 && bq < 0; pass++) for (int q = 0; q < 4; q++) if (q != w.me && q != p && may(q, r)) for (int x = 0; x < 5; x++) if (x != r && s.hand[q][x] > 0 && (may(p, x) || (pass && !may(q, x)))) for (int k = 0; k < s.hand[q][x]; k++) if (c.below(++n) == 0) bq = q, bx = x;
+    if (bq < 0) break; s.hand[p][r]--; s.hand[bq][r]++; s.hand[bq][bx]--; s.hand[p][bx]++; moved = true; }
+  if (moved) for (auto& t : s.tr) for (int p = 0; p < 4; p++) for (int r = 0; r < 5; r++) t.e[p][r] = s.hand[p][r]; }
+
+// Writes down the position of a playout that could not go on, and returns -1.
+int stopped(Look& L, int sim, int plan, u64 seed) {
+  const State& s = L.t.s; int n = snprintf(L.why, sizeof L.why, "%s: seed %llu, deal %d, plan %d, step %d, turn %d, phase %d, seat %d, robber %d, hands", L.t.stuck ? L.t.stuck : "no end position", (unsigned long long)seed, sim, plan, L.t.steps, s.turn, s.phase, s.cur, s.robber);
+  for (int p = 0; p < 4; p++) n += snprintf(L.why + n, sizeof L.why - n, " [%d %d %d %d %d] of %d owes %d", s.hand[p][0], s.hand[p][1], s.hand[p][2], s.hand[p][3], s.hand[p][4], s.hsize[p], s.disc[p]);
+  snprintf(L.why + n, sizeof L.why - n, ", bank [%d %d %d %d %d]", s.bank[0], s.bank[1], s.bank[2], s.bank[3], s.bank[4]); return -1; }
+
 extern "C" {
+const char* la_why(const Look* L) { return L->why; }
+void la_limit(Look* L, int steps) { L->limit = steps; }
+int la_most(const Look* L) { return L->most; }   // the longest playout so far, in steps
 Look* la_new(const char* net) { Look* L = new Look; L->ok = L->net.load(net); if (!L->ok) { delete L; return nullptr; } return L; }
 void la_free(Look* L) { delete L; }
 void la_topology(int* tiles, int* edges) { for (int h = 0; h < NH; h++) tiles[2 * h] = T.hq[h], tiles[2 * h + 1] = T.hr[h]; for (int e = 0; e < NE; e++) edges[2 * e] = T.ev[e][0], edges[2 * e + 1] = T.ev[e][1]; }
 void la_board(Look* L, const uint8_t* res, const uint8_t* num, const int8_t* port, const int* tile, const int* edge) { memcpy(L->b.res, res, NH); memcpy(L->b.num, num, NH); memcpy(L->b.port, port, NV); L->b.finish(); memcpy(L->tile, tile, sizeof L->tile); memcpy(L->edge, edge, sizeof L->edge); }
 // i: me phase cur robber devPlayed turn lr la, bank5, hsize4, devOld4, devNew4, knights4, own old5, own new5, played by seat 4x3
-// (monopoly, year of plenty, road building). m: per seat settlements, cities, roads low, roads high. h: expected hands 4x5.
+// (monopoly, year of plenty, road building); every number is checked before it goes into a byte. m: per seat settlements, cities, roads low, roads high. h: expected hands 4x5.
+// Returns the four road lengths, or -1 if the hands, the bank and the hand sizes cannot all be true.
 int la_view(Look* L, const int* i, const u64* m, const float* h) {
+  { int me = i[0], out = 0, own = 0, rest = 0; for (int r = 0; r < 5; r++) { int mine = int(h[5 * me + r] + .5f), left = 19 - i[8 + r] - mine; if (i[8 + r] < 0 || left < 0) return -1; out += left; own += mine; } for (int p = 0; p < 4; p++) { if (i[13 + p] < 0) return -1; if (p != me) rest += i[13 + p]; } if (out != rest || own != i[13 + me]) return -1; }
   View& w = L->w; memset((void*)&w, 0, sizeof w); w.winner = w.pendV = -1; w.setupIdx = 8; w.ret = MAIN; w.me = *i++; w.phase = *i++; w.cur = *i++; w.robber = *i++; w.devPlayed = *i++; w.turn = *i++; w.lr = *i++; w.la = *i++;
   for (auto& x : w.bank) x = *i++; for (auto& x : w.hsize) x = *i++; for (auto& x : w.devOld) x = *i++; for (auto& x : w.devNew) x = *i++; for (auto& x : w.knights) x = *i++; for (auto& x : w.dOld) x = *i++; for (auto& x : w.dNew) x = *i++; for (auto& q : L->pl) for (auto& x : q) x = *i++;
   int held = 0, gone = 0; for (int p = 0; p < 4; p++) { w.sett[p] = *m++; w.city[p] = *m++; u64 lo = *m++, hi = *m++; w.roads[p] = u128(hi) << 64 | lo; w.allRoads |= w.roads[p]; w.occ |= w.build(p); held += w.devOld[p] + w.devNew[p]; w.played[KNIGHT] += w.knights[p]; w.played[MONO] += L->pl[p][0]; w.played[YOP] += L->pl[p][1]; w.played[ROADB] += L->pl[p][2]; }
   FORBITS(v, w.occ) w.blocked |= T.adj[v]; for (int x : w.played) gone += x; w.deckLeft = 25 - held - gone; for (int p = 0; p < 4; p++) w.rlen[p] = w.longest(p); memcpy(w.h, h, sizeof w.h); w.seen(); w.calcGeo(L->b); return w.rlen[0] | w.rlen[1] << 8 | w.rlen[2] << 16 | w.rlen[3] << 24; }
 // One deal, exactly as the rollouts make it: hands 4x5, held cards 4x5, deck 5, for the tests.
-void la_deal(Look* L, u64 seed, int* o) { State s; Rng g(seed); deal(L->b, L->w, s, g); for (auto& q : s.hand) for (int x : q) *o++ = x; for (int p = 0; p < 4; p++) for (int t = 0; t < 5; t++) *o++ = s.dev[p][t] + s.devN[p][t]; for (int x : s.deck) *o++ = x; }
+void la_deal(Look* L, u64 seed, int* o) { State s; Rng g(seed); deal_known(*L, s, g); for (auto& q : s.hand) for (int x : q) *o++ = x; for (int p = 0; p < 4; p++) for (int t = 0; t < 5; t++) *o++ = s.dev[p][t] + s.devN[p][t]; for (int x : s.deck) *o++ = x; }
 // The position right after a plan, one deal: its row for the seat, and public counts to compare with the planner's engine:
 // own hand5, own old5, own new5, sizes4, bank5, lengths4, lr, la, robber, phase, winner, own points. Returns steps applied.
 int la_after(Look* L, const int* plan, int n, u64 seed, float* x, int* o, int exact) {
-  State s; Rng g(seed), c(seed + 1); deal(L->b, L->w, s, g); memcpy(s.pl, L->pl, sizeof s.pl); if (exact) for (auto& t : s.tr) memcpy(t.e, L->w.h, sizeof t.e); int me = L->w.me, k = 0;
+  State s; Rng g(seed), c(seed + 1); deal_known(*L, s, g); memcpy(s.pl, L->pl, sizeof s.pl); if (exact) for (auto& t : s.tr) memcpy(t.e, L->w.h, sizeof t.e); int me = L->w.me, k = 0;
   for (; k < n; k++) if (!step(L->b, s, me, Act{uint8_t(plan[k] >> 16), uint8_t(plan[k] >> 8), uint8_t(plan[k])}, c)) break;
   row(*L, s, me, x); for (int v : s.hand[me]) *o++ = v; for (int v : s.dev[me]) *o++ = v; for (int v : s.devN[me]) *o++ = v; for (int v : s.hsize) *o++ = v; for (int v : s.bank) *o++ = v; for (int v : s.rlen) *o++ = v; *o++ = s.lr; *o++ = s.la; *o++ = s.robber; *o++ = s.phase; *o++ = s.winner; *o++ = s.vp(me); return k; }
 // Plays every plan ``sims`` times to the end of my next turn. x [sims][plans][1797]: rows for the judge; done [sims][plans]:
 // 1 I won, 0 another seat won, -1 judge x; fast [sims][plans]: the fast network's own value there. The turn limit follows the
-// decision's turn, so every playout reaches that end or the game's. Returns plan steps refused, or -1 without an end position.
+// decision's turn, so every playout reaches that end or the game's. Returns plan steps refused, or -1 if a playout could not go
+// on or had no end position: la_why then says where.
 int la_run(Look* L, const int* plans, const int* len, int n, int sims, int horizon, int rounds, u64 seed, float* x, float* done, float* fast) {
   Table& t = L->t; const View& w = L->w; int me = w.me, bad = 0; t.b = L->b; t.rec = false; Rng g(seed); State s0;
   for (int p = 0; p < 4; p++) { t.who[p] = Player(); t.who[p].net = &L->net; t.who[p].offerRounds = rounds; Policy& q = t.pol[p]; q.likely = true; q.b = &t.b; q.ev.n = &L->net; q.maxOffers = 3; q.eps = 0; q.ev.reset(); }
-  for (int k = 0; k < sims; k++) { deal(L->b, w, s0, g); memcpy(s0.pl, L->pl, sizeof s0.pl); u64 sd = g.next(), so = g.next(), sc = g.next(); const int* pl = plans;
-    for (int i = 0; i < n; i++, x += W3, done++, fast++) { t.s = s0; t.dice = Rng(sd); Rng o(so), c(sc); t.g = &o; t.out = {}; t.ver++; t.rounds = 0; t.stopSeat = me; t.stopEnds = horizon; t.stopValue = -1; t.maxTurns = w.turn + 4 * horizon + 1; t.haveEnd = false;
+  for (int k = 0; k < sims; k++) { deal_known(*L, s0, g); memcpy(s0.pl, L->pl, sizeof s0.pl); u64 sd = g.next(), so = g.next(), sc = g.next(); const int* pl = plans;
+    for (int i = 0; i < n; i++, x += W3, done++, fast++) { t.s = s0; t.dice = Rng(sd); Rng o(so), c(sc); t.g = &o; t.out = {}; t.ver++; t.rounds = 0; t.stopSeat = me; t.stopEnds = horizon; t.stopValue = -1; t.maxTurns = w.turn + 4 * horizon + 1; t.haveEnd = false; t.stuck = nullptr; t.steps = 0; t.maxSteps = L->limit;
       for (int j = 0; j < len[i] && t.s.phase != OVER; j++) bad += !step(t.b, t.s, me, Act{uint8_t(pl[j] >> 16), uint8_t(pl[j] >> 8), uint8_t(pl[j])}, c); pl += len[i];
-      if (t.s.phase == MAIN && t.s.cur == me) t.s.apply(t.b, me, Act{A_END}); t.ver++; if (t.s.phase != OVER) t.loop();
-      if (t.s.phase == OVER) *done = *fast = t.s.winner == me; else { if (!t.haveEnd) return -1; *done = -1; *fast = t.stopValue; row(*L, t.atEnd, me, x); } } }
+      if (t.s.phase == MAIN && t.s.cur == me) t.s.apply(t.b, me, Act{A_END}); t.ver++; if (t.s.phase != OVER) t.loop(); L->most = std::max(L->most, t.steps); if (t.stuck || (t.s.phase != OVER && !t.haveEnd)) return stopped(*L, k, i, seed);
+      if (t.s.phase == OVER) *done = *fast = t.s.winner == me; else { *done = -1; *fast = t.stopValue; row(*L, t.atEnd, me, x); } } }
   return bad; }
 }

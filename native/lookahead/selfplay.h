@@ -28,7 +28,7 @@ struct Table {
   Rng dice{1}; std::shared_ptr<Searcher> look;
   inline Choice searched(const View& w, int p, const Choice& c);
   inline float answered(const View& w, int p, int q, const Offer& o);
-  State atEnd; bool haveEnd = false;
+  State atEnd; bool haveEnd = false; int steps = 0, maxSteps = 1 << 30; const char* stuck = nullptr;
   long ver = 0, rootVer[4];  // rootVer: the state a seat's root was computed for
 
   void push(int p, const Policy& q, const float* x, bool te, const float* e = nullptr, int roll = 0, const View* vw = nullptr) { if (!rec) return; if (views) views[p].push_back(*vw); chain[p].emplace_back(); Node& n = chain[p].back(); for (int i = 0; i < NX; i++) n.x[i] = x[i]; memcpy(n.p, q.ev.prob, 16); memcpy(n.e, e ? e : q.ev.prob, 16); n.roll = roll; n.turnEnd = te; n.setup = s.turn == 0 && s.phase <= ROLL; n.cut = q.explored; pol[p].explored = false; for (int v = 0; v < NV; v++) n.code[v] = relCode(q.ev.c0[v], p); }
@@ -78,8 +78,8 @@ struct Table {
     return out; }
 
   void loop() {
-    while (s.phase != OVER && s.turn < maxTurns) { int p = s.cur; Policy& P = pol[p]; View w;
-      if (s.phase == DISCARD) { for (int q = 0; q < 4; q++) if (s.disc[q]) { int d[5]; w.from(s, q); pol[q].ev.root(b, w); pol[q].discard(w, s.disc[q], d); out.decisions++; for (int r = 0; r < 5; r++) while (d[r]--) s.apply(b, q, Act{A_DISCARD, uint8_t(r)}); ver++; reached(q); } continue; }
+    while (s.phase != OVER && s.turn < maxTurns) { if (++steps > maxSteps) { stuck = "too many steps"; return; } int p = s.cur; Policy& P = pol[p]; View w;
+      if (s.phase == DISCARD) { for (int q = 0; q < 4; q++) if (s.disc[q]) { int d[5]; w.from(s, q); pol[q].ev.root(b, w); pol[q].discard(w, s.disc[q], d); if (d[0] + d[1] + d[2] + d[3] + d[4] != s.disc[q]) { stuck = "an owed discard cannot be paid"; return; } out.decisions++; for (int r = 0; r < 5; r++) while (d[r]--) s.apply(b, q, Act{A_DISCARD, uint8_t(r)}); ver++; reached(q); } continue; }
       w.from(s, p);
       if (s.phase == ROLL && (s.devPlayed || !(s.dev[p][KNIGHT] + s.dev[p][ROADB] + s.dev[p][YOP] + s.dev[p][MONO]))) { reached(p, false, true); rollDice(p, dice.dice()); continue; }
       if (who[p].openNet) { const Net* want = s.phase <= SETUP_R ? who[p].openNet : who[p].net; if (P.ev.n != want) P.ev.n = want, P.ev.reset(), rootVer[p] = -1; }

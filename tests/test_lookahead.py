@@ -19,14 +19,18 @@ ready = pytest.mark.skipif(not (la.NET.exists() and la.LIBRARY.exists() and (ROO
                            reason='needs the built library, the fast network and c02v')
 
 
-def test_whole_counts_add_up():
-    assert la.whole([1.5, 0.5, 0.0, 2.0, 1.0], 5) in ([2, 0, 0, 2, 1], [1, 1, 0, 2, 1])
-    for seed in range(200):
+def test_whole_counts_add_up_and_fit():
+    assert la.whole([1.5, 0.5, 0.0, 2.0, 1.0], 5, [19] * 5) in ([2, 0, 0, 2, 1], [1, 1, 0, 2, 1])
+    assert la.whole([17.6, 0.7, 0.7], 19, [17, 19, 19]) == [17, 1, 1]       # 18 of a kind when we hold 2: not possible
+    for seed in range(2000):
         r = random.Random(seed)
-        parts = [r.random() * 4 for _ in range(5)]
-        total = max(0, round(sum(parts)) + r.randrange(-2, 3))
-        got = la.whole(parts, total)
-        assert sum(got) == total and min(got) >= 0
+        most = [r.randrange(0, 20) for _ in range(5)]
+        parts = [r.random() * (m + 2) for m in most]
+        total = min(sum(most), max(0, round(sum(parts)) + r.randrange(-2, 3)))
+        got = la.whole(parts, total, most)
+        assert sum(got) == total and all(0 <= g <= m for g, m in zip(got, most))
+    with pytest.raises(ValueError, match='do not fit'):
+        la.whole([1, 1], 5, [2, 2])
 
 
 def test_combine_uses_differences_only():
@@ -138,6 +142,7 @@ def test_no_hidden_card_reaches_the_rollouts():
 
 @ready
 def test_deals_fit_what_the_seat_knows():
+    from catan_ai.engine import RESOURCES
     checked = []
 
     def hook(game, bot, view, seat, pick, plans):
@@ -147,6 +152,8 @@ def test_deals_fit_what_the_seat_knows():
             for s, p in enumerate(view.players):
                 assert sum(o[5 * s:5 * s + 5]) == p.resource_count and sum(o[20 + 5 * s:25 + 5 * s]) == p.development_count
             assert all(sum(o[5 * s + r] for s in range(4)) <= 19 for r in range(5))
+            for s, p in enumerate(bot._world(view).players):    # a card we know a seat does not hold is never dealt to it
+                assert not any(o[5 * s + r] and p.resources[k] < 1e-6 for r, k in enumerate(RESOURCES))
         checked.append(1)
         return pick
     decisions(1, hook, seed=8300)
@@ -227,3 +234,71 @@ def test_native_memory_is_released(monkeypatch):
         del bot
         gc.collect()
     assert len(made) == 3 and set(made) <= set(freed[1:]) and len(freed[1:]) >= len(made)
+
+
+def inputs(monkeypatch, n, seed):
+    """[(bridge, plans, the numbers ``la_view`` got)] of the first ``n`` close decisions of a native game."""
+    calls, found, lib = [], [], la.library()
+
+    class Lib:
+        def __getattr__(self, name):
+            return getattr(lib, name)
+
+        def la_view(self, handle, *args):
+            calls.append([list(a) for a in args])
+            return lib.la_view(handle, *args)
+
+    def hook(game, bot, view, seat, pick, plans):
+        if len(found) < n:
+            found.append((la.Bridge(), [p for p, _ in plans], calls[-1], view, bot._bridge))
+            found[-1][0].set_board(view.board)
+        return pick
+    monkeypatch.setattr(la, 'library', lambda: Lib())
+    decisions(1, hook, seed=seed)
+    monkeypatch.setattr(la, 'library', lambda: lib)
+    return found
+
+
+def send(bridge, ints, masks, hands):
+    return la.library().la_view(bridge.handle, (C.c_int * len(ints))(*ints), (C.c_uint64 * 16)(*masks), (C.c_float * 20)(*hands))
+
+
+@ready
+def test_a_bank_that_cannot_be_true_is_refused(monkeypatch):
+    """#664 hung on this: a bank of -1 became 255 and a hand of -240 cards, which could not pay an owed discard."""
+    bridge, _, (ints, masks, hands), _, _ = inputs(monkeypatch, 1, 8500)[0]
+    assert send(bridge, ints, masks, hands) >= 0
+    for change in ({8: -1}, {8: ints[8] - 1}, {8: ints[8] + 1}, {13 + (ints[0] + 1) % 4: -1}):
+        assert send(bridge, [change.get(k, v) for k, v in enumerate(ints)], masks, hands) == -1
+
+
+@ready
+def test_full_hands_and_sevens_always_finish(monkeypatch):
+    """Every other seat holds far more than seven cards, so each 7 makes all of them discard."""
+    rng, played, owed = random.Random(3), 0, 0
+    for bridge, plans, (ints, masks, hands), _, _ in inputs(monkeypatch, 12, 8501):
+        me, ints, hands = ints[0], list(ints), list(hands)
+        for _ in range(6):
+            i, h = list(ints), list(hands)
+            for p in {0, 1, 2, 3} - {me}:
+                for r in range(5):
+                    more = min(rng.randrange(6), i[8 + r])
+                    h[5 * p + r] += more
+                    i[8 + r] -= more
+                    i[13 + p] += more
+            assert send(bridge, i, masks, h) >= 0
+            owed += sum(n > 7 for n in i[13:17])
+            _, done, _, bad = bridge.run(plans, 64, rng.getrandbits(60))
+            assert np.isin(done, (-1, 0, 1)).all()
+            played += done.size
+    assert played > 5000 and owed > 100
+    assert 0 < la.library().la_most(bridge.handle) < 500        # the longest playout, far below the limit of 5,000 steps
+
+
+@ready
+def test_a_playout_that_cannot_go_on_says_where(monkeypatch):
+    bridge, plans, numbers, _, _ = inputs(monkeypatch, 1, 8500)[0]
+    send(bridge, *numbers)
+    la.library().la_limit(bridge.handle, 2)
+    with pytest.raises(RuntimeError, match=r'too many steps: seed 77, deal 0, plan 0, step 3, turn \d+, phase .* owes 0.*, bank \['):
+        bridge.run(plans, 4, 77)

@@ -8,7 +8,7 @@ inline void deal(const Board& b, const View& w, State& s, Rng& g) {
   *(Pub*)&s = w; memset(s.hand, 0, sizeof s.hand); memset(s.dev, 0, sizeof s.dev); memset(s.devN, 0, sizeof s.devN); int me = w.me, room[4], left[5]; float f[4][5];
   for (int r = 0; r < 5; r++) { s.hand[me][r] = int(w.h[me][r] + .5f); left[r] = 19 - w.bank[r] - s.hand[me][r]; }
   for (int p = 0; p < 4; p++) if (p != me) { room[p] = w.hsize[p]; for (int r = 0; r < 5; r++) { int k = std::min({int(w.h[p][r] + .05f), room[p], left[r]}); s.hand[p][r] = k; room[p] -= k; left[r] -= k; f[p][r] = std::max(0.f, w.h[p][r] - k) + 1e-4f; } } else room[p] = 0;
-  int cards[40], n = 0; for (int r = 0; r < 5; r++) while (left[r]-- > 0 && n < 40) cards[n++] = r; for (int i = n - 1; i > 0; i--) std::swap(cards[i], cards[g.below(i + 1)]);
+  int cards[95], n = 0; for (int r = 0; r < 5; r++) while (left[r]-- > 0) cards[n++] = r; for (int i = n - 1; i > 0; i--) std::swap(cards[i], cards[g.below(i + 1)]);
   for (int i = 0; i < n; i++) { float t = 0; for (int p = 0; p < 4; p++) if (room[p] > 0) t += f[p][cards[i]]; float u = g.uni() * t; int q = -1; for (int p = 0; p < 4; p++) if (room[p] > 0) { q = p; if ((u -= f[p][cards[i]]) < 0) break; } if (q >= 0) s.hand[q][cards[i]]++, room[q]--; }
   memcpy(s.dev[me], w.dOld, 5); memcpy(s.devN[me], w.dNew, 5); int pool[25], m = 0; for (int t = 0; t < 5; t++) for (int k = int(w.unseen[t] + .5f); k-- > 0 && m < 25;) pool[m++] = t; for (int i = m - 1; i > 0; i--) std::swap(pool[i], pool[g.below(i + 1)]);
   for (int p = 0; p < 4; p++) if (p != me) { for (int k = 0; k < w.devOld[p] && m; k++) s.dev[p][pool[--m]]++; for (int k = 0; k < w.devNew[p] && m; k++) s.devN[p][pool[--m]]++; }

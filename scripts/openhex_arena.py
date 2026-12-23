@@ -29,11 +29,14 @@ same seeds (``docs/CONTROL_BANK.md``).
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -100,19 +103,19 @@ TRADE_V3_FACTORIES = ('make_r16_vp_to_v3_trade_a_seat', 'make_r16_vp_to_v3_trade
 # screen (scripts/r20_closer_dc.py): one factory per arm (A, B, C). Admitted exactly as the fast seat, on its own
 # traces; the arm's flags are sealed in its admission identity.
 CLOSER_V3_MODULE = 'plugin:scripts.r20_closer_dc:'
-CLOSER_V3_FACTORIES = ('make_r20_closer_seat', 'make_r20_dc_seat', 'make_r20_closer_dc_seat')
+CLOSER_V3_FACTORIES = ('make_r20_closer_seat', 'make_r20_dc_seat', 'make_r20_closer_dc_seat', 'make_r23_seat')
 # The fast seat with the c01 search head in u158's roles (scripts/vpto_head_beam.py): beam proposals and/or the re-rank
 # prior, one factory per arm (vpto_head_beam.ARMS); the full-replacement arms never load u158. Admitted exactly as the
 # fast seat, on its own traces; the arm, scales and head identity are sealed in its admission identity.
 HEAD_BEAM_MODULE = 'plugin:scripts.vpto_head_beam:'
 HEAD_BEAM_FACTORIES = ('make_r20_head_full_cal_seat', 'make_r20_head_full_raw_seat', 'make_r20_head_noprior_seat',
                        'make_r20_head_prior_cal_seat')
-# Release 22 with look-ahead on its close plans (scripts/lookahead.py): qualified on its own traces; its settings, fast
-# network and compiled library are sealed in its admission identity.
-LOOK_MODULE, LOOK_FACTORY = 'plugin:scripts.lookahead:', 'make_r22_look_seat'
+# Release 22 or 23 with look-ahead on its close plans (scripts/lookahead.py): qualified on its own traces; its settings,
+# fast network and compiled library are sealed in its admission identity. {factory: closer/dc arm of the release}
+LOOK_MODULE, LOOK_FACTORIES = 'plugin:scripts.lookahead:', {'make_r22_look_seat': 'C', 'make_r23_look_seat': 'R23'}
 FAST_SEATS = {FAST_V3_MODULE: FAST_V3_FACTORY, RECORD_V3_MODULE: RECORD_V3_FACTORY, HEAD_V3_MODULE: HEAD_V3_FACTORY,
               TRADE_V3_MODULE: TRADE_V3_FACTORIES, HEAD_BEAM_MODULE: HEAD_BEAM_FACTORIES,
-              CLOSER_V3_MODULE: CLOSER_V3_FACTORIES, LOOK_MODULE: LOOK_FACTORY}
+              CLOSER_V3_MODULE: CLOSER_V3_FACTORIES, LOOK_MODULE: tuple(LOOK_FACTORIES)}
 
 
 def _fast_v3(spec: str) -> bool:
@@ -160,8 +163,14 @@ def _closer_arm(spec: str) -> str | None:
     return FACTORIES[factory]
 
 
-def _look(spec: str) -> bool:
-    return spec.startswith(LOOK_MODULE)
+def _look(spec: str) -> str | None:
+    """The closer/dc arm of the release a look-ahead seat is built on; None for any other spec."""
+    if not spec.startswith(LOOK_MODULE):
+        return None
+    factory = spec[len(LOOK_MODULE):].partition(':')[0]
+    if factory not in LOOK_FACTORIES:
+        raise AdmissionRefused(f'{spec}: unknown look-ahead seat')
+    return LOOK_FACTORIES[factory]
 
 
 def _swap_seat(spec: str) -> tuple[str, str] | None:
@@ -204,7 +213,7 @@ def _attested(policy: str):
     if swap and _look(policy):
         import random
         from scripts.lookahead import make_look_planner
-        return make_look_planner(swap[0], random.Random(0))   # fast attestation first
+        return make_look_planner(swap[0], random.Random(0), arm=_look(policy))   # fast attestation first
     if swap and _head_beam(policy):
         import random
         from scripts.vpto_head_beam import make_head_beam_planner
@@ -242,7 +251,7 @@ def _traces(policy: str, seed: int, games: int, dtype: str) -> list[str]:
     swap = _swap_seat(policy)
     if swap and _look(policy):
         from scripts.lookahead import traces as look_traces
-        return look_traces(swap[0], seed, games, dtype)
+        return look_traces(swap[0], seed, games, dtype, _look(policy))
     if swap and _head_beam(policy):
         from scripts.vpto_head_beam import traces as head_beam_traces
         return head_beam_traces(swap[0], seed, games, dtype, *_head_beam(policy))
@@ -411,6 +420,9 @@ def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
                 identities[policy]['closer_dc'] = bot.admission_identity()['closer_dc']
             if _look(policy):
                 identities[policy].update({k: bot.admission_identity()[k] for k in ('closer_dc', 'lookahead')})
+            if hasattr(bot, 'turn_net_identity'):   # Release 23's second value net is attested and sealed as well
+                identities[policy]['two_nets'] = bot.admission_identity()['two_nets']
+                identities[policy]['turn_net'] = bot.turn_net_identity()
         except ValueError as exc:
             environ.pop(ENV, None)
             raise AdmissionRefused(f'{policy if _swap_seat(policy) else "ours:" + policy}: {exc}') from exc
@@ -803,6 +815,39 @@ def _play_canary(config: dict, sha: str, block: dict, bank: dict, admission: dic
             'admission': admission, 'comparison': compare_rows(lookup(bank, seeds), rows), 'per_game': rows}
 
 
+PROGRESS_SECONDS = 60
+
+
+@contextmanager
+def progress_lines(name: str):
+    """A line on stderr each minute while ``run_matchup`` plays: games back and the longest one still out, so a game that never
+    returns shows. The games, their order and their processes are ``arena.run_games``' own."""
+    from tools.openhex import arena
+    task, lines, stop = arena.concurrent.futures.ProcessPoolExecutor.submit, [], threading.Event()
+    started = time.monotonic()
+
+    def submit(pool, fn, *args, **kwargs):
+        future = task(pool, fn, *args, **kwargs)
+        lines.append((future, args))
+        return future
+
+    def tell():
+        while not stop.wait(PROGRESS_SECONDS):
+            out = [args for future, args in list(lines) if not future.done()]
+            first = f', first still out: {str(out[0])[:120]}' if out else ''
+            print(f'arena {name}: {len(lines) - len(out)}/{len(lines)} games back, {(time.monotonic() - started) / 60:.0f} min{first}',
+                  file=sys.stderr, flush=True)
+    arena.concurrent.futures.ProcessPoolExecutor.submit = submit
+    teller = threading.Thread(target=tell, daemon=True)
+    teller.start()
+    try:
+        yield
+    finally:
+        arena.concurrent.futures.ProcessPoolExecutor.submit = task
+        stop.set()
+        teller.join()
+
+
 def run(config_path: Path, out: Path, workers: int, shard: tuple[int, int], only: list[str] | None, quiet: bool) -> int:
     from scripts.control_bank import BankRefused, check_identity, control_identity, pre_game_stand_in
     config, sha = load_config(config_path)
@@ -837,7 +882,8 @@ def run(config_path: Path, out: Path, workers: int, shard: tuple[int, int], only
                'matchups': {}}
     healthy = True
     for matchup in selected:
-        receipt = run_matchup(config, sha, matchup, workers=workers, shard=shard, log=log, admission=admission)
+        with progress_lines(matchup['name']):
+            receipt = run_matchup(config, sha, matchup, workers=workers, shard=shard, log=log, admission=admission)
         try:
             check_goodsettler_rows(receipt)
         except PairingRefused as exc:

@@ -86,7 +86,7 @@ struct Policy {
     return cs[best]; }
 
   // Discard one card at a time: the least costly loss each time.
-  void discard(View w, int n, int out[5]) { memset(out, 0, 20); while (n--) { int bi = -1; float bv = -1; for (int r = 0; r < 5; r++) if (w.h[w.me][r] >= 1) { View y = w; vapply(*b, y, Act{A_DISCARD, uint8_t(r)}); float v = score(y); if (v > bv) bv = v, bi = r; } vapply(*b, w, Act{A_DISCARD, uint8_t(bi)}); out[bi]++; } }
+  void discard(View w, int n, int out[5]) { memset(out, 0, 20); while (n--) { int bi = -1; float bv = -1; for (int r = 0; r < 5; r++) if (w.h[w.me][r] >= 1) { View y = w; vapply(*b, y, Act{A_DISCARD, uint8_t(r)}); float v = score(y); if (v > bv) bv = v, bi = r; } if (bi < 0) return; vapply(*b, w, Act{A_DISCARD, uint8_t(bi)}); out[bi]++; } }
 
   static View traded(const View& w, int p, int q, const int give[5], const int get[5]) { View y = w; for (int r = 0; r < 5; r++) { int n = get[r] - give[r]; y.h[p][r] = std::max(0.f, y.h[p][r] + n); y.h[q][r] = std::max(0.f, y.h[q][r] - n); y.hsize[p] += n; y.hsize[q] -= n; } return y; }
   // Offers (1:1, 2:1, 1:2) that raise my value above base, best first. ev.root is my current view.

@@ -59,7 +59,7 @@ def collect(args):
         me.FOUND.clear()
         me.BOTS.clear()
         row, think = play_game(args.seed + g, g % 4, [f'plugin:scripts.lookahead_measure:make_probe_seat:{STEM}'] + [GS] * 3)
-        plans = sum(b.look_stats['plans'] for b in me.BOTS)
+        plans = sum(b.look_stats['decisions'] for b in me.BOTS)
         path.write_text(json.dumps({'healthy': row['healthy'], 'turns': row['turns'], 'decisions': len(think), 'seat_ms': sum(think),
                                     'plan_searches': plans, 'close': me.FOUND}))
         print(g, row['healthy'], row['turns'], len(me.FOUND), round(sum(d['roll_ms'] + d['judge_ms'] for d in me.FOUND) / 1000, 1), flush=True)
