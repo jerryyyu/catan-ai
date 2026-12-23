@@ -550,7 +550,7 @@ def test_stop8_suppresses_our_offers_at_eight_public():
 
 
 def test_arms_and_factories():
-    assert set(cd.FACTORIES.values()) == {'A', 'B', 'C'}
+    assert set(cd.FACTORIES.values()) == {'A', 'B', 'C', cd.TWO_NETS} and cd.ARMS[cd.TWO_NETS] == cd.ARMS['C']
     assert set(cd.ARMS['C']) == set(cd.ARMS['A']) | set(cd.ARMS['B']) and 'stop8' in cd.ARMS['A']
     with pytest.raises(ValueError):
         cd.flags_class(_Stub, 'D')
@@ -562,12 +562,13 @@ def test_arms_and_factories():
 def test_arena_routes_the_closer_seats(monkeypatch):
     from scripts import openhex_arena as oa
     for factory, arm in cd.FACTORIES.items():
-        spec = f'plugin:scripts.r20_closer_dc:{factory}:{STEM}'
+        stem = cd.SEAT_STEMS[arm][-1]
+        spec = f'plugin:scripts.r20_closer_dc:{factory}:{stem}'
         assert oa._fast_v3(spec) and oa._closer_arm(spec) == arm and oa._trade_rules(spec) is None
-        assert oa._swap_seat(spec)[0] == STEM
+        assert oa._swap_seat(spec)[0] == stem
         seen = []
         monkeypatch.setattr(cd, 'traces', lambda *a, seen=seen: seen.append(a) or ['t'])
-        assert oa._traces(spec, 5, 1, 'float64') == ['t'] and seen == [(STEM, 5, 1, 'float64', arm)]
+        assert oa._traces(spec, 5, 1, 'float64') == ['t'] and seen == [(stem, 5, 1, 'float64', arm)]
     with pytest.raises(oa.AdmissionRefused):
         oa._swap_seat(f'plugin:scripts.r20_closer_dc:make_r20_x_seat:{STEM}')
     with pytest.raises(oa.AdmissionRefused):
@@ -580,7 +581,7 @@ def test_only_arm_c_may_serve_the_challenger_net(monkeypatch):
     from scripts import openhex_arena as oa
     from scripts import value_swap_seat as seat
     c02v = 'checkpoints/value-c02v'
-    assert cd.SEAT_STEMS == {'A': (STEM,), 'B': (STEM,), 'C': (STEM, c02v)}
+    assert cd.SEAT_STEMS == {'A': (STEM,), 'B': (STEM,), 'C': (STEM, c02v), cd.TWO_NETS: (c02v,)}
     assert all(s in ({**seat.PINS_V3, c02v: None}) for stems in cd.SEAT_STEMS.values() for s in stems)
     spec = f'plugin:scripts.r20_closer_dc:make_r20_closer_dc_seat:{c02v}'
     unpinned = {k: v for k, v in seat.PINS_V3.items() if k != c02v}

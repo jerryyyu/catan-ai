@@ -104,8 +104,14 @@ changed. It is opt-in (no OpenHex upload, no ladder bot), needs `checkpoints/val
 in `scripts/value_swap_seat.PINS_V3`; never committed) in place of `value-c01vm.npz` and otherwise Release 21's local
 weights, and runs float64 under `cython_run.py`. Roll back with `--release r21`.
 
+`--release r23` plays Release 23, Release 22 plus a second value net for our trade offers, answers to offers and the robber
+after a 7 (`scripts/two_nets.py`; owner-approved 2026-12-23 ET), nothing else changed. It is opt-in (no OpenHex upload, no
+ladder bot), needs `checkpoints/value-c02m.npz` (sha256 `1591cc83…`; never committed) beside Release 22's local weights, and
+runs float64 under `cython_run.py`. Both nets are checked together: if either differs from its pin, the seat is refused. Its
+`meta.json` `value_net` is Release 22's plus `turn_net`. Roll back with `--release r22`.
+
 Ladder bots (4p): `catanai-t9` (registered 2026-12-10, T9 then paused for Release 14) and `catanai-r14`
-(Release 14, owner-approved 2026-12-14). Releases 15, 16, R16-VP, 18, 19, 20, 21 and 22 have no ladder bot yet. One daemon per bot, each with its own API key file (0600, passed as
+(Release 14, owner-approved 2026-12-14). Releases 15, 16, R16-VP, 18, 19, 20, 21, 22 and 23 have no ladder bot yet. One daemon per bot, each with its own API key file (0600, passed as
 `--api-key-file`, never in git, argv or logs) and its own `--records` directory. A bot plays only while its daemon is in the queue or in a
 game; pausing a bot is stopping its daemon (which leaves the queue). Never register or rename a bot without
 the owner's explicit approval for that bot.
