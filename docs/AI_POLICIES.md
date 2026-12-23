@@ -22,6 +22,7 @@ rollback or fallback event gets its own row. Detail per release: the ladder in [
 | # | served from | policy | what changed | evidence the release rests on | PR | trace |
 |---|---|---|---|---|---|---|
 | 12 | 2026-12-11 | `planner_pv2_tiles_va_p1_oh_et_t12s` | row 11 with only its actions-phase value net replaced by the T12 arm t12s (4-layer tiles net, experiments/value-t12.json), released as `value_tiles_va_t12s` (pt 570f2b3d…, npz ce4d40a8…, byte-identical to the DEV export; `RELEASE_NPZ['t12s']`). Setup net, E/T constants and trade table unchanged | **Owner promotion (Jerry 2026-12-11: "Yes let's mark as default based on the 2.7 lift") on a lift whose predeclared gate was missed, with no held-out confirmation.** OpenHex arena DEV vs three row-11 copies (experiments/openhex-p1et-t12-dev.json): 266/960 vs row 11's 240/960, **+2.71 pp** (one-sided LB +0.05 pp); the gate needed point ≥ +3 pp and LB > 0, so it **FAILED** on the point bar. 240 seeds × 4 rotations, 0 truncated, crashed, unhealthy or rejected games, p95 11.5 ms (Cython). T12 self screen before it: t12s on T9 vs 3×T9 +1.56 pp, LB +0.06 pp at alpha .05/3 (#122). Receipts (local `catan-receipts/openhex-p1et-t12-dev-v1/`): f1-p1et-t12 3044673a…, f1-p1et 0ad64e3c…, summary 380bdd25… | #120 (DEV), #122 (T12 arms), #125 (DEV launch + result), this PR (serving) | `8cbf601d…` |
+| 24 | **release candidate, approval pending** (Release 23 plus look-ahead); not on the ladder (no OpenHex upload: the default ladder seat stays row 14, solo default stays row 13) | row 23's planner with look-ahead in front of its plan search, behind the non-strict `openhex-card-counting-v2` bridge (`scripts/openhex_daemon.py --release r24`, opt-in) | row 23 with its close whole-turn plans played on to the end of our next turn, 64 times each, by a small self-play network in all four seats, and judged by the plan net c02v (`scripts/lookahead.py`; playout network 709e92ca…, local; library built on the host from `native/lookahead`) | **Screen PASS** (experiments/r23-lookahead-gs.json, #670; 8,704 fresh seeds 36000000+ × 4 rotations per arm, 69,632 games): Release 24 vs Release 23 at the 3× accel GoodSettler table **+0.70 pp** (21.48% vs 20.78%, LCB +0.25; bar LCB > 0 at one-sided α .05, one gate); p95 107 ms (float32), 0 rejected actions. See [Release 24](#release-24) | #670, this PR | Release 24 seat f64 = f32 on 8 native games (36034816+8, strict): `4631f1ac…` |
 | 23 | approved 2026-12-23 ET as Release 23 (Release 22 plus a second value net); not yet on the ladder (no OpenHex upload: the default ladder seat stays row 14, solo default stays row 13) | `planner_hybrid_158k_d12` with two value nets, c02v and c02m, and the five arm C rules behind the non-strict `openhex-card-counting-v2` bridge (`scripts/openhex_daemon.py --release r23`, opt-in) | row 22 with three decisions given to a second net, the turn net c02m (npz 1591cc83…, local; pinned with c02v in `scripts/two_nets.PAIR`): our trade offers, answers to offers, and the robber after a 7 with its victim | **Screen PASS** (experiments/r23-two-nets-gs.json, #663; 10,240 fresh seeds 33050000+ × 4 rotations per arm, 122,880 games): Release 23 vs Release 22 at the 3× accel GoodSettler table **+1.36 pp** (20.47% vs 19.11%, LCB +0.86; bar LCB > 0 at one-sided α .025, two gates); p95 34.7 ms (float32), 0 rejected actions. Owner promotion (Jerry, after the verdict). See [Release 23](#release-23) | #663, this PR | Release 23 seat f64 = f32 on 8 native games (33090960+8, strict): `ae7c2e62…` |
 | 22 | approved 2026-12-22 as Release 22 (Release 21 on the encoder-v3 value net c02v); not yet on the ladder (no OpenHex upload: the default ladder seat stays row 14, solo default stays row 13) | `planner_hybrid_158k_d12` with the c02v value net and the five arm C rules behind the non-strict `openhex-card-counting-v2` bridge (`scripts/openhex_daemon.py --release r22`, opt-in) | row 21 with only its value net replaced: the local c02v export (`scripts/value_swap_seat.PINS_V3`, npz 22a49b7c…; c01vm trained one more epoch with the Release 20 games added) at every value-net use | **Confirmation PASS** (experiments/c02v-gs-confirm.json, #639; 7,872 fresh seeds 27000000+ × 4 rotations per matchup, 62,976 games): Release 22 vs Release 21 at the 3× accel GoodSettler table **+0.77 pp** (18.57% vs 17.80%, LCB +0.30; bar LCB > 0 at one-sided α .05); p95 34.6 ms (float32), 0 rejected actions. Owner promotion (Jerry 2026-12-22, after the verdict). See [Release 22](#release-22) | #639, this PR | Release 22 seat f64 = f32 on 8 native games (27031488+8, strict) |
 | 21 | approved 2026-12-21 as Release 21 (Release 20 + arm C of the combo screen); not yet on the ladder (no OpenHex upload: the default ladder seat stays row 14, solo default stays row 13) | `planner_hybrid_158k_d12` with the c01vm value net and the five `scripts/r20_closer_dc.py` arm C rules behind the non-strict `openhex-card-counting-v2` bridge (`scripts/openhex_daemon.py --release r21`, opt-in) | row 20 plus: an exact own-turn win search at 7+ true points (`closer`), no trades with a public leader (`denial`), expected development cards in opponent-perspective value rows (`belief`), no own offers at 8+ public points (`stop8`) and value-net discards (`dc`). No new weights | **Screen PASS** (experiments/combo-r20-gs.json, #636; 16,384 fresh seeds 25000000+ × 4 rotations per matchup): Release 21's seat vs Release 20 at the 3× accel GoodSettler table **+1.38 pp** (18.22% vs 16.85%, LCB +0.96; bar LCB > 0 at one-sided α .05/3); p95 33.4 ms (float32), 0 rejected actions. One DEV screen, no separate confirmation. Same screen: closer rules alone +0.86 pp (LCB +0.44, PASS), discards alone +0.55 pp (LCB +0.13, PASS), Release 20 without u158 −1.19 pp (LCB −1.51, FAIL). Owner promotion (Jerry 2026-12-21). See [Release 21](#release-21) | #635, #636, this PR | arm C f64 = f32 on 8 native games (25065536+8, strict) |
@@ -949,3 +950,67 @@ registered for Releases 15–23; adding or renaming one needs Jerry's separate a
 `meta.json` records `release: r23` and Release 22's `value_net` fields plus `turn_net`: its stem, npz sha256 and decisions.
 
 **Rollback.** Stop the Release 23 daemon and run `--release r22`. No code change is needed.
+
+## Release 24
+
+Release 24 is Release 23 with look-ahead on its close whole-turn plans. **Approval: pending (Jerry).** Until then Release 23
+stays the production release and `--release r24` is a candidate.
+
+**What it does** (`scripts/lookahead.py`). Plan search often ends with several plans that are nearly tied. The best plan of each
+first move is kept, up to five, if it is within 0.15 log-odds of the served plan. Each is played on 64 times to the end of
+our next turn: hidden cards dealt from what our seat knows, all four seats moving with a small fast network, and the same
+deals and dice for every plan. The plan net c02v judges the end positions, and half of the difference it sees is added to
+the present difference. The best plan is then played. Everything else is Release 23: the turn net still answers offers,
+replies and the robber after a 7, and is refused as a judge. The exact search for a win this turn still runs first.
+
+**One pinned set** (`lookahead.check_release`), checked before any net is loaded:
+
+| part | file | pinned by |
+|---|---|---|
+| plan net c02v | `checkpoints/value-c02v.npz` + meta | `two_nets.PAIR` |
+| turn net c02m | `checkpoints/value-c02m.npz` + meta | `two_nets.PAIR` |
+| playout network | `checkpoints/fastroll-1m.bin`, sha256 `709e92cabbeeca07…` | `lookahead.NET_SHA256` |
+| playout library | sources in `native/lookahead`, sha256 `49b11903ebba5b9c…` | `lookahead.SOURCES_SHA256` |
+
+The library is compiled on the machine that plays: `python scripts/lookahead.py build` (needs clang++ on Apple silicon). The seat
+refuses to start if a file is missing or different, if the sources are not the screened ones, or if the library is missing
+or was built from other sources. The weights are never committed; copies with a hash list are in `~/catan-rank/runs/vt-nets/`
+on Ultra and on the Mini. `checkpoints/fastroll-1m.meta.json` says where the network comes from: one million self-play games from
+random play, no other bot in training.
+
+**Evidence.** One seat against three qualified C++ Accelerate GoodSettler seats (binary `7602641203b7fe9c…`), all four
+positions on 8,704 fresh seeds (36,000,000+), 34,816 games per arm. This is the offline accel approximation of GoodSettler,
+not the live bot.
+
+| seat | wins | win rate | lift | one-sided 95% LCB | gate |
+|---|---:|---:|---:|---:|---|
+| Release 23 (control) | 7,235 | 20.78% | | | |
+| **Release 24** | 7,477 | 21.48% | **+0.70 pp** | **+0.25 pp** | **PASS** |
+
+The gate and seeds were declared before any game. The two-sided 95% interval is about +0.2 to +1.2 pp, so the gain may be small.
+Both arms had 0 rejected actions, truncations, crashes, unhealthy games, bridge errors and fallbacks. Look-ahead changed 3.5 plans a
+game, and all 123,201 changed plans were played. Run on Ultra (28 workers, Cython, float32 Accelerate) from `1f33f0e8` (clean).
+Receipts are on Ultra in `~/Projects/catan-ai-lookahead-run/runs/r23-lookahead-gs-v1/`: `verdict.json` sha256 `9dc474e79d44e89c…`,
+`summary.json` `acfbb25eb8e24367…`. An earlier screen of look-ahead on Release 22 (#664) hung and gave no result; the cause, a
+bank count of −1 read as 255, is fixed and tested.
+
+**Latency.** Screen receipts, float32: our decision p50 / p95 / max 6.2 / 107 / 1,560 ms, against 6.4 / 35 / 1,412 ms for
+Release 23. Latency of the served float64 seat was not measured.
+
+**Not measured.**
+
+- *Strength at float64.* The screen ran float32; the daemon runs float64. The two agree on 8 native games.
+- *Live OpenHex or catanrl.*
+- *Other settings.* One playout network, one depth, one weight. In the playouts every seat plays like that network, not like
+  GoodSettler.
+- *Card-counting fallback.* The arena seat is strict; the ladder seat falls back to a snapshot when the event stream cannot
+  be read. A decision for which no deal fits our estimate keeps Release 23's plan and is counted.
+
+**If a playout cannot go on,** the seat raises an error with the position and does not guess. That did not happen in the screen. In a
+live game it would end the daemon's game, so decide before any ladder upload whether it should play Release 23's plan instead.
+
+**Ladder status.** Opt-in only. The default ladder seat stays `--release r14`, `catanai-r14` keeps playing, and no bot is
+registered for Releases 15–24; adding or renaming one needs Jerry's separate approval. Each `--release r24` game's
+`meta.json` records `release: r24` and Release 23's `value_net` fields plus `lookahead`: settings and hashes.
+
+**Rollback.** Stop the Release 24 daemon and run `--release r23`. No code change is needed.

@@ -23,7 +23,8 @@ bars below are the honest steps toward it.
 
 Release 23 (Release 22 plus a turn net; [CONTRACT](CONTRACT.md), [Release 23](AI_POLICIES.md#release-23)) is the current
 production release. It wins 20.5% at the 3× accel GoodSettler table (+1.36 pp over Release 22, LCB +0.86, #663), still short
-of the 25% bar for an OpenHex upload. New candidates should use Release 23 as their control.
+of the 25% bar for an OpenHex upload. New candidates should use Release 23 as their control. Release 24 (Release 23 with
+look-ahead, 21.5%, +0.70 pp, LCB +0.25, #670) is a candidate with approval pending; once approved it becomes the control.
 
 1. **One net instead of two.** Train the next value net on the 500k Release 22 games, on ends of turns and on positions
    inside turns together, and replace the pair if it is not weaker.

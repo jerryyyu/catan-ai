@@ -35,6 +35,7 @@ LIBRARY = SOURCE / 'build' / 'liblookahead.dylib'
 NET = ROOT / 'checkpoints' / 'fastroll-1m.bin'
 JUDGE_SHA256 = '22a49b7c466c6a291b266f43d23d0abbcbe26ab9789a10c4e6ff9f94c32dc888'          # c02v, the plan net
 NET_SHA256 = '709e92cabbeeca0753f83161d17d040aa636ffc9a3cab4ff44fc3bdb6f102481'
+SOURCES_SHA256 = '49b11903ebba5b9c12b94bbb13cd0eca96ed80079c857ae4dca3745b9d1c6aa6'       # native/lookahead as screened (#670)
 FLAGS = ('-O3', '-mcpu=native', '-ffast-math', '-std=c++17', '-shared', '-fPIC')
 TOP, GAP, WEIGHT, SIMS, HORIZON = 5, 0.15, 0.5, 64, 1      # GAP in log-odds: the prior penalty's cap, so no close plan was skipped
 ROUNDS = 1                                                 # trade rounds a seat may start per turn inside a rollout
@@ -80,6 +81,29 @@ def library():
         f = getattr(lib, name)
         f.restype, f.argtypes = out, args
     return lib
+
+
+def check_release(stem):
+    """Release 24's one pinned set: plan net, turn net, playout network and playout library. Refuses, before a net is loaded,
+    a missing or other file, library sources other than the screened ones, and a library not built from them."""
+    from scripts import two_nets
+    two_nets.check_pair(stem)
+    if _sha(NET) != NET_SHA256:
+        raise ValueError(f'{NET}: not the pinned playout network')
+    if sources() != SOURCES_SHA256:
+        raise ValueError(f'{SOURCE}: not the playout sources Release 24 was screened with')
+    if not (LIBRARY.exists() and LIBRARY.with_suffix('.json').exists()):
+        raise FileNotFoundError(f'{LIBRARY} is missing; build it with: python scripts/lookahead.py build')
+    if json.loads(LIBRARY.with_suffix('.json').read_text()) != {'sources': SOURCES_SHA256, 'binary': _sha(LIBRARY)}:
+        raise ValueError(f'{LIBRARY} was not built from these sources; run: python scripts/lookahead.py build')
+
+
+def make_release24_planner(arg, rng, dtype=None):
+    """Release 24: Release 23 with look-ahead, once the whole pinned set is in place. The library is loaded here, so a seat that
+    cannot look ahead never starts."""
+    check_release(arg)
+    library()
+    return make_look_planner(arg, rng, dtype, arm='R23')
 
 
 @lru_cache(maxsize=1)

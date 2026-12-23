@@ -128,6 +128,14 @@ not changed:** the default ladder seat stays `--release r14` and `catanai-r14` k
 Releases 15–23, and adding or renaming a ladder bot needs Jerry's separate approval. Rollback is `--release r22`. Solo
 games stay on Release 13. See [Release 23](AI_POLICIES.md#release-23).
 
+**Release candidate: Release 24, approval pending** (screen PASS #670). Release 24 is Release 23 with look-ahead on its close
+whole-turn plans (`scripts/lookahead.py`). Against Release 23 at the 3× accel GoodSettler table on 8,704 fresh seeds × 4 rotations:
+21.48% vs 20.78%, **+0.70 pp, LCB +0.25** (bar LCB > 0 at one-sided α .05); p95 107 ms at float32; 0 rejected actions, crashes or
+truncations (verdict sha256 9dc474e7…). It is served by `scripts/openhex_daemon.py --release r24` (opt-in, non-strict counted
+bridge, float64) and needs the playout library built on the host. Nets, playout network and library sources are pinned together
+and never committed as weights. The OpenHex ladder and solo games do not change. Rollback is `--release r23`. See
+[Release 24](AI_POLICIES.md#release-24).
+
 ## Previous solo default
 
 - **Policy:** `planner_pv2_tiles_va_p1_oh_et_t12s` (P1+E+T+t12s) for new solo web and API games, promoted by the owner
