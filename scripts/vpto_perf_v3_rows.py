@@ -1,6 +1,6 @@
 """Offline only. Combine #517's fast planner with #519's native feature extension.
 
-Keep features in float64 through the offer patches. Both model kernels stay
+Keep features in float64 through the offer patches. The fast planner kernels stay
 float32. No registration, global replacement or changes to checkpoint caches.
 """
 from contextlib import contextmanager
@@ -8,14 +8,25 @@ from contextlib import contextmanager
 
 def make_native_planner(arg, rng, *, build_dir, verify=False, record_eager=False):
     """Use verify=True for differential testing only, never for timing."""
-    from scripts.value_swap_seat import _v3
     from scripts.vpto_perf_v3 import make_fast_planner
-    from tools.openhex.v3_accel import extend_v3, load_library
 
     bot = make_fast_planner(arg, rng, record_eager=record_eager)
-    serving = bot.net
+    install_native_rows(bot.net, build_dir=build_dir, verify=verify)
+    return bot
+
+
+def install_native_rows(serving, *, build_dir, verify=True):
+    """Install native float64 features on a fresh offline v3 wrapper before context rotation.
+
+    Leave the inner model and its precision alone. Compare against each
+    seat's original row builder by default, including private-field stripping.
+    """
+    from scripts.value_swap_seat import _v3
+    from tools.openhex.v3_accel import extend_v3, load_library
+
     base = _v3().V3ServingNet
-    if type(serving) is not base or serving.view is not None:
+    if (type(serving) is not base or serving.view is not None or serving.rows is not None
+            or 'bind' in vars(serving) or 'seat_rows' in vars(serving)):
         raise TypeError('expected a fresh v3 serving wrapper')
     load_library(build_dir)
 
@@ -56,7 +67,6 @@ def make_native_planner(arg, rng, *, build_dir, verify=False, record_eager=False
 
     # bind_planner's choose closure holds this exact object.
     serving.__class__ = NativeServing
-    return bot
 
 
 def make_setup_planner(arg, rng, *, build_dir, verify=False, reuse_p1=False, rotations=None, record_eager=False):
