@@ -9,6 +9,7 @@ import copy
 import hashlib
 import json
 import math
+import os
 import random
 import sys
 import textwrap
@@ -234,6 +235,64 @@ def test_declaration_configs_are_refused_by_the_runner(tmp_path):
     rc = openhex_arena.main(['--config', str(ROOT / 'experiments' / 'openhex-arena-calibration.json'),
                              '--out', str(tmp_path / 'x')])
     assert rc == 2 and not (tmp_path / 'x').exists()
+
+
+# ------------------------------------------------------------------------------- progress and the stall alarm
+def _fake_games(tmp_path, monkeypatch, body, ticks=5):
+    """Spawned workers play ``body`` in place of a game: ``seed`` and ``rotation`` in, a result out."""
+    (tmp_path / 'fake_games.py').write_text('import os, time\ndef task(args):\n    seed, rotation, *_ = args\n'
+                                            + textwrap.indent(textwrap.dedent(body), '    '))
+    monkeypatch.syspath_prepend(str(tmp_path))
+    sys.modules.pop('fake_games', None)
+    import fake_games
+    monkeypatch.setattr(arena, '_task', fake_games.task)
+    monkeypatch.setattr(arena, 'PROGRESS_SECONDS', 0.4)
+    monkeypatch.setattr(arena, 'STALL_TICKS', ticks)
+    return [(s, r, SPECS, 5000) for s in range(70, 80) for r in range(4)]
+
+
+def test_one_stuck_game_stops_the_arm_while_others_still_finish(tmp_path, monkeypatch, capfd):
+    tasks = _fake_games(tmp_path, monkeypatch, """
+        (__import__('pathlib').Path(__file__).parent / f'pid-{os.getpid()}').touch()
+        while (seed, rotation) == (70, 2):
+            pass
+        time.sleep(0.3)
+        return 'a won', []
+    """)
+    with pytest.raises(arena.ArenaStalled) as stalled:
+        arena.run_games(tasks, 2, 'arm-x')
+    assert 'ARENA STALLED arm-x: 1 of ' in str(stalled.value) and str(stalled.value).endswith('seed/rotation 70/2')
+    lines = capfd.readouterr().err.splitlines()
+    assert any('of 40 games finished' in line for line in lines) and not any('won' in line for line in lines)
+    for pid in tmp_path.glob('pid-*'):                                 # the stuck worker is gone too
+        with pytest.raises(ProcessLookupError):
+            os.kill(int(pid.name[4:]), 0)
+
+
+def test_slow_games_are_not_a_stall_and_keep_their_order(tmp_path, monkeypatch, capfd):
+    tasks = _fake_games(tmp_path, monkeypatch, 'time.sleep(0.5 if rotation else 0)\nreturn (seed, rotation), []\n')
+    assert [row for row, _ in arena.run_games(tasks, 4)] == [t[:2] for t in tasks]
+    assert 'games finished' in capfd.readouterr().err and arena.run_games([], 2) == []
+
+
+def test_a_failed_game_raises_even_while_another_is_stuck(tmp_path, monkeypatch):
+    tasks = _fake_games(tmp_path, monkeypatch, """
+        while rotation == 0:
+            time.sleep(1)
+        raise ValueError('bad game')
+    """, ticks=10**6)
+    with pytest.raises(ValueError, match='bad game'):
+        arena.run_games(tasks, 2)
+
+
+def test_a_stalled_run_exits_4_and_names_the_seeds(tmp_path, monkeypatch, capsys):
+    import openhex_arena
+
+    def stalled(*args):
+        raise arena.ArenaStalled('ARENA STALLED x: seed/rotation 7/1')
+    monkeypatch.setattr(openhex_arena, 'run', stalled)
+    assert openhex_arena.main(['--config', 'c.json', '--out', str(tmp_path / 'x'), '--quiet']) == 4
+    assert 'ARENA STALLED x' in capsys.readouterr().err
 
 
 # ------------------------------------------------------------------------------- games on the reference engine

@@ -18,7 +18,8 @@ Writes one receipt per matchup (``<out>/<matchup>.json``) and ``<out>/summary.js
 any game is unhealthy (a rejected action, bridge error, crash or failed audit), 2 on a refused pairing, merge,
 verdict or DEV admission (``tools.openhex.arena.admit``: pinned artifacts, every seat loads, declared
 power; a ``control_bank`` declaration also refuses on a bank miss, see ``scripts/control_bank.py``), 3 when an output path already exists (checked before any game; every receipt, merge and pairing is
-published exclusively through ``scripts/artifact_guard.publish``, so a retry never replaces a completed one).
+published exclusively through ``scripts/artifact_guard.publish``, so a retry never replaces a completed one), 4 when
+one game ran for 10 minutes (``ARENA STALLED`` with its seed; that arm writes no receipt).
 A config whose ``status`` is not ``ready`` is refused (declarations such as the calibration run).
 
 A DEV declaration with ``control_bank: {path, sha256, control, canary_seeds, max_screens, use}`` never plays its
@@ -41,7 +42,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'src'))
 
 from scripts.artifact_guard import publish, refuse_existing  # noqa: E402
-from tools.openhex.arena import (DEV_ROLE, SD_FLOOR, AdmissionRefused, PairingRefused, admit,  # noqa: E402
+from tools.openhex.arena import (DEV_ROLE, SD_FLOOR, AdmissionRefused, ArenaStalled, PairingRefused, admit,  # noqa: E402
                                  load_config, merge, pair, receipt_p95, resolve_workers, row_healthy, run_matchup,
                                  verdict)
 
@@ -977,7 +978,11 @@ def _dispatch(parser, args) -> int:
     if not (args.config and args.out):
         parser.error('--config and --out are required to run games')
     k, _, n = args.shard.partition('/')
-    return run(args.config, args.out, args.workers, (int(k), int(n)), args.matchup, args.quiet)
+    try:
+        return run(args.config, args.out, args.workers, (int(k), int(n)), args.matchup, args.quiet)
+    except ArenaStalled as exc:
+        print(exc, file=sys.stderr, flush=True)
+        return 4
 
 
 if __name__ == '__main__':
