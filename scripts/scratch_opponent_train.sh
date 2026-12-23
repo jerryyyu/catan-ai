@@ -5,15 +5,16 @@
 # commit, each starting from the last network with a fresh optimiser. --games sets the learning-rate schedule, not the
 # length: a stage ends when its network is written (the log line comes after the save). Differs from the original in the
 # seed and the thread count, so it cannot be repeated bit for bit. Refuses to reuse anything it finds.
-set -uo pipefail
-cd "$1" || exit 1
+# indep-v1 was trained with this script before "set -e" was added to it; the stages and commands are the same.
+set -euo pipefail
+cd "$1"
 SEED=$2; THREADS=${3:-6}
 [ "$SEED" != 1 ] || { echo "seed 1 is the original line"; exit 1; }
 export VECLIB_MAXIMUM_THREADS=1 OMP_NUM_THREADS=1
-O=$PWD/opponent-seed$SEED; mkdir "$O" || exit 1
+O=$PWD/opponent-seed$SEED; mkdir "$O"
 say() { echo "$(TZ=America/New_York date '+%F %T ET') $*" | tee -a "$O/steps.log"; }
 die() { say "STOPPED $*"; exit 1; }
-PID=; trap '[ -n "$PID" ] && kill "$PID" 2>/dev/null' EXIT
+PID=; trap '[ -z "$PID" ] || kill "$PID" 2>/dev/null || true' EXIT
 stage() {   # name commit first-game last-game start-network options...
   local n=$1 c=$2 from=$3 to=$4 init=$5 k out; shift 5
   git worktree add -q --detach "$O/src-$n" "$c" >> "$O/build.log" 2>&1 && make -C "$O/src-$n" build/train >> "$O/build.log" 2>&1 || die "build $n"
@@ -23,7 +24,8 @@ stage() {   # name commit first-game last-game start-network options...
   nice -n 15 "$O/src-$n/build/train" --games 1000000 --threads "$THREADS" --seed "$SEED" "$@" --out "$O/$n/$n" > "$O/$n/log" 2>&1 &
   PID=$!
   until grep -q "^games $to " "$O/$n/log"; do kill -0 $PID 2>/dev/null || { grep -q "^games $to " "$O/$n/log" && break; die "$n ended early (see $O/$n/log)"; }; sleep 1; done
-  if [ "$to" -lt 1000000 ]; then kill -TERM $PID; wait $PID 2>/dev/null; else wait $PID || die "$n rc=$?"; fi
+  if [ "$to" -lt 1000000 ]; then kill -TERM $PID || true; wait $PID 2>/dev/null || true; else   # stopped on purpose once its network is written
+    wait $PID || die "$n rc=$?"; fi
   PID=; [ -s "$out" ] || die "$n wrote no $out"
   say "DONE $n $(shasum -a 256 "$out" | cut -c1-64)"; NET=$out
 }
