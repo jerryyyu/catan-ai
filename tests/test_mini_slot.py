@@ -93,7 +93,7 @@ def test_an_urgent_job_skips_a_full_queue_and_is_logged_and_shown(start, tmp_pat
     assert done.returncode == 0 and 'urgent: release build (pid' in done.stdout and 'load over' in done.stdout
     assert (tmp_path / 'threads').read_text().strip() == '8'
     last = json.loads((tmp_path / 'slots/log.jsonl').read_text().splitlines()[-1])
-    assert last['urgent'] == 'release build' and last['waited_s'] <= 5
+    assert last['urgent'] == 'release build' and last['n'] == 0 and last['waited_s'] <= 5
     assert 'urgent: none' in slot(start, tmp_path, '--status').stdout
     for wrong in (['--urgent', ' '], ['--urgent', 'x', '-n', '2'], ['--urgent', 'x', '--quiet'], ['--quiet', '--wait', 'nan']):
         assert slot(start, tmp_path, *wrong, '--', 'true').returncode == 2

@@ -150,7 +150,7 @@ def main(argv=None) -> int:
         ready = bool(held) and (not args.quiet or wait_quiet(args.max_load, deadline))
         load = round(os.getloadavg()[0], 1)
         with open(FOLDER / 'log.jsonl', 'a') as log:
-            log.write(json.dumps({'time': int(start), 'waited_s': round(time.time() - start), 'n': n, 'ran': ready,
+            log.write(json.dumps({'time': int(start), 'waited_s': round(time.time() - start), 'n': 0 if args.urgent else n, 'ran': ready,
                                   'urgent': args.urgent, 'quiet': args.quiet, 'folder': Path.cwd().name,
                                   'load': load}) + '\n')
         if not ready:
