@@ -351,6 +351,7 @@ def test_repo_pins_the_always_required_checkpoints():
     (0, {'oops': 1}, False),                                                  # rc 0 but malformed verdict.json
 ])
 def test_run_releases_dependent_wait_only_on_a_computed_verdict(tmp_path, monkeypatch, vrc, verdict, released):
+    monkeypatch.setattr(sl, 'RUN_LOCK', tmp_path / 'run.lock')
     launch = make_launch(tmp_path)
     work, logs = launch.worktree, tmp_path / 'run-logs'
     real_run = subprocess.run
@@ -378,3 +379,10 @@ def test_run_releases_dependent_wait_only_on_a_computed_verdict(tmp_path, monkey
     assert waited == (0 if released else 1)
     last = sl.strip_stamp(sl.last_line(logs / 'queue.log'))
     assert last == ('QUEUE DONE test' if released else 'QUEUE STOPPED test')
+
+
+def test_a_second_launch_on_the_host_is_refused_before_any_guard(tmp_path, monkeypatch):
+    monkeypatch.setattr(sl, 'RUN_LOCK', tmp_path / 'run.lock')
+    monkeypatch.setattr(sl, 'run_locked', lambda args: pytest.fail('a second screen started'))
+    with sl.run_step.claim(sl.RUN_LOCK), pytest.raises(sl.GuardError, match='already running'):
+        sl.cmd_run(None)
