@@ -114,12 +114,15 @@ def test_two_starts_cannot_both_run(repo):
 def test_a_second_output_is_locked_too_whatever_the_order_or_spelling(repo):
     first = subprocess.Popen([sys.executable, SCRIPT, '--out', 'a', 'shared', '--', 'sh', '-c',
                               'echo a > a; while [ ! -e go ]; do sleep 0.05; done; echo a > shared'], cwd=repo)
-    while not (repo / 'a').exists():
-        time.sleep(0.02)
-    (repo / 'link').symlink_to(repo)
-    for outs in (['b', 'shared'], ['link/shared', 'b']):
-        second = subprocess.run([sys.executable, SCRIPT, '--out', *outs, '--', 'sh', '-c', 'echo b > b; echo b > shared'],
-                                cwd=repo, capture_output=True, text=True)
-        assert second.returncode == 2 and 'already running' in second.stderr
-    (repo / 'go').touch()
-    assert first.wait() == 0 and (repo / 'shared').read_text() == 'a\n' and not (repo / 'b').exists()
+    try:
+        while not (repo / 'a').exists():
+            time.sleep(0.02)
+        (repo / 'link').symlink_to(repo)
+        for outs in (['b', 'shared'], ['link/shared', 'b']):
+            second = subprocess.run([sys.executable, SCRIPT, '--out', *outs, '--', 'sh', '-c', 'echo b > b; echo b > shared'],
+                                    cwd=repo, capture_output=True, text=True)
+            assert second.returncode == 2 and 'already running' in second.stderr
+    finally:
+        (repo / 'go').touch()
+        first.wait()
+    assert first.returncode == 0 and (repo / 'shared').read_text() == 'a\n' and not (repo / 'b').exists()
