@@ -88,7 +88,9 @@ def rounding_problems(text) -> list[str]:
 
 
 def stems(changed) -> set[str]:
-    return {Path(p).stem for p in changed if p.endswith(('.py', '.sh', '.json')) and not p.startswith('tests/')}
+    """Names to look for in tests. Headers are left out: names such as ``search.h`` match unrelated tests."""
+    return {Path(p).name.split('.')[0] for p in changed
+            if p.endswith(('.py', '.sh', '.json', '.c', '.cpp', '.pyx')) and not p.startswith('tests/')}
 
 
 def tests_for(changed, tests) -> list[str]:
@@ -181,18 +183,21 @@ def main(argv=None) -> int:
     if not git('branch', '-r', '--contains', head):
         problems.append('HEAD is not pushed')
     problems += [p for path in changed for p in file_problems(ROOT / path)]
-    native, shared = native_command(), [p for p in changed if SHARED.match(p)]
+    native, shared = native_command(), [p for p in changed if SHARED.match(p) and not p.endswith('.md')]
     if shared and not args.all:
         problems.append(f'shared code changed ({shared[0]}): run with --all')
     if args.all and not native:
         problems.append('--all needs the native engine and local weights: run it where they are')
+    tests = {str(p.relative_to(ROOT)): p.read_text() for p in (ROOT / 'tests').glob('test_*.py')}
+    problems += [f'no test mentions {p}, which is shared code: nothing would check it' for p in shared
+                 if (ROOT / p).exists() and not tests_for([p], tests)]
     problems = problems or seed_problems(changed)
     if not problems and subprocess.run([sys.executable, '-m', 'ruff', 'check', 'src', 'tests', 'scripts']).returncode:
         problems.append('ruff failed')
     if not problems and not os.environ.get('MINI_SLOT_HELD'):   # queue once, then start again inside the slots
         return subprocess.run([sys.executable, 'scripts/mini_slot.py', '-n', str(args.slots), '--',
                                sys.executable, 'scripts/preflight.py', *argv]).returncode
-    tests = tests_for(changed, {str(p.relative_to(ROOT)): p.read_text() for p in (ROOT / 'tests').glob('test_*.py')})
+    tests = tests_for(changed, tests)
     near = tests if args.all else close_to(changed, tests)
     pytest = ['pytest', '-q', '--maxfail=3', '-p', 'no:cacheprovider', '--durations=5']
     if importlib.util.find_spec('xdist'):   # uv sync --group ci

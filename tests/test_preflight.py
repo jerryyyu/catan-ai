@@ -75,6 +75,30 @@ def test_a_test_named_after_a_changed_file_is_selected_even_if_it_never_mentions
     assert preflight.tests_for(['scripts/vpto_perf_tiles.py'], tests) == ['tests/test_vpto_perf_tiles.py']
 
 
+@pytest.mark.parametrize('kernel', ['src/catan_ai/_tiles_accel.c', 'scripts/_tiles_accel_v3.c'])
+def test_a_kernel_changed_alone_runs_its_parity_tests_natively(monkeypatch, kernel):
+    ran = []
+    monkeypatch.setattr(preflight, 'git', lambda *a: kernel if a[0] == 'diff' else '' if a[0] == 'status' else 'x')
+    monkeypatch.setattr(preflight, 'native_command', lambda: ['NATIVE'])
+    monkeypatch.setattr(preflight.subprocess, 'run', lambda cmd, **k: ran.append(cmd) or subprocess.CompletedProcess(cmd, 0))
+    monkeypatch.setenv('MINI_SLOT_HELD', '1')
+    assert preflight.main(['--no-smoke', 'x', '--all']) == 0
+    assert ran[-1][0] == 'NATIVE'
+    assert any(Path(kernel).stem in (preflight.ROOT / a).read_text() for a in ran[-1] if a.startswith('tests/'))
+
+
+def test_shared_code_that_no_test_mentions_is_refused(monkeypatch, capsys):
+    orphan = 'src/catan_ai/nobody_' + 'tests_this.py'                  # split, or this file would mention it
+    changed = f'src/catan_ai/_tiles_accel.c\n{orphan}'
+    monkeypatch.setattr(preflight, 'git', lambda *a: changed if a[0] == 'diff' else '' if a[0] == 'status' else 'x')
+    monkeypatch.setattr(preflight, 'native_command', lambda: ['NATIVE'])
+    monkeypatch.setattr(preflight.Path, 'exists', lambda self: True)
+    monkeypatch.setattr(preflight, 'file_problems', lambda path: [])
+    monkeypatch.setattr(preflight.subprocess, 'run', lambda *a, **k: pytest.fail('ran something'))
+    assert preflight.main(['--no-smoke', 'x', '--all']) == 1
+    assert f'no test mentions {orphan}' in capsys.readouterr().out
+
+
 @pytest.mark.parametrize('args, native, reason', [([], ['NATIVE'], 'run with --all'), (['--all'], [], 'needs the native engine')])
 def test_shared_code_needs_all_tests_on_a_confirmed_native_engine(monkeypatch, capsys, args, native, reason):
     monkeypatch.setattr(preflight, 'git', lambda *a: 'src/catan_ai/engine.py' if a[0] == 'diff' else '' if a[0] == 'status' else 'x')
