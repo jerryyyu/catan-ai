@@ -113,7 +113,7 @@
   }
  },
  "look_ahead_artifacts": {
-  "fast network": "checkpoints/fastroll-1m.bin, sha256 709e92cabbeeca0753f83161d17d040aa636ffc9a3cab4ff44fc3bdb6f102481 (local, never committed); the seat refuses any other",
+  "fast network": "fastroll-1m.bin in the checkpoints folder, sha256 709e92cabbeeca0753f83161d17d040aa636ffc9a3cab4ff44fc3bdb6f102481 (local, never committed); the seat refuses any other",
   "library": "built on the host by scripts/lookahead.py build; the seat refuses one not built from this commit's sources, and its hash is sealed at admission"
  },
  "power": {
