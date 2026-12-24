@@ -9,7 +9,8 @@ is kept for back-compat only: it puts the key on the command line, where wrapper
 The bot must already be registered for the mode (this script never registers one; see
 ``tools/openhex/README.md``). Loop: play any active game, else join the mode's queue and wait;
 after ``--games`` games (or Ctrl-C) leave the queue. Each game is played by
-``tools.openhex.client.SeatDriver`` (the same code path as ``scripts/openhex_local.py``): it answers
+``tools.openhex.settle.QuickSettleDriver`` (``client.SeatDriver``, the code path of ``scripts/openhex_local.py``, with a
+trade answer the server failed with HTTP 500 settled by reading the game instead of a 65 s wait): it answers
 discards and trade offers while not the current player, polls our trade offers for acceptances, and
 records every state snapshot it decided on, our decisions and replies, every submitted action with
 the server's answer (refusals included) and think times under ``runs/openhex/<game_id>/``.
@@ -56,9 +57,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'src'))
 
-from tools.openhex.client import API_BASE, LadderClient, SeatDriver, replay  # noqa: E402
+from tools.openhex.client import API_BASE, LadderClient, replay  # noqa: E402
 from tools.openhex.decide import POLICY, Bridge  # noqa: E402
 from tools.openhex.decide_counted import R14_POLICY  # noqa: E402
+from tools.openhex.settle import IDENTITY as SETTLE, QuickSettleDriver as SeatDriver  # noqa: E402
 
 RECORDS = ROOT / 'runs' / 'openhex'
 MODES = {'1v1': 2, '3p': 3, '4p': 4}
@@ -278,7 +280,7 @@ def run(client, bridge, *, mode: str = '4p', games: int | None = None, records: 
                 record_dir = records / game_id
                 record_dir.mkdir(parents=True, exist_ok=True)
                 meta = {'game_id': game_id, 'policy': bridge.policy_name, 'seed': bridge.seed, 'mode': mode,
-                        'started': time.strftime('%Y-%m-%dT%H:%M:%S%z')}
+                        'unclear_writes': SETTLE, 'started': time.strftime('%Y-%m-%dT%H:%M:%S%z')}
                 if release is not None:
                     meta['release'] = release
                     swapped = value_net(release)

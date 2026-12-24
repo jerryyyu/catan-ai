@@ -11,6 +11,7 @@ asks our policy, and submits OpenHex actions.
 | `state.py` | filtered player view -> engine `Game` + `Observation` for our seat; `pending_decision`; hidden-information boundary (`public_view`) |
 | `decide.py` | `Bridge`: one policy per game, `policy.choose(obs, seat)`, engine action -> OpenHex action |
 | `client.py` | `SeatDriver` (the loop the daemon and local runner share), `LadderClient` (HTTPS), `LocalTable` (reference engine served through the server's own view code), `replay` |
+| `settle.py` | `QuickSettleDriver`, the ladder daemon's `SeatDriver`: a trade answer that got HTTP 500 is settled by reading the game after about 1 s and 3 s |
 
 ## Setup
 
@@ -155,6 +156,11 @@ resource (every opponent card unknown, as in the JSettlers bridge).
   rotates through four seats. The driver stops when our own seat has left.
 * The ladder's 60 s move deadline is not restarted by trade actions, so the offer poll uses part
   of the next move's time.
+* A write with an unknown outcome waits out the server's 60 s request bound (65 s) before the driver goes on. The daemon
+  shortens this in one case only: `acceptTrade` or `rejectTrade` answered with HTTP 500. If the offer still stands without
+  our answer after two reads, it repeats the same answer, which the server refuses if the first one landed after all. Such
+  games stay `healthy: false`, because the action log cannot attribute the write. `meta.json` names the rule in
+  `unclear_writes`.
 
 ## Open items
 
