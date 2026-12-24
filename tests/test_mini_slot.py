@@ -343,6 +343,16 @@ def test_a_night_job_waits_for_night_disk_and_live_bots(night, monkeypatch, tmp_
     assert ask(monkeypatch, 1, night=60)[0]
 
 
+def test_a_live_bot_is_seen_from_any_time_zone_and_when_ps_fails(night, monkeypatch):
+    monkeypatch.setenv('TZ', 'UTC')
+    assert mini_slot.main(['--live-bot', str(os.getpid())]) == 0
+    monkeypatch.setenv('TZ', 'America/New_York')
+    monkeypatch.setenv('LC_ALL', 'de_DE.UTF-8')
+    assert mini_slot.live_bots() == [str(os.getpid())] and mini_slot.night_plan(5)[0].startswith('live bot')
+    monkeypatch.setattr(mini_slot.subprocess, 'run', lambda *a, **k: subprocess.CompletedProcess(a, 1, ''))
+    assert mini_slot.night_plan(5)[0].startswith('live bot')
+
+
 def test_a_night_job_that_would_overlap_a_reservation_is_refused(night, monkeypatch, capsys):
     assert mini_slot.main(['--reserve', '2026-12-25T01:00', '2026-12-25T02:00', '--project', 'other']) == 0
     with pytest.raises(mini_slot.Reserved, match='2026-12-25 01:00 to 2026-12-25 02:00'):
@@ -367,7 +377,7 @@ def test_a_reservation_in_the_repeated_hour_covers_both_readings(night):
 @pytest.fixture
 def handlers():
     """``run_until`` sets signal handlers for its whole process, which here is pytest."""
-    before = {number: signal.getsignal(number) for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+    before = {number: signal.getsignal(number) for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGCHLD)}
     yield
     for number, handler in before.items():
         signal.signal(number, handler)
@@ -434,12 +444,22 @@ def test_a_night_job_that_ends_by_itself_keeps_its_exit_code_and_leaves_nothing(
     assert mini_slot.started(int((tmp_path / 'inner').read_text())) == ''
 
 
+def test_an_ignored_child_signal_does_not_free_the_number_before_the_group_is_stopped(monkeypatch, handlers):
+    sent = []
+    monkeypatch.setattr(mini_slot.os, 'killpg', lambda group, number: sent.append((group, mini_slot.ps(group, 'stat='))))
+    signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+    monkeypatch.setattr(mini_slot, 'NIGHT_GRACE', 1)
+    assert mini_slot.run_until(time.time() + 20, ['sh', '-c', 'exit 3'], []) == 3
+    assert [state[:1] for _, state in sent] == ['Z']                   # still ours to name, not collected
+
+
 def test_a_failing_ps_never_stops_a_night_job(monkeypatch):
     child = subprocess.Popen(['sleep', '60'])
-    for broken in (lambda *a, **k: subprocess.CompletedProcess(a, 1, ''), lambda *a, **k: (_ for _ in ()).throw(OSError())):
+    for broken in (lambda *a, **k: subprocess.CompletedProcess(a, 1, ''), lambda *a, **k: (_ for _ in ()).throw(OSError()),
+                   lambda *a, **k: (_ for _ in ()).throw(subprocess.TimeoutExpired('ps', 2))):
         with monkeypatch.context() as patch:
             patch.setattr(mini_slot.subprocess, 'run', broken)
-            assert mini_slot.ended(child) is False
+            assert mini_slot.ended(child) is False and mini_slot.started(child.pid) is None
     child.kill()
     child.wait()
 

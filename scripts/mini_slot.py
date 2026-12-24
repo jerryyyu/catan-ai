@@ -111,14 +111,31 @@ def night_end(now):
     return datetime(day.year, day.month, day.day, 6, tzinfo=NEW_YORK).timestamp()
 
 
-def started(pid) -> str:
-    """When process ``pid`` started, so that a reused number is not taken for it; '' if it is gone or a zombie."""
-    out = subprocess.run(['ps', '-o', 'stat=,lstart=', '-p', str(pid)], capture_output=True, text=True).stdout.strip()
-    return '' if out.startswith('Z') else out.partition(' ')[2].strip()
+def ps(pid, fields):
+    """What ``ps`` says about one process, in the same words whatever the caller's time zone; None if it cannot say."""
+    try:
+        return subprocess.run(['ps', '-o', fields, '-p', str(pid)], capture_output=True, text=True, timeout=2,
+                              env=os.environ | {'TZ': 'UTC', 'LC_ALL': 'C'}).stdout.strip() or None
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def started(pid):
+    """When process ``pid`` started, so that a reused number is not taken for it; '' if it is gone, None if unknown."""
+    try:
+        os.getpgid(int(pid))
+    except ProcessLookupError:
+        return ''
+    except PermissionError:
+        pass
+    text = ps(pid, 'stat=,lstart=')
+    return text and ('' if text.startswith('Z') else text.partition(' ')[2].strip())
 
 
 def live_bots() -> list[str]:
-    return [p.name[4:] for p in FOLDER.glob('bot-*') if p.read_text() and started(p.name[4:]) == p.read_text()]
+    """Marked bots that run, and those of which that is unknown."""
+    marks = [(p.name[4:], p.read_text()) for p in FOLDER.glob('bot-*')]
+    return [pid for pid, mark in marks if started(pid) in (mark, None)]
 
 
 def reservations() -> list[tuple[float, float]]:
@@ -147,7 +164,8 @@ def night_plan(minutes) -> tuple[str, float]:
         return 'another job waits for a slot', end
     if shutil.disk_usage(FOLDER).free < NIGHT_FREE_BYTES:
         return f'under {NIGHT_FREE_BYTES / 1e9:g} GB of disk are free', end
-    return f'live bot {live_bots()[0]} runs' if live_bots() else '', end
+    bots = live_bots()
+    return f'live bot {bots[0]} runs' if bots else '', end
 
 
 def fits(texts, project, size, kind) -> bool:
@@ -211,11 +229,8 @@ def take(n, project, what, short=False, quiet=False, deadline=None, poll=1.0, ni
 
 
 def ended(child) -> bool:
-    """Whether our child has exited, without collecting it. If ``ps`` fails, the child counts as running."""
-    try:
-        return subprocess.run(['ps', '-o', 'stat=', '-p', str(child.pid)], capture_output=True, text=True).stdout.strip()[:1] == 'Z'
-    except OSError:
-        return False
+    """Whether our child has exited, without collecting it. If ``ps`` cannot say, the child counts as running."""
+    return (ps(child.pid, 'stat=') or '').startswith('Z')
 
 
 def run_until(end, command, held) -> int:
@@ -225,6 +240,7 @@ def run_until(end, command, held) -> int:
         end = min(end, time.time() + NIGHT_GRACE)
     for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(number, stop)
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)   # if ignored, the system would collect the child and free its number
     # The alarm is a second stop for the command itself, should this process be killed.
     child = subprocess.Popen(command, start_new_session=True, pass_fds=[handle.fileno() for handle in held],
                              preexec_fn=lambda: signal.alarm(max(1, int(end - time.time()) + 1)))
@@ -235,7 +251,7 @@ def run_until(end, command, held) -> int:
         except (ProcessLookupError, PermissionError):   # macOS: a group of zombies cannot be signalled
             pass
     asked = False
-    while not ended(child) and time.time() < end:
+    while time.time() < end and not ended(child):
         if not asked and time.time() >= end - NIGHT_GRACE:
             asked = True
             send(signal.SIGTERM)
@@ -342,9 +358,10 @@ def main(argv=None) -> int:
         except ValueError as error:
             ap.error(str(error))
     if args.live_bot:
-        if not started(args.live_bot):
-            ap.error(f'no process {args.live_bot}')
-        (FOLDER / f'new-{args.live_bot}').write_text(started(args.live_bot))
+        since = started(args.live_bot)
+        if not since:
+            ap.error(f'cannot find process {args.live_bot}')
+        (FOLDER / f'new-{args.live_bot}').write_text(since)
         os.replace(FOLDER / f'new-{args.live_bot}', FOLDER / f'bot-{args.live_bot}')
         return 0
     if not 0 <= args.wait <= 1440:
