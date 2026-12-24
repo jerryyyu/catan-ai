@@ -130,7 +130,8 @@ class Bridge:
     """One seat in the fast engine: only its own cards, public facts and its expected hands go in. It holds its own copy of the
     checked network from construction until it is freed with the seat."""
 
-    library = staticmethod(library)                         # ``opening_playouts`` has its own, with this one's functions in it
+    def library(self):                                      # ``opening_playouts`` has its own, with this one's functions in it
+        return library()
 
     def __init__(self):
         with tempfile.NamedTemporaryFile() as own:          # the library reads a path: give it a private copy of the checked bytes
