@@ -65,12 +65,21 @@ def test_logs_without_a_last_newline_without_a_zone_and_replaced(job, tmp_path):
     log.write_text('ALL DONE')                                                      # no newline, and nothing new
     assert wait(job('sleep 0.3'), log, 'ALL DONE')[0] == 1
     assert wait(job(f'sleep 0.3; echo >> {log}; echo cleanup >> {log}'), log, 'ALL DONE')[0] == 1
-    log.write_text('ALL DO')
-    assert wait(job(f'sleep 0.3; echo NE >> {log}'), log, 'ALL DONE')[0] == 0
+    log.write_text('ALL DONE')
+    assert wait(job(f'sleep 0.3; echo " starting again" >> {log}'), log, 'ALL DONE')[0] == 1
     log.write_text('')
     assert wait(job(f'sleep 0.3; echo 2026-12-23 20:00:00 ALL DONE rc=0 >> {log}'), log, 'ALL DONE')[0] == 0
     log.write_text('old log here\n')                                                # replaced by a longer one
     assert wait(job(f'sleep 0.3; printf "new\\nALL DONE\\ncleanup\\n" > {log}'), log, 'ALL DONE')[0] == 0
+
+
+@pytest.mark.parametrize('line, end', [
+    ('ALL DONE', True), ('ALL DONE rc=0', True), ('2026-12-23 20:00:00 ALL DONE', True), ('2026-12-23 20:00:00 ET ALL DONE', True),
+    ('[2026-12-23 20:00:00 EST] ALL DONE', True), ('[2026-12-23T20:00:00.5+00:00] ALL DONE', True),
+    ('2026-12-23 20:00:00 NOT ALL DONE', False), ('NOT ALL DONE', False), ('ALL DONEstarting', False),
+    ('ALL 2026-12-23 20:00:00 DONE', False), ('2026-12-23 20:00:00x ALL DONE', False), ('+ echo ALL DONE', False)])
+def test_what_counts_as_the_end_line(line, end):
+    assert wait_done.is_end(line, 'ALL DONE') is end
 
 
 def test_an_end_line_after_the_time_limit_is_too_late(tmp_path, monkeypatch):

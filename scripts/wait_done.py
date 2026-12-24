@@ -4,8 +4,9 @@
     python3 scripts/wait_done.py --pid 4242 --log runs/x.log --line 'ALL DONE' [--minutes 180]
 
 Give both if you can: only then is a job that dies without its end line noticed. A log line counts if it starts with
-``--line``, after an optional time stamp. One from before the wait counts only if it is the last line and the process
-had already ended, or none was named. Exit 0: done. 1: the process ended without its end line. 2: no such process. 124: the time limit passed.
+``--line``, after an optional stamp such as ``2026-12-23 20:00:00 ET``. A line from before the wait, or half written when
+it began, counts only if it is the last one and the process had already ended or none was named.
+Exit 0: done. 1: the process ended without its end line. 2: no such process. 124: the time limit passed.
 The exit code of another program's process cannot be read, so let the job write it in its end line.
 """
 from __future__ import annotations
@@ -18,8 +19,7 @@ import subprocess
 import sys
 import time
 
-STAMP = re.compile(r'\[?\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d\S* *')
-ZONE = re.compile(r'[A-Z]{2,5}\]? +')
+STAMP = r'(\[?\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d([.,]\d+)?(Z|[+-]\d\d:?\d\d)?( (ET|EST|EDT|UTC|GMT))?\]? +)?'
 
 
 def started(pid) -> str:
@@ -29,8 +29,7 @@ def started(pid) -> str:
 
 
 def is_end(line, text) -> bool:
-    bare = STAMP.sub('', line, count=1)
-    return any(form.startswith(text) for form in (line, bare, bare != line and ZONE.sub('', bare, count=1)) if form)
+    return bool(re.match(STAMP + re.escape(text) + r'(?!\w)', line))
 
 
 def read(log) -> bytes:
@@ -39,11 +38,11 @@ def read(log) -> bytes:
 
 def end_line(data, text, old):
     """(the first end line that is not in ``old``, the last line). A log that does not begin with ``old`` is a new one."""
-    start = len(old) if data.startswith(old) else 0
-    if data[start:start + 1] not in (b'', b'\n'):
-        start = data.rfind(b'\n', 0, start) + 1   # a line that was half written before
-    *lines, last = [x.decode(errors='replace').strip() for x in data[start:].splitlines() + (data.strip().splitlines()[-1:] or [b''])]
-    return next((line for line in lines if is_end(line, text)), None), last
+    new = data[len(old):] if data.startswith(old) else b'\n' + data
+    if old and not old.endswith(b'\n'):
+        new = new.partition(b'\n')[2]   # the rest of a line that was there before
+    lines = [line.decode(errors='replace').strip() for line in new.splitlines()]
+    return next((line for line in lines if is_end(line, text)), None), data.decode(errors='replace').strip().split('\n')[-1]
 
 
 def wait(pid, log, line, minutes, poll=5.0, every=300.0) -> tuple[int, str]:
