@@ -49,5 +49,6 @@
   "receipt_sha256": "df9f061200b01046f20de2e311f1e844211a705bdc8f56358f6ac1de5dff0f96"
  },
  "where": "Ultra, once the Release 22 batch is sealed, beside the training of the c03 nets (the coordinating session, 2026-12-23). The playouts are a fixed number, so sharing the machine changes the hours and not the result. Seconds per decision are measured first on the quiet machine. If training slows by more than about 25%, fewer workers play.",
- "short": 1250
+ "short": 1250,
+ "if_a_version_wins": "Its screen against Release 24 at GoodSettler tables carries two changes together: the new openings, and 512 instead of 64 playouts per plan in Release 24's look-ahead inside turns. The second makes that look-ahead agree with itself 85% of the time instead of 64%, at a 95th percentile of 1.0 s, for perhaps +0.1 points (measured by another agent, 2026-12-23): too little to screen alone. A pass then covers the pair and says nothing about either part by itself; this duel is the only evidence for the openings alone. In this duel every seat keeps Release 24's 64."
 }
