@@ -264,14 +264,27 @@ def night(tmp_path, monkeypatch):
     return clock
 
 
+REAL_SLEEP = time.sleep
+
+
+def gone(pid_file, seconds=10.0):
+    """A killed process may take a moment to disappear."""
+    end = time.time() + seconds
+    while mini_slot.started(int(pid_file.read_text())) != '' and time.time() < end:
+        time.sleep(0.05)
+    return time.time() < end
+
+
 class Waits(Exception):
     pass
 
 
 def ask(monkeypatch, n, project='catan', **kind):
     """``take`` for a job that must not wait: raises ``Waits`` instead of sleeping."""
-    def sleep(seconds):
-        raise Waits
+    def sleep(seconds, real=REAL_SLEEP):
+        if seconds >= 1:   # shorter ones are Python's own, while it waits for ps
+            raise Waits
+        real(seconds)
     monkeypatch.setattr(mini_slot.time, 'sleep', sleep)
     return mini_slot.take(n, project, 'pid 1 in x: y', **kind)
 
@@ -399,7 +412,7 @@ def test_a_night_job_from_the_command_line_shows_its_end_and_stops_when_told(sta
     assert int((tmp_path / 'nice').read_text()) >= 15
     job.terminate()                                                    # its own process: it passes the stop on
     assert job.wait(timeout=20) == 124 and 'STOPPED' in job.stderr.read()
-    assert mini_slot.started(int((tmp_path / 'pid').read_text())) == ''
+    assert gone(tmp_path / 'pid')
     assert slot(start, tmp_path, '--status').stdout.count('free') == SLOTS
 
 
@@ -432,7 +445,7 @@ def test_a_night_job_is_stopped_at_its_end_with_its_group_and_nothing_else(tmp_p
     begin = time.time()
     assert mini_slot.run_until(begin + 3, ['sh', '-c', script], []) == 124
     assert 2.9 <= time.time() - begin < 15 and other.poll() is None
-    assert mini_slot.started(int((tmp_path / 'inner').read_text())) == ''
+    assert gone(tmp_path / 'inner')
     other.kill()
     other.wait()
 
@@ -440,8 +453,7 @@ def test_a_night_job_is_stopped_at_its_end_with_its_group_and_nothing_else(tmp_p
 def test_a_night_job_that_ends_by_itself_keeps_its_exit_code_and_leaves_nothing(tmp_path, monkeypatch, handlers):
     monkeypatch.chdir(tmp_path)
     assert mini_slot.run_until(time.time() + 600, ['sh', '-c', 'sleep 300 & echo $! > inner; exit 7'], []) == 7
-    time.sleep(0.2)
-    assert mini_slot.started(int((tmp_path / 'inner').read_text())) == ''
+    assert gone(tmp_path / 'inner')
 
 
 def test_an_ignored_child_signal_does_not_free_the_number_before_the_group_is_stopped(monkeypatch, handlers):
