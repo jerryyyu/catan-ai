@@ -60,6 +60,31 @@ def test_a_finished_a_wrong_and_a_reused_process_number(tmp_path, job, monkeypat
     assert wait(4242)[0] == 0
 
 
+def test_logs_without_a_last_newline_without_a_zone_and_replaced(job, tmp_path):
+    log = tmp_path / 'log'
+    log.write_text('ALL DONE')                                                      # no newline, and nothing new
+    assert wait(job('sleep 0.3'), log, 'ALL DONE')[0] == 1
+    assert wait(job(f'sleep 0.3; echo >> {log}; echo cleanup >> {log}'), log, 'ALL DONE')[0] == 1
+    log.write_text('ALL DO')
+    assert wait(job(f'sleep 0.3; echo NE >> {log}'), log, 'ALL DONE')[0] == 0
+    log.write_text('')
+    assert wait(job(f'sleep 0.3; echo 2026-12-23 20:00:00 ALL DONE rc=0 >> {log}'), log, 'ALL DONE')[0] == 0
+    log.write_text('old log here\n')                                                # replaced by a longer one
+    assert wait(job(f'sleep 0.3; printf "new\\nALL DONE\\ncleanup\\n" > {log}'), log, 'ALL DONE')[0] == 0
+
+
+def test_an_end_line_after_the_time_limit_is_too_late(tmp_path, monkeypatch):
+    log, now = tmp_path / 'log', [0.0]
+
+    def sleep(seconds):
+        assert seconds <= 60 - now[0]
+        now[0] += seconds + 0.1
+        log.write_text('ALL DONE\n')
+    monkeypatch.setattr(wait_done.time, 'monotonic', lambda: now[0])
+    monkeypatch.setattr(wait_done.time, 'sleep', sleep)
+    assert wait_done.wait(None, str(log), 'ALL DONE', 1, poll=500)[0] == 124
+
+
 def test_waiting_for_itself_or_for_half_a_question_is_refused():
-    for args in (['--pid', str(os.getpid())], ['--log', 'x'], []):
+    for args in (['--pid', str(os.getpid())], ['--log', 'x'], [], ['--pid', '1', '--minutes', 'nan']):
         assert subprocess.run([sys.executable, SCRIPT, *args], capture_output=True).returncode == 2
