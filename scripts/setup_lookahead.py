@@ -28,7 +28,8 @@ from scripts.value_placement import SETUP, ValuePlacementMixin  # noqa: E402
 MORE = 4             # spots beyond Release 24's own eight
 SHARE = 0.5          # of the playouts in ``combined``: look-ahead's WEIGHT
 LUCK = 0.19          # variance of one playout at a win chance near 25%
-TRUST = {'setup_settlement': 0.05, 'setup_road': 0.02}    # typical true gap (SD) between the playouts' and c02v's view of an option
+TRUST = {'setup_settlement': 0.053, 'setup_road': 0.035}  # true gap (SD) between the playouts' and c02v's view of an option, measured
+                                                          # on 128 recorded setup decisions, 2026-12-23
 
 
 def placements(view):
