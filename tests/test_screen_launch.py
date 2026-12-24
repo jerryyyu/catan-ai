@@ -381,6 +381,34 @@ def test_run_releases_dependent_wait_only_on_a_computed_verdict(tmp_path, monkey
     assert last == ('QUEUE DONE test' if released else 'QUEUE STOPPED test')
 
 
+@pytest.mark.parametrize('rrc, written, done', [(0, True, True), (2, False, False), (0, False, False)])
+def test_a_measurement_ends_in_a_reading_and_never_asks_for_a_verdict(tmp_path, monkeypatch, rrc, written, done):
+    monkeypatch.setattr(sl, 'RUN_LOCK', tmp_path / 'run.lock')
+    work, logs = make_launch(tmp_path).worktree, tmp_path / 'run-logs'
+    cfg = work / 'experiments/x.json'
+    cfg.write_text(json.dumps({**json.loads(cfg.read_text()), 'measurement': {}}))
+    real_run = subprocess.run
+
+    def fake_run(cmd, *args, **kwargs):
+        out = work / 'runs/x-v1'
+        assert '--verdict' not in cmd
+        if 'scripts/second_table.py' in cmd:
+            if written:
+                (out / 'reading.json').write_text('{}')
+            return subprocess.CompletedProcess(cmd, rrc)
+        if 'scripts/' + ARENA not in cmd:
+            return real_run(cmd, *args, **kwargs)
+        out.mkdir(parents=True)
+        (out / 'summary.json').write_text('{}')
+        return subprocess.CompletedProcess(cmd, 1)   # an unhealthy game: the reader judges it
+    monkeypatch.setattr(sl.Launch, 'guards', lambda self, skip=(): [])
+    monkeypatch.setattr(sl.subprocess, 'run', fake_run)
+    rc = sl.main(['run', '--worktree', str(work), '--pr', '1', '--head', HEAD, '--config', 'experiments/x.json', '--out', 'runs/x-v1',
+                  '--workers', '1', '--python', sys.executable, '--name', 'test', '--log-dir', str(logs)])
+    assert rc == (0 if done else 1)
+    assert sl.strip_stamp(sl.last_line(logs / 'queue.log')) == ('QUEUE DONE test' if done else 'QUEUE STOPPED test')
+
+
 def test_a_second_launch_on_the_host_is_refused_before_any_guard(tmp_path, monkeypatch):
     monkeypatch.setattr(sl, 'RUN_LOCK', tmp_path / 'run.lock')
     monkeypatch.setattr(sl, 'run_locked', lambda args: pytest.fail('a second screen started'))

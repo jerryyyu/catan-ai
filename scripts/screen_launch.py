@@ -197,6 +197,11 @@ def verdict_command(py, config, out) -> list[str]:
     return [*py, 'scripts/openhex_arena.py', '--verdict', str(config), str(out), '--out', str(Path(out) / 'verdict.json')]
 
 
+def reading_command(py, config, out) -> list[str]:
+    """A measurement (``measurement`` instead of gates) ends in a reading, never a verdict."""
+    return [*py, 'scripts/second_table.py', str(config), str(out), '--out', str(Path(out) / 'reading.json')]
+
+
 def resolve_python(worktree: Path, override=None) -> tuple[list[str], dict]:
     """The interpreter command and an environment in which a bare ``python`` resolves to the worktree venv."""
     env = dict(os.environ)
@@ -433,6 +438,14 @@ def run_locked(args) -> int:
         launch.log(f'VERDICT skipped (arena rc={rc})')
         launch.log(stop)
         return 1
+    if 'measurement' in launch.config:
+        with (launch.log_dir / 'reading.out').open('w') as out, (launch.log_dir / 'reading.err').open('w') as err:
+            rc = subprocess.run(reading_command(launch.py, launch.config_path, launch.out), cwd=launch.worktree,
+                                env=launch.env, stdout=out, stderr=err).returncode
+        made = (launch.worktree / launch.out / 'reading.json').exists()
+        launch.log(f'READING rc={rc} ({"written" if made else "absent, see " + str(launch.log_dir / "reading.err")})')
+        launch.log(f'QUEUE DONE {launch.name}' if rc == 0 and made else stop)
+        return 0 if rc == 0 and made else 1
     with (launch.log_dir / 'verdict.out').open('w') as out, (launch.log_dir / 'verdict.err').open('w') as err:
         vrc = subprocess.run(verdict_command(launch.py, launch.config_path, launch.out), cwd=launch.worktree,
                              env=launch.env, stdout=out, stderr=err).returncode

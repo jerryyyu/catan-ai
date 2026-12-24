@@ -1,0 +1,296 @@
+{
+ "kind": "openhex-arena",
+ "name": "second-table",
+ "role": "dev",
+ "role_note": "'dev' is the arena's mechanism for pinned, attested float32 seats. This is a measurement: it has no gate, and nothing is accepted or rejected by it.",
+ "status": "ready",
+ "status_note": "The from-scratch opponent is trained and pinned in tools/openhex/scratch_opponent.json. Runs on Ultra after the 500k batch, on Codex's PASS. Not run.",
+ "declared": "2026-12-23, before any of these games and before the from-scratch opponent was trained.",
+ "question": "Do our releases' gains at the three-GoodSettler table hold against other bots, in the same order?",
+ "seeds": [
+  35000000,
+  1792
+ ],
+ "max_actions": 5000,
+ "ladder_config": {
+  "victory_points": 10,
+  "discard_limit": 7,
+  "num_players": 4,
+  "robber_mode": "normal",
+  "dice_mode": "random"
+ },
+ "matchups": [
+  {
+   "name": "gs-crl-scr--r19",
+   "candidate": "plugin:scripts.vpto_perf_v3:make_r16_vp_to_v3_fast_seat:checkpoints/value-t16v3",
+   "opponents": [
+    "plugin:tools.openhex.goodsettler_accel:make:uniform",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.scratch_opponent:make:indep-v1"
+   ]
+  },
+  {
+   "name": "gs-crl-scr--r22",
+   "candidate": "plugin:scripts.r20_closer_dc:make_r20_closer_dc_seat:checkpoints/value-c02v",
+   "opponents": [
+    "plugin:tools.openhex.goodsettler_accel:make:uniform",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.scratch_opponent:make:indep-v1"
+   ]
+  },
+  {
+   "name": "gs-crl-scr--r23",
+   "candidate": "plugin:scripts.r20_closer_dc:make_r23_seat:checkpoints/value-c02v",
+   "opponents": [
+    "plugin:tools.openhex.goodsettler_accel:make:uniform",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.scratch_opponent:make:indep-v1"
+   ]
+  },
+  {
+   "name": "gs-crl-scr--r24",
+   "candidate": "plugin:scripts.lookahead:make_r23_look_seat:checkpoints/value-c02v",
+   "opponents": [
+    "plugin:tools.openhex.goodsettler_accel:make:uniform",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.scratch_opponent:make:indep-v1"
+   ]
+  },
+  {
+   "name": "gs-crl-r14--r19",
+   "candidate": "plugin:scripts.vpto_perf_v3:make_r16_vp_to_v3_fast_seat:checkpoints/value-t16v3",
+   "opponents": [
+    "plugin:tools.openhex.goodsettler_accel:make:uniform",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.decide_counted:make_r14_seat:checkpoints/u158"
+   ]
+  },
+  {
+   "name": "gs-crl-r14--r22",
+   "candidate": "plugin:scripts.r20_closer_dc:make_r20_closer_dc_seat:checkpoints/value-c02v",
+   "opponents": [
+    "plugin:tools.openhex.goodsettler_accel:make:uniform",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.decide_counted:make_r14_seat:checkpoints/u158"
+   ]
+  },
+  {
+   "name": "gs-crl-r14--r23",
+   "candidate": "plugin:scripts.r20_closer_dc:make_r23_seat:checkpoints/value-c02v",
+   "opponents": [
+    "plugin:tools.openhex.goodsettler_accel:make:uniform",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.decide_counted:make_r14_seat:checkpoints/u158"
+   ]
+  },
+  {
+   "name": "gs-crl-r14--r24",
+   "candidate": "plugin:scripts.lookahead:make_r23_look_seat:checkpoints/value-c02v",
+   "opponents": [
+    "plugin:tools.openhex.goodsettler_accel:make:uniform",
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.decide_counted:make_r14_seat:checkpoints/u158"
+   ]
+  },
+  {
+   "name": "gs-scr-r14--r19",
+   "candidate": "plugin:scripts.vpto_perf_v3:make_r16_vp_to_v3_fast_seat:checkpoints/value-t16v3",
+   "opponents": [
+    "plugin:tools.openhex.goodsettler_accel:make:uniform",
+    "plugin:tools.openhex.scratch_opponent:make:indep-v1",
+    "plugin:tools.openhex.decide_counted:make_r14_seat:checkpoints/u158"
+   ]
+  },
+  {
+   "name": "gs-scr-r14--r22",
+   "candidate": "plugin:scripts.r20_closer_dc:make_r20_closer_dc_seat:checkpoints/value-c02v",
+   "opponents": [
+    "plugin:tools.openhex.goodsettler_accel:make:uniform",
+    "plugin:tools.openhex.scratch_opponent:make:indep-v1",
+    "plugin:tools.openhex.decide_counted:make_r14_seat:checkpoints/u158"
+   ]
+  },
+  {
+   "name": "gs-scr-r14--r23",
+   "candidate": "plugin:scripts.r20_closer_dc:make_r23_seat:checkpoints/value-c02v",
+   "opponents": [
+    "plugin:tools.openhex.goodsettler_accel:make:uniform",
+    "plugin:tools.openhex.scratch_opponent:make:indep-v1",
+    "plugin:tools.openhex.decide_counted:make_r14_seat:checkpoints/u158"
+   ]
+  },
+  {
+   "name": "gs-scr-r14--r24",
+   "candidate": "plugin:scripts.lookahead:make_r23_look_seat:checkpoints/value-c02v",
+   "opponents": [
+    "plugin:tools.openhex.goodsettler_accel:make:uniform",
+    "plugin:tools.openhex.scratch_opponent:make:indep-v1",
+    "plugin:tools.openhex.decide_counted:make_r14_seat:checkpoints/u158"
+   ]
+  },
+  {
+   "name": "crl-scr-r14--r19",
+   "candidate": "plugin:scripts.vpto_perf_v3:make_r16_vp_to_v3_fast_seat:checkpoints/value-t16v3",
+   "opponents": [
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.scratch_opponent:make:indep-v1",
+    "plugin:tools.openhex.decide_counted:make_r14_seat:checkpoints/u158"
+   ]
+  },
+  {
+   "name": "crl-scr-r14--r22",
+   "candidate": "plugin:scripts.r20_closer_dc:make_r20_closer_dc_seat:checkpoints/value-c02v",
+   "opponents": [
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.scratch_opponent:make:indep-v1",
+    "plugin:tools.openhex.decide_counted:make_r14_seat:checkpoints/u158"
+   ]
+  },
+  {
+   "name": "crl-scr-r14--r23",
+   "candidate": "plugin:scripts.r20_closer_dc:make_r23_seat:checkpoints/value-c02v",
+   "opponents": [
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.scratch_opponent:make:indep-v1",
+    "plugin:tools.openhex.decide_counted:make_r14_seat:checkpoints/u158"
+   ]
+  },
+  {
+   "name": "crl-scr-r14--r24",
+   "candidate": "plugin:scripts.lookahead:make_r23_look_seat:checkpoints/value-c02v",
+   "opponents": [
+    "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch",
+    "plugin:tools.openhex.scratch_opponent:make:indep-v1",
+    "plugin:tools.openhex.decide_counted:make_r14_seat:checkpoints/u158"
+   ]
+  },
+  {
+   "name": "gs3--r19",
+   "candidate": "plugin:scripts.vpto_perf_v3:make_r16_vp_to_v3_fast_seat:checkpoints/value-t16v3",
+   "opponents": [
+    "plugin:tools.openhex.goodsettler_accel:make:uniform",
+    "plugin:tools.openhex.goodsettler_accel:make:uniform",
+    "plugin:tools.openhex.goodsettler_accel:make:uniform"
+   ]
+  },
+  {
+   "name": "gs3--r22",
+   "candidate": "plugin:scripts.r20_closer_dc:make_r20_closer_dc_seat:checkpoints/value-c02v",
+   "opponents": [
+    "plugin:tools.openhex.goodsettler_accel:make:uniform",
+    "plugin:tools.openhex.goodsettler_accel:make:uniform",
+    "plugin:tools.openhex.goodsettler_accel:make:uniform"
+   ]
+  },
+  {
+   "name": "gs3--r23",
+   "candidate": "plugin:scripts.r20_closer_dc:make_r23_seat:checkpoints/value-c02v",
+   "opponents": [
+    "plugin:tools.openhex.goodsettler_accel:make:uniform",
+    "plugin:tools.openhex.goodsettler_accel:make:uniform",
+    "plugin:tools.openhex.goodsettler_accel:make:uniform"
+   ]
+  },
+  {
+   "name": "gs3--r24",
+   "candidate": "plugin:scripts.lookahead:make_r23_look_seat:checkpoints/value-c02v",
+   "opponents": [
+    "plugin:tools.openhex.goodsettler_accel:make:uniform",
+    "plugin:tools.openhex.goodsettler_accel:make:uniform",
+    "plugin:tools.openhex.goodsettler_accel:make:uniform"
+   ]
+  }
+ ],
+ "tables": {
+  "mixed": [
+   "gs-crl-scr",
+   "gs-crl-r14",
+   "gs-scr-r14",
+   "crl-scr-r14"
+  ],
+  "gs3": [
+   "gs3"
+  ]
+ },
+ "releases": [
+  "r19",
+  "r22",
+  "r23",
+  "r24"
+ ],
+ "opponents": {
+  "gs": "GoodSettler, qualified fast backend, own licence, installed outside the repository",
+  "crl": "catanrl 4p greedy (pinned release). No licence file: local use only, nothing of it in the repository",
+  "scr": "our from-scratch bot on an independent network: same recipe as its 1M network, another seed, never used by a release or in playouts. No look-ahead, at most 6 offers a turn",
+  "r14": "Release 14, our ladder bot"
+ },
+ "mixed_table": "Four line-ups of three different opponents, each used equally: every opponent sits in three of the four, and GoodSettler never has more than one seat. It has varied opponents like the ladder; it is not a copy of the ladder's field.",
+ "analysis": {
+  "alpha": 0.05,
+  "variance_floor": 0.25
+ },
+ "measurement": {
+  "effect": 0.01,
+  "sigma": 0.3,
+  "power": 0.8
+ },
+ "measurement_note": "At the mixed table the unit is a board: the mean over 4 line-ups x 4 seats. With the per-board spread of a paired difference at 0.30 for one line-up (measured at three catanrl, #484) and line-ups on one board independent, the standard error of a difference is 0.30 / sqrt(4 x 1,792) = 0.35 points: 95% interval +-0.7, and 80% power at a 1.0 point difference (two-sided 5%), about 50% at 0.7. The reader reports the real spread. At three GoodSettlers the interval is about +-1.2.",
+ "reading": {
+  "tool": "scripts/second_table.py",
+  "reported": "Win share of each release and all six pairwise differences with two-sided 95% intervals, at both tables and per line-up, on the same boards; and how much each step's gain differs between the tables.",
+  "agreement": "The tables disagree if the interval of a step's difference in gain (mixed minus GoodSettler) for Release 19 to 22, 22 to 23 or 23 to 24 excludes zero. Otherwise no disagreement was found, which is not proof of agreement. The three-catanrl and three-from-scratch tables are run only if they disagree.",
+  "decision_replay": "Would each step have passed our screen bar (one-sided 95% lower bound above zero) at the mixed table? Releases 20 to 22 count as one step, from Release 19.",
+  "crashes": "A game that ends in catanrl's known ReplayError voids its board for every release and line-up of that table, and the count is reported. Any other unhealthy game stops the reading until it is explained."
+ },
+ "timing_note": "Runs beside #666's training on the same machine. Nothing here is gated on time per decision, and moves do not depend on the clock, so sharing the machine cannot change a result.",
+ "cost": "5 line-ups x 4 releases x 1,792 boards x 4 seats = 143,360 games. About 9.5 hours on Ultra with 28 workers (estimate from a tiny run), longer with fewer workers.",
+ "limitations": "GoodSettler is the offline approximation, not the live bot. Release 14 is our own family. The from-scratch opponent shares its method, not its weights, with Release 24's playout network, so a small advantage for Release 24 cannot be excluded; the line-up without it (gs-crl-r14) is the check.",
+ "tiles_dtype": "float32",
+ "tiles_accel": true,
+ "tiles_qualification": {
+  "seed": 35007168,
+  "games": 8,
+  "rule": "Each of our seats, Release 14 included, plays 8 self-play games at float64 and float32; any differing trace refuses."
+ },
+ "goodsettler_accel_runtime": {
+  "binary_sha256": "7602641203b7fe9ce372a3a79c40401eb80a80ae5f6a3f2b1f49024cb6692981",
+  "source_sha256": "1aa679051fced52b59e7b12f898f4224fca43d9b57acc29b896fc991a691b5a8",
+  "purpose": "screen",
+  "qualification": "tools/openhex/goodsettler_accel_qualified.json (PASS, verdict_sha256 278a1ce39fc1bcc8a09aaf2c0bf5980cdf1fbd829e26cee2a80c503047817f7b)",
+  "rule": "scripts/openhex_arena.admit_goodsettler_accel: argument 'uniform' only, opponents only; this process's accel runtime must report backend accel-fp32, one thread, Accelerate linked, the declared binary and source sha256 and the pinned GoodSettler source, weights and config, and the binary must have a PASS record, or admission refuses. The identity is sealed as admission.policies[<spec>].goodsettler_accel and checked at every accel position of every game (check_goodsettler_rows)."
+ },
+ "artifacts": {
+  "value_c02v": {
+   "stem": "checkpoints/value-c02v",
+   "npz_sha256": "22a49b7c466c6a291b266f43d23d0abbcbe26ab9789a10c4e6ff9f94c32dc888",
+   "meta_sha256": "fbcfd7aaa69fa93d0dba2a74177f9fac257ed75f709b2044162a4c166b9522e7"
+  },
+  "value": {
+   "stem": "checkpoints/value-t15c",
+   "npz_sha256": "e4781540472d6ea5e830e7102cd00ebe7688455c78af0157fd9269680ebee5a9",
+   "meta_sha256": "745958bcd440dd44420fc6a1c473c6c46c57ec639027918ef41413d1e0a77a96"
+  },
+  "r13": {
+   "stem": "checkpoints/u158",
+   "npz_sha256": "0f60c29f02fcf25a9c4444062bb6394ca7e14bf879ae4e3652a20c18e653c7b4",
+   "meta_sha256": "00453f286a71ed2fb2d01a4b2bac16487a4b6b763ea1414fc328ed5c0092181a"
+  },
+  "value_c02m": {
+   "stem": "checkpoints/value-c02m",
+   "npz_sha256": "1591cc83fd8748b49a37c0a12b3daaef5d59dd8d6f8e7694e08909a32cd87416",
+   "meta_sha256": "57dbf33a5c45c6e57d69de35bb3c66e65f1a8d117ed4c08951125684affb603b",
+   "pt_sha256": "8628cc0684a115ac87bbc790bbdd36e3f4447acce5e700811ab049a19be787b0"
+  },
+  "value_t16v3": {
+   "stem": "checkpoints/value-t16v3",
+   "npz_sha256": "eaee89ebbf4c752d225b81736cd5b0549e16aaef57bfa03895d2b4d0b65f27be",
+   "meta_sha256": "f702b8c4d0184396b6dc8226d50f354da46cd314cddb0d5d89633a0503bc8c2a"
+  }
+ },
+ "look_ahead_artifacts": {
+  "fast network": "fastroll-1m.bin in the checkpoints folder, sha256 709e92cabbeeca0753f83161d17d040aa636ffc9a3cab4ff44fc3bdb6f102481 (local, never committed); the seat refuses any other",
+  "library": "built on the host by scripts/lookahead.py build; the seat refuses one not built from this commit's sources, and its hash is sealed at admission"
+ },
+ "order": "Ultra, after the 500k batch is sealed: first the setup look-ahead check of #666, then this run as soon as that check has ended, then the screens. #666's training may run beside it.",
+ "workers": "At most 28. Fewer if #666's training slows by more than about 25% beside such a load, or if less than 8 GiB of memory would stay free. The number changes only how long the run takes."
+}
