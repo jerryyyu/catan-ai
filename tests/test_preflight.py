@@ -107,6 +107,21 @@ def test_shared_code_needs_all_tests_on_a_confirmed_native_engine(monkeypatch, c
     assert preflight.main(['--no-smoke', 'x', *args]) == 1 and reason in capsys.readouterr().out
 
 
+@pytest.mark.parametrize('installed', [True, False])
+def test_the_queue_uses_the_installed_copy_not_the_one_in_the_checkout(monkeypatch, tmp_path, capsys, installed):
+    ran = []
+    copy = tmp_path / 'mini_slot.py'
+    if installed:
+        copy.touch()
+    monkeypatch.setattr(preflight, 'MINI_SLOT', copy)
+    monkeypatch.setattr(preflight, 'git', lambda *a: '' if a[0] in ('diff', 'status') else 'x')
+    monkeypatch.setattr(preflight.subprocess, 'run', lambda cmd, **k: ran.append(cmd) or subprocess.CompletedProcess(cmd, 0))
+    monkeypatch.delenv('MINI_SLOT_HELD', raising=False)
+    assert preflight.main(['--no-smoke', 'x']) == 0
+    assert ran[-1][1] == str(copy if installed else preflight.ROOT / 'scripts/mini_slot.py')
+    assert ('not installed' in capsys.readouterr().out) is not installed
+
+
 def test_heavy_steps_queue_once_and_run_on_the_right_engine(monkeypatch, capfd):
     ran = []
     monkeypatch.setattr(preflight, 'git', lambda *a: 'tests/test_preflight.py\nscripts/mini_slot.py' if a[0] == 'diff'
@@ -115,7 +130,7 @@ def test_heavy_steps_queue_once_and_run_on_the_right_engine(monkeypatch, capfd):
     monkeypatch.setattr(preflight.subprocess, 'run', lambda cmd, **k: ran.append(cmd) or subprocess.CompletedProcess(cmd, 0))
     monkeypatch.delenv('MINI_SLOT_HELD', raising=False)
     assert preflight.main(['--smoke', 'true', '--slots', '3']) == 0
-    assert 'scripts/mini_slot.py' in ran[-1] and ran[-1][-4:] == ['--smoke', 'true', '--slots', '3'] and len(ran) == 2
+    assert ran[-1][1].endswith('mini_slot.py') and ran[-1][-4:] == ['--smoke', 'true', '--slots', '3'] and len(ran) == 2
     ran.clear()
     monkeypatch.setenv('MINI_SLOT_HELD', '3')
     assert preflight.main(['--smoke', 'true', '--slots', '3']) == 0

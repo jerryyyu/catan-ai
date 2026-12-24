@@ -13,7 +13,7 @@ It checks the branch against ``--base``, cheapest first, and stops at the first 
    with CATAN_TILES_ACCEL=1 on a Mac);
 5. the whole run, first step to final report, on tiny data.
 
-From step 3 on it holds ``--slots`` Mini slots (scripts/mini_slot.py), taken once. It prints how long each step took and
+From step 3 on it holds ``--slots`` Mini slots, taken once with the installed copy of mini_slot.py. It prints how long each step took and
 the lines to paste into the ask, or exits 1. Tests stop after three failures.
 
 Left out to stay under ten minutes: tests that only mention a changed file and need local weights, mostly replays of old
@@ -41,6 +41,8 @@ import screen_launch  # noqa: E402
 REUSE = re.compile(r'\[ +-[sef] [^]]*\]+ *\|\|(?! *(die|exit|return|continue|mkdir|touch|say|log|date|\{ *(echo|log|say))\b)')
 
 
+# One copy for every caller on the Mini: an old copy in a checkout does not know the newer rules (Sheng Ji, 2026-12-24).
+MINI_SLOT = Path.home() / '.local/share/mini-slot/mini_slot.py'
 SHARED = re.compile(r'src/catan_ai/|tools/openhex/|checkpoints/|scripts/(encoding_v3|tiles_v3|tiles_value_v3|_tiles_accel_v3'
                     r'|value_swap_seat|r20_closer_dc|two_nets|openhex_daemon)\.')
 
@@ -195,7 +197,10 @@ def main(argv=None) -> int:
     if not problems and subprocess.run([sys.executable, '-m', 'ruff', 'check', 'src', 'tests', 'scripts']).returncode:
         problems.append('ruff failed')
     if not problems and not os.environ.get('MINI_SLOT_HELD'):   # queue once, then start again inside the slots
-        return subprocess.run([sys.executable, 'scripts/mini_slot.py', '-n', str(args.slots),
+        slot = MINI_SLOT if MINI_SLOT.exists() else ROOT / 'scripts/mini_slot.py'
+        if slot != MINI_SLOT:
+            print(f'{MINI_SLOT} is not installed here: queueing with this checkout\'s copy', flush=True)
+        return subprocess.run([sys.executable, str(slot), '-n', str(args.slots),
                                *([] if args.all else ['--short']), '--',
                                sys.executable, 'scripts/preflight.py', *argv]).returncode
     tests = tests_for(changed, tests)
