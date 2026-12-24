@@ -69,7 +69,7 @@ from train_value_v2 import ARRAYS, DATA_KEYS, check_shard, expected_shards  # no
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BUFFER_ROWS = 10_000_000   # ~22 GB of v3 compact rows (2,160 B) + validation + overhead: < 40 GB on Ultra
-OPTIONAL = ('turn', 'seat', 'lineup', 'ctx', 'bot', 'final_vp', 'rank')   # the last three: value_stream aux / seat_weight
+OPTIONAL = ('turn', 'seat', 'lineup', 'ctx', 'bot', 'final_vp', 'rank', 'target')   # bot on: value_stream only
 
 
 def sha256_file(path):
@@ -184,7 +184,15 @@ def bind_roots(cfg, runs, names, pins):
             if json.loads((dirs[0] / 'DONE.json').read_text()).get('arrays_sha256') != committed['arrays_sha256']:
                 raise ValueError(f'{name}: shard arrays differ from the pinned dataset digest')
         out[name] = Root(name, dirs, want['split'], seal, kind, pinned=name in pins)
-    check_disjoint_roots(out)
+    shared = {name: declared[name]['games_from'] for name in names if declared[name].get('games_from')}
+    check_disjoint_roots(out, shared)
+    for name, other in shared.items():
+        if other in out:   # never train on a game the partner holds out for validation
+            lo, n = out[other].split['train']
+            held = lo + n - declared[other].get('validation_games', cfg['common']['validation_games'])
+            mine_lo, mine_n = out[name].split['train']
+            if mine_lo < lo + n and held < mine_lo + mine_n:
+                raise ValueError(f'{name}: holds validation games of {other}')
     return out
 
 
@@ -225,9 +233,15 @@ def check_host_root(name, root, dirs, kind, seal, pins):
         raise ValueError(f'{name}: DONE.json sha256 {seal} differs from the declared pin {committed}')
 
 
-def check_disjoint_roots(roots):
+def check_disjoint_roots(roots, shared=None):
     """Across every bound root: no directory bound twice (aliases resolved), no npz digest twice, no two shards
-    (any root, any split) with overlapping seed blocks."""
+    (any root, any split) with overlapping seed blocks. ``shared`` {root: other}: a root that declares ``games_from``
+    holds other rows of ``other``'s very games (``turn_rows``: positions inside turns beside the ends of turns). It may
+    overlap that root alone, shard for shard under the same stem and seeds, and never its validation games. Several roots
+    may share one partner's games (``opening_rows``), if no training game is in two of them."""
+    shared = {name: other for name, other in (shared or {}).items() if name in roots and other in roots}
+    if set(shared) & set(shared.values()):
+        raise ValueError(f'games_from names a root that holds its own games, not {shared}')
     where = {}
     for r in roots.values():
         for d in r.dirs:
@@ -245,11 +259,33 @@ def check_disjoint_roots(roots):
                 if key is not None and key in seen:
                     raise ValueError(f'shard {s} of {r.name} repeats {seen[key]} (same npz digest)')
                 seen[key] = f'{r.name}/{s}'
-                blocks.append((lo, hi, f'{r.name}/{s[1]}'))
+                blocks.append((lo, hi, r.name, split, s[1]))
     blocks.sort()
-    for (_, hi, a), (lo, _, b) in zip(blocks, blocks[1:]):
+    for name, other in shared.items():
+        theirs = {b[3:]: b[:2] for b in blocks if b[2] == other}
+        for lo, hi, _, *shard in [b for b in blocks if b[2] == name]:
+            if theirs.get(tuple(shard)) != (lo, hi):
+                raise ValueError(f'{name}/{shard[1]}: not the games of {other}/{shard[1]}')
+    # each sharer's blocks are now exactly some of its one partner's, so a third root overlapping either still refuses;
+    # two sharers of one partner overlap exactly where they hold the same shard of it
+    taken = {}
+    for _, _, name, *shard in blocks:
+        if name in shared and shard[0] == 'train' and taken.setdefault((shared[name], shard[1]), name) != name:
+            raise ValueError(f'{name}/{shard[1]}: games already shared with {taken[shared[name], shard[1]]}')
+    blocks = [b for b in blocks if b[2] not in shared]
+    for (_, hi, *a), (lo, _, *b) in zip(blocks, blocks[1:]):
         if lo <= hi:
-            raise ValueError(f'{b}: seed block overlaps {a} (games would count twice)')
+            raise ValueError(f'{b[0]}/{b[2]}: seed block overlaps {a[0]}/{a[2]} (games would count twice)')
+
+
+def named_shards(config, split):
+    """``expected_shards``, for a root made from some shards of a batch: it keeps that batch's stems, whose numbering starts at
+    ``producer_split`` (``turn_rows.shard_list``)."""
+    first = (config.get('producer_split') or {}).get(split)
+    if first is None:
+        return expected_shards(config, split)
+    skipped = (config['split'][split][0] - first) // config['shard_games']
+    return {f'{split}-{int(stem.split("-")[1]) + skipped:04d}': seeds for stem, seeds in expected_shards(config, split).items()}
 
 
 class Root:
@@ -268,7 +304,7 @@ class Root:
         for i, (d, done) in enumerate(zip(self.dirs, self.done)):
             if split not in (done['config'].get('split') or {}):   # train-only roots (t14a, catanrl_all): no test
                 raise ValueError(f'{self.name}: {d.name} declares no {split} split')
-            expected = expected_shards(done['config'], split)
+            expected = named_shards(done['config'], split)
             sealed = done.get('shards') if isinstance(done.get('shards'), dict) else None
             names = sorted(s for s in sealed if s.startswith(f'{split}-')) if sealed is not None else sorted(expected)
             for stem in names:

@@ -48,6 +48,17 @@ PAIR = {
            '57dbf33a5c45c6e57d69de35bb3c66e65f1a8d117ed4c08951125684affb603b'),
 }
 IDENTITY = 'r23-two-nets-v2'
+# Every pair a seat may use, by its arm in ``r20_closer_dc``. The candidates (experiments/valtargets/c03.json) are
+# refused until their nets exist and their pins are filled in here. One net in both places is a pair of the same file.
+_ONE = ('checkpoints/value-c03n', 'pending', 'pending')
+_OPEN = ('checkpoints/value-c03o', 'pending', 'pending')      # has also learned from openings
+PAIRS = {
+    'R23': PAIR,
+    'C03_ONE': {PLAN: _ONE, TURN: _ONE},
+    'C03_OPEN': {PLAN: _OPEN, TURN: _OPEN},
+    'C03_ALONE': {PLAN: _OPEN, TURN: _OPEN},                   # and P1 is not loaded at all
+    'C03_PAIR': {PLAN: ('checkpoints/value-c03v', 'pending', 'pending'), TURN: ('checkpoints/value-c03m', 'pending', 'pending')},
+}
 
 
 def moments(decision, view, seat):
@@ -62,24 +73,25 @@ def moments(decision, view, seat):
 
 
 # ------------------------------------------------------------------------------------------------ the pair
-def check_pair(plan_stem):
-    """The turn net's bytes, once BOTH nets' files are exactly ``PAIR`` and the seat is built on that plan net."""
-    if plan_stem != PAIR[PLAN][0]:
-        raise ValueError(f'{plan_stem}: the plan net of this pair is {PAIR[PLAN][0]}')
+def check_pair(plan_stem, arm='R23'):
+    """The turn net's bytes, once BOTH nets' files are exactly the arm's pair and the seat is built on that plan net."""
+    pair = PAIRS[arm]
+    if plan_stem != pair[PLAN][0]:
+        raise ValueError(f'{plan_stem}: the plan net of this pair is {pair[PLAN][0]}')
     files = {}
-    for net, (stem, *pins) in PAIR.items():
+    for net, (stem, *pins) in pair.items():
         files[net] = tuple((ROOT / f'{stem}.{kind}').read_bytes() for kind in ('npz', 'meta.json'))
         if [hashlib.sha256(raw).hexdigest() for raw in files[net]] != pins:
             raise ValueError(f'{stem}: not the pinned {net} of the pair')
     return files[TURN]
 
 
-@lru_cache(maxsize=2)
-def _turn_net(dtype):
+@lru_cache(maxsize=10)
+def _turn_net(dtype, arm='R23'):
     from scripts.vpto_perf_v3 import global_forward
     from tiles_value_v3 import TilesValueNetV3
-    npz, meta = check_pair(PAIR[PLAN][0])
-    net = TilesValueNetV3(str(ROOT / PAIR[TURN][0]), dtype=dtype, _meta_bytes=meta, _npz_bytes=npz)
+    npz, meta = check_pair(PAIRS[arm][PLAN][0], arm)
+    net = TilesValueNetV3(str(ROOT / PAIRS[arm][TURN][0]), dtype=dtype, _meta_bytes=meta, _npz_bytes=npz)
     return global_forward(net) if dtype == 'float32' else net
 
 
@@ -165,6 +177,8 @@ def robber_action(planner, view, seat, threats):
 class TwoNetMixin:
     """In front of Release 22's planner: hands the three turn-net decisions of ``ANSWERS`` to the turn net."""
 
+    nets_arm = 'R23'
+
     def ranked_offers(self, view, seat):
         with self.net.asking(moments('offer a trade', view, seat)):
             return super().ranked_offers(view, seat)
@@ -185,7 +199,7 @@ class TwoNetMixin:
         return action
 
     def admission_identity(self):
-        return {**super().admission_identity(), 'two_nets': f'{IDENTITY}: {TURN} {PAIR[TURN][1][:16]} for '
+        return {**super().admission_identity(), 'two_nets': f'{IDENTITY}: {TURN} {PAIRS[self.nets_arm][TURN][1][:16]} for '
                 + ', '.join(d for d, net in ANSWERS.items() if net == TURN)}
 
     def turn_net_identity(self):
@@ -201,14 +215,15 @@ def seat_class(base):
     return type(f'TwoNets_{base.__name__}', (TwoNetMixin, base), {})
 
 
-def attach(bot, attested=False):
-    """Give a built Release 22 planner the turn net, in place (``r20_closer_dc.make_closer_planner``, arm ``R23``)."""
+def attach(bot, attested=False, arm='R23'):
+    """Give a built Release 22 planner the arm's turn net, in place (``r20_closer_dc.make_closer_planner``)."""
     from scripts.vpto_trade_rules import rebind_choose
-    if bot.net.inner.meta['npz_sha256'] != PAIR[PLAN][1]:
+    if bot.net.inner.meta['npz_sha256'] != PAIRS[arm][PLAN][1]:
         raise ValueError('the seat was built on another plan net')
     bot.net.__class__ = serving_class(type(bot.net))
-    bot.net.turn_net = _turn_net(bot.net.dtype_name)
+    bot.net.turn_net = _turn_net(bot.net.dtype_name, arm)
     bot.__class__ = seat_class(type(bot))
+    bot.nets_arm = arm
     bot.robber_stats = {'robber': 0, 'robber_changed': 0}
     ran = bot.turn_net_identity()
     if attested and (ran['dtype'], ran['kernel']) != ('float32', 'accelerate'):

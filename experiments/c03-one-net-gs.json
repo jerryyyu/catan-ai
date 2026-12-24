@@ -1,0 +1,171 @@
+{
+  "kind": "openhex-arena",
+  "role": "dev",
+  "max_actions": 5000,
+  "ladder_config": {
+    "victory_points": 10,
+    "discard_limit": 7,
+    "num_players": 4,
+    "robber_mode": "normal",
+    "dice_mode": "random"
+  },
+  "tiles_dtype": "float32",
+  "tiles_accel": true,
+  "goodsettler_accel_runtime": {
+    "binary_sha256": "7602641203b7fe9ce372a3a79c40401eb80a80ae5f6a3f2b1f49024cb6692981",
+    "source_sha256": "1aa679051fced52b59e7b12f898f4224fca43d9b57acc29b896fc991a691b5a8",
+    "purpose": "screen",
+    "qualification": "tools/openhex/goodsettler_accel_qualified.json (PASS, verdict_sha256 278a1ce39fc1bcc8a09aaf2c0bf5980cdf1fbd829e26cee2a80c503047817f7b)",
+    "rule": "scripts/openhex_arena.admit_goodsettler_accel: argument 'uniform' only, opponents only; this process's accel runtime must report backend accel-fp32, one thread, Accelerate linked, the declared binary and source sha256 and the pinned GoodSettler source, weights and config, and the binary must have a PASS record, or admission refuses. The identity is sealed as admission.policies[<spec>].goodsettler_accel and checked at every accel position of every game (check_goodsettler_rows)."
+  },
+  "name": "c03-one-net-gs",
+  "status": "pending-pins",
+  "status_note": "The nets are not trained yet. A net or pair that fails its limits in valtargets/c03.json is removed. One commit then fills the pins (value_swap_seat.PINS_V3, two_nets.PAIRS, artifacts) and sets ready.",
+  "declared": "2026-12-23, before the 500k batch was finished and before any of these nets existed. Moved the same day from Release 23 to Release 24. An arm without P1 was added and taken out again that day, because c03o is not trained (opening-playouts-62k.json). No game had been played.",
+  "question": "Can one net, c03n, do both jobs of Release 24's pair without loss, and is a refreshed pair stronger?",
+  "setting": "Every seat is Release 24: Release 23 with look-ahead on close plans, the same playout network (fastroll-1m) and settings in all of them, and P1 for the opening settlements. The playouts are judged by the arm's own plan net, so in gs-one the one net also judges playouts, and in gs-pair c03v does.",
+  "seeds": [
+    33300000,
+    21504
+  ],
+  "matchups": [
+    {
+      "name": "gs-r24",
+      "candidate": "plugin:scripts.lookahead:make_r23_look_seat:checkpoints/value-c02v",
+      "opponents": [
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform"
+      ]
+    },
+    {
+      "name": "gs-one",
+      "candidate": "plugin:scripts.lookahead:make_c03_one_look_seat:checkpoints/value-c03n",
+      "opponents": [
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform"
+      ]
+    },
+    {
+      "name": "gs-pair",
+      "candidate": "plugin:scripts.lookahead:make_c03_pair_look_seat:checkpoints/value-c03v",
+      "opponents": [
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform",
+        "plugin:tools.openhex.goodsettler_accel:make:uniform"
+      ]
+    }
+  ],
+  "gates": [
+    {
+      "field": "F-one",
+      "candidate": "gs-one",
+      "control": "gs-r24",
+      "min_point": null,
+      "min_lcb": -0.005,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.0,
+      "planning_sigma": 0.26,
+      "meaning": "one net in both places is not worse than Release 24 by 0.5 pp or more: one-sided lower bound > -0.5 pp"
+    },
+    {
+      "field": "F-pair",
+      "candidate": "gs-pair",
+      "control": "gs-r24",
+      "min_point": null,
+      "min_lcb": 0.0,
+      "max_p95_ms": 2000,
+      "max_rejected": 0,
+      "alternative": 0.005,
+      "planning_sigma": 0.26,
+      "meaning": "the refreshed pair beats Release 24: one-sided lower bound > 0"
+    }
+  ],
+  "analysis": {
+    "alpha": 0.025,
+    "variance_floor": 0.25
+  },
+  "multiplicity": 2,
+  "reported": [
+    {
+      "field": "F-sharing",
+      "candidate": "gs-one",
+      "control": "gs-pair"
+    }
+  ],
+  "family": "Two families of one-sided .025: F-one and F-pair.",
+  "sizing": "21,504 seeds x 4 rotations. SD per seed 0.26, as #670 measured between two seats that differ in a few decisions. A net exactly as strong as Release 24 passes F-one about 81% of the time; a pair 0.5 pp stronger passes F-pair about 81% of the time. About 3.9 hours for each arm at 28 workers (#670: 5,635 s for 34,816 games), 11.6 hours for three. No interim look, no re-screen.",
+  "reading": "Each gate is read on its own at one-sided .025, provided the run is healthy; the overall flag is not the decision.",
+  "next_stage": "If F-one passes, the one net is the candidate, even when it is not stronger. The refreshed pair is the candidate instead if it passes F-pair and beats the one net with a one-sided .025 lower bound above 0, or if F-one fails. If neither passes, Release 24 stays.",
+  "limitations": [
+    "One training seed for each net.",
+    "GoodSettler is the offline approximation (qualified accel build), evaluation only.",
+    "The playout network stays as it is; it was trained by self-play without any of these nets."
+  ],
+  "tiles_qualification": {
+    "seed": 33386016,
+    "games": 8,
+    "rule": "Before any game each seat plays 8 seeded native games (from 33386016) at float64 and float32; identical traces or admission refuses. Every value net's precision and kernel is sealed."
+  },
+  "artifacts": {
+    "value_c02v": {
+      "stem": "checkpoints/value-c02v",
+      "npz_sha256": "22a49b7c466c6a291b266f43d23d0abbcbe26ab9789a10c4e6ff9f94c32dc888",
+      "meta_sha256": "fbcfd7aaa69fa93d0dba2a74177f9fac257ed75f709b2044162a4c166b9522e7"
+    },
+    "value": {
+      "stem": "checkpoints/value-t15c",
+      "npz_sha256": "e4781540472d6ea5e830e7102cd00ebe7688455c78af0157fd9269680ebee5a9",
+      "meta_sha256": "745958bcd440dd44420fc6a1c473c6c46c57ec639027918ef41413d1e0a77a96"
+    },
+    "r13": {
+      "stem": "checkpoints/u158",
+      "npz_sha256": "0f60c29f02fcf25a9c4444062bb6394ca7e14bf879ae4e3652a20c18e653c7b4",
+      "meta_sha256": "00453f286a71ed2fb2d01a4b2bac16487a4b6b763ea1414fc328ed5c0092181a"
+    },
+    "value_c02m": {
+      "stem": "checkpoints/value-c02m",
+      "npz_sha256": "1591cc83fd8748b49a37c0a12b3daaef5d59dd8d6f8e7694e08909a32cd87416",
+      "meta_sha256": "57dbf33a5c45c6e57d69de35bb3c66e65f1a8d117ed4c08951125684affb603b",
+      "pt_sha256": "8628cc0684a115ac87bbc790bbdd36e3f4447acce5e700811ab049a19be787b0"
+    },
+    "value_c03v": {
+      "stem": "checkpoints/value-c03v",
+      "npz_sha256": "pending",
+      "meta_sha256": "pending",
+      "pt_sha256": "pending"
+    },
+    "value_c03m": {
+      "stem": "checkpoints/value-c03m",
+      "npz_sha256": "pending",
+      "meta_sha256": "pending",
+      "pt_sha256": "pending"
+    },
+    "value_c03n": {
+      "stem": "checkpoints/value-c03n",
+      "npz_sha256": "pending",
+      "meta_sha256": "pending",
+      "pt_sha256": "pending"
+    }
+  },
+  "look_ahead_artifacts": {
+    "fast network": "fastroll-1m.bin in the checkpoints folder, sha256 709e92cabbeeca0753f83161d17d040aa636ffc9a3cab4ff44fc3bdb6f102481 (local, never committed); the seat refuses any other",
+    "library": "built on the host by scripts/lookahead.py build; the seat refuses one not built from this commit's sources, and its hash is sealed at admission"
+  },
+  "power": {
+    "power": 0.6,
+    "joint_pass_probability": 0.6482,
+    "gates": {
+      "F-one": {
+        "pass_probability": 0.8051,
+        "point_threshold": -0.00152
+      },
+      "F-pair": {
+        "pass_probability": 0.8051,
+        "point_threshold": 0.00348
+      }
+    }
+  }
+}

@@ -141,8 +141,16 @@ def seed_problems(changed) -> list[str]:
         except screen_launch.GuardError as error:
             out.append(f'{path}: {error}')
             continue
+        hits = [h for h in hits if batch_of(h[2]) != batch_of(Path(path).name)]
         out += [f'{path}: seeds overlap {first}-{last} of {name}' for first, last, name in hits[:3]]
     return out
+
+
+def batch_of(name) -> str:
+    """The declaration whose games ``name`` holds: its own, or the batch it names when it only takes rows from recorded games."""
+    path = ROOT / 'experiments' / name
+    config = json.loads(path.read_text()) if path.exists() else {}
+    return config.get('kind') != 'openhex-arena' and config.get('producer_declaration') or name
 
 
 def native_command() -> list[str]:

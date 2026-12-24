@@ -1,0 +1,146 @@
+{
+ "name": "value-data-r22-500k",
+ "stage": "cycle-3 data generation (on-policy, as value-data-r20-500k) from Release 22 (Release 21 on the c02v value net, #651), with the search recorded for our seats, on Ultra alone",
+ "status": "ready",
+ "status_note": "Jerry approved the batch on 2026-12-22 at about 12:35 ET, as relayed by the coordinating Claude session. Launch only after Codex PASS and green CI on the launch commit, and only when the coordinating session says Ultra is free. The exploration tranche is not approved and not included.",
+ "producer": "scripts/onpolicy_rows.py#r22-native-record-v1",
+ "decision": "Jerry 2026-12-22: all 500,000 games on Ultra with the native recorder (the Mini is busy with experiments); the R20 batch's mix and recording, from Release 22; no exploration tranche.",
+ "recipe": "Cycle 3 of value-data-r20-500k's recipe: the served release generates the data and the next net warm-starts from the served one. The generator is Release 22; the consumer is a later training declaration.",
+ "seat_options": {
+  "r22_record": "plugin:scripts.r22_record:make_r22_record_seat:checkpoints/value-c02v",
+  "r22": "plugin:scripts.r20_closer_dc:make_r20_closer_dc_seat:checkpoints/value-c02v"
+ },
+ "seat_options_note": "r22_record: Release 22's seat (scripts/openhex_daemon.py LADDER_VALUE_SWAP, LADDER_SWAP_BASE and LADDER_CLOSER_ARM ['r22']) with the full u158 prior on every pick; the same moves as the screened seat r22, which is kept as the reference.",
+ "selected_seat": "plugin:scripts.r22_record:make_r22_record_seat:checkpoints/value-c02v",
+ "perf": {
+  "view_context": true,
+  "local_record": true,
+  "reuse_deflate": true
+ },
+ "perf_note": "The R20 batch's three opt-ins, unchanged (docs/results/GEN500K_C2_PERF.json). Checked again here with Release 22's rules and the native recorder: docs/results/GEN500K_C3_PERF.json.",
+ "seats": {
+  "gs": "plugin:tools.openhex.goodsettler_accel:make:uniform",
+  "catanrl": "plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch"
+ },
+ "seats_note": "ours = the selected generator seat. gs = the in-process Accelerate FP32 GoodSettler engine (tools/openhex/goodsettler_accel.py), qualified on main by #564 (gs-accel-qualification PASS, binary 7602641203b7fe9c): identical play to the pinned PyTorch worker, ~4.5x faster, no torch subprocess per arena worker. Every GoodSettler seat must report the session's accel runtime identity (backend accel-fp32, source, weights, config, engine, accel source and binary sha256, threads 1; onpolicy_rows.goodsettler_identity follows the seats.gs module). catanrl = the qualified tight-batch seat of every F-crl field. Every seat is wrapped by arena_value_rows.seat to switch the reference event stream on. catanrl stays declared (onpolicy_rows requires the label set) but no cycle-2 lineup seats it.",
+ "lineup_cycle": 10,
+ "lineups": {
+  "self": {
+   "share": 4,
+   "seats": [
+    "ours",
+    "ours",
+    "ours",
+    "ours"
+   ],
+   "note": "40%: four Release 22 seats (on-policy self-play)"
+  },
+  "gs3": {
+   "share": 4,
+   "seats": [
+    "ours",
+    "gs",
+    "gs",
+    "gs"
+   ],
+   "note": "40%: one Release 22 seat vs three accel GoodSettler seats"
+  },
+  "mix_2v2": {
+   "share": 2,
+   "seats": [
+    "ours",
+    "gs",
+    "ours",
+    "gs"
+   ],
+   "note": "20%: two Release 22 + two accel GoodSettler seats, alternating in turn order"
+  }
+ },
+ "lineup_note": "Exactly the R20 batch: by block position index % 10, 0-3 self, 4-7 gs3, 8-9 mix_2v2. Our turn-order position is random.Random(seed).randrange(4). Generator seats per game average 2.4.",
+ "point": "end_turn",
+ "stride": 1,
+ "stride_note": "Every row (Jerry 2026-12-17): one row per first-per-(turn, seat) native end_turn handoff, every seat. onpolicy_rows.row_selector(seed, 1) selects every k (base = hash mod 1 = 0, so the #486 rotation is a no-op; tests/test_search_record.py). Games are the expensive part; rows are cheap to write and can be subsampled at training time, but never recovered later. The stride stays a declared field.",
+ "rows_from": "every seat (the convention of the catanrl and gs roots t15c/t16/t17 trained on); the shard's bot array (BOT_CODES ours 0, gs 1, catanrl 2) and seat/turn arrays let a consumer filter to generator seats without new data.",
+ "setup_rows": "none. The placement-model direction is closed (value placement replaced the P1/P15 setup nets in R16-VP). The replays keep every setup placement, so a setup arm could still read them later under its own declaration.",
+ "world_policy": "planner_pv2_tiles_p1et_t12dev_explore",
+ "rows": "Mirrors the gs root (value-data-gs.json) except the row selector (stride_note): catanrl_value_rows.game_rows with select=onpolicy_rows.row_selector(seed, 1) on the finished game's reference event log, native lockstep replay (every hand, piece, development card, award, robber hex, deck and winner agree after every OpenHex action, or the whole run refuses), features encode(Observation.for_policy(game, seat, policy), world) with the declared world policy's UnifiedPlanner._world (encoder v2), float16, label = that seat won.",
+ "search_record": {
+  "prior_fill": 0.1,
+  "contested_only": true,
+  "root_row": true,
+  "offers": true,
+  "teacher": {
+   "kind": "wide_beam",
+   "fraction": 0.05,
+   "width": 12,
+   "depth": 5,
+   "full_menu": true
+  },
+  "compresslevel": 6
+ },
+ "search_record_note": "scripts/search_record.py on every generator seat. Per ranked plan pick (actions phase): every candidate plan's afterstate rows (encoder-v2 as the value net received them; a v3 seat's encoding_v3.Context is in the record) plus the decision's root row (plan -1), raw value logit (the training target: 'scores' = raw, never the u158-penalised final), road bias, u158 log prior, penalty and final per plan, chosen plan, submitted action, phase/turn/seat/legal count; the TO offers ranked at that choose with their value gains (kind 'offer' when no pick ran). prior_fill 0.1: the lazy picker's skipped u158 priors are filled for the record on a seeded 10% (prior_source says which; mask the rest). teacher: on a seeded 5% of picks, off-path (bot RNG swapped for a copy, RNG-isolated world, play unchanged) the candidate set rebuilt at width 12 x depth 5 plus every legal first move (full_menu), the new plans scored by the same value net and recorded as 'teacher' plans with rows; kind 'kworld' (claude/test-time-scaling) is a declared slot that this tree refuses until that code is on main. Files: search/<stem>.npz (x, game, decision, plan, weight; per-plan arrays p_game, p_decision, p_plan, p_first_move, p_raw, p_road_bias, p_log_prior, p_final, p_chosen, p_teacher; deflate 6) and search/<stem>.jsonl.gz (audit trail). Not recorded yet: setup placements, trade answers, discards, robber (one schema with 'kind'; later amendments). Release 22: a move its closer, denial or discard rules decide has no search record; the replay holds every submitted move, so the final move is never lost.",
+ "hidden_information": "None beyond the native rows: Observation.for_policy is the actor-filtered view (as the T14 native and catanrl/gs rows). The native Game holds every hand only for the lockstep check and the label. Search records: computed only from the deciding seat's observation and the planner's own card-counted world (tests/test_search_record.py swaps opponents' hidden hands and requires identical records).",
+ "max_turns": null,
+ "max_actions": 5000,
+ "max_unhealthy_fraction": 0.01,
+ "openhex_commit": "77febb9ff7c16335ec4e2d79009129a834ca400d",
+ "shard_games": 1000,
+ "hosts": {
+  "ultra": {
+   "split": {
+    "train": [
+     30000000,
+     475000
+    ],
+    "test": [
+     30475000,
+     25000
+    ]
+   },
+   "workers": 28
+  }
+ },
+ "hosts_note": "One host, one root. The seeds are the same 500,000 as first declared for two hosts (30,000,000-30,499,999); with one host the 25,000 test games are the last block. 475,000 train and 25,000 test games, as the R20 batch.",
+ "smoke": {
+  "seed": 30501000,
+  "games": 1000,
+  "shard_games": 1000,
+  "note": "One full-size shard for scripts/recorder_check.py: played with the plain and then the native recorder on the launch host before the batch. Never trained on. The Mini comparison in docs/results/GEN500K_C3_PERF.json used seeds 30,500,000-30,500,099."
+ },
+ "tiles_dtype": "float32",
+ "tiles_accel": true,
+ "tiles_qualification": {
+  "seed": 30500900,
+  "games": 8,
+  "rule": "As every R16 arena run: scripts/openhex_arena.bind_tiles (via onpolicy_rows.bind_ours_tiles) qualifies the selected seat float64 NumPy vs float32 Accelerate on 8 seeded self-play traces (seeds 30500900-30500907) before any game of every session, else refuses; every worker then builds the seat float32 and attests it. The rows evaluate no network."
+ },
+ "workers": 28,
+ "pause_resume": "echo shard > <out>/HOLD: stops after the shard in flight, about 3.4 minutes at most at the projected rate, and loses nothing. echo now > <out>/HOLD: discards the shard in flight (at most 1,000 games, replayed on resume). Either way the process exits and frees its memory. To resume: rm <out>/HOLD and rerun the same command at the same commit; the identity checks and float32 qualification run again and only unsealed shards are played. The recorder check runs again too, so a resume costs about as long as the first start.",
+ "note": "Declared 2026-12-22 before any game of the batch. Declaration and code only.",
+ "row_columns": "Beside x/y/game/seat/turn/bot, every value row has: ctx uint8[19] (onpolicy_rows.CTX_COLUMNS: development cards each seat played, seat-relative; own cards bought this turn; played_development; free_roads) so encoding_v3.extend(x, ctx) gives the encoder-v3 row with no replay (one shard serves v2 and v3; value_rows_v3.py's replay path is not used: its row selection differs); final_vp uint8[4] seat-relative; rank (1 = most points); turns_total; lineup; leaf = the search's raw value logit of the chosen plan at that seat's last recorded decision of that turn (generator seats; NaN otherwise); shared stays NaN.",
+ "projection": "From the R20 batch's sealed Ultra root (same mix): 440,000 games in 111,866 s with 28 workers, 14,160 games/h and 55.8 GB. Release 22 on the plain recorder is assumed to run at that rate. The native recorder was 1.24x faster by session time on the Mini (docs/results/GEN500K_C3_PERF.json); its gain on Ultra is measured by the recorder check at launch. All 500,000 games: about 35.3 h plain, about 28.5 h if the gain holds. Disk about 63 GB (330 GiB free on 2026-12-22; the check refuses below 80).",
+ "goodsettler_accel_runtime": {
+  "binary_sha256": "7602641203b7fe9ce372a3a79c40401eb80a80ae5f6a3f2b1f49024cb6692981",
+  "source_sha256": "1aa679051fced52b59e7b12f898f4224fca43d9b57acc29b896fc991a691b5a8"
+ },
+ "goodsettler_accel_runtime_note": "The declared accel GoodSettler build: binary and C++ source sha256 of the #564 PASS record in tools/openhex/goodsettler_accel_qualified.json. onpolicy_rows.accel_pins refuses a declaration whose pins have no such record, and goodsettler_identity refuses a runtime that is not exactly this build (Accelerate linked), at every session start (resume included) and before every shard (Codex HOLD on #570 @a79f62ee).",
+ "record_rows": "native-v3-setup-trade-paired-p1-v1",
+ "record_rows_note": "The native recorder stack (#641, #642, #643) under Release 22's rules (scripts/r22_record.py). Every session builds and pins both native libraries, and every 1,000-game shard replays one game on the plain recorder and refuses the shard unless all decoded outputs are equal. Before the batch, scripts/launch_gen500k.sh runs scripts/recorder_check.py on the launch host and stops if the two recorders differ. To use the plain recorder instead, delete record_rows and set producer to scripts/onpolicy_rows.py.",
+ "history_note": "Everything a seat could see before every action is rebuilt exactly from the replay: scripts/replay_table.py re-plays the log and requires the whole event log to match. It takes stolen cards from the log, which fixes the 0.5-0.9% of R20 games a plain re-play refused; nothing new has to be recorded.",
+ "min_free_gib": 80,
+ "artifacts": {
+  "value": {
+   "stem": "checkpoints/value-c02v",
+   "npz_sha256": "22a49b7c466c6a291b266f43d23d0abbcbe26ab9789a10c4e6ff9f94c32dc888"
+  },
+  "prior": {
+   "stem": "checkpoints/u158",
+   "npz_sha256": "0f60c29f02fcf25a9c4444062bb6394ca7e14bf879ae4e3652a20c18e653c7b4"
+  },
+  "placement": {
+   "stem": "checkpoints/value_tiles_va_p1",
+   "npz_sha256": "6220b36f8ee2d1181c2aa17a0d943ad2344aa5a308012fe58f735a8aa3b67655"
+  }
+ },
+ "artifacts_note": "What Release 22 loads; scripts/prepare_screen_clone.py refuses a launch tree without exactly these files. The producer checks its own pins again."
+}

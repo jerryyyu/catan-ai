@@ -1,0 +1,29 @@
+{
+ "name": "opening-rows-r22-370k",
+ "kind": "opening-rows",
+ "status": "prepared, not run",
+ "purpose": "Positions of the opening from the 370,000 training games of the Release 22 batch (#653) that give no positions inside turns, plus its 25,000 test games for the held-out check. Twenty rows a game: after each settlement and each road from the placing seat, and the finished setup from every seat. All four seats, GoodSettler's included, as positions with results.",
+ "producer": "scripts/opening_rows.py",
+ "encoder": "v3",
+ "roots": null,
+ "point": "opening",
+ "stride": 1,
+ "max_turns": null,
+ "shard_games": 1000,
+ "split": {
+  "train": [
+   30100000,
+   370000
+  ],
+  "test": [
+   30475000,
+   25000
+  ]
+ },
+ "producer_declaration": "value-data-r22-500k.json",
+ "producer_split": {
+  "train": 30000000,
+  "test": 30475000
+ },
+ "note": "The batch's validation games (the last 5,000 of its training block) and the 100,000 games of turn-rows-r22-100k are not among these. No row says which move a seat should choose."
+}

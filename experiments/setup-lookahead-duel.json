@@ -1,0 +1,61 @@
+{
+ "name": "setup-lookahead-duel",
+ "kind": "self-play-check",
+ "status": "prepared, not run",
+ "declared": "2026-12-23, before any of its games and before the comparison on 4,000 older choices was read. It replaces the release_check first written in opening-playouts-62k.json, which had not been played either.",
+ "question": "Does Release 24 win more with its four opening decisions played out to the end of the game first?",
+ "seeds": [
+  37000100,
+  2000
+ ],
+ "versions": {
+  "alone": 1250,
+  "combined": 2000
+ },
+ "budget": 1000,
+ "label_limit": 0.01,
+ "games": "'combined', the version meant for play, on all 2,000 seeds and 'alone' on the first 1,250 of them, each seed in all 4 places: 8,000 + 5,000 games, each one new seat against three Release 24 seats. Four equal seats win 25% each, so there is no control arm.",
+ "gates": {
+  "wins": "a version is worth a screen if its win rate is above 25% at the one-sided 97.5% bound (two versions). If both are, the one with the higher win rate goes on.",
+  "labels hold up": "the version 'alone' may lose at most 1.0 percentage point to Release 24 at the one-sided 95% bound. Otherwise no net trained on opening-playouts-62k is used."
+ },
+ "size": {
+  "combined": "8,000 games, standard error about 0.48 points: a true gain of 1.4 points passes \"wins\" about 80% of the time.",
+  "alone": "5,000 games, standard error about 0.61 points: a true gain of 1.7 points passes \"wins\" about 80% of the time. If it is exactly as strong as Release 24 it passes \"labels hold up\" about half the time; if it is 0.5 points better, about 80%."
+ },
+ "budget_note": "1,000 playouts a decision, raised from 200 on 2026-12-23 before any declared game: at 200 two looks at a settlement agree 27% of the time for \"alone\", so a failure would not say whether the playouts judge badly or were too few. A decision then takes about 9 s on the Mini, inside the 30 s of OpenHex. Whether a screen uses fewer playouts for roads, or stops early for a clear favourite, is decided after the result.",
+ "limits": [
+  "All four seats are ours; GoodSettler does not play. A screen at GoodSettler tables decides.",
+  "The playouts are played by the small playout network in all four seats. Its own simulated wins decide nothing."
+ ],
+ "why_a_runner": "Needs self-play with one changed seat and no control, which the arena does not offer; the seats, engine and loop are those of the releases' own traces.",
+ "cost": "Timed on Ultra before the first declared game (one_net_ultra.sh clock): 56 games of \"combined\" at 28 workers, the first 14 spare seeds in all 4 places, raw seconds. No other timing is accepted. The games themselves may later run on fewer workers. If the 13,000 games would take more than 6 hours at 28 workers, unrounded, both versions play 1,250 seeds; then \"combined\" has the power stated for \"alone\". scripts/opening_duel.py --decide makes and records that decision from the timing alone, and no declared game is played or read without it.",
+ "before_it": {
+  "what": "128 recorded setup decisions (64 settlements, 64 roads), no new games: scripts/setup_lookahead.py. Its true gaps are now setup_lookahead.TRUST; it ran with 0.05 and 0.02.",
+  "two independent looks agree": {
+   "settlements": {
+    "alone 200": 0.27,
+    "alone 3000": 0.75,
+    "combined 200": 0.8,
+    "combined 3000": 0.89
+   },
+   "roads": {
+    "alone 200": 0.36,
+    "alone 3000": 0.7,
+    "combined 200": 0.88,
+    "combined 3000": 0.77
+   }
+  },
+  "receipt_sha256": "df9f061200b01046f20de2e311f1e844211a705bdc8f56358f6ac1de5dff0f96"
+ },
+ "where": "Ultra, once the Release 22 batch is sealed, beside the training of the c03 nets (the coordinating session, 2026-12-23). The playouts are a fixed number, so sharing the machine changes the hours and not the result. Seconds per decision are measured first on the quiet machine. If training slows by more than about 25%, fewer workers play.",
+ "short": 1250,
+ "timing": {
+  "version": "combined",
+  "workers": 28,
+  "seeds": 14,
+  "places": 4
+ },
+ "most_hours": 6,
+ "if_a_version_wins": "Its screen against Release 24 at GoodSettler tables carries two changes together: the new openings, and 512 instead of 64 playouts per plan in Release 24's look-ahead inside turns. The second makes that look-ahead agree with itself 85% of the time instead of 64%, at a 95th percentile of 1.0 s, for perhaps +0.1 points (measured by another agent, 2026-12-23): too little to screen alone. A pass then covers the pair and says nothing about either part by itself; this duel is the only evidence for the openings alone. In this duel every seat keeps Release 24's 64."
+}

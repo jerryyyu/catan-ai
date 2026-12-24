@@ -112,7 +112,9 @@ HEAD_BEAM_FACTORIES = ('make_r20_head_full_cal_seat', 'make_r20_head_full_raw_se
                        'make_r20_head_prior_cal_seat')
 # Release 22 or 23 with look-ahead on its close plans (scripts/lookahead.py): qualified on its own traces; its settings,
 # fast network and compiled library are sealed in its admission identity. {factory: closer/dc arm of the release}
-LOOK_MODULE, LOOK_FACTORIES = 'plugin:scripts.lookahead:', {'make_r22_look_seat': 'C', 'make_r23_look_seat': 'R23'}
+LOOK_MODULE, LOOK_FACTORIES = 'plugin:scripts.lookahead:', {
+    'make_r22_look_seat': 'C', 'make_r23_look_seat': 'R23', 'make_c03_one_look_seat': 'C03_ONE', 'make_c03_open_look_seat': 'C03_OPEN',
+    'make_c03_alone_look_seat': 'C03_ALONE', 'make_c03_pair_look_seat': 'C03_PAIR'}
 FAST_SEATS = {FAST_V3_MODULE: FAST_V3_FACTORY, RECORD_V3_MODULE: RECORD_V3_FACTORY, HEAD_V3_MODULE: HEAD_V3_FACTORY,
               TRADE_V3_MODULE: TRADE_V3_FACTORIES, HEAD_BEAM_MODULE: HEAD_BEAM_FACTORIES,
               CLOSER_V3_MODULE: CLOSER_V3_FACTORIES, LOOK_MODULE: tuple(LOOK_FACTORIES)}
@@ -188,9 +190,9 @@ def _swap_seat(spec: str) -> tuple[str, str] | None:
             if stem not in allowed:
                 raise AdmissionRefused(f'{spec}: this closer/dc arm serves {allowed} only')
         if _look(spec):
-            from scripts.lookahead import STEM
-            if stem != STEM:
-                raise AdmissionRefused(f'{spec}: the look-ahead seat serves {STEM} only')
+            from scripts.lookahead import judge_of
+            if stem != judge_of(_look(spec))[0]:
+                raise AdmissionRefused(f'{spec}: this look-ahead seat serves {judge_of(_look(spec))[0]} only')
         return stem, FACTORY_BASES['make_r16_vp_to_v3_seat']
     if not spec.startswith(SWAP_MODULE):
         return None
@@ -419,7 +421,7 @@ def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
             if _closer_arm(policy):
                 identities[policy]['closer_dc'] = bot.admission_identity()['closer_dc']
             if _look(policy):
-                identities[policy].update({k: bot.admission_identity()[k] for k in ('closer_dc', 'lookahead')})
+                identities[policy].update({k: bot.admission_identity()[k] for k in ('closer_dc', 'lookahead', 'placement')})
             if hasattr(bot, 'turn_net_identity'):   # Release 23's second value net is attested and sealed as well
                 identities[policy]['two_nets'] = bot.admission_identity()['two_nets']
                 identities[policy]['turn_net'] = bot.turn_net_identity()

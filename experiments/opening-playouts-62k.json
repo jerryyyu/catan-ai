@@ -1,0 +1,45 @@
+{
+ "name": "opening-playouts-62k",
+ "kind": "opening-playouts",
+ "status": "stopped by check 1, 2026-12-23: no rows made",
+ "purpose": "62,800 settlement choices from recorded setups of our own four seats, 16 spots each, every spot played out 4 times by Release 24's playout network: which spot wins, on the same board after the same placements.",
+ "approval": "Jerry, 2026-12-23 (relayed by the coordinating session): only if the pilot shows that recorded games alone do not teach ranking of spots, and with a check by Release 24 seats before anyone relies on the labels.",
+ "producer": "scripts/opening_playouts.py",
+ "encoder": "v3",
+ "roots": null,
+ "point": "opening_spots",
+ "stride": 1,
+ "max_turns": null,
+ "shard_games": 1000,
+ "split": {
+  "train": [
+   23000000,
+   157000
+  ],
+  "test": [
+   23418000,
+   10000
+  ]
+ },
+ "producer_declaration": "value-data-r20-500k.json",
+ "producer_split": {
+  "train": 23000000,
+  "test": 23418000
+ },
+ "note": "Boards and earlier placements come from the self-play games (400 of every 1,000) of the sealed Release 20 batch on Ultra, value-data-r20-500k-ultra. No GoodSettler game is used. One choice per game, drawn evenly from its eight. Spots: the 10 the plan net c02v likes best one step ahead, and 6 others at random.",
+ "order": [
+  "1. scripts/opening_playouts.py compare on the 4,000 older choices. If the playout network's best spots win clearly less often than P1's there (upper one-sided 95% bound below 0), stop.",
+  "2. The rows, and their seal.",
+  "3. Before a net trained on these rows is used: a Release 24 seat that places by these playouts alone must hold up against three Release 24 seats (setup-lookahead-duel.json, \"labels hold up\")."
+ ],
+ "pilot": {
+  "result": "2026-12-23: c02v taught openings from 57,000 recorded games (1.14M rows, one pass) still picks spots that win 1.04 points less often than P1's, against 1.14 before. Reading fixed before the run: worse than 0.57 means recorded games alone do not teach ranking.",
+  "limits": "One seventh of the games c03o will see; judged by the old bots' playouts."
+ },
+ "check_1": {
+  "result": "On the 4,000 older choices the playout network's best spot wins 3.34 points less often than P1's (SE 0.33, one-sided 95% upper bound -2.80), judged by the old bots' playouts. The declared rule stops here.",
+  "also": "Judged by the playout network instead, the plan net's favourite is level with P1's: -0.12 points (SE 0.23); judged by the old bots it is 1.14 points behind.",
+  "after_the_fact": "Looked at after the result, on 128 of the choices: agreement of true win chances within a board is 0.83 for P1 and for c02v with the playout network, but 0.56 and 0.48 with the old bots, and 0.59 between the two judges. The old bots may be the poor judge here. This changes no rule; the duel in setup-lookahead-duel.json does not depend on either judge.",
+  "receipt_sha256": "0ca965bf509da9f752d93f2cfa4a75ff645dec6247e8fcc5b9c5dc5dbbb5813c"
+ }
+}

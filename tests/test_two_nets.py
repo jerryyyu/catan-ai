@@ -122,7 +122,7 @@ def test_the_turn_nets_precision_and_kernel_are_attested(monkeypatch):
     bot = cd.make_closer_planner(C02V, random.Random(0), 'float32', 'R23')
     assert bot.turn_net_identity() == {'npz_sha256': tn.PAIR[tn.TURN][1], 'dtype': 'float32', 'kernel': 'accelerate'}
     assert cd.make_closer_planner(C02V, random.Random(0), 'float64', 'R23').turn_net_identity()['dtype'] == 'float64'
-    monkeypatch.setattr(tn, '_turn_net', lambda _dtype, real=tn._turn_net: real('float64'))
+    monkeypatch.setattr(tn, '_turn_net', lambda _dtype, arm, real=tn._turn_net: real('float64', arm))
     with pytest.raises(ValueError, match='the turn net runs'):
         tn.attach(cd.make_closer_planner(C02V, random.Random(0), 'float32', 'C'), attested=True)
 
@@ -213,7 +213,7 @@ def test_with_the_plan_net_in_both_places_it_is_release_22_but_for_the_robber(tm
     raw = (tmp_path / 'blind.npz').read_bytes()
     meta = json.dumps({'encoder': 'v3', 'npz_sha256': hashlib.sha256(raw).hexdigest()}).encode()
     blind = TilesValueNetV3('blind', dtype='float64', _meta_bytes=meta, _npz_bytes=raw)
-    monkeypatch.setattr(tn, '_turn_net', lambda _dtype: blind)
+    monkeypatch.setattr(tn, '_turn_net', lambda _dtype, _arm: blind)
     monkeypatch.setattr(tn, 'robber_action', lambda planner, view, seat, threats: planner.hand_rule)
     keep = cd.CloserDCMixin.choose
 
