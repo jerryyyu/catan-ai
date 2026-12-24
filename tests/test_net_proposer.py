@@ -170,3 +170,19 @@ def test_a_missing_or_other_library_is_refused(tmp_path, monkeypatch):
             pr.library()
     finally:
         pr.library.cache_clear()
+
+
+@pytest.mark.parametrize('proposes', [True, False])
+def test_the_game_record_counts_what_the_proposer_was_asked(monkeypatch, proposes):
+    """A seat without u158 writes its counts at the end of a game. Release 24's record has nothing new."""
+    from types import SimpleNamespace
+    from tools.openhex import decide_counted
+    bot = SimpleNamespace(look_stats={'decisions': 3}, cd_diagnostics=lambda: {'checks': 1})
+    if proposes:
+        bot.proposer_stats = {'asked': 7, 'no_deal': 1, 'unknown': 2}
+    bridge = SimpleNamespace(diagnostics=[], end_game=lambda game_id: 'ended')
+    monkeypatch.setattr(decide_counted, 'policy_seat', lambda *a, factory, **k: factory(5) and SimpleNamespace(bridge=bridge))
+    seat = la.look_seat(None, 'red', 1, la.STEM, build_planner=lambda arg, rng: bot)
+    assert seat.bridge.end_game('g') == 'ended'
+    want = [{'decision': 'lookahead', 'lookahead': {'decisions': 3}}, {'decision': 'closer_dc', 'closer_dc': {'checks': 1}}]
+    assert bridge.diagnostics == want + [{'decision': 'proposer', 'proposer': {'asked': 7, 'no_deal': 1, 'unknown': 2}}] * proposes

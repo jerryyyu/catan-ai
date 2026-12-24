@@ -483,6 +483,7 @@ def look_seat(client, color, seed, arg, counting=True, *, build_planner=make_loo
         if found is not None:
             found += [{'decision': 'lookahead', 'lookahead': dict(b.look_stats)} for b in made]
             found += [{'decision': 'closer_dc', 'closer_dc': b.cd_diagnostics()} for b in made]
+            found += [{'decision': 'proposer', 'proposer': dict(b.proposer_stats)} for b in made if hasattr(b, 'proposer_stats')]
         made.clear()
         return end(game_id)
     bridge.end_game = end_game
