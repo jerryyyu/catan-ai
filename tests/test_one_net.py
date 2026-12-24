@@ -281,10 +281,11 @@ def test_the_candidate_seats_are_release_24_and_refused_until_their_nets_are_pin
     specs = {m['name']: m['candidate'] for m in screen['matchups']}
     assert {k: oa._look(v) for k, v in specs.items()} == {
         'gs-r24': 'R23', 'gs-one': 'C03_ONE', 'gs-pair': 'C03_PAIR'}
-    assert set(tn.PAIRS) == set(cd.NET_ARMS) and {'C03_' + a for a in ('ONE', 'OPEN', 'ALONE', 'PAIR')} == set(la.CANDIDATES.values())
-    assert {**la.CANDIDATES, 'make_r22_look_seat': 'C', 'make_r23_look_seat': 'R23'} == oa.LOOK_FACTORIES
+    assert set(tn.PAIRS) == set(cd.NET_ARMS) and {'C03_' + a for a in ('ONE', 'OPEN', 'ALONE', 'PAIR', 'NO_U158')} == set(la.CANDIDATES.values())
+    assert {**la.CANDIDATES, 'make_r22_look_seat': 'C', 'make_r23_look_seat': 'R23',
+            'make_r23_no_u158_look_seat': 'R23_NO_U158'} == oa.LOOK_FACTORIES
     assert all(callable(getattr(la, f)) for f in oa.LOOK_FACTORIES)
-    for arm in ('C03_ONE', 'C03_OPEN', 'C03_ALONE'):               # one net everywhere, judge of playouts included
+    for arm in ('C03_ONE', 'C03_OPEN', 'C03_ALONE', 'C03_NO_U158'):               # one net everywhere, judge of playouts included
         assert tn.PAIRS[arm][tn.PLAN] == tn.PAIRS[arm][tn.TURN] and la.judge_of(arm)[0] == tn.PAIRS[arm][tn.PLAN][0]
     assert la.judge_of('R23') == la.judge_of('C') == (la.STEM, la.JUDGE_SHA256) and cd.WITHOUT_P1 == ('C03_ALONE',)
     assert all(cd.SEAT_STEMS[a] == (tn.PAIRS[a][tn.PLAN][0],) and cd.ARMS[a] == cd.ARMS['C'] for a in cd.NET_ARMS)

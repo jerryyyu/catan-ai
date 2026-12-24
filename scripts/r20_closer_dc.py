@@ -94,8 +94,9 @@ ARMS = {'off': (), 'A': ('closer', 'denial', 'belief', 'stop8'), 'B': ('dc',),
         'C': ('closer', 'denial', 'belief', 'stop8', 'dc')}
 TWO_NETS = 'R23'                    # Release 23: arm C plus the second value net (scripts/two_nets.py)
 # two_nets.PAIRS: Release 23, and its candidates on other nets, which only play with look-ahead (scripts/lookahead.py)
-NET_ARMS = (TWO_NETS, 'C03_ONE', 'C03_OPEN', 'C03_ALONE', 'C03_PAIR')
+NET_ARMS = (TWO_NETS, 'C03_ONE', 'C03_OPEN', 'C03_ALONE', 'C03_PAIR', 'C03_NO_U158', 'R23_NO_U158')
 WITHOUT_P1 = ('C03_ALONE',)          # built without the placement net, which net_placement replaces
+WITHOUT_U158 = ('C03_NO_U158', 'R23_NO_U158')      # built without u158; the playout network proposes (net_proposer)
 ARMS.update(dict.fromkeys(NET_ARMS, ARMS['C']))
 FACTORIES = {'make_r20_closer_seat': 'A', 'make_r20_dc_seat': 'B', 'make_r20_closer_dc_seat': 'C',
              'make_r23_seat': TWO_NETS}
@@ -105,7 +106,8 @@ STEM = 'checkpoints/value-c01vm'   # Release 20's value net (openhex_daemon.LADD
 SEAT_STEMS = {'A': (STEM,), 'B': (STEM,), 'C': (STEM, 'checkpoints/value-c02v'),
               TWO_NETS: ('checkpoints/value-c02v',), 'C03_ONE': ('checkpoints/value-c03n',),
               'C03_OPEN': ('checkpoints/value-c03o',), 'C03_ALONE': ('checkpoints/value-c03o',),
-              'C03_PAIR': ('checkpoints/value-c03v',)}
+              'C03_PAIR': ('checkpoints/value-c03v',), 'C03_NO_U158': ('checkpoints/value-c03n',),
+              'R23_NO_U158': ('checkpoints/value-c02v',)}
 IDENTITY = 'r20-closer-dc-v1'
 
 
@@ -647,8 +649,14 @@ def make_closer_planner(arg, rng, dtype=None, arm: str = 'off'):
         from scripts import two_nets
         two_nets.check_pair(arg, arm)   # both nets' files, before either is loaded
     from scripts.net_placement import attach, without_p1
-    with without_p1() if arm in WITHOUT_P1 else nullcontext():
+    without_u158 = nullcontext
+    if arm in WITHOUT_U158:
+        from scripts import net_proposer
+        without_u158 = net_proposer.without_u158
+    with without_p1() if arm in WITHOUT_P1 else nullcontext(), without_u158():
         bot = make_fast_planner(arg, rng) if dtype is None else make_fast_planner(arg, rng, dtype)
+    if arm in WITHOUT_U158:
+        net_proposer.attach(bot)
     bot.__class__ = flags_class(type(bot), arm)
     rebind_choose(bot)
     if 'belief' in ARMS[arm]:

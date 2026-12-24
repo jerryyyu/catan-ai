@@ -501,7 +501,8 @@ def make_r23_look_seat(*, client, color, seed, arg, counting: bool = True):
 
 # Release 24 on other nets (experiments/c03-one-net-gs.json): {arena plugin factory: arm of two_nets.PAIRS}
 CANDIDATES = {'make_c03_one_look_seat': 'C03_ONE', 'make_c03_open_look_seat': 'C03_OPEN',
-              'make_c03_alone_look_seat': 'C03_ALONE', 'make_c03_pair_look_seat': 'C03_PAIR'}
+              'make_c03_alone_look_seat': 'C03_ALONE', 'make_c03_pair_look_seat': 'C03_PAIR',
+              'make_c03_no_u158_look_seat': 'C03_NO_U158'}
 
 
 def _candidate(arm):
@@ -513,6 +514,7 @@ def _candidate(arm):
 
 
 globals().update({name: _candidate(arm) for name, arm in CANDIDATES.items()})
+make_r23_no_u158_look_seat = _candidate('R23_NO_U158')        # Release 24's own nets without u158: tests and timing only
 
 
 if __name__ == '__main__':

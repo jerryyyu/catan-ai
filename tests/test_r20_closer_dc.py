@@ -583,7 +583,8 @@ def test_only_arm_c_may_serve_the_challenger_net(monkeypatch):
     c02v = 'checkpoints/value-c02v'
     assert cd.SEAT_STEMS == {'A': (STEM,), 'B': (STEM,), 'C': (STEM, c02v), cd.TWO_NETS: (c02v,),
                              'C03_ONE': ('checkpoints/value-c03n',), 'C03_OPEN': ('checkpoints/value-c03o',),
-                             'C03_ALONE': ('checkpoints/value-c03o',), 'C03_PAIR': ('checkpoints/value-c03v',)}
+                             'C03_ALONE': ('checkpoints/value-c03o',), 'C03_PAIR': ('checkpoints/value-c03v',),
+                             'C03_NO_U158': ('checkpoints/value-c03n',), 'R23_NO_U158': (c02v,)}
     assert all(s in ({**seat.PINS_V3, c02v: None}) for k in ('A', 'B', 'C', cd.TWO_NETS) for s in cd.SEAT_STEMS[k])
     spec = f'plugin:scripts.r20_closer_dc:make_r20_closer_dc_seat:{c02v}'
     unpinned = {k: v for k, v in seat.PINS_V3.items() if k != c02v}

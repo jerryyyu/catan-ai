@@ -57,6 +57,8 @@ PAIRS = {
     'C03_ONE': {PLAN: _ONE, TURN: _ONE},
     'C03_OPEN': {PLAN: _OPEN, TURN: _OPEN},
     'C03_ALONE': {PLAN: _OPEN, TURN: _OPEN},                   # and P1 is not loaded at all
+    'C03_NO_U158': {PLAN: _ONE, TURN: _ONE},                    # and u158 is not loaded; the playout network proposes
+    'R23_NO_U158': PAIR,                                       # the same change on Release 24's own nets, for tests
     'C03_PAIR': {PLAN: ('checkpoints/value-c03v', 'pending', 'pending'), TURN: ('checkpoints/value-c03m', 'pending', 'pending')},
 }
 

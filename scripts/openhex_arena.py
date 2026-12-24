@@ -114,7 +114,8 @@ HEAD_BEAM_FACTORIES = ('make_r20_head_full_cal_seat', 'make_r20_head_full_raw_se
 # fast network and compiled library are sealed in its admission identity. {factory: closer/dc arm of the release}
 LOOK_MODULE, LOOK_FACTORIES = 'plugin:scripts.lookahead:', {
     'make_r22_look_seat': 'C', 'make_r23_look_seat': 'R23', 'make_c03_one_look_seat': 'C03_ONE', 'make_c03_open_look_seat': 'C03_OPEN',
-    'make_c03_alone_look_seat': 'C03_ALONE', 'make_c03_pair_look_seat': 'C03_PAIR'}
+    'make_c03_alone_look_seat': 'C03_ALONE', 'make_c03_pair_look_seat': 'C03_PAIR', 'make_c03_no_u158_look_seat': 'C03_NO_U158',
+    'make_r23_no_u158_look_seat': 'R23_NO_U158'}
 FAST_SEATS = {FAST_V3_MODULE: FAST_V3_FACTORY, RECORD_V3_MODULE: RECORD_V3_FACTORY, HEAD_V3_MODULE: HEAD_V3_FACTORY,
               TRADE_V3_MODULE: TRADE_V3_FACTORIES, HEAD_BEAM_MODULE: HEAD_BEAM_FACTORIES,
               CLOSER_V3_MODULE: CLOSER_V3_FACTORIES, LOOK_MODULE: tuple(LOOK_FACTORIES)}
@@ -421,7 +422,8 @@ def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
             if _closer_arm(policy):
                 identities[policy]['closer_dc'] = bot.admission_identity()['closer_dc']
             if _look(policy):
-                identities[policy].update({k: bot.admission_identity()[k] for k in ('closer_dc', 'lookahead', 'placement')})
+                identities[policy].update({k: bot.admission_identity()[k] for k in ('closer_dc', 'lookahead', 'placement', 'proposer')
+                                           if k in bot.admission_identity()})
             if hasattr(bot, 'turn_net_identity'):   # Release 23's second value net is attested and sealed as well
                 identities[policy]['two_nets'] = bot.admission_identity()['two_nets']
                 identities[policy]['turn_net'] = bot.turn_net_identity()
