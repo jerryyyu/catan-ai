@@ -6,7 +6,8 @@ none had taken effect. ``QuickSettleDriver`` reads the state about 1 s and 3 s a
 
 * our answer shows on the offer: it landed;
 * the offer is gone: nothing is left to answer (trade ids are never reused, so a late answer is refused);
-* the offer stands without our answer at both reads: send THE SAME answer again.
+* the offer stands without our answer at both reads: send THE SAME answer again. If that is refused, read once more, and
+  wait out the first write's window unless our answer shows or the offer is gone.
 
 Sending the same answer again is safe however late the first one lands: one transaction wins and the server refuses the
 other ("Already accepted" / "Already rejected"). A new decision would not be safe, since a later answer replaces an
@@ -41,15 +42,20 @@ class QuickSettleDriver(SeatDriver):
         failed = False
         for attempt in range(RESENDS + 1):
             result = self._post(action, duration_ms)
-            if not result.get('ambiguous'):
-                self._settle_until = 0.0  # a repeat got its answer, so the first one can no longer change anything
-                if result.get('success'):
-                    self.landed.append(action)
-                elif failed:  # a repeat was refused: the first answer landed late, or the offer has closed
-                    where = self._where(action)
-                    if where in ('landed', 'gone'):
-                        return self._settled(where, action, result)
+            if result.get('success'):
+                self._settle_until = 0.0  # a repeat that landed: the first answer, if it still comes, is refused
+                self.landed.append(action)
                 return result
+            if not result.get('ambiguous'):
+                if not failed:
+                    return result  # a plain refusal of the only write sent
+                # A refused repeat says nothing about the first write (Codex HOLD @3d66af3, #676): unless the game shows
+                # our answer or no offer, wait out its window, and never let the caller decide on another answer before.
+                where = self._where(action)
+                if where in ('landed', 'gone'):
+                    return self._settled(where, action, result)
+                result = {**result, 'success': None, 'ambiguous': True}
+                break
             failed = True
             self.stats['ambiguous_writes'] += 1
             lost = time.time()

@@ -193,6 +193,31 @@ def test_repeats_are_bounded_and_end_in_the_full_wait(play):
     assert 6 + SERVER_SETTLE_S <= server.now <= 7 + SERVER_SETTLE_S and driver.stats['ambiguous_writes'] == 3
 
 
+@pytest.mark.parametrize('unreadable', [(), (4,)], ids=['still open', 'read fails'])  # read 4 follows the refusal
+@pytest.mark.parametrize('answer', [ACCEPT, REJECT])
+def test_a_refused_repeat_never_leads_to_another_answer_while_the_first_is_in_flight(play, answer, unreadable):
+    # Codex HOLD @3d66af3: the repeat got a 429 while the first answer was still to land at 30 s, and the driver went on to
+    # send the opposite answer, which the late one then replaced.
+    server = Server([('HTTP 500 {}', 30.0)], unreadable=unreadable)
+    send = server.submit_action
+
+    def limited(game_id, action, duration_ms=None):
+        if len(server.posts) == 1:
+            server.advance()
+            server.posts.append((server.now, action))
+            return {'success': False, 'error': 'HTTP 429 {}', 'events': []}
+        return send(game_id, action, duration_ms)
+    server.submit_action = limited
+    driver = play(server, answer)
+    opposite = REJECT if answer is ACCEPT else ACCEPT
+    decide = driver.bridge.decide
+    driver.bridge.decide = lambda *a, **kw: dict(decide(*a, **kw), action=opposite if kw['banned'] else answer)
+    assert driver.step() == 'acted'
+    assert server.now >= SERVER_SETTLE_S and [a for _, a in server.posts] == [answer, answer]
+    assert driver.bridge.calls == 1 and driver.stats['rejected'] == driver.stats['defaults'] == 0
+    assert driver.step() == 'waiting' and server.landed == [answer] and driver._settle_until == 0.0
+
+
 def test_a_plain_refusal_and_a_plain_success_are_unchanged(play):
     for faults, closes in (([], None), ([], 0.0)):
         got = []
