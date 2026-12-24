@@ -586,6 +586,7 @@ def test_a_tiny_duel_cannot_touch_the_declared_seeds(tmp_path, monkeypatch):
     import opening_duel as od
     from scripts import lookahead as la, opening_playouts as ops
     first, n = json.loads(DUEL.read_text())['seeds']
+    assert json.loads(DUEL.read_text())['versions'] == {'alone': 1250, 'combined': n} and n == 2000
     asked = []
 
     class Here(Pool):
@@ -604,9 +605,11 @@ def test_a_tiny_duel_cannot_touch_the_declared_seeds(tmp_path, monkeypatch):
     run('one', '--version', 'alone', '--tiny', '1')
     run('most', '--version', 'alone', '--tiny', '100')
     run('all', '--version', 'combined')
+    run('fewer', '--version', 'alone')
+    run('short', '--version', 'combined', '--short')
     seeds = [sorted({job[0] for job in jobs}) for jobs in asked]
-    assert seeds == [[first - 100], list(range(first - 100, first)), list(range(first, first + n))]
-    assert all(len(jobs) == 4 * len(s) for jobs, s in zip(asked, seeds)) and asked[2][0] == (first, 0, 'combined', 200)
+    assert seeds == [[first - 100], list(range(first - 100, first)), *(list(range(first, first + k)) for k in (2000, 1250, 1250))]
+    assert all(len(jobs) == 4 * len(s) for jobs, s in zip(asked, seeds)) and asked[2][0] == (first, 0, 'combined', 1000)
 
 
 # ------------------------------------------------------------------------------------------------ look-ahead in the setup

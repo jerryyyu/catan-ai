@@ -100,7 +100,7 @@ def look(player, view, placed, options, view_of, budget, how, salt=''):
 class SetupLookMixin:
     """In front of the finished Release 24 planner."""
 
-    setup_budget, setup_how = 200, 'combined'
+    setup_budget, setup_how = 1000, 'combined'
 
     def choose(self, view, seat):
         if view.phase not in SETUP:
@@ -120,7 +120,7 @@ class SetupLookMixin:
             'engine_sha256': ops.sources()}}
 
 
-def make_planner(arg, rng, dtype=None, how='combined', budget=200):
+def make_planner(arg, rng, dtype=None, how='combined', budget=1000):
     """Release 24 with look-ahead in the setup as well."""
     from scripts.lookahead import make_look_planner
     from scripts.vpto_trade_rules import rebind_choose

@@ -30,8 +30,8 @@ elif name == 'cython_run.py':   # ... -- env NAME=VALUE uv run ... python SCRIPT
 elif name == 'opening_duel.py':
     if os.path.exists(os.environ['HOME'] + '/break'):
         sys.exit(3)
-    tiny = (json.dumps(dict(setup_s=[1.5, 2.5])) + '\\n') * 2
-    pathlib.Path(get('--out')).write_text(tiny if '--tiny' in args else get('--version') if '--version' in args else 'verdict')
+    tiny = (json.dumps(dict(setup_s=[1.5, 2.5], seconds=28.0)) + '\\n') * 2
+    pathlib.Path(get('--out')).write_text(tiny if '--tiny' in args else (get('--version') if '--version' in args else 'verdict') + ' short' * ('--short' in args))
 elif name == 'one_net_check.py':
     pathlib.Path(get('--out')).write_text(pathlib.Path(get('--turn') + '.npz').read_text())
 '''
@@ -165,4 +165,8 @@ def test_the_duel_plays_both_versions_once_beside_training_but_not_beside_other_
     assert code == 0 and 'opening_duel.py' not in ran, said
     pgrep.write_text('#!/bin/sh\nexit 1\n')
     code, said, ran = bench.run('clock')
-    assert code == 0 and 'slowest 2.50 s' in said, said
+    assert code == 0 and 'slowest 2.50 s' in said and 'in 3.6 hours' in said, said       # 13,000 games of 28 s on 28 workers
+    for path in folder.iterdir():
+        path.unlink()
+    code, said, ran = bench.run('duel', '28', 'short')
+    assert code == 0 and [(folder / f).read_text() for f in ('combined.jsonl', 'verdict.json')] == ['combined short', 'verdict short'], said

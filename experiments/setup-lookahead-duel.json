@@ -6,27 +6,30 @@
  "question": "Does Release 24 win more with its four opening decisions played out to the end of the game first?",
  "seeds": [
   37000100,
-  2500
+  2000
  ],
- "versions": [
-  "alone",
-  "combined"
- ],
- "budget": 200,
+ "versions": {
+  "alone": 1250,
+  "combined": 2000
+ },
+ "budget": 1000,
  "label_limit": 0.01,
- "games": "2,500 seeds x 4 places x 2 versions = 20,000 games, each one new seat against three Release 24 seats. Four equal seats win 25% each, so there is no control arm.",
+ "games": "'combined', the version meant for play, on all 2,000 seeds and 'alone' on the first 1,250 of them, each seed in all 4 places: 8,000 + 5,000 games, each one new seat against three Release 24 seats. Four equal seats win 25% each, so there is no control arm.",
  "gates": {
   "wins": "a version is worth a screen if its win rate is above 25% at the one-sided 97.5% bound (two versions). If both are, the one with the higher win rate goes on.",
   "labels hold up": "the version 'alone' may lose at most 1.0 percentage point to Release 24 at the one-sided 95% bound. Otherwise no net trained on opening-playouts-62k is used."
  },
- "size": "Standard error about 0.43 points. A true gain of 1.2 points passes 'wins' about 80% of the time; a version exactly as strong as Release 24 passes 'labels hold up' about 75% of the time.",
- "budget_note": "200 playouts a decision, the version meant for a screen. 3,000 (about 30 s, for OpenHex) are only measured for repeatability on recorded setups (scripts/setup_lookahead.py); no game is played with them here.",
+ "size": {
+  "combined": "8,000 games, standard error about 0.48 points: a true gain of 1.4 points passes \"wins\" about 80% of the time.",
+  "alone": "5,000 games, standard error about 0.61 points: a true gain of 1.7 points passes \"wins\" about 80% of the time. If it is exactly as strong as Release 24 it passes \"labels hold up\" about half the time; if it is 0.5 points better, about 80%."
+ },
+ "budget_note": "1,000 playouts a decision, raised from 200 on 2026-12-23 before any declared game: at 200 two looks at a settlement agree 27% of the time for \"alone\", so a failure would not say whether the playouts judge badly or were too few. A decision then takes about 9 s on the Mini, inside the 30 s of OpenHex. Whether a screen uses fewer playouts for roads, or stops early for a clear favourite, is decided after the result.",
  "limits": [
   "All four seats are ours; GoodSettler does not play. A screen at GoodSettler tables decides.",
   "The playouts are played by the small playout network in all four seats. Its own simulated wins decide nothing."
  ],
  "why_a_runner": "Needs self-play with one changed seat and no control, which the arena does not offer; the seats, engine and loop are those of the releases' own traces.",
- "cost": "28 to 40 CPU seconds a game on a crowded Mini. Ultra: about 3.5 to 4.5 hours for all 20,000 games at 28 workers, to be timed there first on spare seeds.",
+ "cost": "Timed on Ultra with 28 workers on spare seeds before the first declared game (one_net_ultra.sh clock). If the 13,000 games would take more than 6 hours, both versions play 1,250 seeds (--short); then \"combined\" has the power stated for \"alone\". Decided on that timing alone, before any declared game.",
  "before_it": {
   "what": "128 recorded setup decisions (64 settlements, 64 roads), no new games: scripts/setup_lookahead.py. Its true gaps are now setup_lookahead.TRUST; it ran with 0.05 and 0.02.",
   "two independent looks agree": {
@@ -45,5 +48,6 @@
   },
   "receipt_sha256": "df9f061200b01046f20de2e311f1e844211a705bdc8f56358f6ac1de5dff0f96"
  },
- "where": "Ultra, once the Release 22 batch is sealed, beside the training of the c03 nets (the coordinating session, 2026-12-23). The playouts are a fixed number, so sharing the machine changes the hours and not the result. Seconds per decision are measured first on the quiet machine. If training slows by more than about 25%, fewer workers play."
+ "where": "Ultra, once the Release 22 batch is sealed, beside the training of the c03 nets (the coordinating session, 2026-12-23). The playouts are a fixed number, so sharing the machine changes the hours and not the result. Seconds per decision are measured first on the quiet machine. If training slows by more than about 25%, fewer workers play.",
+ "short": 1250
 }
