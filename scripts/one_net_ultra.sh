@@ -9,10 +9,10 @@
 #   one_net_ultra.sh HEAD train [open]        after those two pins are committed: c03n, c03v, c03m. With "open" (on hold): c03o alone, from its own plan
 #                                             (c03o.json), once that plan's four pins are committed
 #   one_net_ultra.sh HEAD check [open]        the offline limits of the one net and the refreshed pair; with "open": of c03o
-#   one_net_ultra.sh HEAD duel [WORKERS [short]]  look-ahead in the setup against Release 24 (experiments/setup-lookahead-duel.json): self-play
+#   one_net_ultra.sh HEAD duel [WORKERS]      look-ahead in the setup against Release 24 (experiments/setup-lookahead-duel.json): self-play
 #                                             games. May run beside training: its playouts are counted, not timed, so a shared machine
 #                                             changes the hours and not the result. Not beside other games or row making
-#   one_net_ultra.sh HEAD clock               before both, on the quiet machine: seconds per setup decision, and the hours of the duel at 28 workers
+#   one_net_ultra.sh HEAD clock               before both, on the quiet machine: seconds per setup decision, and how many games the duel plays
 # Every step that ends in a result goes through run_step.py. After a later commit, MADE_AT=<the commit that made it> accepts a
 # finished step; name it in the ask.
 set -euo pipefail
@@ -27,7 +27,7 @@ plan_open=experiments/valtargets/c03o.json
 export PATH=$HOME/.local/bin:/opt/homebrew/bin:$PATH PYTHONPATH=src:.:scripts PYTHONHASHSEED=0
 export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1
 py=(uv run -q --group native --with numpy --with torch==2.15.0 python)
-nets=$runs/vt-nets
+nets=$runs/vt-nets size=$runs/setup-lookahead-duel/size.json
 for f in value-c02v value-c02m fastroll-1m; do cp $nets/$f.(npz|meta.json|bin)(N) checkpoints/; done
 step() { $py scripts/run_step.py ${MADE_AT:+--made-at $MADE_AT} "$@"; }
 native() { nice -n 19 $py scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 "$@"; }
@@ -67,36 +67,33 @@ clock)
       --workers $1 --out $clock.$1.jsonl
     python3 -c "
 import json, sys
-rows, rule, workers = [json.loads(line) for line in open(sys.argv[1])], json.load(open(sys.argv[2])), int(sys.argv[3])
-s, game = sorted(x for r in rows for x in r['setup_s']), sum(r['seconds'] for r in rows) / len(rows)
-print(f'{workers} workers, {len(s)} setup decisions: median {s[len(s) // 2]:.2f} s, 95% under {s[int(.95 * len(s))]:.2f} s, slowest {s[-1]:.2f} s')
-if workers > 1:
-    print(f'{game:.1f} s a game: all declared games in {4 * sum(rule[\"versions\"].values()) * game / workers / 3600:.1f} hours. Over 6: duel WORKERS short')
-" $clock.$1.jsonl $duel $1
-  done ;;
+s = sorted(x for line in open(sys.argv[1]) for x in json.loads(line)['setup_s'])
+print(f'{sys.argv[2]} workers, {len(s)} setup decisions: median {s[len(s) // 2]:.2f} s, 95% under {s[int(.95 * len(s))]:.2f} s, slowest {s[-1]:.2f} s')
+" $clock.$1.jsonl $1
+  done
+  step --in $duel $clock.28.jsonl --out $size -- $py scripts/opening_duel.py --config $duel --decide $clock.28.jsonl --workers 28 --out $size ;;
 duel)
   busy=$(pgrep -fl 'openhex_arena\.py|onpolicy_rows\.py|turn_rows\.py|opening_rows\.py|opening_playouts\.py' || true)   # training may run
   [[ -z "$busy" ]] || { echo "something else is live: $busy"; exit 1 }
-  mkdir -p $runs/setup-lookahead-duel
+  [[ -s $size ]] || { echo "the size of the duel is not decided: run the stage clock"; exit 1 }
   log=$runs/setup-lookahead-duel/log.txt rc=0
   echo "DUEL START $(date) $head" >> $log
-  zsh scripts/one_net_ultra.sh $head duelling ${3:-28} ${4:-} || rc=$?
+  zsh scripts/one_net_ultra.sh $head duelling ${3:-28} || rc=$?
   # The next run on this machine waits for one of these two lines. To stop the games, kill opening_duel.py, not this script.
   if [[ $rc == 0 ]]; then echo "DUEL DONE $(date) rc 0" >> $log; else echo "DUEL STOPPED $(date) rc $rc" >> $log; fi
   exit $rc ;;
 duelling)   # the work of "duel", in a process of its own so that every failure gets its line in the log
-  duel=experiments/setup-lookahead-duel.json played=() short=()
-  if [[ ${4:-} == short ]]; then short=(--short); fi
+  duel=experiments/setup-lookahead-duel.json played=()
   $py scripts/lookahead.py build
   $py scripts/opening_playouts.py build
   for version in alone combined; do
     played+=($runs/setup-lookahead-duel/$version.jsonl)
     echo "$(date) duel $version"
-    step --in $duel checkpoints/fastroll-1m.bin checkpoints/value-c02v.npz checkpoints/value-c02m.npz --out $played[-1] -- \
-      nice $py scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 $py scripts/opening_duel.py --config $duel --version $version $short \
+    step --in $duel $size checkpoints/fastroll-1m.bin checkpoints/value-c02v.npz checkpoints/value-c02m.npz --out $played[-1] -- \
+      nice $py scripts/cython_run.py -- env CATAN_TILES_ACCEL=1 $py scripts/opening_duel.py --config $duel --size $size --version $version \
       --out $played[-1] --workers ${3:-28}
   done
-  step --in $duel $played --out $runs/setup-lookahead-duel/verdict.json -- $py scripts/opening_duel.py --config $duel --read $played $short \
+  step --in $duel $size $played --out $runs/setup-lookahead-duel/verdict.json -- $py scripts/opening_duel.py --config $duel --size $size --read $played \
     --out $runs/setup-lookahead-duel/verdict.json ;;
 seal)
   step --in $batch/DONE.json --out $turns/DONE.json -- $py scripts/turn_rows.py seal --config $rows --root $batch --out $turns

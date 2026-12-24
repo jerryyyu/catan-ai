@@ -582,11 +582,11 @@ def test_the_duel_counts_wins_against_a_quarter_and_declares_its_seeds():
     assert not od.read(np, worse, rule)['labels hold up']
 
 
-def test_a_tiny_duel_cannot_touch_the_declared_seeds(tmp_path, monkeypatch):
+@pytest.fixture
+def duel(tmp_path, monkeypatch):
+    """(run(name, *arguments), what the pool was asked to play, write a timing with this mean)."""
     import opening_duel as od
     from scripts import lookahead as la, opening_playouts as ops
-    first, n = json.loads(DUEL.read_text())['seeds']
-    assert json.loads(DUEL.read_text())['versions'] == {'alone': 1250, 'combined': n} and n == 2000
     asked = []
 
     class Here(Pool):
@@ -596,20 +596,48 @@ def test_a_tiny_duel_cannot_touch_the_declared_seeds(tmp_path, monkeypatch):
     monkeypatch.setattr(od.concurrent.futures, 'ProcessPoolExecutor', Here)
     monkeypatch.setattr(ops, 'library', lambda: None)
     monkeypatch.setattr(la, 'check_release', lambda stem: None)
-    run = lambda name, *more: od.main(['--config', str(DUEL), '--out', str(tmp_path / name), *more])  # noqa: E731
+    first = json.loads(DUEL.read_text())['seeds'][0]
+
+    def timing(seconds, seed=first - 1, version='combined'):
+        path = tmp_path / 'timing.jsonl'
+        path.write_text(''.join(json.dumps({'seed': seed, 'version': version, 'seconds': seconds + d}) + '\n' for d in (-1, 1)))
+        return str(path)
+    return lambda name, *more: od.main(['--config', str(DUEL), '--out', str(tmp_path / name), *more]), asked, timing
+
+
+def test_a_tiny_duel_cannot_touch_the_declared_seeds(duel, tmp_path):
+    run, asked, _ = duel
+    first = json.loads(DUEL.read_text())['seeds'][0]
     for more in (('--version', 'alone', '--tiny', '0'), ('--version', 'alone', '--tiny', '-1'), ('--version', 'alone', '--tiny', '101'),
-                 ('--read', 'x', '--tiny', '101'), (), ('--version', 'other'), ('--version', 'alone', '--read', 'x')):
+                 ('--read', 'x', '--tiny', '101'), (), ('--version', 'other'), ('--version', 'alone', '--read', 'x'),
+                 ('--version', 'alone'), ('--read', 'x'), ('--version', 'alone', '--tiny', '1', '--size', 'x')):
         with pytest.raises(SystemExit):
             run('bad', *more)
     assert not asked and not (tmp_path / 'bad').exists()
     run('one', '--version', 'alone', '--tiny', '1')
     run('most', '--version', 'alone', '--tiny', '100')
-    run('all', '--version', 'combined')
-    run('fewer', '--version', 'alone')
-    run('short', '--version', 'combined', '--short')
-    seeds = [sorted({job[0] for job in jobs}) for jobs in asked]
-    assert seeds == [[first - 100], list(range(first - 100, first)), *(list(range(first, first + k)) for k in (2000, 1250, 1250))]
-    assert all(len(jobs) == 4 * len(s) for jobs, s in zip(asked, seeds)) and asked[2][0] == (first, 0, 'combined', 1000)
+    assert [sorted({job[0] for job in jobs}) for jobs in asked] == [[first - 100], list(range(first - 100, first))]
+
+
+def test_the_number_of_games_is_decided_unrounded_from_the_timing_and_binds_every_step(duel, tmp_path):
+    """Codex's two means, 46.51 and 46.54 s a game: both read "6.0 hours", but the cutoff is 46.52."""
+    run, asked, timing = duel
+    rule = json.loads(DUEL.read_text())
+    first, size = rule['seeds'][0], str(tmp_path / 'size.json')
+    assert rule['versions'] == {'alone': 1250, 'combined': 2000} and rule['seeds'][1] == 2000 and (rule['short'], rule['most_hours']) == (1250, 6)
+    for seconds, seeds in ((46.51, (1250, 2000)), (46.54, (1250, 1250)), (6 * 3600 * 28 / 13000, (1250, 2000))):
+        asked.clear()
+        run('size.json', '--decide', timing(seconds), '--workers', '28')
+        for version, n in zip(rule['versions'], seeds):
+            run(f'{version} {seconds}', '--version', version, '--size', size)
+            assert sorted(asked[-1]) == [(s, p, version, 1000) for s in range(first, first + n) for p in range(4)]
+    timing(30.)                                                   # another timing under the same name
+    for more in (('--version', 'alone'), ('--read', 'x')):
+        with pytest.raises(ValueError, match='changed since'):
+            run('late', *more, '--size', size)
+    for wrong in ({'seed': first}, {'version': 'alone'}):         # a declared seed, or the other version
+        with pytest.raises(ValueError, match='not a timing'):
+            run('size.json', '--decide', timing(30., **wrong), '--workers', '28')
 
 
 # ------------------------------------------------------------------------------------------------ look-ahead in the setup

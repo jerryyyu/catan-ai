@@ -7,13 +7,19 @@ to Release 24, the playouts' labels are good enough to learn from.
 
 The playout network's own simulated wins decide nothing here. These games are for this check only, never for training.
 
-    cython_run.py -- env CATAN_TILES_ACCEL=1 python scripts/opening_duel.py --config experiments/setup-lookahead-duel.json --version combined --out F.jsonl --workers 28
-    python scripts/opening_duel.py --config ... --read F1.jsonl F2.jsonl --out F.json
+How many games are played is settled first, by code: ``--decide`` reads a timing on spare seeds and writes the size, and every
+later step needs that file.
+
+    cython_run.py -- env CATAN_TILES_ACCEL=1 python scripts/opening_duel.py --config experiments/setup-lookahead-duel.json --version combined --tiny 14 --workers 28 --out T.jsonl
+    python scripts/opening_duel.py --config ... --decide T.jsonl --workers 28 --out size.json
+    cython_run.py -- env CATAN_TILES_ACCEL=1 python scripts/opening_duel.py --config ... --size size.json --version combined --workers 28 --out F.jsonl
+    python scripts/opening_duel.py --config ... --size size.json --read F1.jsonl F2.jsonl --out F.json
 """
 from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import hashlib
 import json
 import multiprocessing
 from pathlib import Path
@@ -74,6 +80,27 @@ def read(np, rows, rule):
     return out
 
 
+def size(config, timing, workers):
+    """The declared choice between the full and the short plan, from a timing on spare seeds. Compared unrounded."""
+    rule = json.loads(config.read_text())
+    rows = [json.loads(line) for line in timing.read_text().splitlines()]
+    if not rows or any(not rule['seeds'][0] - SPARE <= r['seed'] < rule['seeds'][0] or r['version'] != 'combined' for r in rows):
+        raise ValueError(f'{timing}: not a timing of the version "combined" on the spare seeds')
+    hours = 4 * sum(rule['versions'].values()) * sum(r['seconds'] for r in rows) / len(rows) / workers / 3600
+    short = hours > rule['most_hours']
+    return {'hours of the full plan': hours, 'short': short, 'seeds': {v: rule['short'] if short else n for v, n in rule['versions'].items()},
+            'workers': workers, 'timing': str(timing.resolve()), 'timing_sha256': hashlib.sha256(timing.read_bytes()).hexdigest(),
+            'config_sha256': hashlib.sha256(config.read_bytes()).hexdigest()}
+
+
+def sized(config, path):
+    """The recorded decision, once its timing and declaration are still the same and give it again."""
+    made = json.loads(path.read_text())
+    if made != size(config, Path(made['timing']), made['workers']):
+        raise ValueError(f'{path}: the timing or the declaration changed since the size was decided')
+    return made['seeds']
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--config', type=Path, required=True)
@@ -81,16 +108,24 @@ def main(argv=None):
     ap.add_argument('--workers', type=int, default=1)
     ap.add_argument('--version')
     ap.add_argument('--read', type=Path, nargs='+')
-    ap.add_argument('--short', action='store_true', help='the declared fallback when the full plan would take over 6 hours')
+    ap.add_argument('--decide', type=Path, metavar='TIMING', help='write the number of games for --workers')
+    ap.add_argument('--size', type=Path, help='that decision; needed for every declared game')
     ap.add_argument('--tiny', type=int, help='tiny runs only: this many seeds, from the 100 before the declared ones')
     args = ap.parse_args(argv)
     if args.tiny is not None and not 1 <= args.tiny <= SPARE:
         ap.error(f'--tiny takes 1 to {SPARE}: more would play declared seeds')
     rule = json.loads(args.config.read_text())
-    if bool(args.read) == bool(args.version) or args.version not in (None, *rule['versions']):
-        ap.error(f'either --read or --version, one of {list(rule["versions"])}')
+    if [bool(args.read), bool(args.version), bool(args.decide)].count(True) != 1 or args.version not in (None, *rule['versions']):
+        ap.error(f'one of --decide, --read or --version, which is one of {list(rule["versions"])}')
+    if args.decide:
+        made = size(args.config, args.decide, args.workers)
+        args.out.write_text(json.dumps(made, indent=1))
+        print(json.dumps(made, indent=1))
+        return
+    if (args.tiny is None) != bool(args.size):
+        ap.error('declared games need --size, the decision made from the timing; tiny runs take none')
     first = rule['seeds'][0]
-    seeds = {v: args.tiny or (rule['short'] if args.short else n) for v, n in rule['versions'].items()}
+    seeds = dict.fromkeys(rule['versions'], args.tiny) if args.size is None else sized(args.config, args.size)
     if args.tiny is not None:
         first -= SPARE
     jobs = {v: [(seed, place) for seed in range(first, first + n) for place in range(4)] for v, n in seeds.items()}

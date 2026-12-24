@@ -29,7 +29,7 @@
   "The playouts are played by the small playout network in all four seats. Its own simulated wins decide nothing."
  ],
  "why_a_runner": "Needs self-play with one changed seat and no control, which the arena does not offer; the seats, engine and loop are those of the releases' own traces.",
- "cost": "Timed on Ultra with 28 workers on spare seeds before the first declared game (one_net_ultra.sh clock). If the 13,000 games would take more than 6 hours, both versions play 1,250 seeds (--short); then \"combined\" has the power stated for \"alone\". Decided on that timing alone, before any declared game.",
+ "cost": "Timed on Ultra with 28 workers on spare seeds before the first declared game (one_net_ultra.sh clock). If the 13,000 games would take more than 6 hours at 28 workers, unrounded, both versions play 1,250 seeds; then \"combined\" has the power stated for \"alone\". scripts/opening_duel.py --decide makes and records that decision from the timing alone, and no declared game is played or read without it.",
  "before_it": {
   "what": "128 recorded setup decisions (64 settlements, 64 roads), no new games: scripts/setup_lookahead.py. Its true gaps are now setup_lookahead.TRUST; it ran with 0.05 and 0.02.",
   "two independent looks agree": {
@@ -50,5 +50,6 @@
  },
  "where": "Ultra, once the Release 22 batch is sealed, beside the training of the c03 nets (the coordinating session, 2026-12-23). The playouts are a fixed number, so sharing the machine changes the hours and not the result. Seconds per decision are measured first on the quiet machine. If training slows by more than about 25%, fewer workers play.",
  "short": 1250,
+ "most_hours": 6,
  "if_a_version_wins": "Its screen against Release 24 at GoodSettler tables carries two changes together: the new openings, and 512 instead of 64 playouts per plan in Release 24's look-ahead inside turns. The second makes that look-ahead agree with itself 85% of the time instead of 64%, at a 95th percentile of 1.0 s, for perhaps +0.1 points (measured by another agent, 2026-12-23): too little to screen alone. A pass then covers the pair and says nothing about either part by itself; this duel is the only evidence for the openings alone. In this duel every seat keeps Release 24's 64."
 }

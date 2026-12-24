@@ -30,8 +30,8 @@ elif name == 'cython_run.py':   # ... -- env NAME=VALUE uv run ... python SCRIPT
 elif name == 'opening_duel.py':
     if os.path.exists(os.environ['HOME'] + '/break'):
         sys.exit(3)
-    tiny = (json.dumps(dict(setup_s=[1.5, 2.5], seconds=28.0)) + '\\n') * 2
-    pathlib.Path(get('--out')).write_text(tiny if '--tiny' in args else (get('--version') if '--version' in args else 'verdict') + ' short' * ('--short' in args))
+    tiny = (json.dumps(dict(setup_s=[1.5, 2.5])) + '\\n') * 2
+    pathlib.Path(get('--out')).write_text(tiny if '--tiny' in args else get('--version') if '--version' in args else 'size' if '--decide' in args else 'verdict')
 elif name == 'one_net_check.py':
     pathlib.Path(get('--out')).write_text(pathlib.Path(get('--turn') + '.npz').read_text())
 '''
@@ -149,7 +149,13 @@ def test_the_duel_plays_both_versions_once_beside_training_but_not_beside_other_
     code, said, ran = bench.run('clock')
     assert code == 1 and 'not a quiet machine' in said and not ran
     folder = bench.runs / 'setup-lookahead-duel'
-    assert not folder.exists()                                      # a refused start writes no line
+    pgrep.write_text('#!/bin/sh\nexit 1\n')
+    code, said, ran = bench.run('duel')
+    assert code == 1 and 'not decided' in said and not ran          # the timing comes first
+    code, said, ran = bench.run('clock')
+    assert code == 0 and 'slowest 2.50 s' in said and (folder / 'size.json').read_text() == 'size', said
+    pgrep.write_text(live % ('value_arms', 'value_arms'))
+    assert not (folder / 'log.txt').exists()                                      # a refused start writes no line
     (bench.home / 'break').write_text('')
     code, said, ran = bench.run('duel')                             # training is live
     log = (folder / 'log.txt').read_text().splitlines()
@@ -163,10 +169,6 @@ def test_the_duel_plays_both_versions_once_beside_training_but_not_beside_other_
     assert (folder / 'verdict.json').read_text() == 'verdict' and ran.count('opening_duel.py') == 3
     code, said, ran = bench.run('duel')
     assert code == 0 and 'opening_duel.py' not in ran, said
-    pgrep.write_text('#!/bin/sh\nexit 1\n')
-    code, said, ran = bench.run('clock')
-    assert code == 0 and 'slowest 2.50 s' in said and 'in 3.6 hours' in said, said       # 13,000 games of 28 s on 28 workers
-    for path in folder.iterdir():
-        path.unlink()
-    code, said, ran = bench.run('duel', '28', 'short')
-    assert code == 0 and [(folder / f).read_text() for f in ('combined.jsonl', 'verdict.json')] == ['combined short', 'verdict short'], said
+    (folder / 'size.json').write_text('another size')               # the games are bound to the decision they were played under
+    code, said, ran = bench.run('duel')
+    assert code != 0 and 'opening_duel.py' not in ran, said
