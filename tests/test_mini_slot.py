@@ -245,3 +245,206 @@ def test_status_names_a_short_job_that_runs_too_long(start, tmp_path):
     old = time.time() - 21 * 60
     os.utime(next(p for p in (tmp_path / 'slots').glob('slot-*') if p.read_text()), (old, old))
     assert 'busy 21 min OVER ITS 20 MINUTES, catan short pid' in slot(start, tmp_path, '--status').stdout
+
+
+NY = mini_slot.NEW_YORK
+
+
+def at(*when):
+    return mini_slot.datetime(*when, tzinfo=NY).timestamp()
+
+
+@pytest.fixture
+def night(tmp_path, monkeypatch):
+    """23:30 on an ordinary night, in this process, with an empty machine."""
+    clock = [at(2026, 12, 24, 23, 30)]
+    monkeypatch.setattr(mini_slot, 'FOLDER', tmp_path)
+    monkeypatch.setattr(mini_slot.time, 'time', lambda: clock[0])
+    monkeypatch.setattr(mini_slot.shutil, 'disk_usage', lambda path: mini_slot.shutil._ntuple_diskusage(0, 0, int(16e9)))
+    return clock
+
+
+class Waits(Exception):
+    pass
+
+
+def ask(monkeypatch, n, project='catan', **kind):
+    """``take`` for a job that must not wait: raises ``Waits`` instead of sleeping."""
+    def sleep(seconds):
+        raise Waits
+    monkeypatch.setattr(mini_slot.time, 'sleep', sleep)
+    return mini_slot.take(n, project, 'pid 1 in x: y', **kind)
+
+
+@pytest.mark.parametrize('when, end', [
+    ((2026, 12, 24, 22, 59), None), ((2026, 12, 24, 23, 0), (2026, 12, 25, 6)), ((2026, 12, 25, 5, 59), (2026, 12, 25, 6)),
+    ((2026, 12, 25, 6, 0), None), ((2026, 12, 31, 23, 30), (2027, 1, 1, 6)),
+    ((2027, 3, 13, 23, 0), (2027, 3, 14, 6)), ((2027, 3, 14, 3, 30), (2027, 3, 14, 6)),        # clocks go forward
+    ((2027, 11, 6, 23, 0), (2027, 11, 7, 6)), ((2027, 11, 7, 1, 30), (2027, 11, 7, 6)),        # clocks go back
+])
+def test_the_night_ends_at_six_in_new_york(when, end):
+    assert mini_slot.night_end(at(*when)) == (end and at(*end))
+
+
+def test_the_nights_when_the_clocks_change_are_seven_hours_long_give_or_take_one():
+    assert mini_slot.night_end(at(2027, 3, 13, 23)) - at(2027, 3, 13, 23) == 6 * 3600
+    assert mini_slot.night_end(at(2027, 11, 6, 23)) - at(2027, 11, 6, 23) == 8 * 3600
+    second_130 = mini_slot.datetime(2027, 11, 7, 1, 30, fold=1, tzinfo=NY).timestamp()
+    assert second_130 - at(2027, 11, 7, 1, 30) == 3600 and mini_slot.night_end(second_130) == at(2027, 11, 7, 6)
+
+
+def test_night_jobs_of_both_projects_together_reach_five_and_leave_one_slot(night, monkeypatch):
+    first, end = ask(monkeypatch, 4, night=60)
+    assert len(first) == 4 and end == night[0] + 3600
+    second, end = ask(monkeypatch, 1, 'other', night=480)
+    assert end == at(2026, 12, 25, 6)                                  # 06:00 comes before the eight hours
+    for project in ('catan', 'other'):
+        with pytest.raises(Waits):
+            ask(monkeypatch, 1, project, night=60)
+        with pytest.raises(Waits):
+            ask(monkeypatch, 1, project)                               # an ordinary long job leaves it free too
+    short, _ = ask(monkeypatch, 1, short=True)                         # over the share, but nobody who could use it waits
+    assert len(short) == 1
+
+
+def test_a_long_job_held_back_by_the_night_does_not_keep_a_short_one_from_the_last_slot(night, monkeypatch):
+    held = ask(monkeypatch, 5, night=60)
+    with open(mini_slot.FOLDER / 'waiting-other-1', 'a') as asked:
+        mini_slot.fcntl.flock(asked, mini_slot.fcntl.LOCK_SH)
+        assert ask(monkeypatch, 1, short=True)[0]
+    del held
+
+
+@pytest.mark.parametrize('name', ['waiting-other-1', 'waiting-catan-2', 'waiting-other-1-short', 'waiting-other-0'])
+def test_a_night_job_waits_while_anybody_waits(night, monkeypatch, name):
+    with open(mini_slot.FOLDER / name, 'a') as asked:
+        mini_slot.fcntl.flock(asked, mini_slot.fcntl.LOCK_SH)
+        with pytest.raises(Waits):
+            ask(monkeypatch, 1, night=60)
+    assert ask(monkeypatch, 1, night=60)[0]
+
+
+def test_a_night_job_waits_for_night_disk_and_live_bots(night, monkeypatch, tmp_path):
+    night[0] = at(2026, 12, 24, 22, 30)
+    with pytest.raises(Waits):
+        ask(monkeypatch, 1, night=60)
+    night[0] = at(2026, 12, 24, 23, 30)
+    monkeypatch.setattr(mini_slot.shutil, 'disk_usage', lambda path: mini_slot.shutil._ntuple_diskusage(0, 0, int(14e9)))
+    with pytest.raises(Waits):
+        ask(monkeypatch, 1, night=60)
+    monkeypatch.setattr(mini_slot.shutil, 'disk_usage', lambda path: mini_slot.shutil._ntuple_diskusage(0, 0, int(16e9)))
+    bot = subprocess.Popen(['sleep', '60'])
+    assert mini_slot.main(['--live-bot', str(bot.pid)]) == 0
+    with pytest.raises(Waits):
+        ask(monkeypatch, 1, night=60)
+    bot.kill()
+    bot.wait()
+    (tmp_path / f'bot-{os.getpid()}').write_text('Mon Jan 1 00:00:00 2001')           # a reused number is no bot
+    assert ask(monkeypatch, 1, night=60)[0]
+
+
+def test_a_night_job_that_would_overlap_a_reservation_is_refused(night, monkeypatch, capsys):
+    assert mini_slot.main(['--reserve', '2026-12-25T01:00', '2026-12-25T02:00', '--project', 'other']) == 0
+    with pytest.raises(mini_slot.Reserved, match='2026-12-25 01:00 to 2026-12-25 02:00'):
+        ask(monkeypatch, 1, night=91)
+    assert ask(monkeypatch, 1, night=90)[0]                            # it ends as the window begins
+    night[0] = at(2026, 12, 25, 2)
+    assert ask(monkeypatch, 1, night=90)[0]
+    Path(capsys.readouterr().out.split('delete ')[1].strip()).unlink()
+    assert mini_slot.reservations() == []
+    for wrong in (['2026-12-24T23:00', '2026-12-25T03:00'], ['2026-12-26T03:00', '2026-12-26T02:00'], ['tomorrow', 'later']):
+        with pytest.raises(SystemExit):
+            mini_slot.main(['--reserve', *wrong])
+
+
+def test_a_reservation_in_the_repeated_hour_covers_both_readings(night):
+    night[0] = at(2027, 11, 6, 12)
+    assert mini_slot.main(['--reserve', '2027-11-07T01:15', '2027-11-07T01:45']) == 0
+    (first, last), = mini_slot.reservations()
+    assert first == at(2027, 11, 7, 1, 15) and last - first == 5400
+
+
+@pytest.fixture
+def handlers():
+    """``run_until`` sets signal handlers for its whole process, which here is pytest."""
+    before = {number: signal.getsignal(number) for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+    yield
+    for number, handler in before.items():
+        signal.signal(number, handler)
+
+
+def night_process(start, tmp_path, minutes, shell):
+    """The real command line at a pretended night."""
+    script = ("import sys, mini_slot as m; m.night_end = lambda now: now + 3600; m.NIGHT_FREE_BYTES = 0; m.NIGHT_GRACE = 1; "
+              f"m.sys.exit(m.main(['--night', '{minutes}', '-n', '5', '--project', 'catan', '--', 'sh', '-c', sys.argv[1]]))")
+    return subprocess.Popen([sys.executable, '-c', script, shell], cwd=tmp_path, env=start.env | {'PYTHONPATH': str(SCRIPT.parent)},
+                            stderr=subprocess.PIPE, text=True)
+
+
+def test_a_night_job_from_the_command_line_shows_its_end_and_stops_when_told(start, tmp_path):
+    job = night_process(start, tmp_path, 60, 'ps -o ni= -p $$ > nice; echo $$ > pid; sleep 60')
+    assert appears(tmp_path / 'pid')
+    shown = slot(start, tmp_path, '--status').stdout
+    assert shown.count('min, catan night until 20') == 5 and 'slot 5: free' in shown
+    assert int((tmp_path / 'nice').read_text()) >= 15
+    job.terminate()                                                    # its own process: it passes the stop on
+    assert job.wait(timeout=20) == 124 and 'STOPPED' in job.stderr.read()
+    assert mini_slot.started(int((tmp_path / 'pid').read_text())) == ''
+    assert slot(start, tmp_path, '--status').stdout.count('free') == SLOTS
+
+
+def test_a_command_whose_watcher_is_killed_keeps_its_slots(start, tmp_path):
+    job = night_process(start, tmp_path, 2, 'echo $$ > pid; exec sleep 300')
+    assert appears(tmp_path / 'pid')
+    pid = int((tmp_path / 'pid').read_text())
+    job.kill()
+    job.wait()
+    try:   # it goes on, keeps its slots, and its own alarm ends it (next test)
+        assert mini_slot.started(pid) and slot(start, tmp_path, '--status').stdout.count('busy') == 5
+    finally:
+        os.kill(pid, signal.SIGKILL)
+
+
+def test_the_backup_alarm_stops_the_command(tmp_path, handlers, monkeypatch):
+    monkeypatch.setattr(mini_slot, 'NIGHT_GRACE', 0)
+    monkeypatch.setattr(mini_slot, 'ended', lambda child: child.poll() is not None)     # as if nobody watched the end
+    begin = time.time()
+    real = mini_slot.time.time
+    monkeypatch.setattr(mini_slot.time, 'time', lambda: min(real(), begin + 0.5))
+    assert mini_slot.run_until(begin + 1.5, ['sleep', '60'], []) == 128 + signal.SIGALRM
+
+
+def test_a_night_job_is_stopped_at_its_end_with_its_group_and_nothing_else(tmp_path, monkeypatch, handlers):
+    monkeypatch.setattr(mini_slot, 'NIGHT_GRACE', 1)
+    other = subprocess.Popen(['sleep', '60'])
+    script = 'trap "" TERM; sh -c "echo \\$\\$ > inner; trap \\"\\" TERM; while :; do sleep 0.1; done" & while :; do sleep 0.1; done'
+    monkeypatch.chdir(tmp_path)
+    begin = time.time()
+    assert mini_slot.run_until(begin + 3, ['sh', '-c', script], []) == 124
+    assert 2.9 <= time.time() - begin < 15 and other.poll() is None
+    assert mini_slot.started(int((tmp_path / 'inner').read_text())) == ''
+    other.kill()
+    other.wait()
+
+
+def test_a_night_job_that_ends_by_itself_keeps_its_exit_code_and_leaves_nothing(tmp_path, monkeypatch, handlers):
+    monkeypatch.chdir(tmp_path)
+    assert mini_slot.run_until(time.time() + 600, ['sh', '-c', 'sleep 300 & echo $! > inner; exit 7'], []) == 7
+    time.sleep(0.2)
+    assert mini_slot.started(int((tmp_path / 'inner').read_text())) == ''
+
+
+def test_a_failing_ps_never_stops_a_night_job(monkeypatch):
+    child = subprocess.Popen(['sleep', '60'])
+    for broken in (lambda *a, **k: subprocess.CompletedProcess(a, 1, ''), lambda *a, **k: (_ for _ in ()).throw(OSError())):
+        with monkeypatch.context() as patch:
+            patch.setattr(mini_slot.subprocess, 'run', broken)
+            assert mini_slot.ended(child) is False
+    child.kill()
+    child.wait()
+
+
+def test_night_options_that_make_no_sense_are_refused(start, tmp_path):
+    for wrong in (['--night', '1'], ['--night', '481'], ['--night', 'nan'], ['--night', '60', '-n', '6'],
+                  ['--night', '60', '--short'], ['--night', '60', '--quiet'], ['--live-bot', '99999999']):
+        assert slot(start, tmp_path, *wrong, '--', 'true').returncode == 2
