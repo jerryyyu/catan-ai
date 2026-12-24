@@ -71,7 +71,7 @@ s = sorted(x for line in open(sys.argv[1]) for x in json.loads(line)['setup_s'])
 print(f'{sys.argv[2]} workers, {len(s)} setup decisions: median {s[len(s) // 2]:.2f} s, 95% under {s[int(.95 * len(s))]:.2f} s, slowest {s[-1]:.2f} s')
 " $clock.$1.jsonl $1
   done
-  step --in $duel $clock.28.jsonl --out $size -- $py scripts/opening_duel.py --config $duel --decide $clock.28.jsonl --workers 28 --out $size ;;
+  step --in $duel $clock.28.jsonl --out $size -- $py scripts/opening_duel.py --config $duel --decide $clock.28.jsonl --out $size ;;
 duel)
   busy=$(pgrep -fl 'openhex_arena\.py|onpolicy_rows\.py|turn_rows\.py|opening_rows\.py|opening_playouts\.py' || true)   # training may run
   [[ -z "$busy" ]] || { echo "something else is live: $busy"; exit 1 }

@@ -11,7 +11,7 @@ How many games are played is settled first, by code: ``--decide`` reads a timing
 later step needs that file.
 
     cython_run.py -- env CATAN_TILES_ACCEL=1 python scripts/opening_duel.py --config experiments/setup-lookahead-duel.json --version combined --tiny 14 --workers 28 --out T.jsonl
-    python scripts/opening_duel.py --config ... --decide T.jsonl --workers 28 --out size.json
+    python scripts/opening_duel.py --config ... --decide T.jsonl --out size.json
     cython_run.py -- env CATAN_TILES_ACCEL=1 python scripts/opening_duel.py --config ... --size size.json --version combined --workers 28 --out F.jsonl
     python scripts/opening_duel.py --config ... --size size.json --read F1.jsonl F2.jsonl --out F.json
 """
@@ -52,11 +52,12 @@ def one_game(job):
         setup = game.phase.startswith('setup')
         action = bots[seat].choose(Observation.for_policy(game, seat, bots[seat]), seat)
         if setup and seat == place:
-            clock.append(round(time.perf_counter() - t0, 3))
+            clock.append(time.perf_counter() - t0)
         game.apply(seat, action)
     if game.winner is None:
         raise ValueError(f'seed {seed}: no winner after {MAX_TURNS} turns')
-    return {'version': version, 'seed': seed, 'place': place, 'won': int(game.winner == place), 'turns': game.turn, 'seconds': round(time.perf_counter() - began, 2),
+    return {'version': version, 'budget': budget, 'seed': seed, 'place': place, 'won': int(game.winner == place), 'turns': game.turn,
+            'seconds': time.perf_counter() - began,           # raw: it decides how many games are played
             'changed': bots[place].setup_stats['changed'], 'setup_s': clock}
 
 
@@ -80,12 +81,14 @@ def read(np, rows, rule):
     return out
 
 
-def size(config, timing, workers):
-    """The declared choice between the full and the short plan, from a timing on spare seeds. Compared unrounded."""
+def size(config, timing):
+    """The declared choice between the full and the short plan, from the declared timing and no other. Compared unrounded."""
     rule = json.loads(config.read_text())
     rows = [json.loads(line) for line in timing.read_text().splitlines()]
-    if not rows or any(not rule['seeds'][0] - SPARE <= r['seed'] < rule['seeds'][0] or r['version'] != 'combined' for r in rows):
-        raise ValueError(f'{timing}: not a timing of the version "combined" on the spare seeds')
+    first, workers = rule['seeds'][0] - SPARE, rule['timing']['workers']
+    want = [('combined', rule['budget'], seed, place, workers) for seed in range(first, first + rule['timing']['seeds']) for place in range(4)]
+    if sorted((r['version'], r['budget'], r['seed'], r['place'], r['workers']) for r in rows) != want:
+        raise ValueError(f'{timing}: not the declared timing, {rule["timing"]}')
     hours = 4 * sum(rule['versions'].values()) * sum(r['seconds'] for r in rows) / len(rows) / workers / 3600
     short = hours > rule['most_hours']
     return {'hours of the full plan': hours, 'short': short, 'seeds': {v: rule['short'] if short else n for v, n in rule['versions'].items()},
@@ -96,7 +99,7 @@ def size(config, timing, workers):
 def sized(config, path):
     """The recorded decision, once its timing and declaration are still the same and give it again."""
     made = json.loads(path.read_text())
-    if made != size(config, Path(made['timing']), made['workers']):
+    if made != size(config, Path(made['timing'])):
         raise ValueError(f'{path}: the timing or the declaration changed since the size was decided')
     return made['seeds']
 
@@ -108,7 +111,7 @@ def main(argv=None):
     ap.add_argument('--workers', type=int, default=1)
     ap.add_argument('--version')
     ap.add_argument('--read', type=Path, nargs='+')
-    ap.add_argument('--decide', type=Path, metavar='TIMING', help='write the number of games for --workers')
+    ap.add_argument('--decide', type=Path, metavar='TIMING', help='write the number of games')
     ap.add_argument('--size', type=Path, help='that decision; needed for every declared game')
     ap.add_argument('--tiny', type=int, help='tiny runs only: this many seeds, from the 100 before the declared ones')
     args = ap.parse_args(argv)
@@ -118,7 +121,7 @@ def main(argv=None):
     if [bool(args.read), bool(args.version), bool(args.decide)].count(True) != 1 or args.version not in (None, *rule['versions']):
         ap.error(f'one of --decide, --read or --version, which is one of {list(rule["versions"])}')
     if args.decide:
-        made = size(args.config, args.decide, args.workers)
+        made = size(args.config, args.decide)
         args.out.write_text(json.dumps(made, indent=1))
         print(json.dumps(made, indent=1))
         return
@@ -143,7 +146,7 @@ def main(argv=None):
     ops.library()
     with concurrent.futures.ProcessPoolExecutor(args.workers, multiprocessing.get_context('spawn')) as pool, args.out.open('x') as f:
         for row in pool.map(one_game, [(*j, args.version, rule['budget']) for j in jobs[args.version]]):
-            f.write(json.dumps(row) + '\n')
+            f.write(json.dumps({**row, 'workers': args.workers}) + '\n')
             f.flush()
 
 

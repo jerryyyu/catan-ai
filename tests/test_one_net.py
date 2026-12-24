@@ -598,9 +598,10 @@ def duel(tmp_path, monkeypatch):
     monkeypatch.setattr(la, 'check_release', lambda stem: None)
     first = json.loads(DUEL.read_text())['seeds'][0]
 
-    def timing(seconds, seed=first - 1, version='combined'):
+    def timing(seconds, seeds=range(first - 100, first - 86), places=4, version='combined', workers=28, budget=1000):
         path = tmp_path / 'timing.jsonl'
-        path.write_text(''.join(json.dumps({'seed': seed, 'version': version, 'seconds': seconds + d}) + '\n' for d in (-1, 1)))
+        path.write_text(''.join(json.dumps({'seed': s, 'place': p, 'version': version, 'budget': budget, 'workers': workers, 'seconds': seconds}) + '\n'
+                                for s in seeds for p in range(places)))
         return str(path)
     return lambda name, *more: od.main(['--config', str(DUEL), '--out', str(tmp_path / name), *more]), asked, timing
 
@@ -620,14 +621,14 @@ def test_a_tiny_duel_cannot_touch_the_declared_seeds(duel, tmp_path):
 
 
 def test_the_number_of_games_is_decided_unrounded_from_the_timing_and_binds_every_step(duel, tmp_path):
-    """Codex's two means, 46.51 and 46.54 s a game: both read "6.0 hours", but the cutoff is 46.52."""
+    """Codex's means: 46.51 and 46.54 s a game both read "6.0 hours", and 46.524 rounds to 46.52, below the cutoff of 46.523."""
     run, asked, timing = duel
     rule = json.loads(DUEL.read_text())
     first, size = rule['seeds'][0], str(tmp_path / 'size.json')
     assert rule['versions'] == {'alone': 1250, 'combined': 2000} and rule['seeds'][1] == 2000 and (rule['short'], rule['most_hours']) == (1250, 6)
-    for seconds, seeds in ((46.51, (1250, 2000)), (46.54, (1250, 1250)), (6 * 3600 * 28 / 13000, (1250, 2000))):
+    for seconds, seeds in ((46.51, (1250, 2000)), (46.54, (1250, 1250)), (46.524, (1250, 1250)), (46.523, (1250, 2000))):
         asked.clear()
-        run('size.json', '--decide', timing(seconds), '--workers', '28')
+        run('size.json', '--decide', timing(seconds), *(('--workers', '1') if seconds == 46.523 else ()))     # the option decides nothing
         for version, n in zip(rule['versions'], seeds):
             run(f'{version} {seconds}', '--version', version, '--size', size)
             assert sorted(asked[-1]) == [(s, p, version, 1000) for s in range(first, first + n) for p in range(4)]
@@ -635,9 +636,24 @@ def test_the_number_of_games_is_decided_unrounded_from_the_timing_and_binds_ever
     for more in (('--version', 'alone'), ('--read', 'x')):
         with pytest.raises(ValueError, match='changed since'):
             run('late', *more, '--size', size)
-    for wrong in ({'seed': first}, {'version': 'alone'}):         # a declared seed, or the other version
-        with pytest.raises(ValueError, match='not a timing'):
-            run('size.json', '--decide', timing(30., **wrong), '--workers', '28')
+    for wrong in ({'seeds': range(first, first + 14)}, {'version': 'alone'}, {'workers': 1}, {'budget': 200}, {'places': 3}, {'seeds': range(first - 100, first - 87)},
+                  {'seeds': range(first - 100, first - 85)}, {'seeds': range(first - 99, first - 85)}, {'seeds': []}):
+        with pytest.raises(ValueError, match='not the declared timing'):
+            run('size.json', '--decide', timing(30., **wrong))
+
+
+def test_a_game_is_timed_raw_and_keeps_its_workers(duel, tmp_path, monkeypatch):
+    import opening_duel as od
+    run, _, _ = duel
+
+    class One(Pool):
+        def map(self, f, jobs):
+            return [{'seconds': 46.5241234}]
+    monkeypatch.setattr(od.concurrent.futures, 'ProcessPoolExecutor', One)
+    run('row', '--version', 'combined', '--tiny', '1', '--workers', '28')
+    assert json.loads((tmp_path / 'row').read_text()) == {'seconds': 46.5241234, 'workers': 28}
+    source = (ROOT / 'scripts/opening_duel.py').read_text()
+    assert 'round(' not in source                                 # nothing here is rounded, so nothing decides on a rounded number
 
 
 # ------------------------------------------------------------------------------------------------ look-ahead in the setup
