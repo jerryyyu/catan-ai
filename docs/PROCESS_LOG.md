@@ -70,3 +70,11 @@ At 16:20 ET Catan jobs held all six slots, against the agreed three: five agents
 `mini_slot.py` now counts slots per project (catan, or other). A job that would give its project a fourth slot waits.
 With `--short`, for jobs under 20 minutes, it may use free slots while no job of the other project waits for one. The
 preflight is marked short unless it runs with `--all`. The 20 minutes are not enforced; `--status` shows who is over.
+
+## 2026-12-24: long jobs may use five slots at night
+
+On the night of 2026-12-23 a long job ran about nine hours on one slot while three stood free. Agreed with Sheng Ji:
+from 23:00 to 06:00 New York time `mini_slot.py --night MINUTES` lifts the share of three, for both projects alike. The
+busy slots stay at five or fewer, and the job is stopped at its limit or at 06:00. It starts only if nobody waits, no
+reserved window (`--reserve`) overlaps it, 15 GB of disk are free and no marked live bot (`--live-bot PID`) runs.
+A bot that nobody marks is not seen. Look on 2026-12-31 at how many night jobs ran and how many were stopped (log.jsonl).
