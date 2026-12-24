@@ -8,7 +8,12 @@
 
 It waits its turn, then becomes the job (exec), so signals, output and the exit code are the job's own. A slot is a
 kernel file lock: it is freed when the job ends, however it ends. It never looks at or signals any other process.
-Math libraries are held to one thread per process. Jobs start in the order they asked. Every start adds a line to ~/.cache/mini-slots/log.jsonl with how long it waited.
+Math libraries are held to one thread per process. Jobs start in the order they asked, within their project's share. Every start adds a line to ~/.cache/mini-slots/log.jsonl with how long it waited.
+
+A project holds at most 3 slots, so a job that would make it 4 waits. The exception is ``--short``, for a job that ends
+within 20 minutes: it may use slots that are free right now while no job of the other project waits for one. The project
+is catan if the folder's path or its Git remote says so, else other; ``--project`` names it. The 20 minutes are the
+caller's word: ``--status`` shows who is over, and nothing is stopped.
 
 ``--urgent`` takes no slot. Its reason is in the log, and in ``--status`` while it runs.
 ``--quiet`` takes every slot, then needs no urgent job and a load under ``--max-load`` for a full minute. If that does
@@ -26,6 +31,9 @@ import sys
 import time
 
 SLOTS = 6   # for the whole machine, shared by every project (docs/PROCESS_LOG.md, 2026-12-23)
+SHARE = 3   # slots one project may hold, agreed with Sheng Ji 2026-12-23
+SHORT_MINUTES = 20
+PROJECTS = ('catan', 'other')
 NICE = 15
 QUIET_SECONDS = 60
 FOLDER = Path(os.environ.get('MINI_SLOTS_DIR') or Path.home() / '.cache/mini-slots')
@@ -41,26 +49,80 @@ def try_lock(handle) -> bool:
         return False
 
 
-def take(n, deadline=None, poll=1.0):
-    """``n`` locked slot files, or None at the deadline. One waiter collects at a time, so two large jobs never block
-    each other."""
+def project_of(folder) -> str:
+    """catan if the path says so, or the Git checkout it is in: a review clone can be /tmp/r670."""
+    folder = Path(folder)
+    if 'catan' in str(folder):
+        return 'catan'
+    for parent in (folder, *folder.parents):
+        for git in (parent / '.git', parent / '.git/config'):
+            if git.is_file():
+                return 'catan' if 'catan' in git.read_text(errors='replace') else 'other'
+    return 'other'
+
+
+def read(handle) -> str:
+    handle.seek(0)
+    return handle.read().strip()
+
+
+def owner(text) -> str:
+    """The project in a slot's text. Copies from before projects wrote ``pid 1 in FOLDER: CMD``."""
+    first = text.split(' ', 1)[0]
+    return first if first in PROJECTS else 'catan' if 'catan' in text.split(':', 1)[0] else 'other'
+
+
+def waiting(project) -> list[int]:
+    """The sizes of the jobs of ``project`` that wait, 0 for --quiet. A job holds its size's file while it waits."""
+    sizes = []
+    for n in range(SLOTS + 1):
+        with open(FOLDER / f'waiting-{project}-{n}', 'a') as handle:
+            sizes += [] if try_lock(handle) else [n]
+    return sizes
+
+
+def take(n, project, what, short=False, quiet=False, deadline=None, poll=1.0):
+    """``n`` locked slot files that say ``what``, or None at the deadline.
+
+    One job collects at a time, so two large jobs never block each other. A job over its project's share gives up its
+    turn until it is within the share or, if short, no job of another project that fits in that project's share waits.
+    """
     FOLDER.mkdir(parents=True, exist_ok=True)
-    held, free = [], [open(FOLDER / f'slot-{i}', 'a+') for i in range(SLOTS)]
+    slots = [open(FOLDER / f'slot-{i}', 'a+') for i in range(SLOTS)]
+    asked, told = open(FOLDER / f'waiting-{project}-{0 if quiet else n}', 'a'), False
+    fcntl.flock(asked, fcntl.LOCK_SH)
     with open(FOLDER / 'turn', 'a') as turn:
-        while deadline and not try_lock(turn):
-            if time.monotonic() > deadline:
-                return None
-            time.sleep(poll)
-        fcntl.flock(turn, fcntl.LOCK_EX)
         while True:
-            for handle in list(free):
-                if len(held) < n and try_lock(handle):
-                    held.append(handle)
-                    free.remove(handle)
-            if len(held) == n:
-                return held
-            if deadline and time.monotonic() > deadline:
-                return None
+            while deadline and not try_lock(turn):
+                if time.monotonic() > deadline:
+                    return None
+                time.sleep(poll)
+            fcntl.flock(turn, fcntl.LOCK_EX)
+            held = [handle for handle in slots if try_lock(handle)]
+            owners = [owner(read(handle)) for handle in slots if handle not in held]
+            mine = owners.count(project)
+            within = quiet or mine + n <= SHARE
+            if within or (short and len(held) >= n and not any(
+                    size == 0 or owners.count(p) + size <= SHARE for p in PROJECTS if p != project for size in waiting(p))):
+                while len(held) < n:
+                    if deadline and time.monotonic() > deadline:
+                        return None
+                    time.sleep(poll)
+                    held += [handle for handle in slots if handle not in held and try_lock(handle)]
+                for handle in held[n:]:
+                    fcntl.flock(handle, fcntl.LOCK_UN)
+                for handle in held[:n]:   # before the turn ends: the next job counts by it
+                    handle.truncate(0)
+                    handle.write(what)
+                    handle.flush()
+                return held[:n]
+            for handle in (*held, turn):
+                fcntl.flock(handle, fcntl.LOCK_UN)
+            if not told:
+                told = True
+                print(f'mini_slot: waiting, {project} holds {mine} slots and may hold {SHARE}'
+                      + (' while others wait' if short else f' (a job under {SHORT_MINUTES} minutes can use --short)'),
+                      file=sys.stderr, flush=True)
             time.sleep(poll)
 
 
@@ -102,11 +164,17 @@ def wait_quiet(max_load, deadline, poll=5.0) -> bool:
 
 def status() -> int:
     FOLDER.mkdir(parents=True, exist_ok=True)
+    turn = open(FOLDER / 'turn', 'a')
+    try_lock(turn)   # looking at a free slot locks it for a moment: keep others from counting it as busy
     for i in range(SLOTS):
         with open(FOLDER / f'slot-{i}', 'a+') as handle:
-            free = try_lock(handle)
-            handle.seek(0)
-            print(f'slot {i}: {"free" if free else "busy, " + handle.read()}')
+            if try_lock(handle):
+                print(f'slot {i}: free')
+                continue
+            text, minutes = read(handle), (time.time() - os.stat(handle.fileno()).st_mtime) / 60
+            late = f' OVER ITS {SHORT_MINUTES} MINUTES' if text.startswith(owner(text) + ' short') and minutes > SHORT_MINUTES else ''
+            print(f'slot {i}: busy {minutes:.0f} min{late}, {"" if text.startswith(PROJECTS) else owner(text) + " "}{text}')
+    print('waiting: ' + (', '.join(f'{p} for {n or "a quiet machine"}' for p in PROJECTS for n in waiting(p)) or 'none'))
     print(f'urgent: {urgent_jobs() or "none"}')
     print('load over 1, 5 and 15 minutes: ' + ', '.join(f'{x:.1f}' for x in os.getloadavg()))
     return 0
@@ -117,6 +185,8 @@ def main(argv=None) -> int:
     cut = argv.index('--') if '--' in argv else len(argv)
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('-n', type=int, help='busy processes the job runs at once')
+    ap.add_argument('--short', action='store_true', help=f'it ends within {SHORT_MINUTES} minutes')
+    ap.add_argument('--project', choices=PROJECTS, help='default: from the current folder')
     ap.add_argument('--urgent', metavar='REASON')
     ap.add_argument('--quiet', action='store_true')
     ap.add_argument('--max-load', type=float, default=4.0, help='with --quiet: 1-minute load that counts as quiet')
@@ -136,25 +206,24 @@ def main(argv=None) -> int:
     n = SLOTS if special else args.n or 1
     if not 1 <= n <= SLOTS:
         ap.error(f'-n must be 1 to {SLOTS}; run the job with fewer workers')
+    if n > SHARE and not (special or args.short or outer):
+        ap.error(f'-n above {SHARE} is more than one project may hold; use fewer workers, or --short under {SHORT_MINUTES} minutes')
     if outer and n > int(outer):
         ap.error(f'inside a job that holds {outer} slots; start the outer job with -n {n}')
     if not outer:
         FOLDER.mkdir(parents=True, exist_ok=True)
         start = time.time()
         deadline = time.monotonic() + args.wait * 60 if args.quiet else None
-        what = f'pid {os.getpid()} in {Path.cwd().name}: {" ".join(command)[:120]}'
-        held = [start_urgent(f'{args.urgent} ({what})')] if args.urgent else take(n, deadline)
+        project = args.project or project_of(Path.cwd())
+        what = f'{project} {"short " if args.short else ""}pid {os.getpid()} in {Path.cwd().name}: {" ".join(command)[:120]}'
+        held = [start_urgent(f'{args.urgent} ({what})')] if args.urgent else take(n, project, what, args.short, args.quiet, deadline)
         for handle in held or []:
-            if not args.urgent:
-                handle.truncate(0)
-                handle.write(what)
-            handle.flush()
             os.set_inheritable(handle.fileno(), True)
         ready = bool(held) and (not args.quiet or wait_quiet(args.max_load, deadline))
         load = round(os.getloadavg()[0], 1)
         with open(FOLDER / 'log.jsonl', 'a') as log:
             log.write(json.dumps({'time': int(start), 'waited_s': round(time.time() - start), 'n': 0 if args.urgent else n, 'ran': ready,
-                                  'urgent': args.urgent, 'quiet': args.quiet, 'folder': Path.cwd().name,
+                                  'urgent': args.urgent, 'quiet': args.quiet, 'project': project, 'short': args.short, 'folder': Path.cwd().name,
                                   'load': load}) + '\n')
         if not ready:
             why = f'load {load}, limit {args.max_load:g}, urgent: {urgent_jobs() or "none"}' if held else 'other jobs hold slots'
