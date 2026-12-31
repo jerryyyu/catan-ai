@@ -48,6 +48,7 @@ fresh per call, so a history ending in it folds from scratch, as before.
 """
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import replace
 
 from catan_ai.engine import RESOURCES, freeze
@@ -60,6 +61,7 @@ COSTS = {
     'cityBuilt': {'wheat': 2, 'ore': 3},
     'devCardBought': {'ore': 1, 'wheat': 1, 'sheep': 1},
 }
+NO_DELTAS = ({},) * 4
 SETUP_PHASES = {'setupSettlementPlaced': 'setup_settlement', 'setupRoadPlaced': 'setup_road'}
 
 
@@ -71,10 +73,18 @@ def _name(resource: str) -> str:
     return RESOURCE[resource].value
 
 
+def _exchange(give: dict[str, int], take: dict[str, int]) -> dict[str, int]:
+    return {r: take.get(r, 0) - give.get(r, 0) for r in {**give, **take}}
+
+
 class CountedHistory(PublicHistory):
     """Native-style per-viewer events for seat ``me`` from its filtered OpenHex event stream."""
 
-    public_discards = False   # class default: instances built without ``__init__`` keep the native default
+    # class defaults: instances built without ``__init__`` keep the native default and start unsynced
+    public_discards = False
+    _frozen: list | tuple = ()    # read-only copies of ``events[:len(_frozen)]`` (performance only)
+    _frozen_tuple: tuple = ()
+    _frozen_hand: dict | None = None
 
     def __init__(self, order, board, me: str, *, public_discards: bool = False):
         super().__init__(order, board, dice=True)
@@ -83,7 +93,6 @@ class CountedHistory(PublicHistory):
         self.me = self.seats.engine(me)
         self.counts = [0, 0, 0, 0]
         self.turn = 0
-        self._frozen = []         # read-only copies of ``events[:len(_frozen)]`` (performance only)
 
     # -- event construction -----------------------------------------------------------------------
     def _deltas(self, changes: dict[int, dict[str, int]]) -> list[dict]:
@@ -119,6 +128,47 @@ class CountedHistory(PublicHistory):
         self._apply(deltas)
         last['counts'] = list(self.counts)
 
+    def _discard(self, seat: int, resources: dict[str, int]) -> None:
+        """One event per card. Native default hides another seat's discards; only the count is public."""
+        visible = seat == self.me or self.public_discards
+        for resource, n in sorted(resources.items()):
+            for _ in range(int(n)):
+                entry = dict(seat=seat, action=dict(type='discard'))
+                self.events.append(entry)
+                if not visible:
+                    self.counts[seat] -= 1
+                self._annotate(entry, self._deltas({seat: {resource: -1}}) if visible else None)
+
+    def _steal_deltas(self, seat: int, victim: int, event: dict) -> list[dict] | None:
+        """The stolen card, or None when our seat did not see it (native folds an unseen card proportionally)."""
+        stolen = event['type'] == 'resourceStolen'
+        if self.me in (seat, victim):
+            card = event['resource'] if stolen else None
+            return self._deltas({seat: {card: 1}, victim: {card: -1}} if stolen else {})
+        self.counts[seat] += stolen
+        self.counts[victim] -= stolen
+        return None
+
+    def _changes(self, event: dict, seat: int | None) -> dict[int, dict[str, int]]:
+        """Seat -> public resource changes of one build, purchase, trade or card play."""
+        match event['type']:
+            case 'roadBuilt' | 'settlementBuilt' | 'cityBuilt' | 'devCardBought' as kind:
+                return {seat: _exchange(COSTS[kind], {})}
+            case 'bankTradeExecuted':
+                return {seat: _exchange(event['offering'], event['requesting'])}
+            case 'tradeExecuted':
+                give, take = event['offering'], event['requesting']
+                return {seat: _exchange(give, take), self.seats.engine(event['partner']): _exchange(take, give)}
+            case 'yearOfPlentyPlayed':
+                return {seat: Counter(event['resources'])}
+            case 'monopolyPlayed':
+                resource = event['resource']
+                collected = event.get('collected') or {}   # the reference table omits it when nobody held any
+                return {seat: {resource: sum(int(n) for n in collected.values())},
+                        **{self.seats.engine(color): {resource: -int(n)} for color, n in collected.items()}}
+            case _:
+                return {}
+
     def consume(self, event):
         kind = event['type']
         if kind == 'setupResourcesGranted':
@@ -127,116 +177,44 @@ class CountedHistory(PublicHistory):
         if kind == 'resourcesProduced':
             self._add_to_last({self.seats.engine(c): bundle for c, bundle in event['production'].items()}, 'roll')
             return
+        if kind == 'resourcesDiscarded':
+            self._discard(self.seats.engine(event['player']), event['resources'])
+            return
         if kind == 'turnEnded':
             self.turn = int(event.get('turnNumber', self.turn + 1))
-        if kind == 'resourcesDiscarded':
-            seat = self.seats.engine(event['player'])
-            for resource, n in sorted(event['resources'].items()):
-                for _ in range(int(n)):
-                    entry = dict(seat=seat, action=dict(type='discard'))
-                    self.events.append(entry)
-                    if seat == self.me or self.public_discards:
-                        self._annotate(entry, self._deltas({seat: {resource: -1}}))
-                    else:  # native default hides another seat's discards; only the count is public
-                        self.counts[seat] -= 1
-                        self._annotate(entry, None)
-            return
         start = len(self.events)
         super().consume(event)
         new = self.events[start:]
         if not new:
             return
         seat = self.seats.engine(event['player']) if 'player' in event else None
-        if kind in ('resourceStolen', 'nothingToSteal'):
-            entry, = new
-            victim = self.seats.engine(event['target'])
-            if kind == 'resourceStolen':
-                if self.me in (seat, victim):
-                    resource = event['resource']
-                    self._annotate(entry, self._deltas({seat: {resource: 1}, victim: {resource: -1}}))
-                else:  # unseen card: native folds it proportionally
-                    self.counts[seat] += 1
-                    self.counts[victim] -= 1
-                    self._annotate(entry, None)
-            elif self.me in (seat, victim):
-                self._annotate(entry, self._deltas({}))
-            else:
-                self._annotate(entry, None)
-            return
-        changes = {}
-        if kind in COSTS:
-            changes = {seat: {r: -n for r, n in COSTS[kind].items()}}
-        elif kind == 'bankTradeExecuted':
-            changes = {seat: {**{r: -n for r, n in event['offering'].items()}}}
-            for r, n in event['requesting'].items():
-                changes[seat][r] = changes[seat].get(r, 0) + n
-        elif kind == 'tradeExecuted':
-            partner = self.seats.engine(event['partner'])
-            give, take = event['offering'], event['requesting']
-            changes = {seat: {r: -give.get(r, 0) + take.get(r, 0) for r in {*give, *take}},
-                       partner: {r: give.get(r, 0) - take.get(r, 0) for r in {*give, *take}}}
-        elif kind == 'yearOfPlentyPlayed':
-            bundle = {}
-            for r in event['resources']:
-                bundle[r] = bundle.get(r, 0) + 1
-            changes = {seat: bundle}
-        elif kind == 'monopolyPlayed':
-            resource = event['resource']
-            collected = event.get('collected') or {}   # the reference table omits it when nobody held any
-            changes = {seat: {resource: sum(int(n) for n in collected.values())}}
-            for color, n in collected.items():
-                changes[self.seats.engine(color)] = {resource: -int(n)}
         *before, last = new
+        phase = SETUP_PHASES.get(kind, 'openhex')
         for entry in before:
-            self._annotate(entry, self._deltas({}), SETUP_PHASES.get(kind, 'openhex'))
-        self._annotate(last, self._deltas(changes), SETUP_PHASES.get(kind, 'openhex'))
-
-    def _sync_frozen(self) -> tuple[list, tuple, dict[str, int]]:
-        """Sync read-only event copies, cached tuple, and incremental own-hand totals."""
-        d = self.__dict__
-        frozen = d.get('_frozen')
-        hand = d.get('_frozen_hand')
-        events = self.events
-        me = self.me
-        dirty = False
-        if frozen is None or hand is None or len(events) < len(frozen):
-            frozen = [freeze(event) for event in events]
-            hand = {r.value: 0 for r in RESOURCES}
-            for ev in frozen:
-                deltas = ev.get('resource_deltas')
-                if deltas:
-                    for key, n in deltas[me].items():
-                        hand[key] += n
-            d['_frozen'] = frozen
-            d['_frozen_hand'] = hand
-            dirty = True
+            self._annotate(entry, self._deltas({}), phase)
+        if kind in ('resourceStolen', 'nothingToSteal'):
+            deltas = self._steal_deltas(seat, self.seats.engine(event['target']), event)
         else:
-            if frozen and frozen[-1] != events[len(frozen) - 1]:
-                old_deltas = frozen[-1].get('resource_deltas')
-                if old_deltas:
-                    for key, n in old_deltas[me].items():
-                        hand[key] -= n
-                updated = freeze(events[len(frozen) - 1])
-                frozen[-1] = updated
-                new_deltas = updated.get('resource_deltas')
-                if new_deltas:
-                    for key, n in new_deltas[me].items():
-                        hand[key] += n
-                dirty = True
-            if len(events) > len(frozen):
-                for event in events[len(frozen):]:
-                    fe = freeze(event)
-                    frozen.append(fe)
-                    deltas = fe.get('resource_deltas')
-                    if deltas:
-                        for key, n in deltas[me].items():
-                            hand[key] += n
-                dirty = True
-        cached_tuple = d.get('_frozen_tuple')
-        if dirty or cached_tuple is None:
-            cached_tuple = tuple(frozen)
-            d['_frozen_tuple'] = cached_tuple
-        return frozen, cached_tuple, hand
+            deltas = self._deltas(self._changes(event, seat))
+        self._annotate(last, deltas, phase)
+
+    def _fold_own(self, event: dict, sign: int) -> None:
+        for key, n in (event.get('resource_deltas') or NO_DELTAS)[self.me].items():
+            self._frozen_hand[key] += sign * n
+
+    def _sync_frozen(self) -> None:
+        """Bring the read-only event copies, their tuple and our folded hand up to date with ``events``."""
+        if self._frozen_hand is None or len(self.events) < len(self._frozen):
+            self._frozen, self._frozen_tuple, self._frozen_hand = [], (), {r.value: 0 for r in RESOURCES}
+        frozen = self._frozen
+        amended = bool(frozen) and frozen[-1] != self.events[len(frozen) - 1]
+        if amended:
+            self._fold_own(frozen.pop(), -1)
+        for event in self.events[len(frozen):]:
+            frozen.append(freeze(event))
+            self._fold_own(event, 1)
+        if amended or len(frozen) != len(self._frozen_tuple):
+            self._frozen_tuple = tuple(frozen)
 
     def frozen_events(self) -> list:
         """Read-only copies of ``events``, each made once and reused while its event is unchanged.
@@ -244,18 +222,18 @@ class CountedHistory(PublicHistory):
         Only the last event can still change (``_add_to_last`` amends it; ``consume`` annotates only the
         events it appends), so every copy but the last is final; the last is compared and refrozen if amended.
         """
-        frozen, _, _ = self._sync_frozen()
-        return list(frozen)
+        self._sync_frozen()
+        return list(self._frozen)
 
     def frozen_tuple(self) -> tuple:
         """Cached immutable tuple of read-only event copies (reused across identical views)."""
-        _, cached_tuple, _ = self._sync_frozen()
-        return cached_tuple
+        self._sync_frozen()
+        return self._frozen_tuple
 
     # -- checks -----------------------------------------------------------------------------------
     def own_hand(self) -> dict[str, int]:
-        _, _, hand = self._sync_frozen()
-        return dict(hand)
+        self._sync_frozen()
+        return dict(self._frozen_hand)
 
 
 def reader(fetch, order, board, me: str, *, public_discards: bool = False):
@@ -300,32 +278,32 @@ def counted_events(history: CountedHistory, view) -> tuple[dict, ...]:
     """The counted history for ``view`` (the reconstructed observation), verified against it."""
     sizes = [p.resource_count for p in view.players]
     mine = {r.value: view.players[history.me].resources[r] for r in RESOURCES}
-    if view.phase != 'discard':
-        events_tuple = history.frozen_tuple()
-        counts = events_tuple[-1]['counts'] if events_tuple else [0] * 4
-        if list(counts) != sizes:
-            raise CountingError(f'counted hand sizes {counts} differ from the view {sizes}')
+    if view.phase == 'discard':
+        events, hand = _discard_events(history, view, sizes)
+    else:
+        events = history.frozen_tuple()
         hand = history._frozen_hand
-        if hand != mine:
-            raise CountingError(f'counted own hand {hand} differs from the view {mine}')
-        return events_tuple
+    counts = events[-1]['counts'] if events else [0] * 4
+    if list(counts) != sizes:
+        raise CountingError(f'counted hand sizes {counts} differ from the view {sizes}')
+    if hand != mine:
+        raise CountingError(f'counted own hand {hand} differs from the view {mine}')
+    return events
+
+
+def _discard_events(history: CountedHistory, view, sizes: list[int]) -> tuple[tuple[dict, ...], dict[str, int]]:
+    """(the history at a discard decision with our pending discards appended, our hand folded from it)."""
     events = history.frozen_events()
     # Another debtor's discard the state predates (module docstring): the history at the state ends before it
     while (events and events[-1]['seat'] != history.me and events[-1]['action']['type'] == 'discard'
            and events[-1]['counts'][events[-1]['seat']] < sizes[events[-1]['seat']]):
         events.pop()
-    base = events[-1]['counts'] if events else [0] * 4
-    events += _pending_own_discards(history, view, base)
-    counts = events[-1]['counts'] if events else [0] * 4
-    if list(counts) != sizes:
-        raise CountingError(f'counted hand sizes {counts} differ from the view {sizes}')
+    events += _pending_own_discards(history, view, events[-1]['counts'] if events else [0] * 4)
     hand = {r.value: 0 for r in RESOURCES}
     for event in events:
-        for key, n in (event.get('resource_deltas') or [{}] * 4)[history.me].items():
+        for key, n in (event.get('resource_deltas') or NO_DELTAS)[history.me].items():
             hand[key] += n
-    if hand != mine:
-        raise CountingError(f'counted own hand {hand} differs from the view {mine}')
-    return tuple(events)
+    return tuple(events), hand
 
 
 def public_debts(state: dict, me: str) -> dict[int, int]:

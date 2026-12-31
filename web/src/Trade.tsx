@@ -1,15 +1,18 @@
 import { useState } from 'react';
 import type { Action, State } from './types';
-import { RESOURCES as resources, bundle, clampCount, validOffer } from './tradeLogic';
+import { at, ownPlayer } from './gameView';
+import { RESOURCES as resources, bundle, clampCount, validOffer, type Bundle } from './tradeLogic';
+
+const bundleText = (values: Bundle) => Object.entries(values).map(([r, n]) => `${n} ${r}`).join(', ');
 
 export default function Trade({state, busy, act}: {state: State; busy: boolean; act: (a: Action) => void}) {
-  const self = state.players.find(p => p.resources !== null)!;
+  const self = ownPlayer(state);
   const [recipient, setRecipient] = useState(() => state.players.find(p => p.seat !== self.seat)!.seat);
-  const [give, setGive] = useState<Record<string, number>>({});
-  const [receive, setReceive] = useState<Record<string, number>>({});
+  const [give, setGive] = useState<Bundle>({});
+  const [receive, setReceive] = useState<Bundle>({});
   const valid = validOffer(give, receive);
   return <section>
-    {state.trade_offer && <p>{state.players[state.trade_offer.owner].name} offers {Object.entries(state.trade_offer.give).map(([r,n]) => `${n} ${r}`).join(', ')} for {Object.entries(state.trade_offer.receive).map(([r,n]) => `${n} ${r}`).join(', ')}.</p>}
+    {state.trade_offer && <p>{at(state.players, state.trade_offer.owner).name} offers {bundleText(state.trade_offer.give)} for {bundleText(state.trade_offer.receive)}.</p>}
     {state.legal_actions.map((a,i) => a.type === 'accept_trade' || a.type === 'reject_trade' ? <button key={i} disabled={busy} onClick={() => act(a)}>{a.type === 'accept_trade' ? 'Accept trade' : 'Decline trade'}</button> : null)}
     {state.phase === 'actions' && state.current === self.seat && <details><summary>Offer player trade</summary>
       <label>Partner <select value={recipient} onChange={e => setRecipient(Number(e.target.value))}>{state.players.filter(p => p.seat !== self.seat).map(p => <option key={p.seat} value={p.seat}>{p.name}</option>)}</select></label>
