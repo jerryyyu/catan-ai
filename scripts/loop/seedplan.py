@@ -90,13 +90,6 @@ def assign(plan: dict, cycle: int, *, train_games: int, test_games: int, dev_see
     }
 
 
-def owner_cycle(plan: dict, seed: int) -> int | None:
-    if not plan['range_first'] <= seed <= plan['range_last']:
-        return None
-    k = (seed - plan['range_first']) // plan['cycle_stride'] + 1
-    return k if k <= plan['max_cycles'] else None
-
-
 def intrusions(plan: dict, intervals) -> list[tuple[int, int, str]]:
     """Declared intervals (first, last, source basename) that overlap the reservation illegitimately.
 
