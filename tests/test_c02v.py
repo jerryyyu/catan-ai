@@ -1,11 +1,4 @@
-"""Cycle-2 value retrain c02v (experiments/valtargets/c02v.json) and its confirmation screen (experiments/c02v-gs-confirm.json).
-
-* c02v: c01vm warm-started (trunk, win head and, via ``aux_init``, the auxiliary heads), c01vm's roots unchanged plus the two
-  pinned R20 host roots of value-data-r20-500k (#632, byte-identical copy), selection on the R20 roots, c01vm's recipe;
-* value_stream's descriptive receipts: row shares after the masks per lineup / seat type and validation strata per lineup
-  for the init net and the trained net (Codex audit asks a, b); F1's ordinary / override decision strata (ask c);
-* the screen: one arm, Release 21's seat on value-c02v vs on c01vm (amended from Release 20's before any game), LCB > 0 at one-sided alpha .05, fresh seeds
-  27,000,000+, power 0.8 at +0.7 pp, sigma .248; pending its pin-fill until the export exists."""
+"""The warm-start of auxiliary heads and the descriptive receipts of ``value_stream``, on the c02v retrain."""
 import json
 from pathlib import Path
 

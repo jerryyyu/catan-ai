@@ -19,7 +19,7 @@ holder, robber hex, deck composition and winner, and at the end on the winner. A
 way raises ``NativeReplayError``; the producer refuses the whole run (fail closed) and ``--audit`` measures the
 fraction without writing rows.
 
-Rows mirror ``direct_shards._walk`` at ``point=end_turn``: at each seat's real ``end_turn`` (first per (turn, seat)),
+Rows follow the ``point=end_turn`` rule: at each seat's real ``end_turn`` (first per (turn, seat)),
 counter ``k``, a row when ``k % stride == seed % stride`` (catanrl seed); features
 ``encode(view, world)`` with ``view = Observation.for_policy(game, seat, policy)`` (the actor-filtered native
 observation with the native history) and ``world`` the declared policy's ``_world`` (``UnifiedPlanner._world``,

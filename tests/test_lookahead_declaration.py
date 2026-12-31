@@ -1,4 +1,4 @@
-"""The look-ahead screens: their arms, size and routing. Needs no weights and no library."""
+"""The look-ahead screens declare the setting the seat plays. Needs no weights and no library."""
 import json
 from pathlib import Path
 

@@ -12,7 +12,7 @@ producer: no corpus is stored first and read back by a later pass (#88), and no 
 
 Hidden information: none beyond the native rows. ``Observation.for_policy`` is the actor-filtered native view (own hand
 and development cards; opponents' hand sizes, public play and the native public history; steals and discards private,
-drawn cards private, executed trades public), the same function the T14 producer (``direct_shards._walk``) and the
+drawn cards private, executed trades public), the same function the T14 producer and the
 catanrl root use. The native ``Game`` holds every hand only because the lockstep check needs it; no encoder input reads
 it except through that view.
 

@@ -1,6 +1,6 @@
 """PV search v2: the served search proposes, a learned afterstate value decides.
 
-Shared by the data generator (``scripts/pv2_data.py``) and the bot, so training
+Shared by the data generators and the bot, so training
 and play see the same candidates and the same features (model audit fix 1/4):
 
 - ``candidate_sequences``: "end the turn now" plus, for each first move the served

@@ -15,6 +15,8 @@ from catan_ai import devcard_planner as dc
 from catan_ai.engine import Game, Resource
 from catan_ai.observation import Observation
 
+pytestmark = pytest.mark.usefixtures('fitted')
+
 DECLS = {arm: ROOT / 'experiments' / f'devcard-{arm}-dev.json' for arm in ('d1', 'd2', 'd12')}
 R13 = 'planner_hybrid_158k'
 

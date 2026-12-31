@@ -1,8 +1,4 @@
-"""The OpenHex switches composed onto the served P1 (``planner_pv2_tiles_va_p1_oh*``, experiments/openhex-p1-et-dev.json):
-pure composition (switches off = P1 action for action; P1's setup settlements kept with E and T on), the same
-constants as on T9, the predeclared DEV and its admission sealing the P1 placement net.
-
-Game tests need NumPy and the local T9 and P1 weights (``checkpoints/value_tiles_va_{t9,p1}.npz``, never committed)."""
+"""Arena admission seals the placement net of each seat that carries one. Needs NumPy and the local T9 and P1 weights."""
 from pathlib import Path
 
 import pytest

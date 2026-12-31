@@ -1,9 +1,4 @@
-"""OpenHex setup rows (scripts/openhex_setup_rows.py; experiments/openhex-setup-rows-v1.json): P1-encoded setup
-afterstates with the right labels on the fixture replays, the shared game split with openhex-rows-v1, and the shards.
-
-Everything that folds skips when ``runs/external/openhex`` is absent (``scripts/openhex_build.py``); the shard
-tests also need NumPy.
-"""
+"""The archive split is by game: a test game never trains."""
 import json
 from pathlib import Path
 

@@ -1,9 +1,13 @@
 from copy import deepcopy
 from dataclasses import replace
 
+import pytest
+
 from catan_ai.bots import make_policy
 from catan_ai.engine import Game, Resource
 from catan_ai.observation import Observation, PlayerView
+
+pytestmark = pytest.mark.usefixtures('fitted')
 
 
 def api_reference(game, seat):

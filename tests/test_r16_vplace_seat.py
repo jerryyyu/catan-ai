@@ -1,11 +1,5 @@
-"""Release 16 + value-net placement (``scripts/value_placement.py``; seat ``value_swap_seat.make_r16_vplace_seat``).
-
-* routing: the seat resolves to (t15c, the vplace base) for float32 qualification and attestation;
-* the built planner is the Release 16 planner with ``ValuePlacementMixin`` in front and nothing else changed;
-* the in-place P1 rows equal the copied-and-applied afterstate rows (exact), and every pick is legal over 100 seeds;
-* decisions are deterministic and read no hidden information (redealt deck and hands leave every pick unchanged);
-* after setup the seat is Release 16 move for move; arm off it is Release 16 everywhere (native and arena);
-* arm on, arena games are healthy (0 rejected actions) and the seat counts strictly with 0 fallbacks."""
+"""Value-net placement (``scripts/value_placement.py``): the declared constants, and in-place rows that equal the
+copied-and-applied afterstates, with a legal pick, over 100 seeds."""
 import copy
 import random
 from types import SimpleNamespace

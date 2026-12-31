@@ -1,5 +1,4 @@
-"""P1OH declaration and gate wiring (experiments/placement-oh.json, scripts/placement_oh_gate.py): the declaration
-binds its roots, arms and the P1 init digest; the gate compares every arm with P1 on the same rows."""
+"""``value_arms.check_roots`` binds each root to its data declaration, on experiments/placement-oh.json."""
 import json
 from pathlib import Path
 

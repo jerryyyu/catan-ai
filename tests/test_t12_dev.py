@@ -1,5 +1,4 @@
-"""T12 DEV screen (experiments/t12-dev.json): pinned DEV arms, never served, T9 parity, power and multiplicity."""
-import hashlib
+"""The T12 self screens: bound pins, power and multiplicity."""
 import json
 from pathlib import Path
 
@@ -9,34 +8,6 @@ np = pytest.importorskip('numpy')
 
 ROOT = Path(__file__).resolve().parents[1]
 ARMS = ('t12a', 't12b', 't12s')
-
-
-def _sha(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
-
-
-@pytest.fixture
-def active_binding(tmp_path, monkeypatch):
-    """A backend-appropriate served economic binding (Codex HOLD on #117 @6c9f85a): under Python the committed
-    checkpoint; under Cython a temporary parity-bound copy (committed weights, active source) with its bind
-    receipt, selected explicitly, so the bare native pytest job needs no launcher-written local bind."""
-    from catan_ai.engine import BACKEND
-    monkeypatch.delenv('CATAN_PARAMETER_MODEL', raising=False)
-    if BACKEND != 'cython':
-        return None
-    from catan_ai import local_checkpoint
-    from catan_ai.experiments import source_files
-    from catan_ai.parameter_planner import SERVED_CHECKPOINT
-    raw = Path(SERVED_CHECKPOINT).read_bytes()
-    data = dict(json.loads(raw), source=source_files())
-    path = tmp_path / 'planner_parameter.cython.json'
-    path.write_text(json.dumps(data))
-    path.with_suffix('.receipt.json').write_text(json.dumps({
-        'python_checkpoint_sha256': hashlib.sha256(raw).hexdigest(), 'checkpoint_sha256': _sha(path),
-        'weights_identical': True, 'checkpoint': str(path)}))
-    monkeypatch.setattr(local_checkpoint, 'CYTHON_PARAMETER_CHECKPOINT', path)
-    monkeypatch.setenv('CATAN_PARAMETER_MODEL', str(path))
-    return path
 
 
 BOUND_PINS = {  # bound 2026-12-11 before any game (PR #122): pt_sha256 = each arm's value-t12-v1 train receipt

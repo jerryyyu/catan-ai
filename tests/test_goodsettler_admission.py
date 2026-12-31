@@ -1,13 +1,4 @@
-"""The GoodSettler-table screen of t18 (experiments/gs-table-t18.json).
-
-* the declaration: arm A (R16-VP + TO with t18, gated), arm B (t17w, reported) and the control (t15c) are one seat
-  factory, ``value_swap_seat.make_r16_vp_to_seat``, with three pinned stems, each against three GoodSettler seats;
-  one gate (family of one), B and A - B reported; the fallback base under the #476 launch condition is declared;
-* binding: t17w carries #467's pins, t18 its export pins; the committed metas name the pinned bytes;
-* seeds are fresh in this tree and outside the avoided ranges; power matches the arena's check;
-* routing: every arm seat is qualified and attested through value_swap_seat on the stacked base (float32);
-* the swapped net drives the vplace rollouts, the trade offers and the trade answers, not only plan scoring, and the
-  P1 setup net is unchanged (local weights)."""
+"""GoodSettler seats run only as their pinned worker: source, weights, torch and thread drift are all refused."""
 import json
 from pathlib import Path
 

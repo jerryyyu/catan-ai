@@ -1,4 +1,4 @@
-"""OH2 (experiments/value-oh2{s,b}.json): oh1a's OpenHex fine-tune recipe on the T12 nets, each gated vs its own init."""
+"""A six-layer net warm-starts exactly as it was saved."""
 import json
 from pathlib import Path
 

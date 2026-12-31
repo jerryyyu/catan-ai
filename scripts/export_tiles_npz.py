@@ -18,7 +18,7 @@ refusal or a failed validation leaves any existing files untouched.
         --pt checkpoints/value_tiles_v1.pt --npz checkpoints/value_tiles_v1.npz \
         --meta checkpoints/value_tiles_v1.meta.json
 
-A checkpoint derived by ``scripts/tiles_margin.py win`` (trunk + win head of a tiles_margin
+A derived checkpoint (trunk + win head of a tiles_margin
 model, margin head dropped) is an ordinary ``tiles`` checkpoint plus ``derived_from``;
 the meta then carries ``derived_from`` and ``--source-run`` names its run.
 """

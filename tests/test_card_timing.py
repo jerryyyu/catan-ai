@@ -4,6 +4,8 @@ from catan_ai.bots import make_policy
 from catan_ai.engine import Game
 from catan_ai.observation import Observation
 
+pytestmark = pytest.mark.usefixtures('fitted')
+
 
 @pytest.mark.parametrize('card', ['year_of_plenty', 'monopoly', 'road_building'])
 def test_economic_card_is_retained_until_after_production(card):

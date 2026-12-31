@@ -1,8 +1,12 @@
 
+import pytest
+
 from catan_ai.bots import make_policy
 from catan_ai.engine import Game, IllegalAction
 from catan_ai.observation import Observation
 from catan_ai.sim import play_game
+
+pytestmark = pytest.mark.usefixtures('fitted')
 
 
 def advance_to_actions(seed=1604000):

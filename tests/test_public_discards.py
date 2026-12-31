@@ -20,6 +20,7 @@ from catan_ai.card_planner import resource_estimates
 from catan_ai.engine import Game, Resource, RESOURCES
 from catan_ai.sim import play_game
 
+pytestmark = pytest.mark.usefixtures('fitted')
 ROOT = Path(__file__).resolve().parents[1]
 
 # Two seeded games of a history-reading lineup, hashed over every viewer's public state (events included) and
@@ -178,7 +179,7 @@ def test_flag_off_replays_pre_flag_games():
     assert (off.winner, off.turns, off.points) == (default.winner, default.turns, default.points)
 
 
-def test_public_discards_python_cython_parity():
+def test_public_discards_python_cython_parity(engine_env):
     if not (ROOT / 'src/catan_ai/_native_manifest.json').exists():
         if os.environ.get('CATAN_ENGINE') == 'cython':
             pytest.fail('compiled test job requires native build')
@@ -187,7 +188,7 @@ def test_public_discards_python_cython_parity():
     out = {}
     for backend in ('python', 'cython'):
         run = subprocess.run([sys.executable, '-c', code + 'from catan_ai.engine import BACKEND; print(BACKEND)'],
-                             env={**os.environ, 'CATAN_ENGINE': backend}, capture_output=True, text=True)
+                             env=engine_env(backend), capture_output=True, text=True)
         assert run.returncode == 0, run.stderr
         out[backend], used = run.stdout.strip().splitlines()
         assert used == backend

@@ -39,7 +39,8 @@ The mixed matchup also needs the local CatanRL tight-batch installation
 verified by [catanrl.py](catanrl.py). For self-play alone append
 `--matchup goodsettler-x4` to the arena command. The report expects both
 complete lineups. Use fresh output directories. The commands reproduce
-the declared blocks for verification only.
+the declared blocks for verification only. The two report scripts were removed
+after the result was sealed; run them at the revision the receipt names.
 
 ```sh
 cfg=experiments/goodsettler-legality-uniform-v1.json

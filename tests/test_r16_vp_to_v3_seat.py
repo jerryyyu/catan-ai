@@ -1,13 +1,4 @@
-"""R16-VP + TO on the encoder-v3 value net t16v3 (seat ``value_swap_seat.make_r16_vp_to_v3_seat``;
-experiments/v3-on-vpto-dev.json).
-
-* routing: the factory is ``make_r16_vp_to_seat``'s stacked base on a ``PINS_V3`` stem and refuses a v2 stem;
-* every value call goes through v3 (spy over a native game): plan scoring, trade answers, TO offers and the vplace
-  end-of-setup scores all reach the t16v3 net on 1,797-wide rows; only the P1 placement net reads v2 rows;
-* the TO offer batches score each seat's rows under ``seat_rows(seat)`` (a v2 net keeps the one-batch path);
-* swapped back (a v3 net that is t15c zero-extended) the seat plays the VP+TO game move for move;
-* deterministic; the placement, offer and v3 belief features read no hidden information (redealt deck, hands and
-  development cards); in the arena it is healthy (0 rejected actions) and counts strictly with 0 fallbacks."""
+"""Offer probabilities on an encoder-v3 net score each seat's rows from that seat's own perspective."""
 from contextlib import contextmanager
 from types import SimpleNamespace
 

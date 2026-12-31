@@ -1,8 +1,4 @@
-"""OpenHex-tuned T9 (src/catan_ai/openhex_tuned.py): switch isolation, equality with T9 when every switch is
-off, acceptance-weighted offers, expansion, the clone accept head and the hidden-information boundary.
-
-Game tests need NumPy and the local T9 weights (``checkpoints/value_tiles_va_t9.npz``, never committed); the
-accept-head tests also need the daddy-o clone (``runs/openhex-clone-v1/daddy-o/clone.npz``, local)."""
+"""The OpenHex switches' pure helpers (src/catan_ai/openhex_tuned.py)."""
 from copy import deepcopy
 from pathlib import Path
 

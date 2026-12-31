@@ -6,6 +6,8 @@ from catan_ai.bots import make_policy
 from catan_ai.engine import Game, Resource
 from catan_ai.observation import Observation
 
+pytestmark = pytest.mark.usefixtures('fitted')
+
 
 def test_planner_executes_a_winning_trade_then_city():
     game = Game.new(['a', 'b', 'c', 'd'], 1419001)
