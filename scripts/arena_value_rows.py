@@ -42,7 +42,6 @@ import argparse
 import concurrent.futures
 import gzip
 import hashlib
-import importlib
 import json
 import multiprocessing
 import os
@@ -52,9 +51,9 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-for _p in (ROOT, ROOT / 'src', ROOT / 'scripts'):
-    if str(_p) not in sys.path:
-        sys.path.insert(0, str(_p))
+sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
+
+
 
 PRODUCER = 'scripts/arena_value_rows.py'
 DONE_KIND = 'arena-native-value-shards-v1'
@@ -176,13 +175,9 @@ def lineup(cfg, seed, index):
 
 def seat(*, client, color, seed, arg):
     """Arena plugin: switch the reference event stream on, then return the declared seat ``arg`` (a plugin spec)."""
-    from tools.openhex.arena import parse_seat
+    from tools.openhex.arena import plugin_participant
     client.enable_events()
-    spec = parse_seat(arg)
-    if spec['kind'] != 'plugin':
-        raise ValueError(f'{arg}: the producer seats only plugin specs')
-    factory = getattr(importlib.import_module(spec['module']), spec['factory'])
-    return factory(client=client, color=color, seed=seed, arg=spec['arg'])
+    return plugin_participant(arg, client=client, color=color, seed=seed)
 
 
 def replay_from_table(table, seed, labels_by_position):
@@ -208,7 +203,7 @@ _WORLD = {}
 
 def play(task):
     """Play one declared game and return its rows (or its skip reason); NativeReplayError propagates (fail closed)."""
-    from catanrl_value_rows import game_rows, policy_world
+    from scripts.catanrl_value_rows import game_rows, policy_world
     from tools.openhex.arena import play_game
     seed, index, cfg = task
     if 'w' not in _WORLD:
@@ -270,7 +265,7 @@ def external_identity(cfg):
     """The catanrl seat's pinned identity (as ``arena.run_matchup`` records it)."""
     from tools.openhex import catanrl
     from tools.openhex.arena import parse_seat
-    arg = parse_seat(cfg['seats']['catanrl'])['arg']
+    arg = parse_seat(cfg['seats']['catanrl']).arg
     probed = catanrl.probe(arg)
     if catanrl.identity(ROOT / 'runs/external/catanrl', arg) != probed:
         raise ValueError('catanrl identity differs from its probe')
@@ -309,9 +304,9 @@ def measure_seeds(cfg, games):
 def run(cfg, out, workers, *, measure=None):
     seeds = None if measure is None else measure_seeds(cfg, measure)   # refuse before any import, gate or worker
     import numpy as np
-    from artifact_guard import producer_provenance
+    from scripts.artifact_guard import producer_provenance
     from catan_ai.engine import BACKEND
-    from openhex_replay_rows import write_shard
+    from scripts.openhex_replay_rows import write_shard
     from scripts.openhex_build import verify
     from tools.openhex.arena import source_revision
     gate = None if seeds else check_gate(cfg)
@@ -368,7 +363,7 @@ def run(cfg, out, workers, *, measure=None):
             os.environ['PYTHONHASHSEED'] = previous
     if source_revision() != source or external_identity(cfg) != catanrl_identity:
         raise ValueError('the producer or the catanrl seat changed during generation')
-    from train_value_v2 import DATA_KEYS   # value_arms.check_roots compares these with the declaration
+    from scripts.train_value_v2 import DATA_KEYS   # value_arms.check_roots compares these with the declaration
     keys = (*DATA_KEYS, 'max_actions', 'lineups', 'lineup_cycle', 'seats', 'world_policy')
     done = {'kind': DONE_KIND, 'config': {k: cfg.get(k) for k in keys}, 'declaration': cfg, 'gate': gate,
             'tiles': tiles, 'catanrl': catanrl_identity, 'openhex': engine, 'shards': written, 'rows': counts['rows'],

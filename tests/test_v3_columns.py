@@ -2,15 +2,13 @@
 bit-identical to ``encoding_v3.extend`` of the full-precision v2 row with ``encoding_v3.context(view)`` (what
 ``value_rows_v3`` writes), on real end-of-turn positions; also inside ``value_arms --stream`` for a v3 arm."""
 import random
-import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
 np = pytest.importorskip('numpy')
-pytest.importorskip('encoding_v3')
+pytest.importorskip('scripts.encoding_v3')
 
 HISTORY_CARDS = ('monopoly', 'year_of_plenty', 'road_building')
 DEV_CARDS = ('victory_point', 'knight', 'monopoly', 'year_of_plenty', 'road_building')
@@ -57,8 +55,8 @@ def _positions(seed, games=4):
 
 
 def test_v3_rows_from_context_columns_are_bit_identical_to_encoding_v3():
-    import encoding_v3
-    import v3_columns
+    from scripts import encoding_v3
+    from scripts import v3_columns
     pos = _positions(31)
     assert len(pos) > 200
     x2 = np.asarray([p[0] for p in pos])
@@ -74,7 +72,7 @@ def test_v3_rows_from_context_columns_are_bit_identical_to_encoding_v3():
 
 
 def test_vectorized_contexts_equal_the_per_context_reference_on_random_contexts():
-    import v3_columns
+    from scripts import v3_columns
     x2 = np.asarray([p[0] for p in _positions(57, games=2)]).astype(np.float16)
     rng = np.random.default_rng(3)
     ctx = np.zeros((len(x2), 19), np.uint8)
@@ -88,7 +86,7 @@ def test_vectorized_contexts_equal_the_per_context_reference_on_random_contexts(
 
 
 def test_bad_context_refuses():
-    import v3_columns
+    from scripts import v3_columns
     with pytest.raises(ValueError):
         v3_columns.extend_columns(np.zeros((2, 1324), np.float16), np.zeros((2, 18), np.uint8))
     with pytest.raises(ValueError):
@@ -99,10 +97,10 @@ def test_a_v3_arm_streams_producer_rows_and_warm_starts_from_v3_init(tmp_path):
     torch = pytest.importorskip('torch')
     import importlib.util
     import json
-    import row_stream as rs
-    import v3_columns
-    import value_arms as va
-    import value_stream as vs
+    from scripts import row_stream as rs
+    from scripts import v3_columns
+    from scripts import value_arms as va
+    from scripts import value_stream as vs
     spec = importlib.util.spec_from_file_location('tvs', ROOT / 'tests' / 'test_value_stream.py')
     tvs = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tvs)
@@ -133,9 +131,9 @@ def test_a_v3_arm_streams_producer_rows_and_warm_starts_from_v3_init(tmp_path):
 def test_search_head_on_a_v3_trunk_rebuilds_v3_afterstates_from_record_contexts(tmp_path):
     pytest.importorskip('torch')
     import json
-    import search_head as sh
-    import stream_synth
-    import value_arms as va
+    from scripts import search_head as sh
+    from tests import stream_synth
+    from scripts import value_arms as va
     dirs, decl = stream_synth.write_root(tmp_path / 'runs', 'gen', train_games=9, test_games=3, shard_games=3,
                                          rows_per_game=8, seed=5, lo=7000,
                                          search={'decisions_per_game': 3, 'plans_per_decision': 4, 'v3': True})
@@ -150,7 +148,7 @@ def test_search_head_on_a_v3_trunk_rebuilds_v3_afterstates_from_record_contexts(
     trunk = sh.Trunk(__import__('torch'), tmp_path / 'value', 'cpu')
     a = sh.read_search_shard(sh.SearchRoot(dirs[0]), (0, 'train-0000'), 'train', with_lines=True)
     rows = trunk.rows(a)
-    import encoding_v3
+    from scripts import encoding_v3
     ctx = encoding_v3.Context(**{k: sh._tuples(v) for k, v in stream_synth.V3_CONTEXT.items()})
     ref = np.asarray(encoding_v3.extend(a['x'], ctx), np.float64).astype(np.float16)
     assert trunk.encoder == 'v3' and np.array_equal(rows.view(np.uint16), ref.view(np.uint16))

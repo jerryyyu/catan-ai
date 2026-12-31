@@ -61,9 +61,9 @@ import zipfile
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
-for _p in (ROOT, ROOT / 'src', ROOT / 'scripts'):
-    if str(_p) not in sys.path:
-        sys.path.insert(0, str(_p))
+sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
+
+
 
 SCHEMA = 'catan-value-decision-gate-v1'
 TYPES = ('end_turn', 'build_road', 'build_settlement', 'build_city', 'buy_development', 'play_development',
@@ -107,7 +107,7 @@ def plan_specs(record, row_plan, row_weight):
 
 def served_scores(record, specs, logits):
     """(raw, served) per plan under one net's row logits (``search_record.plan_value`` + recorded adjustments)."""
-    from search_record import plan_value
+    from scripts.search_record import plan_value
     use_prior = record.get('prior_source') == 'search'
     raw, final = [], []
     for plan, (spec, steal) in zip(record['plans'], specs):
@@ -227,7 +227,7 @@ _W = {}
 def _nets(a, b, dtype):
     key = (a, b, dtype)
     if _W.get('key') != key:
-        from tiles_value_v3 import load_tiles_value_net_v3
+        from scripts.tiles_value_v3 import load_tiles_value_net_v3
         _W.clear()
         _W.update(key=key, a=load_tiles_value_net_v3(a, dtype=dtype),
                   b=load_tiles_value_net_v3(b, dtype=dtype) if b != a else None)
@@ -235,7 +235,7 @@ def _nets(a, b, dtype):
 
 
 def _shard(root_path, key, split):
-    import search_head as sh
+    from scripts import search_head as sh
     ck = (root_path, tuple(key), split)
     if _W.get('shard_key') != ck:
         _W.pop('shard', None)
@@ -261,8 +261,8 @@ def _shard(root_path, key, split):
 
 def run_task(task):
     """One (root, shard, game block): the comparison rows of its contested plan decisions, in record order."""
-    from encoding_v3 import Context, extend
-    from search_head import _tuples
+    from scripts.encoding_v3 import Context, extend
+    from scripts.search_head import _tuples
     root_path, key, split, lo, hi, a, b, dtype, rev = task
     check_revision(rev)
     net_a, net_b = _nets(a, b, dtype)
@@ -298,7 +298,7 @@ def tasks_of(roots, split, shards, max_shards, games_per_task, a, b, dtype, rev=
     """Tasks for the selected shards. Refuses a repeated root, an explicit stem that no root holds, and any two
     selected shards whose game ranges overlap (a repeated or overlapping selection would overweight games; a missing
     stem would silently shrink the study). Equal stems in distinct roots with disjoint seed blocks are fine."""
-    import search_head as sh
+    from scripts import search_head as sh
     resolved = [str(Path(p).resolve()) for p in roots]
     if len(set(resolved)) != len(resolved):
         raise ValueError(f'duplicate root in {roots}')
@@ -328,7 +328,7 @@ def tasks_of(roots, split, shards, max_shards, games_per_task, a, b, dtype, rev=
 
 
 def lineup_names(roots):
-    import search_head as sh
+    from scripts import search_head as sh
     names = None
     for path in roots:
         got = list(sh.SearchRoot(Path(path)).done[0]['config'].get('lineups') or {})
@@ -485,7 +485,7 @@ def net_record(stem):
 def kernel_record(stem, dtype):
     """Which forward scored the rows (NumPy or the native accel; set by the environment, e.g. CATAN_TILES_ACCEL):
     compare reports only across runs with the same kernel."""
-    from tiles_value_v3 import load_tiles_value_net_v3
+    from scripts.tiles_value_v3 import load_tiles_value_net_v3
     net = load_tiles_value_net_v3(stem, dtype=dtype)
     native = getattr(net, '_native_engine', None) is not None
     return {'dtype': net.dtype_name, 'native': native,

@@ -7,19 +7,16 @@ fixture archive through the pinned reference engine and skips when ``runs/extern
 """
 import copy
 import json
-import sys
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-for p in (ROOT, ROOT / 'scripts'):
-    sys.path.insert(0, str(p))
 
-import tools.openhex.board as ob  # noqa: E402
-from catan_ai.engine import DESERT, Resource  # noqa: E402
-from tools.openhex.client import REFERENCE  # noqa: E402
+import tools.openhex.board as ob
+from catan_ai.engine import DESERT, Resource
+from tools.openhex.client import REFERENCE
 
 HAVE_REFERENCE = (REFERENCE / 'openhex' / 'engine.py').exists()
 FIXTURE = json.loads((ROOT / 'tests' / 'fixtures' / 'openhex' / 'standard_board.json').read_text())['board']
@@ -109,7 +106,7 @@ def test_coast_edges_equals_uncached_derivation_on_every_symmetry():
 
 @pytest.mark.skipif(not HAVE_REFERENCE, reason='runs/external/openhex absent (scripts/openhex_build.py)')
 def test_reconstruct_seat_views_identical_with_and_without_cache(monkeypatch):
-    import openhex_replay_rows as ohr
+    from scripts import openhex_replay_rows as ohr
     from tools.openhex.state import reconstruct
 
     def views(gid):

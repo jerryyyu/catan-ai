@@ -18,11 +18,10 @@ import sys
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
 np = pytest.importorskip('numpy')
 torch = pytest.importorskip('torch')
 
-from loop import fake, render, runner  # noqa: E402
+from scripts.loop import fake, render, runner
 
 TAG = 'loop-c01'
 EXPECT = {   # stage/step -> the script the rendered argv must run
@@ -130,13 +129,13 @@ def _jobs(tree, plan, params, runs):
 
 def test_every_rendered_c01_command_reaches_its_boundary(rendered, monkeypatch):
     tree, plan, params, runs, seals = rendered
-    import prepare_screen_clone
-    import row_stream as rs
-    import screen_launch
-    import search_head
-    import value_arms
-    import value_stream_gate
-    import value_v3_gate
+    from scripts import prepare_screen_clone
+    from scripts import row_stream as rs
+    from scripts import screen_launch
+    from scripts import search_head
+    from scripts import value_arms
+    from scripts import value_stream_gate
+    from scripts import value_v3_gate
     real_bind = rs.bind_roots
 
     def bind(cfg, where, names, pins):
@@ -226,7 +225,7 @@ def test_value_training_reads_the_cycle_seed_and_declared_recipe(rendered):
 
 
 def test_conflicting_seed_sources_refuse(rendered):
-    from loop.common import LoopError
+    from scripts.loop.common import LoopError
     tree, _, params, _, _ = rendered
     for key in ('recipe', 'head_recipe'):
         bad = json.loads(json.dumps(params))
@@ -253,7 +252,7 @@ def test_dev_preparation_takes_goodsettler_from_the_artifact_source(rendered, mo
     (no GoodSettler), then the pins clone --from it for DEV, whose accel GoodSettler home and qualified build must come
     --externals-from the artifact source; both rendered prepare commands run through the real prepare()."""
     import hashlib
-    import prepare_screen_clone as psc
+    from scripts import prepare_screen_clone as psc
     tree, plan, params, runs, _ = rendered
     dev_path = tree / render.out_name(1, 'dev')
     dev = json.loads(dev_path.read_text())

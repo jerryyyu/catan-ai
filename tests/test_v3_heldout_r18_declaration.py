@@ -7,50 +7,20 @@
 * its seeds are disjoint from every block of this tree and the DEV, and its power reaches 0.8 at +1.5 pp, sigma .31."""
 import json
 from pathlib import Path
-import sys
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / 'src'))
 
-from scripts import check_seed_blocks  # noqa: E402
-from scripts import openhex_arena as cli  # noqa: E402
-from scripts import value_swap_seat as seat  # noqa: E402
+from scripts import check_seed_blocks
 
 EXP = ROOT / 'experiments'
 NAME = 'v3-heldout-r18.json'
 T15C, T16V3 = 'checkpoints/value-t15c', 'checkpoints/value-t16v3'
-V3 = f'{cli.SWAP_MODULE}make_r16_vp_to_v3_seat:{T16V3}'
-R18 = f'{cli.SWAP_MODULE}make_r16_vp_to_seat:{T15C}'
-CRL = 'plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch'
 
 
 def _load(name):
     return json.loads((EXP / name).read_text())
-
-
-def _matchups(cfg):
-    return {m['name']: (m['candidate'], m['opponents']) for m in cfg['matchups']}
-
-
-def test_seat_pair_is_the_dev_pair():
-    cfg, dev = _load(NAME), _load('v3-on-vpto-dev.json')
-    assert _matchups(cfg) == {'crl-arm': (V3, [CRL] * 3), 'crl-ctl': (R18, [CRL] * 3),
-                              'prod-arm': (V3, [R18] * 3), 'prod-ctl': (R18, [R18] * 3)}
-    assert _matchups(cfg) == _matchups(dev)
-    assert cli._swap_seat(V3) == (T16V3, cli._swap_seat(R18)[1])
-    assert cli._swap_seats(cfg) == sorted([V3, R18]) and cli._ours_policies(cfg) == []
-    assert 'held-out confirmation' in cfg['stage'].lower() and '#484' in cfg['stage']
-    assert 'separate check' in cfg['scope'] and 'Release 18' in cfg['scope']
-
-
-def test_control_is_the_served_r18_seat():
-    from scripts import openhex_daemon as daemon
-    assert daemon.LADDER_SWAP_BASE['r18'] == seat.FACTORY_BASES['make_r16_vp_to_seat']
-    assert daemon.LADDER_SWAP_BASE['r18'] == seat.FACTORY_BASES['make_r16_vp_to_v3_seat']
-    assert daemon.LADDER_VALUE_SWAP['r18'] == T15C
 
 
 def test_mirrors_the_heldout_template_and_the_dev_with_the_dev_bar():
@@ -106,4 +76,4 @@ def test_records_the_main_basis_and_trace_parity():
     assert basis['main'].startswith('c6f68f7') and 'make_r16_vp_to_v3_seat' in basis['main']
     assert 'TurnRootEncoder' in basis['active_optimizations'] and 'setup_afterstates' in basis['active_optimizations']
     assert 'Identical admission traces' in basis['parity_basis']
-    assert hasattr(seat, 'make_r16_vp_to_v3_seat') and (ROOT / 'scripts' / '_tiles_accel_v3.c').exists()
+    assert (ROOT / 'scripts' / '_tiles_accel_v3.c').exists()

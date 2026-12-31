@@ -1,14 +1,12 @@
 import ctypes as ct
 from pathlib import Path
 import shutil
-import sys
 
 import numpy as np
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tools.openhex.catanrl_residual import build, verify  # noqa: E402
+from tools.openhex.catanrl_residual import build, verify
 
 
 @pytest.mark.skipif(not shutil.which('c++'), reason='native residual tests need a C++ compiler')

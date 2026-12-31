@@ -10,12 +10,6 @@ a turn must look different, or "my turn is over" and "I can still build" are the
 from __future__ import annotations
 
 from functools import lru_cache
-from pathlib import Path
-import sys
-
-HERE = Path(__file__).resolve().parent
-if str(HERE) not in sys.path:
-    sys.path.insert(0, str(HERE))
 
 END, ACT, WAIT = ('actions',), ('actions', 'trade_response'), ()
 
@@ -23,7 +17,7 @@ END, ACT, WAIT = ('actions',), ('actions', 'trade_response'), ()
 @lru_cache(maxsize=1)
 def columns():
     """(phase columns by name, pending-offer columns, one slice) of an encoder-v3 row."""
-    import encoding_v3 as ev3
+    from scripts import encoding_v3 as ev3
     at = ev3.XG0
     return ({p: at + ev3.G_PHASE + i for i, p in enumerate(ev3.PHASES)},
             slice(at + ev3.G_PROPOSER, at + ev3.G_WANT + 5))

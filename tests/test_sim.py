@@ -1,4 +1,4 @@
-from catan_ai.experiments import run, wilson
+from catan_ai.experiments import run
 from catan_ai.sim import play_game
 
 
@@ -21,6 +21,3 @@ def test_experiment_rotates_candidate_through_every_seat():
     assert result["summary"]["scheduled"] == 4
 
 
-def test_wilson_interval_contains_observed_rate():
-    low, high = wilson(60, 100)
-    assert low < 0.6 < high

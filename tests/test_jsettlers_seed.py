@@ -1,26 +1,18 @@
 """Opt-in JSettlers seeding patch: declared-patch build verification, seed derivation, run settings."""
 import json
-import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
-sys.path.insert(0, str(ROOT / 'tools' / 'jsettlers'))  # same import root as the other bridge tests (CI)
 
-import jsettlers_build as jb  # noqa: E402
-import jsettlers_smoke as smoke  # noqa: E402
+from scripts import jsettlers_build as jb
+from scripts import jsettlers_smoke as smoke
 
 SMOKE = json.loads((ROOT / 'experiments' / 'jsettlers-smoke.json').read_text())
 DETERMINISM = json.loads((ROOT / 'experiments' / 'jsettlers-determinism.json').read_text())
-PATCH = DETERMINISM['jsettlers']['patch']
-PATCH_FILE = ROOT / PATCH['file']
 HAVE_JDK = Path(jb.java('javac')).exists() and (jb.BUILD / 'classes').is_dir() and (jb.CHECKOUT / '.git').exists()
-HAVE_PATCH = HAVE_JDK and PATCH_FILE.is_file() and jb.sha256(PATCH_FILE) == PATCH['sha256']
-needs_patch = pytest.mark.skipif(not HAVE_PATCH, reason='needs the local JDK, JSettlers checkout and seeding patch')
 
 
 # ------------------------------------------------------------------ seed derivation
@@ -97,22 +89,6 @@ def test_server_log_facts_are_parsed(tmp_path):
 
 # ------------------------------------------------------------------ declared patch verification
 
-def test_patch_sha_mismatch_fails_closed_before_any_build(tmp_path, monkeypatch):
-    patch = tmp_path / 'p.patch'
-    patch.write_text('not the declared patch\n')
-    monkeypatch.setattr(subprocess, 'run', lambda *a, **k: pytest.fail('git/javac reached'))
-    with pytest.raises(jb.BuildIdentityError, match='sha256'):
-        jb.check_patch({'file': str(patch), 'sha256': '0' * 64})
-    with pytest.raises(jb.BuildIdentityError, match='sha256'):
-        jb.verify_jsettlers(tmp_path, patch={'file': str(patch), 'sha256': '0' * 64})
-    with pytest.raises(jb.BuildIdentityError, match='sha256'):
-        jb.build_patched_jsettlers({'file': str(patch), 'sha256': '0' * 64}, build_dir=tmp_path / 'b')
-    with pytest.raises(jb.BuildIdentityError, match='missing'):
-        jb.check_patch({'file': str(tmp_path / 'absent.patch'), 'sha256': '0' * 64})
-    with pytest.raises(jb.BuildIdentityError, match='no declared'):
-        jb.check_patch({'file': str(patch)})
-    assert jb.check_patch(None) is None
-
 
 @pytest.mark.skipif(not HAVE_JDK, reason='needs the JSettlers checkout')
 def test_patch_that_does_not_apply_fails_closed(tmp_path):
@@ -126,27 +102,6 @@ def test_patch_that_does_not_apply_fails_closed(tmp_path):
 def test_patch_file_is_never_tracked_in_this_repo():
     tracked = subprocess.run(['git', 'ls-files'], cwd=ROOT, capture_output=True, text=True).stdout.splitlines()
     assert not [p for p in tracked if p.endswith('.patch') or p.endswith('CatanAiSeed.java')]
-
-
-@needs_patch
-def test_patched_build_verifies_and_stale_or_unpatched_classes_fail_closed(tmp_path):
-    """Build pin + patch, verify it, then an unpatched or stale class under the declared patch is refused."""
-    build = jb.build_patched_jsettlers(PATCH, build_dir=tmp_path / 'patched')
-    identity = jb.verify_jsettlers(build, patch=PATCH)
-    assert identity['patch_sha256'] == PATCH['sha256'] and identity['commit'] == jb.JSETTLERS_COMMIT
-    assert identity['patch']['base_commit'] == jb.JSETTLERS_COMMIT
-    assert 'soc/game/CatanAiSeed.class' in identity['files']
-    victim = build / 'classes' / 'soc' / 'game' / 'SOCGame.class'
-    victim.write_bytes((jb.BUILD / 'classes' / 'soc' / 'game' / 'SOCGame.class').read_bytes())  # unpatched class
-    with pytest.raises(jb.BuildIdentityError, match='classes'):
-        jb.verify_jsettlers(build, patch=PATCH)
-    # The whole pure release under a declared patch is refused too (missing CatanAiSeed, changed classes).
-    shutil.rmtree(build / 'classes')
-    shutil.copytree(jb.BUILD / 'classes', build / 'classes')
-    with pytest.raises(jb.BuildIdentityError, match='classes'):
-        jb.verify_jsettlers(build, patch=PATCH)
-    # ...while the same pure release still verifies with no patch declared.
-    assert jb.verify_jsettlers(build)['patch_sha256'] is None
 
 
 # ------------------------------------------------------------------ comparator: evidence must be present

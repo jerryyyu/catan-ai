@@ -18,9 +18,8 @@ import math
 
 from .encoding import encode_world_purchase_variants
 from .numeric import csum
-from .pv_search import (DECK_PRIOR, PVSearchTilesPlanner, REPLACEABLE, _replay, candidate_sequences)
+from .pv_search import (DECK_PRIOR, PVSearchTilesPlanner, _replay, candidate_sequences)
 from .turn_encoder import TurnRootEncoder
-from .unified_planner import AcceptanceOfferPlanner
 
 def _sigmoid(z: float) -> float:
     if z >= -700.0:
@@ -73,10 +72,7 @@ class PVSearchTilesBuyFixPlanner(PVSearchTilesPlanner):
     """``planner_pv2_tiles`` with purchases scored as the mean win probability over the chooser's deck
     estimate (a winning victory-point draw counts as a win)."""
 
-    def _pick(self, view, seat, fixed=True):
-        """The sequence the PV comparison picks; ``fixed=False`` reproduces ``planner_pv2_tiles``."""
-        if not fixed:
-            return super_pick(self, view, seat)
+    def _pick(self, view, seat):
         base_world = self._world(view)
         root_enc = TurnRootEncoder(base_world, seat)
         prior = None
@@ -117,39 +113,3 @@ class PVSearchTilesBuyFixPlanner(PVSearchTilesPlanner):
             if value > best:
                 best, pick = value, seq
         return pick
-
-    def choose(self, view, seat):
-        before = self.last_offer_turn
-        served = AcceptanceOfferPlanner.choose(self, view, seat)
-        if (view.phase != 'actions' or served['type'] in ('offer_trade', 'play_development')
-                or served['type'] not in REPLACEABLE or not any(a['type'] == 'end_turn' for a in view.actions)):
-            return served
-        pick = self._pick(view, seat)
-        self.last_offer_turn = before
-        if pick is None:
-            return served
-        if not pick:  # end the turn: the served end-of-turn path, as planner_pv2_tiles does
-            if served['type'] == 'end_turn':
-                return served
-            legal = view.legal_actions(seat)
-            action = (self._fallback(view, seat) if any(a['type'] == 'play_development' for a in legal)
-                      else {'type': 'end_turn'})
-            return self._end_of_turn_offer(view, seat, action)
-        return pick[0]
-
-
-def super_pick(planner, view, seat):
-    """``planner_pv2_tiles``' own pick (feature-averaged purchases, full deck prior), for comparisons."""
-    from .pv_search import afterstate_encoding
-    scored = []
-    for seq in candidate_sequences(planner, view, seat, planner.K):
-        encoded = afterstate_encoding(planner, view, seat, seq)
-        if encoded is not None:
-            scored.append((seq, *encoded))
-    logits = planner._logits([x for _, x, won in scored if not won]) if scored else []
-    best, pick, it = -math.inf, None, iter(logits)
-    for seq, _, won in scored:
-        value = math.inf if won else next(it)
-        if value > best:
-            best, pick = value, seq
-    return pick

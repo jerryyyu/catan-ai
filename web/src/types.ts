@@ -28,3 +28,11 @@ export type State = {
   board: { vertices: [number, number][]; edges: [number, number][]; tiles: Tile[]; ports: {vertices: [number, number]; resource: string | null}[] };
   players: Player[]; legal_actions: Action[];
 };
+
+/** GET /api/bots: the server's opponent ladder, strongest first (catan_ai/serving.py). */
+export type Bots = {
+  default: string;
+  served: string;
+  fallback_reason: string | null;
+  opponents: { policy: string; label: string; available: boolean }[];
+};

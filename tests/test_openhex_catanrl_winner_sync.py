@@ -11,16 +11,14 @@ fixture is red's first worker poll and its last one (every later event and sent 
 import gzip
 import json
 from pathlib import Path
-import sys
 from types import SimpleNamespace
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
 
-from tools.openhex import catanrl  # noqa: E402
-from tools.openhex.catanrl_worker import awaits, placeholder_winner  # noqa: E402
+from tools.openhex import catanrl
+from tools.openhex.catanrl_worker import awaits, placeholder_winner
 
 FIXTURE = ROOT / 'tests/fixtures/openhex/catanrl_offturn_ten_16131581.json.gz'
 VP = 4

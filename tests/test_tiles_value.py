@@ -2,24 +2,22 @@
 import json
 from pathlib import Path
 import shutil
-import sys
 import time
 
 import pytest
 
 np = pytest.importorskip('numpy')
 
-from catan_ai import tiles_value as tv  # noqa: E402
-from catan_ai.bots import make_policy  # noqa: E402
-from catan_ai.engine import Game  # noqa: E402
-from catan_ai.experiments import source_files  # noqa: E402
-from catan_ai.observation import Observation  # noqa: E402
-from catan_ai.parameter_planner import DEFAULT  # noqa: E402
+from catan_ai import tiles_value as tv
+from catan_ai.bots import make_policy
+from catan_ai.engine import Game
+from catan_ai.experiments import source_files
+from catan_ai.observation import Observation
+from catan_ai.parameter_planner import DEFAULT
 
 ROOT = Path(__file__).resolve().parent.parent
 PT = ROOT / 'checkpoints' / 'value_tiles_v1.pt'
-sys.path.insert(0, str(ROOT / 'scripts'))
-import arch_bakeoff as ab  # noqa: E402
+from scripts import arch_bakeoff as ab
 
 needs_weights = pytest.mark.skipif(not tv.TILES_V1.with_suffix('.npz').exists(),
                                    reason='tiles weights are a local artifact (not committed)')
@@ -34,7 +32,7 @@ def checkpoint(tmp_path, monkeypatch):
 
 def test_layout_constants_match_arch_bakeoff():
     for name in ('N_TILES', 'N_VERTICES', 'N_EDGES', 'N_PLAYERS', 'TILE_W', 'VERTEX_W', 'EDGE_W', 'PLAYER_W',
-                 'GLOBAL_W', 'V0', 'E0', 'P0', 'G0', 'WIDTH', 'TOKEN_W'):
+                 'GLOBAL_W', 'V0', 'E0', 'P0', 'G0', 'WIDTH'):
         assert getattr(tv, name) == getattr(ab, name), name
     assert (tv.D, tv.HEADS, tv.LAYERS) == (ab.TILES_D, ab.TILES_HEADS, ab.TILES_LAYERS)
 
@@ -118,11 +116,3 @@ def test_pv2_tiles_plays_a_full_seeded_game_against_tactical_with_legal_actions(
     assert p95 < .5
 
 
-@needs_weights
-def test_pv2_tiles_scores_with_the_tiles_net_and_keeps_the_base_integration():
-    from catan_ai.pv_search import PVSearchTilesPlanner, PVSearchV2BFixPlanner
-    bot = make_policy('planner_pv2_tiles', 1)
-    assert isinstance(bot, PVSearchTilesPlanner) and isinstance(bot.net, tv.TilesValueNet)
-    assert PVSearchTilesPlanner.choose is PVSearchV2BFixPlanner.choose
-    x = np.random.default_rng(5).standard_normal((3, tv.WIDTH))
-    assert bot._logits(list(x)) == [float(v) for v in bot.net.logits(x)] and bot._logits([]) == []

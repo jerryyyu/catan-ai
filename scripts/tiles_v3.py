@@ -19,18 +19,17 @@ import tempfile
 
 import numpy as np
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / 'scripts'))
-sys.path.insert(0, str(ROOT / 'src'))
 
-import arch_bakeoff as ab  # noqa: E402
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
+from scripts import arch_bakeoff as ab
 
 ENCODER = 'v3'
 PROBE_SEED, PROBE_RANDOM, PROBE_GAME_SEED = 20261214, 64, 2690000
 
 
 def make_net_v3(torch, size=None):
-    from encoding_v3 import token_index
+    from scripts.encoding_v3 import token_index
     nn = torch.nn
     sz = {'d': ab.TILES_D, 'heads': ab.TILES_HEADS, 'mlp': ab.TILES_MLP, 'layers': ab.TILES_LAYERS,
           'dropout': ab.TILES_DROPOUT, **(size or {})}
@@ -64,7 +63,7 @@ def make_net_v3(torch, size=None):
 
 
 def symmetry_index_v3(torch):
-    from encoding_v3 import symmetry_permutations
+    from scripts.encoding_v3 import symmetry_permutations
     from catan_ai.engine import Game
     return torch.tensor(symmetry_permutations(Game.new(list('abcd'), 0).board), dtype=torch.long)
 
@@ -76,7 +75,7 @@ def sha256(path):
 def probe_rows(mean, sd):
     """N(0, 1) standardized rows plus real v3 rows from each seat's own view and card-counted world."""
     from catan_ai.bots import make_policy
-    from encoding_v3 import encode_v3
+    from scripts.encoding_v3 import encode_v3
     from catan_ai.engine import Game
     from catan_ai.observation import Observation
     rng = np.random.default_rng(PROBE_SEED)
@@ -96,8 +95,8 @@ def probe_rows(mean, sd):
 
 def export(argv=None):
     import torch
-    from artifact_guard import publish, refuse_existing
-    from export_tiles_npz import write_npz
+    from scripts.artifact_guard import publish, refuse_existing
+    from scripts.export_tiles_npz import write_npz
     parser = argparse.ArgumentParser()
     parser.add_argument('--pt', type=Path, required=True)
     parser.add_argument('--npz', type=Path, required=True)
@@ -132,7 +131,7 @@ def export(argv=None):
                 'npz_sha256': sha256(snpz), 'source_run': args.source_run, 'epoch': ckpt.get('epoch'),
                 'shapes': {k: list(v.shape) for k, v in arrays.items()}}
         smeta.write_text(json.dumps(meta, indent=1, sort_keys=True))
-        from tiles_value_v3 import TilesValueNetV3
+        from scripts.tiles_value_v3 import TilesValueNetV3
         meta['parity_max_abs_diff'] = TilesValueNetV3(str(snpz)[:-4]).parity_max_abs_diff
         smeta.write_text(json.dumps(meta, indent=1, sort_keys=True))
         refuse_existing(args.npz, args.meta)

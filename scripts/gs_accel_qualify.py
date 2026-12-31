@@ -28,13 +28,11 @@ from statistics import NormalDist, mean, stdev
 import sys
 import time
 
-ROOT = Path(__file__).resolve().parents[1]
-for _p in (ROOT, ROOT / 'src'):
-    if str(_p) not in sys.path:
-        sys.path.insert(0, str(_p))
 
-from scripts import openhex_arena as cli  # noqa: E402
-from tools.openhex.arena import AdmissionRefused, PairingRefused, wilson  # noqa: E402
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
+from scripts import openhex_arena as cli
+from tools.openhex.arena import AdmissionRefused, PairingRefused, wilson
 
 KIND = 'gs-accel-qualification'
 STOCK = cli.GOODSETTLER_SEAT + ':uniform'

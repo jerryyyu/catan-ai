@@ -36,7 +36,9 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'src'))
+sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
+
+
 OUT = ROOT / 'checkpoints' / 'planner_parameter.cython.json'
 PARITY = ROOT / 'scripts' / 'trace_parity.py'
 TILES = ROOT / 'checkpoints' / 'value_tiles_v1.npz'

@@ -1,12 +1,10 @@
 """value_stream optional arm keys: ``aux`` (C, multi-target value heads) and ``seat_weight`` (D, our-seat weighting)."""
 import json
-import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
 np = pytest.importorskip('numpy')
 
 AUX = {'margin': {'weight': 0.5, 'scale': 5.0}, 'rank': {'weight': 0.25}}
@@ -22,13 +20,13 @@ def _cfg(tmp, **arm):
 
 
 def _train(path, out):
-    import value_arms as va
+    from scripts import value_arms as va
     return va.main(['--config', str(path), '--arm', 's', '--runs', '/', '--out', str(out), '--device', 'cpu',
                     '--stream', '--read-workers', '1'])
 
 
 def test_aux_targets_from_producer_columns():
-    import value_stream as vs
+    from scripts import value_stream as vs
     arrays = {'final_vp': np.asarray([[10, 7, 9, 3], [6, 10, 2, 2], [8, 8, 1, 0]], np.uint8),
               'rank': np.asarray([1, 2, 1], np.uint8)}
     margin, rank = vs.aux_targets(arrays, np.arange(3))
@@ -38,7 +36,7 @@ def test_aux_targets_from_producer_columns():
 
 
 def test_seat_multiplier_reads_the_bot_column_or_the_root_class():
-    import value_stream as vs
+    from scripts import value_stream as vs
     sw = {'ours': 1.0, 'other': 0.3, 'roots': {'a': 'bot', 'b': 'other'}, 'bot_ours': [0]}
     arrays = {'bot': np.asarray([0, 1, 2, 0], np.int16)}
     assert vs.seat_multiplier(sw, 'a', arrays, np.arange(4)).tolist() == pytest.approx([1.0, .3, .3, 1.0])

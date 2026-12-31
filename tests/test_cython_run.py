@@ -1,14 +1,11 @@
 """scripts/cython_run.py environment handling (Codex HOLD @f8f8849)."""
 import os
-from pathlib import Path
 import subprocess
-import sys
 from types import SimpleNamespace
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-import cython_run as cr  # noqa: E402
+from scripts import cython_run as cr
 
 
 class Calls(list):
@@ -83,6 +80,9 @@ def test_engine_ready_requires_current_tiles_binary(tmp_path, monkeypatch, accel
         "def native_accel_requested(): return os.environ['CATAN_TILES_ACCEL'] == '1'\n"
         "def _verify_native_accel(): return Tiles()\n"
     )
+    (tmp_path / 'scripts').mkdir()
+    (tmp_path / 'scripts/tiles_value_v3.py').write_text(
+        "from catan_ai.tiles_value import _verify_native_accel as verify_native_accel_v3\n")
     assert cr.engine_ready(env) == (acceleration == '0')
 
 

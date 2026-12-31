@@ -1,9 +1,14 @@
 """Detached policy inputs containing only the acting player's information."""
+from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, cast
 
 from .engine import Board, Game, Resource
+
+if TYPE_CHECKING:
+    from .actions import Action, Offer
 
 
 @dataclass(frozen=True)
@@ -27,8 +32,8 @@ class Observation:
     turn: int
     board: Board
     players: tuple[PlayerView, ...]
-    trade_offer: dict | None
-    actions: tuple[dict, ...]
+    trade_offer: Offer | None
+    actions: tuple[Action, ...]
     rates: dict[Resource, int]
     robber_tile: int
     rolled: int | None
@@ -41,10 +46,10 @@ class Observation:
     played_development: bool
     return_phase: str
     free_roads: int
-    events: tuple[dict, ...]
+    events: tuple[dict[str, Any], ...]
 
     @classmethod
-    def from_game(cls, game: Game, seat: int, *, include_events: bool = True) -> 'Observation':
+    def from_game(cls, game: Game, seat: int, *, include_events: bool = True) -> Observation:
         players = tuple(PlayerView(
             dict(p.resources) if i == seat else None,
             sum(p.resources.values()), p.public_points,
@@ -62,11 +67,11 @@ class Observation:
                    game.free_roads, game.observed_view_events(seat) if include_events else ())
 
     @classmethod
-    def for_policy(cls, game: Game, seat: int, policy) -> 'Observation':
+    def for_policy(cls, game: Game, seat: int, policy: object) -> Observation:
         # New policies receive full history unless they explicitly opt out.
         return cls.from_game(game, seat, include_events=getattr(policy, 'needs_history', True))
 
-    def legal_actions(self, seat: int) -> list[dict]:
+    def legal_actions(self, seat: int) -> list[Action]:
         return [_copy_action(action) for action in self.actions] if seat == self.seat else []
 
     def occupied(self) -> dict[int, int]:
@@ -78,10 +83,10 @@ class Observation:
         return self.rates[resource]
 
 
-def _copy_action(action):
+def _copy_action(action: Action) -> Action:
     # Legal-action payloads contain scalar fields and flat scalar lists. Retain
     # a general copy fallback so future nested payloads stay detached too.
-    return {key: (list(value) if isinstance(value, list)
+    return cast('Action', {key: (list(value) if isinstance(value, list)
                   and all(isinstance(item, (str, int, float, bool, type(None))) for item in value)
                   else deepcopy(value) if isinstance(value, (dict, list, set, tuple)) else value)
-            for key, value in action.items()}
+            for key, value in action.items()})

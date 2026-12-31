@@ -54,9 +54,10 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import jsettlers_smoke as js  # noqa: E402  (shared run hygiene helpers; not modified here)
-import stac_build  # noqa: E402
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
+from scripts import jsettlers_smoke as js
+from scripts import stac_build
 
 ROOT = stac_build.ROOT
 OUR_NAME = 'CatanAi'

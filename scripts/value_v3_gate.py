@@ -24,11 +24,12 @@ import sys
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import arch_bakeoff as ab  # noqa: E402
-from train_value_v2 import shards  # noqa: E402
-import value_arms as va  # noqa: E402
-from value_arms_gate import BOOT_SEED, PCT, RESAMPLES, paired_auc  # noqa: E402
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
+from scripts import arch_bakeoff as ab
+from scripts.train_value_v2 import shards
+from scripts import value_arms as va
+from scripts.value_arms_gate import BOOT_SEED, PCT, RESAMPLES, paired_auc
 
 
 def load_arm(torch, cfg, arm, runs, smoke):
@@ -39,7 +40,7 @@ def load_arm(torch, cfg, arm, runs, smoke):
     va.check_training(cfg, arm, saved, runs)
     _, spec = va.arm_spec(cfg, arm)
     if va.encoder_of(spec) == 'v3':
-        import tiles_v3
+        from scripts import tiles_v3
         net = tiles_v3.make_net_v3(torch, size=saved.get('size'))
     else:
         net = ab.make_net(torch, 'tiles', ab.layout(), size=saved.get('size'))
@@ -69,7 +70,7 @@ def main(argv=None):
     parser.add_argument('--max-shards', type=int, default=None, help='--candidate-run smoke only')
     args = parser.parse_args(argv)
     if args.candidate_run is not None:
-        import value_stream_gate
+        from scripts import value_stream_gate
         return value_stream_gate.main(argv)
     import torch   # after parsing: --help needs no torch (the loop's prerequisite check)
     cfg = json.loads(args.config.read_text())

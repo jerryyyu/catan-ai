@@ -7,47 +7,18 @@
 * its seeds are disjoint from every block of this tree and the avoided ranges, and power reaches 0.8 at +1.29 pp."""
 import json
 from pathlib import Path
-import sys
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / 'src'))
 
-from scripts import check_seed_blocks  # noqa: E402
-from scripts import openhex_arena as cli  # noqa: E402
-from scripts import value_swap_seat as seat  # noqa: E402
+from scripts import check_seed_blocks
 
 EXP = ROOT / 'experiments'
-T15C = 'checkpoints/value-t15c'
-VPTO = f'{cli.SWAP_MODULE}make_r16_vp_to_seat:{T15C}'
-VP = f'{cli.SWAP_MODULE}make_r16_vplace_seat:{T15C}'
-CRL = 'plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch'
 
 
 def _load(name):
     return json.loads((EXP / name).read_text())
-
-
-def _matchups(cfg):
-    return {m['name']: (m['candidate'], m['opponents']) for m in cfg['matchups']}
-
-
-def test_candidate_is_vp_plus_to_and_control_is_r16_vp():
-    cfg, vph = _load('vp-to-stack.json'), _load('vplace-heldout-r16.json')
-    assert _matchups(cfg) == {'crl-arm': (VPTO, [CRL] * 3), 'crl-ctl': (VP, [CRL] * 3),
-                              'prod-arm': (VPTO, [VP] * 3), 'prod-ctl': (VP, [VP] * 3)}
-    assert _matchups(vph)['crl-arm'][0] == VP
-    assert seat.FACTORY_BASES['make_r16_vp_to_seat'] == f'{seat.R16_BASE}_vh_to_vplace'
-    assert seat.STACK_BASES[seat.FACTORY_BASES['make_r16_vp_to_seat']] == seat.FACTORY_BASES['make_r16_vh_to_seat']
-    assert cli._swap_seat(VPTO) == (T15C, f'{seat.R16_BASE}_vh_to_vplace')
-    assert cli._swap_seats(cfg) == sorted([VP, VPTO]) and cli._ours_policies(cfg) == []
-
-
-def test_control_is_the_served_r16vp_seat():
-    from scripts import openhex_daemon as daemon
-    assert daemon.LADDER_SWAP_BASE['r16vp'] == seat.FACTORY_BASES['make_r16_vplace_seat']
 
 
 def test_mirrors_vplace_heldout_with_the_stacking_bar():

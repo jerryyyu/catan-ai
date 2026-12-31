@@ -1,19 +1,14 @@
 """Read-only counted events resume ``resource_estimates`` and fold bit for bit like plain dicts."""
 import copy
-from pathlib import Path
-import sys
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / 'src'))
 
-from catan_ai import card_planner  # noqa: E402
-from catan_ai.card_planner import resource_estimates  # noqa: E402
-from catan_ai.engine import FrozenDict  # noqa: E402
-from tests.test_openhex_counting import SEEDS, Matched, _bare_history, _discard_all, needs_openhex  # noqa: E402
-from tools.openhex.counting import counted_events, counted_view, public_debts  # noqa: E402
+from catan_ai import card_planner
+from catan_ai.card_planner import resource_estimates
+from catan_ai.engine import FrozenDict
+from tests.test_openhex_counting import SEEDS, Matched, _bare_history, _discard_all, needs_openhex
+from tools.openhex.counting import counted_events, counted_view, public_debts
 
 
 def _bits(hands):

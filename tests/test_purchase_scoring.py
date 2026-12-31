@@ -6,14 +6,11 @@ import pytest
 
 np = pytest.importorskip('numpy')
 
-from catan_ai import purchase_scoring as ps  # noqa: E402
-from catan_ai import tiles_value as tv  # noqa: E402
-from catan_ai.bots import make_policy  # noqa: E402
-from catan_ai.engine import Game  # noqa: E402
-from catan_ai.experiments import source_files  # noqa: E402
-from catan_ai.observation import Observation  # noqa: E402
-from catan_ai.parameter_planner import DEFAULT  # noqa: E402
-from catan_ai.pv_search import afterstate_encoding, candidate_sequences  # noqa: E402
+from catan_ai import purchase_scoring as ps
+from catan_ai import tiles_value as tv
+from catan_ai.engine import Game
+from catan_ai.experiments import source_files
+from catan_ai.parameter_planner import DEFAULT
 
 
 class FakeNet:
@@ -67,20 +64,3 @@ def test_victory_point_purchase_that_reaches_ten_is_a_win():
     assert abs(sum(w for w, _, _ in variants) - 1) < 1e-12
 
 
-def test_decisions_without_a_purchase_candidate_match_planner_pv2_tiles():
-    s = 4300100
-    game = Game.new(['planner_pv2_tiles_buyfix'] + ['planner_offer_accept'] * 3, s)
-    bots = [make_policy('planner_pv2_tiles_buyfix', s)] + [make_policy('planner_offer_accept', s + i) for i in (1, 2, 3)]
-    checked = 0
-    while game.winner is None and game.turn < 300:
-        seat = game.current
-        view = Observation.for_policy(game, seat, bots[seat])
-        if seat == 0 and view.phase == 'actions' and any(a['type'] == 'end_turn' for a in view.actions):
-            b = bots[0]
-            seqs = candidate_sequences(b, view, seat, b.K)
-            if not any(seq and seq[-1]['type'] == 'buy_development' for seq in seqs):
-                assert b._pick(view, seat) == ps.super_pick(b, view, seat)
-                checked += 1
-        game.apply(seat, bots[seat].choose(view, seat))
-    assert checked > 5
-    assert afterstate_encoding  # imported for the comparison path

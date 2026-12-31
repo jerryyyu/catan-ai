@@ -22,14 +22,10 @@ from contextlib import contextmanager
 from functools import lru_cache
 import hashlib
 from pathlib import Path
-import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-for _p in (ROOT, ROOT / 'src', ROOT / 'scripts'):
-    if str(_p) not in sys.path:
-        sys.path.insert(0, str(_p))
 
-from scripts.turn_phase import ACT, WAIT, pose  # noqa: E402
+from scripts.turn_phase import ACT, WAIT, pose
 
 PLAN, TURN = 'plan net', 'turn net'
 ANSWERS = {
@@ -77,7 +73,7 @@ def check_pair(plan_stem):
 @lru_cache(maxsize=2)
 def _turn_net(dtype):
     from scripts.vpto_perf_v3 import global_forward
-    from tiles_value_v3 import TilesValueNetV3
+    from scripts.tiles_value_v3 import TilesValueNetV3
     npz, meta = check_pair(PAIR[PLAN][0])
     net = TilesValueNetV3(str(ROOT / PAIR[TURN][0]), dtype=dtype, _meta_bytes=meta, _npz_bytes=npz)
     return global_forward(net) if dtype == 'float32' else net
@@ -196,19 +192,20 @@ class TwoNetMixin:
         return {'npz_sha256': self.net.turn_net.meta['npz_sha256'], 'dtype': ran['tiles_dtype'], 'kernel': ran['tiles_kernel']}
 
 
-@lru_cache(maxsize=4)
-def seat_class(base):
-    return type(f'TwoNets_{base.__name__}', (TwoNetMixin, base), {})
+def record() -> dict:
+    """The turn net's identity for a ladder game record."""
+    return {'stem': PAIR[TURN][0], 'npz_sha256': PAIR[TURN][1],
+            'answers': [decision for decision, net in ANSWERS.items() if net == TURN]}
 
 
 def attach(bot, attested=False):
     """Give a built Release 22 planner the turn net, in place (``r20_closer_dc.make_closer_planner``, arm ``R23``)."""
-    from scripts.vpto_trade_rules import rebind_choose
+    from scripts.compose import compose, rebind_choose
     if bot.net.inner.meta['npz_sha256'] != PAIR[PLAN][1]:
         raise ValueError('the seat was built on another plan net')
     bot.net.__class__ = serving_class(type(bot.net))
     bot.net.turn_net = _turn_net(bot.net.dtype_name)
-    bot.__class__ = seat_class(type(bot))
+    compose(bot, TwoNetMixin)
     bot.robber_stats = {'robber': 0, 'robber_changed': 0}
     ran = bot.turn_net_identity()
     if attested and (ran['dtype'], ran['kernel']) != ('float32', 'accelerate'):

@@ -6,18 +6,14 @@ import ctypes
 import hashlib
 import json
 import os
-from pathlib import Path
 import subprocess
-import sys
 
 import numpy as np
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
 
-from tools.openhex import goodsettler_accel as gsa  # noqa: E402
-from tools.openhex.client import REFERENCE  # noqa: E402
+from tools.openhex import goodsettler_accel as gsa
+from tools.openhex.client import REFERENCE
 
 
 def _make_synthetic_weights(seed: int = 0) -> list[np.ndarray]:

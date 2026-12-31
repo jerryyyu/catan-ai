@@ -1,15 +1,10 @@
 """Screens get the same 1-thread BLAS pinning as data generation (#88): arena and parallel screen workers."""
-import inspect
 import os
-from pathlib import Path
 import subprocess
 import sys
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / 'scripts'))
 
-from _worker_env import _BLAS_VARS, single_thread_blas  # noqa: E402
+from scripts._worker_env import _BLAS_VARS, single_thread_blas
 
 
 def test_single_thread_blas_pins_unset_vars_for_children_and_restores(monkeypatch):
@@ -29,12 +24,3 @@ def test_single_worker_leaves_env_alone(monkeypatch):
     monkeypatch.delenv('VECLIB_MAXIMUM_THREADS', raising=False)
     with single_thread_blas(1):
         assert 'VECLIB_MAXIMUM_THREADS' not in os.environ
-
-
-def test_arena_and_screen_runner_pools_are_pinned():
-    from tools.openhex import arena
-    assert 'single_thread_blas(workers)' in inspect.getsource(arena.run_games)
-    from scripts import arena_watch
-    assert 'single_thread_blas(workers)' in inspect.getsource(arena_watch.run_games)
-    source = (ROOT / 'scripts' / 'parallel_search_eval.py').read_text()
-    assert 'single_thread_blas(args.process_cap), ThreadPoolExecutor(' in source

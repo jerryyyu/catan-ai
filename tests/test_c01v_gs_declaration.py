@@ -10,39 +10,23 @@
 import hashlib
 import json
 from pathlib import Path
-import sys
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / 'src'))
 
-from scripts import check_seed_blocks  # noqa: E402
-from scripts import openhex_arena as cli  # noqa: E402
-from scripts import value_swap_seat as seat  # noqa: E402
+from scripts import check_seed_blocks
+from scripts import openhex_arena as cli
+from scripts import value_swap_seat as seat
 
 EXP = ROOT / 'experiments'
 NAME = 'c01v-gs-dev.json'
 C01V = 'checkpoints/value-c01v'
 T16V3 = 'checkpoints/value-t16v3'
-CAND = f'{cli.FAST_V3_MODULE}make_r16_vp_to_v3_fast_seat:{C01V}'
-CTL = f'{cli.FAST_V3_MODULE}make_r16_vp_to_v3_fast_seat:{T16V3}'
-GSA = f'{cli.GOODSETTLER_ACCEL_SEAT}:uniform'
 
 
 def _load(name):
     return json.loads((EXP / name).read_text())
-
-
-def test_arms_differ_only_in_the_value_net():
-    cfg = _load(NAME)
-    assert {m['name']: (m['candidate'], m['opponents']) for m in cfg['matchups']} == {
-        'gs-c01v': (CAND, [GSA] * 3), 'gs-t16v3': (CTL, [GSA] * 3)}
-    base = seat.FACTORY_BASES['make_r16_vp_to_v3_seat']
-    assert cli._swap_seat(CAND) == (C01V, base) and cli._swap_seat(CTL) == (T16V3, base)
-    assert cli._swap_seats(cfg) == sorted([CAND, CTL]) and cli._ours_policies(cfg) == []
-    assert cli._goodsettler_accel_seats(cfg) == [GSA]
 
 
 def test_c01v_is_pinned_to_its_committed_meta():

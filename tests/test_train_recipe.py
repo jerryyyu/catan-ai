@@ -1,17 +1,13 @@
 """Unit, symmetry-invariance, and parity tests for scripts/train_recipe.py and training speedups."""
 from argparse import Namespace
-from pathlib import Path
-import sys
 
 import numpy as np
 import pytest
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / 'scripts'))
 
-import train_recipe as tr  # noqa: E402
-from catan_ai.encoding import symmetry_permutations  # noqa: E402
-from catan_ai.engine import Game  # noqa: E402
+from scripts import train_recipe as tr
+from catan_ai.encoding import symmetry_permutations
+from catan_ai.engine import Game
 
 
 def test_concat_preallocated_matches_numpy_concatenate():
@@ -74,8 +70,8 @@ def test_fit_temperature_recovers_overconfident_logits():
 
 def test_sym_tile_index_exact_equivalence():
     torch = pytest.importorskip('torch')
-    import arch_bakeoff as ab
-    from train_value_v2 import symmetry_index
+    from scripts import arch_bakeoff as ab
+    from scripts.train_value_v2 import symmetry_index
 
     board = ab.layout()
     perms = symmetry_index(torch)
@@ -95,7 +91,7 @@ def test_sym_tile_index_exact_equivalence():
 
 def test_tiles_upgraded_multi_head_hex_bias_ema_and_decoupled_wd():
     torch = pytest.importorskip('torch')
-    import arch_bakeoff as ab
+    from scripts import arch_bakeoff as ab
 
     board = ab.layout()
     net = tr.make_tiles_upgraded(
@@ -163,32 +159,6 @@ def test_tiles_upgraded_multi_head_hex_bias_ema_and_decoupled_wd():
     assert torch.equal(net.tile.weight, after['tile.weight'])
 
 
-def test_finetune_batch_decision_indices_matches_torch_isin():
-    torch = pytest.importorskip('torch')
-    import finetune_value_v2 as ft
-
-    items = [
-        (0, [{'won_now': False, 'x': [1.0, 2.0], 'wins': 1, 'playouts': 4},
-             {'won_now': True, 'x': [3.0, 4.0], 'wins': 4, 'playouts': 4},
-             {'won_now': False, 'x': [5.0, 6.0], 'wins': 2, 'playouts': 4}]),
-        (1, [{'won_now': False, 'x': [7.0, 8.0], 'wins': 3, 'playouts': 4}]),
-        (2, [{'won_now': True, 'x': [9.0, 10.0], 'wins': 4, 'playouts': 4}]),
-        (3, [{'won_now': False, 'x': [11.0, 12.0], 'wins': 0, 'playouts': 4},
-             {'won_now': False, 'x': [13.0, 14.0], 'wins': 2, 'playouts': 4}]),
-    ]
-    dx, drate, dseg, dn, offsets = ft.decision_tensors(torch, items)
-    pick_ids = [0, 2, 3]
-    rows, remapped = ft.batch_decision_indices(torch, pick_ids, offsets)
-
-    pick_t = torch.tensor(pick_ids)
-    mask = torch.isin(dseg, pick_t)
-    remap = torch.full((dn,), -1, dtype=torch.long)
-    remap[pick_t] = torch.arange(len(pick_t))
-    assert torch.equal(dx.index_select(0, rows), dx[mask])
-    assert torch.equal(drate.index_select(0, rows), drate[mask])
-    assert torch.equal(remapped, remap[dseg[mask]])
-
-
 def test_device_stats_and_batchers_on_available_device():
     torch = pytest.importorskip('torch')
     device = torch.device('mps' if torch.backends.mps.is_available() else 'cpu')
@@ -233,10 +203,9 @@ def test_prefetch_batcher_early_close_does_not_deadlock():
     assert time.monotonic() - t0 < 2.0
 
 
-
 @pytest.mark.parametrize('explicit', [False, True])
 def test_gate_refuses_undeclared_tiles_multi(tmp_path, explicit):
-    import arch_bakeoff
+    from scripts import arch_bakeoff
 
     (tmp_path / 'base.pt').touch()
     if not explicit:

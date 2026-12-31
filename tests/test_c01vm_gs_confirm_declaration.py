@@ -7,49 +7,20 @@
   loop's reservation, and power 0.8 at +0.7 pp, sigma .248 through arena.check_power."""
 import json
 from pathlib import Path
-import sys
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / 'src'))
 
-from scripts import check_seed_blocks  # noqa: E402
-from scripts import openhex_arena as cli  # noqa: E402
-from scripts import value_swap_seat as seat  # noqa: E402
+from scripts import check_seed_blocks
 
 EXP = ROOT / 'experiments'
 NAME = 'c01vm-gs-confirm.json'
 C01VM, T16V3 = 'checkpoints/value-c01vm', 'checkpoints/value-t16v3'
-GSA = f'{cli.GOODSETTLER_ACCEL_SEAT}:uniform'
-
-
-def _spec(stem):
-    return f'{cli.FAST_V3_MODULE}make_r16_vp_to_v3_fast_seat:{stem}'
 
 
 def _load(name):
     return json.loads((EXP / name).read_text())
-
-
-def test_one_arm_wired_and_pinned_as_in_vt3():
-    cfg, vt3 = _load(NAME), _load('vt3-gs-dev.json')
-    assert {m['name']: (m['candidate'], m['opponents']) for m in cfg['matchups']} == {
-        'gs-c01vm': (_spec(C01VM), [GSA] * 3), 'gs-t16v3': (_spec(T16V3), [GSA] * 3)}
-    assert [m for m in cfg['matchups']] == [m for m in vt3['matchups'] if m['name'] in ('gs-c01vm', 'gs-t16v3')]
-    base = seat.FACTORY_BASES['make_r16_vp_to_v3_seat']
-    assert cli._swap_seat(_spec(C01VM)) == (C01VM, base) and cli._swap_seat(_spec(T16V3)) == (T16V3, base)
-    assert cli._goodsettler_accel_seats(cfg) == [GSA] and cli._ours_policies(cfg) == []
-    assert cfg['artifacts'] == {k: vt3['artifacts'][k] for k in ('value_c01vm', 'value_t16v3', 'value', 'r13')}
-    pin_arm, npz, meta_sha, _ = seat.PINS_V3[C01VM]
-    assert pin_arm == 'c01vm' and cfg['artifacts']['value_c01vm'] == {
-        'stem': C01VM, 'npz_sha256': npz, 'meta_sha256': meta_sha}
-    for key in ('kind', 'role', 'role_note', 'source', 'max_actions', 'ladder_config', 'tiles_dtype', 'tiles_accel',
-                'goodsettler_accel_runtime', 'bridge', 'control', 'transfer_check'):
-        assert cfg[key] == vt3[key], key
-    assert cfg['candidate'] == _spec(C01VM)
-    assert 'near_tie' not in cfg['tiles_qualification'] and 'near_tie_rule' not in cfg['tiles_qualification']
 
 
 def test_single_gate_positive_lift_no_point_bar():

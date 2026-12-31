@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
-import type { Action, State } from "./types";
+import type { Action, Bots, State } from "./types";
 import Board from "./Board";
 import Trade from "./Trade";
 import Replay from "./Replay";
 import Room from './Room';
 
+const NO_BOTS: Bots = { default: "tactical", served: "tactical", fallback_reason: "Bot list unavailable",
+  opponents: [{ policy: "tactical", label: "Tactical", available: true }] };
 const resourceNames = ["brick", "lumber", "wool", "grain", "ore"];
 
 export default function App() {
@@ -24,14 +26,7 @@ function Pilot() {
   const [error, setError] = useState<string | null>(null);
   // Empty until /api/bots answers; then the server's default (served bot or its fallback).
   const [opponent, setOpponent] = useState('');
-  const [serverDefault, setServerDefault] = useState('');
-  const [servedAvailable, setServedAvailable] = useState<boolean | null>(null);
-  const [checkpointAvailable, setCheckpointAvailable] = useState<boolean | null>(null);
-  const [p1etAvailable, setP1etAvailable] = useState<boolean | null>(null);
-  const [p1Available, setP1Available] = useState<boolean | null>(null);
-  const [t9Available, setT9Available] = useState<boolean | null>(null);
-  const [tilesAvailable, setTilesAvailable] = useState<boolean | null>(null);
-  const [fallbackReason, setFallbackReason] = useState<string | null>(null);
+  const [bots, setBots] = useState<Bots | null>(null);
   const [humanSeat, setHumanSeat] = useState(0);
   const [showReplay, setShowReplay] = useState(false);
 
@@ -39,20 +34,12 @@ function Pilot() {
     let active = true;
     fetch('/api/bots').then(response => response.ok ? response.json() : null).then(data => {
       if (!active) return;
-      setServerDefault(data?.default ?? '');
-      setServedAvailable(Boolean(data?.served_available));
-      setCheckpointAvailable(Boolean(data?.checkpoint_available ?? data?.served_available));
-      setP1etAvailable(Boolean(data?.p1et_available ?? data?.served_available));
-      setP1Available(Boolean(data?.p1_available ?? data?.served_available));
-      setT9Available(Boolean(data?.t9_available ?? data?.served_available));
-      setTilesAvailable(Boolean(data?.tiles_available ?? data?.served_available));
-      setFallbackReason(typeof data?.fallback_reason === 'string' ? data.fallback_reason : null);
-      setOpponent(current => current || (typeof data?.default === 'string' ? data.default : 'tactical'));
+      setBots(data ?? NO_BOTS);
+      setOpponent(current => current || (data ?? NO_BOTS).default);
     }).catch(() => {
       if (!active) return;
-      setServedAvailable(false); setCheckpointAvailable(false); setP1etAvailable(false); setP1Available(false); setT9Available(false); setTilesAvailable(false);
-      setFallbackReason('Bot list unavailable');
-      setOpponent(current => current || 'tactical');
+      setBots(NO_BOTS);
+      setOpponent(current => current || NO_BOTS.default);
     });
     return () => { active = false; };
   }, []);
@@ -79,9 +66,6 @@ function Pilot() {
       if (!response.ok) throw new Error(data.detail ?? "Could not start game");
       setGameId(data.game_id); setState(data.state);
       localStorage.setItem('catan-pilot-game', data.game_id);
-      if (data.opponent === 'learned' && data.model_loaded === false) {
-        setError('Learned model unavailable. These opponents use Tactical.');
-      }
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
   }
@@ -98,9 +82,7 @@ function Pilot() {
     finally { setBusy(false); }
   }
 
-  if (!state) return <main className="landing"><div className="eyebrow">A reproducible game lab</div><h1>Catan<br/><em>AI</em></h1><p>Play the bots. Measure the next idea. Keep the engine honest.</p><label>Opponents <select aria-label="Opponents" value={opponent} onChange={e => setOpponent(e.target.value)} disabled={busy}><option value="heuristic">Heuristic</option><option value="mc">Monte Carlo LCB (experimental)</option><option value="planner_hybrid_158k" disabled={servedAvailable === false}>Unified hybrid 158k (served default)</option>{serverDefault === 'planner_hybrid_205' && <option value="planner_hybrid_205">Original unified hybrid</option>}<option value="planner_pv2_tiles_va_p1_oh_et_t12s" disabled={servedAvailable === false && !['planner_hybrid_205', 'planner_pv2_tiles_va_p1_oh_et_t12s'].includes(serverDefault)}>Trained planner, T12s (previous default)</option><option value="planner_pv2_tiles_va_p1_oh_et" disabled={p1etAvailable === false}>Trained planner, expansion and trade offers</option><option value="planner_pv2_tiles_va_p1" disabled={p1Available === false}>Trained planner, learned opening placement</option><option value="planner_pv2_tiles_va_t9" disabled={t9Available === false}>Trained planner, retrained value net</option><option value="planner_pv2_tiles" disabled={tilesAvailable === false}>Trained planner with value search</option><option value="planner_offer_accept" disabled={checkpointAvailable === false}>Trained planner, no value search</option><option value="planner_offer_guard" disabled={checkpointAvailable === false}>Trained planner, offers ignore refusals</option><option value="planner_unified_offer" disabled={checkpointAvailable === false}>Trained planner, unguarded offers</option><option value="planner_unified" disabled={checkpointAvailable === false}>Trained planner, no trade offers</option><option value="planner_devfix" disabled={checkpointAvailable === false}>Trained planner, build search only</option><option value="planner_parameter" disabled={checkpointAvailable === false}>Trained planner, before the card fix</option><option value="tactical">Tactical (fallback)</option><option value="mc_mean">Monte Carlo mean (experimental, slower)</option><option value="learned">Learned baseline (experimental)</option></select></label><label>Your seat <select aria-label="Your seat" value={humanSeat} onChange={e => setHumanSeat(Number(e.target.value))} disabled={busy}>{[0, 1, 2, 3].map(seat => <option key={seat} value={seat}>Seat {seat + 1}</option>)}</select></label><button onClick={newGame} disabled={busy || !opponent}>Start a game</button>{checkpointAvailable === false
-    ? <p className="error">Trained planner unavailable on this server version. Using Tactical.{fallbackReason && ` (${fallbackReason})`}</p>
-    : servedAvailable === false && fallbackReason && <p className="error">{fallbackReason}. {serverDefault === 'planner_hybrid_205' ? 'Using the original unified hybrid.' : serverDefault === 'planner_pv2_tiles_va_p1_oh_et_t12s' ? 'Using the T12s planner.' : p1etAvailable ? 'Using the trained planner with its previous value net.' : p1Available ? 'Using the trained planner without its expansion and trade-offer changes.' : t9Available ? 'Using the trained planner with its previous opening placement.' : tilesAvailable ? 'Using the trained planner with the previous value net.' : 'Using the trained planner without value search.'}</p>}{error && <p className="error">{error}</p>}</main>;
+  if (!state) return <main className="landing"><div className="eyebrow">A reproducible game lab</div><h1>Catan<br/><em>AI</em></h1><p>Play the bots. Measure the next idea. Keep the engine honest.</p><label>Opponents <select aria-label="Opponents" value={opponent} onChange={e => setOpponent(e.target.value)} disabled={busy}>{bots?.opponents.map(bot => <option key={bot.policy} value={bot.policy} disabled={!bot.available}>{bot.label}{bot.policy === bots.served ? ' (served default)' : ''}</option>)}</select></label><label>Your seat <select aria-label="Your seat" value={humanSeat} onChange={e => setHumanSeat(Number(e.target.value))} disabled={busy}>{[0, 1, 2, 3].map(seat => <option key={seat} value={seat}>Seat {seat + 1}</option>)}</select></label><button onClick={newGame} disabled={busy || !opponent}>Start a game</button>{bots?.fallback_reason && <p className="error">{bots.fallback_reason}. Using {bots.opponents.find(bot => bot.policy === bots.default)?.label ?? bots.default}.</p>}{error && <p className="error">{error}</p>}</main>;
 
   if (showReplay && gameId) return <Replay gameId={gameId} close={() => setShowReplay(false)}/>;
   const self = state.players.find(p => p.resources !== null)!;

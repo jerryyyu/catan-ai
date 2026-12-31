@@ -40,9 +40,8 @@ exclude = ["*.so", "*.pyd", "_native_manifest.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-# Tests import scripts/ and tools/ from the repository root; put it on sys.path so a
-# test file collects on its own, not only after another module has added it.
-pythonpath = ["."]
+# The only path setup: `catan_ai`, `scripts.x`, `tools.x` and the helpers in tests/ each have one import name.
+pythonpath = ["src", ".", "tests", "tools/jsettlers", "tools/stac"]
 
 [tool.ruff]
 line-length = 120
@@ -52,3 +51,6 @@ extend-exclude = ["build", "runs", "web", "scripts/__pycache__"]
 [tool.ruff.lint]
 select = ["E", "F", "W", "B"]
 ignore = ["E501", "E731", "E741", "B008", "B011", "B905"]
+
+[tool.ruff.lint.per-file-ignores]
+"{scripts,tools,tests}/**" = ["E402"]    # the ROOT path lines and pytest.importorskip come before local imports

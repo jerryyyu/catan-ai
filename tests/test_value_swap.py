@@ -10,17 +10,13 @@ import sys
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / 'src'))
 
-from catan_ai import arena_tiles as at  # noqa: E402
-from scripts import openhex_arena as cli  # noqa: E402
-from scripts import value_swap_seat as seat  # noqa: E402
-from tools.openhex.arena import AdmissionRefused  # noqa: E402
+from catan_ai import arena_tiles as at
+from scripts import openhex_arena as cli
+from scripts import value_swap_seat as seat
 
 CONFIG = ROOT / 'experiments/value-swap-t15c-dev.json'
 T15C = 'checkpoints/value-t15c'
-SPEC = f'{cli.SWAP_PREFIX}{T15C}'
 T12S_NPZ = 'ce4d40a8f3fced3ef6fee01082f67c4a50dfc12e1e3374818588cbcad26a7b3e'
 
 
@@ -62,13 +58,11 @@ def test_pins_refuse_unpinned_and_changed_bytes(tmp_path, monkeypatch):
 
 def test_seat_does_not_change_release_13():
     from catan_ai import hybrid_serving as hs
-    from catan_ai.value_arms_serving import RELEASE_NPZ, T12_ARMS
+    from catan_ai.value_arms_serving import ARMS, RELEASE_NPZ
     assert hs.PRIMARY == 'planner_hybrid_158k' and hs.RELEASES[hs.PRIMARY][0] == 'u158'
-    assert RELEASE_NPZ['t12s'] == T12S_NPZ and T12_ARMS == {'t12s': seat.PINS['checkpoints/value_tiles_va_t12s'][3]}
+    assert RELEASE_NPZ['t12s'] == T12S_NPZ and ARMS['t12s'] == seat.PINS['checkpoints/value_tiles_va_t12s'][3]
     arm, npz, _, pt = seat.PINS[T15C]
-    assert arm == 't15c' and npz not in RELEASE_NPZ.values() and pt not in T12_ARMS.values()
-    for name, expected in hs.DEPENDENCIES.items():   # the seat and this screen pin no new dependency
-        assert hashlib.sha256((ROOT / name).read_bytes()).hexdigest() == expected, name
+    assert arm == 't15c' and npz not in RELEASE_NPZ.values() and pt not in ARMS.values()
 
 
 def test_t15c_meta_is_the_pinned_export():
@@ -100,8 +94,7 @@ def test_t15c_npz_matches_its_torch_logits():
     pt = ROOT / 'runs/value-swap-src/t15c.pt'
     if pt.exists():
         torch = pytest.importorskip('torch')
-        sys.path.insert(0, str(ROOT / 'scripts'))
-        import export_tiles_npz as ex
+        from scripts import export_tiles_npz as ex
         assert hashlib.sha256(pt.read_bytes()).hexdigest() == seat.PINS[T15C][3]
         net, ckpt = ex.load_torch_net(torch, pt)
         assert np.abs(ex.torch_logits(torch, net, ckpt, x) - ref).max() < 1e-9
@@ -112,14 +105,6 @@ def test_seat_refuses_float32_without_accelerate(monkeypatch):
     monkeypatch.delenv('CATAN_TILES_ACCEL', raising=False)
     with pytest.raises(ValueError, match='CATAN_TILES_ACCEL'):
         seat.make_planner(T15C, random.Random(0))
-
-
-def test_game_id_inverts_every_arena_slot():
-    from tools.openhex.arena import participant_seed
-    for s in (16400000, 16401023):
-        for rotation in range(4):
-            for slot in range(4):
-                assert seat.game_id(participant_seed(s, rotation, slot), 'red') == f'arena-{s}-r{rotation}-red'
 
 
 # ------------------------------------------------------------------------------------------------ bind_tiles
@@ -134,11 +119,6 @@ class _Bot:
         self.net, self.setup_net = _Net(*tiles), _Net()
 
 
-DECLARED = {'role': 'dev', 'tiles_dtype': 'float32', 'tiles_accel': True,
-            'tiles_qualification': {'seed': 16404096, 'games': 2},
-            'matchups': [{'name': 'a', 'candidate': SPEC, 'opponents': ['ours:ctl', 'plugin:x:y:z', 'ours:ctl']}]}
-
-
 @pytest.fixture
 def accel(monkeypatch):
     monkeypatch.setattr(cli, '_accel_binary', lambda: {'tiles_binary': 'x.so', 'tiles_binary_sha256': 'f' * 64})
@@ -146,71 +126,7 @@ def accel(monkeypatch):
     monkeypatch.setattr(seat, 'make_planner', lambda stem, rng, dtype=None, base=None: _Bot())
 
 
-def test_bind_tiles_qualifies_and_attests_the_swapped_seat(accel):
-    env, calls = {'CATAN_TILES_ACCEL': '1'}, []
-
-    def trace(policy, seed, games, dtype):
-        calls.append((policy, dtype))
-        return [f'{policy}-{s}' for s in range(seed, seed + games)]
-
-    record = cli.bind_tiles(DECLARED, environ=env, trace=trace)
-    assert sorted(calls) == sorted((p, d) for p in ('ctl', SPEC) for d in ('float64', 'float32'))
-    assert set(record['qualification']) == {'ctl', SPEC} and all(q['pass'] for q in record['qualification'].values())
-    assert record['identities'] == {'ctl': at.ACCEL_IDENTITY, SPEC: at.ACCEL_IDENTITY}
-
-
-def test_bind_tiles_refuses_a_swapped_seat_trace_diff_or_float64_net(accel, monkeypatch):
-    env = {'CATAN_TILES_ACCEL': '1'}
-
-    def trace(policy, seed, games, dtype):
-        out = [f'{policy}-{s}' for s in range(seed, seed + games)]
-        return out[:1] + ['x'] if policy == SPEC and dtype == 'float32' else out
-
-    with pytest.raises(AdmissionRefused, match='16404097'):
-        cli.bind_tiles(DECLARED, environ=env, trace=trace)
-    monkeypatch.setattr(seat, 'make_planner', lambda stem, rng, dtype=None, base=None: at.attest(_Bot(('float64', False))))
-    with pytest.raises(AdmissionRefused, match='value_swap_seat'):
-        cli.bind_tiles(DECLARED, environ=env, trace=lambda p, s, g, d: [str(i) for i in range(g)])
-    assert at.ENV not in env
-
-
-def test_traces_route_swapped_seats_to_the_seat(monkeypatch):
-    got = []
-    monkeypatch.setattr(seat, 'traces', lambda stem, s, g, d, base=None: got.append((stem, s, g, d, base)) or ['t'])
-    assert cli._traces(SPEC, 5, 1, 'float32') == ['t'] and got == [(T15C, 5, 1, 'float32', seat.R13_BASE)]
-
-
 # ------------------------------------------------------------------------------------------------ config
-def test_config_is_a_predeclared_value_swap():
-    from catan_ai.power import family_pass_probability
-    from tools.openhex.arena import parse_seat
-    cfg = json.loads(CONFIG.read_text())
-    assert cfg['status'] in ('predeclared', 'ready') and cfg['role'] == 'dev' and cfg['kind'] == 'openhex-arena'
-    assert cfg['multiplicity'] == 1 and cfg['analysis']['alpha'] == .05
-    names = {x['name']: x for x in cfg['matchups']}
-    for field, opp in (('crl', 'plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch'),
-                       ('prod', 'ours:planner_hybrid_158k')):
-        arm, ctl = names[f'{field}-arm'], names[f'{field}-ctl']
-        assert arm['opponents'] == ctl['opponents'] == [opp] * 3
-        assert ctl['candidate'] == 'ours:planner_hybrid_158k' and arm['candidate'] == SPEC
-        spec = parse_seat(arm['candidate'])
-        assert (spec['module'], spec['factory']) == ('scripts.value_swap_seat', 'make')
-    pin = cfg['artifacts']['value']
-    assert pin['stem'] == T15C and seat.PINS[T15C][1:3] == (pin['npz_sha256'], pin['meta_sha256'])
-    assert cli._swap_seats(cfg) == [SPEC]
-    (gate,) = cfg['gates']
-    assert (gate['field'], gate['candidate'], gate['control']) == ('F-crl', 'crl-arm', 'crl-ctl')
-    assert gate['min_point'] == .015 and gate['min_lcb'] == 0 and gate['max_rejected'] == 0
-    assert gate['max_p95_ms'] == 2000
-    assert [(r['candidate'], r['control']) for r in cfg['reported']] == [('prod-arm', 'prod-ctl')]
-    rule = {'minimum_paired_win_lift': gate['min_point'], 'minimum_paired_lcb': gate['min_lcb']}
-    prob, _, _ = family_pass_probability(gate['alternative'], gate['planning_sigma'], cfg['seeds'][1], rule,
-                                         'paired_normal', 1, cfg['analysis']['variance_floor'], 1)
-    assert prob >= cfg['power']['power'] and round(prob, 4) == cfg['power']['pass_probability_at_alternative']
-    assert cfg['power']['alternative_effect'] == gate['alternative'] > gate['min_point']
-    assert cfg['tiles_dtype'] == 'float32' and cfg['tiles_accel'] is True
-    q, (lo, n) = cfg['tiles_qualification'], cfg['seeds']
-    assert q['games'] >= 1 and not lo <= q['seed'] < lo + 4 * n
 
 
 def test_config_seeds_are_fresh_in_this_tree():

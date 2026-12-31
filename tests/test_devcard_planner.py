@@ -1,48 +1,50 @@
-"""Opt-in development-card variants of Release 13 (src/catan_ai/devcard_planner.py) and their predeclared screens
-(experiments/devcard-*-dev.json): registry, defaults unchanged, legality, the information boundary and the
-declarations.
+"""Release 14's development-card layer (src/catan_ai/devcard_planner.py) and its predeclared screens
+(experiments/devcard-*-dev.json): legality, the information boundary and the declarations.
 
-Game tests need NumPy and the local P1 and t12s weights (``checkpoints/value_tiles_va_{p1,t12s}.npz``, never
-committed); they compose the mixin onto the T12s planner with E and T on (Release 13's base without the hybrid
-policy prior). The Release 13 tests also need torch and ``checkpoints/u158.npz``."""
+Games run on random value nets (``synthetic_nets``) under the T12s planner, Release 14's base without its policy net."""
 import json
 import random
-import sys
 from copy import deepcopy
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / 'src'))
 
-from catan_ai import devcard_planner as dc  # noqa: E402
-from catan_ai.engine import Game, Resource  # noqa: E402
-from catan_ai.observation import Observation  # noqa: E402
+from catan_ai import devcard_planner as dc
+from catan_ai.engine import Game, Resource
+from catan_ai.observation import Observation
 
-try:
-    import numpy  # noqa: F401
-    HAVE_NUMPY = True
-except ImportError:
-    HAVE_NUMPY = False
-HAVE_WEIGHTS = all((ROOT / 'checkpoints' / f'value_tiles_va_{a}.npz').exists() for a in ('p1', 't12s'))
-needs_model = pytest.mark.skipif(not (HAVE_NUMPY and HAVE_WEIGHTS), reason='needs numpy and the local P1 + t12s weights')
 DECLS = {arm: ROOT / 'experiments' / f'devcard-{arm}-dev.json' for arm in ('d1', 'd2', 'd12')}
 R13 = 'planner_hybrid_158k'
 
 
+@pytest.fixture(autouse=True)
+def nets(monkeypatch):
+    pytest.importorskip('numpy')
+    import synthetic_nets
+    synthetic_nets.install_value_nets(monkeypatch)
+
+
 def base():
     from catan_ai.openhex_tuned import OpenHexTunedP1T12sPlanner
-    return type('T12sET', (OpenHexTunedP1T12sPlanner,), {'E': True, 'T': True})
+    return OpenHexTunedP1T12sPlanner
 
 
-def bot(switches, seed):
-    return dc.compose(base(), switches)(random.Random(seed))
+def bot(seed):
+    return dc.layered(base())(random.Random(seed))
 
 
-def play(policies, seed, max_decisions=3000, on_decision=None):
+def deal(seed):
+    """A new game in which every seat already holds a playable card of each kind: random nets seldom buy one."""
     game = Game.new([f'p{s}' for s in range(4)], seed)
+    for player in game.players:
+        player.development = [(card, -1) for card in ('knight', 'road_building', 'year_of_plenty', 'monopoly')]
+    return game
+
+
+def play(policies, seed, max_decisions=600, on_decision=None):
+    game = deal(seed)
     trace = []
     while game.winner is None and len(trace) < max_decisions:
         seat = game.current
@@ -56,25 +58,6 @@ def play(policies, seed, max_decisions=3000, on_decision=None):
 
 
 # ------------------------------------------------------------------------------------------------ pure
-def test_registry_names_switches_and_never_served():
-    from catan_ai import api, hybrid_serving
-    from catan_ai.bots import DEVCARD
-    assert DEVCARD == dc.NAMES
-    assert set(DEVCARD.values()) == {'D1', 'D2', 'D1+D2'}
-    for name in DEVCARD:
-        assert name not in hybrid_serving.RELEASES and name not in api.CHECKPOINT_POLICIES
-    assert hybrid_serving.PRIMARY == R13
-
-
-def test_switch_parsing():
-    class Base:
-        pass
-    assert dc.compose(Base, 'D1+D2').D1 and dc.compose(Base, 'D1+D2').D2
-    assert not dc.compose(Base, '').D1 and not dc.compose(Base, '').D2
-    with pytest.raises(ValueError):
-        dc.compose(Base, 'D3')
-    with pytest.raises(ValueError):
-        dc.make('')
 
 
 def test_dev_completions_trade_surplus_only():
@@ -87,36 +70,22 @@ def test_dev_completions_trade_surplus_only():
 
 
 # ------------------------------------------------------------------------------------------------ games
-@needs_model
-@pytest.mark.parametrize('seed', [21])
-def test_all_switches_off_is_the_base_action_for_action(seed):
-    a = [base()(random.Random(seed * 17 + s + 1)) for s in range(4)]
-    b = [bot('', seed * 17 + 1)] + [base()(random.Random(seed * 17 + s + 1)) for s in range(1, 4)]
-    g1, t1 = play(a, seed)
-    g2, t2 = play(b, seed)
-    assert t1 == t2 and g1.winner == g2.winner
-    assert b[0].dev_stats == {k: 0 for k in b[0].dev_stats}
-
-
-@needs_model
-def test_every_variant_action_is_legal_and_the_switches_act():
-    seen = {'buys': 0, 'plays': 0}
-    stats = {}
-    for seed, switches in ((12, 'D1+D2'), (13, 'D1+D2'), (14, 'D1'), (14, 'D2')):
-        pol = [bot(switches, seed)] + [base()(random.Random(seed * 17 + s + 1)) for s in range(1, 4)]
+def test_every_action_is_legal_and_both_kinds_of_plan_appear():
+    played, stats = set(), {}
+    for seed in (12, 13):
+        pol = [bot(seed)] + [base()(random.Random(seed * 17 + s + 1)) for s in range(1, 4)]
 
         def check(game, seat, view, action):
             if seat != 0:
                 return
             if action['type'] != 'offer_trade':
                 assert action in view.legal_actions(seat), action
-            seen['buys'] += action['type'] == 'buy_development'
-            seen['plays'] += action['type'] == 'play_development'
+            played.add(action.get('card'))
         play(pol, seed, on_decision=check)
         for k, v in pol[0].dev_stats.items():
             stats[k] = stats.get(k, 0) + v
     assert stats['d1_plans'] > 0 and stats['d2_plans'] > 0, stats
-    assert seen['buys'] > 0 and seen['plays'] > 0, seen
+    assert len(played - {None}) >= 2, played     # a random net never values a purchase enough to buy
 
 
 def _scramble(game, seat, rng):
@@ -138,14 +107,13 @@ def _scramble(game, seat, rng):
     return other
 
 
-@needs_model
 def test_plans_and_choices_read_public_information_and_our_hand_only():
-    """Redealing opponents' hidden hands and development cards at equal counts changes neither the D1/D2 candidate
-    plans nor the D1+D2 choice."""
+    """Redealing opponents' hidden hands and development cards at equal counts changes neither the
+    candidate plans nor the choice."""
     rng = random.Random(9)
     checked = changed = dev_changed = 0
     pol = [base()(random.Random(77 * 17 + s + 1)) for s in range(4)]
-    game = Game.new([f'p{s}' for s in range(4)], 77)
+    game = deal(77)
     while game.winner is None and checked < 40:
         seat = game.current
         view = Observation.for_policy(game, seat, pol[seat])
@@ -157,32 +125,31 @@ def test_plans_and_choices_read_public_information_and_our_hand_only():
             dev_changed += any(hidden.players[s].development != game.players[s].development
                                for s in range(4) if s != seat)
             v2 = Observation.for_policy(hidden, seat, pol[seat])
-            a, b = bot('D1+D2', 3), bot('D1+D2', 3)
+            a, b = bot(3), bot(3)
             if view.phase == 'actions':
                 seqs = a._openhex_sequences(view, seat)
                 assert seqs == b._openhex_sequences(v2, seat)
                 scored_a = [(s, v) for s, v, _ in a._score_sequences(view, seat, seqs)]
                 scored_b = [(s, v) for s, v, _ in b._score_sequences(v2, seat, seqs)]
                 assert scored_a == scored_b
-            assert bot('D1+D2', 3).choose(view, seat) == bot('D1+D2', 3).choose(v2, seat)
+            assert bot(3).choose(view, seat) == bot(3).choose(v2, seat)
             checked += 1
         game.apply(seat, pol[seat].choose(view, seat))
     assert checked >= 30 and changed > 0 and dev_changed > 0
 
 
-@needs_model
 def test_knight_plans_average_the_steal_over_the_victims_estimated_hand():
     """A knight plan's steal is scored over the victim's card-counted hand: weights sum to one and each variant moves
     exactly one card of that resource to us."""
     pol = [base()(random.Random(5 * 17 + s + 1)) for s in range(4)]
-    game = Game.new([f'p{s}' for s in range(4)], 5)
+    game = deal(5)
     found = 0
     while game.winner is None and found < 3 and len(game.events) < 4000:
         seat = game.current
         view = Observation.for_policy(game, seat, pol[seat])
         knight = next((a for a in view.actions if a['type'] == 'play_development' and a['card'] == 'knight'), None)
         if knight is not None and view.phase == 'actions':
-            b = bot('D2', 1)
+            b = bot(1)
             world = b._world(view)
             plans = [p for p in b._knight_plans(world, seat, knight) if p[-1]['type'] == 'steal']
             for plan in plans:
@@ -221,79 +188,31 @@ def _yop_buys(plans):
     return [p for p in plans if p and p[0].get('card') == 'year_of_plenty' and p[-1]['type'] == 'buy_development']
 
 
-@needs_model
-@pytest.mark.parametrize('switches', ['D2', 'D1+D2'])
-def test_year_of_plenty_then_purchase_is_a_candidate(switches):
+def test_year_of_plenty_then_purchase_is_a_candidate():
     """#335 HOLD: the card-counted world has no deck, so a purchase after a play must come from the public remaining
-    count and the post-play hand. With one ore, Year of Plenty for wool and grain then a purchase is a plan (D2 alone
-    too), it is the only Year of Plenty purchase shape, and the variant's choice stays legal."""
+    count and the post-play hand. With one ore, Year of Plenty for wool and grain then a purchase is a plan, it is the only Year of Plenty purchase shape, and the choice stays legal."""
     game, seat, view = _yop_one_ore(base())
-    b = bot(switches, 3)
-    plans = b._play_plans(view, seat) if switches == 'D2' else b._openhex_sequences(view, seat)
+    b = bot(3)
+    plans = b._openhex_sequences(view, seat)
     buys = _yop_buys(plans)
     assert buys and {tuple(sorted(p[0]['resources'])) for p in buys} == {('grain', 'wool')}
     assert len(buys) == len({json.dumps(p, sort_keys=True) for p in buys})
     scored = b._score_sequences(view, seat, buys)
     assert scored and all(v == v for _, v, _ in scored)    # scored as a marginalized purchase
-    action = bot(switches, 3).choose(view, seat)
+    action = bot(3).choose(view, seat)
     assert action in view.legal_actions(seat) or action['type'] == 'offer_trade'
 
 
-@needs_model
-@pytest.mark.parametrize('switches', ['D2', 'D1+D2'])
-def test_no_purchase_plan_once_the_public_deck_is_exhausted(monkeypatch, switches):
+def test_no_purchase_plan_once_the_public_deck_is_exhausted(monkeypatch):
     game, seat, view = _yop_one_ore(base())
     bought = sum((e.get('action') or {}).get('type') == 'buy_development' for e in view.events)
     monkeypatch.setattr(dc, 'DECK_SIZE', bought)       # every card is publicly accounted for
-    b = bot(switches, 3)
-    plans = b._play_plans(view, seat) if switches == 'D2' else b._openhex_sequences(view, seat)
+    b = bot(3)
+    plans = b._openhex_sequences(view, seat)
     assert plans and not any(a['type'] == 'buy_development' for p in plans for a in p)
 
 
 # ------------------------------------------------------------------------------------------------ Release 13
-def _r13_ready():
-    try:
-        import torch  # noqa: F401
-    except ImportError:
-        return False
-    return (ROOT / 'checkpoints' / 'u158.npz').exists() and HAVE_WEIGHTS
-
-
-needs_r13 = pytest.mark.skipif(not _r13_ready(), reason='needs torch, numpy and the local Release 13 weights')
-
-
-@needs_r13
-def test_release13_variants_compose_with_the_served_planner(monkeypatch):
-    monkeypatch.syspath_prepend(str(ROOT))
-    from catan_ai import hybrid_serving as hs
-    from catan_ai.bots import make_policy
-    from scripts.joint_rank import ServingPlanner
-    for name, switches in dc.NAMES.items():
-        policy = make_policy(name, 1)
-        assert isinstance(policy, ServingPlanner) and isinstance(policy, dc.DevCardMixin)
-        assert policy.joint_sha256 == hs.RELEASES[hs.PRIMARY][1] and policy.cfg == hs.PICKER
-        assert policy.admission_identity()['devcard'] == switches
-    served = make_policy(R13, 1)
-    assert not isinstance(served, dc.DevCardMixin)
-
-
-@needs_r13
-def test_release13_d12_plays_legal_moves():
-    from catan_ai.bots import make_policy
-    pol = [make_policy('planner_hybrid_158k_d12', 1)] + [make_policy(R13, s) for s in (2, 3, 4)]
-
-    def check(game, seat, view, action):
-        if seat == 0 and action['type'] != 'offer_trade':
-            assert action in view.legal_actions(seat), action
-    game, _ = play(pol, 13, on_decision=check)
-    assert game.winner is not None and pol[0].dev_stats['d2_plans'] > 0
-
-
-@needs_r13
-def test_release13_d2_alone_adds_the_post_play_purchase():
-    from catan_ai.bots import make_policy
-    _, seat, view = _yop_one_ore(base())
-    assert _yop_buys(make_policy('planner_hybrid_158k_d2', 1)._play_plans(view, seat))
 
 
 # ------------------------------------------------------------------------------------------------ declarations

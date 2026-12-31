@@ -34,7 +34,7 @@ from . import machine, propose, render, seedplan
 from .common import EventLog, LoopError, ReadFailed, canonical, now_et, read_json, sha256_bytes, write_new, write_replace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import screen_launch  # noqa: E402
+from scripts import screen_launch
 
 MAX_ATTEMPTS = 2
 PRODUCER_DONE_KIND = 'onpolicy-arena-value-shards-v1'  # scripts/onpolicy_rows.DONE_KIND
@@ -303,7 +303,7 @@ class GitTree:
             tmp.rmdir()
 
     def remote_intervals(self):
-        import check_seed_blocks
+        from scripts import check_seed_blocks
         return check_seed_blocks.intervals()
 
 

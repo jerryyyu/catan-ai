@@ -1,15 +1,13 @@
 """Sharded JSettlers tables: shard derivation, receipt merge, and exact pairing of merged receipts (no Java)."""
 import copy
 import json
-import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
-import jsettlers_paired as jp  # noqa: E402
-import jsettlers_sharded as js  # noqa: E402
+from scripts import jsettlers_paired as jp
+from scripts import jsettlers_sharded as js
 
 SHA = 'c' * 64
 
@@ -257,7 +255,7 @@ def test_unsharded_pairing_is_unchanged():
 
 def test_smoke_runner_refuses_a_sharded_config(tmp_path):
     import json as _json
-    import jsettlers_smoke
+    from scripts import jsettlers_smoke
     cfg = tmp_path / 'c.json'
     cfg.write_text(_json.dumps({'name': 'x', 'games': 4, 'shards': 2, 'jsettlers': {}}))
     with pytest.raises(SystemExit):

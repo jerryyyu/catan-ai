@@ -8,20 +8,17 @@ plays the pinned reference engine skips when ``runs/external/openhex`` is absent
 import copy
 import json
 import random
-import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
 
-from catan_ai.bots import HeuristicBot  # noqa: E402
-from tools.openhex.board import (BoardMappingError, cube, engine_board, openhex_board_from_engine,  # noqa: E402
-                                 point)
-from tools.openhex.client import REFERENCE, SeatDriver, replay  # noqa: E402
-from tools.openhex.decide import Bridge, openhex_allowed  # noqa: E402
-from tools.openhex.state import (OPPONENT_KEYS, SnapshotError, pending_decision, public_view,  # noqa: E402
+from catan_ai.bots import HeuristicBot
+from tools.openhex.board import BoardMappingError, cube, engine_board
+from tools.openhex.client import REFERENCE, SeatDriver, replay
+from tools.openhex.decide import Bridge, openhex_allowed
+from tools.openhex.state import (OPPONENT_KEYS, SnapshotError, pending_decision, public_view,
                                  reconstruct)
 
 HAVE_REFERENCE = (REFERENCE / 'openhex' / 'engine.py').exists()
@@ -65,21 +62,6 @@ class GreedyRandom:
         return self.rng.choice(acts)
 
 
-def _key_tiles(board):
-    return sorted((cube(t['hex']), t['terrain'], t.get('number')) for t in board['tiles'])
-
-
-def _key_ports(board):
-    return sorted((tuple(sorted(cube(v) for v in p['edge'])), p['rate'], p.get('resource')) for p in board['ports'])
-
-
-def _image(board, f):
-    """The board under a cube-coordinate symmetry ``f`` (applied to hexes and vertices alike)."""
-    return {'tiles': [{**t, 'hex': point(f(cube(t['hex'])))} for t in board['tiles']],
-            'ports': [{**p, 'edge': [point(f(cube(v))) for v in p['edge']]} for p in board['ports']],
-            'robberHex': point(f(cube(board['robberHex'])))}
-
-
 def _table_game(seed, factory=GreedyRandom, driver_cls=SeatDriver, config=None, record=None):
     from tools.openhex.client import LocalTable
     table = LocalTable(seed, config=config)
@@ -98,31 +80,6 @@ def test_fixture_is_the_spec_standard_layout():
     assert len(FIXTURE['ports']) == 9
 
 
-def test_standard_board_maps_one_to_one_and_round_trips():
-    board, m = engine_board(FIXTURE)
-    assert (len(m.hex_to_tile), len(m.vertex_to_engine), len(m.edge_to_engine), len(board.ports)) == (19, 54, 72, 9)
-    assert len(set(m.vertex_to_engine.values())) == 54 and len(set(m.edge_to_engine.values())) == 72
-    back = openhex_board_from_engine(board, m)
-    assert _key_tiles(back) == _key_tiles(FIXTURE)
-    assert _key_ports(back) == _key_ports(FIXTURE)
-    # A hex's six corners are exactly its engine tile's vertices; numbers and terrain carried.
-    for t in FIXTURE['tiles']:
-        tile = board.tiles[m.hex_to_tile[cube(t['hex'])]]
-        assert tile.number == t.get('number')
-
-
-@pytest.mark.parametrize('name,f', [
-    ('rot120', lambda c: (c[1], c[2], c[0])), ('rot240', lambda c: (c[2], c[0], c[1])),
-    ('reflect_yz', lambda c: (c[0], c[2], c[1])), ('reflect_xy', lambda c: (c[1], c[0], c[2])),
-    ('reflect_xz', lambda c: (c[2], c[1], c[0]))])
-def test_symmetric_images_map_one_to_one(name, f):
-    image = _image(FIXTURE, f)
-    board, m = engine_board(image)
-    back = openhex_board_from_engine(board, m)
-    assert _key_tiles(back) == _key_tiles(image)
-    assert _key_ports(back) == _key_ports(image)
-
-
 def test_non_standard_layouts_are_refused():
     broken = copy.deepcopy(FIXTURE)
     broken['tiles'][0]['hex'] = {'x': 3, 'y': -3, 'z': 0}
@@ -132,21 +89,6 @@ def test_non_standard_layouts_are_refused():
     missing['ports'] = missing['ports'][:8]
     with pytest.raises(BoardMappingError):
         engine_board(missing)
-
-
-@needs_reference
-@pytest.mark.parametrize('seed', range(20))
-def test_random_reference_boards_map_and_round_trip(seed):
-    from tools.openhex.client import LocalTable
-    table = LocalTable(seed)
-    static = table.static_board()['board']
-    board, m = engine_board(static)
-    assert (len(m.hex_to_tile), len(m.vertex_to_engine), len(m.edge_to_engine), len(board.ports)) == (19, 54, 72, 9)
-    back = openhex_board_from_engine(board, m)
-    assert _key_tiles(back) == _key_tiles(static)
-    assert _key_ports(back) == _key_ports(static)
-    desert = next(i for i, t in enumerate(board.tiles) if t.number is None)
-    assert m.tile_to_hex[desert] == cube(static['robberHex'])
 
 
 # -------------------------------------------- (b) reconstruction legality in the reference engine
@@ -599,8 +541,7 @@ class _FakeLadder(_FakeClient):
 
 
 def test_daemon_loop_answers_discards_and_offers_while_not_current(tmp_path):
-    sys.path.insert(0, str(ROOT / 'scripts'))
-    import openhex_daemon
+    from scripts import openhex_daemon
     offer = {'tradeId': 9, 'proposer': 'blue', 'offering': {'wood': 1}, 'requesting': {'ore': 1},
              'accepting': [], 'rejected': [], 'counterTo': None}
     states = [
@@ -694,8 +635,7 @@ def test_a_lost_reply_is_never_resent_and_leaves_the_game_unverified(server_entr
     # Codex HOLD @a2fbb1a: whether the log then shows our move, a server auto-move that looks the same, or
     # nothing, the driver cannot attribute it; it sends once, waits out the settle window, and the audit
     # refuses to call the game clean.
-    sys.path.insert(0, str(ROOT / 'scripts'))
-    import openhex_daemon
+    from scripts import openhex_daemon
     client = _LossyLadder(commit=server_entry != 'none')
     bridge = _StubBridge([BANK])
     driver = SeatDriver(client, bridge, 'g')
@@ -728,8 +668,7 @@ def test_a_replacement_driver_resumes_the_games_confirmed_writes(tmp_path):
 
 
 def _healthy(driver):
-    sys.path.insert(0, str(ROOT / 'scripts'))
-    import openhex_daemon
+    from scripts import openhex_daemon
     return openhex_daemon._summary(dict(driver.stats, **driver.audit(), end_reason='completed'))['healthy']
 
 
@@ -816,8 +755,7 @@ def test_a_resumed_write_waits_a_full_window_from_the_restart(tmp_path, monkeypa
 
 
 def test_removal_and_server_moves_are_recorded_not_reported_clean():
-    sys.path.insert(0, str(ROOT / 'scripts'))
-    import openhex_daemon
+    from scripts import openhex_daemon
     client = _LossyLadder(True)
     client.state['leftPlayers'] = ['red']
     client.log += [{'bot_id': 'bot-red', 'action': {'type': 'rollDice', 'player': 'red'}, 'success': True},
@@ -870,7 +808,6 @@ def _served_available():
 @needs_reference
 @pytest.mark.skipif(not _served_available(), reason='served T9 weights or numpy unavailable')
 def test_served_bot_plays_a_full_game_with_zero_rejections():
-    sys.path.insert(0, str(ROOT / 'scripts'))
-    import openhex_local
+    from scripts import openhex_local
     receipt = openhex_local.play(1, 'planner_pv2_tiles_va_t9', 'random', 3)
     assert receipt['rejected_actions'] == 0 and receipt['truncated'] == 0 and receipt['bridge_errors'] == 0

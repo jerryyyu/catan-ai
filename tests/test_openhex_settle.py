@@ -241,11 +241,9 @@ def test_a_restart_during_the_reads_waits_a_full_window(play, tmp_path):
 
 
 def test_only_the_ladder_daemon_uses_it():
-    import sys
     from pathlib import Path
     root = Path(__file__).resolve().parents[1]
-    sys.path.insert(0, str(root / 'scripts'))
-    import openhex_daemon
+    from scripts import openhex_daemon
     assert openhex_daemon.SeatDriver is QuickSettleDriver
     users = [p.name for p in [*root.glob('scripts/**/*.py'), *root.glob('tools/**/*.py'), *root.glob('src/**/*.py')]
              if 'openhex.settle' in p.read_text() or 'from .settle' in p.read_text()]

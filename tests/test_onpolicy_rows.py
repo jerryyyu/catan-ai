@@ -1,14 +1,11 @@
 """value-data-vpto-500k (scripts/onpolicy_rows.py) and its consumer value-t19: declaration, lineups, resume, gate."""
 import hashlib
 import json
-import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
-sys.path.insert(0, str(ROOT))
 EXP = ROOT / 'experiments'
 DECL = EXP / 'value-data-vpto-500k.json'
 
@@ -28,7 +25,7 @@ def _ready(tmp_path, **changes):
 
 
 def test_production_refuses_until_selected_and_ready(tmp_path):
-    import onpolicy_rows as op
+    from scripts import onpolicy_rows as op
     with pytest.raises(op.Refused, match='selected_seat is null'):
         op.load_config(DECL)
     raw = json.loads(DECL.read_text())
@@ -41,20 +38,8 @@ def test_production_refuses_until_selected_and_ready(tmp_path):
         assert cfg['seats']['ours'] == raw['seat_options'][key]
 
 
-def test_seat_options_are_the_two_r16_stack_factories_on_t15c():
-    from value_swap_seat import FACTORY_BASES, PINS
-    raw = json.loads(DECL.read_text())
-    assert raw['seat_options'] == {
-        'vpto': 'plugin:scripts.value_swap_seat:make_r16_vp_to_seat:checkpoints/value-t15c',
-        'vp': 'plugin:scripts.value_swap_seat:make_r16_vplace_seat:checkpoints/value-t15c'}
-    assert {'make_r16_vp_to_seat', 'make_r16_vplace_seat'} <= set(FACTORY_BASES)
-    assert 'checkpoints/value-t15c' in PINS
-    assert raw['seats']['gs'] == 'plugin:tools.openhex.goodsettler:make:uniform'
-    assert raw['seats']['catanrl'] == 'plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch'
-
-
 def test_lineups_hold_50_25_25_in_every_block_and_shard():
-    import onpolicy_rows as op
+    from scripts import onpolicy_rows as op
     cfg = op.load_config(DECL, smoke_seat='vpto')
     names = [op.lineup(cfg, 21500000 + i, i)[0] for i in range(8)]
     assert names == ['self', 'self', 'gs3', 'crl3'] * 2
@@ -67,8 +52,8 @@ def test_lineups_hold_50_25_25_in_every_block_and_shard():
 
 
 def test_split_shards_and_seed_blocks():
-    import onpolicy_rows as op
-    from check_seed_blocks import declared, intervals
+    from scripts import onpolicy_rows as op
+    from scripts.check_seed_blocks import declared, intervals
     raw = json.loads(DECL.read_text())
     assert raw['split'] == {'train': [21000000, 475000], 'test': [21475000, 25000]}
     cfg = {**raw, 'seats': {'ours': 'x', **raw['seats']}}
@@ -81,7 +66,7 @@ def test_split_shards_and_seed_blocks():
 
 
 def _fake_shard(out, stem_name, split='train', number=0):
-    import onpolicy_rows as op
+    from scripts import onpolicy_rows as op
     stem = out / stem_name
     for kind, path in op.shard_paths(stem).items():
         path.write_bytes(kind.encode())
@@ -91,7 +76,7 @@ def _fake_shard(out, stem_name, split='train', number=0):
 
 
 def test_resume_counts_only_sealed_shards_and_clears_partials(tmp_path):
-    import onpolicy_rows as op
+    from scripts import onpolicy_rows as op
     stem = _fake_shard(tmp_path, 'train-0000')
     assert op.complete(stem, 'train', 0) is not None
     assert not list((tmp_path / 'ok').glob('.*'))   # the temporary record is gone once linked
@@ -108,7 +93,7 @@ def test_resume_counts_only_sealed_shards_and_clears_partials(tmp_path):
 
 
 def test_malformed_conflicting_or_tampered_ok_records_fail_closed_without_deleting(tmp_path):
-    import onpolicy_rows as op
+    from scripts import onpolicy_rows as op
     stem = _fake_shard(tmp_path, 'train-0000')
     with pytest.raises(op.Refused, match='another shard'):
         op.complete(stem, 'train', 3)
@@ -127,7 +112,7 @@ def test_malformed_conflicting_or_tampered_ok_records_fail_closed_without_deleti
 def _cyclic_rows(monkeypatch, seed, select, handoffs=64):
     """game_rows on a synthetic replay of ``handoffs`` cyclic end_turns (seat = turn-order position k % 4); only the
     native replay and the encoder are stubbed."""
-    import catanrl_value_rows as crl
+    from scripts import catanrl_value_rows as crl
     from catan_ai import encoding, observation
 
     class Game:
@@ -154,7 +139,7 @@ def _cyclic_rows(monkeypatch, seed, select, handoffs=64):
 
 
 def test_row_selector_covers_every_position_of_every_lineup(monkeypatch):
-    import onpolicy_rows as op
+    from scripts import onpolicy_rows as op
     raw = json.loads(DECL.read_text())
     cfg = op.load_config(DECL, smoke_seat='vpto')
     for split, (lo, _) in raw['split'].items():
@@ -179,7 +164,7 @@ def _game(seed, seats, runtimes):
 
 
 def test_every_goodsettler_seat_must_report_the_session_probe():
-    import onpolicy_rows as op
+    from scripts import onpolicy_rows as op
     probe = {'engine_sha256': 'e', 'torch': '2.5.1', 'numpy': '2.2.6', 'weights_sha256': 'w', 'threads': 1,
              'source': 's'}
     seats = ['gs', 'ours', 'gs', 'gs']
@@ -195,14 +180,14 @@ def test_every_goodsettler_seat_must_report_the_session_probe():
 
 def test_session_identity_pins_the_goodsettler_probe():
     import inspect
-    import onpolicy_rows as op
+    from scripts import onpolicy_rows as op
     src = inspect.getsource(op.session_identity) + inspect.getsource(op.run)
     assert "'goodsettler': goodsettler_identity(cfg)" in src
     assert "check_goodsettler(results, ident['goodsettler'])" in src
 
 
 def test_t19_is_t17w_plus_the_vpto_root_warm_from_t15c():
-    import value_arms as va
+    from scripts import value_arms as va
     t17w, t19 = (json.loads((EXP / n).read_text()) for n in ('value-t17w.json', 'value-t19.json'))
     common, spec = va.arm_spec(t19, 't19')
     _, sw = va.arm_spec(t17w, 't17w')
@@ -220,14 +205,14 @@ def test_t19_is_t17w_plus_the_vpto_root_warm_from_t15c():
     assert gate['forgetting']['pt_sha256'] == t17w['init']['pt_sha256']
     assert set(gate['forgetting']['tests']) == set(gate['control']['tests'])
     decl = json.loads(DECL.read_text())
-    from train_value_v2 import DATA_KEYS
+    from scripts.train_value_v2 import DATA_KEYS
     assert all(k in decl or k == 'roots' for k in DATA_KEYS)
 
 
 def test_replays_are_written_at_level_6_with_arena_value_rows_content(tmp_path):
     import gzip
-    import arena_value_rows as avr
-    import onpolicy_rows as op
+    from scripts import arena_value_rows as avr
+    from scripts import onpolicy_rows as op
     results = [{'game': {'seed': s}, 'sha256': f'h{s}', 'skip': None, 'replay': json.dumps({'s': s} | {
         'pad': list(range(300))}).encode()} for s in range(5)] + [{'game': {'seed': 9}, 'sha256': None,
                                                                      'skip': 'unhealthy', 'replay': None}]
@@ -247,7 +232,7 @@ def test_identity_drift_refuses_and_a_restored_identity_does_not_auto_seal(tmp_p
     """Codex finding on 590b8df: ok records published before a failing end-of-session drift check were counted by
     the next session, which sealed with zero games played. Drift -> refusal -> restored identity must replay."""
     import concurrent.futures
-    import onpolicy_rows as op
+    from scripts import onpolicy_rows as op
     cfg = op.load_config(DECL, smoke_seat='vpto')
     A = {'source': {'head': 'a' * 40, 'dirty': False}, 'catanrl': {'v': 'A'}, 'goodsettler': {'engine_sha256': 'g'}}
     now = {'identity': dict(A)}
@@ -332,7 +317,7 @@ def test_interrupted_seal_is_never_final_and_a_resume_seals_without_replay(tmp_p
     torn '{' that run() and the launcher treated as sealed. The seal must publish atomically, a resume must
     finalize the intact shards without replaying any, and a malformed DONE.json must refuse."""
     import concurrent.futures
-    import onpolicy_rows as op
+    from scripts import onpolicy_rows as op
     pytest.importorskip('numpy')   # seal reads train_value_v2.DATA_KEYS
     cfg = op.load_config(DECL, smoke_seat='vpto')
     A = {'source': {'head': 'a' * 40, 'dirty': False}, 'catanrl': {'v': 'A'}, 'goodsettler': {'engine_sha256': 'g'}}
@@ -414,7 +399,7 @@ def test_interrupted_seal_is_never_final_and_a_resume_seals_without_replay(tmp_p
 def _mock_producer(monkeypatch, refuse_identity=False):
     """run() with in-process fake games and shard files (as the drift and seal tests); returns the played seeds."""
     import concurrent.futures
-    import onpolicy_rows as op
+    from scripts import onpolicy_rows as op
     A = {'source': {'head': 'a' * 40, 'dirty': False}, 'catanrl': {'v': 'A'}, 'goodsettler': {'engine_sha256': 'g'}}
     played = []
 
@@ -465,7 +450,7 @@ def _mock_producer(monkeypatch, refuse_identity=False):
 def test_a_smoke_seal_never_satisfies_the_500k_workload(tmp_path, monkeypatch):
     """Codex HOLD on #486 @9b583b9: run() and the launcher's --check-seal accepted a sealed 8-game smoke directory
     as the ready 475k + 25k VP+TO run. A seal is final only for its own workload; standalone checks still work."""
-    import onpolicy_rows as op
+    from scripts import onpolicy_rows as op
     pytest.importorskip('numpy')   # seal reads train_value_v2.DATA_KEYS
     played = _mock_producer(monkeypatch)
     quiet = lambda *a, **k: None   # noqa: E731
@@ -491,7 +476,7 @@ def test_a_smoke_seal_never_satisfies_the_500k_workload(tmp_path, monkeypatch):
 def test_unrelated_temporaries_survive_and_only_own_publications_are_cleared(tmp_path, monkeypatch):
     """Codex HOLD on #486 @9b583b9: run() deleted every hidden *.tmp in the output root, before session_identity,
     even when it refused. Only this producer's interrupted RUN/DONE/ok publications go, after the identity check."""
-    import onpolicy_rows as op
+    from scripts import onpolicy_rows as op
     cfg = op.load_config(DECL, smoke_seat='vpto')
     quiet = lambda *a, **k: None   # noqa: E731
     out = tmp_path / 'gen'

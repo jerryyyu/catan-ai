@@ -41,8 +41,9 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import jsettlers_build  # noqa: E402
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
+from scripts import jsettlers_build
 
 ROOT = jsettlers_build.ROOT
 
@@ -388,11 +389,7 @@ def bridge_identity(policy: str) -> dict:
              for p in [ROOT / 'scripts' / 'jsettlers_bridge.py',
                        *sorted((ROOT / 'tools' / 'jsettlers' / 'jsbridge').glob('*.py'))]}
     _, model_hash, path = load_parameters()
-    artifact = {}
-    if policy.startswith('planner_unified_readout_'):
-        from catan_ai.unified_readout import weights_identity
-        artifact['readout'] = weights_identity()
-    return {**artifact, 'policy': policy, 'files': files, 'files_digest': jsettlers_build.digest(files),
+    return {'policy': policy, 'files': files, 'files_digest': jsettlers_build.digest(files),
             'checkpoint': str(path), 'checkpoint_model_hash': model_hash, 'engine_backend': BACKEND,
             'python': sys.executable, 'python_version': platform.python_version(),
             'parameter_model_env': os.environ.get('CATAN_PARAMETER_MODEL')}

@@ -1,10 +1,13 @@
 """Validate a private room replay; registration is not proof of human participation."""
+import sys
 import argparse
 import hashlib
 import json
 import math
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
 from catan_ai.rooms import replay_bot
 from catan_ai.engine import Game
 from catan_ai.experiments import source_files

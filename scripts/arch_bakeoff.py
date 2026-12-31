@@ -52,9 +52,10 @@ import time
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from artifact_guard import publish, refuse_existing, sha256  # noqa: E402
-from train_recipe import (  # noqa: E402
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
+from scripts.artifact_guard import publish, refuse_existing, sha256
+from scripts.train_recipe import (
     DeviceStats,
     ModelEMA,
     PrefetchBatcher,
@@ -64,10 +65,8 @@ from train_recipe import (  # noqa: E402
     make_tiles_upgraded,
     sym_tile_index,
 )
-from train_value import auc  # noqa: E402
-from train_value_v2 import DATA_KEYS, build_model, make_optimizer, shards, symmetry_index  # noqa: E402
+from scripts.train_value_v2 import DATA_KEYS, auc, build_model, make_optimizer, shards, symmetry_index
 
-ROOT = Path(__file__).resolve().parent.parent
 ARMS = ('base', 'heads', 'tiles', 'cnn')
 ALL_ARMS = ARMS + ('tiles_multi',)
 

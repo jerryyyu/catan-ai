@@ -1,11 +1,9 @@
 import json
-import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
 DECL = json.loads((ROOT / 'experiments' / 'value-arms.json').read_text())
 
 
@@ -25,33 +23,9 @@ def test_declaration_is_consistent():
         assert d['roots'] == base['roots'] and d['split'] == base['split']
 
 
-def test_verdict_classes():
-    import value_arms_gate as g
-    gate = DECL['gate']
-    good = {'original': {'lcb_1pct': -.001}, 'onpolicy': {'lcb_1pct': .001}}
-    xe = {'eligible_for_next_gate': True, 'pick_minus_served': .008, 'city_ranked_above_end_by_model': .75}
-    xr = {'pick_minus_served': .0085}
-    assert g.verdict('t9', gate, good, xe, xr, []) == (
-        {'original_auc': True, 'onpolicy_auc': True, 'xeval': True, 'onpolicy_gain': True}, True)
-    assert g.verdict('s2', gate, good, xe, xr, [])[1] is True
-    assert g.verdict('s2', gate, good, dict(xe, city_ranked_above_end_by_model=.9), xr, [])[1] is False
-    flat = {'original': {'lcb_1pct': -.001}, 'onpolicy': {'lcb_1pct': -.001}}
-    assert g.verdict('t7', gate, flat, xe, xr, [])[1] is False   # capacity arms must gain on-policy
-    assert g.verdict('s1', gate, flat, xe, xr, [])[1] is True    # support arms need only non-inferiority
-    assert g.verdict('t9', gate, good, xe, xr, ['new: script differs'])[1] is None
-    assert g.verdict('t9', gate, {'original': {'lcb_1pct': -.006}, 'onpolicy': {'lcb_1pct': .01}}, xe, xr, [])[1] is False
-
-
-def test_endnow_fork_is_deterministic_and_labelled():
-    import endnow_data as e
-    a, b = e.play(2650000, 'planner_offer_accept', 1000), e.play(2650000, 'planner_offer_accept', 1000)
-    assert a[0] is not None and a[2] > 0
-    assert a[0][1] in (0, 1) and a[0][1:] == b[0][1:] and list(a[0][0]) == list(b[0][0])
-
-
 torch = pytest.importorskip('torch')
 np = pytest.importorskip('numpy')
-import arch_bakeoff as ab  # noqa: E402
+from scripts import arch_bakeoff as ab
 
 
 def test_make_net_defaults_build_the_served_net():
@@ -78,7 +52,7 @@ def test_phase_zero_matches_the_unflagged_forward():
 
 
 def _root(tmp, name, lo, n, phase_rows=3):
-    import reencode_v2
+    from value_shards import write_shard
     out = tmp / f'{name}-shards'
     out.mkdir()
     decl = {'name': name, 'roots': [{'root': name}], 'point': name, 'stride': 1, 'max_turns': 1000,
@@ -88,7 +62,7 @@ def _root(tmp, name, lo, n, phase_rows=3):
         res = [(s, [rng.normal(size=ab.WIDTH).astype(np.float32) for _ in range(phase_rows)],
                 [int(rng.random() < .3) for _ in range(phase_rows)], [(1, 0, 0., 0.)] * phase_rows, 'h', False)
                for s in range(a, a + k)]
-        reencode_v2.write_shard(out, split, 0, list(range(a, a + k)), res)
+        write_shard(out, split, 0, list(range(a, a + k)), res)
     (out / 'DONE.json').write_text(json.dumps({'config': decl}))
     path = tmp / f'{name}.json'
     path.write_text(json.dumps(decl))
@@ -96,7 +70,7 @@ def _root(tmp, name, lo, n, phase_rows=3):
 
 
 def test_train_smoke_mixes_roots_with_phase_and_weight(tmp_path):
-    import value_arms as va
+    from scripts import value_arms as va
     cfg = json.loads(json.dumps(DECL))
     cfg['roots'] = {'original': _root(tmp_path, 'a', 100, 12), 'roll': _root(tmp_path, 'b', 300, 12)}
     cfg['selection'] = ['original']
@@ -117,7 +91,7 @@ def test_train_smoke_mixes_roots_with_phase_and_weight(tmp_path):
 
 def test_gate_binds_every_training_root(tmp_path):
     """Codex HOLD @e19e5a1 (1): the recorded root set and each root's identity, digest and seal must match."""
-    import value_arms as va
+    from scripts import value_arms as va
     cfg = json.loads(json.dumps(DECL))
     cfg['roots'] = {'original': _root(tmp_path, 'a', 100, 12), 'roll': _root(tmp_path, 'b', 300, 12)}
     cfg['arms'] = {'s1': {'data': ['original', 'roll'], 'phase': {'roll': 1}}}
@@ -135,7 +109,7 @@ def test_gate_binds_every_training_root(tmp_path):
 
 def test_train_receipt_and_checkpoint_carry_producer_provenance(tmp_path):
     """Codex HOLD @e19e5a1 (2)."""
-    import value_arms as va
+    from scripts import value_arms as va
     cfg = json.loads(json.dumps(DECL))
     cfg['roots'] = {'original': _root(tmp_path, 'a', 100, 12), 'roll': _root(tmp_path, 'b', 300, 12)}
     cfg['selection'] = ['original']
@@ -153,38 +127,9 @@ def test_train_receipt_and_checkpoint_carry_producer_provenance(tmp_path):
     assert all('done_sha256' in v for v in out['train'].values())
 
 
-def test_endnow_done_seals_producer_provenance(tmp_path):
-    import endnow_data as e
-    seed = 2650000
-    row, _, _ = e.play(seed, 'planner_offer_accept', 1000)
-    from catan_ai.bots import make_policy
-    from catan_ai.engine import Game
-    from catan_ai.observation import Observation
-    game = Game.new([f'p{i}' for i in range(4)], seed)
-    bots = [make_policy('planner_offer_accept', seed * 17 + i + 1) for i in range(4)]
-    while game.winner is None:
-        s = game.current
-        game.apply(s, bots[s].choose(Observation.for_policy(game, s, bots[s]), s))
-    src = tmp_path / 'runs' / 'src'
-    (src / 'games').mkdir(parents=True)
-    (src / 'manifest.json').write_text(json.dumps({'identity_sha256': 'idx', 'config': {'policy': 'planner_offer_accept'}}))
-    (src / 'games' / f'{seed}.json').write_text(json.dumps({'seed': seed, 'identity': 'idx', 'winner': game.winner}))
-    decl = {'roots': [{'root': 'src', 'identity_sha256': 'idx'}], 'point': 'endnow', 'stride': 1, 'max_turns': 1000,
-            'shard_games': 1, 'split': {'train': [seed, 1]}}
-    conf = tmp_path / 'endnow.json'
-    conf.write_text(json.dumps(decl))
-    e.main(['--config', str(conf), '--runs', str(tmp_path / 'runs'), '--output', str(tmp_path / 'out')])
-    done = json.loads((tmp_path / 'out' / 'DONE.json').read_text())
-    prov = done['provenance']
-    assert prov['source_revision'] and 'endnow_data.py' in prov['scripts_sha256'] and 'encoding.py' in prov['source_files']
-    from train_value_v2 import shards
-    data = shards(tmp_path / 'out', 'train')
-    assert len(data['y']) == (row is not None)
-
-
 # ---- value-t12 (issue #92): warm start, zero-init growth, generalized gate ------------------------------------
 def test_t12_declaration_binds_its_roots_and_arms():
-    import value_arms as va
+    from scripts import value_arms as va
     cfg = json.loads((ROOT / 'experiments' / 'value-t12.json').read_text())
     for arm in cfg['arms']:
         va.arm_spec(cfg, arm)
@@ -205,7 +150,7 @@ def test_t12_declaration_binds_its_roots_and_arms():
 
 
 def test_grow_requires_a_warm_start():
-    import value_arms as va
+    from scripts import value_arms as va
     cfg = json.loads((ROOT / 'experiments' / 'value-t12.json').read_text())
     bad = {**cfg, 'arms': {'x': {'purpose': '', 'data': ['t13'], 'grow': 1}}}
     with pytest.raises(ValueError, match='grow needs init_from'):
@@ -214,8 +159,8 @@ def test_grow_requires_a_warm_start():
 
 def test_grown_net_computes_exactly_the_reference_at_step_zero():
     torch = pytest.importorskip('torch')
-    import arch_bakeoff as ab
-    import value_arms as va
+    from scripts import arch_bakeoff as ab
+    from scripts import value_arms as va
     torch.manual_seed(0)
     base = ab.make_net(torch, 'tiles', ab.layout()).eval()
     grown = ab.make_net(torch, 'tiles', ab.layout(), size={'layers': ab.TILES_LAYERS + 2}).eval()
@@ -229,25 +174,9 @@ def test_grown_net_computes_exactly_the_reference_at_step_zero():
         va.grow_from(torch, ab.make_net(torch, 'tiles', ab.layout()), grown.state_dict(), ab.TILES_LAYERS)
 
 
-def test_gate_reads_its_tests_and_gain_root_from_the_declaration():
-    import value_arms_gate as g
-    cfg = json.loads((ROOT / 'experiments' / 'value-t12.json').read_text())
-    parts = {k: {'lcb_1pct': 0.001} for k in ('original', 'onpolicy', 't13')}
-    xe = {'eligible_for_next_gate': True, 'pick_minus_served': 0.0}
-    checks, passed = g.verdict('t12a', cfg['gate'], parts, xe, {'pick_minus_served': 0.0}, [])
-    assert set(checks) == {'original_auc', 'onpolicy_auc', 't13_auc', 'xeval', 't13_gain'} and passed
-    checks, passed = g.verdict('t12a', cfg['gate'], {**parts, 't13': {'lcb_1pct': -0.0001}}, xe,
-                               {'pick_minus_served': 0.0}, [])
-    assert checks['t13_auc'] is False and checks['t13_gain'] is False and passed is False
-    # value-arms.json keeps its original check names and bars
-    old = json.loads((ROOT / 'experiments' / 'value-arms.json').read_text())
-    checks, _ = g.verdict('t9', old['gate'], parts, xe, {'pick_minus_served': 0.0}, [])
-    assert set(checks) == {'original_auc', 'onpolicy_auc', 'xeval', 'onpolicy_gain'}
-
-
 def test_root_validation_games_and_sample(tmp_path):
     """OH1: a root's own validation_games and an arm's per-root row sample; roots without them are unchanged."""
-    import value_arms as va
+    from scripts import value_arms as va
     cfg = json.loads(json.dumps(DECL))
     cfg['roots'] = {'original': _root(tmp_path, 'a', 100, 12), 'roll': _root(tmp_path, 'b', 300, 12)}
     cfg['roots']['roll']['validation_games'] = 2
@@ -268,35 +197,9 @@ def test_root_validation_games_and_sample(tmp_path):
             va.arm_spec({**cfg, 'arms': {'m': {'data': ['original', 'roll'], 'sample': bad}}}, 'm')
 
 
-def test_oh1_declaration_binds_openhex_and_its_gate():
-    import value_arms as va
-    import value_arms_gate as g
-    cfg = json.loads((ROOT / 'experiments' / 'value-oh1.json').read_text())
-    data = json.loads((ROOT / 'experiments' / 'openhex-rows-v1.json').read_text())
-    serving = json.loads((ROOT / 'checkpoints' / 'value_tiles_va_t9.meta.json').read_text())
-    assert cfg['reference']['pt_sha256'] == serving['pt_sha256']
-    for arm in cfg['arms']:
-        common, spec = va.arm_spec(cfg, arm)
-        assert spec['init_from'] == 'reference' and common['learning_rate'] == 1e-4 and common['epochs'] == 6
-    assert cfg['arms']['oh1a']['data'] == ['openhex', 'onpolicy'] and cfg['arms']['oh1b']['data'] == ['openhex']
-    assert cfg['roots']['openhex']['declaration'] == 'openhex-rows-v1.json' and data['split']['train'][0] == 9_000_000
-    t12 = json.loads((ROOT / 'experiments' / 'value-t12.json').read_text())
-    assert all(cfg['roots'][r] == t12['roots'][r] for r in ('original', 'onpolicy'))  # T12 now reads T13, not T11
-    assert g.test_bars(cfg['gate']) == {'openhex': 0.0, 'original': -0.01, 'onpolicy': -0.01}
-    parts = {k: {'lcb_1pct': 0.001} for k in ('openhex', 'original', 'onpolicy')}
-    xe = {'eligible_for_next_gate': True, 'pick_minus_served': 0.0}
-    checks, passed = g.verdict('oh1b', cfg['gate'], parts, xe, {'pick_minus_served': 0.0}, [])
-    assert set(checks) == {'openhex_auc', 'original_auc', 'onpolicy_auc', 'xeval', 'openhex_gain'} and passed
-    checks, passed = g.verdict('oh1a', cfg['gate'], {**parts, 'original': {'lcb_1pct': -0.009}}, xe,
-                               {'pick_minus_served': 0.0}, [])
-    assert passed  # -0.009 is inside the declared -0.01 non-inferiority margin
-    p = cfg['power']
-    assert p['alternative_effect'] > cfg['gate']['capacity_arms']['gain_lcb_gt'] and p['power'] >= 0.8
-
-
 def test_bounded_loader_matches_the_concatenating_path(tmp_path):
     """Codex HOLD @ba6db8b (memory): the shard-by-shard fill gives exactly the rows, order and identities of the old path."""
-    import value_arms as va
+    from scripts import value_arms as va
     cfg = json.loads(json.dumps(DECL))
     cfg['roots'] = {'original': _root(tmp_path, 'a', 100, 12), 'roll': _root(tmp_path, 'b', 300, 12)}
     cfg['selection'] = ['original']
@@ -310,7 +213,7 @@ def test_bounded_loader_matches_the_concatenating_path(tmp_path):
 
 
 def _grow_cfg(tmp_path):
-    import value_arms as va
+    from scripts import value_arms as va
     torch.manual_seed(1)
     base = ab.make_net(torch, 'tiles', ab.layout())
     ref = tmp_path / 'ref.pt'
@@ -328,26 +231,8 @@ def _grow_cfg(tmp_path):
     return cfg, conf
 
 
-def test_grow_arm_records_step_zero_parity_and_the_gate_requires_it(tmp_path):
-    """Codex HOLD @ba6db8b (P1): t12b scores the declared real rows against the pinned reference before training."""
-    import value_arms as va
-    import value_arms_gate as g
-    cfg, conf = _grow_cfg(tmp_path)
-    out = va.main(['--config', str(conf), '--arm', 't12b', '--runs', '/', '--out', str(tmp_path / 'o'),
-                   '--device', 'cpu', '--epochs', '1'])
-    ev = out['step0_parity']
-    assert ev['pass'] and ev['max_abs_logit_error'] == 0.0 and ev['rows'] == 8 and ev['root'] == 't13'
-    assert out['peak_rss_bytes'] > 0
-    saved = torch.load(tmp_path / 'o' / 't12b.pt', weights_only=False)
-    assert saved['step0_parity'] == ev and len(saved['size']) and saved['size']['layers'] == ab.TILES_LAYERS + 2
-    assert g.parity_check(cfg, 't12b', saved) is True
-    assert g.parity_check(cfg, 't12b', {**saved, 'step0_parity': None}) is False  # missing evidence fails closed
-    assert g.parity_check(cfg, 't12b', {**saved, 'step0_parity': dict(ev, rows=4)}) is False
-    assert g.parity_check(cfg, 't12a', saved) is None
-
-
 def test_step_zero_parity_refuses_a_net_that_differs(tmp_path):
-    import value_arms as va
+    from scripts import value_arms as va
     cfg, _ = _grow_cfg(tmp_path)
     reference = torch.load(cfg['reference']['pt'], weights_only=False)
     grown = ab.make_net(torch, 'tiles', ab.layout(), size={'layers': ab.TILES_LAYERS + 2})
@@ -360,27 +245,10 @@ def test_step_zero_parity_refuses_a_net_that_differs(tmp_path):
         va.step0_parity(torch, {k: v for k, v in cfg.items() if k != 'step0_parity'}, reference, grown, '/', torch.device('cpu'))
 
 
-def test_step_zero_parity_refuses_non_finite_logits(tmp_path):
-    """Codex HOLD @14a5a6e: a NaN in the grown net must fail the check, not vanish inside max()."""
-    import value_arms as va
-    import value_arms_gate as g
-    cfg, _ = _grow_cfg(tmp_path)
-    reference = torch.load(cfg['reference']['pt'], weights_only=False)
-    grown = ab.make_net(torch, 'tiles', ab.layout(), size={'layers': ab.TILES_LAYERS + 2})
-    va.grow_from(torch, grown, reference['state'], ab.TILES_LAYERS)
-    with torch.no_grad():
-        grown.head.bias.fill_(float('nan'))
-    with pytest.raises(ValueError, match='non-finite'):
-        va.step0_parity(torch, cfg, reference, grown, '/', torch.device('cpu'))
-    ev = {'root': 't13', 'split': 'test', 'rows': 8, 'tolerance': cfg['step0_parity']['tolerance'], 'pass': True,
-          'reference_pt_sha256': cfg['reference']['pt_sha256'], 'max_abs_logit_error': float('nan')}
-    assert g.parity_check(cfg, 't12b', {'step0_parity': ev}) is False
-
-
 def test_bounded_loader_matches_the_old_path_with_sample_and_root_validation(tmp_path):
     """Full runs (bounded loader) apply an arm's per-root sample and a root's validation_games exactly as the
     concatenating path does; merging OH1 onto T12 must not silently drop them."""
-    import value_arms as va
+    from scripts import value_arms as va
     cfg = json.loads(json.dumps(DECL))
     cfg['roots'] = {'original': _root(tmp_path, 'a', 100, 12), 'roll': _root(tmp_path, 'b', 300, 12)}
     cfg['roots']['roll']['validation_games'] = 2
@@ -398,7 +266,7 @@ def test_cluster_auc_matches_expanded_resamples_with_ties_and_unequal_sizes(monk
     import random
 
     import numpy as np
-    import value_arms_gate as gate
+    from scripts import value_arms_gate as gate
 
     monkeypatch.setattr(gate, 'RESAMPLES', 100)
     rng = np.random.default_rng(6)

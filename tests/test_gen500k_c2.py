@@ -4,22 +4,19 @@ seeds, and the #588 segment writer giving the stock writer's decoded search byte
 import gzip
 import json
 from pathlib import Path
-import sys
 import zipfile
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
-sys.path.insert(0, str(ROOT))
 DECL = ROOT / 'experiments' / 'value-data-r20-500k.json'
 C1 = ROOT / 'experiments' / 'value-data-r19-500k.json'
 RECORD = 'plugin:scripts.vpto_perf_record_priors:make_r16_vp_to_v3_record_seat:'
 
 
 def test_r20_declaration_selects_the_r20_record_seat_with_cycle_1_recording():
-    import onpolicy_rows as op
-    from value_swap_seat import PINS_V3
+    from scripts import onpolicy_rows as op
+    from scripts.value_swap_seat import PINS_V3
     raw, c1 = json.loads(DECL.read_text()), json.loads(C1.read_text())
     assert raw['status'] == 'ready' and raw['selected_seat'] == raw['seat_options']['r20_record'] == \
         RECORD + 'checkpoints/value-c01vm'
@@ -33,7 +30,7 @@ def test_r20_declaration_selects_the_r20_record_seat_with_cycle_1_recording():
 
 
 def test_r20_lineups_are_40_40_20_with_a_2v2_mixed_table():
-    import onpolicy_rows as op
+    from scripts import onpolicy_rows as op
     raw = json.loads(DECL.read_text())
     assert raw['lineup_cycle'] == 10
     assert {k: (v['share'], v['seats']) for k, v in raw['lineups'].items()} == {
@@ -56,7 +53,7 @@ def test_r20_seeds_are_the_reserved_cycle_2_block():
 
 
 def test_perf_block_is_declared_booleans_only(tmp_path):
-    import onpolicy_rows as op
+    from scripts import onpolicy_rows as op
     raw = json.loads(DECL.read_text())
     assert raw['perf'] == {'view_context': True, 'local_record': True, 'reuse_deflate': True}   # the qualified set
     assert set(raw['perf']) == op.PERF_KEYS
@@ -74,8 +71,8 @@ def test_perf_block_is_declared_booleans_only(tmp_path):
 
 def test_reuse_deflate_writer_keeps_the_stock_decoded_bytes(tmp_path):
     np = pytest.importorskip('numpy')
-    import onpolicy_rows as op
-    import search_record as sr
+    from scripts import onpolicy_rows as op
+    from scripts import search_record as sr
 
     def payload(seed, n, segments):
         sink = sr.GameSink(seed)
@@ -103,8 +100,8 @@ def test_reuse_deflate_writer_keeps_the_stock_decoded_bytes(tmp_path):
 
 def test_reuse_deflate_refuses_a_mixed_shard(tmp_path):
     np = pytest.importorskip('numpy')
-    import onpolicy_rows as op
-    import search_record as sr
+    from scripts import onpolicy_rows as op
+    from scripts import search_record as sr
 
     def payload(segments):
         sink = sr.GameSink(1)
@@ -116,56 +113,3 @@ def test_reuse_deflate_refuses_a_mixed_shard(tmp_path):
         op.write_search(tmp_path, 'smoke', 0, [{'search': payload(True)}, {'search': payload(False)}], 6)
 
 
-def test_r20_record_seat_is_release_20s_own_definition():
-    """The generator is Release 20 as served (scripts/openhex_daemon.py ``--release r20``): the same value stem, the
-    same planner base and the same counted R14 bridge policy; only the record planner (#571) wraps it."""
-    import openhex_daemon as daemon
-    from value_swap_seat import FACTORY_BASES, R14_BASE
-    raw = json.loads(DECL.read_text())
-    stem = raw['selected_seat'].rsplit(':', 1)[1]
-    assert stem == daemon.LADDER_VALUE_SWAP['r20']
-    assert FACTORY_BASES['make_r16_vp_to_v3_seat'] == daemon.LADDER_SWAP_BASE['r20']
-    assert daemon.LADDER_SEATS['r20'][0] == R14_BASE
-    src = (ROOT / 'scripts' / 'vpto_perf_v3.py').read_text()
-    assert "make_planner(arg, rng, dtype, base=FACTORY_BASES['make_r16_vp_to_v3_seat'])" in src
-    assert 'policy_seat(R14_POLICY' in (ROOT / 'scripts' / 'vpto_perf_record_priors.py').read_text()
-
-
-def test_view_context_is_game_scoped_on_the_record_planner(monkeypatch):
-    import types
-    import onpolicy_rows as op
-    from scripts import vpto_perf_record_priors as rp
-    from scripts import vpto_perf_view_context as vc
-    installed = []
-    monkeypatch.setattr(vc, 'install', lambda net, verify=True: installed.append((net, verify)))
-    monkeypatch.setattr(rp, 'make_record_planner', lambda arg, rng, dtype=None: types.SimpleNamespace(net=arg))
-    stock = rp.make_record_planner
-    with op.view_context_planners():
-        assert rp.make_record_planner('n1', None).net == 'n1'
-    assert rp.make_record_planner is stock and installed == [('n1', False)]
-
-
-def test_view_context_scopes_admission_and_play_and_restores(monkeypatch):
-    """Codex HOLD @0f42444: the trace qualification (bind_ours_tiles) and every played game build the same rotated
-    planners, and the stock factory is back after either path, including on failure."""
-    import onpolicy_rows as op
-    import scripts.openhex_arena as arena
-    from scripts import vpto_perf_record_priors as rp
-    stock = rp.make_record_planner
-    seen = []
-    cfg = {**json.loads(DECL.read_text()), 'seats': {'ours': 'x'}}
-    monkeypatch.setattr(arena, 'bind_tiles', lambda config: seen.append(('bind', rp.make_record_planner is not stock)))
-    monkeypatch.setattr(op, '_play', lambda task: seen.append(('play', rp.make_record_planner is not stock)) or {})
-    op.bind_ours_tiles(cfg)
-    op.play((1, 0, {**cfg, 'perf': {'view_context': True}}))
-    op.bind_ours_tiles({**cfg, 'perf': {}})
-    op.play((1, 0, {**cfg, 'perf': {}}))
-    assert seen == [('bind', True), ('play', True), ('bind', False), ('play', False)]
-    assert rp.make_record_planner is stock
-
-    def boom(task):
-        raise RuntimeError('game failed')
-    monkeypatch.setattr(op, '_play', boom)
-    with pytest.raises(RuntimeError, match='game failed'):
-        op.play((1, 0, {**cfg, 'perf': {'view_context': True}}))
-    assert rp.make_record_planner is stock

@@ -1,15 +1,13 @@
 """Contracts for the external arena seat and its OpenHex event view."""
 
 from pathlib import Path
-import sys
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
 
-from tools.openhex.catanrl import CatanRLSeat  # noqa: E402
-from tools.openhex.client import REFERENCE, LocalTable  # noqa: E402
+from tools.openhex.catanrl import CatanRLSeat
+from tools.openhex.client import REFERENCE, LocalTable
 
 
 @pytest.mark.skipif(not REFERENCE.exists(), reason='requires the pinned OpenHex engine')

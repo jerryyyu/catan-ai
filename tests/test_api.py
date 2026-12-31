@@ -30,61 +30,12 @@ def test_illegal_action_is_400():
     assert response.status_code == 400
 
 
-def test_search_is_explicit_opt_in():
-    from catan_ai.search import MonteCarloBot
-    client = TestClient(app)
-    created = client.post('/api/games', json={'seed': 4, 'opponent': 'mc'}).json()
-    session = sessions[created['game_id']]
-    assert all(isinstance(bot, MonteCarloBot) for bot in session.bots.values())
-    assert client.post('/api/games', json={'opponent': 'unknown'}).status_code == 422
-
-
-def test_new_games_default_to_the_served_policy():
+def test_the_compiled_engine_serves_tactical_without_a_bound_checkpoint():
     from catan_ai.engine import BACKEND
-    from catan_ai.tactical import TacticalBot
-    client = TestClient(app)
-    created = client.post('/api/games', json={'seed': 4}).json()
-    bots = sessions[created['game_id']].bots.values()
-    info = client.get('/api/bots').json()
-    if BACKEND == 'python':
-        # The committed checkpoint is bound to the pure-Python engine (the P1+E+T trade table
-        # is committed and pinned); the T9, P1 and
-        # tiles weights are local files, so without them the served chain stops at
-        # planner_pv2_tiles_va_t9, planner_pv2_tiles or planner_offer_accept
-        # (tests/test_serve_tiles.py and tests/test_p1_t10_serving.py cover every link).
-        from catan_ai.api import value_weights_status
-        t9 = value_weights_status('planner_pv2_tiles_va_t9')[0]
-        p1et = t9 and value_weights_status('planner_pv2_tiles_va_p1')[0]
-        served = ('planner_pv2_tiles_va_p1_oh_et_t12s' if p1et and value_weights_status('planner_pv2_tiles_va_p1_oh_et_t12s')[0]
-                  else 'planner_pv2_tiles_va_p1_oh_et' if p1et
-                  else 'planner_pv2_tiles_va_t9' if t9
-                  else 'planner_pv2_tiles' if value_weights_status('planner_pv2_tiles')[0]
-                  else 'planner_offer_accept')
-        if served == 'planner_pv2_tiles_va_p1_oh_et_t12s':
-            from catan_ai.api import served_default
-            served = served_default()[0]
-        assert created['opponent'] == info['default'] == served and info['checkpoint_available']
-        from catan_ai.unified_planner import AcceptanceOfferPlanner
-        assert all(isinstance(p, AcceptanceOfferPlanner) for p in bots)
-    else:
-        assert created['opponent'] == info['default'] == 'tactical' and not info['served_available']
-        assert all(isinstance(p, TacticalBot) for p in bots)
-
-
-def test_unbound_checkpoint_falls_back_to_tactical_visibly(tmp_path, monkeypatch):
-    from catan_ai.tactical import TacticalBot
-    monkeypatch.setenv('CATAN_PARAMETER_MODEL', str(tmp_path / 'missing.json'))
     client = TestClient(app)
     info = client.get('/api/bots').json()
-    assert {k: v for k, v in info.items() if k != 'fallback_detail'} == {
-        'default': 'tactical', 'served': 'planner_hybrid_158k', 'served_available': False,
-        'fallback_reason': 'Trained planner checkpoint is not bound to this server version',
-        'checkpoint_available': False, 'p1et_available': False, 'p1_available': False, 't9_available': False, 'tiles_available': False}
-    created = client.post('/api/games', json={'seed': 4}).json()
-    assert created['opponent'] == 'tactical'
-    assert all(isinstance(p, TacticalBot) for p in sessions[created['game_id']].bots.values())
-    assert client.post('/api/games', json={'seed': 4, 'opponent': 'planner_offer_accept'}).status_code == 503
-
+    assert client.post('/api/games', json={'seed': 4}).json()['opponent'] == info['default']
+    assert (info['default'] == 'tactical') == (BACKEND != 'python')     # tests/test_serving.py covers every rung
 
 
 @_pytest.mark.parametrize('shape', ['weights_null', 'top_level_list', 'source_missing', 'source_list', 'not_json'])
@@ -117,7 +68,7 @@ def test_structurally_invalid_checkpoint_fails_closed(tmp_path, monkeypatch, sha
         path.write_text('{not json')
     monkeypatch.setenv('CATAN_PARAMETER_MODEL', str(path))
     info = client.get('/api/bots')
-    assert info.status_code == 200 and info.json()['served_available'] is False
+    assert info.status_code == 200 and info.json()['default'] == 'tactical'
     created = client.post('/api/games', json={'seed': 4})
     assert created.status_code == 200 and created.json()['opponent'] == 'tactical'
     assert all(isinstance(p, TacticalBot) for p in sessions[created.json()['game_id']].bots.values())

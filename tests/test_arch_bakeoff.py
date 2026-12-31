@@ -3,8 +3,6 @@ import hashlib
 import json
 import math
 from pathlib import Path
-import random
-import sys
 
 import pytest
 
@@ -12,10 +10,8 @@ np = pytest.importorskip('numpy')
 torch = pytest.importorskip('torch')
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / 'scripts'))
-import arch_bakeoff as ab  # noqa: E402
-from train_value import auc  # noqa: E402
-from train_value_v2 import DATA_KEYS, expected_shards, shards, symmetry_index  # noqa: E402
+from scripts import arch_bakeoff as ab
+from scripts.train_value_v2 import DATA_KEYS, expected_shards, shards, symmetry_index
 
 CONFIG = ROOT / 'experiments' / 'arch-bakeoff.json'
 
@@ -186,13 +182,6 @@ def test_forward_gives_probabilities(board, arm):
     assert torch.allclose(p + lose.exp(), torch.ones(5), atol=1e-5)
 
 
-def test_fast_auc_matches_reference():
-    rng = random.Random(3)
-    scores = [rng.choice([.1, .2, .3, .5, .9]) for _ in range(300)]
-    labels = [int(rng.random() < .3 + .5 * s) for s in scores]
-    assert abs(ab.fast_auc(scores, labels) - auc(scores, labels)) < 1e-12
-
-
 def test_heads_targets_and_consistency_check(tmp_path):
     cfg = json.loads(CONFIG.read_text())
     data_dir, runs = make_fixture(tmp_path)
@@ -288,17 +277,3 @@ def test_gate_refuses_tampered_train_arrays(tmp_path):
     assert not (out / 'gate.json').exists()
 
 
-def test_cross_eval_eligibility_requires_recorded_zero_truncation():
-    """Codex HOLD @b48f61d P2: a positive CI does not qualify while truncation is unknown/present."""
-    import cross_eval_arch
-    from train_pv2 import truncation
-
-    def games(*cands):
-        return [{'decisions': [{'candidates': list(cands)}]}]
-    clean = truncation(games({'truncated': 0}, {'truncated': 0}))
-    unknown = truncation(games({'truncated': 0}, {}))
-    present = truncation(games({'truncated': 2}, {'truncated': 0}))
-    assert cross_eval_arch.ineligible_reason(.01, clean) is None
-    assert cross_eval_arch.ineligible_reason(0., clean) == 'pick_minus_served_lcb95 <= 0'
-    assert 'do not record rollout truncation' in cross_eval_arch.ineligible_reason(.05, unknown)
-    assert 'truncated rollouts' in cross_eval_arch.ineligible_reason(.05, present)

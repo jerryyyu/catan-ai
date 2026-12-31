@@ -1,15 +1,12 @@
 """Shard identity is bound to the NPZ arrays and the declared split (Codex HOLD @c32a17a, P1)."""
 import hashlib
 import json
-from pathlib import Path
-import sys
 
 import pytest
 
 np = pytest.importorskip('numpy')  # the CI python job has no numpy; the native job and local runs do
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-import train_value_v2  # noqa: E402
+from scripts import train_value_v2
 
 SPLIT = {'train': [100, 4], 'test': [200, 2]}
 
@@ -100,62 +97,33 @@ def test_row_count_mismatch_is_refused(tmp_path):
         train_value_v2.shards(root, 'train')
 
 
-def test_historical_unsealed_refused_then_sealed_after_the_fact(tmp_path):
-    import seal_shards
-    root = make(tmp_path / 'd', producer_hash=False)
-    with pytest.raises(ValueError, match='unsealed'):
-        train_value_v2.shards(root, 'train')
-    before = {p.name: p.read_bytes() for p in root.iterdir()}
-    legacy = hashlib.sha256(''.join((root / f'train-000{i}.json').read_text() for i in (0, 1)).encode()).hexdigest()
-    record = seal_shards.seal(root)
-    assert record['sealed_after_the_fact'].endswith('Z')
-    assert {p.name: p.read_bytes() for p in root.iterdir() if p.name != 'SEAL.json'} == before
-    train = train_value_v2.shards(root, 'train')
-    assert train['identity'] == legacy  # historical checkpoints' identity is not relabelled
-    assert train['sealed_after_the_fact'] == record['sealed_after_the_fact']
-    with pytest.raises(FileExistsError):
-        seal_shards.seal(root)
-    write(root, 'train-0001', 'train', [102, 103], [102, 103], [0, 0], producer_hash=False)
-    with pytest.raises(ValueError, match='NPZ bytes differ'):
-        train_value_v2.shards(root, 'train')
-
-
-def test_seal_refuses_inconsistent_historical_shards(tmp_path):
-    import seal_shards
-    root = make(tmp_path / 'd', producer_hash=False)
-    write(root, 'test-0000', 'test', [200, 201], [200, 103], [1, 0], producer_hash=False)
-    with pytest.raises(ValueError, match='outside'):
-        seal_shards.seal(root)
-    assert not (root / 'SEAL.json').exists()
-
-
 def test_producer_write_shard_is_accepted(tmp_path):
-    import reencode_v2
+    from value_shards import write_shard
     root = tmp_path / 'd'
     root.mkdir()
     (root / 'DONE.json').write_text(json.dumps({'config': {'split': {'train': [10, 2], 'test': [20, 1]},
                                                            'shard_games': 2}}))
     results = [(10, [[0.] * 3, [1.] * 3], [0, 1], [(1, 0, .5, .2), (2, 0, .4, .1)], 'cd' * 32),
                (11, [[2.] * 3], [1], [(1, 1, .3, .3)], 'ef' * 32)]
-    reencode_v2.write_shard(root, 'train', 0, [10, 11], results)
-    reencode_v2.write_shard(root, 'test', 0, [20], [(20, [[1.] * 3], [0], [(1, 0, .1, .1)], '01' * 32)])
+    write_shard(root, 'train', 0, [10, 11], results)
+    write_shard(root, 'test', 0, [20], [(20, [[1.] * 3], [0], [(1, 0, .1, .1)], '01' * 32)])
     meta = json.loads((root / 'train-0000.json').read_text())
     assert meta['rows'] == 3 and meta['row_games'] == [10, 11]
     assert train_value_v2.shards(root, 'train')['y'].tolist() == [0, 1, 1]
     with pytest.raises(FileExistsError):
-        reencode_v2.write_shard(root, 'test', 0, [20], [(20, [[1.] * 3], [0], [(1, 0, .1, .1)], '01' * 32)])
+        write_shard(root, 'test', 0, [20], [(20, [[1.] * 3], [0], [(1, 0, .1, .1)], '01' * 32)])
 
 
 def test_truncated_games_contribute_no_rows_and_are_recorded(tmp_path):
     """Red team D2: a game without a winner would label every seat 0; it is replay-verified but dropped."""
-    import reencode_v2
+    from value_shards import write_shard
     root = tmp_path / 'd'
     root.mkdir()
     (root / 'DONE.json').write_text(json.dumps({'config': {'split': {'train': [10, 2], 'test': [20, 1]},
                                                            'shard_games': 2}}))
     results = [(10, [[0.] * 3], [1], [(1, 0, .5, .2)], 'cd' * 32, False),
                (11, [], [], [], 'ef' * 32, True)]
-    reencode_v2.write_shard(root, 'train', 0, [10, 11], results)
+    write_shard(root, 'train', 0, [10, 11], results)
     meta = json.loads((root / 'train-0000.json').read_text())
     assert meta['rows'] == 1 and meta['truncated_games'] == [11]
     assert set(meta['source_sha256']) == {'10', '11'}

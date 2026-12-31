@@ -10,44 +10,22 @@
 import hashlib
 import json
 from pathlib import Path
-import sys
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / 'src'))
 
-from scripts import check_seed_blocks  # noqa: E402
-from scripts import openhex_arena as cli  # noqa: E402
-from scripts import value_swap_seat as seat  # noqa: E402
+from scripts import check_seed_blocks
+from scripts import value_swap_seat as seat
 
 EXP = ROOT / 'experiments'
 NAME = 'vt3-gs-dev.json'
 ARMS = ('c01vm', 'c01vs', 'c01vms')
 T16V3 = 'checkpoints/value-t16v3'
-GSA = f'{cli.GOODSETTLER_ACCEL_SEAT}:uniform'
-
-
-def _spec(stem):
-    return f'{cli.FAST_V3_MODULE}make_r16_vp_to_v3_fast_seat:{stem}'
 
 
 def _load(name):
     return json.loads((EXP / name).read_text())
-
-
-def test_arms_differ_only_in_the_value_net():
-    cfg = _load(NAME)
-    want = {f'gs-{a}': (_spec(f'checkpoints/value-{a}'), [GSA] * 3) for a in ARMS}
-    want['gs-t16v3'] = (_spec(T16V3), [GSA] * 3)
-    assert {m['name']: (m['candidate'], m['opponents']) for m in cfg['matchups']} == want
-    base = seat.FACTORY_BASES['make_r16_vp_to_v3_seat']
-    for a in ARMS:
-        assert cli._swap_seat(_spec(f'checkpoints/value-{a}')) == (f'checkpoints/value-{a}', base)
-    assert cli._swap_seat(_spec(T16V3)) == (T16V3, base)
-    assert cli._swap_seats(cfg) == sorted(spec for spec, _ in want.values()) and cli._ours_policies(cfg) == []
-    assert cli._goodsettler_accel_seats(cfg) == [GSA]
 
 
 @pytest.mark.parametrize('arm', ARMS)

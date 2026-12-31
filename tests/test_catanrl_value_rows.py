@@ -155,22 +155,6 @@ def test_t15c_is_t15s_plus_catanrl():
     assert data['producer'] == 'scripts/catanrl_value_rows.py'
 
 
-def test_gate_control_checks():
-    from scripts.value_arms_gate import verdict
-    gate = json.loads((ROOT / 'experiments/value-t15c.json').read_text())['gate']
-    good = {'lcb_1pct': 0.001}
-    parts = {root: good for root in gate['tests']}
-    parts['control'] = {root: good for root in gate['control']['tests']}
-    xe = {'eligible_for_next_gate': True, 'pick_minus_served': 0.0}
-    checks, passed = verdict('t15c', gate, parts, xe, xe, [])
-    assert passed and all(f'control_{r}_auc' in checks for r in gate['control']['tests'])
-    parts['control']['t13'] = {'lcb_1pct': -0.006}
-    checks, passed = verdict('t15c', gate, parts, xe, xe, [])
-    assert passed is False and checks['control_t13_auc'] is False
-    del parts['control']
-    assert verdict('t15c', gate, parts, xe, xe, [])[1] is None
-
-
 def test_producer_refuses_a_predeclared_declaration(tmp_path):
     cfg = {**cvr.load_config(ROOT / 'experiments/value-data-catanrl-tiles.json'), 'status': 'predeclared'}
     with pytest.raises(ValueError, match='ready'):

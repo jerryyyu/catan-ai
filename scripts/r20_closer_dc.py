@@ -74,6 +74,12 @@ from contextlib import contextmanager
 from functools import lru_cache
 import time
 
+from scripts import two_nets
+from scripts.compose import compose, rebind_choose
+from scripts.trade_answers_r15 import answer_options
+from scripts.value_heuristics_r16 import _reachable, dc_action, dc_target, qualifying_offers
+from scripts.vpto_perf_v3 import make_fast_planner, offer_gains
+
 # Declared 2026-12-20 before any game of the combo screen.
 CLOSER_VP = 7                 # closer: own true VP at or above this
 CLOSER_PHASES = ('roll', 'actions', 'free_roads')
@@ -89,23 +95,7 @@ AGE_VP_SHARE = (0.237, 0.396, 0.490, 0.540, 0.565)   # feature audit 2026-12-20,
 AGE_MULTIPLIERS = tuple((p / (1 - p)) / (AGE_VP_SHARE[0] / (1 - AGE_VP_SHARE[0])) for p in AGE_VP_SHARE)
 CARDS = ('victory_point', 'knight', 'monopoly', 'year_of_plenty', 'road_building')   # encoder order
 DECK = (5, 14, 2, 2, 2)
-FLAGS = ('closer', 'denial', 'belief', 'stop8', 'dc')
-ARMS = {'off': (), 'A': ('closer', 'denial', 'belief', 'stop8'), 'B': ('dc',),
-        'C': ('closer', 'denial', 'belief', 'stop8', 'dc')}
-TWO_NETS = 'R23'                    # Release 23: arm C plus the second value net (scripts/two_nets.py)
-ARMS[TWO_NETS] = ARMS['C']
-FACTORIES = {'make_r20_closer_seat': 'A', 'make_r20_dc_seat': 'B', 'make_r20_closer_dc_seat': 'C',
-             'make_r23_seat': TWO_NETS}
-STEM = 'checkpoints/value-c01vm'   # Release 20's value net (openhex_daemon.LADDER_VALUE_SWAP['r20'])
-# Value nets each arm's arena seat may serve. Arm C is Release 21's seat; c02v is its value-net challenger
-# (experiments/c02v-gs-confirm.json). Every stem must also be pinned in value_swap_seat.PINS_V3.
-SEAT_STEMS = {'A': (STEM,), 'B': (STEM,), 'C': (STEM, 'checkpoints/value-c02v'),
-              TWO_NETS: ('checkpoints/value-c02v',)}
-IDENTITY = 'r20-closer-dc-v1'
-
-
-def _key(r) -> str:
-    return getattr(r, 'value', r)
+IDENTITY = 'r20-closer-dc-v1: closer+denial+belief+stop8+dc'
 
 
 # ------------------------------------------------------------------------------------------- public card belief
@@ -202,19 +192,12 @@ def threats(view, seat) -> frozenset:
 
 
 # ------------------------------------------------------------------------------------------- belief-filled rows
-def _encoding_v3():
-    from scripts.value_swap_seat import _v3
-    _v3()   # puts scripts/ on sys.path, where tiles_value_v3 imports encoding_v3 from
-    import encoding_v3
-    return encoding_v3
-
-
 def fill_rows(rows, ctx, expected, p_vp):
     """Encoder-v3 rows of [n, 1324] encoder-v2 rows encoded from an opponent's perspective, with that opponent's
     own-card columns set to ``expected`` (per ``CARDS`` type) and every v3 belief column that reads them recomputed
     with the unrounded values (``encoding_v3.extend`` rounds own-card counts)."""
     import numpy as np
-    ev3 = _encoding_v3()
+    from scripts import encoding_v3 as ev3
     x = np.array(rows, dtype=np.float64)
     e = np.asarray(expected, dtype=np.float64)
     x[:, ev3.G0:ev3.G0 + 5] = e[None, :]
@@ -249,7 +232,8 @@ class BeliefRows:
     """``encoding_v3.V3Rows(view, seat)`` for an opponent ``seat``, with its development cards belief-filled."""
 
     def __init__(self, view, seat):
-        self.base = _encoding_v3().V3Rows(view, seat)
+        from scripts.encoding_v3 import V3Rows
+        self.base = V3Rows(view, seat)
         self.ctx = self.base.ctx
         self.expected, self.p_vp = expected_cards(view, seat)
 
@@ -444,96 +428,31 @@ def closer_plan(view, seat, node_cap: int = NODE_CAP, depth: int = DEPTH) -> tup
     return plan, nodes, ('win' if plan else 'cap' if capped else 'none')
 
 
-# ------------------------------------------------------------------------------------------- TO offers without threats
-def ranked_excluding(planner, view, seat, excluded):
-    """``vpto_perf_v3.ranked`` with the seats ``excluded`` removed from the candidate recipients (same batches,
-    rows and ranking otherwise; ``excluded`` empty is ``ranked`` exactly)."""
-    from scripts.value_heuristics_r16 import TO_MARGIN
-    from scripts.vpto_perf_v3 import _sigmoid, candidates, offer_batches
-
-    net = planner.net
-    world = planner._world(view)
-    cands = [c for c in candidates(planner, world, seat) if c[2] not in excluded]
-    if not cands:
-        return []
-
-    def extend_for(s, rows):
-        with net.seat_rows(s):
-            return net.rows(rows)
-
-    probs = {}
-    for s, rows in offer_batches(world, seat, cands, extend_for):
-        probs[s] = [_sigmoid(float(x)) for x in net.inner.logits(rows)]
-    base_us = probs[seat][0]
-    best, order = {}, []
-    k = dict.fromkeys(probs, 0)
-    for give, get, rec in cands:
-        k[seat] += 1
-        k[rec] += 1
-        ours = probs[seat][k[seat]] - base_us
-        theirs = probs[rec][k[rec]] - probs[rec][0]
-        key = (tuple(sorted((r.value, n) for r, n in give.items())), get.value)
-        if key not in best:
-            order.append(key)
-            best[key] = None
-        if ours > TO_MARGIN and theirs <= ours and (best[key] is None or ours > best[key][0]):
-            best[key] = (ours, {'type': 'offer_trade', 'recipient': rec,
-                                'give': {r.value: n for r, n in give.items()}, 'receive': {get.value: 1}})
-    out = [best[key] for key in order if best[key] is not None]
-    out.sort(key=lambda t: -t[0])
-    return out
-
-
 # ------------------------------------------------------------------------------------------- mixin
 class CloserDCMixin:
-    """In front of the fast v3 planner class; ``CD_FLAGS`` empty is the fast seat move for move."""
-
-    CD_FLAGS: frozenset = frozenset()
-
-    def _cd_state(self):
-        if not hasattr(self, 'cd_stats'):
-            self.cd_stats = {
-                'decisions': 0,
-                'closer_checks': 0, 'closer_bound': 0, 'closer_none': 0, 'closer_cap': 0, 'closer_win': 0,
-                'closer_acts': 0, 'closer_follow': 0, 'closer_nodes_max': 0, 'closer_ms': [],
-                'denial_threat_answers': 0, 'denial_rejects': 0, 'denial_offer_calls': 0, 'denial_partner_gates': 0,
-                'denial_guard': 0, 'stop8_calls': 0, 'stop8_suppressed': 0, 'stop8_offers': 0, 'stop8_guard': 0,
-                'dc_decisions': 0, 'dc_flips': 0, 'dc_ms': [], 'belief_batches': 0}
-            self._cd_plan = None
-            self._cd_threats = frozenset()
-            self._cd_discard = None
-        return self.cd_stats
+    """In front of the fast v3 planner class (Release 21): endgame closer, leader denial, late offer stop, discards."""
 
     def admission_identity(self):
-        flags = [f for f in FLAGS if f in self.CD_FLAGS]
-        return {**super().admission_identity(), 'closer_dc': f'{IDENTITY}: {"+".join(flags)}' if flags else 'off'}
+        return {**super().admission_identity(), 'closer_dc': IDENTITY}
 
-    # --------------------------------------------------------------------------------------- offers
     def ranked_offers(self, view, seat):
-        flags = self.CD_FLAGS
-        if 'stop8' not in flags and 'denial' not in flags:
-            return super().ranked_offers(view, seat)
-        stats = self._cd_state()
-        if 'stop8' in flags and view.players[seat].public_points >= STOP_OFFERS_POINTS:
+        stats = self.cd_stats
+        if view.players[seat].public_points >= STOP_OFFERS_POINTS:
             stats['stop8_calls'] += 1
             offers = super().ranked_offers(view, seat)   # descriptive count only; never offered
             stats['stop8_suppressed'] += bool(offers)
             stats['stop8_offers'] += len(offers)
             return []
-        if 'denial' in flags:
-            excluded = threats(view, seat)
-            if excluded:
-                stats['denial_offer_calls'] += 1
-                return ranked_excluding(self, view, seat, excluded)
+        excluded = threats(view, seat)
+        if excluded:
+            stats['denial_offer_calls'] += 1
+            return qualifying_offers(offer_gains(self, view, seat, excluded))
         return super().ranked_offers(view, seat)
 
     def offer_partners(self, offer):
         """Seats our offer may be confirmed with (``tools/openhex/decide.Bridge``): None (the client default) unless
-        denial is on and some opponent was a threat at the decision that made the offer."""
-        if 'denial' not in self.CD_FLAGS or not isinstance(offer, dict) or offer.get('type') != 'offer_trade':
-            return None
-        self._cd_state()
-        if not self._cd_threats:
+        some opponent was a threat at the decision that made the offer."""
+        if not self._cd_threats or not isinstance(offer, dict) or offer.get('type') != 'offer_trade':
             return None
         self.cd_stats['denial_partner_gates'] += 1
         return [s for s in range(4) if s != self._cd_seat and s not in self._cd_threats]
@@ -566,173 +485,69 @@ class CloserDCMixin:
 
     # --------------------------------------------------------------------------------------- choice
     def choose(self, view, seat):
-        flags = self.CD_FLAGS
-        if not flags:
-            return super().choose(view, seat)
-        stats = self._cd_state()
+        stats = self.cd_stats
         stats['decisions'] += 1
-        phase = view.phase
-        if 'closer' in flags and phase in CLOSER_PHASES:
+        if view.phase in CLOSER_PHASES:
             action = self._closer(view, seat)
             if action is not None:
                 return action
-        if phase == 'trade_response':
-            served = super().choose(view, seat)
-            if 'denial' not in flags or view.trade_offer is None:
-                return served
-            from scripts.trade_answers_r15 import answer_options
-            options = answer_options(view)
-            if options is None or not threat(view, view.trade_offer['owner']):
-                return served
-            stats['denial_threat_answers'] += 1
-            stats['denial_rejects'] += served == options[0]
-            return dict(options[1])
-        if phase == 'discard':
-            served = super().choose(view, seat)
-            if 'dc' not in flags or view.discard_remaining.get(seat, 0) <= 0:
-                return served
-            from scripts.value_heuristics_r16 import _reachable, dc_action, dc_target
-            t0 = time.perf_counter()
-            cached = self._cd_discard
-            if cached is None or cached[0] != (view.turn, seat) or not _reachable(view, seat, cached[1]):
-                self._cd_discard = cached = ((view.turn, seat), dc_target(self, view, seat)[0])
-            action = dc_action(view, seat, cached[1])
-            if action is None or action not in view.actions:
-                return served
-            stats['dc_decisions'] += 1
-            stats['dc_flips'] += action != served
-            stats['dc_ms'].append(round(1000 * (time.perf_counter() - t0), 3))
-            return action
-        if phase == 'actions':
+        if view.phase == 'actions':
             self._cd_seat = seat
-            self._cd_threats = threats(view, seat) if 'denial' in flags else frozenset()
-        action = super().choose(view, seat)
-        if action.get('type') == 'offer_trade':   # never expected: every offer path goes through ranked_offers
-            if 'stop8' in flags and view.players[seat].public_points >= STOP_OFFERS_POINTS:
-                stats['stop8_guard'] += 1
-            if 'denial' in flags and action.get('recipient') in self._cd_threats:
-                stats['denial_guard'] += 1
+            self._cd_threats = threats(view, seat)
+        served = super().choose(view, seat)
+        match view.phase:
+            case 'trade_response':
+                return self._deny(view, served)
+            case 'discard':
+                return self._discard(view, seat, served)
+        if served.get('type') == 'offer_trade':   # never expected: every offer path goes through ranked_offers
+            stats['stop8_guard'] += view.players[seat].public_points >= STOP_OFFERS_POINTS
+            stats['denial_guard'] += served.get('recipient') in self._cd_threats
+        return served
+
+    def _deny(self, view, served):
+        """Reject a threat's offer; otherwise the answer below stands."""
+        options = answer_options(view)
+        if options is None or not threat(view, view.trade_offer['owner']):
+            return served
+        accept, reject = options
+        self.cd_stats['denial_threat_answers'] += 1
+        self.cd_stats['denial_rejects'] += served == accept
+        return dict(reject)
+
+    def _discard(self, view, seat, served):
+        if view.discard_remaining.get(seat, 0) <= 0:
+            return served
+        stats = self.cd_stats
+        t0 = time.perf_counter()
+        cached = self._cd_discard
+        if cached is None or cached[0] != (view.turn, seat) or not _reachable(view, seat, cached[1]):
+            self._cd_discard = cached = ((view.turn, seat), dc_target(self, view, seat)[0])
+        action = dc_action(view, seat, cached[1])
+        if action is None or action not in view.actions:
+            return served
+        stats['dc_decisions'] += 1
+        stats['dc_flips'] += action != served
+        stats['dc_ms'].append(round(1000 * (time.perf_counter() - t0), 3))
         return action
 
     def cd_diagnostics(self) -> dict:
-        stats = dict(self._cd_state())
-        stats['belief_batches'] = getattr(self.net, 'belief_rows', 0)
-        stats.update(getattr(self, 'robber_stats', {}))
-        return stats
+        return {**self.cd_stats, 'belief_batches': self.net.belief_rows, **getattr(self, 'robber_stats', {})}
 
 
-@lru_cache(maxsize=16)
-def flags_class(base, arm: str):
-    if arm not in ARMS:
-        raise ValueError(f'unknown closer/dc arm {arm!r}; one of {sorted(ARMS)}')
-    from scripts.vpto_perf_picker import LazyPicker
-    if not issubclass(base, LazyPicker):
-        raise TypeError('the closer/dc flags wrap the fast (lazy picker) v3 planner')
-    return type(f'CloserDC_{arm}_VPTOv3', (CloserDCMixin, base), {'CD_FLAGS': frozenset(ARMS[arm])})
+STATS = ('decisions', 'closer_checks', 'closer_bound', 'closer_none', 'closer_cap', 'closer_win', 'closer_acts',
+         'closer_follow', 'closer_nodes_max', 'denial_threat_answers', 'denial_rejects', 'denial_offer_calls',
+         'denial_partner_gates', 'denial_guard', 'stop8_calls', 'stop8_suppressed', 'stop8_offers', 'stop8_guard',
+         'dc_decisions', 'dc_flips')
 
 
-def make_closer_planner(arg, rng, dtype=None, arm: str = 'off'):
-    """``vpto_perf_v3.make_fast_planner(arg, rng, dtype)`` (same build, attestation and global kernel) with the arm's
-    flags in front; ``belief`` also recomposes the bound v3 serving net (``belief_net_class``)."""
-    from scripts.vpto_perf_v3 import make_fast_planner
-    from scripts.vpto_trade_rules import rebind_choose
-    if arm not in ARMS:
-        raise ValueError(f'unknown closer/dc arm {arm!r}')
-    if arm == TWO_NETS:
-        from scripts import two_nets
+def make_closer_planner(arg, rng, dtype=None, *, turn_net: bool):
+    """Release 21 and 22's planner on the value net ``arg``; ``turn_net`` adds Release 23's second net."""
+    if turn_net:
         two_nets.check_pair(arg)   # both nets' files, before either is loaded
-    bot = make_fast_planner(arg, rng) if dtype is None else make_fast_planner(arg, rng, dtype)
-    bot.__class__ = flags_class(type(bot), arm)
-    rebind_choose(bot)
-    if 'belief' in ARMS[arm]:
-        bot.net.__class__ = belief_net_class(type(bot.net))
-    if arm == TWO_NETS:
-        two_nets.attach(bot, attested=dtype is None)
-    bot._cd_state()
-    return bot
-
-
-def play(stem: str, seed: int, dtype: str, arm: str, seats=None, record=None):
-    """One seeded native self-play game of four seats (``arm`` at ``seats``, default all four; the others are the
-    stock fast seat): (action-trace sha256, bots). Every move goes through ``Game.apply`` (engine legality).
-    ``record(seat, seconds)`` receives each decision's think time."""
-    import hashlib
-    import json
-    import random
-
-    from catan_ai.engine import Game
-    from catan_ai.observation import Observation
-    seats = range(4) if seats is None else seats
-    game = Game.new([f'value-swap-{i}' for i in range(4)], seed)
-    bots = [make_closer_planner(stem, random.Random(seed * 17 + i + 1), dtype, arm if i in seats else 'off')
-            for i in range(4)]
-    digest = hashlib.sha256()
-    while game.winner is None and game.turn < 1000:
-        seat = game.current
-        obs = Observation.for_policy(game, seat, bots[seat])
-        t0 = time.perf_counter()
-        action = bots[seat].choose(obs, seat)
-        if record is not None:
-            record(seat, time.perf_counter() - t0)
-        digest.update(json.dumps([seat, action], sort_keys=True).encode())
-        game.apply(seat, action)
-    digest.update(json.dumps([game.winner, game.turn]).encode())
-    return digest.hexdigest(), bots
-
-
-def traces(stem: str, seed: int, games: int, dtype: str, arm: str) -> list[str]:
-    """``vpto_perf_v3.traces`` for this seat itself (``openhex_arena.bind_tiles`` qualification)."""
-    return [play(stem, s, dtype, arm)[0] for s in range(seed, seed + games)]
-
-
-def _seat(arm, *, client, color, seed, arg, counting=True):
-    import random
-
-    from tools.openhex.decide_counted import R14_POLICY, policy_seat
-
-    if arg not in SEAT_STEMS[arm]:
-        raise ValueError(f'the closer/dc arm {arm} seat serves {SEAT_STEMS[arm]} only, not {arg!r}')
-    make_closer_planner(arg, random.Random(0), arm=arm)   # fail closed at seat construction
-    made = []
-
-    def factory(derived_seed):
-        bot = make_closer_planner(arg, random.Random(derived_seed), arm=arm)
-        made.append(bot)
-        return bot
-
-    driver = policy_seat(R14_POLICY, client=client, color=color, seed=seed, counting=counting, factory=factory)
-    bridge = driver.bridge
-    end = bridge.end_game
-
-    def end_game(game_id):
-        # Descriptive per-game counters, sealed in the receipt row's diagnostics of our seat (never gating).
-        diagnostics = getattr(bridge, 'diagnostics', None)
-        if diagnostics is not None:
-            for bot in made:
-                diagnostics.append({'decision': 'closer_dc', 'closer_dc': {'arm': arm, **bot.cd_diagnostics()}})
-        made.clear()
-        return end(game_id)
-
-    bridge.end_game = end_game
-    return driver
-
-
-def make_r20_closer_seat(*, client, color, seed, arg, counting: bool = True):
-    """Arena plugin factory, arm A: closer + denial + belief-filled opponent cards + stop8 (same counted bridge, seat
-    seed and derived seeds as the fast seat)."""
-    return _seat('A', client=client, color=color, seed=seed, arg=arg, counting=counting)
-
-
-def make_r20_dc_seat(*, client, color, seed, arg, counting: bool = True):
-    """Arena plugin factory, arm B: value-net discards (``value_heuristics_r16`` arm dc) on Release 20."""
-    return _seat('B', client=client, color=color, seed=seed, arg=arg, counting=counting)
-
-
-def make_r20_closer_dc_seat(*, client, color, seed, arg, counting: bool = True):
-    """Arena plugin factory, arm C: A + B."""
-    return _seat('C', client=client, color=color, seed=seed, arg=arg, counting=counting)
-
-
-def make_r23_seat(*, client, color, seed, arg, counting: bool = True):
-    """Arena plugin factory, Release 23: arm C with the turn net for offers, replies and the robber after a 7."""
-    return _seat(TWO_NETS, client=client, color=color, seed=seed, arg=arg, counting=counting)
+    bot = rebind_choose(compose(make_fast_planner(arg, rng, dtype), CloserDCMixin))
+    bot.net.__class__ = belief_net_class(type(bot.net))
+    bot.cd_stats = {**dict.fromkeys(STATS, 0), 'closer_ms': [], 'dc_ms': []}
+    bot._cd_plan = bot._cd_discard = None
+    bot._cd_threats = frozenset()
+    return two_nets.attach(bot, attested=dtype is None) if turn_net else bot

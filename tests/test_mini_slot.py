@@ -9,9 +9,8 @@ import time
 import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/mini_slot.py'
-sys.path.insert(0, str(SCRIPT.parent))
-import mini_slot  # noqa: E402
-from mini_slot import SHARE, SLOTS  # noqa: E402
+from scripts import mini_slot
+from scripts.mini_slot import SHARE, SLOTS
 
 
 @pytest.fixture

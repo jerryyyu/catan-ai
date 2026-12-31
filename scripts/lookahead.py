@@ -1,5 +1,4 @@
-"""Look-ahead for the close whole-turn plans of Release 22 or 23 (native/lookahead). Opt-in; with ``LOOK`` off the seat is
-that release.
+"""Look-ahead for the close whole-turn plans of Release 22 or 23 (native/lookahead). Served as Release 24.
 
 When plan search ends, plans with different first moves can be nearly tied. Only the first move is played before Release
 22 plans again, so the best plan of each first move stands for it. The close ones (2 to ``TOP``) are each played on to the
@@ -20,7 +19,7 @@ stream is a digest of our seat's public decision, never the planner's generator,
 from __future__ import annotations
 
 import ctypes as C
-from functools import lru_cache, partial
+from functools import lru_cache
 import hashlib
 import json
 import math
@@ -32,6 +31,11 @@ import time
 import weakref
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
+from scripts import two_nets
+from scripts.compose import compose, rebind_choose
+from scripts.r20_closer_dc import make_closer_planner
+
 SOURCE = ROOT / 'native' / 'lookahead'
 LIBRARY = SOURCE / 'build' / 'liblookahead.dylib'
 NET = ROOT / 'checkpoints' / 'fastroll-1m.bin'
@@ -43,7 +47,6 @@ TOP, GAP, WEIGHT, SIMS, HORIZON = 5, 0.15, 0.5, 64, 1      # GAP in log-odds: th
 ROUNDS = 1                                                 # trade rounds a seat may start per turn inside a rollout
 WIDTH = 1797
 KNOWN_NONE = 1e-4                                          # an expected count up to this means: known not to hold it
-STEM = 'checkpoints/value-c02v'                             # Release 22's value net, the only one this seat serves
 ROLL, END, ROAD, SETT, CITY, BUY, KNIGHT, RB, YOP, MONO, BANK, ROBBER, STEAL = range(13)
 MAIN = 3
 RES = ('brick', 'lumber', 'wool', 'grain', 'ore')          # the engine's order and the library's
@@ -94,7 +97,6 @@ def network():
 def check_release(stem):
     """Release 24's one pinned set: plan net, turn net, playout network and playout library. Refuses, before a net is loaded,
     a missing or other file, library sources other than the screened ones, and a library not built from them."""
-    from scripts import two_nets
     two_nets.check_pair(stem)
     network()
     if sources() != SOURCES_SHA256:
@@ -106,11 +108,11 @@ def check_release(stem):
 
 
 def make_release24_planner(arg, rng, dtype=None, live=False):
-    """Release 24: Release 23 with look-ahead, once the whole pinned set is in place. The library is loaded here, so a seat that
-    cannot look ahead never starts, and the seat holds the checked network from here on. ``live``: on a failed playout play Release 23's plan and log the position, do not stop."""
+    """Release 24: Release 23 with look-ahead, once the whole pinned set is in place. ``live``: on a failed playout play
+    Release 23's plan and log the position, do not stop."""
     check_release(arg)
     library()
-    bot = make_look_planner(arg, rng, dtype, arm='R23')
+    bot = make_look_planner(arg, rng, dtype, turn_net=True)
     bot.look_live = live
     return bot
 
@@ -163,7 +165,7 @@ class Bridge:
         """``view``: our observation. ``world``: the planner's card-counted world (opponents' expected hands). None, and no
         playout may follow, if no deal of whole cards fits what our seat knows."""
         from catan_ai.engine import RESOURCES
-        from encoding_v3 import context
+        from scripts.encoding_v3 import context
         self.set_board(view.board)
         me, players = view.seat, view.players
         own = [int(players[me].resources[r]) for r in RESOURCES]
@@ -326,11 +328,15 @@ def combine(now, ahead, weight=WEIGHT):
     return [n + weight * ((a - ahead[0]) - (n - now[0])) for n, a in zip(now, ahead, strict=True)]
 
 
-class LookMixin:
-    """In front of Release 22's planner class: replaces the served plan of a close decision after looking ahead."""
+def record() -> dict:
+    """The look-ahead settings and pins for a ladder game record."""
+    return {'playouts': SIMS, 'weight': WEIGHT, 'gap': GAP, 'top': TOP, 'horizon': HORIZON,
+            'playout_net_sha256': NET_SHA256, 'library_sources_sha256': SOURCES_SHA256}
 
-    LOOK = True
-    look_sims, look_weight = SIMS, WEIGHT
+
+class LookMixin:
+    """In front of a closer planner: replaces the served plan of a close decision after looking ahead."""
+
     look_live = False                                       # True in the daemon only: a failed playout costs one look, not the game
     look_hook = None                                        # measurements only: called with every close decision
     _look_scored = _bridge = _changed = None
@@ -349,7 +355,7 @@ class LookMixin:
     def admission_identity(self):
         made = json.loads(LIBRARY.with_suffix('.json').read_text())
         return {**super().admission_identity(), 'lookahead': {
-            'on': self.LOOK, 'playouts': self.look_sims, 'weight': self.look_weight, 'gap': GAP, 'top': TOP, 'horizon': HORIZON,
+            'on': True, 'playouts': SIMS, 'weight': WEIGHT, 'gap': GAP, 'top': TOP, 'horizon': HORIZON,
             'trade_rounds': ROUNDS, 'fast_net_sha256': NET_SHA256, 'sources_sha256': made['sources'], 'binary_sha256': made['binary']}}
 
     def _argmax(self, scored):
@@ -360,14 +366,14 @@ class LookMixin:
             self._look_scored = scored if prior is None else adjust(scored, *prior, self.cfg)
         return out
 
-    def _pick(self, view, seat, fixed=True):
-        if not self.LOOK or not fixed or view.phase != 'actions':
-            return super()._pick(view, seat, fixed)
+    def _pick(self, view, seat):
+        if view.phase != 'actions':
+            return super()._pick(view, seat)
         if self._memo_pick(view, seat) is not None:
-            return super()._pick(view, seat, fixed)         # this decision's plan is made: see below
+            return super()._pick(view, seat)         # this decision's plan is made: see below
         self._look_scored = []
         try:
-            pick = super()._pick(view, seat, fixed)
+            pick = super()._pick(view, seat)
             scored = self._look_scored
         finally:
             self._look_scored = None
@@ -401,9 +407,9 @@ class LookMixin:
             return pick
         if self.look_hook is not None:
             return self.look_hook(view, seat, pick, plans)
-        x, done, _, bad = self._bridge.run([p for p, _ in plans], self.look_sims, stream(view))
+        x, done, _, bad = self._bridge.run([p for p, _ in plans], SIMS, stream(view))
         ahead = judge(plan_net(self.net), x, done).mean(0)
-        score = combine([sigmoid(v) for _, v in plans], ahead, self.look_weight)
+        score = combine([sigmoid(v) for _, v in plans], ahead, WEIGHT)
         k = max(range(len(plans)), key=lambda k: (score[k], -k))
         stats['searched'] += 1
         stats['changed'] += k != 0
@@ -413,79 +419,12 @@ class LookMixin:
         return plans[k][0] if k else pick
 
 
-@lru_cache(maxsize=4)
-def look_class(base, on):
-    return type(f'Look_{"on" if on else "off"}_{base.__name__}', (LookMixin, base), {'LOOK': on})
-
-
-def make_look_planner(arg, rng, dtype=None, on=True, arm='C'):
-    """Release 22's planner (``r20_closer_dc`` arm C on c02v), or Release 23's (arm R23: the turn net for offers, replies and the
-    robber after a 7), with look-ahead in front of its plan search."""
-    from scripts.r20_closer_dc import make_closer_planner
-    from scripts.vpto_trade_rules import rebind_choose
-    bot = make_closer_planner(arg, rng, dtype, arm)
-    bot.__class__ = look_class(type(bot), on)
-    rebind_choose(bot)
-    if on:
-        bot._bridge = Bridge()                              # the network is in memory from here on, whatever happens to its file
+def make_look_planner(arg, rng, dtype=None, *, turn_net: bool):
+    """Release 22's planner, or Release 23's with ``turn_net``, with look-ahead in front of its plan search."""
+    bot = rebind_choose(compose(make_closer_planner(arg, rng, dtype, turn_net=turn_net), LookMixin))
+    bot._bridge = Bridge()                                  # the network is in memory from here on, whatever happens to its file
     bot.look_stats = {'decisions': 0, 'searched': 0, 'changed': 0, 'refused_steps': 0, 'no_deal': 0, 'failed': 0, 'overruled': [], 'ms': []}
     return bot
-
-
-def traces(stem, seed, games, dtype, arm='C'):
-    """Per-game action-trace sha256 of seeded self-play of four look-ahead seats (``openhex_arena.bind_tiles``)."""
-    import random
-
-    from catan_ai.engine import Game
-    from catan_ai.observation import Observation
-    out = []
-    for s in range(seed, seed + games):
-        game = Game.new([f'value-swap-{i}' for i in range(4)], s)
-        bots = [make_look_planner(stem, random.Random(s * 17 + i + 1), dtype, arm=arm) for i in range(4)]
-        digest = hashlib.sha256()
-        while game.winner is None and game.turn < 1000:
-            seat = game.current
-            action = bots[seat].choose(Observation.for_policy(game, seat, bots[seat]), seat)
-            digest.update(json.dumps([seat, action], sort_keys=True).encode())
-            game.apply(seat, action)
-        digest.update(json.dumps([game.winner, game.turn]).encode())
-        out.append(digest.hexdigest())
-    return out
-
-
-def look_seat(client, color, seed, arg, counting=True, *, build_planner=make_look_planner):
-    """Release 22's arena seat (same counted bridge, seat seed and derived seeds) on ``build_planner``'s planner."""
-    import random
-
-    from tools.openhex.decide_counted import R14_POLICY, policy_seat
-    build_planner(arg, random.Random(0))                    # fail closed at seat construction
-    made = []
-
-    def factory(derived):
-        made.append(build_planner(arg, random.Random(derived)))
-        return made[-1]
-    driver = policy_seat(R14_POLICY, client=client, color=color, seed=seed, counting=counting, factory=factory)
-    bridge, end = driver.bridge, driver.bridge.end_game
-
-    def end_game(game_id):
-        found = getattr(bridge, 'diagnostics', None)
-        if found is not None:
-            found += [{'decision': 'lookahead', 'lookahead': dict(b.look_stats)} for b in made]
-            found += [{'decision': 'closer_dc', 'closer_dc': b.cd_diagnostics()} for b in made]
-        made.clear()
-        return end(game_id)
-    bridge.end_game = end_game
-    return driver
-
-
-def make_r22_look_seat(*, client, color, seed, arg, counting: bool = True):
-    """Arena plugin factory: Release 22 with look-ahead."""
-    return look_seat(client, color, seed, arg, counting)
-
-
-def make_r23_look_seat(*, client, color, seed, arg, counting: bool = True):
-    """Arena plugin factory: Release 23 with look-ahead."""
-    return look_seat(client, color, seed, arg, counting, build_planner=partial(make_look_planner, arm='R23'))
 
 
 if __name__ == '__main__':

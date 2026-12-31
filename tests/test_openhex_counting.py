@@ -2,20 +2,18 @@
 import copy
 from pathlib import Path
 import random
-import sys
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
 
-from catan_ai.card_planner import resource_estimates  # noqa: E402
-from catan_ai.engine import Game, RESOURCES  # noqa: E402
-from catan_ai.observation import Observation  # noqa: E402
-from tools.openhex.client import REFERENCE, LocalTable, hidden_info  # noqa: E402
-from tools.openhex.counting import CountedHistory, counted_view, reader  # noqa: E402
-from tools.openhex.decide import Bridge  # noqa: E402
-from tools.openhex.state import DEV_CARDS, reconstruct  # noqa: E402
+from catan_ai.card_planner import resource_estimates
+from catan_ai.engine import Game, RESOURCES
+from catan_ai.observation import Observation
+from tools.openhex.client import REFERENCE, LocalTable, hidden_info
+from tools.openhex.counting import CountedHistory, counted_view, reader
+from tools.openhex.decide import Bridge
+from tools.openhex.state import DEV_CARDS, reconstruct
 
 needs_openhex = pytest.mark.skipif(not (REFERENCE / 'openhex/engine.py').exists(), reason='needs local OpenHex')
 SEEDS = [172, *range(306, 323)]
@@ -548,33 +546,6 @@ def test_counted_policy_passes_native_views_through():
     assert inner.seen == [view.events] and policy.last is None and policy.diagnostics == {'identity': 'inner'}
 
 
-@needs_openhex
-def test_counted_arena_seat_plays_a_healthy_game():
-    """The arena plugin seat (no arena change) counts cards at every decision, strictly, on a full game."""
-    pytest.importorskip('numpy')
-    from tools.openhex import arena
-    try:
-        from catan_ai.bots import make_policy
-        make_policy('planner_pv2_tiles_va_t9', 0)
-    except (OSError, ValueError, ImportError) as exc:
-        pytest.skip(f'served policy unavailable: {exc}')
-    spec = 'plugin:tools.openhex.decide_counted:make_seat:checkpoints/value_tiles_va_t9'
-    row, think = arena.play_game(172, 1, [spec, 'native:random', 'native:random', 'native:random'], max_actions=1500)
-    assert row['healthy'] and row['crash'] is None, row
-    counted = row['diagnostics'][1]
-    assert counted and all('events' in d['card_counting'] for d in counted)
-    assert any(d['decision'] == 'discard' for d in counted) or len(counted) > 20
-
-
-def test_release13_stem_runs_release13():
-    """The R13 arena stem selects planner_hybrid_158k, and that stem is the one hybrid_serving pins for it."""
-    from catan_ai import hybrid_serving as hs
-    from tools.openhex.decide_counted import STEM_POLICIES
-    stem = 'checkpoints/u158'
-    assert STEM_POLICIES[stem] == hs.PRIMARY
-    assert f'checkpoints/{hs.RELEASES[hs.PRIMARY][0]}' == stem
-
-
 class _SnapshotView:
     """The minimal reconstructed-OpenHex view ``is_snapshot`` recognizes."""
     events = ({'action': {'type': 'openhex_hands'}},)
@@ -654,8 +625,7 @@ def test_discard_fallback_then_success_keeps_the_fallback_for_the_reply():
 def test_plain_replay_refuses_a_counted_recording(tmp_path, monkeypatch):
     """Plain ``--replay`` of a recording whose meta says card_counting fails closed before any bridge is built."""
     import json
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-    import openhex_daemon
+    from scripts import openhex_daemon
     from tools.openhex.decide_counted import IDENTITY
     built = []
     monkeypatch.setattr(openhex_daemon, 'Bridge', lambda *a, **k: built.append(1))

@@ -9,15 +9,13 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
 
-from tools.openhex import catanrl  # noqa: E402
-from tools.openhex.client import REFERENCE  # noqa: E402
+from tools.openhex import catanrl
+from tools.openhex.client import REFERENCE
 
 PINNED = {
     9100000: 'b0ed4c50fae4c1f892218a0431cc2264581cb011448ee9ab5832cbc36771f3e8',
@@ -53,7 +51,6 @@ import json, sys
 from pathlib import Path
 import numpy as np, torch
 stock, v2, tools, critic, digest = sys.argv[1:6]
-sys.path[:0] = [v2 + '/native', v2 + '/upstream', tools]
 import catanrl_worker as w
 from cppanatron import Game, MapType, PlayerSetup
 from catanrl.agents.trade import mover_menu, post_row_clone

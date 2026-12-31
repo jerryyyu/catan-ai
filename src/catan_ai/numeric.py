@@ -6,11 +6,13 @@ a float. The served planners (T9 at 6eae37ea..., and data produced for later mod
 3.14, so ``csum`` reproduces the 3.14 result exactly on every supported Python: it *is*
 builtin ``sum`` on 3.14+ and the pure-Python copy below on older interpreters.
 """
+from collections.abc import Iterable
 import math
 import sys
+from typing import Any
 
 
-def _csum(iterable):
+def _csum(iterable: Iterable[Any]) -> Any:
     """Pure-Python copy of CPython 3.14 ``sum(iterable)`` (start 0) for int and float items.
 
     Ints before the first float add exactly as ints; the first float is added to that int;
@@ -19,7 +21,7 @@ def _csum(iterable):
     other item type (e.g. a float subclass) drops to plain ``+`` from there, as CPython does.
     """
     it = iter(iterable)
-    total = 0
+    total: Any = 0
     for item in it:
         kind = type(item)
         if kind is int or kind is bool:

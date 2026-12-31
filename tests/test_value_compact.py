@@ -1,13 +1,11 @@
 """T16 compact row storage (scripts/value_arms.py ``storage: compact-u8f16``): lossless, same batches, same fit."""
 import json
 import random
-import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
 np = pytest.importorskip('numpy')
 DECL = json.loads((ROOT / 'experiments' / 'value-arms.json').read_text())
 
@@ -34,7 +32,7 @@ def _real_rows(seed, games=3, every=7):
 
 def _root(tmp, name, lo, x, rows_per_game=3):
     """A train_value_v2 shard root over the given rows (``rows_per_game`` consecutive rows per game id)."""
-    import reencode_v2
+    from value_shards import write_shard
     n = len(x) // rows_per_game
     out = tmp / f'{name}-shards'
     out.mkdir()
@@ -47,7 +45,7 @@ def _root(tmp, name, lo, x, rows_per_game=3):
             rows = x[i * rows_per_game:(i + 1) * rows_per_game] if split == 'train' else x[:rows_per_game]
             res.append((s, [r.astype(np.float32) for r in rows], [int(rng.random() < .3) for _ in rows],
                         [(1, 0, 0., 0.)] * len(rows), 'h', False))
-        reencode_v2.write_shard(out, split, 0, list(range(a, a + k)), res)
+        write_shard(out, split, 0, list(range(a, a + k)), res)
     (out / 'DONE.json').write_text(json.dumps({'config': decl}))
     path = tmp / f'{name}.json'
     path.write_text(json.dumps(decl))
@@ -70,7 +68,7 @@ def _bits(a):
 
 
 def _loaded(tmp_path, max_rows=None):
-    import value_arms as va
+    from scripts import value_arms as va
     plain = _cfg(tmp_path)
     compact = {**plain, 'storage': 'compact-u8f16'}
     spec = plain['arms']['s1']
@@ -105,8 +103,8 @@ def test_training_batches_and_fit_are_identical(tmp_path):
     """(b) Given the seed, the training batch tensors (standardization, decode, symmetry gather) and the trained
     checkpoint are identical between the float16 path and compact storage."""
     torch = pytest.importorskip('torch')
-    import arch_bakeoff as ab
-    from train_value_v2 import symmetry_index
+    from scripts import arch_bakeoff as ab
+    from scripts.train_value_v2 import symmetry_index
     va, (plain, _), (compact, _) = _loaded(tmp_path)
     perms = symmetry_index(torch)
     fit = np.flatnonzero(~plain[4])
@@ -145,7 +143,7 @@ def test_training_batches_and_fit_are_identical(tmp_path):
 def test_a_non_integer_value_never_goes_to_uint8():
     """(c) Fractions, negatives, -0.0, NaN, inf and values above 255 keep a column in float16; only whole values in
     [0, 255] go to uint8, and ``put`` refuses an integer column that later sees anything else."""
-    import value_arms as va
+    from scripts import value_arms as va
     x = np.zeros((6, 10), np.float16)
     x[:, 0] = [0, 1, 2, 3, 4, 255]          # integer
     x[:, 1] = [0, 1, 2, 3, 4, 0.5]          # one fraction
@@ -177,7 +175,7 @@ def test_a_non_integer_value_never_goes_to_uint8():
 
 def test_memory_accounting():
     """(d) Bytes held are one byte per integer cell plus two per fractional cell, in two owned arrays."""
-    import value_arms as va
+    from scripts import value_arms as va
     n, width, n_frac = 1000, 1324, 106
     mask = np.ones(width, bool)
     mask[np.random.default_rng(0).choice(width, n_frac, replace=False)] = False
@@ -207,7 +205,7 @@ def test_column_run_decode_is_the_scatter_decode_bit_for_bit(pattern):
     """(e) The contiguous-column-run decode (Codex perf lead, runs/perf-offer-20261216-0725) returns exactly the
     two-scatter decode's bits for index arrays, slices and empty selections, on any integer/fractional mask, with
     -0.0, NaN, inf and subnormals in the float16 columns."""
-    import value_arms as va
+    from scripts import value_arms as va
     rng = np.random.default_rng(476)
     width = 0 if pattern == 'empty' else 97
     mask = {'random': rng.random(width) < .8, 'all_int': np.ones(width, bool), 'all_frac': np.zeros(width, bool),

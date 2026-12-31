@@ -23,9 +23,9 @@ from catan_ai.sim import play_game
 ROOT = Path(__file__).resolve().parents[1]
 
 # Two seeded games of a history-reading lineup, hashed over every viewer's public state (events included) and
-# every action. The pin was computed on origin/main ecb19ec, before the flag existed: flag-off games replay it.
-LINEUP = ('planner_cards', 'tactical', 'heuristic', 'planner_robber')
-PRE_FLAG_DIGEST = '863097520998078be0eeca18836af02cbb804bfb7164fd1fffd4cb72e043cd09'
+# every action. The pin was computed at 0aa074f, before the policies were consolidated: flag-off games replay it.
+LINEUP = ('planner_offer_accept', 'tactical', 'heuristic', 'planner_offer_accept')
+PRE_FLAG_DIGEST = '1dcd3c141e3a646a43d1268690c408d54762fa3ece9b246d98c8c2e372030a2f'
 DIGEST_CODE = '''
 import hashlib, json
 from catan_ai.engine import Game
@@ -173,7 +173,7 @@ def test_flag_off_replays_pre_flag_games():
     pinned, discards = lineup_digest(LINEUP)
     assert discards and pinned == PRE_FLAG_DIGEST
     assert lineup_digest(LINEUP, public_discards=False)[0] == PRE_FLAG_DIGEST
-    cheap = ['tactical', 'heuristic', 'builder', 'expander']
+    cheap = ['tactical', 'heuristic', 'planner_offer_accept', 'expander']
     off, default = play_game(cheap, 1400002, public_discards=False), play_game(cheap, 1400002)
     assert (off.winner, off.turns, off.points) == (default.winner, default.turns, default.points)
 

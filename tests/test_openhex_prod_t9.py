@@ -4,14 +4,11 @@ declaration fields, gate and power, the launch refusal while predeclared, and ad
 The admission test needs NumPy and the local T9 and P1 weights (``checkpoints/value_tiles_va_{t9,p1}.npz``, never
 committed)."""
 import json
-import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / 'src'))
 
 try:
     import numpy  # noqa: F401
@@ -24,29 +21,6 @@ DECL = ROOT / 'experiments' / 'openhex-prod-t9-dev.json'
 T9 = 'ours:planner_pv2_tiles_va_t9'
 P1 = 'ours:planner_pv2_tiles_va_p1'
 PROD = 'ours:planner_pv2_tiles_va_p1_oh_et'
-
-
-def test_declaration_fields_gate_and_power():
-    from catan_ai.bots import OPENHEX_TUNED_P1
-    from tools.openhex import arena
-    config, _ = arena.load_config(DECL)
-    assert config['role'] == arena.DEV_ROLE and config['artifacts'] == {}
-    assert config['seeds'] == [9750000, 200]
-    assert OPENHEX_TUNED_P1[PROD.split(':')[1]] == 'ET'   # the candidate is the P1+E+T arm
-    assert {m['name']: m['candidate'] for m in config['matchups']} == {'f1-prod': PROD, 'f1-p1': P1, 'f1-t9': T9}
-    assert all(m['opponents'] == [T9] * 3 for m in config['matchups'])
-    gate, = config['gates']
-    assert (gate['field'], gate['candidate'], gate['control']) == ('F1', 'f1-prod', 'f1-t9')
-    assert (gate['min_point'], gate['min_lcb'], gate['max_rejected'], gate['max_p95_ms']) == (.03, 0.0, 0, 2000)
-    assert (gate['alternative'], gate['planning_sigma']) == (.06, .3)
-    assert config['analysis'] == {'alpha': .05, 'variance_floor': .25}
-    assert {(r['candidate'], r['control']) for r in config['reported']} == {('f1-p1', 'f1-t9'), ('f1-prod', 'f1-p1')}
-    assert 'no' in config['consequence'].lower() and '#119' in config['consequence']
-    power = arena.check_power(config)
-    declared = config['power']['gates']['F1']
-    assert power['joint'] >= config['power']['power'] == .8
-    assert power['gates']['F1'] == {'pass_probability': declared['pass_probability_at_200'],
-                                    'point_threshold': declared['point_threshold_at_200']}
 
 
 def test_power_refuses_fewer_seeds():

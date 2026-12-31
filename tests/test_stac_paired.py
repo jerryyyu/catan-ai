@@ -1,13 +1,11 @@
 import copy
-import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
 
-import stac_paired as sp  # noqa: E402
+from scripts import stac_paired as sp
 
 SETUP = {'board_sha': 'b', 'deck': '[1]', 'first_player': 0, 'seats': ['x', 'y', 'CatanAi', 'z'], 'seat': 2}
 

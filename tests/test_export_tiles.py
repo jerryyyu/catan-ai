@@ -3,7 +3,6 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
-import sys
 
 import pytest
 
@@ -11,8 +10,7 @@ pytest.importorskip('numpy')
 pytest.importorskip('torch')
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / 'scripts'))
-import export_tiles_npz as ex  # noqa: E402
+from scripts import export_tiles_npz as ex
 
 PT = ROOT / 'checkpoints' / 'value_tiles_v1.pt'
 NPZ_SHA256 = '27dd7818cdc29082dd5c712c0f1fdf708ff568cdc98fb4b898f01e3f60820697'

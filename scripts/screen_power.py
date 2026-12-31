@@ -19,9 +19,10 @@ import json
 from pathlib import Path
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
-from catan_ai.power import check_design, cluster_sigma, minimum_detectable_effect, panel_differences  # noqa: E402
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
+from catan_ai.power import check_design, cluster_sigma, minimum_detectable_effect, panel_differences
 
 
 def main():

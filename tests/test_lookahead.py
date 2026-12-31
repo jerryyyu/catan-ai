@@ -6,14 +6,12 @@ import math
 import os
 from pathlib import Path
 import random
-import sys
 
 import pytest
 
 np = pytest.importorskip('numpy')
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT), str(ROOT / 'scripts')]
-from scripts import lookahead as la  # noqa: E402
+from scripts import lookahead as la
 
 STEM = 'checkpoints/value-c02v'
 NATIVE = os.environ.get('CATAN_ENGINE') == 'cython' and os.environ.get('CATAN_TILES_ACCEL') == '1'    # as the screen runs

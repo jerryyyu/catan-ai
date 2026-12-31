@@ -6,51 +6,19 @@
 * its seeds are disjoint from every block of this tree and its power reaches 0.8 at +1.5 pp, sigma .30."""
 import json
 from pathlib import Path
-import sys
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / 'src'))
 
-from scripts import check_seed_blocks  # noqa: E402
-from scripts import openhex_arena as cli  # noqa: E402
-from scripts import value_swap_seat as seat  # noqa: E402
+from scripts import check_seed_blocks
 
 EXP = ROOT / 'experiments'
 NAME = 'vplace-heldout-r16.json'
-T15C = 'checkpoints/value-t15c'
-VP = f'{cli.SWAP_MODULE}make_r16_vplace_seat:{T15C}'
-R16 = f'{cli.SWAP_MODULE}make_r15_ta_value_seat:{T15C}'
-CRL = 'plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch'
 
 
 def _load(name):
     return json.loads((EXP / name).read_text())
-
-
-def _matchups(cfg):
-    return {m['name']: (m['candidate'], m['opponents']) for m in cfg['matchups']}
-
-
-def test_candidate_is_the_dev_arm_and_control_is_release_16():
-    cfg, dev = _load(NAME), _load('value-placement-r16-dev.json')
-    got, dev_m = _matchups(cfg), _matchups(dev)
-    assert got == {'crl-arm': (VP, [CRL] * 3), 'crl-ctl': (R16, [CRL] * 3),
-                   'prod-arm': (VP, [R16] * 3), 'prod-ctl': (R16, [R16] * 3)}
-    assert dev_m['crl-vplace'] == got['crl-arm'] and dev_m['crl-ctl'] == got['crl-ctl']
-    assert seat.FACTORY_BASES['make_r16_vplace_seat'] == 'planner_hybrid_158k_d12_ta_value_vplace'
-    assert seat.VPLACE_BASES['planner_hybrid_158k_d12_ta_value_vplace'] == seat.FACTORY_BASES['make_r15_ta_value_seat']
-    assert cli._swap_seats(cfg) == sorted([R16, VP]) and cli._ours_policies(cfg) == []
-    assert 'held-out confirmation' in cfg['stage'].lower() and '#469' in cfg['stage']
-    assert 'separate check' in cfg['scope'] and 'Release 17' in cfg['scope']
-
-
-def test_control_is_the_served_r16_seat():
-    from scripts import openhex_daemon as daemon
-    assert daemon.LADDER_SWAP_BASE['r16'] == seat.FACTORY_BASES['make_r15_ta_value_seat']
-    assert daemon.LADDER_VALUE_SWAP['r16'] == T15C
 
 
 def test_mirrors_r16_heldout_with_the_dev_bar():

@@ -26,13 +26,11 @@ SQRT3 = math.sqrt(3)
 # soc.game.SOCBoard hex types / SOCResourceConstants
 TERRAIN = {1: Resource.BRICK, 2: Resource.ORE, 3: Resource.WOOL, 4: Resource.GRAIN,
            5: Resource.LUMBER, 6: DESERT}
-TERRAIN_CODE = {v: k for k, v in TERRAIN.items()}
 RESOURCE_CODE = {Resource.BRICK: 1, Resource.ORE: 2, Resource.WOOL: 3, Resource.GRAIN: 4,
                  Resource.LUMBER: 5}
 CODE_RESOURCE = {v: k for k, v in RESOURCE_CODE.items()}
 # soc.game.SOCBoard port types: MISC_PORT=0 (3:1), then one per resource code
 PORT = {0: None, **{code: res for code, res in CODE_RESOURCE.items()}}
-PORT_CODE = {None: 0, **RESOURCE_CODE}
 
 STANDARD_TERRAIN = {Resource.BRICK: 3, Resource.LUMBER: 4, Resource.WOOL: 4, Resource.GRAIN: 4,
                     Resource.ORE: 3, DESERT: 1}
@@ -193,21 +191,3 @@ def check_base_board(board: Board) -> None:
     coast = {e for e in board.edges if sum(set(e) <= set(t.vertices) for t in board.tiles) == 1}
     if any(edge not in coast for edge, _ in board.ports):
         raise BoardMappingError('port off the coast')
-
-
-def js_board_from_engine(board: Board, m: BoardMap, js_layout: dict) -> dict:
-    """Inverse direction: JSettlers-coordinate terrain/number/port facts from an engine board.
-
-    ``js_layout`` supplies the coordinate lists (hexes/nodes/edges/ports positions).
-    Used for the round-trip test.
-    """
-    tile_to_hex = m.tile_to_hex
-    hexes = []
-    for i, t in enumerate(board.tiles):
-        hexes.append({'coord': tile_to_hex[i], 'type': TERRAIN_CODE[t.resource],
-                      'number': t.number})
-    v2n, e2c = m.vertex_to_node, m.engine_to_edge
-    ports = [{'edge': e2c[tuple(edge)], 'type': PORT_CODE[kind],
-              'nodes': sorted(v2n[v] for v in edge)} for edge, kind in board.ports]
-    return {'hexes': sorted(hexes, key=lambda h: h['coord']),
-            'ports': sorted(ports, key=lambda p: p['edge'])}

@@ -11,8 +11,9 @@ shard over the producer's search recordings (PR #534); ``--gate --run DIR`` eval
 from pathlib import Path
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from search_head import main  # noqa: E402
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
+from scripts.search_head import main
 
 if __name__ == '__main__':
     main()

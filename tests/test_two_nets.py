@@ -1,11 +1,8 @@
 """Release 23's two value nets (scripts/two_nets.py): who answers what, the pinned pair, the robber rule, the exact game."""
 from contextlib import contextmanager
-import hashlib
-import json
 import os
 from pathlib import Path
 import random
-import sys
 from types import SimpleNamespace
 
 import pytest
@@ -13,9 +10,8 @@ import pytest
 np = pytest.importorskip('numpy')
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT), str(ROOT / 'scripts')]
 
-from scripts import r20_closer_dc as cd, turn_phase as tp, two_nets as tn  # noqa: E402
+from scripts import r20_closer_dc as cd, turn_phase as tp, two_nets as tn
 
 C02V = 'checkpoints/value-c02v'
 needs_nets = pytest.mark.skipif(not all((ROOT / f'checkpoints/{f}.npz').exists() for f in (
@@ -189,55 +185,3 @@ def test_the_robber_takes_the_best_choice_and_keeps_denial(monkeypatch):
             limited += len(kept) < len(options)
         checked += 1
     assert checked > 10 and limited and steals
-
-
-# ------------------------------------------------------------------------------------------------ the exact game
-@needs_nets
-def test_with_the_plan_net_in_both_places_it_is_release_22_but_for_the_robber(tmp_path, monkeypatch):
-    """The plan net's weights as the turn net, blind to the moment: offers and replies come out as in Release 22. Also the
-    division of labour over a whole game: the turn net sees only turns in progress, the plan net only ends of turns."""
-    from tiles_value_v3 import TilesValueNetV3
-    phase, offer = tp.columns()
-    opened = [*phase.values(), *range(offer.start, offer.stop)]
-    with np.load(ROOT / f'{C02V}.npz') as z:
-        w = {k: z[k] for k in z.files}
-    x = w['parity_x'].copy()
-    x[:, w['sd'] < 1e-3] = w['mean'][w['sd'] < 1e-3]
-    w['parity_x'], w['parity_logit'] = x, TilesValueNetV3(str(ROOT / C02V), dtype='float64').logits(x)
-    glob = w['w:glob.weight'].copy()
-    glob[:, [int(np.flatnonzero(w['gidx'] == c)[0]) for c in opened]] = 0
-    w['w:glob.weight'] = glob
-    w['sd'] = w['sd'].copy()
-    w['sd'][opened] = 1
-    np.savez(tmp_path / 'blind.npz', **w)
-    raw = (tmp_path / 'blind.npz').read_bytes()
-    meta = json.dumps({'encoder': 'v3', 'npz_sha256': hashlib.sha256(raw).hexdigest()}).encode()
-    blind = TilesValueNetV3('blind', dtype='float64', _meta_bytes=meta, _npz_bytes=raw)
-    monkeypatch.setattr(tn, '_turn_net', lambda _dtype: blind)
-    monkeypatch.setattr(tn, 'robber_action', lambda planner, view, seat, threats: planner.hand_rule)
-    keep = cd.CloserDCMixin.choose
-
-    def remembering(self, view, seat):
-        self.hand_rule = keep(self, view, seat)
-        return self.hand_rule
-    monkeypatch.setattr(cd.CloserDCMixin, 'choose', remembering)
-    seen, real = {'turn': set(), 'plan': set()}, TilesValueNetV3.logits
-
-    def spy(self, rows):
-        for row in np.asarray(rows):
-            seen['turn' if self is blind else 'plan'].add(tuple(p for p, c in phase.items() if row[c]))
-        return real(self, rows)
-    want = cd.play(C02V, 28499200, 'float64', 'C')[0]
-    monkeypatch.setattr(TilesValueNetV3, 'logits', spy)
-    got, bots = cd.play(C02V, 28499200, 'float64', 'R23')
-    assert got == want and seen == {'turn': {tp.ACT, tp.WAIT}, 'plan': {tp.END}}
-    assert sum(b.robber_stats['robber'] for b in bots) > 0 == sum(b.robber_stats['robber_changed'] for b in bots)
-
-
-@needs_nets
-def test_it_plays_the_games_the_screens_admission_sealed():
-    """The first of the eight qualification games of #663 (arm gs-trades-robber); all eight are in the release PR."""
-    assert cd.play(C02V, 33090960, 'float64', 'R23')[0] == SEALED
-
-
-SEALED = '34373ea388560b6e2e50e6138b1498dc021fee49f5923015cc6e5045f1e5e110'

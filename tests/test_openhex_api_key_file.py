@@ -2,20 +2,15 @@
 (Codex HOLD on #447 @1efff23)."""
 import json
 import os
-from pathlib import Path
 import subprocess
-import sys
 from types import SimpleNamespace
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / 'scripts'))
 
-import cython_run as cr  # noqa: E402
-import openhex_daemon  # noqa: E402
-from tools.openhex import decide_counted as dc  # noqa: E402
+from scripts import cython_run as cr
+from scripts import openhex_daemon
+from tools.openhex import decide_counted as dc
 
 SENTINEL = 'ohx-SENTINEL-7f3c9a1e-do-not-log'
 
@@ -152,7 +147,7 @@ def test_empty_missing_and_double_keys_are_refused(tmp_path, capsys):
 # ---- per-game counting fallbacks ------------------------------------------------------------------------------------
 
 def _counted_bridge():
-    return dc.CountedBridge(dc.R14_POLICY, events_for=lambda game_id: None, strict=False)
+    return dc.CountedBridge('planner_hybrid_158k_d12', events_for=lambda game_id: None, strict=False)
 
 
 def test_counting_fallbacks_are_per_game_deltas(tmp_path, monkeypatch):

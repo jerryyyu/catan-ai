@@ -23,13 +23,12 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / 'src'))
 
-from tools.openhex.arena import NativeRandomBot, percentile, source_revision, wilson  # noqa: E402
-from tools.openhex.client import LADDER_4P, LocalTable, SeatDriver, reference  # noqa: E402
-from tools.openhex.decide import Bridge  # noqa: E402
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
+from tools.openhex.arena import NativeRandomBot, percentile, source_revision, wilson
+from tools.openhex.client import LADDER_4P, LocalTable, SeatDriver, reference
+from tools.openhex.decide import Bridge
 
 
 def play(games: int, policy: str, opponents: str, seed: int, *, record: Path | None = None,

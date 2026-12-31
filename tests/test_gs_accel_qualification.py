@@ -13,17 +13,14 @@ import json
 from math import comb
 from pathlib import Path
 from statistics import NormalDist
-import sys
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / 'src'))
 
-from scripts import gs_accel_qualify as q  # noqa: E402
-from scripts import openhex_arena as cli  # noqa: E402
-from tools.openhex.arena import AdmissionRefused, PairingRefused, parse_seat  # noqa: E402
+from scripts import gs_accel_qualify as q
+from scripts import openhex_arena as cli
+from tools.openhex.arena import Plugin, AdmissionRefused, PairingRefused, parse_seat
 
 QCFG = ROOT / 'experiments' / 'gs-accel-qualification.json'
 ECFG = ROOT / 'experiments' / 'gs-accel-equivalence.json'
@@ -64,8 +61,7 @@ def _screen(cfg=None):
 
 # ------------------------------------------------------------------------------------------- spec parsing
 def test_accel_spec_parses_as_its_own_seat():
-    assert parse_seat(ACCEL) == {'kind': 'plugin', 'module': 'tools.openhex.goodsettler_accel', 'factory': 'make',
-                                 'arg': 'uniform'}
+    assert parse_seat(ACCEL) == Plugin('tools.openhex.goodsettler_accel', 'make', 'uniform')
     cfg = _ecfg()
     assert cli._goodsettler_accel_seats(cfg) == [ACCEL]
     assert cli._goodsettler_seats(cfg) == [STOCK]   # the PyTorch prefix never captures the accel module

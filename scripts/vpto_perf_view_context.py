@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from copy import copy
 from dataclasses import replace
 
-from scripts.value_swap_seat import _v3
+from scripts import tiles_value_v3
 
 
 def _rotate(root, delta):
@@ -29,7 +29,7 @@ def install(net, *, verify=True):
     bind builds the canonical end-turn context once. The bound observation must
     remain fixed during scoring. Verification replays the original seat switch.
     """
-    if (not isinstance(net, _v3().V3ServingNet) or net.view is not None or net.rows is not None
+    if (not isinstance(net, tiles_value_v3.V3ServingNet) or net.view is not None or net.rows is not None
             or 'seat_rows' in vars(net) or 'bind' in vars(net)):
         raise ValueError('expected a fresh unbound v3 serving net')
     original_bind, original_switch = net.bind, net.seat_rows

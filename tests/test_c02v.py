@@ -10,14 +10,10 @@ import hashlib
 import json
 import math
 from pathlib import Path
-import sys
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-for _p in (ROOT, ROOT / 'src', ROOT / 'scripts'):
-    if str(_p) not in sys.path:
-        sys.path.insert(0, str(_p))
 np = pytest.importorskip('numpy')
 
 EXP = ROOT / 'experiments'
@@ -68,13 +64,13 @@ def test_the_r20_declaration_is_byte_identical_to_632s_pass_head():
 
 
 def test_c02v_resolves_through_the_stream_trainer():
-    import value_stream as vs
+    from scripts import value_stream as vs
     cfg = _load('valtargets/c02v.json')
     common, spec, names, view = vs.stream_spec(cfg, 'c02v')
     assert names == list(cfg['roots']) and spec['aux_init'] == 'init' and spec['init_from'] == 'init'
     assert vs.lineup_names(view, 'r20_500k_ultra') == ['self', 'gs3', 'mix_2v2']
     assert vs.lineup_names(view, 't13_v3') == []
-    import value_stream_gate as gate
+    from scripts import value_stream_gate as gate
     assert gate.candidate_arm(cfg) == 'c02v' and gate.gated_roots(cfg, cfg['gate']['tests'])[:2] == list(R20)
 
 
@@ -83,14 +79,14 @@ def test_c02v_resolves_through_the_stream_trainer():
                                  {'aux': AUX, 'aux_init': 'fresh'},
                                  {'aux': AUX, 'aux_init': 'init'}])             # no init_from: init
 def test_aux_init_refuses_outside_a_warm_aux_arm(bad):
-    import value_stream as vs
+    from scripts import value_stream as vs
     with pytest.raises(ValueError, match='aux_init'):
         vs.check_options(bad, ['a'])
 
 
 def test_init_aux_heads_loads_the_same_heads_or_refuses():
     torch = pytest.importorskip('torch')
-    import value_stream as vs
+    from scripts import value_stream as vs
     src, dst = vs.make_aux(torch, 8, AUX), vs.make_aux(torch, 8, AUX)
     ref = {'aux': AUX, 'aux_state': src.state_dict()}
     vs.init_aux_heads(dst, ref, AUX)
@@ -103,8 +99,8 @@ def test_init_aux_heads_loads_the_same_heads_or_refuses():
 def _warm_pair(tmp, lr, **arm):
     """A synthetic aux run (the init) and a warm arm on it; returns (init pt, warm pt, warm result)."""
     from test_value_stream import _synth_cfg
-    import row_stream as rs
-    import value_arms as va
+    from scripts import row_stream as rs
+    from scripts import value_arms as va
     cfg, path = _synth_cfg(tmp)
     cfg['common']['epochs'] = 1
     cfg['arms']['s']['aux'] = AUX
@@ -163,7 +159,7 @@ def test_receipt_reports_row_shares_and_validation_strata(tmp_path):
 
 
 def test_strata_and_shares_helpers():
-    import value_stream as vs
+    from scripts import value_stream as vs
     y = np.asarray([1., 0., 0., 1., 1.])
     lab = np.asarray(['a', 'a', 'b', 'b', 'b'], object)
     s = vs.strata(lab, y, np.asarray([1, 1, 2, 3, 3]), {'net': np.asarray([.9, .2, .3, .6, .4])})
@@ -172,13 +168,13 @@ def test_strata_and_shares_helpers():
     one = vs.strata(np.asarray(['c'], object), np.asarray([1.]), np.asarray([1]), {'net': np.asarray([.5])})
     assert one['c']['net']['auc'] is None
     assert list(vs.bot_labels(np.asarray([0, 1, 2, -1]))) == ['ours', 'gs', 'catanrl', 'none']
-    import onpolicy_rows
+    from scripts import onpolicy_rows
     assert vs.BOT_LABELS == onpolicy_rows.LABELS
 
 
 # ------------------------------------------------------------------------------------------------ F1 override strata
 def test_f1_override_strata():
-    import value_decision_gate as f1
+    from scripts import value_decision_gate as f1
     from test_value_decision_gate import _record, _table
     rec = _record()
     assert f1.override_code(rec) == 2                          # no prior recorded
@@ -202,38 +198,6 @@ def test_f1_override_strata():
 
 
 # ------------------------------------------------------------------------------------------------ the screen
-SEAT21 = 'plugin:scripts.r20_closer_dc:make_r20_closer_dc_seat:'   # Release 21 (openhex_daemon.LADDER_CLOSER_ARM)
-GSA = 'plugin:tools.openhex.goodsettler_accel:make:uniform'
-
-
-def test_screen_one_arm_against_release_21_wired_as_636():
-    from scripts import openhex_arena as cli
-    from scripts import value_swap_seat as seat
-    from scripts import openhex_daemon
-    cfg, base, combo = _load('c02v-gs-confirm.json'), _load('c01vm-gs-confirm.json'), _load('combo-r20-gs.json')
-    assert SEAT21 + C01VM == next(m['candidate'] for m in combo['matchups'] if m['name'] == 'gs-r20-closer-dc')
-    assert (openhex_daemon.LADDER_VALUE_SWAP['r21'], openhex_daemon.LADDER_CLOSER_ARM['r21']) == (C01VM, 'C')
-    assert {m['name']: (m['candidate'], m['opponents']) for m in cfg['matchups']} == {
-        'gs-c02v': (SEAT21 + C02V, [GSA] * 3), 'gs-c01vm': (SEAT21 + C01VM, [GSA] * 3)}
-    assert cfg['candidate'] == SEAT21 + C02V and cfg['control'].startswith(SEAT21 + C01VM + ' (Release 21')
-    assert cli.GOODSETTLER_ACCEL_SEAT + ':uniform' == GSA and SEAT21.startswith(cli.CLOSER_V3_MODULE)
-    for key in ('kind', 'role', 'role_note', 'source', 'max_actions', 'ladder_config', 'tiles_dtype', 'tiles_accel',
-                'goodsettler_accel_runtime', 'bridge', 'transfer_check', 'analysis', 'cost'):
-        assert cfg[key] == base[key], key
-    _, npz, meta, _ = seat.PINS_V3[C01VM]
-    assert cfg['artifacts']['value_c01vm'] == {'stem': C01VM, 'npz_sha256': npz, 'meta_sha256': meta}
-    assert {k: cfg['artifacts'][k] for k in ('value', 'r13')} == {k: base['artifacts'][k] for k in ('value', 'r13')}
-    assert 'near_tie' not in cfg['tiles_qualification']
-    assert cli._closer_arm(SEAT21 + C02V) == cli._closer_arm(SEAT21 + C01VM) == 'C'
-    if cfg['status'] == 'ready':   # after the pin-fill commit
-        pin_arm, npz, meta, _ = seat.PINS_V3[C02V]
-        assert pin_arm == 'c02v' and cfg['artifacts']['value_c02v'] == {'stem': C02V, 'npz_sha256': npz, 'meta_sha256': meta}
-        base_cls = seat.FACTORY_BASES['make_r16_vp_to_v3_seat']
-        assert cli._swap_seat(SEAT21 + C02V) == (C02V, base_cls) and cli._swap_seat(SEAT21 + C01VM) == (C01VM, base_cls)
-        assert 'PENDING' not in json.dumps(cfg)
-    else:
-        assert cfg['status'] == 'pending-pins' and C02V not in seat.PINS_V3
-        assert cfg['artifacts']['value_c02v']['npz_sha256'] == 'PENDING-PIN-FILL'
 
 
 def test_screen_gate_and_queue():

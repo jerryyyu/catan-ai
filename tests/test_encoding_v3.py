@@ -4,23 +4,21 @@ import hashlib
 import json
 import random
 import struct
-import sys
 from pathlib import Path
 
 import pytest
 
 np = pytest.importorskip('numpy')
 
-from catan_ai.bots import make_policy  # noqa: E402
-from catan_ai.encoding import encode, encode_world, encode_world_purchase_variants, size  # noqa: E402
-from catan_ai.engine import Game, Resource  # noqa: E402
-from catan_ai.experiments import source_files  # noqa: E402
-from catan_ai.observation import Observation  # noqa: E402
-from catan_ai.parameter_planner import DEFAULT  # noqa: E402
+from catan_ai.bots import make_policy
+from catan_ai.encoding import encode, encode_world, encode_world_purchase_variants, size
+from catan_ai.engine import Game, Resource
+from catan_ai.experiments import source_files
+from catan_ai.observation import Observation
+from catan_ai.parameter_planner import DEFAULT
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
-import encoding_v3 as e3  # noqa: E402
+from scripts import encoding_v3 as e3
 POLICY = 'planner_offer_accept'
 # sha256 of every seat-0..3 encoder-v2 row (float64 bytes) along seed 11's planner_offer_accept game to turn 120,
 # computed on origin/main 3bee22f (encoding.py untouched by encoder v3).
@@ -252,7 +250,7 @@ def _random_v2_weights(rng, d=128):
 
 def test_v2_net_is_untouched_and_a_zero_extended_v3_net_computes_it():
     from catan_ai.tiles_value import TilesValueNet, tile_index
-    from tiles_value_v3 import TilesValueNetV3
+    from scripts.tiles_value_v3 import TilesValueNetV3
     rng = np.random.default_rng(7)
     w2 = _random_v2_weights(rng)
     mean2, sd2 = rng.normal(0, .1, 1324), rng.uniform(.5, 2, 1324)
@@ -276,7 +274,7 @@ def test_v2_checkpoint_still_loads_and_serves_identically():
     stem = ROOT / 'checkpoints' / 'value_tiles_v1'
     if not Path(f'{stem}.npz').exists():
         pytest.skip('local v2 export absent (weights stay local)')
-    import tiles_value_v3  # noqa: F401
+    from scripts import tiles_value_v3  # noqa: F401
     net = load_tiles_value_net(stem)
     assert type(net) is TilesValueNet and net.parity_max_abs_diff < 1e-4
 
@@ -300,33 +298,10 @@ def test_serving_rows_equal_the_encoder_at_end_turn_and_follow_purchases():
     assert checked > 5
 
 
-def test_records_rebuild_equals_the_producer_rows_without_a_policy_decision(monkeypatch):
-    import direct_shards
-    import value_rows_v3
-    for seed in (210, 211):
-        produced = direct_shards.play_direct((seed, POLICY, 'end_turn', 3, 1000, None))
-        record = json.loads(produced[8])
-        from catan_ai import bots as bots_mod
-        real = bots_mod.make_policy
-
-        def no_choose(name, rng=None, real=real):
-            bot = real(name, rng)
-            bot.choose = lambda *_: (_ for _ in ()).throw(AssertionError('rebuild called the policy'))
-            return bot
-        monkeypatch.setattr(bots_mod, 'make_policy', no_choose)
-        game, rows = value_rows_v3.rebuild_game(record, POLICY, 3, 1000)
-        monkeypatch.setattr(bots_mod, 'make_policy', real)
-        assert (game.winner, game.turn) == (record['winner'], record['turns'])
-        assert [r[0] for r in rows] == produced[1]
-        assert [[r[3], r[2]] for r in rows] == [[k[0], k[1]] for k in produced[3]]
-        for x2, x3, _, _ in rows:
-            assert list(x3[:1324]) == x2 and len(x3) == e3.WIDTH
-
-
 def test_torch_v3_net_matches_numpy_serving_and_symmetry_gather():
     torch = pytest.importorskip('torch')
-    import tiles_v3
-    from tiles_value_v3 import TilesValueNetV3
+    from scripts import tiles_v3
+    from scripts.tiles_value_v3 import TilesValueNetV3
     torch.manual_seed(0)
     net = tiles_v3.make_net_v3(torch).eval()
     state = {k: v.detach().numpy() for k, v in net.state_dict().items()}
@@ -345,7 +320,7 @@ def test_torch_v3_net_matches_numpy_serving_and_symmetry_gather():
 
 def _twin_roots(tmp, name, lo, n, rows=3):
     """A v2 root and its v3 re-encode (same games, labels and order), as value_rows_v3 would seal them."""
-    import reencode_v2
+    from value_shards import write_shard
     rng = np.random.default_rng(lo)
     out = {}
     data = {split: [(s, [rng.normal(size=1324) for _ in range(rows)], [int(rng.random() < .4) for _ in range(rows)])
@@ -358,7 +333,7 @@ def _twin_roots(tmp, name, lo, n, rows=3):
         for split, games in data.items():
             res = [(s, [x if enc == 'v2' else np.concatenate([x, rng.random(e3.WIDTH - 1324)]) for x in xs], ys,
                     [(1, 0, 0., 0.)] * rows, 'h', False) for s, xs, ys in games]
-            reencode_v2.write_shard(root, split, 0, [g[0] for g in games], res)
+            write_shard(root, split, 0, [g[0] for g in games], res)
         (root / 'DONE.json').write_text(json.dumps({'config': {**decl, **({'encoder': 'v3'} if enc == 'v3' else {})}}))
         (tmp / f'{name}-{enc}.json').write_text(json.dumps(decl))
         out[enc] = {'shards': str(root), 'declaration': str(tmp / f'{name}-{enc}.json')}
@@ -367,8 +342,8 @@ def _twin_roots(tmp, name, lo, n, rows=3):
 
 def test_value_arms_trains_v3_beside_its_matched_v2_control_and_the_gate_pairs_them(tmp_path):
     torch = pytest.importorskip('torch')
-    import value_arms as va
-    import value_v3_gate
+    from scripts import value_arms as va
+    from scripts import value_v3_gate
     cfg = json.loads((ROOT / 'experiments' / 'value-t16v3.json').read_text())
     a, b = _twin_roots(tmp_path, 'a', 100, 12), _twin_roots(tmp_path, 'b', 300, 12)
     cfg['roots'] = {'a': a['v2'], 'a3': a['v3'], 'b': b['v2'], 'b3': b['v3']}
@@ -398,102 +373,11 @@ def test_value_arms_trains_v3_beside_its_matched_v2_control_and_the_gate_pairs_t
                  '--epochs', '1'])
 
 
-def test_swap_seat_serves_a_pinned_v3_export_through_the_v2_rows_of_its_planner(tmp_path, monkeypatch):
-    torch = pytest.importorskip('torch')
-    import tiles_v3
-    import value_swap_seat as vss
-    from tiles_value_v3 import V3ServingNet
-    torch.manual_seed(1)
-    net = tiles_v3.make_net_v3(torch)
-    pt = tmp_path / 'v3.pt'
-    torch.save({'arm': 'tiles', 'encoder': 'v3', 'value_arm': 'x3', 'state': net.state_dict(),
-                'mean': torch.zeros(e3.WIDTH), 'sd': torch.ones(e3.WIDTH), 'size': None, 'epoch': 0, 'smoke': False}, pt)
-    stem = tmp_path / 'value-x3'
-    tiles_v3.export(['--pt', str(pt), '--npz', f'{stem}.npz', '--meta', f'{stem}.meta.json', '--source-run', 'test'])
-    meta = json.loads(Path(f'{stem}.meta.json').read_text())
-    pin = ('x3', meta['npz_sha256'], hashlib.sha256(Path(f'{stem}.meta.json').read_bytes()).hexdigest(), meta['pt_sha256'])
-    monkeypatch.setattr(vss, 'ROOT', Path('/'))
-    key = str(stem)[1:]
-    with pytest.raises(ValueError, match='hash mismatch'):        # a v3 export pinned as a v2 stem is refused
-        monkeypatch.setitem(vss.PINS, key, pin)
-        vss.verify(key)
-    monkeypatch.delitem(vss.PINS, key)
-    monkeypatch.setitem(vss.PINS_V3, key, pin)
-    monkeypatch.setattr(vss, '_base', lambda base, rng: make_policy('planner_pv2_tiles', 3))
-    if not (ROOT / 'checkpoints' / 'value_tiles_v1.npz').exists():
-        pytest.skip('local v2 export absent for the base planner')
-    bot = vss.make_planner(key, random.Random(0), dtype='float32')
-    assert isinstance(bot.net, V3ServingNet) and bot.VALUE_ARM == 'x3' and bot.net.dtype_name == 'float32'
-    scored = []
-    inner = bot.net.inner.logits
-    bot.net.inner.logits = lambda rows: scored.append(np.asarray(rows).shape) or inner(rows)
-    for _game, seat, view, _ in _walk(12, 120):
-        if view.phase == 'actions' and len(view.legal_actions(seat)) > 1:
-            assert 'type' in bot.choose(view, seat)
-    assert scored and all(shape[1] == e3.WIDTH for shape in scored)   # the planner's v2 rows reached the net as v3
-
-
-def _sealed_source(tmp_path, stems=('test-0000', 'test-0001'), seal=('test-0000',), actions=True):
-    """A source root whose DONE.json seals only ``seal``; every stem has an NPZ, a sidecar and a move-record file."""
-    import gzip
-    from train_value_v2 import file_sha256
-    src = tmp_path / 'src'
-    src.mkdir()
-    done = {'shards': {}, 'shard_actions_sha256': {}}
-    for stem in stems:
-        np.savez(src / f'{stem}.npz', x=np.zeros((1, 1324), np.float16), y=np.zeros(1, np.uint8), game=np.zeros(1, np.int32))
-        with gzip.open(src / f'{stem}.actions.jsonl.gz', 'wt') as f:
-            f.write('{}\n')
-        meta = {'npz_sha256': file_sha256(src / f'{stem}.npz'), 'actions_file': f'{stem}.actions.jsonl.gz',
-                'actions_sha256': file_sha256(src / f'{stem}.actions.jsonl.gz')}
-        (src / f'{stem}.json').write_text(json.dumps(meta))
-        if stem in seal:
-            done['shards'][stem] = meta['npz_sha256']
-            if actions:
-                done['shard_actions_sha256'][stem] = meta['actions_sha256']
-    return src, done
-
-
-def test_source_shards_must_be_in_the_sealed_inventory(tmp_path):
-    """Codex HOLD on #461: test-0001 is on disk with a self-consistent sidecar but not in DONE.shards."""
-    import value_rows_v3
-    src, done = _sealed_source(tmp_path)
-    meta, arrays = value_rows_v3.source_shard(src, done, 'test-0000')
-    assert arrays['x'].shape == (1, 1324)
-    with pytest.raises(ValueError, match='not in the sealed shard inventory'):
-        value_rows_v3.source_shard(src, done, 'test-0001')
-    tampered = json.loads((src / 'test-0000.json').read_text())
-    tampered['npz_sha256'] = '0' * 64
-    (src / 'test-0000.json').write_text(json.dumps(tampered))
-    with pytest.raises(ValueError, match='differs from its sealed digest'):
-        value_rows_v3.source_shard(src, done, 'test-0000')
-
-
-def test_native_records_need_the_sealed_move_record_digest(tmp_path):
-    import value_rows_v3
-    src, done = _sealed_source(tmp_path, actions=False)
-    with pytest.raises(ValueError, match='no sealed move-record digest'):
-        value_rows_v3.records_shard((src, done, tmp_path / 'out', 'test-0000', [0, 0], {'stride': 3, 'max_turns': 1000}))
-    done['shard_actions_sha256']['test-0000'] = '0' * 64
-    with pytest.raises(ValueError, match='move record differs from its sealed digest'):
-        value_rows_v3.records_shard((src, done, tmp_path / 'out', 'test-0000', [0, 0], {'stride': 3, 'max_turns': 1000}))
-
-
-def test_games_without_sampled_rows_verify_as_empty():
-    import value_rows_v3
-    arrays = {'x': np.zeros((2, 1324), np.float16), 'y': np.zeros(2, np.uint8), 'game': np.asarray([7, 7], np.int32)}
-    index = value_rows_v3._by_game(arrays)
-    assert value_rows_v3._verified('train-0000', 8, [], [], arrays, index) == []
-    with pytest.raises(ValueError, match='rebuilt rows'):
-        value_rows_v3._verified('train-0000', 7, [], [], arrays, index)
-
-
 def test_trade_answer_value_arm_scores_the_proposer_rows_from_the_proposers_perspective():
     """v2 nets: one batch of four rows (Release 16 unchanged). A v3 net (``seat_rows``): our two rows under the root
     context, the proposer's two inside ``seat_rows(owner)``."""
     from contextlib import contextmanager
     from types import SimpleNamespace
-    sys.path.insert(0, str(ROOT))
     from scripts import trade_answers_r15 as ta
     found = next(((s, v, b) for _, s, v, b in _walk(4, 400)
                   if v.phase == 'trade_response' and ta.answer_options(v)), None)
@@ -517,41 +401,3 @@ def test_trade_answer_value_arm_scores_the_proposer_rows_from_the_proposers_pers
         planner._logits = lambda rows, p=planner: calls.append((len(rows), getattr(p.net, 'current', None))) or [0.0] * len(rows)
         ta.value_answer(planner, view, seat)
         assert calls == want
-
-
-def test_r16_seat_with_a_v3_net_attests_float32_on_the_v3_kernel(tmp_path, monkeypatch):
-    """The screen's candidate seat (``make_r15_ta_value_seat`` with a ``PINS_V3`` stem) under the bound float32 arena
-    dtype: both value nets on Accelerate (``arena_tiles.attest``, no exemption) and the v3 kernel sealed."""
-    torch = pytest.importorskip('torch')
-    from catan_ai.arena_tiles import ACCEL_IDENTITY, ENV, identity
-    from catan_ai.engine import BACKEND
-    import tiles_v3
-    from tiles_value_v3 import V3ServingNet, verify_native_accel_v3
-    if BACKEND != 'cython' or not verify_native_accel_v3().HAS_ACCELERATE:
-        pytest.skip('needs a Cython build with Apple Accelerate')
-    if not all((ROOT / 'checkpoints' / f'{n}.npz').exists() for n in ('value-t15c', 'value_tiles_va_t12s',
-                                                                      'value_tiles_va_p1', 'u158')):
-        pytest.skip('local Release 16 weights absent')
-    sys.path.insert(0, str(ROOT))
-    from scripts import openhex_arena as cli
-    from scripts import value_swap_seat as vss
-    torch.manual_seed(2)
-    pt = tmp_path / 'v3.pt'
-    torch.save({'arm': 'tiles', 'encoder': 'v3', 'value_arm': 'x3', 'state': tiles_v3.make_net_v3(torch).state_dict(),
-                'mean': torch.zeros(e3.WIDTH), 'sd': torch.ones(e3.WIDTH), 'size': None, 'epoch': 0, 'smoke': False}, pt)
-    stem = tmp_path / 'value-x3'
-    tiles_v3.export(['--pt', str(pt), '--npz', f'{stem}.npz', '--meta', f'{stem}.meta.json', '--source-run', 'test'])
-    meta = json.loads(Path(f'{stem}.meta.json').read_text())
-    key = str(stem.relative_to(tmp_path.anchor))
-    monkeypatch.setattr(vss, 'ROOT', Path(tmp_path.anchor))
-    monkeypatch.setitem(vss.PINS_V3, key, ('x3', meta['npz_sha256'],
-                                           hashlib.sha256(Path(f'{stem}.meta.json').read_bytes()).hexdigest(),
-                                           meta['pt_sha256']))
-    monkeypatch.setenv('CATAN_TILES_ACCEL', '1')
-    monkeypatch.setenv(ENV, 'float32')
-    bot = vss.make_planner(key, random.Random(0), base=vss.FACTORY_BASES['make_r15_ta_value_seat'])
-    assert isinstance(bot.net, V3ServingNet) and identity(bot) == ACCEL_IDENTITY and bot.TA == 'value'
-    spec = f'{cli.SWAP_MODULE}make_r15_ta_value_seat:{key}'
-    kernel = cli._accel_binary_v3([spec])
-    assert kernel['tiles_v3_binary'].startswith('_tiles_accel_v3') and len(kernel['tiles_v3_binary_sha256']) == 64
-    assert cli._accel_binary_v3([f'{cli.SWAP_MODULE}make_r15_ta_value_seat:checkpoints/value-t15c']) == {}

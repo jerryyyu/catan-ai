@@ -31,10 +31,10 @@ import time
 from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
-import check_seed_blocks  # noqa: E402
-import prepare_screen_clone  # noqa: E402
-import run_step  # noqa: E402
+sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
+from scripts import check_seed_blocks
+from scripts import prepare_screen_clone
+from scripts import run_step
 
 REPO = 'jerryyyu/catan-ai'
 ET = ZoneInfo('America/New_York')

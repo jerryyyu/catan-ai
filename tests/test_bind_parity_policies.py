@@ -1,14 +1,12 @@
 """scripts/bind_cython_checkpoint.py parity policies: the tiles-value reference runs on t15c, not T9."""
 import json
 from pathlib import Path
-import sys
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
-import bind_cython_checkpoint as bind  # noqa: E402
-import trace_parity  # noqa: E402
+from scripts import bind_cython_checkpoint as bind
+from scripts import trace_parity
 
 T15C = 'tiles_ref:checkpoints/value-t15c'
 

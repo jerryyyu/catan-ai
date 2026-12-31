@@ -1,10 +1,8 @@
 import copy
-import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
-import jsettlers_paired as jp  # noqa: E402
+from scripts import jsettlers_paired as jp
 
 
 def _game(name, won, board='b1'):

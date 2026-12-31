@@ -52,12 +52,12 @@ import time
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import arch_bakeoff as ab  # noqa: E402
-from artifact_guard import producer_provenance as provenance, publish, refuse_existing  # noqa: E402
-from train_value_v2 import DATA_KEYS, iter_shards, make_optimizer, shard_rows, shards, symmetry_index  # noqa: E402
-
 ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
+from scripts import arch_bakeoff as ab
+from scripts.artifact_guard import producer_provenance as provenance, publish, refuse_existing
+from scripts.train_value_v2 import DATA_KEYS, iter_shards, make_optimizer, shard_rows, shards, symmetry_index
+
 DECL = ROOT / 'experiments' / 'value-arms.json'
 STORAGES = ('float16', 'compact-u8f16')
 
@@ -437,7 +437,7 @@ def init_net(torch, cfg, spec, runs, board, use_phase=False):
         elif size is None:
             size = reference.get('size')
     if encoder_of(spec) == 'v3':   # the learning loop's v3 warm start: init must be an encoder-v3 checkpoint
-        import tiles_v3
+        from scripts import tiles_v3
         if reference is not None and reference.get('encoder') != 'v3':
             raise ValueError('an encoder-v3 arm warm-starts only from an encoder-v3 init checkpoint')
         net = tiles_v3.make_net_v3(torch, size=size)
@@ -468,7 +468,7 @@ def train(args, cfg):
     if not len(fit_rows) or not len(val_rows):
         raise ValueError('empty fit or selection-validation rows')
     if encoder_of(spec) == 'v3':
-        import tiles_v3
+        from scripts import tiles_v3
         perms_cpu = tiles_v3.symmetry_index_v3(torch)
     else:
         perms_cpu = symmetry_index(torch)
@@ -544,7 +544,7 @@ def main(argv=None):
     parser.add_argument('--device', default='auto')
     parser.add_argument('--max-rows', type=int, default=None, help='smoke only (per root)')
     parser.add_argument('--epochs', type=int, default=None, help='smoke only')
-    import value_stream
+    from scripts import value_stream
     value_stream.add_arguments(parser)
     args = parser.parse_args(argv)
     cfg = json.loads(args.config.read_text())

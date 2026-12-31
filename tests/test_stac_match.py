@@ -1,17 +1,14 @@
 """StacSettlers match runner and build: config refusals, simulation config, log parsing, compare."""
 import copy
 import json
-import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
-sys.path.insert(0, str(ROOT / 'tools' / 'jsettlers'))  # same import root as the other bridge tests (CI)
 
-import stac_build as sb  # noqa: E402
-import stac_match as sm  # noqa: E402
+from scripts import stac_build as sb
+from scripts import stac_match as sm
 
 SMOKE = json.loads((ROOT / 'experiments' / 'stac-smoke.json').read_text())
 DETERMINISM = json.loads((ROOT / 'experiments' / 'stac-determinism.json').read_text())

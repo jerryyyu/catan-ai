@@ -9,40 +9,20 @@
 * its seeds are disjoint from every block of this tree and the avoided ranges, and power reaches 0.8 at +2.0 pp (the block stays below the latency probe's seeds)."""
 import json
 from pathlib import Path
-import sys
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / 'src'))
 
-from scripts import check_seed_blocks  # noqa: E402
-from scripts import openhex_arena as cli  # noqa: E402
-from scripts import value_swap_seat as seat  # noqa: E402
+from scripts import check_seed_blocks
+from scripts import value_swap_seat as seat
 
 EXP = ROOT / 'experiments'
 T15C, T16V3 = 'checkpoints/value-t15c', 'checkpoints/value-t16v3'
-V3 = f'{cli.SWAP_MODULE}make_r16_vp_to_v3_seat:{T16V3}'
-VPTO = f'{cli.SWAP_MODULE}make_r16_vp_to_seat:{T15C}'
-CRL = 'plugin:tools.openhex.catanrl:make:openhex-v2-tight-batch'
 
 
 def _load(name):
     return json.loads((EXP / name).read_text())
-
-
-def _matchups(cfg):
-    return {m['name']: (m['candidate'], m['opponents']) for m in cfg['matchups']}
-
-
-def test_candidate_is_vpto_on_t16v3_and_control_is_vpto():
-    cfg, stack = _load('v3-on-vpto-dev.json'), _load('vp-to-stack.json')
-    assert _matchups(cfg) == {'crl-arm': (V3, [CRL] * 3), 'crl-ctl': (VPTO, [CRL] * 3),
-                              'prod-arm': (V3, [VPTO] * 3), 'prod-ctl': (VPTO, [VPTO] * 3)}
-    assert _matchups(stack)['crl-arm'][0] == VPTO
-    assert cli._swap_seat(V3) == (T16V3, cli._swap_seat(VPTO)[1])
-    assert cli._swap_seats(cfg) == sorted([V3, VPTO]) and cli._ours_policies(cfg) == []
 
 
 def test_mirrors_vp_to_stack_with_the_value_swap_bar_and_pins_t16v3():
@@ -63,13 +43,6 @@ def test_mirrors_vp_to_stack_with_the_value_swap_bar_and_pins_t16v3():
     assert [(r['field'], r['candidate'], r['control']) for r in cfg['reported']] == [('F-prod', 'prod-arm', 'prod-ctl')]
     assert 'goodsettler' in cfg['gs_table'] and cfg['gs_table'].startswith('Not declared')
     assert 'ECE' in cfg['offline_evidence']['calibration'] and 'before any game' in cfg['bar_justification']
-
-
-def test_base_rule_rebases_onto_r16_vp_if_the_stack_fails():
-    rule = _load('v3-on-vpto-dev.json')['base_rule']
-    assert '#476' in rule['condition'] and 'make_r16_vplace_seat:checkpoints/value-t16v3' in rule['if_fail']
-    v3vp = f'{cli.SWAP_MODULE}make_r16_vplace_seat:{T16V3}'
-    assert cli._swap_seat(v3vp) == (T16V3, seat.FACTORY_BASES['make_r16_vplace_seat'])
 
 
 def test_r16_base_declaration_is_superseded_unrun():

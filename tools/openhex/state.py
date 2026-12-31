@@ -34,7 +34,7 @@ from catan_ai.engine import RESOURCES, Game, Player, Resource
 from catan_ai.observation import Observation
 from catan_ai.scoring import longest_road
 
-from .board import RESOURCE, board_map, cube, engine_board, pair_of
+from .board import RESOURCE, cube, engine_board, pair_of
 
 DEV_CARDS = {'knight': 'knight', 'victoryPoint': 'victory_point', 'roadBuilding': 'road_building',
              'yearOfPlenty': 'year_of_plenty', 'monopoly': 'monopoly'}
@@ -341,7 +341,3 @@ def friendly_robber_tiles(view: dict, game: Game, bmap) -> set[int] | None:
     low = {s for s, p in enumerate(game.players) if p.public_points <= 2}
     return {i for i, t in enumerate(game.board.tiles)
             if i != game.robber_tile and not any(occupied.get(v) in low for v in t.vertices)}
-
-
-__all__ = ['DECISIONS', 'Seats', 'SnapshotError', 'board_map', 'friendly_robber_tiles', 'pending_decision',
-           'public_view', 'reconstruct', 'synthetic_events']

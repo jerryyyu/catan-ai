@@ -2,13 +2,11 @@
 require-all-rows refusals, exactly-once accounting across roots and host slices, pins, stride/dedup, malformed shards."""
 import importlib.util
 import json
-import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
 np = pytest.importorskip('numpy')
 DECL = json.loads((ROOT / 'experiments' / 'value-arms.json').read_text())
 
@@ -22,7 +20,7 @@ def _compact_fixture():
 
 def _synth_cfg(tmp, *, roots=(('a', ('ultra', 'mini')), ('b', ('ultra',))), new_root=None, games=12, shard=3,
                rows=8, test=3, dup=0.):
-    import stream_synth
+    from tests import stream_synth
     cfg = json.loads(json.dumps(DECL))
     cfg['roots'] = {}
     for i, (name, hosts) in enumerate(roots):
@@ -43,7 +41,7 @@ def _synth_cfg(tmp, *, roots=(('a', ('ultra', 'mini')), ('b', ('ultra',))), new_
 
 
 def _run(path, out, *extra):
-    import value_arms as va
+    from scripts import value_arms as va
     return va.main(['--config', str(path), '--arm', 's', '--runs', '/', '--out', str(out), '--device', 'cpu',
                     '--stream', *extra])
 
@@ -51,7 +49,7 @@ def _run(path, out, *extra):
 @pytest.mark.parametrize('storage', [None, 'compact-u8f16'])
 def test_stream_equals_the_in_ram_path_bit_for_bit(tmp_path, storage):
     torch = pytest.importorskip('torch')
-    import value_arms as va
+    from scripts import value_arms as va
     tvc = _compact_fixture()
     cfg = tvc._cfg(tmp_path, storage)
     conf = tmp_path / 'arms.json'
@@ -77,7 +75,7 @@ def test_stream_equals_the_in_ram_path_bit_for_bit(tmp_path, storage):
 
 def test_require_all_rows_refuses_any_sample_or_cap(tmp_path):
     pytest.importorskip('torch')
-    import value_arms as va
+    from scripts import value_arms as va
     cfg, path = _synth_cfg(tmp_path)
     for i, extra in enumerate([('--stride', '2'), ('--dedup',), ('--max-shards', '1'), ('--max-rows', '10')]):
         with pytest.raises(ValueError, match='require-all-rows|max-rows'):
@@ -97,7 +95,7 @@ def test_require_all_rows_refuses_any_sample_or_cap(tmp_path):
 
 def test_exactly_once_across_roots_and_host_slices(tmp_path):
     pytest.importorskip('torch')
-    import row_stream as rs
+    from scripts import row_stream as rs
     cfg, path = _synth_cfg(tmp_path, roots=(('a', ('ultra', 'mini')), ('b', ('ultra',)), ('c', ('ultra', 'mini'))),
                            new_root='c')
     seal = rs.root_slices([Path(p) for p in cfg['new_root']['shards']])[1]
@@ -129,8 +127,8 @@ def test_exactly_once_across_roots_and_host_slices(tmp_path):
 
 def test_stride_and_dedup_are_explicit_and_accounted(tmp_path):
     pytest.importorskip('torch')
-    import row_stream as rs
-    import stream_synth
+    from scripts import row_stream as rs
+    from tests import stream_synth
     cfg, path = _synth_cfg(tmp_path, roots=(('a', ('ultra',)),), dup=.3)
     out = _run(path, tmp_path / 's2', '--stride', '2', '--stride-offset', '1')
     r = out['stream']['rows']['a']
@@ -147,7 +145,7 @@ def test_stride_and_dedup_are_explicit_and_accounted(tmp_path):
 
 
 def test_coverage_detects_a_double_or_missing_visit():
-    import row_stream as rs
+    from scripts import row_stream as rs
     fit = np.array([True, True, False, True])
     p = rs.ShardPlan('a', (0, 'train-0000'), 4, ~fit, fit, 0, 0, 'd' * 64)
     cov = rs.Coverage([p])
@@ -163,7 +161,7 @@ def test_coverage_detects_a_double_or_missing_visit():
 
 
 def test_malformed_or_tampered_shards_refuse(tmp_path):
-    import row_stream as rs
+    from scripts import row_stream as rs
     cfg, path = _synth_cfg(tmp_path, roots=(('a', ('ultra',)),))
     roots = rs.bind_roots(cfg, '/', ['a'], {})
     root = roots['a']
@@ -200,7 +198,7 @@ def test_malformed_or_tampered_shards_refuse(tmp_path):
 
 
 def test_a_repeated_root_or_slice_refuses(tmp_path):
-    import row_stream as rs
+    from scripts import row_stream as rs
     cfg, _ = _synth_cfg(tmp_path, roots=(('a', ('ultra',)),))
     cfg['roots']['b'] = dict(cfg['roots']['a'])
     with pytest.raises(ValueError, match='same directory'):
@@ -216,8 +214,8 @@ def test_a_repeated_root_or_slice_refuses(tmp_path):
 
 def test_candidate_run_gate_streams_test_rows_against_the_init_net(tmp_path):
     pytest.importorskip('torch')
-    import row_stream as rs
-    import value_stream_gate as gate
+    from scripts import row_stream as rs
+    from scripts import value_stream_gate as gate
     cfg, path = _synth_cfg(tmp_path, roots=(('a', ('ultra',)), ('c', ('ultra', 'mini'))), new_root='c')
     seal = rs.root_slices([Path(p) for p in cfg['new_root']['shards']])[1]
     cfg['common']['epochs'] = 1
@@ -234,7 +232,7 @@ def test_candidate_run_gate_streams_test_rows_against_the_init_net(tmp_path):
         'fixed': {'roots': ['a'], 'auc_lcb_gt': -0.005}}}
     cpath = tmp_path / 'cand.json'
     cpath.write_text(json.dumps(cand))
-    import value_arms as va
+    from scripts import value_arms as va
     va.main(['--config', str(cpath), '--arm', 'cand', '--runs', '/', '--out', str(tmp_path / 'run'), '--device', 'cpu',
              '--stream', '--require-all-rows', '--pin-root', f'c={seal}'])
     va.main(['--config', str(cpath), '--arm', 'cand', '--runs', '/', '--out', str(tmp_path / 'smk'), '--device', 'cpu',
@@ -242,7 +240,7 @@ def test_candidate_run_gate_streams_test_rows_against_the_init_net(tmp_path):
     with pytest.raises(ValueError, match='smoke'):   # --epochs makes a smoke checkpoint; the gate refuses it
         gate.main(['--config', str(cpath), '--runs', '/', '--candidate-run', str(tmp_path / 'smk'),
                    '--out', str(tmp_path / 'g0.json'), '--device', 'cpu'])
-    import value_v3_gate   # the loop's argv: value_v3_gate.py --candidate-run delegates to value_stream_gate
+    from scripts import value_v3_gate   # the loop's argv: value_v3_gate.py --candidate-run delegates to value_stream_gate
     out = value_v3_gate.main(['--config', str(cpath), '--runs', '/', '--candidate-run', str(tmp_path / 'run'),
                               '--out', str(tmp_path / 'g.json'), '--device', 'cpu'])
     assert set(out['parts']) == {'new_test', 'gs_table', 'fixed'} and out['pass'] in (True, False)
@@ -263,7 +261,7 @@ def test_candidate_run_gate_streams_test_rows_against_the_init_net(tmp_path):
 
 def test_merged_json_must_bind_every_slice_digest(tmp_path):
     """Codex HOLD @e33d015 item 2: MERGED.json binds complete, verified per-slice DONE digests; no aliases."""
-    import row_stream as rs
+    from scripts import row_stream as rs
     cfg, _ = _synth_cfg(tmp_path, roots=(('a', ('ultra', 'mini')),))
     dirs = [Path(p) for p in cfg['roots']['a']['shards']]
     top = dirs[0].parent

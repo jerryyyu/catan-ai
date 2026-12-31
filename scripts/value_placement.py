@@ -28,8 +28,7 @@ experiments/value-placement-r16-dev.json):
 
 Release 16's own ``choose`` always runs first (the served pick, kept in ``vplace_stats``), so planner state and RNG
 evolve exactly as in Release 16; the rollouts read only public setup state and draw no planner RNG. Every decision
-after setup is Release 16's: the mixin returns ``super().choose`` outside the two setup phases. With
-``ENABLED`` False it is Release 16 action for action.
+after setup is Release 16's: the mixin returns ``super().choose`` outside the two setup phases.
 
 Information: setup has no hidden hands. The world is the seat's card-counted world (``self._world(view)``) with
 the setup counters copied from the view (``value_arms_serving.setup_afterstates``); the hidden development deck
@@ -43,13 +42,14 @@ import json
 import math
 import random
 
+from scripts.compose import compose
+
 # Declared 2026-12-15 before any game of experiments/value-placement-r16-dev.json.
 K = 8        # settlement candidates: top-K legal vertices by P1 afterstate logit
 N = 6        # rollouts per candidate (common random numbers across candidates)
 TAU = 0.2    # opponent model: softmax(P1 logit / TAU)
 M = 12       # opponent settlement support: their M legal vertices with the most pips
 SETUP = ('setup_settlement', 'setup_road')
-ENABLED = True   # tests switch the arm off to compare with Release 16 action for action
 
 _WEIGHTS = {2: 1, 3: 2, 4: 3, 5: 4, 6: 5, 8: 5, 9: 4, 10: 3, 11: 2, 12: 1}
 
@@ -65,7 +65,7 @@ def pips(board, vertex: int) -> int:
 def road_rule(game, seat: int, legal: list[dict]) -> dict:
     """Release 16's setup road (``HeuristicBot.choose``: the first max of ``_road_score`` over the legal roads)."""
     from catan_ai.bots import HeuristicBot
-    return max(legal, key=lambda a: HeuristicBot._road_score(game, seat, a['edge']))
+    return max(legal, key=lambda a: HeuristicBot._road_score(game, a['edge']))
 
 
 def setup_world(planner, view):
@@ -224,46 +224,21 @@ def choose_setup(planner, view, seat) -> tuple[dict, dict]:
 
 
 class ValuePlacementMixin:
-    """In front of the Release 16 planner class; ``VPLACE`` False is the base planner action for action."""
-
-    VPLACE = True
-
-    def _vp_state(self):
-        if not hasattr(self, 'vplace_stats'):
-            self.vplace_stats = {'settlements': 0, 'roads': 0, 'settlement_flips': 0, 'road_flips': 0}
-        return self.vplace_stats
-
     def admission_identity(self):
-        ident = super().admission_identity()
-        ident['placement'] = (f'value lookahead: K={K} N={N} tau={TAU} M={M}, end-of-setup net value'
-                              if self.VPLACE else 'off')
-        return ident
+        return {**super().admission_identity(),
+                'placement': f'value lookahead: K={K} N={N} tau={TAU} M={M}, end-of-setup net value'}
 
     def choose(self, view, seat):
         served = super().choose(view, seat)
-        if not self.VPLACE or view.phase not in SETUP:
+        if view.phase not in SETUP:
             return served
         action, _ = choose_setup(self, view, seat)
-        stats = self._vp_state()
         kind = 'settlement' if view.phase == 'setup_settlement' else 'road'
-        stats[f'{kind}s'] += 1
-        stats[f'{kind}_flips'] += action != served
+        self.vplace_stats[f'{kind}s'] += 1
+        self.vplace_stats[f'{kind}_flips'] += action != served
         return action
 
 
-_CLASSES: dict = {}
-
-
-def placement_class(base, on: bool):
-    key = (base, on)
-    if key not in _CLASSES:
-        _CLASSES[key] = type(f'ValuePlacement_{"on" if on else "off"}_{base.__name__}', (ValuePlacementMixin, base),
-                             {'VPLACE': on})
-    return _CLASSES[key]
-
-
 def attach(bot):
-    """Recompose a built Release 16 planner in place (constructor, RNG draws and weights untouched)."""
-    bot.__class__ = placement_class(type(bot), ENABLED)
-    bot._vp_state()
-    return bot
+    bot.vplace_stats = {'settlements': 0, 'roads': 0, 'settlement_flips': 0, 'road_flips': 0}
+    return compose(bot, ValuePlacementMixin)

@@ -51,13 +51,11 @@ import time
 
 import numpy as np
 
-ROOT = Path(__file__).resolve().parents[1]
-for _p in (ROOT, ROOT / 'src', ROOT / 'scripts'):
-    if str(_p) not in sys.path:
-        sys.path.insert(0, str(_p))
 
-from tools.openhex.fast_state_copy import TYPED_COPY, fast_engine_type  # noqa: E402
-from scripts.openhex_replay_rows import DERIVED, FoldError, ScriptedRng, action_for, check_invariants, static_board, write_shard  # noqa: E402
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
+from tools.openhex.fast_state_copy import TYPED_COPY, fast_engine_type
+from scripts.openhex_replay_rows import DERIVED, FoldError, ScriptedRng, action_for, check_invariants, static_board, write_shard
 
 SEAT_BOTS = {f'greedy-seat-{seat}': seat for seat in range(4)}
 OH_RESOURCE = {'wood': 'lumber', 'brick': 'brick', 'sheep': 'wool', 'wheat': 'grain', 'ore': 'ore'}
@@ -104,10 +102,9 @@ def policy_world(policy):
     from catan_ai.unified_planner import UnifiedPlanner
     if policy != 'planner_pv2_tiles_p1et_t12dev_explore':
         raise ValueError(f'no world binding is declared for policy {policy!r}')
-    from catan_ai.openhex_p1et_t12 import P1ETT12DevPlanner
-    if P1ETT12DevPlanner._world is not UnifiedPlanner._world or not P1ETT12DevPlanner.needs_history:
-        raise RuntimeError('the declared policy world or history changed; re-derive the row pipeline')
-    stub = object.__new__(P1ETT12DevPlanner)
+    if not UnifiedPlanner.needs_history:
+        raise RuntimeError('the declared policy history changed; re-derive the row pipeline')
+    stub = object.__new__(UnifiedPlanner)
     return (lambda view: UnifiedPlanner._world(stub, view)), stub
 
 
@@ -455,7 +452,7 @@ def convert_shard(out, split, number, block, items, stride, policy):
 
 
 def run(cfg, corpus, shards, out, workers):
-    from artifact_guard import producer_provenance
+    from scripts.artifact_guard import producer_provenance
     from catan_ai.engine import BACKEND
     from scripts.openhex_build import verify
     from tools.openhex.arena import source_revision

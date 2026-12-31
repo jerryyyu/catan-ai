@@ -1,10 +1,8 @@
 """Decision-identical fast R16-VP+TO seat on the encoder-v3 value net (t16v3). Opt-in; nothing served changes.
 
-``make_r16_vp_to_v3_fast_seat`` is ``value_swap_seat.make_r16_vp_to_v3_seat`` with the #487 / #489 speedups carried to
+``make_fast_planner`` is Release 19's planner with the #487 / #489 speedups carried to
 encoder v3:
 
-* the lazy picker (``vpto_perf_picker.LazyPicker``): it only touches the joint prior (u158), never the value net, so
-  use LazyPicker directly here. The v2 accelerated_class also installs the wrong offer scorer for v3.
 * TO offer rows without cloning games (``offer_batches``). The v3 extension (``encoding_v3.extend``) reads only the
   board blocks (vertex 152:908, edge 908:1196), each player's knights (+7) and development count (+8) and our own
   development cards (1304:1309). A trade moves resource cards only, so it changes exactly the v2 columns #487 patches
@@ -23,11 +21,14 @@ opponents' hands, placeholder development cards) and the decision's public v3 co
 """
 from __future__ import annotations
 
-from functools import lru_cache
 import math
+import types
 
 from catan_ai import encoding as enc
 from catan_ai.numeric import csum
+from scripts.compose import compose
+from scripts.value_heuristics_r16 import candidates, qualifying_offers
+from scripts.value_swap_seat import PINS_V3, RELEASE_18, make_planner
 
 RESOURCES = (enc._R_BRICK, enc._R_LUMBER, enc._R_WOOL, enc._R_GRAIN, enc._R_ORE)
 BANK = enc._G0_OWN_CARDS + 15      # bank estimates, one per resource (encoder v2)
@@ -36,16 +37,6 @@ HAND = 9                           # resource count, then per-resource hand, ins
 
 def _sigmoid(x: float) -> float:
     return 1.0 / (1.0 + math.exp(-x)) if x >= 0 else math.exp(x) / (1.0 + math.exp(x))
-
-
-def candidates(planner, world, seat):
-    """(give, get, recipient) in ``value_heuristics_r16.to_ranked`` order."""
-    from catan_ai.engine import RESOURCES as ORDER
-    return [(give, get, rec)
-            for give in planner._gives(world.players[seat].resources)
-            for get in ORDER if get not in give
-            for rec, player in enumerate(world.players)
-            if rec != seat and player.resources[get] >= 1]
 
 
 def _patch(rows, hands, perspective, seats):
@@ -92,13 +83,12 @@ def offer_batches(world, actor, cands, extend_for):
     return out
 
 
-def ranked(planner, view, seat):
-    """``value_heuristics_r16.to_ranked`` on an encoder-v3 net, without cloning games (same result, same batches)."""
-    from scripts.value_heuristics_r16 import TO_MARGIN
-
+def offer_gains(planner, view, seat, excluded=frozenset()):
+    """[(give, get, recipient, our gain, recipient gain)] on an encoder-v3 net, without cloning games; recipients in
+    ``excluded`` are never asked."""
     net = planner.net
     world = planner._world(view)
-    cands = candidates(planner, world, seat)
+    cands = [c for c in candidates(planner, world, seat) if c[2] not in excluded]
     if not cands:
         return []
 
@@ -106,52 +96,24 @@ def ranked(planner, view, seat):
         with net.seat_rows(s):
             return net.rows(rows)
 
-    probs = {}
-    for s, rows in offer_batches(world, seat, cands, extend_for):
-        probs[s] = [_sigmoid(float(x)) for x in net.inner.logits(rows)]
-    base_us = probs[seat][0]
-    best, order = {}, []
-    k = dict.fromkeys(probs, 0)
-    for give, get, rec in cands:
-        k[seat] += 1
-        k[rec] += 1
-        ours = probs[seat][k[seat]] - base_us
-        theirs = probs[rec][k[rec]] - probs[rec][0]
-        key = (tuple(sorted((r.value, n) for r, n in give.items())), get.value)
-        if key not in best:
-            order.append(key)
-            best[key] = None
-        if ours > TO_MARGIN and theirs <= ours and (best[key] is None or ours > best[key][0]):
-            best[key] = (ours, {'type': 'offer_trade', 'recipient': rec,
-                                'give': {r.value: n for r, n in give.items()}, 'receive': {get.value: 1}})
-    out = [best[key] for key in order if best[key] is not None]
-    out.sort(key=lambda t: -t[0])
-    return out
+    probs = {s: [_sigmoid(float(x)) for x in net.inner.logits(rows)]
+             for s, rows in offer_batches(world, seat, cands, extend_for)}
+    before = {s: p[0] for s, p in probs.items()}
+    after = {s: iter(p[1:]) for s, p in probs.items()}
+    return [(give, get, rec, next(after[seat]) - before[seat], next(after[rec]) - before[rec])
+            for give, get, rec in cands]
 
 
 class OfferMixinV3:
-    offer_identity = 'lazy-offer-v3-global-v1'
-
-    def ranked_offers(self, view, seat):
-        import time
-
-        if self.VH != 'to':
-            return super().ranked_offers(view, seat)
-        stats = self._vh_state()
-        started = time.perf_counter()
-        offers = ranked(self, view, seat)
-        stats['offer_calls'] += 1
-        stats['ms'].append(1000 * (time.perf_counter() - started))
-        return offers
+    def rank_offers(self, view, seat):
+        return qualifying_offers(offer_gains(self, view, seat))
 
     def admission_identity(self):
-        return {**super().admission_identity(), 'offline_vpto': self.offer_identity}
+        return {**super().admission_identity(), 'offline_vpto': 'lazy-offer-v3-global-v1'}
 
 
 def global_forward(inner):
     """Route ``inner``'s native float32 forward through ``forward_global_f32`` (same 128-row chunks, same bytes)."""
-    import types
-
     mod = inner._native_mod
     if inner.dtype_name != 'float32' or inner._native_engine is None or not hasattr(mod, 'forward_global_f32'):
         raise ValueError('the fast v3 seat needs the float32 native v3 kernel with forward_global_f32')
@@ -168,83 +130,32 @@ def global_forward(inner):
     return inner
 
 
-@lru_cache(maxsize=8)
-def fast_class(base, *, record_eager=False):
-    from scripts.vpto_perf_picker import LazyPicker
-    from scripts.joint_rank import ServingPlanner
-    if not issubclass(base, ServingPlanner):
-        raise TypeError('unexpected planner')
-    if record_eager:
-        if issubclass(base, LazyPicker):
-            raise TypeError('recording needs the original eager planner')
-        return type('RecordedVPTOv3', (OfferMixinV3, base), {'offer_identity': 'eager-offer-v3-global-v1'})
-    return type('OfflineVPTOv3', (OfferMixinV3, base, LazyPicker), {})
+class FullPriorMixin:
+    """The policy prior on every pick, so recorded search labels hold it; the moves are the same either way."""
+
+    def _needs_prior(self, scored):
+        return True
+
+    def admission_identity(self):
+        return {**super().admission_identity(), 'offline_record_prior': 'full-v1'}
 
 
-def make_fast_planner(arg, rng, dtype=None, *, global_kernel=True, record_eager=False):
-    """The stock v3 VP+TO planner (``make_planner`` on ``make_r16_vp_to_v3_seat``'s base), recomposed in place.
+def make_fast_planner(arg, rng, dtype=None):
+    """Release 19's planner on the encoder-v3 stem ``arg``, recomposed for speed with identical decisions.
 
-    Set record_eager only for an eager recording control. Lazy scoring can preserve decisions while
-    omitting priors and changing final score labels. Keep the original Torch scorer for exact records.
-
-    ``dtype`` None (a seat) needs the declared float32 arena dtype: built and attested by ``make_planner``, then the
-    value net is bound to ``forward_global_f32`` and attested again. An explicit ``dtype`` (the float64 / float32
-    qualification traces, ``traces``) builds at that dtype without attesting; float32 binds the global kernel and
-    fails closed without the native v3 kernel, float64 runs NumPy (patched offers and lazy picker only)."""
+    ``dtype`` None (an arena seat) needs the declared float32 arena dtype and is attested on the native kernels. An
+    explicit dtype builds at that precision without attesting; float32 still needs the native v3 kernel."""
     from catan_ai.arena_tiles import attest, bound_dtype
-    from scripts.value_swap_seat import FACTORY_BASES, PINS_V3, make_planner
 
     if arg not in PINS_V3:
         raise ValueError(f'the fast v3 seat serves an encoder-v3 export only, not {arg!r}')
-    if dtype is None and global_kernel and bound_dtype() != 'float32':
+    if dtype is None and bound_dtype() != 'float32':
         raise ValueError('the fast v3 seat requires a declared float32 arena dtype')
-    bot = make_planner(arg, rng, dtype, base=FACTORY_BASES['make_r16_vp_to_v3_seat'])
-    if bot.VH != 'to' or bot.read_history is not None or not hasattr(bot.net, 'seat_rows'):
-        raise ValueError('expected the counted VP+TO factory on a v3 net with observation history')
-    if record_eager and (not global_kernel or (dtype or bound_dtype()) != 'float32'):
-        raise ValueError('eager recording requires the float32 global kernel')
-    bot.__class__ = fast_class(type(bot), record_eager=record_eager)
-    if global_kernel and (dtype or bound_dtype()) == 'float32':
+    bot = compose(make_planner(arg, rng, dtype, RELEASE_18), OfferMixinV3)
+    if (dtype or bound_dtype()) == 'float32':
         global_forward(bot.net.inner)
-        if dtype is None:
-            attest(bot)
-    return bot
+    return bot if dtype else attest(bot)
 
 
-def traces(stem: str, seed: int, games: int, dtype: str) -> list[str]:
-    """``value_swap_seat.traces`` for the fast seat itself: per-game action-trace sha256 of seeded self-play of four
-    fast planners built at ``dtype`` (``openhex_arena.bind_tiles`` qualification; never the stock seat's traces)."""
-    import hashlib
-    import json
-    import random
-
-    from catan_ai.engine import Game
-    from catan_ai.observation import Observation
-    out = []
-    for s in range(seed, seed + games):
-        game = Game.new([f'value-swap-{i}' for i in range(4)], s)
-        bots = [make_fast_planner(stem, random.Random(s * 17 + i + 1), dtype) for i in range(4)]
-        digest = hashlib.sha256()
-        while game.winner is None and game.turn < 1000:
-            seat = game.current
-            action = bots[seat].choose(Observation.for_policy(game, seat, bots[seat]), seat)
-            digest.update(json.dumps([seat, action], sort_keys=True).encode())
-            game.apply(seat, action)
-        digest.update(json.dumps([game.winner, game.turn]).encode())
-        out.append(digest.hexdigest())
-    return out
-
-
-def make_r16_vp_to_v3_fast_seat(*, client, color, seed, arg, counting: bool = True):
-    """Arena plugin factory: ``make_r16_vp_to_v3_seat`` with the fast planner; same counted bridge, seat seed and
-    derived seeds (``decide_counted.policy_seat`` on the Release 14 policy)."""
-    import random
-
-    from tools.openhex.decide_counted import R14_POLICY, policy_seat
-
-    make_fast_planner(arg, random.Random(0))   # fail closed at seat construction
-
-    def factory(derived_seed):
-        return make_fast_planner(arg, random.Random(derived_seed))
-
-    return policy_seat(R14_POLICY, client=client, color=color, seed=seed, counting=counting, factory=factory)
+def make_record_planner(arg, rng, dtype=None):
+    return compose(make_fast_planner(arg, rng, dtype), FullPriorMixin)

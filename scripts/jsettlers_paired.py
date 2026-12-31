@@ -21,8 +21,9 @@ from pathlib import Path
 import statistics
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import jsettlers_smoke as smoke  # noqa: E402
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
+from scripts import jsettlers_smoke as smoke
 
 # The two runs differ in our policy by design; every other compatibility key must match.
 POLICY_FREE_PROBLEMS = ('config.policy differs',)

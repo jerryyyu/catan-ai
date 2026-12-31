@@ -339,8 +339,8 @@ def make_tiles_upgraded(
     Uses ``sym_tile_index`` when ``sym_pick`` is passed to ``forward(x, sym_pick=...)``
     so 12-way hex augmentation + tokenization run in a single gather.
     """
-    import arch_bakeoff as ab
-    from train_value_v2 import symmetry_index
+    from scripts import arch_bakeoff as ab
+    from scripts.train_value_v2 import symmetry_index
 
     nn = torch.nn
     sz = {

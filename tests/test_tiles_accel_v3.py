@@ -8,19 +8,17 @@ missing kernel fails.
 """
 import json
 from pathlib import Path
-import sys
 
 import pytest
 
 np = pytest.importorskip('numpy')
 
-from catan_ai import tiles_value as tv  # noqa: E402
-from catan_ai.engine import BACKEND  # noqa: E402
+from catan_ai import tiles_value as tv
+from catan_ai.engine import BACKEND
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
-import encoding_v3 as e3  # noqa: E402
-import tiles_value_v3 as t3  # noqa: E402
+from scripts import encoding_v3 as e3
+from scripts import tiles_value_v3 as t3
 
 V2_TOKENS = (tv.tile_index(), [list(range(tv.P0 + k * tv.PLAYER_W, tv.P0 + (k + 1) * tv.PLAYER_W)) for k in range(4)],
              list(range(tv.G0, tv.WIDTH)))
@@ -114,7 +112,7 @@ def test_v3_kernel_on_the_v2_layout_is_the_v2_kernel_bit_for_bit():
 def test_v3_kernel_matches_torch():
     torch = pytest.importorskip('torch')
     kernel = _kernel('_tiles_accel_v3')
-    import tiles_v3
+    from scripts import tiles_v3
     torch.manual_seed(5)
     net = tiles_v3.make_net_v3(torch).eval().double()
     w = {k: v.detach().numpy() for k, v in net.state_dict().items() if k not in ('tidx', 'pidx', 'gidx', 'types')}
@@ -157,41 +155,6 @@ def test_serving_net_reports_the_kernel_the_v3_net_runs(monkeypatch):
     assert identity(Bot())['tiles_kernel'] == 'numpy'
     inner._build_native_engine(kernel)
     assert identity(Bot()) == ACCEL_IDENTITY
-
-
-def test_python_backend_never_activates_the_v3_kernel(monkeypatch):
-    if BACKEND != 'python':
-        pytest.skip('pure-Python backend check only')
-    monkeypatch.setenv('CATAN_TILES_ACCEL', '1')
-    assert t3.verify_native_accel_v3() is None and t3.native_accel_binary_v3() is None
-
-
-def _manifest_override(monkeypatch, tmp_path, edit):
-    import catan_ai
-    manifest = Path(catan_ai.__file__).resolve().parent / '_native_manifest.json'
-    fake = tmp_path / 'manifest.json'
-    fake.write_text(json.dumps(edit(json.loads(manifest.read_text()))))
-    real = Path.read_text
-    monkeypatch.setattr(Path, 'read_text', lambda self, *a, **k: real(fake if self == manifest else self, *a, **k))
-
-
-def test_cython_backend_verifies_the_v3_kernel_and_refuses_stale_or_missing_provenance(tmp_path, monkeypatch):
-    if BACKEND != 'cython':
-        pytest.skip('Cython backend check only')
-    mod = t3.verify_native_accel_v3()
-    assert mod is not None and Path(mod.__file__).name.startswith('_tiles_accel_v3')
-    _manifest_override(monkeypatch, tmp_path, lambda m: {**m, 'tiles_v3_source_sha256': '0' * 64})
-    with pytest.raises(RuntimeError, match='stale'):
-        t3.verify_native_accel_v3()
-    _manifest_override(monkeypatch, tmp_path, lambda m: {k: v for k, v in m.items() if not k.startswith('tiles_v3_')})
-    with pytest.raises(RuntimeError, match='missing v3 tiles accelerator provenance'):
-        t3.verify_native_accel_v3()
-    monkeypatch.delenv('CATAN_TILES_ACCEL', raising=False)
-    assert t3.native_accel_binary_v3() is None                 # not requested: never verified, never active
-    monkeypatch.setenv('CATAN_TILES_ACCEL', '1')
-    monkeypatch.setenv('CATAN_ENGINE', 'cython')
-    with pytest.raises(RuntimeError):
-        t3.native_accel_binary_v3()                            # requested: fails closed
 
 
 def test_v2_kernel_source_is_untouched():

@@ -10,10 +10,9 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
 
-import jsettlers_build as jb  # noqa: E402
-import jsettlers_smoke as smoke  # noqa: E402
+from scripts import jsettlers_build as jb
+from scripts import jsettlers_smoke as smoke
 
 CONFIG = ROOT / 'experiments' / 'jsettlers-smoke.json'
 HAVE_JDK = Path(jb.java('javac')).exists() and (jb.BUILD / 'classes').is_dir() and (jb.CHECKOUT / '.git').exists()

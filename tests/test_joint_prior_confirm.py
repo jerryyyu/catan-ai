@@ -1,12 +1,10 @@
 import copy
 import json
 from pathlib import Path
-import sys
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools.openhex.arena import AdmissionRefused, check_power  # noqa: E402
+from tools.openhex.arena import AdmissionRefused, check_power
 
 
 def test_frozen_decisions_and_independent_power():

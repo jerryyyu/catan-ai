@@ -20,12 +20,6 @@ def _load(name):
     return json.loads((EXP / name).read_text())
 
 
-def random_seat(*, client, color, seed, arg):
-    """Test plugin: the arena's uniform random bot behind a plugin spec (the producer seats plugins only)."""
-    from tools.openhex.arena import NativeRandomBot
-    return NativeRandomBot(client.table, color, seed)
-
-
 # ------------------------------------------------------------------------------------------------- lineups
 def test_lineups_hold_the_declared_shares_and_mixes():
     cfg = avr.load_config(EXP / 'value-data-gs.json')
@@ -308,26 +302,6 @@ def test_t17_is_t16_plus_the_gs_root():
     assert gate['capacity_arms'] == {**g['capacity_arms'], 'arms': ['t17']}
     assert t17['status'] == 'ready' and t17['out_dir'] != t16['out_dir']
     assert len(gate['control']['pt_sha256']) == 64 and 't16-gate.json' in gate['control']['receipts']
-
-
-def test_t17_pins_refuse_a_different_gs_done_or_t16_checkpoint(tmp_path):
-    pytest.importorskip('numpy')
-    import scripts.value_arms as va
-    import scripts.value_arms_gate as gate_mod
-    t17 = _load('value-t17.json')
-    gs = t17['roots']['gs']
-    (tmp_path / gs['shards']).mkdir()
-    done = tmp_path / gs['shards'] / 'DONE.json'
-    done.write_text(json.dumps({'config': _load(gs['declaration']), 'arrays_sha256': gs['pin']['arrays_sha256']}))
-    with pytest.raises(ValueError, match='pinned DONE.json digest'):
-        va.check_roots(t17, tmp_path, ['gs'])
-    cfg = {'roots': {'gs': {**gs, 'pin': {**gs['pin'], 'done_sha256': va.sha256(done)}}}}
-    assert va.check_roots(cfg, tmp_path, ['gs'])['gs'][0] == tmp_path / gs['shards']
-    pt = tmp_path / _load('value-t16.json')['out_dir'] / 't16.pt'
-    pt.parent.mkdir()
-    pt.write_bytes(b'not t16')
-    with pytest.raises(ValueError, match='pinned control checkpoint'):
-        gate_mod.load_control(None, t17['gate'], tmp_path)
 
 
 def test_t17_swap_screen_gates_crl_and_reports_prod_and_gs():
