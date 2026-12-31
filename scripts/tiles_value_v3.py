@@ -21,7 +21,6 @@ import hashlib
 import io
 import json
 from pathlib import Path
-import sys
 
 from contextlib import contextmanager
 from importlib import import_module
@@ -30,12 +29,9 @@ import os
 
 from catan_ai.tiles_value import D, LAYERS, PARITY_ATOL, TilesValueNet, native_accel_requested, resolve_dtype_name
 
-N_TOKENS = 24
 HERE = Path(__file__).resolve().parent
 KERNEL_SOURCE = HERE / '_tiles_accel_v3.c'
 KERNEL_MODULE = 'catan_ai._tiles_accel_v3'
-if str(HERE) not in sys.path:   # encoding_v3 lives beside this module
-    sys.path.insert(0, str(HERE))
 
 
 def verify_native_accel_v3():
@@ -94,7 +90,7 @@ def native_accel_binary_v3():
 
 
 def token_arrays(np):
-    from encoding_v3 import token_index
+    from scripts.encoding_v3 import token_index
     tiles, players, glob = token_index()
     return (np.asarray(tiles, dtype=np.int64), np.asarray(players, dtype=np.int64), np.asarray(glob, dtype=np.int64))
 
@@ -108,7 +104,7 @@ class TilesValueNetV3(TilesValueNet):
         """The global inputs that never varied in training (sd at the 1e-6 floor) and their training value: for the
         pinned nets rolled, free roads, the phase and the trade offer of an end-of-turn row. Any other value there is
         divided by 1e-6 and swamps the net, which then returns the same number for every board."""
-        from encoding_v3 import WIDTH, XG0
+        from scripts.encoding_v3 import WIDTH, XG0
         np = self.np
         fixed = np.flatnonzero(self.sd <= 1.001e-6)
         self._fixed = fixed[(fixed >= XG0) & (fixed < WIDTH)]
@@ -244,7 +240,7 @@ class V3ServingNet:
         return self.inner._native_engine
 
     def bind(self, view):
-        from encoding_v3 import V3Rows
+        from scripts.encoding_v3 import V3Rows
         self.view = view
         self.rows = V3Rows(view)
 
@@ -253,7 +249,7 @@ class V3ServingNet:
         """Score rows encoded from ``seat``'s perspective (``encode_world(world, seat)``) inside the block: the bound
         decision's public context made relative to ``seat`` (``encoding_v3.V3Rows(view, seat)``). The trade-answer
         value arm scores the proposer's rows this way."""
-        from encoding_v3 import V3Rows
+        from scripts.encoding_v3 import V3Rows
         if self.view is None:
             raise RuntimeError('V3ServingNet.seat_rows before a decision bound its context')
         rows = self.rows

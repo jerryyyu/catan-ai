@@ -6,8 +6,7 @@ import sys
 import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/wait_done.py'
-sys.path.insert(0, str(SCRIPT.parent))
-import wait_done  # noqa: E402
+from scripts import wait_done
 
 
 @pytest.fixture

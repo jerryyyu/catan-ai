@@ -28,12 +28,13 @@ import sys
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import arch_bakeoff as ab  # noqa: E402
-import row_stream as rs  # noqa: E402
-import value_arms as va  # noqa: E402
-import value_stream as vs  # noqa: E402
-from value_arms_gate import BOOT_SEED, PCT, RESAMPLES, paired_auc  # noqa: E402
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
+from scripts import arch_bakeoff as ab
+from scripts import row_stream as rs
+from scripts import value_arms as va
+from scripts import value_stream as vs
+from scripts.value_arms_gate import BOOT_SEED, PCT, RESAMPLES, paired_auc
 
 
 def candidate_arm(cfg):
@@ -47,7 +48,7 @@ def candidate_arm(cfg):
 
 def build_net(torch, saved):
     if saved.get('encoder') == 'v3':
-        import tiles_v3
+        from scripts import tiles_v3
         net = tiles_v3.make_net_v3(torch, size=saved.get('size'))
     else:
         net = ab.make_net(torch, 'tiles', ab.layout(), size=saved.get('size'), phase=any('phase' in k for k in saved['state']))
@@ -134,8 +135,8 @@ def main(argv=None):
         root = roots[name]
         keys = root.shards('test')[:args.max_shards] if smoke else root.shards('test')
         cols = {k: [] for k in ('p_candidate', 'p_control', 'y', 'game', 'lineup', 'seat')}
-        lineups = list((json.loads((rs.ROOT / 'experiments' / rs.declared_roots(cfg)[name]['declaration'])
-                                   .read_text()).get('lineups') or {}))
+        lineups = list(json.loads((rs.ROOT / 'experiments' / rs.declared_roots(cfg)[name]['declaration'])
+                                   .read_text()).get('lineups') or {})
         for key in keys:
             arrays = rs.read_shard(root, key, 'test')
             x = view(arrays)

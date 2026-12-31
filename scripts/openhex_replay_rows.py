@@ -31,22 +31,17 @@ with the declaration, the selection, skipped games and per-bot counts.
 """
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
 from multiprocessing import Pool
 from pathlib import Path
-import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-for _p in (ROOT, ROOT / 'scripts'):
-    if str(_p) not in sys.path:
-        sys.path.insert(0, str(_p))
 
-from tools.openhex.client import hidden_info, reference  # noqa: E402
-from tools.openhex.decide import POLICY  # noqa: E402
-from tools.openhex.state import reconstruct  # noqa: E402
+from tools.openhex.client import hidden_info, reference
+from tools.openhex.decide import POLICY
+from tools.openhex.state import reconstruct
 
 DERIVED = frozenset({'setupResourcesGranted', 'resourcesProduced', 'longestRoadAwarded', 'largestArmyAwarded',
                      'gameWon'})
@@ -333,7 +328,7 @@ def convert(job):
 
 
 def write_shard(np, out: Path, split: str, number: int, block, results, bot_ids, *, compressed=False):
-    from train_value_v2 import file_sha256, shard_stats
+    from scripts.train_value_v2 import file_sha256, shard_stats
     rows = [(r['index'], row) for r in results for row in r['rows']]
     arrays = {'x': np.asarray([row[3] for _, row in rows], dtype=np.float16).reshape(len(rows), -1),
               'y': np.asarray([row[4] for _, row in rows], dtype=np.uint8),
@@ -362,8 +357,8 @@ def run(archive: Path, cfg: dict, out: Path, workers: int = 1, limit_ids=None, l
     """Convert the declared game set into ``out`` (which must not exist). ``limit_ids`` (tests) converts a given
     id list under a declaration made for it; ``convert_fn`` (default ``convert``) makes one game's rows."""
     import numpy as np
-    from artifact_guard import producer_provenance
-    import openhex_build  # Codex HOLD @66e1289: verify the pinned reference engine before producing any row
+    from scripts.artifact_guard import producer_provenance
+    from scripts import openhex_build  # Codex HOLD @66e1289: verify the pinned reference engine before producing any row
     engine = openhex_build.verify()
     sel = select(archive, cfg)
     if limit_ids is not None:
@@ -407,33 +402,3 @@ def run(archive: Path, cfg: dict, out: Path, workers: int = 1, limit_ids=None, l
     with (out / 'DONE.json').open('x') as stream:
         json.dump(done, stream, indent=1)
     return done
-
-
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    parser.add_argument('--archive', type=Path, required=True)
-    parser.add_argument('--config', type=Path, required=True)
-    parser.add_argument('--out', type=Path)
-    parser.add_argument('--workers', type=int, default=8)
-    parser.add_argument('--plan', action='store_true', help='print the selection the declaration must record; write nothing')
-    args = parser.parse_args(argv)
-    cfg = json.loads(args.config.read_text())
-    if args.plan:
-        sel = select(args.archive, cfg)
-        reasons = {}
-        for why in sel['excluded'].values():
-            reasons[why] = reasons.get(why, 0) + 1
-        print(json.dumps({'games': len(sel['ids']), 'train': len(sel['train']), 'test': len(sel['test']),
-                          'split': sel['split'], 'game_ids_sha256': sel['game_ids_sha256'],
-                          'test_ids_sha256': sel['test_ids_sha256'], 'excluded': reasons}, indent=1))
-        return 0
-    if args.out is None:
-        parser.error('--out is required unless --plan')
-    done = run(args.archive, cfg, args.out, args.workers)
-    print(json.dumps({k: done[k] for k in ('games', 'games_with_rows', 'rows', 'skipped_games', 'left_seat_rows_skipped',
-                                           'arrays_sha256', 'seconds')}, indent=1))
-    return 0
-
-
-if __name__ == '__main__':
-    sys.exit(main())

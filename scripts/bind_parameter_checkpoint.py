@@ -19,6 +19,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
 from catan_ai.experiments import source_files
 from catan_ai.parameter_planner import SERVED_CHECKPOINT, compatibility_digest
 

@@ -60,12 +60,10 @@ import json
 import math
 from pathlib import Path
 import random
-import sys
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from train_value_v2 import ARRAYS, DATA_KEYS, check_shard, expected_shards  # noqa: E402
+from scripts.train_value_v2 import ARRAYS, DATA_KEYS, check_shard, expected_shards
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BUFFER_ROWS = 10_000_000   # ~22 GB of v3 compact rows (2,160 B) + validation + overhead: < 40 GB on Ultra
@@ -481,7 +479,7 @@ def read_view(root, key, split, width=None, encoder='v2'):
     if encoder == 'v3' and arrays['x'].shape[1] != 1797:
         if 'ctx' not in arrays:
             raise ValueError(f'{root.name}/{key[1]}: an encoder-v3 arm needs v3 rows or v2 rows with ctx columns')
-        from v3_columns import extend_columns
+        from scripts.v3_columns import extend_columns
         arrays['x'] = extend_columns(arrays['x'], arrays['ctx'])
     return arrays
 
@@ -532,7 +530,7 @@ def plan_epoch(plans, names, groups, seed, epoch, group_shuffle=True):
     if groups < 1:
         raise ValueError('at least one group')
     if not group_shuffle:
-        fit = [p for p in plans]
+        fit = list(plans)
         size = math.ceil(len(fit) / groups)
         return [fit[i:i + size] for i in range(0, len(fit), size)]
     out = [[] for _ in range(groups)]

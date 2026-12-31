@@ -70,14 +70,14 @@ Rebuild and rebind after any source change.
 ```bash
 uv run catan-sim --games 100 --seed 42
 uv run catan-experiment --config experiments/base-actions-dev.json
-uv run python scripts/parallel_search_eval.py --config experiments/<screen>.json --output runs/<name>.json --process-cap 4
+uv run --group native python scripts/cython_run.py -- python scripts/openhex_arena.py --config experiments/<screen>.json --out runs/<name>
 ```
 
 Every run is seeded and writes an immutable receipt under `runs/` (local, git-ignored): config, seeds,
 per-game outcomes, truncations, intervals, elapsed time and source hashes. A receipt is evidence about that
 comparison, not a deployment decision.
 
-External benchmarks: Catanatron (`scripts/external_ladder*`), JSettlers2 ([tools/jsettlers](tools/jsettlers)),
+External benchmarks: JSettlers2 ([tools/jsettlers](tools/jsettlers)),
 StacSettlers with optional chat trading ([tools/stac/README.md](tools/stac/README.md)).
 
 ## Test

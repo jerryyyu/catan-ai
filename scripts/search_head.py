@@ -71,8 +71,9 @@ import time
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import row_stream as rs  # noqa: E402
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
+from scripts import row_stream as rs, vpto_perf_search_read
 
 PLAN_KEYS = ('p_game', 'p_decision', 'p_plan', 'p_first_move', 'p_raw', 'p_log_prior', 'p_chosen', 'p_teacher')
 ROW_KEYS = ('x', 'game', 'decision', 'plan', 'weight')
@@ -411,7 +412,7 @@ class Trunk:
         if rec.get('model_sha256') != self.sha:
             raise ValueError(f'{self.pt} is not the checkpoint its receipt binds')
         self.saved = torch.load(self.pt, weights_only=False, map_location='cpu')
-        from value_stream_gate import build_net
+        from scripts.value_stream_gate import build_net
         self.torch, self.device, self.arm, self.run = torch, device, arm, run
         self.net = build_net(torch, self.saved).to(device)
         for p in self.net.parameters():
@@ -450,7 +451,7 @@ class Trunk:
         if self.encoder != 'v3' or arrays['x'].shape[1] == 1797:
             return arrays['x']
         try:
-            from encoding_v3 import Context, extend
+            from scripts.encoding_v3 import Context, extend
         except ImportError as exc:
             raise ValueError('a v3 trunk on v2 search rows needs encoding_v3 (claude/release-19)') from exc
         ctx, texts = {}, {}
@@ -579,15 +580,6 @@ def _feature_name(rk):
     return f'{ri}-{i}-{stem}'
 
 
-def _native_reader():
-    # The CLI runs from scripts/ and tools/ is outside the installed package.
-    root = str(Path(__file__).resolve().parents[1])
-    if root not in sys.path:
-        sys.path.insert(0, root)
-    import vpto_perf_search_read
-    return vpto_perf_search_read
-
-
 def _init_extractor(roots, run, arm, sha, device, temperature, cache, build, identity):
     global _extractor
     import torch
@@ -596,7 +588,7 @@ def _init_extractor(roots, run, arm, sha, device, temperature, cache, build, ide
     trunk = Trunk(torch, run, torch.device(device), arm)
     if trunk.sha != sha:
         raise ValueError('worker trunk differs from parent')
-    if build is not None and _native_reader().native.load_library(build)[1] != identity:
+    if build is not None and vpto_perf_search_read.native.load_library(build)[1] != identity:
         raise ValueError('native search reader differs from parent')
     _extractor = FeatureStore(roots, trunk, temperature, cache, 'train', compact=True, native_build=build)
 
@@ -632,7 +624,7 @@ class FeatureStore:
         start = time.monotonic()
         identity = None
         if self.native_build is not None:
-            identity = _native_reader().native.load_library(self.native_build)[1]
+            identity = vpto_perf_search_read.native.load_library(self.native_build)[1]
         init = (self.roots, trunk.run, trunk.arm, trunk.sha, str(trunk.device), self.temperature, self.cache,
                 self.native_build, identity)
         limits = dict.fromkeys(('OMP_NUM_THREADS', 'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS',
@@ -682,10 +674,10 @@ class FeatureStore:
             self.seconds['cache_read'] += time.monotonic() - t1
         else:
             if self.native_build is not None:
-                from encoding_v3 import Context
+                from scripts.encoding_v3 import Context
                 # Pass original, not remapped, row indices. The reader validates
                 # all contexts and gathers the same sorted unique 8192-row batches.
-                feats = _native_reader().search_features(
+                feats = vpto_perf_search_read.search_features(
                     arrays, used, self.trunk, context_type=Context, build_dir=self.native_build)[used]
             elif self.compact:
                 feats = self.trunk.features(self.trunk.rows(arrays), indices=used)
@@ -697,7 +689,7 @@ class FeatureStore:
             self.seconds['features'] += time.monotonic() - t1
             if path is not None:
                 if self.compact:
-                    from artifact_guard import publish
+                    from scripts.artifact_guard import publish
 
                     def write(tmp):
                         with tmp.open('wb') as f:
@@ -711,7 +703,7 @@ class FeatureStore:
 
 def train(args, cfg):
     import torch
-    from train_value_v2 import make_optimizer
+    from scripts.train_value_v2 import make_optimizer
     r = recipe_of(cfg, args.arm, args)
     torch.manual_seed(r['seed'])
     device = torch.device(args.device if args.device != 'auto' else ('mps' if torch.backends.mps.is_available() else 'cpu'))
@@ -847,7 +839,7 @@ def train(args, cfg):
             'probe_rows': int(len(probe)),
             'probe_sha256': hashlib.sha256(probe.tobytes()).hexdigest(),
             'probe_logits_sha256': hashlib.sha256(probe_after.tobytes()).hexdigest()}
-    from artifact_guard import producer_provenance, publish
+    from scripts.artifact_guard import producer_provenance, publish
     pt = out / f'{args.arm}.pt'
     publish(pt, lambda tmp: torch.save(blob, tmp))
     elapsed = time.monotonic() - started
@@ -1017,7 +1009,7 @@ def main(argv=None):
         return gate(args, cfg)
     if not args.search_records or args.trunk_run is None:
         p.error('training needs --search-records and --trunk-run')
-    from artifact_guard import refuse_existing
+    from scripts.artifact_guard import refuse_existing
     refuse_existing(args.out / f'{args.arm}.pt', args.out / f'{args.arm}-train.json')
     return train(args, cfg)
 

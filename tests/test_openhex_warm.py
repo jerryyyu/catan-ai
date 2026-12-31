@@ -1,19 +1,14 @@
 """openhex_daemon.warm: the daemon's start-up load + one throwaway decision must not change any later decision."""
 import hashlib
 import json
-from pathlib import Path
-import sys
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
 
-from catan_ai.bots import make_policy  # noqa: E402
-from catan_ai.engine import Game  # noqa: E402
-from catan_ai.observation import Observation  # noqa: E402
-from tools.openhex.decide import Bridge  # noqa: E402
+from catan_ai.bots import make_policy
+from catan_ai.engine import Game
+from catan_ai.observation import Observation
+from tools.openhex.decide import Bridge
 
-sys.path.insert(0, str(ROOT / 'scripts'))
-from openhex_daemon import WARM_GAME_ID, warm  # noqa: E402
+from scripts.openhex_daemon import WARM_GAME_ID, warm
 
 
 def _game_hash(bridge, seed=2690004):

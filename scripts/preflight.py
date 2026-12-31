@@ -34,10 +34,10 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
-import check_seed_blocks  # noqa: E402
-import cython_run  # noqa: E402
-import screen_launch  # noqa: E402
+sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
+from scripts import check_seed_blocks
+from scripts import cython_run
+from scripts import screen_launch
 REUSE = re.compile(r'\[ +-[sef] [^]]*\]+ *\|\|(?! *(die|exit|return|continue|mkdir|touch|say|log|date|\{ *(echo|log|say))\b)')
 
 

@@ -27,9 +27,8 @@ def test_board_cache_revalidates_and_isolates():
         static['tiles'][0]['terrain'] = 'invalid'
         with pytest.raises(board.BoardMappingError):
             state.engine_board(static)
-        with pytest.raises(RuntimeError, match='nested'):
-            with local_board():
-                pass
+        with pytest.raises(RuntimeError, match='nested'), local_board():
+            pass
     assert state.engine_board is board.engine_board
 
 

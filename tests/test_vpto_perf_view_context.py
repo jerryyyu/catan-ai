@@ -2,7 +2,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from scripts.vpto_perf_view_context import _v3, install
+from scripts import tiles_value_v3
+from scripts.vpto_perf_view_context import install
 
 
 def _view(actor):
@@ -15,7 +16,7 @@ def _view(actor):
 
 
 def _net():
-    return _v3().V3ServingNet(SimpleNamespace(meta={}, dtype_name='float32'))
+    return tiles_value_v3.V3ServingNet(SimpleNamespace(meta={}, dtype_name='float32'))
 
 
 @pytest.mark.parametrize('verify', [True, False])
@@ -70,33 +71,3 @@ def test_failed_bind_and_history_change():
         net.logits([])
 
 
-def test_native_reference_and_single_scan(monkeypatch, tmp_path):
-    pytest.importorskip('numpy')
-    from scripts import vpto_perf_v3, vpto_perf_v3_rows
-    from tools.openhex import v3_accel
-    monkeypatch.setattr(vpto_perf_v3, 'make_fast_planner', lambda *a, **kw: SimpleNamespace(net=_net()))
-    monkeypatch.setattr(v3_accel, 'load_library', lambda *a: None)
-    monkeypatch.setattr(v3_accel, 'extend_v3', lambda rows, ctx, **kw: ctx)
-    net = vpto_perf_v3_rows.make_native_planner(None, None, build_dir=tmp_path).net
-    install(net, verify=False)
-    view = _view(1)
-    stock = _net()
-    stock.bind(view)
-    import encoding_v3
-    original = encoding_v3.context
-    scans = []
-
-    def counted(v):
-        scans.append(v)
-        return original(v)
-
-    monkeypatch.setattr(encoding_v3, 'context', counted)
-    net.bind(view)
-    for s in range(4):
-        with stock.seat_rows(s), net.seat_rows(s):
-            assert net.rows([]) == stock.rows.ctx
-        assert net.rows([]) == stock.rows.ctx
-    assert len(scans) == 1 + 4  # one bind plus four stock switches
-    view.seat = 3
-    with pytest.raises(RuntimeError), net.seat_rows(1):
-        pass

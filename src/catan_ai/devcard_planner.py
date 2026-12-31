@@ -1,10 +1,4 @@
-"""Opt-in development-card variants of Release 13 (``planner_hybrid_158k``). Arena candidates only; never served.
-
-Release 13 is ``scripts.joint_rank.ServingPlanner`` (hash-pinned by ``hybrid_serving.DEPENDENCIES``) wrapping the
-T12s planner. This module never edits it: ``make`` resolves the served class through ``hybrid_serving.resolve`` (the
-same pins, weights and picker) and composes ``DevCardMixin`` in front of it, so the hybrid policy prior, the E/T
-switches and every other decision stay the release's. With both switches off the mixin is the base planner action
-for action.
+"""Release 14's development cards: ``DevCardMixin`` in front of the hybrid planner.
 
 * **D1 (dev-buy candidates).** The plan list the value net scores (``_openhex_sequences``) gains, when a purchase is
   possible: ``[buy]``; every candidate plan of at most three steps that still affords a card afterwards, followed by
@@ -30,18 +24,19 @@ hidden information.
 """
 from __future__ import annotations
 
+from functools import cache
 import math
+from typing import TYPE_CHECKING, Any
 
 from .encoding import encode_world
 from .engine import COSTS, RESOURCES
 from .purchase_scoring import _sigmoid
 
-NAMES = {
-    'planner_hybrid_158k_d1': 'D1',
-    'planner_hybrid_158k_d2': 'D2',
-    'planner_hybrid_158k_d12': 'D1+D2',
-}
-SWITCHES = ('D1', 'D2')
+if TYPE_CHECKING:
+    import random
+
+    from .bots import Policy
+
 # Declared 2026-12-12 before any game.
 KNIGHT_TILES = 3     # robber tiles per knight, the served robber score's best
 ROAD_PAIRS = 24      # Road Building plans, the served leaf's best road pairs
@@ -92,9 +87,7 @@ def _deck_left(view):
 
 
 class DevCardMixin:
-    """Put in front of a T12s-family planner (``ServingPlanner`` in production); switches ``D1`` and ``D2``."""
-
-    D1 = D2 = False
+    """Put in front of a T12s-family planner (``ServingPlanner`` in production)."""
 
     def __init__(self, *args, **kw):
         super().__init__(*args, **kw)
@@ -108,15 +101,11 @@ class DevCardMixin:
         self._record = None
 
     def admission_identity(self):
-        ident = super().admission_identity()
-        ident['devcard'] = '+'.join(k for k in SWITCHES if getattr(self, k)) or 'off'
-        return ident
+        return {**super().admission_identity(), 'devcard': 'D1+D2'}
 
     # ----------------------------------------------------------------------------------- choice
     def choose(self, view, seat):
         self._pick_memo = None
-        if not self.D2:
-            return super().choose(view, seat)
         follow = self._follow(view, seat)
         if follow is not None:
             return follow
@@ -181,15 +170,13 @@ class DevCardMixin:
         memo = self._pick_memo
         return memo[1] if memo is not None and memo[0] == (id(view), seat, len(view.events), view.phase) else None
 
-    def _pick(self, view, seat, fixed=True):
-        if not fixed or not (self.D1 or self.D2):
-            return super()._pick(view, seat, fixed)
+    def _pick(self, view, seat):
         key = (id(view), seat, len(view.events), view.phase)
         if self._pick_memo is not None and self._pick_memo[0] == key:
             return self._pick_memo[1]
         self._new_keys, self._capture, self._record = set(), True, None
         try:
-            pick = super()._pick(view, seat, fixed)
+            pick = super()._pick(view, seat)
         finally:
             self._capture = False
         if self.probe is not None and self._record is not None:
@@ -208,16 +195,11 @@ class DevCardMixin:
     def _openhex_sequences(self, view, seat):
         seqs = super()._openhex_sequences(view, seat)
         keys = {_key(s) for s in seqs}
-        extra = []
-        if self.D2:
-            plays = self._play_plans(view, seat)
-            self.dev_stats['d2_plans'] += len(plays)
-            extra += plays
-        if self.D1:
-            buys = self._buy_plans(view, seat, seqs + extra)
-            self.dev_stats['d1_plans'] += len(buys)
-            extra += buys
-        for seq in extra:
+        plays = self._play_plans(view, seat)
+        buys = self._buy_plans(view, seat, seqs + plays)
+        self.dev_stats['d2_plans'] += len(plays)
+        self.dev_stats['d1_plans'] += len(buys)
+        for seq in plays + buys:
             k = _key(seq)
             if k not in keys:
                 keys.add(k)
@@ -402,21 +384,15 @@ class DevCardMixin:
         return out
 
 
-def compose(base, switches):
-    """``base`` with ``DevCardMixin`` in front and the switches in ``switches`` ('D1', 'D2', 'D1+D2'; '' for none)."""
-    on = set(filter(None, switches.split('+')))
-    if on - set(SWITCHES):
-        raise ValueError(f'unknown devcard switches {switches!r}')
-    name = 'DevCard_' + ('_'.join(k for k in SWITCHES if k in on) or 'off') + '_' + base.__name__
-    return type(name, (DevCardMixin, base), {k: k in on for k in SWITCHES})
+@cache
+def layered(base: type) -> type:
+    return type(f'DevCard_{base.__name__}', (DevCardMixin, base), {})
 
 
-def make(switches, rng=None, read_history=None):
-    """Release 13 (same pins, weights and picker as ``hybrid_serving.make_hybrid``) with the devcard switches on."""
+def make(rng: random.Random | None = None, read_history: Any = None, net: Any = None) -> Policy:
+    """Release 13 (same pins, weights and picker as ``hybrid_serving.make_hybrid``) with development-card plans."""
     from .hybrid_serving import PICKER, PRIMARY, resolve
-    if not set(filter(None, switches.split('+'))):
-        raise ValueError('a devcard variant needs at least one switch')
     base, model, digest = resolve(PRIMARY)
-    bot = compose(base, switches)(rng, model, PICKER.copy(), read_history)
+    bot = layered(base)(rng, model, PICKER.copy(), read_history, net)
     bot.joint_sha256 = digest
     return bot

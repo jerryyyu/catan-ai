@@ -1,7 +1,7 @@
 """Run a command (a screen, data generation, a ladder) on the Cython engine, the default for new runs.
 
-    uv run --group native --with numpy python scripts/cython_run.py -- python scripts/parallel_search_eval.py --config ...
-    # on a host snapshot:  .venv/bin/python $S/scripts/cython_run.py -- .venv/bin/python $S/scripts/rank_data.py ...
+    uv run --group native --with numpy python scripts/cython_run.py -- python scripts/openhex_arena.py --config ...
+    # on a host snapshot:  .venv/bin/python $S/scripts/cython_run.py -- .venv/bin/python $S/scripts/onpolicy_rows.py ...
 
 Steps, each failing closed:
 
@@ -40,13 +40,11 @@ def engine_ready(env):
     # The encoder-v3 kernel (scripts/_tiles_accel_v3.c) is verified the same way whenever its source is in the tree.
     return _native_probe(
         env,
-        'import pathlib, sys; '
         'from catan_ai.engine import BACKEND; '
         'from catan_ai.tiles_value import _verify_native_accel, native_accel_requested; '
         'tiles = _verify_native_accel(); '
-        'v3 = pathlib.Path("scripts/_tiles_accel_v3.c").exists(); '
-        'sys.path.insert(0, "scripts") if v3 else None; '
-        'tiles3 = __import__("tiles_value_v3").verify_native_accel_v3() if v3 else tiles; '
+        'from scripts.tiles_value_v3 import verify_native_accel_v3; '
+        'tiles3 = verify_native_accel_v3(); '
         'ok = all(t is not None and (not native_accel_requested() or t.HAS_ACCELERATE) for t in (tiles, tiles3)); '
         'print(BACKEND if ok else "")',
     )

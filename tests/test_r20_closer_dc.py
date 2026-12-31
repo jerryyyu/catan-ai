@@ -9,24 +9,15 @@
   flags off passes every decision through;
 * arena routing of the three seat specs; with native weights and Cython: flags off replays the stock fast seat byte
   for byte, and arm C self-play runs every move through the engine."""
-import os
-from pathlib import Path
 import random
-import sys
 from types import SimpleNamespace
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-for _p in (ROOT, ROOT / 'src'):
-    if str(_p) not in sys.path:
-        sys.path.insert(0, str(_p))
 
-from catan_ai.engine import Game, Resource  # noqa: E402
-from catan_ai.observation import Observation  # noqa: E402
-from scripts import r20_closer_dc as cd  # noqa: E402
-
-STEM = 'checkpoints/value-c01vm'
+from catan_ai.engine import Game, Resource
+from catan_ai.observation import Observation
+from scripts import r20_closer_dc as cd
 
 
 def _actions_state(seed=11):
@@ -132,7 +123,7 @@ def _redeal_hidden(game, viewer, rng):
         if s == viewer:
             continue
         total = sum(p.resources.values())
-        p.resources = {r: 0 for r in Resource}
+        p.resources = dict.fromkeys(Resource, 0)
         for _ in range(total):
             p.resources[rng.choice(list(Resource))] += 1
         p.development = [(rng.choice(['victory_point', 'knight', 'monopoly']), t) for _, t in p.development]
@@ -181,7 +172,7 @@ def test_fill_rows_with_placeholder_cards_is_the_stock_row():
     """Integer placeholders (all knights, P(VP) 0) reproduce ``encoding_v3`` exactly: the recomputed columns are the
     stock expressions; a fractional fill changes only the own-card and dependent belief columns."""
     np = pytest.importorskip('numpy')
-    ev3 = cd._encoding_v3()
+    from scripts import encoding_v3 as ev3
     game = _played_game(5)
     view = _obs(game, game.current)
     seat = next(s for s in range(4) if s != view.seat and view.players[s].development_count)
@@ -264,7 +255,7 @@ def test_closer_monopoly_counts_only_its_lower_bound(monkeypatch):
     _hand(game, other, ore=5)   # the real hand; the closer may only use what public history proves
     view = _obs(game, seat)
     for proven, wins in ((2, True), (1, False)):
-        low = [{r: 0 for r in Resource} for _ in range(4)]
+        low = [dict.fromkeys(Resource, 0) for _ in range(4)]
         low[other][Resource.ORE] = proven
         low[seat] = dict(view.players[seat].resources)
         monkeypatch.setattr(cd, 'monopoly_lower_bounds', lambda v, low=low: low)
@@ -285,13 +276,13 @@ def test_monopoly_lower_bounds_from_public_history():
         {'seat': 1, 'action': {'type': 'bank_trade'}, 'resource_deltas': [{}, {'ore': -1, 'wool': 1}, {}, {}],
          'counts': [0, 2, 1, 0]},
     ]
-    players = [NS(resources={r: 0 for r in Resource}, resource_count=0)] + [NS(resources=None, resource_count=c)
+    players = [NS(resources=dict.fromkeys(Resource, 0), resource_count=0)] + [NS(resources=None, resource_count=c)
                                                                          for c in (2, 1, 0)]
     low = cd.monopoly_lower_bounds(NS(seat=0, events=tuple(events), players=players))
     assert low[1][Resource.ORE] == 0 and low[1][Resource.WOOL] == 1 and low[1][Resource.GRAIN] == 0
     events[2]['resource_deltas'] = [{}, {'grain': -1}, {}, {}]   # a discard we saw: exact
     low = cd.monopoly_lower_bounds(NS(seat=0, events=tuple(events), players=players))
-    assert low[1][Resource.ORE] == 1 and low[2] == {r: 0 for r in Resource}
+    assert low[1][Resource.ORE] == 1 and low[2] == dict.fromkeys(Resource, 0)
 
 
 def test_the_ladder_fallback_snapshot_proves_no_opponent_card():
@@ -356,25 +347,6 @@ def _boosted_states(seeds, per_game=6):
                 p.resources[r] = rng.randrange(0, 4)
             out.append((g, seat))
     return out
-
-
-def test_closer_finds_every_finish_win_and_its_plans_replay_legally():
-    from catan_ai.finish import winning_plan
-    states = _boosted_states(range(40, 70))
-    found = finish_found = 0
-    for game, seat in states:
-        view = _obs(game, seat)
-        plan, nodes, status = cd.closer_plan(view, seat)
-        assert nodes <= cd.NODE_CAP
-        ref = winning_plan(view, seat, depth=cd.DEPTH, node_cap=cd.NODE_CAP)
-        if ref:
-            finish_found += 1
-            assert plan, 'the closer missed a win finish.winning_plan found'
-        if not plan:
-            continue
-        found += 1
-        _assert_replays(game, seat, plan)
-    assert finish_found >= 3 and found >= finish_found
 
 
 def _assert_replays(game, seat, plan):
@@ -450,23 +422,12 @@ class _Stub:
         return dict(self.served(view, seat) if callable(self.served) else self.served)
 
 
-def _mixed(arm, **kw):
-    cls = type('M', (cd.CloserDCMixin, _Stub), {'CD_FLAGS': frozenset(cd.ARMS[arm])})
-    bot = cls(**kw)
-    bot._cd_state()
+def _mixed(**kw):
+    bot = type('M', (cd.CloserDCMixin, _Stub), {})(**kw)
+    bot.cd_stats = {**dict.fromkeys(cd.STATS, 0), 'closer_ms': [], 'dc_ms': []}
+    bot._cd_plan = bot._cd_discard = None
+    bot._cd_threats = frozenset()
     return bot
-
-
-def test_flags_off_passes_every_decision_through():
-    game, seat = _closer_state()
-    _vp_cards(game, seat, 5)
-    _hand(game, seat, grain=2, ore=3)
-    bot = _mixed('off', served={'type': 'end_turn'}, offers=[(0.1, {'type': 'offer_trade', 'recipient': 1})])
-    view = _obs(game, seat)
-    assert bot.choose(view, seat) == {'type': 'end_turn'} and bot.calls == 1
-    assert bot.ranked_offers(view, seat) == bot.offers and bot.offer_partners({'type': 'offer_trade'}) is None
-    assert bot.admission_identity() == {'base': 1, 'closer_dc': 'off'}
-    assert _mixed('C').admission_identity()['closer_dc'] == f'{cd.IDENTITY}: closer+denial+belief+stop8+dc'
 
 
 def test_closer_plays_before_the_served_move():
@@ -475,19 +436,18 @@ def test_closer_plays_before_the_served_move():
     _hand(game, seat, grain=2, ore=2, wool=4)
     view = _obs(game, seat)
     offer = {'type': 'offer_trade', 'recipient': (seat + 1) % 4, 'give': {'wool': 1}, 'receive': {'ore': 1}}
-    bot = _mixed('A', served=offer)   # the offer-first gate would offer
+    bot = _mixed(served=offer)   # the offer-first gate would offer
     action = bot.choose(view, seat)
     assert action['type'] == 'bank_trade' and bot.calls == 0 and bot._dev_plan is None
     assert bot.cd_stats['closer_acts'] == 1
     game.apply(seat, action)
     assert bot.choose(_obs(game, seat), seat)['type'] == 'build_city' and bot.calls == 0
-    assert _mixed('B', served=offer).choose(view, seat) == offer   # arm B has no closer
 
 
 def test_closer_falls_through_when_not_winnable():
     game, seat = _settled_state()
     _hand(game, seat, grain=1)
-    bot = _mixed('A', served={'type': 'end_turn'})
+    bot = _mixed(served={'type': 'end_turn'})
     assert bot.choose(_obs(game, seat), seat) == {'type': 'end_turn'} and bot.calls == 1
     assert bot.cd_stats['closer_bound'] == 1 and bot.cd_stats['closer_acts'] == 0
 
@@ -505,9 +465,8 @@ def _trade_view(owner_points, owner_cards=0, seat=0, owner=1):
 def test_denial_rejects_threat_proposals_only(monkeypatch, points, cards, p, denied):
     monkeypatch.setattr(cd, 'p_holds_vp', lambda v, s: p)
     view, accept, reject = _trade_view(points, cards)
-    for arm, on in (('A', denied), ('B', False)):
-        bot = _mixed(arm, served=accept)
-        assert bot.choose(view, 0) == (reject if on else accept) and bot.calls == 1
+    bot = _mixed(served=accept)
+    assert bot.choose(view, 0) == (reject if denied else accept) and bot.calls == 1
 
 
 def test_denial_offers_and_partners_skip_threats(monkeypatch):
@@ -515,9 +474,10 @@ def test_denial_offers_and_partners_skip_threats(monkeypatch):
     view = _obs(game, seat)
     leader = (seat + 1) % 4
     monkeypatch.setattr(cd, 'threats', lambda v, s: frozenset({leader}))
-    monkeypatch.setattr(cd, 'ranked_excluding', lambda planner, v, s, excluded: [('ranked', sorted(excluded))])
+    monkeypatch.setattr(cd, 'offer_gains', lambda planner, v, s, excluded: sorted(excluded))
+    monkeypatch.setattr(cd, 'qualifying_offers', lambda gains: [('ranked', gains)])
     offer = {'type': 'offer_trade', 'recipient': (seat + 2) % 4, 'give': {'wool': 1}, 'receive': {'ore': 1}}
-    bot = _mixed('A', served=offer, offers=[(0.2, offer)])
+    bot = _mixed(served=offer, offers=[(0.2, offer)])
     assert bot.ranked_offers(view, seat) == [('ranked', [leader])]
     assert bot.choose(view, seat) == offer
     assert bot.offer_partners(offer) == [s for s in range(4) if s not in (seat, leader)]
@@ -541,78 +501,8 @@ def test_stop8_suppresses_our_offers_at_eight_public():
             p.largest_army = True
             g.largest_army_holder = seat   # 4 + 2 + 2 = 8 public
         view = _obs(g, seat)
-        bot = _mixed('A', offers=[(0.2, offer)])
+        bot = _mixed(offers=[(0.2, offer)])
         bot._cd_threats = frozenset()
         out = bot.ranked_offers(view, seat)
         assert (out == []) is suppressed
         assert bot.cd_stats['stop8_suppressed'] == int(suppressed)
-        assert _mixed('B', offers=[(0.2, offer)]).ranked_offers(view, seat) == [(0.2, offer)]
-
-
-def test_arms_and_factories():
-    assert set(cd.FACTORIES.values()) == {'A', 'B', 'C', cd.TWO_NETS} and cd.ARMS[cd.TWO_NETS] == cd.ARMS['C']
-    assert set(cd.ARMS['C']) == set(cd.ARMS['A']) | set(cd.ARMS['B']) and 'stop8' in cd.ARMS['A']
-    with pytest.raises(ValueError):
-        cd.flags_class(_Stub, 'D')
-    pytest.importorskip('torch')
-    with pytest.raises(TypeError):
-        cd.flags_class(_Stub, 'A')
-
-
-def test_arena_routes_the_closer_seats(monkeypatch):
-    from scripts import openhex_arena as oa
-    for factory, arm in cd.FACTORIES.items():
-        stem = cd.SEAT_STEMS[arm][-1]
-        spec = f'plugin:scripts.r20_closer_dc:{factory}:{stem}'
-        assert oa._fast_v3(spec) and oa._closer_arm(spec) == arm and oa._trade_rules(spec) is None
-        assert oa._swap_seat(spec)[0] == stem
-        seen = []
-        monkeypatch.setattr(cd, 'traces', lambda *a, seen=seen: seen.append(a) or ['t'])
-        assert oa._traces(spec, 5, 1, 'float64') == ['t'] and seen == [(stem, 5, 1, 'float64', arm)]
-    with pytest.raises(oa.AdmissionRefused):
-        oa._swap_seat(f'plugin:scripts.r20_closer_dc:make_r20_x_seat:{STEM}')
-    with pytest.raises(oa.AdmissionRefused):
-        oa._swap_seat('plugin:scripts.r20_closer_dc:make_r20_dc_seat:checkpoints/value-t15c')
-    assert oa._closer_arm(f'{oa.FAST_V3_MODULE}{oa.FAST_V3_FACTORY}:{STEM}') is None
-
-
-def test_only_arm_c_may_serve_the_challenger_net(monkeypatch):
-    """``SEAT_STEMS``: value-c02v on Release 21's seat (arm C) only, and only once it is pinned; no other pinned net."""
-    from scripts import openhex_arena as oa
-    from scripts import value_swap_seat as seat
-    c02v = 'checkpoints/value-c02v'
-    assert cd.SEAT_STEMS == {'A': (STEM,), 'B': (STEM,), 'C': (STEM, c02v), cd.TWO_NETS: (c02v,)}
-    assert all(s in ({**seat.PINS_V3, c02v: None}) for stems in cd.SEAT_STEMS.values() for s in stems)
-    spec = f'plugin:scripts.r20_closer_dc:make_r20_closer_dc_seat:{c02v}'
-    unpinned = {k: v for k, v in seat.PINS_V3.items() if k != c02v}
-    monkeypatch.setattr(seat, 'PINS_V3', unpinned)
-    with pytest.raises(oa.AdmissionRefused, match='unknown fast v3 seat'):
-        oa._swap_seat(spec)
-    monkeypatch.setattr(seat, 'PINS_V3', {**unpinned, c02v: ('c02v', 'n', 'm', 'p')})
-    assert oa._swap_seat(spec) == (c02v, seat.FACTORY_BASES['make_r16_vp_to_v3_seat'])
-    for factory in ('make_r20_closer_seat', 'make_r20_dc_seat'):
-        with pytest.raises(oa.AdmissionRefused, match='serves'):
-            oa._swap_seat(f'plugin:scripts.r20_closer_dc:{factory}:{c02v}')
-    with pytest.raises(oa.AdmissionRefused, match='serves'):
-        oa._swap_seat('plugin:scripts.r20_closer_dc:make_r20_closer_dc_seat:checkpoints/value-c01vms')
-    for factory, stem in ((cd.make_r20_closer_seat, c02v), (cd.make_r20_closer_dc_seat, 'checkpoints/value-c01vms')):
-        with pytest.raises(ValueError, match='serves'):
-            factory(client=None, color='red', seed=0, arg=stem)
-
-
-# ------------------------------------------------------------------------------------------------ native (weights)
-def _native_ready():
-    return os.environ.get('CATAN_ENGINE') == 'cython' and (ROOT / f'{STEM}.npz').exists()
-
-
-@pytest.mark.skipif(not _native_ready(), reason='needs Cython and the local value-c01vm export')
-def test_flags_off_replays_the_stock_fast_seat_and_arm_c_stays_legal():
-    from scripts.value_swap_seat import PINS_V3
-    from scripts.vpto_perf_v3 import traces
-    seed = 23899990
-    assert cd.traces(STEM, seed, 1, 'float64', 'off') == traces(STEM, seed, 1, 'float64')
-    digest, bots = cd.play(STEM, seed, 'float64', 'C')   # Game.apply raises on any illegal move or offer
-    assert all(b.net.inner.meta['npz_sha256'] == PINS_V3[STEM][1] for b in bots)   # dc and belief score on c01vm
-    stats = [b.cd_stats for b in bots]
-    assert all(s['stop8_guard'] == 0 and s['denial_guard'] == 0 for s in stats)
-    assert sum(s['closer_checks'] for s in stats) > 0

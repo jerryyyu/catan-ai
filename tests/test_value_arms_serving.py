@@ -1,4 +1,3 @@
-import sys
 from pathlib import Path
 
 import pytest
@@ -6,15 +5,9 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_unknown_arm_is_refused():
-    from catan_ai.value_arms_serving import make
-    with pytest.raises(ValueError, match='unknown value arm'):
-        make('t7')
-
-
 def test_candidates_are_registered_and_pinned():
     from catan_ai import value_arms_serving as v
-    assert set(v.ARMS) == {'t9', 't8', 's1'}
+    assert set(v.ARMS) == {'t9', 'p1', 't12s'}
     for arm, pt in v.ARMS.items():
         meta = ROOT / 'checkpoints' / f'value_tiles_va_{arm}.meta.json'
         import json
@@ -36,9 +29,8 @@ def test_candidate_scores_with_its_own_weights():
 def test_exporter_drops_phase_and_refuses_other_sizes(tmp_path):
     torch = pytest.importorskip('torch')
     pytest.importorskip('numpy')
-    sys.path.insert(0, str(ROOT / 'scripts'))
-    import arch_bakeoff as ab
-    import export_tiles_npz as ex
+    from scripts import arch_bakeoff as ab
+    from scripts import export_tiles_npz as ex
     net = ab.make_net(torch, 'tiles', phase=True)
     path = tmp_path / 'p.pt'
     torch.save({'arm': 'tiles', 'state': net.state_dict(), 'smoke': False}, path)

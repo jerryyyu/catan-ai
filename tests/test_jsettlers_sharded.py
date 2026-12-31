@@ -1,15 +1,13 @@
 """Sharded JSettlers tables: shard derivation, receipt merge, and exact pairing of merged receipts (no Java)."""
 import copy
 import json
-import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
-import jsettlers_paired as jp  # noqa: E402
-import jsettlers_sharded as js  # noqa: E402
+from scripts import jsettlers_paired as jp
+from scripts import jsettlers_sharded as js
 
 SHA = 'c' * 64
 
@@ -43,7 +41,7 @@ def _shard_receipt(cfg, wins, **over):
     games = [_game(f'~botsOnly~{i}', seed, w) for i, w in enumerate(wins)]
     r = {'name': cfg['name'], 'config_sha256': SHA, 'config': cfg, 'games_requested': cfg['games'],
          'source_revision': 'abc', 'source_dirty': False,
-         'build': {'manifest_sha256': 'm%d' % cfg['shard']['index'], 'jsettlers': {'tag': 'release-2.6.10'}},
+         'build': {'manifest_sha256': f"m{cfg['shard']['index']}", 'jsettlers': {'tag': 'release-2.6.10'}},
          'bridge': {'policy': cfg['policy'], 'files_digest': 'f', 'checkpoint_model_hash': 'h',
                     'engine_backend': 'cython'},
          'jsettlers': {'patch_sha256': 'p', 'seed': seed, 'all_smart': True, 'build_dir': '/x'},
@@ -217,7 +215,7 @@ def _unsharded(policy, wins, seed=20261120):
     return {'jsettlers': {'seed': seed, 'patch_sha256': 'p', 'all_smart': True},
             'config': {'policy': policy, 'seed': seed}, 'games_requested': len(wins),
             'games_completed': len(wins), 'truncated': 0, 'bridge_errors': 0,
-            'games': [_game('~botsOnly~%d' % i, seed, w) for i, w in enumerate(wins)]}
+            'games': [_game(f'~botsOnly~{i}', seed, w) for i, w in enumerate(wins)]}
 
 
 def test_paired_refuses_sharded_vs_unsharded_explicitly():
@@ -257,7 +255,7 @@ def test_unsharded_pairing_is_unchanged():
 
 def test_smoke_runner_refuses_a_sharded_config(tmp_path):
     import json as _json
-    import jsettlers_smoke
+    from scripts import jsettlers_smoke
     cfg = tmp_path / 'c.json'
     cfg.write_text(_json.dumps({'name': 'x', 'games': 4, 'shards': 2, 'jsettlers': {}}))
     with pytest.raises(SystemExit):

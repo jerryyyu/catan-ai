@@ -801,9 +801,8 @@ class AccelRuntime:
                                 and {r: n for r, n in t['requesting'].items() if n} == w_dict):
                             legal[OPEN] = False
                             break
-        if mode == 'turn' and (view.get('trades') or ()):
-            if any(t['proposer'] == me for t in view['trades']):
-                legal[GIVE:OPEN + 1] = False
+        if mode == 'turn' and (view.get('trades') or ()) and any(t['proposer'] == me for t in view['trades']):
+            legal[GIVE:OPEN + 1] = False
         return legal
 
     def translate(self, g, a, view, bmap: BoardMap, me, seat, trade):

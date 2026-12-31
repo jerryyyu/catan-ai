@@ -3,18 +3,16 @@ report that does not depend on how decisions are split across workers."""
 import io
 import json
 import math
-import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
 np = pytest.importorskip('numpy')
-import value_decision_gate as f1  # noqa: E402
+from scripts import value_decision_gate as f1
 
-sig = lambda z: 1 / (1 + math.exp(-z))  # noqa: E731
-lo = lambda p: math.log(p / (1 - p))  # noqa: E731
+sig = lambda z: 1 / (1 + math.exp(-z))
+lo = lambda p: math.log(p / (1 - p))
 
 
 def _record(game=7, decision=0, turn=3, raws=(0.1, 0.4, -0.2), penalties=(0.0, 0.15, 0.05), road=(0.0, 0.08, 0.0),
@@ -127,7 +125,7 @@ class _Root:
 
 @pytest.fixture
 def roots(tmp_path, monkeypatch):
-    import search_head
+    from scripts import search_head
     a, b, c = (tmp_path / n for n in ('mini', 'ultra', 'clash'))
     for d in (a, b, c):
         d.mkdir()

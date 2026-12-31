@@ -17,19 +17,16 @@ Writes one receipt per matchup (``<out>/<matchup>.json``) and ``<out>/summary.js
 ``tools/openhex/arena.py`` for seat specs, rotation, health and the paired analysis. Exit status 1 when
 any game is unhealthy (a rejected action, bridge error, crash or failed audit), 2 on a refused pairing, merge,
 verdict or DEV admission (``tools.openhex.arena.admit``: pinned artifacts, every seat loads, declared
-power; a ``control_bank`` declaration also refuses on a bank miss, see ``scripts/control_bank.py``), 3 when an output path already exists (checked before any game; every receipt, merge and pairing is
+power), 3 when an output path already exists (checked before any game; every receipt, merge and pairing is
 published exclusively through ``scripts/artifact_guard.publish``, so a retry never replaces a completed one), 4 when
 one game ran for 10 minutes (``ARENA STALLED`` with its seed; that arm writes no receipt).
 A config whose ``status`` is not ``ready`` is refused (declarations such as the calibration run).
 
-A DEV declaration with ``control_bank: {path, sha256, control, canary_seeds, max_screens, use}`` never plays its
-banked control matchup: the run plays the other matchups plus a canary replay of ``canary_seeds`` control seeds
-(``<control>.canary.json``, by shard 0), and ``--verdict`` pairs the candidates against the bank's games of the
-same seeds (``docs/CONTROL_BANK.md``).
 """
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import os
@@ -37,14 +34,17 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / 'src'))
 
-from scripts import arena_watch  # noqa: E402
-from scripts.artifact_guard import publish, refuse_existing  # noqa: E402
-from tools.openhex import arena  # noqa: E402
-from tools.openhex.arena import (DEV_ROLE, SD_FLOOR, AdmissionRefused, PairingRefused, admit,  # noqa: E402
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
+from catan_ai.arena_tiles import ENV, attest, identity
+from scripts import arena_watch
+from scripts.artifact_guard import publish, refuse_existing
+from scripts.seats import Closer, Fast, Seat, Stock, build, encoder_v3, parse, traces
+from scripts.tiles_near_tie import near_tie
+from scripts.value_swap_seat import native_kernel_v3
+from tools.openhex import arena
+from tools.openhex.arena import (DEV_ROLE, SD_FLOOR, AdmissionRefused, PairingRefused, admit,
                                  load_config, merge, pair, receipt_p95, resolve_workers, row_healthy, run_matchup,
                                  verdict)
 
@@ -56,226 +56,17 @@ SUMMARY_KEYS = ('games', 'truncated', 'crashes', 'unhealthy', 'healthy', 'reject
 TILES_FIELDS = ('tiles_dtype', 'tiles_accel', 'tiles_qualification')
 
 
-def _ours_policies(config: dict) -> list[str]:
-    """Every policy our seats run: ``ours:<policy>`` seats and counted-bridge plugin seats
-    (``plugin:tools.openhex.decide_counted:<factory>:<arg>``, resolved by ``decide_counted.seat_policy``), so a
-    counted seat is float32-qualified and attested in admission like an ``ours`` seat. An unresolvable counted
-    seat refuses."""
-    specs = {spec for m in config['matchups'] for spec in [m['candidate'], *m['opponents']]}
-    policies = {spec.split(':', 1)[1] for spec in specs if spec.startswith('ours:')}
-    for spec in specs:
-        parts = spec.split(':')
-        if spec.startswith('plugin:tools.openhex.decide_counted:'):
-            from tools.openhex.decide_counted import seat_policy
-            policy = seat_policy(parts[2], parts[3] if len(parts) > 3 else None)
-            if policy is None:
-                raise AdmissionRefused(f'{spec}: unknown counted seat')
-            policies.add(policy)
-    return sorted(policies)
-
-
-# Plugin seats that load our tiles nets outside ``make_policy``: bind_tiles qualifies and attests them like an
-# ``ours`` policy, keyed by their full seat spec (``scripts.value_swap_seat``: a base policy with a swapped value net;
-# ``make`` is Release 13, ``make_r15_seat`` the Release 15 candidate on the Release 14 policy, FACTORY_BASES).
-SWAP_MODULE = 'plugin:scripts.value_swap_seat:'
-SWAP_PREFIX = SWAP_MODULE + 'make:'
-# The fast encoder-v3 VP+TO seat (scripts/vpto_perf_v3.py, #517): ``make_r16_vp_to_v3_seat``'s base and pinned v3
-# stem, recomposed with the lazy picker, patched offer rows and ``forward_global_f32``. Admitted like a value-swap
-# seat, but qualified on its own float64/float32 traces and attested on its own build (never the stock seat's).
-FAST_V3_MODULE = 'plugin:scripts.vpto_perf_v3:'
-FAST_V3_FACTORY = 'make_r16_vp_to_v3_fast_seat'
-# The fast seat with #571's record planner (scripts/vpto_perf_record_priors.py): the same moves, the full u158 prior
-# on every pick so search labels equal the stock seat's. Admitted exactly as the fast seat, on its own traces.
-RECORD_V3_MODULE = 'plugin:scripts.vpto_perf_record_priors:'
-RECORD_V3_FACTORY = 'make_r16_vp_to_v3_record_seat'
-# The fast seat with the learning loop's search head as its capped re-rank prior (scripts/vpto_head_prior.py): the
-# u158 nudge replaced by the pinned head on its frozen c01v trunk; menu, beam and value net unchanged. Admitted exactly
-# as the fast seat, on its own traces; the head identity is sealed with its tiles identity.
-HEAD_V3_MODULE = 'plugin:scripts.vpto_head_prior:'
-HEAD_V3_FACTORY = 'make_r16_vp_to_v3_head_seat'
-# The fast seat with the opt-in trade/expansion rules of trade-rules-gs-dev (scripts/vpto_trade_rules.py): one
-# factory per cumulative rule set (A, AB, ABC); value net, menu and prior unchanged. Admitted exactly as the fast seat,
-# on its own traces; the rule set is sealed in its admission identity.
-TRADE_V3_MODULE = 'plugin:scripts.vpto_trade_rules:'
-TRADE_V3_FACTORIES = ('make_r16_vp_to_v3_trade_a_seat', 'make_r16_vp_to_v3_trade_ab_seat',
-                      'make_r16_vp_to_v3_trade_abc_seat')
-# Release 20's fast seat (the c01vm stem) with the opt-in closer / denial / belief / stop8 / dc flags of the combo
-# screen (scripts/r20_closer_dc.py): one factory per arm (A, B, C). Admitted exactly as the fast seat, on its own
-# traces; the arm's flags are sealed in its admission identity.
-CLOSER_V3_MODULE = 'plugin:scripts.r20_closer_dc:'
-CLOSER_V3_FACTORIES = ('make_r20_closer_seat', 'make_r20_dc_seat', 'make_r20_closer_dc_seat', 'make_r23_seat')
-# The fast seat with the c01 search head in u158's roles (scripts/vpto_head_beam.py): beam proposals and/or the re-rank
-# prior, one factory per arm (vpto_head_beam.ARMS); the full-replacement arms never load u158. Admitted exactly as the
-# fast seat, on its own traces; the arm, scales and head identity are sealed in its admission identity.
-HEAD_BEAM_MODULE = 'plugin:scripts.vpto_head_beam:'
-HEAD_BEAM_FACTORIES = ('make_r20_head_full_cal_seat', 'make_r20_head_full_raw_seat', 'make_r20_head_noprior_seat',
-                       'make_r20_head_prior_cal_seat')
-# Release 22 or 23 with look-ahead on its close plans (scripts/lookahead.py): qualified on its own traces; its settings,
-# fast network and compiled library are sealed in its admission identity. {factory: closer/dc arm of the release}
-LOOK_MODULE, LOOK_FACTORIES = 'plugin:scripts.lookahead:', {'make_r22_look_seat': 'C', 'make_r23_look_seat': 'R23'}
-FAST_SEATS = {FAST_V3_MODULE: FAST_V3_FACTORY, RECORD_V3_MODULE: RECORD_V3_FACTORY, HEAD_V3_MODULE: HEAD_V3_FACTORY,
-              TRADE_V3_MODULE: TRADE_V3_FACTORIES, HEAD_BEAM_MODULE: HEAD_BEAM_FACTORIES,
-              CLOSER_V3_MODULE: CLOSER_V3_FACTORIES, LOOK_MODULE: tuple(LOOK_FACTORIES)}
-
-
-def _fast_v3(spec: str) -> bool:
-    return any(spec.startswith(module) for module in FAST_SEATS)
-
-
-def _record_v3(spec: str) -> bool:
-    return spec.startswith(RECORD_V3_MODULE)
-
-
-def _head_v3(spec: str) -> bool:
-    return spec.startswith(HEAD_V3_MODULE)
-
-
-def _head_beam(spec: str) -> tuple[str, str] | None:
-    """(beam, prior) of a head-beam fast seat spec; None for any other spec."""
-    if not spec.startswith(HEAD_BEAM_MODULE):
-        return None
-    from scripts.vpto_head_beam import ARMS
-    factory = spec[len(HEAD_BEAM_MODULE):].partition(':')[0]
-    if factory not in ARMS:
-        raise AdmissionRefused(f'{spec}: unknown head-beam seat')
-    return ARMS[factory]
-
-
-def _trade_rules(spec: str) -> str | None:
-    """The rule set ('A', 'AB', 'ABC') of a trade-rules fast seat spec; None for any other spec."""
-    if not spec.startswith(TRADE_V3_MODULE):
-        return None
-    from scripts.vpto_trade_rules import FACTORIES
-    factory = spec[len(TRADE_V3_MODULE):].partition(':')[0]
-    if factory not in FACTORIES:
-        raise AdmissionRefused(f'{spec}: unknown trade-rules seat')
-    return FACTORIES[factory]
-
-
-def _closer_arm(spec: str) -> str | None:
-    """The arm ('A', 'B', 'C') of a closer/dc fast seat spec; None for any other spec."""
-    if not spec.startswith(CLOSER_V3_MODULE):
-        return None
-    from scripts.r20_closer_dc import FACTORIES
-    factory = spec[len(CLOSER_V3_MODULE):].partition(':')[0]
-    if factory not in FACTORIES:
-        raise AdmissionRefused(f'{spec}: unknown closer/dc seat')
-    return FACTORIES[factory]
-
-
-def _look(spec: str) -> str | None:
-    """The closer/dc arm of the release a look-ahead seat is built on; None for any other spec."""
-    if not spec.startswith(LOOK_MODULE):
-        return None
-    factory = spec[len(LOOK_MODULE):].partition(':')[0]
-    if factory not in LOOK_FACTORIES:
-        raise AdmissionRefused(f'{spec}: unknown look-ahead seat')
-    return LOOK_FACTORIES[factory]
-
-
-def _swap_seat(spec: str) -> tuple[str, str] | None:
-    """(value stem, base policy) of a value-swap (or fast v3) plugin seat spec; None for any other spec."""
-    if _fast_v3(spec):
-        from scripts.value_swap_seat import FACTORY_BASES, PINS_V3
-        module = next(m for m in FAST_SEATS if spec.startswith(m))
-        factory, _, stem = spec[len(module):].partition(':')
-        allowed = FAST_SEATS[module]
-        if (factory != allowed if isinstance(allowed, str) else factory not in allowed) or stem not in PINS_V3:
-            raise AdmissionRefused(f'{spec}: unknown fast v3 seat')
-        if module == CLOSER_V3_MODULE:
-            from scripts.r20_closer_dc import SEAT_STEMS
-            allowed = SEAT_STEMS[_closer_arm(spec)]
-            if stem not in allowed:
-                raise AdmissionRefused(f'{spec}: this closer/dc arm serves {allowed} only')
-        if _look(spec):
-            from scripts.lookahead import STEM
-            if stem != STEM:
-                raise AdmissionRefused(f'{spec}: the look-ahead seat serves {STEM} only')
-        return stem, FACTORY_BASES['make_r16_vp_to_v3_seat']
-    if not spec.startswith(SWAP_MODULE):
-        return None
-    from scripts.value_swap_seat import FACTORY_BASES
-    factory, _, stem = spec[len(SWAP_MODULE):].partition(':')
-    if factory not in FACTORY_BASES or not stem:
-        raise AdmissionRefused(f'{spec}: unknown value-swap seat')
-    return stem, FACTORY_BASES[factory]
-
-
-def _swap_seats(config: dict) -> list[str]:
-    specs = {spec for m in config['matchups'] for spec in [m['candidate'], *m['opponents']]}
-    return sorted(spec for spec in specs if _swap_seat(spec))
-
-
-def _attested(policy: str):
-    """The float32-attested seat of ``policy`` (an ``ours`` policy name or a value-swap seat spec)."""
-    from catan_ai.arena_tiles import attest
-    swap = _swap_seat(policy)
-    if swap and _look(policy):
-        import random
-        from scripts.lookahead import make_look_planner
-        return make_look_planner(swap[0], random.Random(0), arm=_look(policy))   # fast attestation first
-    if swap and _head_beam(policy):
-        import random
-        from scripts.vpto_head_beam import make_head_beam_planner
-        beam, prior = _head_beam(policy)
-        return make_head_beam_planner(swap[0], random.Random(0), beam=beam, prior=prior)   # fast attestation first
-    if swap and _closer_arm(policy):
-        import random
-        from scripts.r20_closer_dc import make_closer_planner
-        return make_closer_planner(swap[0], random.Random(0), arm=_closer_arm(policy))   # fast attestation first
-    if swap and _trade_rules(policy):
-        import random
-        from scripts.vpto_trade_rules import make_trade_planner
-        return make_trade_planner(swap[0], random.Random(0), rules=_trade_rules(policy))   # fast attestation first
-    if swap and _head_v3(policy):
-        import random
-        from scripts.vpto_head_prior import make_head_planner
-        return make_head_planner(swap[0], random.Random(0))   # the fast planner's attestation, then the head class
-    if swap and _record_v3(policy):
-        import random
-        from scripts.vpto_perf_record_priors import make_record_planner
-        return make_record_planner(swap[0], random.Random(0))   # the fast planner's attestation, then the record class
-    if swap and _fast_v3(policy):
-        import random
-        from scripts.vpto_perf_v3 import make_fast_planner
-        return make_fast_planner(swap[0], random.Random(0))   # attests under the bound dtype, global kernel bound
-    if swap:
-        import random
-        from scripts.value_swap_seat import make_planner
-        return make_planner(swap[0], random.Random(0), base=swap[1])   # attests under the bound dtype
-    from catan_ai.bots import make_policy
-    return attest(make_policy(policy, 0))
-
-
-def _traces(policy: str, seed: int, games: int, dtype: str) -> list[str]:
-    swap = _swap_seat(policy)
-    if swap and _look(policy):
-        from scripts.lookahead import traces as look_traces
-        return look_traces(swap[0], seed, games, dtype, _look(policy))
-    if swap and _head_beam(policy):
-        from scripts.vpto_head_beam import traces as head_beam_traces
-        return head_beam_traces(swap[0], seed, games, dtype, *_head_beam(policy))
-    if swap and _closer_arm(policy):
-        from scripts.r20_closer_dc import traces as closer_traces
-        return closer_traces(swap[0], seed, games, dtype, _closer_arm(policy))
-    if swap and _trade_rules(policy):
-        from scripts.vpto_trade_rules import traces as trade_traces
-        return trade_traces(swap[0], seed, games, dtype, _trade_rules(policy))
-    if swap and _head_v3(policy):
-        from scripts.vpto_head_prior import traces as head_traces
-        return head_traces(swap[0], seed, games, dtype)
-    if swap and _record_v3(policy):
-        from scripts.vpto_perf_record_priors import traces as record_traces
-        return record_traces(swap[0], seed, games, dtype)
-    if swap and _fast_v3(policy):
-        from scripts.vpto_perf_v3 import traces as fast_traces
-        return fast_traces(swap[0], seed, games, dtype)
-    if swap:
-        from scripts.value_swap_seat import traces as seat_traces
-        return seat_traces(swap[0], seed, games, dtype, base=swap[1])
-    sys.path.insert(0, str(ROOT / 'scripts'))
-    from t14_preflight import traces
-    return traces(policy, seed, games, dtype)
+def tile_seats(config: dict) -> dict[str, Seat]:
+    """Every seat of ours in the declaration, keyed by policy name or, when it swaps value nets, by its spec."""
+    found: dict[str, Seat] = {}
+    for spec in {spec for m in config['matchups'] for spec in [m['candidate'], *m['opponents']]}:
+        try:
+            seat = parse(spec)
+        except ValueError as exc:
+            raise AdmissionRefused(f'{spec}: {exc}') from exc
+        if seat is not None:
+            found[seat.policy if isinstance(seat, Stock) else spec] = seat
+    return dict(sorted(found.items()))
 
 
 def _accel_binary() -> dict:
@@ -290,12 +81,8 @@ def _accel_binary() -> dict:
     return {'tiles_binary': Path(binary).name, 'tiles_binary_sha256': digest}
 
 
-def _accel_binary_v3(seats: list[str]) -> dict:
-    """The verified encoder-v3 kernel identity when a seat serves an encoder-v3 net (``value_swap_seat.PINS_V3``)."""
-    stems = [swap[0] for swap in map(_swap_seat, seats) if swap]
-    from scripts.value_swap_seat import PINS_V3, native_kernel_v3
-    if not any(stem in PINS_V3 for stem in stems):
-        return {}
+def _accel_binary_v3() -> dict:
+    """The verified encoder-v3 kernel identity, for a declaration that seats an encoder-v3 net."""
     kernel = native_kernel_v3()
     if kernel is None:
         raise AdmissionRefused('an encoder-v3 seat needs the verified v3 Accelerate kernel (scripts/_tiles_accel_v3.c)')
@@ -322,56 +109,42 @@ def _near_tie_policy(q: dict, games: int) -> tuple[float, int]:
     return tol, cap
 
 
-def near_tie(policy: str, seed: int, tolerance: float) -> dict:
-    """The first-divergence near-tie record of a fast v3 seat (``tiles_near_tie.near_tie``) on qualification ``seed``."""
-    from scripts.tiles_near_tie import near_tie as probe
-    if _head_v3(policy):
-        from scripts.vpto_head_prior import make_head_planner
-        return probe(_swap_seat(policy)[0], seed, tolerance, make=make_head_planner)
-    if _look(policy):
-        raise AdmissionRefused('the look-ahead seat takes no near-tie opt-in')
-    if _head_beam(policy):
-        import functools
-        from scripts.vpto_head_beam import make_head_beam_planner
-        beam, prior = _head_beam(policy)
-        return probe(_swap_seat(policy)[0], seed, tolerance,
-                     make=functools.partial(make_head_beam_planner, beam=beam, prior=prior))
-    if _closer_arm(policy):
-        import functools
-        from scripts.r20_closer_dc import make_closer_planner
-        return probe(_swap_seat(policy)[0], seed, tolerance,
-                     make=functools.partial(make_closer_planner, arm=_closer_arm(policy)))
-    if _trade_rules(policy):
-        import functools
-        from scripts.vpto_trade_rules import make_trade_planner
-        return probe(_swap_seat(policy)[0], seed, tolerance,
-                     make=functools.partial(make_trade_planner, rules=_trade_rules(policy)))
-    return probe(_swap_seat(policy)[0], seed, tolerance)
+def _qualify(seat: Seat, seed: int, games: int, tolerance: float, cap: int) -> dict:
+    """The float64 NumPy vs float32 Accelerate trace record of one seat. It passes when every game is identical, or
+    when at most ``cap`` differ and each first divergence is a rounding tie of a trade offer."""
+    control, candidate = traces(seat, seed, games, 'float64'), traces(seat, seed, games, 'float32')
+    differ = [seed + i for i, (a, b) in enumerate(zip(control, candidate, strict=True)) if a != b]
+    record = {'seed': seed, 'games': games, 'differing_seeds': differ, 'pass': not differ,
+              'float64_sha256': hashlib.sha256(''.join(control).encode()).hexdigest(),
+              'float32_sha256': hashlib.sha256(''.join(candidate).encode()).hexdigest()}
+    if not differ or not cap:
+        return record
+    probed = isinstance(seat, Fast | Closer) and len(differ) <= cap
+    ties = [near_tie(functools.partial(build, seat), s, tolerance) for s in differ] if probed else []
+    return {**record, 'near_ties': ties, 'pass': bool(ties) and all(tie['accepted'] for tie in ties)}
 
 
-def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
+def _sealed_identity(seat: Seat) -> dict:
+    """What the built, attested seat reports about itself: nets, kernels and the settings of its layers."""
+    bot = attest(build(seat, 0))
+    if isinstance(seat, Stock):
+        return identity(bot)
+    reported = bot.admission_identity()
+    sealed = {key: reported[key] for key in ('closer_dc', 'lookahead', 'two_nets') if key in reported}
+    if 'two_nets' in sealed:
+        sealed['turn_net'] = bot.turn_net_identity()
+    return identity(bot) | sealed
+
+
+def bind_tiles(config: dict, environ=os.environ) -> dict | None:
     """The declared tiles precision, applied before admission and inherited by every spawned worker.
 
-    A config without ``tiles_dtype`` / ``tiles_accel`` / ``tiles_qualification`` is unchanged: ``ENV`` is cleared and
-    every policy loads float64 as before (None). A declaring DEV config must declare all three (float32, true,
-    {seed, games}) and run with ``CATAN_TILES_ACCEL=1``. Its matched control runs first: for every ``ours`` policy,
-    ``games`` seeded self-play action traces (scripts/t14_preflight.traces) float64 NumPy vs float32 Accelerate must be
-    identical. Then ``ENV`` is set, so ``catan_ai.bots.make_policy`` builds each seat float32 and refuses unless the
-    T12s and P1 nets attest float32 + Accelerate (in admission and in each worker). The record is sealed into every
-    receipt as ``admission.tiles``. Value-swap plugin seats (``SWAP_MODULE``) and the fast v3 seat (``FAST_V3_MODULE``)
-    are qualified and attested the same way, keyed by their seat spec. A declaration may opt in to accepting rounding
-    near-ties of the fast v3 seat (``tiles_qualification.near_tie``, ``_near_tie_policy``): a differing seed passes only
-    when ``tiles_near_tie.near_tie`` accepts its first divergence and at most ``max_games`` seeds differ; every probe
-    record is sealed in the qualification. Without the opt-in any differing seed refuses."""
-    from catan_ai.arena_tiles import ENV, identity
+    A config without ``TILES_FIELDS`` clears ``ENV`` and loads float64 (None). A declaring DEV config names all three
+    and runs with ``CATAN_TILES_ACCEL=1``; every seat of ours must then pass ``_qualify`` before ``ENV`` is set, after
+    which each build refuses unless its nets attest float32 on Accelerate. The record is sealed as
+    ``admission.tiles``."""
     environ.pop(ENV, None)
-    # Direct timing probes have their own paired replay checks. They cannot stand in for a qualified screen.
-    for matchup in config.get('matchups', ()):
-        for spec in [matchup.get('candidate'), *matchup.get('opponents', ())]:
-            if isinstance(spec, str) and spec.split(':', 3)[:3] == ['plugin', 'scripts.vpto_perf', 'make']:
-                raise AdmissionRefused(f'{spec}: benchmark-only seat, no arena Tiles qualification')
-    declared = [k for k in TILES_FIELDS if k in config]
-    if not declared:
+    if not any(k in config for k in TILES_FIELDS):
         return None
     if (config.get('role') != 'dev' or config.get('tiles_dtype') != 'float32' or config.get('tiles_accel') is not True
             or not isinstance(config.get('tiles_qualification'), dict)):
@@ -383,49 +156,25 @@ def bind_tiles(config: dict, environ=os.environ, trace=_traces) -> dict | None:
     seed, games = q.get('seed'), q.get('games')
     if not (isinstance(seed, int) and isinstance(games, int) and games >= 1):
         raise AdmissionRefused('tiles_qualification needs integer seed and games >= 1')
-    binary = _accel_binary()
-    seats = _ours_policies(config) + _swap_seats(config)
-    binary.update(_accel_binary_v3(seats))
+    seats = tile_seats(config)
+    binary = _accel_binary() | (_accel_binary_v3() if any(map(encoder_v3, seats.values())) else {})
     tolerance, cap = _near_tie_policy(q, games)
     qualification = {}
-    for policy in seats:
-        control, candidate = trace(policy, seed, games, 'float64'), trace(policy, seed, games, 'float32')
-        differ = [seed + i for i, (a, b) in enumerate(zip(control, candidate, strict=True)) if a != b]
-        qualification[policy] = {'seed': seed, 'games': games, 'differing_seeds': differ, 'pass': not differ,
-                                 'float64_sha256': hashlib.sha256(''.join(control).encode()).hexdigest(),
-                                 'float32_sha256': hashlib.sha256(''.join(candidate).encode()).hexdigest()}
-        if differ and cap:
-            ties = [near_tie(policy, s, tolerance) for s in differ] if _fast_v3(policy) and len(differ) <= cap else []
-            qualification[policy]['near_ties'] = ties
-            if ties and len(ties) == len(differ) and all(t['accepted'] for t in ties):
-                qualification[policy]['pass'] = True
-                print(json.dumps({policy: qualification[policy]}), file=sys.stderr)   # accepted near-ties, sealed
-                continue
-        if not qualification[policy]['pass']:
-            print(json.dumps({policy: qualification[policy]}), file=sys.stderr)   # a failed bar is a result
-            raise AdmissionRefused(f'{policy}: float32 Accelerate traces differ from float64 on seeds {differ}')
+    for name, seat in seats.items():
+        qualification[name] = record = _qualify(seat, seed, games, tolerance, cap)
+        if record['differing_seeds']:
+            print(json.dumps({name: record}), file=sys.stderr)   # a failed bar is a result
+        if not record['pass']:
+            raise AdmissionRefused(f'{name}: float32 Accelerate traces differ from float64 on seeds '
+                                   f'{record["differing_seeds"]}')
     environ[ENV] = 'float32'
     identities = {}
-    for policy in seats:
+    for name, seat in seats.items():
         try:
-            bot = _attested(policy)
-            identities[policy] = identity(bot)
-            if _head_v3(policy):
-                identities[policy]['search_head_prior'] = dict(bot.search_head.identity)
-            if _trade_rules(policy):
-                identities[policy]['trade_rules'] = bot.admission_identity()['trade_rules']
-            if _head_beam(policy):
-                identities[policy]['head_beam'] = bot.admission_identity()['head_beam']
-            if _closer_arm(policy):
-                identities[policy]['closer_dc'] = bot.admission_identity()['closer_dc']
-            if _look(policy):
-                identities[policy].update({k: bot.admission_identity()[k] for k in ('closer_dc', 'lookahead')})
-            if hasattr(bot, 'turn_net_identity'):   # Release 23's second value net is attested and sealed as well
-                identities[policy]['two_nets'] = bot.admission_identity()['two_nets']
-                identities[policy]['turn_net'] = bot.turn_net_identity()
+            identities[name] = _sealed_identity(seat)
         except ValueError as exc:
             environ.pop(ENV, None)
-            raise AdmissionRefused(f'{policy if _swap_seat(policy) else "ours:" + policy}: {exc}') from exc
+            raise AdmissionRefused(f'{name}: {exc}') from exc
     return {'tiles_dtype': 'float32', 'tiles_accel': True, **binary, 'identities': identities,
             'qualification': qualification}
 
@@ -642,7 +391,7 @@ def check_totals(receipt: dict, name: str) -> dict:
     re-checks only ``unhealthy``, so a contradictory summary could otherwise pass the zero-rejection gate (Codex HOLD
     on #636 @ff7c116). Run by ``--verdict`` on every receipt before either family is judged."""
     rows = receipt.get('per_game') or []
-    count = lambda key: sum(sum(r.get(key) or []) for r in rows)  # noqa: E731
+    count = lambda key: sum(sum(r.get(key) or []) for r in rows)
     want = {'games': len(rows), 'truncated': sum(1 for r in rows if r.get('truncated')),
             'crashes': sum(1 for r in rows if r.get('crash')),
             'unhealthy': sum(1 for r in rows if not row_healthy(r)),
@@ -687,8 +436,6 @@ def outside_family_gates(config: dict) -> list[dict]:
     gates = config.get(OUTSIDE_FAMILY) or []
     if gates and config.get('role') != DEV_ROLE:
         raise AdmissionRefused(f'{OUTSIDE_FAMILY} needs a DEV declaration')
-    if gates and 'control_bank' in config:
-        raise AdmissionRefused(f'{OUTSIDE_FAMILY} is not supported with a control bank')
     names = {m['name'] for m in config.get('matchups') or []}
     fields = {g.get('field') for g in config.get('gates') or []}
     for g in gates:
@@ -789,59 +536,16 @@ def _write(path: Path, data: dict) -> None:
     publish(path, lambda tmp: Path(tmp).write_text(text))
 
 
-def _open_bank(config: dict):
-    """(plan, bank) of a declaration with ``control_bank`` (scripts/control_bank.py), else None; refuses on any
-    pin, K, seed-coverage or seat mismatch."""
-    from scripts.control_bank import open_bank
-    return open_bank(config, ROOT)
-
-
-def _play_canary(config: dict, sha: str, block: dict, bank: dict, admission: dict | None, workers: int) -> dict:
-    """Replay the declaration's canary sample of the banked control fresh, under this run's admission."""
-    from catan_ai.engine import BACKEND
-    from scripts.control_bank import CANARY_KIND, canary_seeds, compare_rows, lookup
-    from scripts.openhex_build import verify
-    from tools.openhex.arena import run_games, source_revision
-    control = next(m for m in config['matchups'] if m['name'] == block['control'])
-    first, count = config['seeds']
-    seeds = canary_seeds(sha, list(range(first, first + count)), block['canary_seeds'])
-    specs = [control['candidate'], *control['opponents']]
-    max_actions = int(config.get('max_actions', 5000))
-    rows = [row for row, _ in run_games([(s, r, specs, max_actions) for s in seeds for r in range(4)], workers)]
-    return {'kind': CANARY_KIND, 'config_sha256': sha, 'bank_sha256': block['sha256'], 'bank': bank['name'],
-            'matchup': {'name': control['name'], 'candidate': control['candidate'],
-                        'opponents': list(control['opponents'])},
-            'seeds': seeds, 'source': source_revision(), 'openhex': verify(), 'engine_backend': BACKEND,
-            'admission': admission, 'comparison': compare_rows(lookup(bank, seeds), rows), 'per_game': rows}
-
-
 def run(config_path: Path, out: Path, workers: int, shard: tuple[int, int], only: list[str] | None, quiet: bool) -> int:
-    from scripts.control_bank import BankRefused, check_identity, control_identity, pre_game_stand_in
     config, sha = load_config(config_path)
     if config.get('status', 'ready') != 'ready':
         print(f'refused: {config_path} has status {config["status"]!r} (declaration only)', file=sys.stderr)
         return 2
-    try:
-        banked = _open_bank(config)
-    except BankRefused as exc:
-        print(f'refused: {config_path}: {exc}', file=sys.stderr)
-        return 2
-    skip = banked[0]['control'] if banked else None
-    if skip and only and skip in only:
-        print(f'refused: {skip} is served from the control bank; it is never played in this declaration',
-              file=sys.stderr)
-        return 2
-    selected = [m for m in config['matchups'] if (not only or m['name'] in only) and m['name'] != skip]
-    canary_path = out / f'{skip}.canary.json' if skip and shard[0] == 0 else None
-    refuse_existing(out / 'summary.json', *(out / f'{m["name"]}.json' for m in selected),
-                    *([canary_path] if canary_path else []))
+    selected = [m for m in config['matchups'] if not only or m['name'] in only]
+    refuse_existing(out / 'summary.json', *(out / f'{m["name"]}.json' for m in selected))
     try:
         admission = admit_with_tiles(config)   # DEV declarations only: pinned artifacts, policy identities, power
-        if banked:   # a bank miss refuses before any game (the catanrl probe is compared again in the verdict)
-            control = next(m for m in config['matchups'] if m['name'] == skip)
-            check_identity(banked[1], control_identity(pre_game_stand_in(control, admission, config)),
-                           ignore=('catanrl',))
-    except (AdmissionRefused, BankRefused) as exc:
+    except AdmissionRefused as exc:
         print(f'refused: {config_path}: {exc}', file=sys.stderr)
         return 2
     log = None if quiet else (lambda msg: print(msg, file=sys.stderr, flush=True))
@@ -861,43 +565,9 @@ def run(config_path: Path, out: Path, workers: int, shard: tuple[int, int], only
         summary['source'], summary['openhex'] = receipt['source'], receipt['openhex']
         summary['engine_backend'] = receipt['engine_backend']
         healthy &= receipt['unhealthy'] == 0
-    if canary_path:   # shard 0 (or the unsharded run) replays the whole canary sample once
-        canary = _play_canary(config, sha, banked[0], banked[1], admission, workers)
-        _write(canary_path, canary)
-        summary['canary'] = {k: v for k, v in canary['comparison'].items() if k != 'differing'}
-        healthy &= canary['comparison']['identical']
     _write(out / 'summary.json', summary)
     print(json.dumps(summary, indent=2))
     return 0 if healthy else 1
-
-
-def banked_verdict(config: dict, config_sha: str, receipt_dir: Path, receipts: dict[str, dict]) -> dict:
-    """``verdict`` of a banked declaration: the banked control receipt is rebuilt from the bank and the screen's own
-    candidate receipt (``control_bank.banked_receipt``) once the bank pin, the control identity (catanrl included)
-    and the canary replay all check out. Refuses (PairingRefused) on a fresh control receipt next to a bank, a
-    missing canary, any identity mismatch, any missing seed or any canary game that differs."""
-    from scripts.control_bank import BankRefused, banked_receipt, check_canary
-    try:
-        block, bank = _open_bank(config)
-        name = block['control']
-        if name in receipts:
-            raise BankRefused(f'{name} is served from the bank, but a played {name}.json is in {receipt_dir}')
-        gate = next(g for g in config['gates'] if g['control'] == name)
-        if gate['candidate'] not in receipts:
-            raise BankRefused(f'receipt {gate["candidate"]!r} missing')
-        template = receipts[gate['candidate']]
-        canary_path = receipt_dir / f'{name}.canary.json'
-        if not canary_path.exists():
-            raise BankRefused(f'the canary receipt {canary_path} is missing')
-        canary = check_canary(bank, block, json.loads(canary_path.read_text()), config_sha, template)
-        control = next(m for m in config['matchups'] if m['name'] == name)
-        receipts = {**receipts, name: banked_receipt(bank, block, template, control)}
-    except BankRefused as exc:
-        raise PairingRefused(str(exc)) from exc
-    result = verdict(config, receipts)
-    result['control_bank'] = {'name': bank['name'], 'sha256': block['sha256'], 'control': name, 'use': block['use'],
-                              'max_screens': block['max_screens'], 'canary': canary}
-    return result
 
 
 def main(argv=None) -> int:
@@ -948,15 +618,14 @@ def _dispatch(parser, args) -> int:
     if args.verdict:
         if args.out:
             refuse_existing(args.out)
-        config, config_sha = load_config(args.verdict[0])
+        config, _ = load_config(args.verdict[0])
         names = {g[k] for g in [*(config.get('gates') or []), *(config.get('reported') or []),
                                 *(config.get(OUTSIDE_FAMILY) or [])]
                  for k in ('candidate', 'control')}
         try:
             receipts = {n: _slim(check_totals(_checked(json.loads((args.verdict[1] / f'{n}.json').read_text())), n))
                         for n in sorted(names) if (args.verdict[1] / f'{n}.json').exists()}
-            result = (banked_verdict(config, config_sha, args.verdict[1], receipts) if 'control_bank' in config
-                      else verdict(config, receipts))
+            result = verdict(config, receipts)
             if config.get(OUTSIDE_FAMILY):
                 result[OUTSIDE_FAMILY] = outside_family_verdict(config, receipts)
         except (PairingRefused, AdmissionRefused) as exc:
@@ -983,13 +652,8 @@ def _dispatch(parser, args) -> int:
         out, shards = args.merge[0], args.merge[1:]
         if not shards:
             parser.error('--merge OUT SHARD_DIR [SHARD_DIR ...]')
-        names = sorted({p.name for d in shards for p in d.glob('*.json')
-                        if p.name != 'summary.json' and not p.name.endswith('.canary.json')})
-        canaries = sorted(p for d in shards for p in d.glob('*.canary.json'))
-        refuse_existing(*(out / name for name in names), *(out / p.name for p in canaries))
-        if len({p.name for p in canaries}) != len(canaries):
-            print('merge refused: a canary receipt in more than one shard', file=sys.stderr)
-            return 2
+        names = sorted({p.name for d in shards for p in d.glob('*.json') if p.name != 'summary.json'})
+        refuse_existing(*(out / name for name in names))
         try:
             merged_all = {name: _checked(merge([_checked(json.loads((d / name).read_text())) for d in shards]))
                           for name in names}
@@ -997,10 +661,6 @@ def _dispatch(parser, args) -> int:
             print(f'merge refused: {exc}', file=sys.stderr)
             return 2
         healthy = True
-        for path in canaries:   # played once, by shard 0; copied unchanged
-            canary = json.loads(path.read_text())
-            _write(out / path.name, canary)
-            healthy &= canary['comparison']['identical']
         for name, merged in merged_all.items():
             _write(out / name, merged)
             healthy &= merged['unhealthy'] == 0
@@ -1009,7 +669,7 @@ def _dispatch(parser, args) -> int:
     if not (args.config and args.out):
         parser.error('--config and --out are required to run games')
     k, _, n = args.shard.partition('/')
-    plain, arena.run_games = arena.run_games, arena_watch.run_games   # every arm and the canary replay
+    plain, arena.run_games = arena.run_games, arena_watch.run_games
     try:
         return run(args.config, args.out, args.workers, (int(k), int(n)), args.matchup, args.quiet)
     except arena_watch.ArenaStalled as exc:

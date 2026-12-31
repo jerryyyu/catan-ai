@@ -12,15 +12,13 @@ The fixture is white's worker polls that carry events or sent actions, and the l
 import gzip
 import json
 from pathlib import Path
-import sys
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
 
-from tools.openhex import catanrl, client  # noqa: E402
-from tools.openhex.catanrl_worker import hex_vertices, mandatory_move  # noqa: E402
+from tools.openhex import catanrl, client
+from tools.openhex.catanrl_worker import hex_vertices, mandatory_move
 
 FIXTURE = ROOT / 'tests/fixtures/openhex/catanrl_awaits_roll_16132614.json.gz'
 ROBBER, STEAL, DISCARD = 10, 11, 50  # fixture polls: white's moveRobber, its steal, its discard of four

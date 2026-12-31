@@ -46,7 +46,7 @@ def _ref_geometry(game, seat):
     enemy_edges = {edge for s, p in enumerate(game.players) if s != seat for edge in p.roads}
     starts = set(player.settlements | player.cities)
     starts.update(v for edge in player.roads for v in edge if occupied.get(v, seat) == seat)
-    distance = {v: 0 for v in starts}
+    distance = dict.fromkeys(starts, 0)
     queue = [(0, v) for v in starts]
     heapq.heapify(queue)
     while queue:

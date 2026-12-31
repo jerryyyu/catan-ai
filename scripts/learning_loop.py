@@ -24,9 +24,9 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
-from loop import fake, render, runner, seedplan  # noqa: E402
-from loop.common import EventLog, LoopError, read_json, sha256_file, write_replace  # noqa: E402
+sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
+from scripts.loop import fake, render, runner, seedplan
+from scripts.loop.common import EventLog, LoopError, read_json, sha256_file, write_replace
 
 RC = {'closed': 0, 'await': 3, 'held': 4, 'stopped': 1}
 

@@ -34,7 +34,7 @@ from . import machine, propose, render, seedplan
 from .common import EventLog, LoopError, ReadFailed, canonical, now_et, read_json, sha256_bytes, write_new, write_replace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import screen_launch  # noqa: E402
+from scripts import screen_launch
 
 MAX_ATTEMPTS = 2
 PRODUCER_DONE_KIND = 'onpolicy-arena-value-shards-v1'  # scripts/onpolicy_rows.DONE_KIND
@@ -303,7 +303,7 @@ class GitTree:
             tmp.rmdir()
 
     def remote_intervals(self):
-        import check_seed_blocks
+        from scripts import check_seed_blocks
         return check_seed_blocks.intervals()
 
 
@@ -640,9 +640,8 @@ class Runner:
         """Publish the expected MERGED.json once (noclobber). An existing file is accepted only if byte-identical."""
         host, out = step['host'], step['out']
         text = self.expected_merged(step)
-        if not self.executor.write_new(host, out, text):
-            if self.executor.read(host, out) != text:
-                raise Ambiguous(f'{host}:{out} exists and differs from the merge of the sealed slices')
+        if not self.executor.write_new(host, out, text) and self.executor.read(host, out) != text:
+            raise Ambiguous(f'{host}:{out} exists and differs from the merge of the sealed slices')
         bound = json.loads(text)['done_sha256']
         self.log(f'NOTE {self.tag}-datagen: MERGED.json binds {len(bound)} slices '
                  f'({", ".join(v[:12] for v in bound.values())})')

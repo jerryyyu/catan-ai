@@ -61,9 +61,9 @@ import zipfile
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
-for _p in (ROOT, ROOT / 'src', ROOT / 'scripts'):
-    if str(_p) not in sys.path:
-        sys.path.insert(0, str(_p))
+sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
+
+
 
 SCHEMA = 'catan-value-decision-gate-v1'
 TYPES = ('end_turn', 'build_road', 'build_settlement', 'build_city', 'buy_development', 'play_development',
@@ -107,7 +107,7 @@ def plan_specs(record, row_plan, row_weight):
 
 def served_scores(record, specs, logits):
     """(raw, served) per plan under one net's row logits (``search_record.plan_value`` + recorded adjustments)."""
-    from search_record import plan_value
+    from scripts.search_record import plan_value
     use_prior = record.get('prior_source') == 'search'
     raw, final = [], []
     for plan, (spec, steal) in zip(record['plans'], specs):
@@ -185,8 +185,8 @@ def decision_row(record, row_plan, row_weight, logits_a, logits_b, lineup):
     served_rec = biased - (pen if record.get('prior_source') == 'search' else 0.0)
     rec_ok = int(bool(np.all(np.abs(rec_fin[fin_ok] - (biased - pen)[fin_ok]) < 1e-5))
                  and argmax_first(served_rec) == chosen)
-    tb = lambda i: -1 if i is None else type_code(plans[i]['plan'])  # noqa: E731
-    fm = lambda i: -1 if i is None else int(fms[i])  # noqa: E731
+    tb = lambda i: -1 if i is None else type_code(plans[i]['plan'])
+    fm = lambda i: -1 if i is None else int(fms[i])
     return (record['game'], record['decision'], record['turn'], record['seat'], lineup,
             PHASES.index(record['phase']) if record['phase'] in PHASES else 1, len(plans),
             -1 if pa is None else pa, -1 if pb is None else pb, -1 if chosen is None else chosen,
@@ -227,7 +227,7 @@ _W = {}
 def _nets(a, b, dtype):
     key = (a, b, dtype)
     if _W.get('key') != key:
-        from tiles_value_v3 import load_tiles_value_net_v3
+        from scripts.tiles_value_v3 import load_tiles_value_net_v3
         _W.clear()
         _W.update(key=key, a=load_tiles_value_net_v3(a, dtype=dtype),
                   b=load_tiles_value_net_v3(b, dtype=dtype) if b != a else None)
@@ -235,7 +235,7 @@ def _nets(a, b, dtype):
 
 
 def _shard(root_path, key, split):
-    import search_head as sh
+    from scripts import search_head as sh
     ck = (root_path, tuple(key), split)
     if _W.get('shard_key') != ck:
         _W.pop('shard', None)
@@ -261,8 +261,8 @@ def _shard(root_path, key, split):
 
 def run_task(task):
     """One (root, shard, game block): the comparison rows of its contested plan decisions, in record order."""
-    from encoding_v3 import Context, extend
-    from search_head import _tuples
+    from scripts.encoding_v3 import Context, extend
+    from scripts.search_head import _tuples
     root_path, key, split, lo, hi, a, b, dtype, rev = task
     check_revision(rev)
     net_a, net_b = _nets(a, b, dtype)
@@ -298,7 +298,7 @@ def tasks_of(roots, split, shards, max_shards, games_per_task, a, b, dtype, rev=
     """Tasks for the selected shards. Refuses a repeated root, an explicit stem that no root holds, and any two
     selected shards whose game ranges overlap (a repeated or overlapping selection would overweight games; a missing
     stem would silently shrink the study). Equal stems in distinct roots with disjoint seed blocks are fine."""
-    import search_head as sh
+    from scripts import search_head as sh
     resolved = [str(Path(p).resolve()) for p in roots]
     if len(set(resolved)) != len(resolved):
         raise ValueError(f'duplicate root in {roots}')
@@ -328,7 +328,7 @@ def tasks_of(roots, split, shards, max_shards, games_per_task, a, b, dtype, rev=
 
 
 def lineup_names(roots):
-    import search_head as sh
+    from scripts import search_head as sh
     names = None
     for path in roots:
         got = list(sh.SearchRoot(Path(path)).done[0]['config'].get('lineups') or {})
@@ -384,7 +384,7 @@ def summarize(table, lineups, draws=1000, seed=31):
     bins = np.asarray([turn_bin(v) for v in t['turn']])
     lu = np.asarray([lineups[int(v)] if 0 <= v < len(lineups) else 'unknown' for v in t['lineup']])
     ta, tb, ts = (t[k].astype(int) for k in ('type_a', 'type_b', 'type_served'))
-    tname = lambda c: TYPES[c] if c >= 0 else 'none'  # noqa: E731
+    tname = lambda c: TYPES[c] if c >= 0 else 'none'
 
     def by(labels, order=None):
         keys = order or sorted(set(labels), key=lambda k: -int((labels == k).sum()))
@@ -458,7 +458,7 @@ def summarize(table, lineups, draws=1000, seed=31):
 # ------------------------------------------------------------------------------------------------ main
 def revision():
     """The producer revision: HEAD of a clean tracked tree (untracked files allowed); refuses a dirty tree."""
-    git = lambda *a: subprocess.run(['git', '-C', str(ROOT), *a], capture_output=True, text=True,  # noqa: E731
+    git = lambda *a: subprocess.run(['git', '-C', str(ROOT), *a], capture_output=True, text=True,
                                     check=True).stdout.strip()
     try:
         head, dirty = git('rev-parse', 'HEAD'), git('status', '--porcelain', '--untracked-files=no')
@@ -485,7 +485,7 @@ def net_record(stem):
 def kernel_record(stem, dtype):
     """Which forward scored the rows (NumPy or the native accel; set by the environment, e.g. CATAN_TILES_ACCEL):
     compare reports only across runs with the same kernel."""
-    from tiles_value_v3 import load_tiles_value_net_v3
+    from scripts.tiles_value_v3 import load_tiles_value_net_v3
     net = load_tiles_value_net_v3(stem, dtype=dtype)
     native = getattr(net, '_native_engine', None) is not None
     return {'dtype': net.dtype_name, 'native': native,

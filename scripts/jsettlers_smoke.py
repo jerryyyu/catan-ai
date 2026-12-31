@@ -38,11 +38,12 @@ import re
 import time
 import zlib
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import jsettlers_build  # noqa: E402
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
+from scripts import jsettlers_build
 
 ROOT = jsettlers_build.ROOT
 
@@ -388,11 +389,7 @@ def bridge_identity(policy: str) -> dict:
              for p in [ROOT / 'scripts' / 'jsettlers_bridge.py',
                        *sorted((ROOT / 'tools' / 'jsettlers' / 'jsbridge').glob('*.py'))]}
     _, model_hash, path = load_parameters()
-    artifact = {}
-    if policy.startswith('planner_unified_readout_'):
-        from catan_ai.unified_readout import weights_identity
-        artifact['readout'] = weights_identity()
-    return {**artifact, 'policy': policy, 'files': files, 'files_digest': jsettlers_build.digest(files),
+    return {'policy': policy, 'files': files, 'files_digest': jsettlers_build.digest(files),
             'checkpoint': str(path), 'checkpoint_model_hash': model_hash, 'engine_backend': BACKEND,
             'python': sys.executable, 'python_version': platform.python_version(),
             'parameter_model_env': os.environ.get('CATAN_PARAMETER_MODEL')}
@@ -591,7 +588,7 @@ def main(argv=None) -> int:
     if config.get('shards', 1) != 1:  # a sharded table plays different games; it must go through the sharded runner
         parser.error(f'{config_path} declares shards={config["shards"]}: run it with scripts/jsettlers_sharded.py')
     games = args.games or config['games']
-    stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+    stamp = datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')
     out = allocate_out(Path(args.out) if args.out else ROOT / 'runs' / 'jsettlers-smoke' / stamp)
     declared = config.get('jsettlers', {})
     if (declared.get('commit'), declared.get('tag')) != (jsettlers_build.JSETTLERS_COMMIT,
@@ -725,7 +722,7 @@ def finalize(out: Path, reason: str) -> dict:
     unfinished = [g['game'] for g in receipt['games'] if not g.get('finished') or g.get('won') is None]
     started_last = last_started_game(out / 'server.log')
     receipt['finalized'] = {
-        'reason': reason, 'finalized_utc': datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ'),
+        'reason': reason, 'finalized_utc': datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ'),
         'finalize_source_revision': git('rev-parse', 'HEAD'),
         'finalize_script_sha256': jsettlers_build.sha256(Path(__file__)),
         'manifest_source_revision': manifest['source_revision'],

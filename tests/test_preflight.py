@@ -1,12 +1,10 @@
 import json
 from pathlib import Path
 import subprocess
-import sys
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-import preflight  # noqa: E402
+from scripts import preflight
 
 
 def test_shell_rules_catch_the_held_forms():
@@ -68,11 +66,6 @@ def test_a_changed_declaration_is_checked_against_fresh_remote_branches(tmp_path
 def test_only_tests_close_to_the_change_need_local_weights():
     tests = ['tests/test_lookahead.py', 'tests/test_lookahead_r23.py', 'tests/test_release_seat.py', 'tests/test_x.py']
     assert preflight.close_to(['scripts/lookahead.py', 'native/release.h', 'tests/test_x.py'], tests) == [tests[0], tests[1], tests[3]]
-
-
-def test_a_test_named_after_a_changed_file_is_selected_even_if_it_never_mentions_it():
-    tests = {'tests/test_vpto_perf_tiles.py': 'byte parity', 'tests/test_other.py': ''}
-    assert preflight.tests_for(['scripts/vpto_perf_tiles.py'], tests) == ['tests/test_vpto_perf_tiles.py']
 
 
 @pytest.mark.parametrize('kernel', ['src/catan_ai/_tiles_accel.c', 'scripts/_tiles_accel_v3.c'])

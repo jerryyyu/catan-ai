@@ -6,7 +6,6 @@ import random
 
 import pytest
 
-from catan_ai import tiles_value as tv
 from catan_ai.bots import make_policy
 from catan_ai.encoding import CARDS, PORTS, RESOURCES, TERRAIN, _pips, encode, encode_world
 from catan_ai.engine import Game, Resource, longest_road
@@ -15,7 +14,6 @@ from catan_ai.numeric import csum
 from catan_ai.observation import Observation
 from catan_ai.parameter_planner import DEFAULT
 from catan_ai.planner import WEIGHTS
-from catan_ai.puct_search import PUCTSearchPlanner, light_copy
 from catan_ai.tactical import public_projection
 
 
@@ -27,14 +25,6 @@ def _temp_parameter_checkpoint(tmp_path, monkeypatch):
     monkeypatch.setenv('CATAN_PARAMETER_MODEL', str(path))
 
 
-class _FakeTilesNet:
-    def __init__(self, *_args, **_kwargs):
-        pass
-
-    def logits(self, rows):
-        return [sum(r[:16]) * 0.01 for r in rows]
-
-
 def _ref_geometry(game, seat):
     player = game.players[seat]
     board = game.board
@@ -42,7 +32,7 @@ def _ref_geometry(game, seat):
     enemy_edges = {edge for s, p in enumerate(game.players) if s != seat for edge in p.roads}
     starts = set(player.settlements | player.cities)
     starts.update(v for edge in player.roads for v in edge if occupied.get(v, seat) == seat)
-    distance = {v: 0 for v in starts}
+    distance = dict.fromkeys(starts, 0)
     queue = [(0, v) for v in starts]
     heapq.heapify(queue)
     while queue:
@@ -112,7 +102,7 @@ def _ref_encode(view, world):
         p, wp = view.players[s], world.players[s]
         blocked = {v for v, o in occupied.items() if o != s}
         hand = p.resources if p.resources is not None else wp.resources
-        income = {r: 0.0 for r in RESOURCES}
+        income = dict.fromkeys(RESOURCES, 0.0)
         for i, tile in enumerate(board.tiles):
             if i == view.robber_tile or tile.number is None or not isinstance(tile.resource, Resource):
                 continue
@@ -173,30 +163,29 @@ def test_geometry_and_value_parity():
 
 
 def test_plan_node_matches_uncached_plan_value():
-    for name in ('planner_offer_accept', 'planner_shared'):
-        bot = make_policy(name, 3)
-        states = _sample_states(seeds=(5,), steps_per_game=200)
-        assert states
-        for game, seat in states[:6]:
-            bot._scoring = True
-            try:
-                node = bot._make_plan_node(game, seat)
-                base_hand = game.players[seat].resources
-                # Test several hands including affordable builds and fractional opponent estimates.
-                test_hands = [
-                    dict(base_hand),
-                    {r: base_hand[r] + 2 for r in RESOURCES},
-                    {Resource.BRICK: 2.5, Resource.LUMBER: 2.2, Resource.WOOL: 1.5,
-                     Resource.GRAIN: 2.4, Resource.ORE: 3.1},
-                ]
-                for h in test_hands:
-                    child = game.clone(copy_seats=(seat,))
-                    child.players[seat].resources = dict(h)
-                    uncached = bot._plan_value(child, seat)
-                    cached = bot._plan_value(child, seat, _plan_node=node)
-                    assert cached == uncached
-            finally:
-                bot._scoring = False
+    bot = make_policy('planner_offer_accept', 3)
+    states = _sample_states(seeds=(5,), steps_per_game=200)
+    assert states
+    for game, seat in states[:6]:
+        bot._scoring = True
+        try:
+            node = bot._make_plan_node(game, seat)
+            base_hand = game.players[seat].resources
+            # Test several hands including affordable builds and fractional opponent estimates.
+            test_hands = [
+                dict(base_hand),
+                {r: base_hand[r] + 2 for r in RESOURCES},
+                {Resource.BRICK: 2.5, Resource.LUMBER: 2.2, Resource.WOOL: 1.5,
+                 Resource.GRAIN: 2.4, Resource.ORE: 3.1},
+            ]
+            for h in test_hands:
+                child = game.clone(copy_seats=(seat,))
+                child.players[seat].resources = dict(h)
+                uncached = bot._plan_value(child, seat)
+                cached = bot._plan_value(child, seat, _plan_node=node)
+                assert cached == uncached
+        finally:
+            bot._scoring = False
 
 
 def test_encode_and_encode_world_bitwise_parity():
@@ -222,34 +211,3 @@ def test_encode_and_encode_world_bitwise_parity():
                 belief.players[s].development = [('knight', -1)] * view.players[s].development_count
         assert encode(view, belief) == _ref_encode(view, belief)
         assert encode_world(world, seat, opp_hands=hands) == _ref_encode(view, belief)
-
-
-def test_light_copy_and_search_determinism(monkeypatch):
-    monkeypatch.setattr(tv, 'TilesValueNet', _FakeTilesNet)
-    game = Game.new(['a', 'b', 'c', 'd'], 21)
-    bots = [make_policy('planner_offer_accept', 100 + s) for s in range(4)]
-    for _ in range(90):
-        if game.winner is not None:
-            break
-        s = game.current
-        game.apply(s, bots[s].choose(Observation.for_policy(game, s, bots[s]), s))
-    lc = light_copy(game)
-    assert lc.record_events is False
-    assert lc.events == []
-    assert lc.board is game.board
-    assert lc.rng.getstate() == game.rng.getstate()
-
-    # Exact search and PUCT leaf_value smoke parity
-    exact = make_policy('planner_pv2_exact', 1)
-    puct = PUCTSearchPlanner(random.Random(1), pool=False)
-    while game.winner is None and game.phase != 'actions':
-        s = game.current
-        game.apply(s, bots[s].choose(Observation.for_policy(game, s, bots[s]), s))
-    if game.winner is None:
-        seat = game.current
-        view = Observation.for_policy(game, seat, exact)
-        act1 = exact.choose(view, seat)
-        game.clone().apply(seat, act1)
-        hands = [{r: 1.0 for r in RESOURCES} for _ in range(4)]
-        val = puct.leaf_value(game, seat, hands)
-        assert 0.0 < val < 1.0

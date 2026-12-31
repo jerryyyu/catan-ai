@@ -130,7 +130,7 @@ placement, so these are experts, not servable bots.
 | `planner_placement_mix` | per-playout mix of served/Tactical/Builder/Expander | **+.100** / +.044 / +.044 | `placement-mix-screen-v1` |
 | `planner_placement_infer` | per-seat styles inferred from observed placements | **+.103** / +.025 / +.031 | `placement-infer-screen-v1` |
 
-All three FAIL the all-tables bar. The fast learned placement evaluator (`scripts/placement_model.py`) failed its
+All three FAIL the all-tables bar. The fast learned placement evaluator (since removed) failed its
 offline gate: +.0069 [−.0103, +.0247] pick − served (`placement-model-v1`).
 
 ### Other screened ideas
@@ -141,7 +141,7 @@ Value leaves, finish search, hand-written leaves, opening pairs and more are in 
 
 | AI | source | how it decides | how we connect | status |
 |---|---|---|---|---|
-| **Catanatron AlphaBeta** depth 2 (1.5 s cap) and depth 3 (20 s cap) | [bcollazo/catanatron](https://github.com/bcollazo/catanatron), pinned `ecf9311`, MIT | Expectimax/alpha-beta over a hand-tuned value function; the author's best bot is depth 2 | `external` policy: belief-sampled adapter into Catanatron's engine (`src/catan_ai/external_worker.py`) | **Retired for `planner_pv2_tiles`**; kept for the served bot |
+| **Catanatron AlphaBeta** depth 2 (1.5 s cap) and depth 3 (20 s cap) | [bcollazo/catanatron](https://github.com/bcollazo/catanatron), pinned `ecf9311`, MIT | Expectimax/alpha-beta over a hand-tuned value function; the author's best bot is depth 2 | `external` policy: belief-sampled adapter into Catanatron's engine (removed with the adapter) | **Retired for `planner_pv2_tiles`** |
 | **JSettlers2 robots** (SMART and FAST strategies) | [jdmonin/JSettlers2](https://github.com/jdmonin/JSettlers2) 2.6.10, pinned `c5141056`, GPLv3 (kept under gitignored `runs/external`) | Plan-based: building-speed estimates, per-player win-time estimates, a trade negotiator; no lookahead search | Third-party robot bridge (`tools/jsettlers`); optional seed patch for paired luck and all-SMART tables | **Current automated bar** |
 | **STAC POMCP-TS-CR** | [ruflab/StacSettlers](https://github.com/ruflab/StacSettlers) `c9e3b66` (Dobre & Lascarides), GPLv3 + MIT MCTS jar | POMCP tree search over sampled hidden hands, 10k iterations × 4 threads; tree seeded and rollouts guided by human action-type statistics; typed actions (type, then target) | STAC bridge (PR #41, under review): our brain inside STAC's Simulation; player trading off; 10 s soft cap | Smoke only; likely the strongest automated opponent |
 | STAC Stac agent | same | Rule-based with negotiation (Guhe & Lascarides 2014) | same | Smoke only |
@@ -374,7 +374,7 @@ Release 15; only the returned answer at an answerable `trade_response` can diffe
 decline world and the accept world on the seat's card-counted world, encodes both from our seat and from the
 proposer's seat, scores the four rows with the planner's own t15c net, and accepts iff `our_gain > 0` and
 `owner_gain <= our_gain` (`VALUE_MARGIN` 0, declared before any DEV game). It reads public and counted information
-only (tests/test_r15_ta_seat.py redeals hidden hands and checks the answers do not move). The seat sits behind the
+only (a redeal test at that release checked that the answers do not move). The seat sits behind the
 same non-strict `openhex-card-counting-v2` bridge as Releases 14 and 15. No release pin, pinned dependency,
 `hybrid_serving.PRIMARY` or solo default changes, and no new weights: Release 16 needs exactly Release 15's local
 exports.
@@ -517,7 +517,7 @@ Release 16. The two own disjoint decisions:
   de-duplication and end-of-turn timing are Release 16's. The rule was declared before any game (#466).
 - **Everything else** (including answers to opponents' offers, the robber, discards and dev cards) is Release 16's.
 
-tests/test_r16_vp_to_seat.py checks that the stacked seat equals `make_r16_vplace_seat` in setup and
+A test at that release checked that the stacked seat equals `make_r16_vplace_seat` in setup and
 `make_r16_vh_to_seat` after it, that it is deterministic, and that it reads no hidden information.
 tests/test_openhex_release_seat.py plays one full native game through the `--release r18` factory and checks it move for
 move against R16 + TO seats given the same setup.

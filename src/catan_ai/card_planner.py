@@ -1,7 +1,6 @@
 """Approximate public-history resource estimates for Monopoly selection."""
 from .engine import FrozenDict, Resource
 from .numeric import csum
-from .planner import ProductionRobberPlanner, WEIGHTS
 
 
 _RESOURCES = tuple(Resource)
@@ -50,7 +49,7 @@ def resource_estimates(events):
     if type(events) is not tuple and type(events) is not list:
         events = list(events)
     if not events:
-        return [{r: 0.0 for r in _RESOURCES} for _ in range(4)]
+        return [dict.fromkeys(_RESOURCES, 0.0) for _ in range(4)]
     is_tuple = type(events) is tuple
     first_id = id(events[0])
     entry = _FOLDS.get(first_id)
@@ -68,7 +67,7 @@ def resource_estimates(events):
             if is_tuple or len(events) > n_seen:
                 _FOLDS[first_id] = (events if is_tuple else tuple(events), [dict(h) for h in hands])
             return hands
-    hands = [{r: 0.0 for r in _RESOURCES} for _ in range(4)]
+    hands = [dict.fromkeys(_RESOURCES, 0.0) for _ in range(4)]
     trusted = all(type(e) is FrozenDict for e in events)
     for event in events:
         _fold(hands, event)
@@ -77,18 +76,3 @@ def resource_estimates(events):
             _FOLDS.clear()
         _FOLDS[first_id] = (events if is_tuple else tuple(events), [dict(h) for h in hands])
     return hands
-
-
-class CardPlanner(ProductionRobberPlanner):
-    needs_history = True
-
-    def choose(self, view, seat):
-        action = super().choose(view, seat)
-        if action['type'] != 'play_development' or action['card'] != 'monopoly':
-            return action
-        estimates = resource_estimates(view.events)
-        choices = [a for a in view.actions if a['type'] == 'play_development' and a['card'] == 'monopoly']
-        def value(candidate):
-            resource = Resource(candidate['resource'])
-            return WEIGHTS[resource] * sum(hand[resource] for s, hand in enumerate(estimates) if s != seat)
-        return max(choices, key=value)

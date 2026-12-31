@@ -1,22 +1,18 @@
 """Declared float32 Accelerate tiles precision for OpenHex arena configs (catan_ai.arena_tiles,
 scripts/openhex_arena.bind_tiles): non-declaring configs unchanged, declaring configs fail closed, the matched
 float64/float32 trace qualification passes and refuses as declared."""
-import sys
-from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / 'src'))
 
-from catan_ai import arena_tiles as at  # noqa: E402
-from scripts import openhex_arena as cli  # noqa: E402
-from tools.openhex.arena import AdmissionRefused  # noqa: E402
+from catan_ai import arena_tiles as at
+from scripts import openhex_arena as cli
+from tools.openhex.arena import AdmissionRefused
 
+CAND, CTL = 'planner_hybrid_158k', 'planner_pv2_tiles_va_t9'
 DECLARED = {'role': 'dev', 'tiles_dtype': 'float32', 'tiles_accel': True,
             'tiles_qualification': {'seed': 16151024, 'games': 2},
-            'matchups': [{'name': 'a', 'candidate': 'ours:cand', 'opponents': ['ours:ctl', 'plugin:x:y:z', 'ours:ctl']}]}
+            'matchups': [{'name': 'a', 'candidate': 'ours:planner_hybrid_158k', 'opponents': ['ours:planner_pv2_tiles_va_t9', 'plugin:x:y:z', 'ours:planner_pv2_tiles_va_t9']}]}
 
 
 class Net:
@@ -31,14 +27,15 @@ class Bot:
         self.setup_net = Net(*setup) if setup else None
 
 
-def same(policy, seed, games, dtype):
-    return [f'{policy}-{s}' for s in range(seed, seed + games)]
+def same(seat, seed, games, dtype):
+    return [f'{seat.policy}-{s}' for s in range(seed, seed + games)]
 
 
 @pytest.fixture
 def accel(monkeypatch):
     monkeypatch.setattr(cli, '_accel_binary', lambda: {'tiles_binary': 'x.so', 'tiles_binary_sha256': 'f' * 64})
-    monkeypatch.setattr('catan_ai.bots.make_policy', lambda name, seed: Bot())
+    monkeypatch.setattr(cli, 'build', lambda seat, seed: Bot())
+    monkeypatch.setattr(cli, 'traces', same)
 
 
 # ------------------------------------------------------------------------------------------------ unchanged
@@ -62,19 +59,19 @@ def test_make_policy_without_a_binding_builds_float64(monkeypatch):
 def test_half_declared_config_refuses(drop, accel):
     cfg = {k: v for k, v in DECLARED.items() if k != drop}
     with pytest.raises(AdmissionRefused):
-        cli.bind_tiles(cfg, environ={'CATAN_TILES_ACCEL': '1'}, trace=same)
+        cli.bind_tiles(cfg, environ={'CATAN_TILES_ACCEL': '1'})
 
 
 def test_declared_float64_or_non_dev_refuses(accel):
     for cfg in ({**DECLARED, 'tiles_dtype': 'float64'}, {**DECLARED, 'role': 'ladder'}):
         with pytest.raises(AdmissionRefused):
-            cli.bind_tiles(cfg, environ={'CATAN_TILES_ACCEL': '1'}, trace=same)
+            cli.bind_tiles(cfg, environ={'CATAN_TILES_ACCEL': '1'})
 
 
 def test_declared_config_refuses_without_the_accel_flag(accel):
     env = {}
     with pytest.raises(AdmissionRefused, match='CATAN_TILES_ACCEL'):
-        cli.bind_tiles(DECLARED, environ=env, trace=same)
+        cli.bind_tiles(DECLARED, environ=env)
     assert at.ENV not in env
 
 
@@ -91,10 +88,10 @@ def test_attest_accepts_float32_accelerate_on_both_nets():
 
 
 def test_declared_config_refuses_a_float64_seat(monkeypatch, accel):
-    monkeypatch.setattr('catan_ai.bots.make_policy', lambda name, seed: Bot(setup=('float64', False)))
+    monkeypatch.setattr(cli, 'build', lambda seat, seed: Bot(setup=('float64', False)))
     env = {'CATAN_TILES_ACCEL': '1'}
-    with pytest.raises(AdmissionRefused, match='ours:'):
-        cli.bind_tiles(DECLARED, environ=env, trace=same)
+    with pytest.raises(AdmissionRefused, match=CAND):
+        cli.bind_tiles(DECLARED, environ=env)
     assert at.ENV not in env
 
 
@@ -115,33 +112,35 @@ def test_bound_make_policy_refuses_a_policy_without_float32_nets(monkeypatch):
 
 
 # ------------------------------------------------------------------------------------------------ qualification
-def test_qualification_passes_on_identical_traces_and_binds(accel):
+def test_qualification_passes_on_identical_traces_and_binds(accel, monkeypatch):
     env = {'CATAN_TILES_ACCEL': '1'}
     calls = []
 
-    def trace(policy, seed, games, dtype):
-        calls.append((policy, dtype))
-        return same(policy, seed, games, dtype)
+    def trace(seat, seed, games, dtype):
+        calls.append((seat.policy, dtype))
+        return same(seat, seed, games, dtype)
 
-    record = cli.bind_tiles(DECLARED, environ=env, trace=trace)
+    monkeypatch.setattr(cli, 'traces', trace)
+    record = cli.bind_tiles(DECLARED, environ=env)
     assert env[at.ENV] == 'float32'
-    assert sorted(calls) == sorted([(p, d) for p in ('cand', 'ctl') for d in ('float64', 'float32')])
+    assert sorted(calls) == sorted([(p, d) for p in (CAND, CTL) for d in ('float64', 'float32')])
     assert record['tiles_dtype'] == 'float32' and record['tiles_accel'] is True
-    assert set(record['qualification']) == {'cand', 'ctl'}
+    assert set(record['qualification']) == {CAND, CTL}
     assert all(q['pass'] and q['float64_sha256'] == q['float32_sha256'] for q in record['qualification'].values())
-    assert record['identities'] == {'cand': at.ACCEL_IDENTITY, 'ctl': at.ACCEL_IDENTITY}
+    assert record['identities'] == {CAND: at.ACCEL_IDENTITY, CTL: at.ACCEL_IDENTITY}
     assert record['tiles_binary_sha256'] == 'f' * 64
 
 
-def test_qualification_refuses_on_any_differing_trace(accel):
+def test_qualification_refuses_on_any_differing_trace(accel, monkeypatch):
     env = {'CATAN_TILES_ACCEL': '1'}
 
-    def trace(policy, seed, games, dtype):
-        out = same(policy, seed, games, dtype)
-        if policy == 'ctl' and dtype == 'float32':
+    def trace(seat, seed, games, dtype):
+        out = same(seat, seed, games, dtype)
+        if seat.policy == CTL and dtype == 'float32':
             out[1] += 'x'
         return out
 
+    monkeypatch.setattr(cli, 'traces', trace)
     with pytest.raises(AdmissionRefused, match='16151025'):
-        cli.bind_tiles(DECLARED, environ=env, trace=trace)
+        cli.bind_tiles(DECLARED, environ=env)
     assert at.ENV not in env

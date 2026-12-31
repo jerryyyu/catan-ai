@@ -1,11 +1,8 @@
 import subprocess
-import sys
-from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-import check_seed_blocks as seeds  # noqa: E402
+from scripts import check_seed_blocks as seeds
 
 
 @pytest.mark.parametrize('algorithm', ['sha1', 'sha256'])

@@ -44,7 +44,7 @@ import subprocess
 import sys
 import time
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -292,7 +292,7 @@ def run(config_path: Path, out: Path) -> int:
         raise ShardRefused(f'shard ports busy now: {busy}')
     out.parent.mkdir(parents=True, exist_ok=True)
     out.mkdir(exist_ok=False)
-    stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+    stamp = datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')
     paths = []
     for k, cfg in enumerate(configs):
         p = out / f'shard-{k}.config.json'

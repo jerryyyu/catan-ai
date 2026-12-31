@@ -1,7 +1,6 @@
 """Actor-observation features for both T13 encoders. Torch-free."""
 
 from .engine import RESOURCES
-from .unified_history import history_ids
 
 
 HEXES, VERTICES, EDGES, PLAYERS = 19, 54, 72, 4
@@ -19,7 +18,6 @@ CARDS = ('knight', 'road_building', 'monopoly', 'year_of_plenty', 'victory_point
 PHASES = ('setup_settlement', 'setup_road', 'roll', 'actions', 'trade_response',
           'free_roads', 'discard', 'steal', 'robber')
 RESOURCE_ID = {resource.value: index + 1 for index, resource in enumerate(RESOURCES)}
-DETERMINISTIC_PLAN_ACTIONS = frozenset({'build_settlement', 'build_city', 'build_road', 'bank_trade'})
 
 
 def topology(board):
@@ -109,11 +107,3 @@ def legal_action_features(view):
         card = 1 + CARDS.index(action['card']) if 'card' in action else 0
         features.append((node, ACTION_TYPES.index(kind), first, second, card))
     return features
-
-
-def decision_inputs(view, public_events):
-    return {
-        'graph': graph_features(view),
-        'history': history_ids(public_events, view.seat),
-        'actions': legal_action_features(view),
-    }

@@ -149,7 +149,7 @@ def intervals(tree=None):
 # every interval it declares lies inside an interval of that source. Every other overlap, an unmarked or mislabelled one
 # included, still counts.
 REPLAY_KIND = 'control-bank-replay'
-REPLAY_DECLARATION_KIND = 'openhex-control-bank-pilot'   # scripts/control_bank.replay
+REPLAY_DECLARATION_KIND = 'openhex-control-bank-pilot'
 
 
 def replay_source(config):

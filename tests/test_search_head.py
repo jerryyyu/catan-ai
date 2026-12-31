@@ -9,7 +9,6 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
 np = pytest.importorskip('numpy')
 DECL = json.loads((ROOT / 'experiments' / 'value-arms.json').read_text())
 
@@ -45,7 +44,7 @@ CASES = [
 
 @pytest.mark.parametrize('temperature', [1.0, 0.25])
 def test_targets_prefer_teacher_then_search_softmax_then_chosen(temperature):
-    import search_head as sh
+    from scripts import search_head as sh
     m = sh.build_menus(_arrays(CASES), temperature)
     assert list(m.game) == [7] * 4 and m.stats['kept'] == 4 and m.stats['dropped'] == {'single_first_move': 1, 'plan_without_rows': 1,
                                                             'no_target': 0}
@@ -75,7 +74,7 @@ def test_targets_prefer_teacher_then_search_softmax_then_chosen(temperature):
 
 
 def test_missing_rows_only_ignored_for_excluded_teacher():
-    import search_head as sh
+    from scripts import search_head as sh
     searched = [(0, INF, -1., True, False, 1), (1, 0., -1., False, False, 1)]
     # A finite teacher has zero target mass here but still needs rows.
     # A NaN teacher triggers chosen fallback and is excluded before the row check.
@@ -88,7 +87,7 @@ def test_missing_rows_only_ignored_for_excluded_teacher():
 
 
 def test_malformed_search_arrays_refuse():
-    import search_head as sh
+    from scripts import search_head as sh
     a = _arrays(CASES[:1])
     two = {**a, 'p_chosen': np.ones_like(a['p_chosen'])}
     with pytest.raises(ValueError, match='exactly one chosen'):
@@ -107,7 +106,7 @@ def test_malformed_search_arrays_refuse():
 
 
 def _roots(tmp):
-    import stream_synth
+    from tests import stream_synth
     dirs, decl = stream_synth.write_root(tmp / 'runs', 'gen', train_games=12, test_games=6, shard_games=3,
                                          rows_per_game=8, hosts=('ultra', 'mini'), seed=3, lo=5000,
                                          search={'decisions_per_game': 5, 'plans_per_decision': 5, 'teacher_share': .3})
@@ -115,7 +114,7 @@ def _roots(tmp):
 
 
 def test_search_shard_checks_partial_final_batch(tmp_path, monkeypatch):
-    import search_head as sh
+    from scripts import search_head as sh
     dirs, _ = _roots(tmp_path)
     root = sh.SearchRoot(list(dirs))
     key = i, stem = root.shards('train')[0]
@@ -146,7 +145,7 @@ def test_search_shard_checks_partial_final_batch(tmp_path, monkeypatch):
 
 
 def test_search_shard_tampering_and_format_refuse(tmp_path):
-    import search_head as sh
+    from scripts import search_head as sh
     dirs, _ = _roots(tmp_path)
     root = sh.SearchRoot(list(dirs))
     keys = root.shards('train')
@@ -170,9 +169,9 @@ def test_search_shard_tampering_and_format_refuse(tmp_path):
 def test_train_on_frozen_trunk_then_gate(tmp_path, held, monkeypatch):
     # Preserve the original whole-shard case and exercise a mixed final shard.
     pytest.importorskip('torch')
-    import row_stream as rs
-    import search_head as sh
-    import value_arms as va
+    from scripts import row_stream as rs
+    from scripts import search_head as sh
+    from scripts import value_arms as va
     dirs, decl = _roots(tmp_path)
     cfg = json.loads(json.dumps(DECL))
     cfg['roots'] = {'gen': {'shards': [str(d) for d in dirs], 'declaration': str(decl)}}
@@ -281,8 +280,8 @@ def test_loop_entry_points_expose_the_required_flags():
 def test_a_smoke_trunk_makes_a_smoke_head_and_gate(tmp_path):
     """Codex HOLD @e33d015 item 1: a smoke value run (--epochs) must not yield a full head or an eligible gate."""
     pytest.importorskip('torch')
-    import search_head as sh
-    import value_arms as va
+    from scripts import search_head as sh
+    from scripts import value_arms as va
     dirs, decl = _roots(tmp_path)
     cfg = json.loads(json.dumps(DECL))
     cfg['roots'] = {'gen': {'shards': [str(d) for d in dirs], 'declaration': str(decl)}}
@@ -311,7 +310,7 @@ def test_a_smoke_trunk_makes_a_smoke_head_and_gate(tmp_path):
 def test_a_duplicated_host_directory_or_overlapping_roots_refuse(tmp_path):
     """Codex HOLD @e33d015 item 3: a copy of a host slice under another path must not count twice."""
     import shutil
-    import search_head as sh
+    from scripts import search_head as sh
     dirs, _ = _roots(tmp_path)
     copy = tmp_path / 'runs' / 'gen-ultra-copy'
     shutil.copytree(dirs[0], copy)
@@ -331,7 +330,7 @@ def test_gate_agreement_ignores_teacher_plans_even_within_groups(teacher_move):
     """Codex board issuecomment-7838818598: a teacher plan (a new first move, or one sharing a searched move's group)
     must not change the head's paired search pick; it still enters training targets and the teacher diagnostic."""
     torch = pytest.importorskip('torch')
-    import search_head as sh
+    from scripts import search_head as sh
     searched = [(0, 1., -.1, True, False, 1), (1, 0., -2., False, False, 1)]
     for plans, head_hit in ((searched, True), (searched + [(teacher_move, 2., NAN, False, True, 1)], True)):
         arrays = _arrays([plans])
@@ -356,9 +355,9 @@ def test_gate_agreement_ignores_teacher_plans_even_within_groups(teacher_move):
 @pytest.mark.parametrize('native', [False, True])
 def test_compact_v3_workers_preserve_used_bytes(tmp_path, device, native, monkeypatch):
     torch = pytest.importorskip('torch')
-    import search_head as sh
-    import stream_synth
-    import tiles_v3
+    from scripts import search_head as sh
+    from tests import stream_synth
+    from scripts import tiles_v3
     if device == 'mps' and not torch.backends.mps.is_available():
         pytest.skip('MPS unavailable')
 

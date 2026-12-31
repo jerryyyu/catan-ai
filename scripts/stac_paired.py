@@ -29,8 +29,9 @@ from pathlib import Path
 import statistics
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import stac_match as sm  # noqa: E402
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
+from scripts import stac_match as sm
 
 COMPAT = (('stac', 'seed'), ('stac', 'patch_sha256'), ('stac', 'player_trading'), ('config', 'blocks'),
           ('config', 'agents'), ('config', 'seed'), ('games_requested',))

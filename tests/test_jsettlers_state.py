@@ -1,19 +1,17 @@
 """Recorded JSettlers bot-side snapshots -> engine Observation, and the hidden-information boundary."""
 import copy
 import json
-import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'tools' / 'jsettlers'))
 
-from catan_ai.card_planner import resource_estimates  # noqa: E402
-from catan_ai.engine import RESOURCES  # noqa: E402
-from jsbridge.board import CODE_RESOURCE  # noqa: E402
-from jsbridge.decide import legal_mismatches  # noqa: E402
-from jsbridge.state import (OPPONENT_KEYS, SnapshotError, check_hidden_boundary,  # noqa: E402
+from catan_ai.card_planner import resource_estimates
+from catan_ai.engine import RESOURCES
+from jsbridge.board import CODE_RESOURCE
+from jsbridge.decide import legal_mismatches
+from jsbridge.state import (OPPONENT_KEYS, SnapshotError, check_hidden_boundary,
                             reconstruct)
 
 RECORDS = [json.loads(line) for line in

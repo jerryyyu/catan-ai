@@ -31,10 +31,10 @@ import time
 from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
-import check_seed_blocks  # noqa: E402
-import prepare_screen_clone  # noqa: E402
-import run_step  # noqa: E402
+sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
+from scripts import check_seed_blocks
+from scripts import prepare_screen_clone
+from scripts import run_step
 
 REPO = 'jerryyyu/catan-ai'
 ET = ZoneInfo('America/New_York')
@@ -382,7 +382,7 @@ class Launch:
                 detail = getattr(self, 'g_' + name.replace('-', '_'))()
             except GuardError as error:
                 raise GuardError(f'{name}: {error}') from error
-            except Exception as error:  # noqa: BLE001 - any unexpected failure is a refusal, never a pass
+            except Exception as error:
                 raise GuardError(f'{name}: unexpected {type(error).__name__}: {error}') from error
             self.log(f'  guard {name}: ok ({detail})')
             done.append(name)
@@ -561,9 +561,6 @@ def parser():
 
 
 def main(argv=None) -> int:
-    if sys.version_info < (3, 11):
-        print('screen_launch: REFUSED: needs Python >= 3.11 (run it with uv run python)', file=sys.stderr)
-        return 1
     args = parser().parse_args(argv)
     try:
         if args.command == 'guards':

@@ -3,14 +3,14 @@ afterstate rows exactly as the value net received them, the search's score terms
 
 Read-only hooks. ``install(bot)`` wraps five methods of one planner instance (instance attributes only; the class,
 its weights and every pinned file are untouched): ``choose`` (opens and closes a capture), ``_pick`` (the ranked
-``fixed=True`` picker), ``_score_sequences`` (the plan scoring call that feeds it, with a spy on ``_logits``),
+picker), ``_score_sequences`` (the plan scoring call that feeds it, with a spy on ``_logits``),
 ``_score_steals`` (the base world of steal plans) and ``_argmax`` (the plain and road-biased picks and the prior in
 force). The hooks only observe: they return the wrapped call's own result, never call the planner's RNG, and replay
 steal prefixes on ``clone(copy_rng=True)`` copies only. Recorded and unrecorded games on the same seeds play
-byte-identical action traces (tests/test_search_record.py). It works for any ``joint_rank.RankedPlanner`` seat:
+byte-identical action traces (tests/test_search_record.py). It works for any ``joint_rank.ServingPlanner`` seat:
 encoder-v2 seats, encoder-v3 seats (``tiles_value_v3.bind_planner``: rows are the v2 rows the planner scores; the
 decision's v3 context ``net.rows.ctx`` is recorded so ``encoding_v3.extend(x, ctx)`` rebuilds the v3 rows exactly)
-and the lazy picker (``vpto_perf_picker.LazyPicker``; see below).
+and the lazy picker (``joint_rank.ServingPlanner``; see below).
 
 Fail closed. Every recorded plan's score is recomputed from the spied logits and the reconstructed row weights and
 must equal the planner's own value bit for bit; the recorded selection must equal the served pick. A mismatch raises
@@ -268,7 +268,7 @@ def install(bot, *, prior_fill=0.0, contested_only=True, root_row=True, offers=T
     ``teacher``: None or {'kind': 'wide_beam', 'fraction', 'width', 'depth', 'full_menu'}: on a seeded fraction of
     picks, an off-path wider candidate set (and every legal first move) scored by the same value net (``raw``)."""
     if not (hasattr(bot, 'ranking') and all(callable(getattr(bot, m, None)) for m in HOOKED)):
-        raise TypeError(f'search recording needs a joint_rank.RankedPlanner seat, not {type(bot).__name__}')
+        raise TypeError(f'search recording needs a joint_rank.ServingPlanner seat, not {type(bot).__name__}')
     if teacher is not None and teacher.get('kind') not in TEACHERS:
         raise ValueError(f'teacher kind {teacher.get("kind")!r} is not available (have {TEACHERS})')
     state = {'cap': None, 'k': 0}
@@ -300,14 +300,14 @@ def install(bot, *, prior_fill=0.0, contested_only=True, root_row=True, offers=T
             state['k'] += 1
         return action
 
-    def rec_pick(view, seat, fixed=True):
+    def rec_pick(view, seat):
         cap = state['cap']
-        if cap is None or not fixed or not getattr(bot, 'ranking', False) or cap['pick'] is not None:
-            return pick_fn(view, seat, fixed)
+        if cap is None or not getattr(bot, 'ranking', False) or cap['pick'] is not None:
+            return pick_fn(view, seat)
         cap['pick'] = cur = {'view': view, 'seat': seat, 'scorings': [], 'argmax': [], 'late_prior': None,
                              'ctx': _context(bot), 'fill': draw(view, seat, 'prior', prior_fill)}
         try:
-            pick = pick_fn(view, seat, fixed)
+            pick = pick_fn(view, seat)
         finally:
             cap['pick'] = None
         if cur['argmax']:
@@ -504,7 +504,7 @@ def install(bot, *, prior_fill=0.0, contested_only=True, root_row=True, offers=T
                   'overridden': override is not None, 'override_reason': override,
                   'prior_source': source, 'prior_agrees': agrees, 'contested': contested, 'root_row': root,
                   'teacher': taught, 'encoder': 'v2' if ctx is None else 'v3', 'v3_context': ctx,
-                  'value_arm': getattr(bot, 'VALUE_ARM', None), 'picks': n_picks}
+                  'value_arm': getattr(bot, 'ARM', None), 'picks': n_picks}
         out_rows = None
         if xs:
             import numpy as np
@@ -543,13 +543,8 @@ def _context(bot):
 # ------------------------------------------------------------------------------------------------ arena seat
 def seat(*, client, color, seed, arg):
     """Arena plugin: the declared seat ``arg`` (a plugin spec) with every per-game planner recorded (``install``)."""
-    import importlib
-    from tools.openhex.arena import parse_seat
-    spec = parse_seat(arg)
-    if spec['kind'] != 'plugin':
-        raise ValueError(f'{arg}: search recording wraps plugin specs only')
-    factory = getattr(importlib.import_module(spec['module']), spec['factory'])
-    driver = factory(client=client, color=color, seed=seed, arg=spec['arg'])
+    from tools.openhex.arena import plugin_participant
+    driver = plugin_participant(arg, client=client, color=color, seed=seed)
     bridge = driver.bridge
     if getattr(bridge, 'factory', None) is None or bridge.policies:
         raise ValueError('search recording needs a factory bridge with no policy built yet')

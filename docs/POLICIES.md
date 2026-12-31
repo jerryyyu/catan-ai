@@ -16,6 +16,10 @@ then `planner_offer_accept` (row 7) when the tiles weights (`checkpoints/value_t
 the reason for any fallback. The three-human pilot rooms keep Tactical. **New screens compare against the served default** under the 2026-11-10 evaluation policy in
 `docs/PLAN.md` (self table of served copies plus paired seeded JSettlers; predeclared, powered bars).
 
+**Only 13 names still run** (`PolicyName` in `src/catan_ai/bots.py`): random, heuristic, tactical, the served
+fallback chain and Release 14. Every other name below is history. Its code was deleted after its result was sealed;
+to run it again, check out the revision its receipt names.
+
 This file is the list of served bots and what each one measured, plus the ideas that were screened and not taken.
 It is not a run log: receipts live under `runs/` and are indexed in [results/LADDER.md](results/LADDER.md); the
 current claims are in [CONTRACT.md](CONTRACT.md). Every AI we play with or against (our policy families, external bots) and their

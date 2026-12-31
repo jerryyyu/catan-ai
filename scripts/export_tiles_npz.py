@@ -18,7 +18,7 @@ refusal or a failed validation leaves any existing files untouched.
         --pt checkpoints/value_tiles_v1.pt --npz checkpoints/value_tiles_v1.npz \
         --meta checkpoints/value_tiles_v1.meta.json
 
-A checkpoint derived by ``scripts/tiles_margin.py win`` (trunk + win head of a tiles_margin
+A derived checkpoint (trunk + win head of a tiles_margin
 model, margin head dropped) is an ordinary ``tiles`` checkpoint plus ``derived_from``;
 the meta then carries ``derived_from`` and ``--source-run`` names its run.
 """
@@ -34,11 +34,10 @@ import zipfile
 
 import numpy as np
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / 'scripts'))
-sys.path.insert(0, str(ROOT / 'src'))
 
-from artifact_guard import publish, refuse_existing  # noqa: E402
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
+from scripts.artifact_guard import publish, refuse_existing
 
 SOURCE_RUN = 'runs/arch-bakeoff-v1 (ultra)'
 PROBE_SEED, PROBE_RANDOM, PROBE_GAME_SEED = 20261108, 64, 2690000
@@ -49,7 +48,7 @@ def sha256(path):
 
 
 def load_torch_net(torch, pt):
-    import arch_bakeoff as ab
+    from scripts import arch_bakeoff as ab
     ckpt = torch.load(pt, map_location='cpu', weights_only=False)
     if ckpt.get('arm') != 'tiles' or ckpt.get('smoke'):
         raise ValueError('not a full (non-smoke) tiles checkpoint')

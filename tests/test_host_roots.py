@@ -7,13 +7,11 @@ declarations bind and inventory both hosts as two roots, and every way of mixing
 """
 import json
 import os
-import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
 np = pytest.importorskip('numpy')
 DECL = json.loads((ROOT / 'experiments' / 'value-arms.json').read_text())
 C01_VALUE = ROOT / 'experiments' / 'loop' / 'c01' / 'loop-c01-value.json'
@@ -25,7 +23,7 @@ NAMES = ['r19_500k_ultra', 'r19_500k_mini']
 def _metadata_roots(runs):
     """Codex's offline reproduction: metadata and empty shard placeholders of both 500k host roots, sealed the way
     onpolicy_rows seals a host (config split = that host's split; host in DONE, identity and declaration)."""
-    import row_stream as rs
+    from scripts import row_stream as rs
     dirs, hashes = {}, {}
     for host, v in R19['hosts'].items():
         d = Path(runs) / f'value-data-r19-500k-{host}'
@@ -79,7 +77,7 @@ def test_c01_declares_two_pinned_host_roots_and_no_datagen():
 
 
 def test_codex_reproduction_now_binds_and_inventories_both_hosts(tmp_path):
-    import row_stream as rs
+    from scripts import row_stream as rs
     dirs, hashes = _metadata_roots(tmp_path)
     cfg = _c01(hashes)
     roots = rs.bind_roots(cfg, tmp_path, NAMES, {})
@@ -98,7 +96,7 @@ def test_codex_reproduction_now_binds_and_inventories_both_hosts(tmp_path):
 
 
 def test_the_old_single_root_and_a_merged_json_still_refuse(tmp_path):
-    import row_stream as rs
+    from scripts import row_stream as rs
     dirs, hashes = _metadata_roots(tmp_path)
     one = {'roots': {'r19_500k': {'shards': 'value-data-r19-500k-ultra', 'declaration': 'value-data-r19-500k.json'}}}
     with pytest.raises(ValueError, match='declares per-host roots'):
@@ -117,7 +115,7 @@ def test_the_old_single_root_and_a_merged_json_still_refuse(tmp_path):
 
 
 def test_a_wrong_host_split_refuses(tmp_path):
-    import row_stream as rs
+    from scripts import row_stream as rs
     dirs, _ = _metadata_roots(tmp_path)
     done = json.loads((dirs['mini'] / 'DONE.json').read_text())
     done['config']['split'] = R19['hosts']['ultra']['split']          # mini identity, ultra's blocks
@@ -131,7 +129,7 @@ def test_a_wrong_host_split_refuses(tmp_path):
 
 
 def test_swapped_host_roots_refuse(tmp_path):
-    import row_stream as rs
+    from scripts import row_stream as rs
     dirs, hashes = _metadata_roots(tmp_path)
     cfg = _c01(hashes)
     cfg['roots']['r19_500k_ultra']['shards'], cfg['roots']['r19_500k_mini']['shards'] = \
@@ -143,7 +141,7 @@ def test_swapped_host_roots_refuse(tmp_path):
 
 
 def test_a_tampered_or_unpinned_done_refuses(tmp_path):
-    import row_stream as rs
+    from scripts import row_stream as rs
     dirs, hashes = _metadata_roots(tmp_path)
     cfg = _c01(hashes)
     done = json.loads((dirs['ultra'] / 'DONE.json').read_text())
@@ -164,8 +162,8 @@ def test_a_tampered_or_unpinned_done_refuses(tmp_path):
 
 
 def test_a_duplicate_stem_within_one_root_refuses_but_not_across_roots(tmp_path):
-    import row_stream as rs
-    import search_head as sh
+    from scripts import row_stream as rs
+    from scripts import search_head as sh
     dirs, hashes = _metadata_roots(tmp_path)
     with pytest.raises(ValueError, match='appears in two slices'):   # Codex's repro: both hosts as one root
         rs.Root('r19_500k', list(dirs.values()), {}, '', 'MERGED.json', True).inventory('train')
@@ -184,8 +182,8 @@ def test_a_duplicate_stem_within_one_root_refuses_but_not_across_roots(tmp_path)
 
 
 def test_overlapping_seeds_or_an_aliased_root_refuse(tmp_path):
-    import row_stream as rs
-    import stream_synth
+    from scripts import row_stream as rs
+    from tests import stream_synth
     dirs, decl = stream_synth.write_host_roots(tmp_path / 'runs', 'gen', hosts={'ultra': (6, 3), 'mini': (3, 3)},
                                                shard_games=3, rows_per_game=4, seed=1, lo=5000)
     other, odecl = stream_synth.write_root(tmp_path / 'runs', 'other', train_games=6, test_games=3, shard_games=3,
@@ -210,10 +208,10 @@ def test_overlapping_seeds_or_an_aliased_root_refuse(tmp_path):
 
 def test_value_stream_and_search_head_train_on_two_host_roots(tmp_path):
     pytest.importorskip('torch')
-    import row_stream as rs
-    import search_head as sh
-    import stream_synth
-    import value_arms as va
+    from scripts import row_stream as rs
+    from scripts import search_head as sh
+    from tests import stream_synth
+    from scripts import value_arms as va
     dirs, decl = stream_synth.write_host_roots(
         tmp_path / 'runs', 'gen', hosts={'ultra': (12, 6), 'mini': (6, 3)}, shard_games=3, rows_per_game=8, seed=3,
         lo=5000, search={'decisions_per_game': 5, 'plans_per_decision': 5, 'teacher_share': .3})
@@ -252,7 +250,7 @@ def test_value_stream_and_search_head_train_on_two_host_roots(tmp_path):
 def _earlier_roots(runs, cfg, names):
     """Codex HOLD @3556ad97 repro: metadata of every non-host root of the arm, sealed with only its declared splits
     (t14a_v3 and catanrl_all_v3 are train-only)."""
-    import row_stream as rs
+    from scripts import row_stream as rs
     for name in names:
         spec = cfg['roots'][name]
         if 'host' in spec:
@@ -267,7 +265,7 @@ def _earlier_roots(runs, cfg, names):
 
 
 def test_the_full_c01_arm_binds_including_train_only_roots(tmp_path):
-    import row_stream as rs
+    from scripts import row_stream as rs
     _, hashes = _metadata_roots(tmp_path)
     cfg = _c01(hashes)
     names = rs.arm_roots(cfg, cfg['arms']['loop_c01_value'])
@@ -284,7 +282,7 @@ def test_the_full_c01_arm_binds_including_train_only_roots(tmp_path):
 
 
 def test_train_is_required_and_overlap_checks_cover_every_declared_split(tmp_path):
-    import row_stream as rs
+    from scripts import row_stream as rs
     _, hashes = _metadata_roots(tmp_path)
     cfg = _c01(hashes)
     names = rs.arm_roots(cfg, cfg['arms']['loop_c01_value'])

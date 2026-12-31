@@ -18,6 +18,7 @@ Build once (or automatically into ``DEFAULT_BUILD`` on first use):
 """
 from __future__ import annotations
 
+import contextlib
 import argparse
 from contextlib import contextmanager
 import ctypes
@@ -529,10 +530,8 @@ class TilesV3AccelNet:
         handle = getattr(self, '_handle', None)
         if handle:
             self._handle = None
-            try:
+            with contextlib.suppress(Exception):   # interpreter shutdown
                 self._lib.v3_engine_destroy_f64(handle)
-            except Exception:
-                pass
 
     def __deepcopy__(self, memo):
         return self
@@ -550,7 +549,7 @@ class TilesV3AccelNet:
         meta: dict | None = None,
         static_tile_cache: bool = True,
         build_dir: Path = DEFAULT_BUILD,
-    ) -> 'TilesV3AccelNet':
+    ) -> TilesV3AccelNet:
         toks = v3_token_index() if tokens is None else tokens
         if embed is None:
             types = np.asarray([0] * N_TILES + [1] * N_PLAYERS + [2])
@@ -569,7 +568,7 @@ class TilesV3AccelNet:
         *,
         static_tile_cache: bool = True,
         build_dir: Path = DEFAULT_BUILD,
-    ) -> 'TilesV3AccelNet':
+    ) -> TilesV3AccelNet:
         """Build a native float64 ``TilesV3AccelNet`` from an already-loaded float64 ``TilesValueNetV3``."""
         if getattr(net, 'meta', {}).get('encoder') != 'v3':
             raise ValueError('from_tiles_net requires an encoder-v3 TilesValueNetV3')
@@ -596,7 +595,7 @@ class TilesV3AccelNet:
         expected_sha256: str | None = None,
         static_tile_cache: bool = True,
         build_dir: Path = DEFAULT_BUILD,
-    ) -> 'TilesV3AccelNet':
+    ) -> TilesV3AccelNet:
         """Load, SHA-256-verify, and parity-check an exported encoder-v3 ``.npz`` + ``.meta.json`` in float64."""
         stem_str = str(Path(stem).resolve())
         meta_raw = Path(f'{stem_str}.meta.json').read_bytes()

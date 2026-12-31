@@ -66,7 +66,7 @@ class Seats:
 
 
 def _hand(codes: dict) -> dict[Resource, int]:
-    hand = {r: 0 for r in RESOURCES}
+    hand = dict.fromkeys(RESOURCES, 0)
     for code, n in (codes or {}).items():
         hand[CODE_RESOURCE[int(code)]] += int(n)
     return hand

@@ -1,9 +1,13 @@
 from copy import deepcopy
 from dataclasses import replace
 
+import pytest
+
 from catan_ai.bots import make_policy
 from catan_ai.engine import Game, Resource
 from catan_ai.observation import Observation, PlayerView
+
+pytestmark = pytest.mark.usefixtures('fitted')
 
 
 def api_reference(game, seat):
@@ -46,6 +50,6 @@ def test_history_opt_out_is_explicit_and_changes_no_other_information():
     full = Observation.from_game(game, 0)
     assert full.events
     assert Observation.for_policy(game, 0, object()) == full
-    assert Observation.for_policy(game, 0, make_policy('mc_mean', 4)) == full
-    for name in ('heuristic', 'tactical', 'random', 'strategic'):
+    assert Observation.for_policy(game, 0, make_policy('planner_offer_accept', 4)) == full
+    for name in ('heuristic', 'tactical', 'random'):
         assert Observation.for_policy(game, 0, make_policy(name, 4)) == replace(full, events=())

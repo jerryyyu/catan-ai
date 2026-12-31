@@ -3,7 +3,6 @@ from copy import deepcopy
 import json
 from pathlib import Path
 import shutil
-import sys
 
 import pytest
 
@@ -15,8 +14,7 @@ from catan_ai.experiments import source_files
 from catan_ai import tiles_value as tv
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / 'scripts'))
-import jsettlers_smoke as smoke  # noqa: E402
+from scripts import jsettlers_smoke as smoke
 
 
 def _midgame(seed=777):

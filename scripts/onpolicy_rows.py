@@ -49,9 +49,9 @@ import time
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
-for _p in (ROOT, ROOT / 'src', ROOT / 'scripts'):
-    if str(_p) not in sys.path:
-        sys.path.insert(0, str(_p))
+sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
+
+
 
 PRODUCER = 'scripts/onpolicy_rows.py'
 DONE_KIND = 'onpolicy-arena-value-shards-v1'
@@ -117,7 +117,7 @@ def load_config(path, *, smoke_seat=None, host=None):
     elif host is not None:
         raise Refused('this declaration has no hosts block; --host is not allowed')
     from tools.openhex.arena import parse_seat
-    if parse_seat(cfg['seats']['gs'])['module'] == GS_ACCEL:
+    if parse_seat(cfg['seats']['gs']).module == GS_ACCEL:
         accel_pins(cfg)   # a declared accel GoodSettler is a qualified build, or nothing loads
     rec = cfg.get('search_record')
     if rec is not None:
@@ -254,10 +254,10 @@ def play(task):
 
 def view_context_planners():
     """perf.view_context (#580), scoped to one game: every planner the record seat factory builds
-    (``vpto_perf_record_priors.make_record_planner``, looked up at call time by its per-game factory) gets
+    (``vpto_perf_v3.make_record_planner``, looked up at call time by its per-game factory) gets
     ``vpto_perf_view_context.install(net, verify=False)`` on its fresh v3 serving net. Codex's modules are unchanged."""
     from unittest.mock import patch
-    from scripts import vpto_perf_record_priors as rp
+    from scripts import vpto_perf_v3 as rp
     from scripts.vpto_perf_view_context import install
     original = rp.make_record_planner
 
@@ -269,8 +269,8 @@ def view_context_planners():
 
 
 def _play(task):
-    from arena_value_rows import replay_from_table
-    from catanrl_value_rows import game_rows, policy_world
+    from scripts.arena_value_rows import replay_from_table
+    from scripts.catanrl_value_rows import game_rows, policy_world
     from tools.openhex.arena import play_game
     seed, index, cfg = task
     if 'w' not in _WORLD:
@@ -494,7 +494,7 @@ def write_search(out, split, number, results, level):
 def write_value_shard(np, out, split, number, block, results, extra):
     """``openhex_replay_rows.write_shard`` (compressed, same arrays, same sidecar; that file is a hash-pinned serving
     dependency and stays untouched) with the ``EXTRA_COLUMNS`` merged in (``leaf`` replaces the NaN column)."""
-    from train_value_v2 import file_sha256, shard_stats
+    from scripts.train_value_v2 import file_sha256, shard_stats
     rows = [(r['index'], row) for r in results for row in r['rows']]
     ids = bot_ids()
     arrays = {'x': np.asarray([row[3] for _, row in rows], dtype=np.float16).reshape(len(rows), -1),
@@ -524,7 +524,7 @@ def write_complete_shard(out, split, number, seeds, results, session, cfg=None):
     """npz + sidecar (openhex_replay_rows.write_shard), games + replays (``write_games``), the search recording
     when declared (``write_search``), then ok."""
     import numpy as np
-    from openhex_replay_rows import write_shard
+    from scripts.openhex_replay_rows import write_shard
     cfg = cfg or {}
     with_cols = [r['columns'] for r in results if r.get('columns') is not None and r['rows']]
     extra = ({k: np.concatenate([c[k] for c in with_cols]) for k in EXTRA_COLUMNS} if with_cols else None)
@@ -589,7 +589,7 @@ def totals(recs):
 # ------------------------------------------------------------------------------------------------- session
 def bind_ours_tiles(cfg):
     """The generator seat's float32 Accelerate binding through the arena's own matched control (``bind_tiles``). With
-    ``perf.view_context`` the qualification traces (``vpto_perf_record_priors.traces``, float64 vs float32) build the
+    ``perf.view_context`` the qualification traces (``seats.traces``, float64 vs float32) build the
     same rotated planners the workers play (``view_context_planners``, restored on exit or failure)."""
     import contextlib
     from scripts.openhex_arena import TILES_FIELDS, bind_tiles
@@ -602,7 +602,7 @@ def bind_ours_tiles(cfg):
 def external_identity(cfg):
     from tools.openhex import catanrl
     from tools.openhex.arena import parse_seat
-    arg = parse_seat(cfg['seats']['catanrl'])['arg']
+    arg = parse_seat(cfg['seats']['catanrl']).arg
     probed = catanrl.probe(arg)
     if catanrl.identity(ROOT / 'runs/external/catanrl', arg) != probed:
         raise Refused('catanrl identity differs from its probe')
@@ -633,7 +633,7 @@ def goodsettler_identity(cfg=None):
     included) and before every shard's publication (``verify_session``), so an unqualified rebuild never plays."""
     import importlib
     from tools.openhex.arena import parse_seat
-    module = parse_seat(cfg['seats']['gs'])['module'] if cfg else 'tools.openhex.goodsettler'
+    module = parse_seat(cfg['seats']['gs']).module if cfg else 'tools.openhex.goodsettler'
     if module not in GS_BACKENDS:
         raise Refused(f'unknown GoodSettler backend {module}')
     ident = dict(importlib.import_module(module).runtime(os.getpid()).identity)
@@ -664,7 +664,7 @@ def verify_session(cfg, ident, out, sid):
 def weights_identity(cfg):
     """sha256 of the generator seat's value export (npz + meta) and the u158 prior it loads."""
     from tools.openhex.arena import parse_seat
-    stem = parse_seat(cfg['seats']['ours'])['arg']
+    stem = parse_seat(cfg['seats']['ours']).arg
     return {p: file_sha(ROOT / p) for p in (f'{stem}.npz', f'{stem}.meta.json', 'checkpoints/u158.npz')}
 
 
@@ -685,7 +685,7 @@ def session_identity(cfg, config_path, *, smoke):
 
 
 def run(cfg, config_path, out, workers, *, max_shards=None, hours=None, smoke=False, log=print):
-    from artifact_guard import producer_provenance
+    from scripts.artifact_guard import producer_provenance
     out = Path(out)
     if (out / 'DONE.json').exists():   # final only if valid AND the seal of this very workload
         done = check_seal(out, cfg, config_path)
@@ -816,7 +816,7 @@ def play_shard(pool, tasks, out, poll=2.0):
 
 
 def seal(cfg, out, plan, recs, ident, provenance):
-    from train_value_v2 import DATA_KEYS   # value_arms.check_roots compares these with the declaration
+    from scripts.train_value_v2 import DATA_KEYS   # value_arms.check_roots compares these with the declaration
     ordered = [recs[stem_of(out, s, n).name] for s, n, *_ in plan]
     counts, rows, lineups = totals(ordered)
     written = {f'{r["split"]}-{r["number"]:04d}': r['sha256']['npz'] for r in ordered}

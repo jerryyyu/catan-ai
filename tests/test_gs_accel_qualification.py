@@ -13,17 +13,14 @@ import json
 from math import comb
 from pathlib import Path
 from statistics import NormalDist
-import sys
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / 'src'))
 
-from scripts import gs_accel_qualify as q  # noqa: E402
-from scripts import openhex_arena as cli  # noqa: E402
-from tools.openhex.arena import AdmissionRefused, PairingRefused, parse_seat  # noqa: E402
+from scripts import gs_accel_qualify as q
+from scripts import openhex_arena as cli
+from tools.openhex.arena import Plugin, AdmissionRefused, PairingRefused, parse_seat
 
 QCFG = ROOT / 'experiments' / 'gs-accel-qualification.json'
 ECFG = ROOT / 'experiments' / 'gs-accel-equivalence.json'
@@ -64,8 +61,7 @@ def _screen(cfg=None):
 
 # ------------------------------------------------------------------------------------------- spec parsing
 def test_accel_spec_parses_as_its_own_seat():
-    assert parse_seat(ACCEL) == {'kind': 'plugin', 'module': 'tools.openhex.goodsettler_accel', 'factory': 'make',
-                                 'arg': 'uniform'}
+    assert parse_seat(ACCEL) == Plugin('tools.openhex.goodsettler_accel', 'make', 'uniform')
     cfg = _ecfg()
     assert cli._goodsettler_accel_seats(cfg) == [ACCEL]
     assert cli._goodsettler_seats(cfg) == [STOCK]   # the PyTorch prefix never captures the accel module
@@ -183,7 +179,7 @@ def test_an_altered_copy_of_the_equivalence_declaration_is_refused(monkeypatch, 
     alter(cfg)
     assert cfg['name'] == 'gs-accel-equivalence' and cfg['goodsettler_accel_runtime']['purpose'] == 'qualification'
     with pytest.raises(AdmissionRefused, match='canonical equivalence declaration'):
-        cli.admit_goodsettler_accel(cfg, qualified=lambda: {})
+        cli.admit_goodsettler_accel(cfg, qualified=dict)
     from tools.openhex import goodsettler
     monkeypatch.setattr(goodsettler, 'runtime', lambda pid: type('W', (), {'identity': STOCK_IDENT})())
     monkeypatch.setattr(cli, 'bind_tiles', lambda config: None)
@@ -367,7 +363,7 @@ def _tost(tmp_path, accel_wins, stock_wins, seeds=200):
 
 def test_tost_passes_identical_tables_and_fails_a_shifted_one(tmp_path, monkeypatch):
     monkeypatch.setattr(q, 'ROOT', Path('/'))
-    base = lambda s, r: (s * 7 + r) % 7 == 0   # noqa: E731
+    base = lambda s, r: (s * 7 + r) % 7 == 0
     qc, receipts = _tost(tmp_path, base, base)
     small = q.equivalence(qc, receipts)
     # 200 seeds: se = .10 / sqrt(200) = .00707, CI half-width .0116 > .01: the floor fails identical tables
@@ -376,7 +372,7 @@ def test_tost_passes_identical_tables_and_fails_a_shifted_one(tmp_path, monkeypa
     qc, receipts = _tost(tmp_path, base, base, seeds=1024)
     ok = q.equivalence(qc, receipts)
     assert ok['verdict'] == 'PASS' and ok['tost_ci'] == [-0.00514, 0.00514]
-    shifted = lambda s, r: base(s, r) or (s % 10 == 0 and r == 1)   # noqa: E731
+    shifted = lambda s, r: base(s, r) or (s % 10 == 0 and r == 1)
     qc, receipts = _tost(tmp_path, shifted, base, seeds=1024)
     res = q.equivalence(qc, receipts)
     assert res['point'] > 0.02 and res['verdict'] == 'FAIL' and res['checks']['upper_below_margin'] is False
@@ -384,7 +380,7 @@ def test_tost_passes_identical_tables_and_fails_a_shifted_one(tmp_path, monkeypa
 
 def test_tost_refuses_foreign_or_drifted_receipts(tmp_path, monkeypatch):
     monkeypatch.setattr(q, 'ROOT', Path('/'))
-    base = lambda s, r: s % 5 == 0   # noqa: E731
+    base = lambda s, r: s % 5 == 0
     qc, receipts = _tost(tmp_path, base, base)
     receipts['accel']['config_sha256'] = 'f' * 64
     with pytest.raises(q.Refused, match='config sha256'):

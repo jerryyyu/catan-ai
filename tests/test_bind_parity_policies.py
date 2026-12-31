@@ -1,14 +1,12 @@
 """scripts/bind_cython_checkpoint.py parity policies: the tiles-value reference runs on t15c, not T9."""
 import json
 from pathlib import Path
-import sys
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
-import bind_cython_checkpoint as bind  # noqa: E402
-import trace_parity  # noqa: E402
+from scripts import bind_cython_checkpoint as bind
+from scripts import trace_parity
 
 T15C = 'tiles_ref:checkpoints/value-t15c'
 
@@ -49,7 +47,7 @@ def test_engine_mismatch_fails_the_bind(tmp_path, monkeypatch):
 
     def traces(engine, policies, seeds, model=None):
         game = ['0123456789abcdef', 0, 80] if engine == 'python' else ['fedcba9876543210', 0, 80]
-        return {p: {s: game for s in seeds} for p in policies}, {p: 1.0 for p in policies}
+        return {p: dict.fromkeys(seeds, game) for p in policies}, dict.fromkeys(policies, 1.0)
 
     monkeypatch.setattr(bind, 'traces', traces)
     out = tmp_path / 'bound.json'

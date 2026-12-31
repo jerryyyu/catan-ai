@@ -234,8 +234,8 @@ def context(root: Path, params: dict, plan_template: dict, phase: str, draft: bo
             raise LoopError(f'gs_backend {backend!r} not in {sorted(GS_SEATS)}')
         derived['gs_seat'] = GS_SEATS[backend]
         derived['gs_accel_runtime'] = accel_runtime(root, sc) if backend == 'accel' else None
-        if sc.get('control_bank') is not None and not (root / 'scripts' / 'control_bank.py').exists():
-            raise LoopError('control_bank requested but scripts/control_bank.py (#493) is not on this tree')
+        if sc.get('control_bank') is not None:
+            raise LoopError('screens.control_bank must be null: every screen plays its own control games')
     return {**params, 'seeds': seeds, 'derived': derived}
 
 

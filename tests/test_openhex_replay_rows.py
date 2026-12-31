@@ -9,17 +9,14 @@ import copy
 import hashlib
 import json
 import random
-import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-for p in (ROOT, ROOT / 'scripts'):
-    sys.path.insert(0, str(p))
 
-from tools.openhex.client import REFERENCE  # noqa: E402
-import openhex_replay_rows as ohr  # noqa: E402
+from tools.openhex.client import REFERENCE
+from scripts import openhex_replay_rows as ohr
 
 HAVE_REFERENCE = (REFERENCE / 'openhex' / 'engine.py').exists()
 pytestmark = pytest.mark.skipif(not HAVE_REFERENCE, reason='runs/external/openhex absent (scripts/openhex_build.py)')
@@ -175,7 +172,7 @@ def test_declaration_binds_the_reference_rule():
 
 def test_shards_are_deterministic_and_readable(tmp_path):
     np = pytest.importorskip('numpy')
-    from train_value_v2 import DATA_KEYS, shards
+    from scripts.train_value_v2 import DATA_KEYS, shards
     cfg = fixture_cfg()
     a = ohr.run(ARCHIVE, cfg, tmp_path / 'a', workers=1, log=lambda _: None)
     b = ohr.run(ARCHIVE, cfg, tmp_path / 'b', workers=2, log=lambda _: None)
@@ -199,8 +196,8 @@ def test_rows_are_produced_only_on_the_verified_engine_and_admission_binds_it(tm
     """Codex HOLD @66e1289: the converter verifies the pinned OpenHex checkout first and records it; OH1 admission
     refuses shards whose dataset digest or producing engine differs from the declaration's pin."""
     pytest.importorskip('numpy')
-    import openhex_build
-    import value_arms as va
+    from scripts import openhex_build
+    from scripts import value_arms as va
     cfg = fixture_cfg()
     done = ohr.run(ARCHIVE, cfg, tmp_path / 'ok', workers=1, log=lambda _: None)
     assert done['openhex'] == openhex_build.verify() and done['openhex']['commit'] == openhex_build.OPENHEX_COMMIT

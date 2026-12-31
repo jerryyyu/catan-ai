@@ -175,14 +175,6 @@ def stage_jsettlers(build_dir: Path, patch: dict | None = None, checkout: Path =
     return build_dir
 
 
-def build_patched_jsettlers(patch: dict, build_dir: Path, checkout: Path = CHECKOUT, pin: str = JSETTLERS_COMMIT,
-                            java_home: Path = JAVA_HOME) -> Path:
-    """Build pin + declared patch into the new private ``build_dir`` (classes, resources, Gson)."""
-    if not patch:
-        raise BuildIdentityError('no patch declared')
-    return stage_jsettlers(build_dir, patch, checkout, pin, java_home)
-
-
 def check_checkout(checkout: Path = CHECKOUT, pin: str = JSETTLERS_COMMIT) -> str:
     """The checkout must be at ``pin`` with no tracked or untracked change under src/."""
     try:

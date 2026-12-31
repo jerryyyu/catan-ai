@@ -8,19 +8,17 @@ scripts/tiles_near_tie.near_tie / judge; rule to-offer-near-tie-v1).
 * only c01v-gs-dev opts in among the committed declarations."""
 import json
 from pathlib import Path
-import sys
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / 'src'))
 
-from scripts import openhex_arena as cli  # noqa: E402
-from scripts import tiles_near_tie as fast  # noqa: E402
-from tools.openhex.arena import AdmissionRefused  # noqa: E402
+from scripts import openhex_arena as cli
+from scripts import tiles_near_tie as fast
+from scripts.seats import parse
+from tools.openhex.arena import AdmissionRefused
 
-SPEC = f'{cli.FAST_V3_MODULE}make_r16_vp_to_v3_fast_seat:checkpoints/value-t16v3'
+SPEC = 'plugin:scripts.vpto_perf_v3:make_r16_vp_to_v3_fast_seat:checkpoints/value-t16v3'
 SEED = 19704096
 
 
@@ -33,7 +31,7 @@ def _config(near_tie=None, games=8):
 
 
 def _trace(differ):
-    def trace(policy, seed, games, dtype):
+    def trace(seat, seed, games, dtype):
         return [f'{s}-{dtype}' if dtype == 'float32' and s in differ else f'{s}' for s in range(seed, seed + games)]
     return trace
 
@@ -41,52 +39,54 @@ def _trace(differ):
 @pytest.fixture
 def stubbed(monkeypatch):
     monkeypatch.setattr(cli, '_accel_binary', lambda: {'tiles_binary': 'x.so', 'tiles_binary_sha256': 'f' * 64})
-    monkeypatch.setattr(cli, '_accel_binary_v3', lambda seats: {})
-    monkeypatch.setattr(cli, '_attested', lambda policy: object())
-    monkeypatch.setattr('catan_ai.arena_tiles.identity', lambda bot: {'tiles': 'float32'})
+    monkeypatch.setattr(cli, '_accel_binary_v3', dict)
+    monkeypatch.setattr(cli, '_sealed_identity', lambda seat: {'tiles': 'float32'})
     calls = []
 
     def probe(accepted):
-        def near_tie(policy, seed, tolerance):
-            calls.append((policy, seed, tolerance))
+        def near_tie(make, seed, tolerance):
+            calls.append((*make.args, seed, tolerance))
             return {'seed': seed, 'accepted': accepted, 'margins': [{'float64': 1e-9, 'float32': -3e-9}]}
         monkeypatch.setattr(cli, 'near_tie', near_tie)
-    return calls, probe
+    return calls, probe, lambda differ: monkeypatch.setattr(cli, 'traces', _trace(differ))
 
 
 ENV = {'CATAN_TILES_ACCEL': '1'}
 
 
 def test_strict_by_default_refuses_without_probing(stubbed):
-    calls, probe = stubbed
+    calls, probe, differ = stubbed
     probe(True)
+    differ({SEED + 2})
     with pytest.raises(AdmissionRefused, match=str(SEED + 2)):
-        cli.bind_tiles(_config(), environ=dict(ENV), trace=_trace({SEED + 2}))
+        cli.bind_tiles(_config(), environ=dict(ENV))
     assert calls == []
 
 
 def test_opted_in_accepted_near_tie_passes_and_is_sealed(stubbed):
-    calls, probe = stubbed
+    calls, probe, differ = stubbed
     probe(True)
-    record = cli.bind_tiles(_config({'tolerance': 1e-6, 'max_games': 1}), environ=dict(ENV), trace=_trace({SEED + 2}))
+    differ({SEED + 2})
+    record = cli.bind_tiles(_config({'tolerance': 1e-6, 'max_games': 1}), environ=dict(ENV))
     q = record['qualification'][SPEC]
     assert q['pass'] and q['differing_seeds'] == [SEED + 2] and q['near_ties'][0]['seed'] == SEED + 2
-    assert calls == [(SPEC, SEED + 2, 1e-6)]
+    assert calls == [(parse(SPEC), SEED + 2, 1e-6)]
 
 
 def test_real_divergence_refuses(stubbed):
-    _, probe = stubbed
+    _, probe, differ = stubbed
     probe(False)
+    differ({SEED + 2})
     with pytest.raises(AdmissionRefused, match='differ'):
-        cli.bind_tiles(_config({'tolerance': 1e-6, 'max_games': 1}), environ=dict(ENV), trace=_trace({SEED + 2}))
+        cli.bind_tiles(_config({'tolerance': 1e-6, 'max_games': 1}), environ=dict(ENV))
 
 
 def test_cap_refuses_without_probing(stubbed):
-    calls, probe = stubbed
+    calls, probe, differ = stubbed
     probe(True)
+    differ({SEED + 1, SEED + 5})
     with pytest.raises(AdmissionRefused, match='differ'):
-        cli.bind_tiles(_config({'tolerance': 1e-6, 'max_games': 1}), environ=dict(ENV),
-                       trace=_trace({SEED + 1, SEED + 5}))
+        cli.bind_tiles(_config({'tolerance': 1e-6, 'max_games': 1}), environ=dict(ENV))
     assert calls == []
 
 
@@ -94,8 +94,9 @@ def test_cap_refuses_without_probing(stubbed):
                                   {'tolerance': 1e-6, 'max_games': 2}, {'tolerance': 1e-6, 'max_games': 0},
                                   {'tolerance': 1e-6}, {'tolerance': 1e-6, 'max_games': 1, 'x': 1}, True, [1e-6, 1]])
 def test_opt_in_bounds(stubbed, spec):
+    stubbed[2](set())
     with pytest.raises(AdmissionRefused, match='near_tie'):
-        cli.bind_tiles(_config(spec), environ=dict(ENV), trace=_trace(set()))
+        cli.bind_tiles(_config(spec), environ=dict(ENV))
 
 
 def _offer(rec, give, get):

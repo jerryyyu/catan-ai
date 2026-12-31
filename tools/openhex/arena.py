@@ -46,9 +46,10 @@ import os
 import random
 import subprocess
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from statistics import NormalDist, mean, stdev
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, assert_never
 
 from .fast_state_copy import TYPED_COPY
 
@@ -215,8 +216,6 @@ class NativeRandomBot:
         return self._act('endTurn')
 
 
-
-
 # ---------------------------------------------------------------------------------------------
 # Shared helpers (also used by scripts/openhex_local.py)
 # ---------------------------------------------------------------------------------------------
@@ -251,44 +250,69 @@ def source_revision() -> dict:
 PIECE_LIMITS = {'max_settlements': 5, 'max_cities': 4, 'max_roads': 15}  # the ladder's (GameConfig defaults)
 
 
-def parse_seat(spec: str) -> dict:
-    """``ours:<policy>`` | ``native:random`` | ``plugin:<module>:<factory>[:<arg>]`` -> its parts."""
+@dataclass(frozen=True, slots=True)
+class Ours:
+    """``ours:<policy>``: a ``bots.make_policy`` name on the plain bridge."""
+    policy: str
+
+
+@dataclass(frozen=True, slots=True)
+class Native:
+    """``native:random``: ``NativeRandomBot``."""
+
+
+@dataclass(frozen=True, slots=True)
+class Plugin:
+    """``plugin:<module>:<factory>[:<arg>]``."""
+    module: str
+    factory: str
+    arg: str | None
+
+
+Spec = Ours | Native | Plugin
+
+
+def parse_seat(spec: str) -> Spec:
     if not isinstance(spec, str):
         raise ValueError(f'seat spec must be a string: {spec!r}')
-    kind, _, rest = spec.partition(':')
-    if kind == 'ours' and rest and ':' not in rest:
-        return {'kind': 'ours', 'policy': rest}
-    if kind == 'native' and rest == 'random':
-        return {'kind': 'native', 'bot': 'random'}
-    if kind == 'plugin':
-        parts = rest.split(':', 2)
-        if len(parts) >= 2 and all(parts[:2]):
-            return {'kind': 'plugin', 'module': parts[0], 'factory': parts[1],
-                    'arg': parts[2] if len(parts) == 3 else None}
+    match spec.split(':', 3):
+        case ['ours', policy] if policy:
+            return Ours(policy)
+        case ['native', 'random']:
+            return Native()
+        case ['plugin', module, factory, *arg] if module and factory:
+            return Plugin(module, factory, arg[0] if arg else None)
     raise ValueError(f'unknown seat spec {spec!r} (ours:<policy> | native:random | plugin:<module>:<factory>[:<arg>])')
 
 
-def _diagnostic_factory(policy):
-    from . import cr100k
-
-    return cr100k.make_policy if policy == cr100k.POLICY else None
+def plugin_participant(spec: str, *, client, color: str, seed: int):
+    """The participant of a plugin spec: one of our seats (``scripts.seats``), else the factory the spec names."""
+    from scripts import seats
+    ours = seats.parse(spec)
+    if ours is not None:
+        return seats.drive(ours, client=client, color=color, seed=seed)
+    plugin = parse_seat(spec)
+    if not isinstance(plugin, Plugin):
+        raise ValueError(f'{spec}: not a plugin spec')
+    factory = getattr(importlib.import_module(plugin.module), plugin.factory)
+    participant = factory(client=client, color=color, seed=seed, arg=plugin.arg)
+    if not callable(getattr(participant, 'step', None)):
+        raise TypeError(f'plugin {spec} returned {type(participant).__name__} without step()')
+    return participant
 
 
 def make_seat(spec: str, table, color: str, seed: int, game_id: str):
     """The participant for ``spec`` at ``color`` of ``table``."""
-    seat = parse_seat(spec)
-    if seat['kind'] == 'ours':
-        from .client import SeatDriver
-        factory = _diagnostic_factory(seat['policy'])
-        bridge = _recording_bridge()(seat['policy'], seed=seed, factory=factory)
-        return SeatDriver(table.client(color), bridge, game_id)
-    if seat['kind'] == 'native':
-        return NativeRandomBot(table, color, seed)
-    factory = getattr(importlib.import_module(seat['module']), seat['factory'])
-    participant = factory(client=table.client(color), color=color, seed=seed, arg=seat['arg'])
-    if not callable(getattr(participant, 'step', None)):
-        raise TypeError(f'plugin {spec} returned {type(participant).__name__} without step()')
-    return participant
+    match parse_seat(spec):
+        case Ours(policy):
+            from .client import SeatDriver
+            return SeatDriver(table.client(color), _recording_bridge()(policy, seed=seed), game_id)
+        case Native():
+            return NativeRandomBot(table, color, seed)
+        case Plugin():
+            return plugin_participant(spec, client=table.client(color), color=color, seed=seed)
+        case unreachable:
+            assert_never(unreachable)
 
 
 # Bridge reply keys every decision carries (the standard fields and the translation itself). Any other key a
@@ -440,9 +464,6 @@ def _task(args):
     return play_game(seed, rotation, specs, max_actions)
 
 
-TIMING_KEYS = ('seconds',)
-
-
 # ---------------------------------------------------------------------------------------------
 # Matchups and receipts
 # ---------------------------------------------------------------------------------------------
@@ -537,12 +558,7 @@ def run_matchup(config: dict, config_sha256: str, matchup: dict, *, workers: int
     from . import catanrl
     external_specs = sorted({spec for spec in specs if spec == catanrl.SEAT_SPEC
                              or spec.startswith(catanrl.SEAT_SPEC + ':')})
-    external = {spec: catanrl.probe(parse_seat(spec)['arg']) for spec in external_specs}
-    if config.get('role') == DEV_ROLE and 'qualification' in config:
-        expected = {k: v['qualified_external'] for k, v in admission['policies'].items()
-                    if 'qualified_external' in v}
-        if not expected or external != expected:
-            raise AdmissionRefused('runtime differs from qualified field')
+    external = {spec: catanrl.probe(parse_seat(spec).arg) for spec in external_specs}
     max_actions = int(config.get('max_actions', 5000))
     seeds = shard_seeds(config['seeds'], shard)
     tasks = [(s, r, specs, max_actions) for s in seeds for r in range(4)]
@@ -575,7 +591,7 @@ def run_matchup(config: dict, config_sha256: str, matchup: dict, *, workers: int
     receipt.update(summarize(rows))
     if external:
         stock_root = ROOT / 'runs/external/catanrl'
-        if any(catanrl.identity(stock_root, parse_seat(spec)['arg']) != pin for spec, pin in external.items()):
+        if any(catanrl.identity(stock_root, parse_seat(spec).arg) != pin for spec, pin in external.items()):
             raise AdmissionRefused('catanrl identity changed during the matchup')
         # Preserve the released stock comparator's receipt shape.
         receipt['catanrl'] = external[catanrl.SEAT_SPEC] if list(external) == [catanrl.SEAT_SPEC] else external
@@ -767,11 +783,6 @@ def pair(candidate: dict, control: dict) -> dict:
         seals = [r.get('admission') for r in (candidate, control)]
         if any(seal is None for seal in seals):
             raise PairingRefused('a DEV receipt without its sealed admission record')
-        for name, r in (('candidate', candidate), ('control', control)):
-            try:
-                check_selected_arm_seal(r['config'], r['admission'], PairingRefused)
-            except PairingRefused as exc:
-                raise PairingRefused(f'{name}: {exc}') from exc
         if seals[0] != seals[1]:
             differ = sorted(k for k in set(seals[0]) | set(seals[1]) if seals[0].get(k) != seals[1].get(k))
             raise PairingRefused(f'candidate and control sealed different admissions (differ in {differ}); a DEV '
@@ -808,8 +819,6 @@ def pair(candidate: dict, control: dict) -> dict:
 # * ``power``: {power}: the joint probability, over the gates, of passing at each gate's ``alternative``.
 # * ``multiplicity`` (optional, default 1): sibling screens sharing the .05 family alpha (Bonferroni); then
 #   ``analysis.alpha`` must be .05 / multiplicity, which the LCB of ``pair`` applies and ``check_power`` plans at.
-# * ``selected_arm`` + ``arm_pins`` (optional): a candidate whose arm a predeclared rule picks later; admission
-#   refuses while ``selected_arm`` is null or not an ``arm_pins`` key (``bind_selected_arm``).
 #
 # ``admit`` runs before any game. It pins the served economic (fitted) checkpoint: an explicit
 # ``CATAN_PARAMETER_MODEL`` other than the served binding is refused, the variable is cleared and the served one
@@ -823,7 +832,6 @@ def pair(candidate: dict, control: dict) -> dict:
 DEV_ROLE = 'dev'
 CATANRL_SEAT = ('tools.openhex.catanrl', 'make')   # plugin seat admitted by its own release pins, not an artifact
 STRICT_ENV = 'CATAN_ARENA_STRICT'
-SELECTED_ARM_ENV = 'CATAN_ARENA_SELECTED_ARM'   # catan_ai.openhex_p1et_t12.ARM_ENV
 
 
 class AdmissionRefused(ValueError):
@@ -945,50 +953,39 @@ def _pin_economic_binding() -> dict:
     return binding
 
 
-def bind_selected_arm(config: dict) -> str | None:
-    """A declaration with ``selected_arm`` (a candidate whose arm is chosen by a predeclared rule after other screens)
-    is admitted only once that field names one of its ``arm_pins``; the arm is exported as ``SELECTED_ARM_ENV`` for
-    the seats and spawned workers. Without the field the variable is cleared."""
-    os.environ.pop(SELECTED_ARM_ENV, None)
-    if 'selected_arm' not in config:
-        return None
-    arm, options = config['selected_arm'], sorted(config.get('arm_pins') or {})
-    if arm is None:
-        raise AdmissionRefused('selected_arm is null: the arm is chosen by the declared rule in a launch commit '
-                               'before any game')
-    if not isinstance(arm, str) or arm not in options:
-        raise AdmissionRefused(f'selected_arm {arm!r} is not one of the declared arm_pins {options}')
-    os.environ[SELECTED_ARM_ENV] = arm
-    return arm
+def _admit_ours(spec: str, policy: str, economic: dict, pinned_npz: set[str]) -> dict:
+    """The loaded policy's identity and the hash of every net it carries."""
+    from catan_ai.bots import make_policy
+    try:
+        bot = make_policy(policy, 0)
+        report = getattr(bot, 'admission_identity', dict)
+        ident = {'policy': policy, **report()}
+    except (OSError, ValueError) as exc:
+        raise AdmissionRefused(f'{spec}: {exc}') from exc
+    for attr, key in (('net', 'value_npz_sha256'), ('setup_net', 'setup_npz_sha256')):
+        meta = getattr(getattr(bot, attr, None), 'meta', None) or {}
+        if meta.get('npz_sha256'):
+            ident[key] = meta['npz_sha256']
+    ident['model_hash'] = model_hash = getattr(bot, 'model_hash', None)
+    if model_hash not in (None, economic['model_hash']):
+        raise AdmissionRefused(f'{spec}: loaded economic checkpoint {model_hash[:12]}, not the served '
+                               f'binding {economic["model_hash"][:12]}')
+    clone = ident.get('clone_npz_sha256')
+    if clone is not None and clone not in pinned_npz:
+        raise AdmissionRefused(f'{spec}: loads clone {clone}, not a declared artifact')
+    return ident
 
 
-def check_selected_arm_seal(config: dict, record: dict, refused=None) -> None:
-    """Refuse an admission record whose selected-arm seats did not load the submitted config's pin.
-
-    For a config with ``selected_arm``: the record names that arm, at least one seat loaded it, and every such seat
-    sealed ``dev_arm``, ``dev_npz_sha256``, ``dev_pt_sha256`` and ``value_npz_sha256`` equal to the config's
-    ``arm_pins[selected_arm]``. Without ``selected_arm`` no seat may carry a selected arm. Run by ``admit`` before
-    any game and by ``pair`` (so ``verdict``) on every DEV receipt (Codex HOLD on #120 @6514a66)."""
-    refused = refused or AdmissionRefused
-    policies = (record or {}).get('policies') or {}
-    dev = {spec: p for spec, p in policies.items() if isinstance(p, dict) and 'dev_arm' in p}
-    if 'selected_arm' not in config:
-        if dev or (record or {}).get('selected_arm') is not None:
-            raise refused('a selected-arm seat was sealed under a config without selected_arm')
-        return
-    arm = config['selected_arm']
-    pin = (config.get('arm_pins') or {}).get(arm) if isinstance(arm, str) else None
-    if not isinstance(pin, dict) or record.get('selected_arm') != arm:
-        raise refused(f'sealed selected_arm {record.get("selected_arm")!r} is not the config\'s {arm!r} '
-                      'with an arm_pins entry')
-    if not dev:
-        raise refused(f'no seat loaded the selected arm {arm!r}')
-    want = {'dev_arm': arm, 'dev_npz_sha256': pin.get('npz_sha256'), 'dev_pt_sha256': pin.get('pt_sha256'),
-            'value_npz_sha256': pin.get('npz_sha256')}
-    for spec, seat in sorted(dev.items()):
-        got = {k: seat.get(k) for k in want}
-        if got != want:
-            raise refused(f'{spec}: loaded {got}, not the config\'s arm_pins[{arm!r}] {want}')
+def _admit_catanrl(spec: str, variant: str | None) -> dict:
+    """The pinned public catanrl release has no artifact stem: its runtime verifies the local checkout, bundle, build
+    and critic against the pins, and the identity it reports is sealed."""
+    from . import catanrl
+    if variant not in catanrl.VARIANTS:
+        raise AdmissionRefused(f'{spec}: unknown catanrl variant {variant!r}')
+    try:
+        return {'catanrl': catanrl.probe(variant)}
+    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
+        raise AdmissionRefused(f'{spec}: {exc}') from exc
 
 
 def admit(config: dict) -> dict | None:
@@ -996,68 +993,27 @@ def admit(config: dict) -> dict | None:
     if config.get('role') != DEV_ROLE:
         return None
     os.environ[STRICT_ENV] = '1'   # spawned workers inherit it: a policy never falls back during the screen
-    selected_arm = bind_selected_arm(config)
     economic = _pin_economic_binding()
     artifacts = check_artifacts(config)
     power = check_power(config)
     stems = {a['stem']: name for name, a in artifacts.items()}
     pinned_npz = {a['npz_sha256'] for a in artifacts.values()}
-    specs = sorted({spec for m in config['matchups'] for spec in [m['candidate'], *m['opponents']]})
     policies = {}
-    for spec in specs:
-        seat = parse_seat(spec)
-        if spec == 'plugin:tools.openhex.catanrl:make:openhex-v2' and 'qualification' in config:
-            from scripts.joint_greedy import qualified
-            policies[spec] = {'qualified_external': qualified(config, spec)}
-        elif seat['kind'] == 'plugin' and (seat['module'], seat['factory']) == CATANRL_SEAT:
-            # The pinned public catanrl release (tools/openhex/catanrl.py): no artifact stem; its runtime verifies the
-            # local checkout, release bundle, compatibility build and (tight-batch) local critic against the pins and
-            # the identity it reports is sealed. A missing or differing local install refuses admission.
-            from . import catanrl
-            if seat['arg'] not in catanrl.VARIANTS:
-                raise AdmissionRefused(f'{spec}: unknown catanrl variant {seat["arg"]!r}')
-            try:
-                policies[spec] = {'catanrl': catanrl.probe(seat['arg'])}
-            except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
-                raise AdmissionRefused(f'{spec}: {exc}') from exc
-        elif seat['kind'] == 'plugin':
-            if seat['arg'] not in stems:
-                raise AdmissionRefused(f'{spec}: plugin argument is not a declared artifact stem')
-            if seat['module'] == 'tools.openhex.clone':
-                from .clone import CloneModel
-                CloneModel(ROOT / seat['arg'])   # schema, T9 pin and parity probe
-            policies[spec] = {'artifact': stems[seat['arg']]}
-        elif seat['kind'] == 'ours':
-            from catan_ai.bots import make_policy
-            try:
-                factory = _diagnostic_factory(seat['policy'])
-                policy = factory(0) if factory is not None else make_policy(seat['policy'], 0)
-                ident = getattr(policy, 'admission_identity', None)
-                ident = dict(ident() if callable(ident) else {})
-                meta = getattr(getattr(policy, 'net', None), 'meta', None) or {}
-                if meta.get('npz_sha256'):
-                    ident['value_npz_sha256'] = meta['npz_sha256']
-                setup = getattr(getattr(policy, 'setup_net', None), 'meta', None) or {}
-                if setup.get('npz_sha256'):     # P1 seats: the placement net is sealed next to the play net
-                    ident['setup_npz_sha256'] = setup['npz_sha256']
-                model_hash = getattr(policy, 'model_hash', None)
-                if model_hash is not None and model_hash != economic['model_hash']:
-                    raise AdmissionRefused(f'{spec}: loaded economic checkpoint {model_hash[:12]}, not the served '
-                                           f'binding {economic["model_hash"][:12]}')
-                ident['model_hash'] = model_hash
-            except (OSError, ValueError) as exc:
-                raise AdmissionRefused(f'{spec}: {exc}') from exc
-            clone = ident.get('clone_npz_sha256')
-            if clone is not None and clone not in pinned_npz:
-                raise AdmissionRefused(f'{spec}: loads clone {clone}, not a declared artifact')
-            policies[spec] = {'policy': seat['policy'], **ident}
-        else:
-            policies[spec] = {'native': seat['bot']}
-    record = {'artifacts': artifacts, 'economic': economic, 'policies': policies, 'power': power}
-    if selected_arm is not None:
-        record['selected_arm'] = selected_arm
-    check_selected_arm_seal(config, record)
-    return record
+    for spec in sorted({spec for m in config['matchups'] for spec in [m['candidate'], *m['opponents']]}):
+        match parse_seat(spec):
+            case Ours(policy):
+                policies[spec] = _admit_ours(spec, policy, economic, pinned_npz)
+            case Native():
+                policies[spec] = {'native': 'random'}
+            case Plugin(module, factory, arg) if (module, factory) == CATANRL_SEAT:
+                policies[spec] = _admit_catanrl(spec, arg)
+            case Plugin(arg=arg):
+                if arg not in stems:
+                    raise AdmissionRefused(f'{spec}: plugin argument is not a declared artifact stem')
+                policies[spec] = {'artifact': stems[arg]}
+            case unreachable:
+                assert_never(unreachable)
+    return {'artifacts': artifacts, 'economic': economic, 'policies': policies, 'power': power}
 
 
 def check_declared(receipt: dict, name: str | None = None, config: dict | None = None, label: str = 'receipt') -> None:

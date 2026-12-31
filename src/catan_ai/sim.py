@@ -3,7 +3,8 @@ from __future__ import annotations
 import argparse
 import json
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
+from typing import Any
 
 from .bots import make_policy
 from .engine import Game
@@ -17,27 +18,15 @@ class GameResult:
     turns: int
     points: tuple[int, ...]
     truncated: bool
-    search: dict = field(default_factory=dict)
+    search: dict[str, Any] = field(default_factory=dict)
     decision_seconds: tuple[tuple[float, ...], ...] = field(default=(), compare=False)
     step_seconds: tuple[tuple[float, ...], ...] = field(default=(), compare=False)
-    turn_timings: tuple[dict, ...] = field(default=(), compare=False)
-    policy_metadata: dict = field(default_factory=dict)
-    external: dict = field(default_factory=dict)
+    turn_timings: tuple[dict[str, Any], ...] = field(default=(), compare=False)
+    policy_metadata: dict[str, Any] = field(default_factory=dict)
+    external: dict[str, Any] = field(default_factory=dict)
 
-    def as_dict(self) -> dict:
-        return {
-            "seed": self.seed,
-            "winner": self.winner,
-            "turns": self.turns,
-            "points": self.points,
-            "truncated": self.truncated,
-            "search": self.search,
-            "decision_seconds": self.decision_seconds,
-            "step_seconds": self.step_seconds,
-            "turn_timings": self.turn_timings,
-            "policy_metadata": self.policy_metadata,
-            "external": self.external,
-        }
+    def as_dict(self) -> dict[str, Any]:
+        return {f.name: getattr(self, f.name) for f in fields(self)}
 
 
 def play_game(policy_names: list[str], seed: int, max_turns: int = 2000, *,
@@ -48,10 +37,10 @@ def play_game(policy_names: list[str], seed: int, max_turns: int = 2000, *,
                     public_discards=public_discards)
     policies = [make_policy(name, seed * 17 + seat + 1) for seat, name in enumerate(policy_names)]
     decisions = 0
-    decision_seconds = [[] for _ in range(4)]
-    step_seconds = [[] for _ in range(4)]
-    turn_timings = []
-    turn_started = None
+    decision_seconds: list[list[float]] = [[] for _ in range(4)]
+    step_seconds: list[list[float]] = [[] for _ in range(4)]
+    turn_timings: list[dict[str, Any]] = []
+    turn_started: float | None = None
     turn_owner = None
     while game.winner is None and game.turn < max_turns:
         seat = game.current
@@ -87,9 +76,9 @@ def play_game(policy_names: list[str], seed: int, max_turns: int = 2000, *,
         decision_seconds=tuple(tuple(t) for t in decision_seconds),
         step_seconds=tuple(tuple(t) for t in step_seconds),
         turn_timings=tuple(turn_timings),
-        policy_metadata={str(s): {'model_sha256': p.model_hash, 'load_error': p.load_error}
+        policy_metadata={str(s): {'model_sha256': p.model_hash, 'load_error': getattr(p, 'load_error', None)}
                          for s, p in enumerate(policies) if hasattr(p, 'model_hash')},
-        external={str(s): {'identity': p.identity, 'diagnostics': p.external_diagnostics}
+        external={str(s): {'identity': getattr(p, 'identity', None), 'diagnostics': p.external_diagnostics}
                   for s, p in enumerate(policies) if hasattr(p, 'external_diagnostics')},
     )
 

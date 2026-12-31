@@ -1,12 +1,10 @@
-import copy
 import math
 from statistics import NormalDist
 
 import pytest
 
-from catan_ai.power import (check_design, cluster_sigma, minimum_detectable_effect, panel_differences,
+from catan_ai.power import (check_design, minimum_detectable_effect, panel_differences,
                             required_clusters)
-from catan_ai.search_eval import summarize
 
 
 def test_mde_and_required_clusters_invert_each_other():
@@ -103,37 +101,3 @@ def test_panel_differences_average_seats_within_a_board():
     assert panel_differences(rows, 'other') == []
 
 
-def test_summary_reports_descriptive_power_without_changing_the_verdict():
-    config = {'panels': [{'name': 'h', 'seed': 10, 'opponents': ['heuristic'] * 3}], 'seeds_per_panel': 2,
-              'requires_search': False,
-              'gates': {'maximum_match_truncations': 0, 'minimum_paired_win_lift': .05,
-                        'minimum_search_coverage': .8, 'maximum_p95_decision_seconds': 2,
-                        'maximum_rollout_truncation_rate': .01}}
-    rows = []
-    for seed in (10, 11):
-        for seat in range(4):
-            rows.append({'panel': 'h', 'seed': seed, 'seat': seat,
-                         'candidate': {'winner': seat if seed == 10 else (seat + 1) % 4, 'truncated': False, 'search': {},
-                                       'decision_seconds': [[.01]] * 4},
-                         'baseline': {'winner': (seat + 1) % 4, 'truncated': False}})
-    before = summarize(copy.deepcopy(config), copy.deepcopy(rows))
-    panel = before['panels']['h']
-    assert panel['seed_cluster_differences'] == [1.0, 0.0]
-    assert panel['cluster_sd'] == pytest.approx(cluster_sigma([1.0, 0.0]))
-    assert panel['zero_null_mde_80'] > .5
-    assert 'minimum_detectable_effect_80' not in panel
-    assert before['pass'] is True
-
-
-def test_parallel_shards_drop_the_power_block_and_the_parent_checks_it():
-    import importlib.util
-    from pathlib import Path
-    spec = importlib.util.spec_from_file_location('parallel_search_eval', Path('scripts/parallel_search_eval.py'))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    config = design(stage='dev', seeds_per_panel=600)
-    shard = module.shard_config(config, 3)
-    assert 'power' not in shard and shard['seeds_per_panel'] == 1 and shard['panels'][0]['seed'] == 103
-    assert check_design(config)['family_pass_probability'] >= .8
-    with pytest.raises(ValueError, match='underpowered'):
-        check_design({**config, 'seeds_per_panel': 8})

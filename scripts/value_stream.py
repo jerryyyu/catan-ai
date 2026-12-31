@@ -38,18 +38,15 @@ step) and each epoch's net, mean prediction, log loss, Brier and AUC.
 """
 import json
 import math
-from pathlib import Path
-import sys
 import time
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import arch_bakeoff as ab  # noqa: E402
-import row_stream as rs  # noqa: E402
-import value_arms as va  # noqa: E402
-from artifact_guard import producer_provenance as provenance, publish  # noqa: E402
-from train_value_v2 import make_optimizer, symmetry_index  # noqa: E402
+from scripts import arch_bakeoff as ab
+from scripts import row_stream as rs
+from scripts import value_arms as va
+from scripts.artifact_guard import producer_provenance as provenance, publish
+from scripts.train_value_v2 import make_optimizer, symmetry_index
 
 STREAM_KEYS = ('require_all_rows', 'aux', 'seat_weight', 'aux_init')
 BOT_LABELS = ('ours', 'gs', 'catanrl')   # onpolicy_rows.LABELS (producer bot codes 0, 1, 2)
@@ -71,7 +68,7 @@ def row_view(spec):
         if encoder_of(spec) == 'v3' and x.shape[1] != 1797:
             if 'ctx' not in arrays:
                 raise ValueError('an encoder-v3 arm needs v3 rows or v2 rows with ctx columns')
-            from v3_columns import extend_columns
+            from scripts.v3_columns import extend_columns
             x = extend_columns(x, arrays['ctx'])
         return x
     return view
@@ -397,7 +394,7 @@ def train_stream(args, cfg):
     rs.check_sealed_rows(roots, plans)
     scan_s = time.monotonic() - started
     if encoder_of(spec) == 'v3':
-        import tiles_v3
+        from scripts import tiles_v3
         perms_cpu = tiles_v3.symmetry_index_v3(torch)
     else:
         perms_cpu = symmetry_index(torch)
@@ -520,7 +517,7 @@ def train_stream(args, cfg):
                     {k: v.detach().cpu().clone() for k, v in heads.state_dict().items()} if aux else None)
     smoke = bool(args.epochs or args.max_shards)
     ident = identities(roots, plans)
-    storage = {'storage': va.storage_record(vx, {n: m for n, m in pre.int_mask.items()})} if compact else {}
+    storage = {'storage': va.storage_record(vx, dict(pre.int_mask.items()))} if compact else {}
     if compact:   # the stream's compact record: rows held are the validation rows; the group buffers are transient
         storage['storage'].update(rows=int(n_fit + len(vy)), buffer_rows_max=int(max_group_rows))
     stream = {'selection': selection.record(), 'require_all_rows': require, 'groups': groups,

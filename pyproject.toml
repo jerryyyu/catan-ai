@@ -26,6 +26,7 @@ native = [
     "setuptools>=80",
 ]
 ci = [
+    "mypy>=2.5",
     "pytest-xdist>=3.8,<4",
     "ruff>=0.17.8",
 ]
@@ -40,9 +41,8 @@ exclude = ["*.so", "*.pyd", "_native_manifest.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-# Tests import scripts/ and tools/ from the repository root; put it on sys.path so a
-# test file collects on its own, not only after another module has added it.
-pythonpath = ["."]
+# The only path setup: `catan_ai`, `scripts.x`, `tools.x` and the helpers in tests/ each have one import name.
+pythonpath = ["src", ".", "tests", "tools/jsettlers", "tools/stac"]
 
 [tool.ruff]
 line-length = 120
@@ -50,5 +50,129 @@ target-version = "py311"
 extend-exclude = ["build", "runs", "web", "scripts/__pycache__"]
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "B"]
-ignore = ["E501", "E731", "E741", "B008", "B011", "B905"]
+# Besides errors: rules for the habits generated code falls into - branches piled onto a function (C90, PLR09),
+# catch-alls (BLE), blanket ignores (PGH), stale ignores (RUF100), commented-out code (ERA) and long-winded forms
+# (C4, PIE, RET, SIM, UP).
+select = ["E", "F", "W", "B", "BLE", "C4", "C90", "ERA", "PGH", "PIE", "PLR0911", "PLR0912", "PLR0915", "RET", "RUF100",
+          "SIM", "UP"]
+ignore = ["E501", "E731", "E741", "B008", "B011", "B905", "C408", "PIE790", "RET505", "RET506", "SIM102", "SIM103", "SIM108", "SIM115", "SIM117",
+          "UP042"]                       # UP042: Resource stays a str Enum; str(member) is part of recorded traces
+
+[tool.ruff.lint.per-file-ignores]
+"{scripts,tools,tests}/**" = ["E402"]    # the ROOT path lines and pytest.importorskip come before local imports
+# Functions already over the size limits when the limits came in. Only take entries off this list, never add one:
+# tests/test_lint_debt.py fails on an entry that is no longer needed.
+"docs/atlas/build.py" = ["C90", "PLR0912"]
+"scripts/arch_bakeoff.py" = ["C90", "PLR0912", "PLR0915"]
+"scripts/arena_value_rows.py" = ["C90", "PLR0912", "PLR0915"]
+"scripts/catanrl_value_rows.py" = ["C90", "PLR0912", "PLR0915"]
+"scripts/check_seed_blocks.py" = ["C90"]
+"scripts/encoding_v3.py" = ["PLR0915"]
+"scripts/joint_events.py" = ["C90", "PLR0912", "PLR0915"]
+"scripts/joint_rank.py" = ["C90"]
+"scripts/jsettlers_paired.py" = ["C90", "PLR0912"]
+"scripts/jsettlers_sharded.py" = ["C90", "PLR0912"]
+"scripts/jsettlers_smoke.py" = ["C90"]
+"scripts/loop/fake.py" = ["C90", "PLR0912"]
+"scripts/loop/render.py" = ["C90", "PLR0912", "PLR0915"]
+"scripts/loop/runner.py" = ["C90", "PLR0911", "PLR0912", "PLR0915"]
+"scripts/mini_slot.py" = ["C90", "PLR0912", "PLR0915"]
+"scripts/onpolicy_rows.py" = ["C90", "PLR0912", "PLR0915"]
+"scripts/openhex_arena.py" = ["C90", "PLR0911", "PLR0912", "PLR0915"]
+"scripts/openhex_daemon.py" = ["C90"]
+"scripts/openhex_local.py" = ["C90", "PLR0912", "PLR0915"]
+"scripts/openhex_replay_rows.py" = ["C90", "PLR0911", "PLR0912"]
+"scripts/preflight.py" = ["C90", "PLR0912", "PLR0915"]
+"scripts/prepare_screen_clone.py" = ["C90"]
+"scripts/r20_closer_dc.py" = ["C90", "PLR0912", "PLR0915"]
+"scripts/row_stream.py" = ["C90"]
+"scripts/run_step.py" = ["C90", "PLR0912"]
+"scripts/screen_launch.py" = ["PLR0911"]
+"scripts/screen_power.py" = ["C90"]
+"scripts/search_head.py" = ["C90", "PLR0912", "PLR0915"]
+"scripts/search_record.py" = ["C90", "PLR0912", "PLR0915"]
+"scripts/stac_match.py" = ["C90", "PLR0912"]
+"scripts/stac_paired.py" = ["C90", "PLR0912"]
+"scripts/tiles_near_tie.py" = ["C90", "PLR0911", "PLR0912"]
+"scripts/train_recipe.py" = ["C90"]
+"scripts/train_value_v2.py" = ["C90", "PLR0912", "PLR0915"]
+"scripts/value_arms.py" = ["C90", "PLR0912", "PLR0915"]
+"scripts/value_stream.py" = ["C90", "PLR0912", "PLR0915"]
+"scripts/value_stream_gate.py" = ["C90", "PLR0912", "PLR0915"]
+"scripts/vpto_perf_view_context.py" = ["C90"]
+"src/catan_ai/_engine_py.py" = ["C90", "PLR0911", "PLR0912"]
+"src/catan_ai/api.py" = ["C90"]
+"src/catan_ai/bots.py" = ["C90", "PLR0911"]
+"src/catan_ai/card_planner.py" = ["C90"]
+"src/catan_ai/devcard_planner.py" = ["C90", "PLR0911", "PLR0912"]
+"src/catan_ai/encoding.py" = ["C90", "PLR0912", "PLR0915"]
+"src/catan_ai/numeric.py" = ["C90", "PLR0912"]
+"src/catan_ai/openhex_tuned.py" = ["C90", "PLR0912", "PLR0915"]
+"src/catan_ai/parameter_planner.py" = ["C90"]
+"src/catan_ai/planner.py" = ["C90", "PLR0912"]
+"src/catan_ai/purchase_scoring.py" = ["C90", "PLR0912"]
+"src/catan_ai/scoring.py" = ["C90"]
+"src/catan_ai/tactical.py" = ["C90"]
+"src/catan_ai/turn_encoder.py" = ["C90", "PLR0912", "PLR0915"]
+"src/catan_ai/unified_planner.py" = ["C90", "PLR0911", "PLR0912", "PLR0915"]
+"tests/test_candidate_fixes.py" = ["C90", "PLR0912"]
+"tests/test_gs_accel_qualification.py" = ["C90"]
+"tests/test_jsettlers_decide.py" = ["C90"]
+"tests/test_loop_rendered_cli.py" = ["PLR0915"]
+"tests/test_onpolicy_rows.py" = ["C90"]
+"tests/test_openhex_bridge.py" = ["PLR0915"]
+"tests/test_openhex_catanrl_awaits_fallback.py" = ["PLR0911"]
+"tests/test_perf_parity.py" = ["C90"]
+"tests/test_planner_search_perf_parity.py" = ["C90", "PLR0912"]
+"tests/test_prod_counting_and_planner_perf.py" = ["C90", "PLR0912"]
+"tests/test_search_head.py" = ["C90", "PLR0915"]
+"tests/test_t9_trace_parity.py" = ["C90"]
+"tests/test_v3_accel.py" = ["PLR0915"]
+"tools/jsettlers/jsbridge/board.py" = ["C90"]
+"tools/jsettlers/jsbridge/decide.py" = ["C90", "PLR0911", "PLR0912", "PLR0915"]
+"tools/jsettlers/jsbridge/state.py" = ["C90", "PLR0912", "PLR0915"]
+"tools/openhex/arena.py" = ["C90", "PLR0912", "PLR0915"]
+"tools/openhex/board.py" = ["C90", "PLR0912"]
+"tools/openhex/catanrl.py" = ["C90"]
+"tools/openhex/catanrl_worker.py" = ["C90", "PLR0912", "PLR0915"]
+"tools/openhex/client.py" = ["C90", "PLR0912", "UP037"]   # UP037: the file is pinned by hash
+"tools/openhex/counting.py" = ["C90", "PLR0912", "PLR0915"]
+"tools/openhex/decide.py" = ["C90", "PLR0912", "PLR0915"]
+"tools/openhex/goodsettler_accel.py" = ["C90", "PLR0911", "PLR0912", "PLR0915"]
+"tools/openhex/goodsettler_worker.py" = ["C90", "PLR0911", "PLR0912", "PLR0915"]
+"tools/openhex/settle.py" = ["C90"]
+"tools/openhex/state.py" = ["C90", "PLR0911", "PLR0912", "PLR0915"]
+
+[tool.mypy]
+python_version = "3.12"                  # numpy's stubs need 3.12 syntax; the code itself runs on 3.11
+mypy_path = "src"
+explicit_package_bases = true
+strict = true
+disallow_untyped_calls = false           # typed files still call the ones not typed yet
+follow_imports = "silent"
+ignore_missing_imports = true
+# The typed files. Only add to this list. Unions are closed: end every `match` over one with `assert_never`.
+files = [
+    "src/catan_ai/actions.py",
+    "src/catan_ai/_engine_py.py",
+    "src/catan_ai/engine.py",
+    "src/catan_ai/bots.py",
+    "src/catan_ai/observation.py",
+    "src/catan_ai/numeric.py",
+    "src/catan_ai/scoring.py",
+    "src/catan_ai/serving.py",
+    "src/catan_ai/rooms.py",
+    "src/catan_ai/api.py",
+    "src/catan_ai/pilot_store.py",
+    "src/catan_ai/experiments.py",
+    "src/catan_ai/sim.py",
+    "src/catan_ai/hybrid_serving.py",
+    "src/catan_ai/arena_tiles.py",
+    "src/catan_ai/local_checkpoint.py",
+    "src/catan_ai/tactical.py",
+    "scripts/pilot_replay.py",
+    "scripts/audit_solo_pilot.py",
+    "scripts/audit_human_pilot.py",
+    "scripts/seats.py",
+    "scripts/compose.py",
+]

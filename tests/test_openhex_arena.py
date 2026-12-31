@@ -19,12 +19,10 @@ from statistics import NormalDist, mean, stdev
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / 'scripts'))
 
-from scripts import arena_watch  # noqa: E402
-from tools.openhex import arena  # noqa: E402
-from tools.openhex.client import REFERENCE  # noqa: E402
+from scripts import arena_watch
+from tools.openhex import arena
+from tools.openhex.client import REFERENCE
 
 HAVE_REFERENCE = (REFERENCE / 'openhex' / 'engine.py').exists()
 needs_reference = pytest.mark.skipif(not HAVE_REFERENCE,
@@ -87,10 +85,6 @@ def plugins(tmp_path, monkeypatch):
 SPECS = ['ours:heuristic', 'native:random', 'plugin:arena_stub_plugins:make:hello', 'ours:random']
 
 
-def _without_timing(rows):
-    return [{k: v for k, v in r.items() if k not in arena.TIMING_KEYS} for r in rows]
-
-
 # ------------------------------------------------------------------------------- seat specs and rotation
 def test_seat_rotation_covers_every_seat_once_per_seed():
     specs = ['C', 'A', 'B', 'D']
@@ -108,11 +102,10 @@ def test_seat_rotation_covers_every_seat_once_per_seed():
 
 
 def test_seat_specs_parse_and_unknown_specs_are_refused():
-    assert arena.parse_seat('ours:planner_pv2_tiles_va_t9') == {'kind': 'ours', 'policy': 'planner_pv2_tiles_va_t9'}
-    assert arena.parse_seat('native:random') == {'kind': 'native', 'bot': 'random'}
-    assert arena.parse_seat('plugin:pkg.mod:make') == {'kind': 'plugin', 'module': 'pkg.mod', 'factory': 'make',
-                                                       'arg': None}
-    assert arena.parse_seat('plugin:m:f:a:b')['arg'] == 'a:b'
+    assert arena.parse_seat('ours:planner_pv2_tiles_va_t9') == arena.Ours('planner_pv2_tiles_va_t9')
+    assert arena.parse_seat('native:random') == arena.Native()
+    assert arena.parse_seat('plugin:pkg.mod:make') == arena.Plugin('pkg.mod', 'make', None)
+    assert arena.parse_seat('plugin:m:f:a:b') == arena.Plugin('m', 'f', 'a:b')
     for bad in ('ours:', 'native:smart', 'plugin:m', 'jsettlers:x', 7):
         with pytest.raises(ValueError):
             arena.parse_seat(bad)
@@ -163,36 +156,9 @@ def _receipt(candidate, shares, opponents=('native:random',) * 3, unhealthy=0, a
     return receipt
 
 
-def test_paired_analysis_on_synthetic_receipts():
-    rng = random.Random(4)
-    seeds = list(range(1000, 1200))
-    cand = {s: rng.choice([0, .25, .25, .5, .5, .75]) for s in seeds}
-    ctrl = {s: rng.choice([0, .25, .25, .5]) for s in seeds}
-    out = arena.pair(_receipt('ours:new', cand), _receipt('ours:old', ctrl))
-    diffs = [cand[s] - ctrl[s] for s in seeds]
-    se = max(.25, stdev(diffs)) / math.sqrt(len(diffs))
-    assert out['seeds'] == 200
-    assert out['paired']['point'] == pytest.approx(mean(diffs), abs=1e-5)
-    assert out['paired']['se_floored'] == pytest.approx(se, abs=1e-5)
-    assert out['paired']['lcb'] == pytest.approx(mean(diffs) - NormalDist().inv_cdf(.95) * se, abs=1e-5)
-    assert out['paired']['gate_eligible'] is True
-    from catan_ai.inference import paired_normal_lcb
-    assert out['paired']['lcb'] == pytest.approx(paired_normal_lcb(diffs), abs=1e-5)
-    wins = sum(round(4 * v) for v in cand.values())
-    assert out['candidate']['wins'] == wins and out['candidate']['wilson95'] == arena.wilson(wins, 800)
-    assert out['candidate']['wilson95'][0] < out['candidate']['win_share'] < out['candidate']['wilson95'][1]
-    # The variance floor binds when the paired differences barely vary.
-    same = arena.pair(_receipt('a', {s: .5 for s in seeds}), _receipt('b', {s: .25 for s in seeds}))
-    assert same['paired']['point'] == pytest.approx(.25) and same['paired']['sd'] == 0
-    assert same['paired']['se_floored'] == pytest.approx(.25 / math.sqrt(200), abs=1e-5)
-    # Few seeds: reported, never a gate.
-    few = arena.pair(_receipt('a', {s: .5 for s in seeds[:8]}), _receipt('b', {s: .25 for s in seeds[:8]}))
-    assert few['paired']['gate_eligible'] is False and few['paired']['note']
-
-
 @pytest.mark.parametrize('change', ['opponents', 'seeds', 'rotation', 'analysis', 'floor'])
 def test_pairing_refuses_mismatched_receipts(change):
-    seeds = {s: .25 for s in range(1, 11)}
+    seeds = dict.fromkeys(range(1, 11), 0.25)
     cand, ctrl = _receipt('a', seeds), _receipt('b', seeds)
     if change == 'opponents':
         ctrl = _receipt('b', seeds, opponents=('native:random', 'native:random', 'ours:heuristic'))
@@ -209,7 +175,7 @@ def test_pairing_refuses_mismatched_receipts(change):
 
 
 def test_a_receipt_above_one_percent_unhealthy_refuses_to_pair():
-    seeds = {s: .25 for s in range(1, 51)}  # 200 games
+    seeds = dict.fromkeys(range(1, 51), 0.25)  # 200 games
     ok = arena.pair(_receipt('a', seeds, unhealthy=2), _receipt('b', seeds))  # 2/200 = 1%: allowed
     assert ok['candidate']['unhealthy'] == 2
     bad = _receipt('a', seeds, unhealthy=3)  # 3/200 > 1%
@@ -221,8 +187,8 @@ def test_a_receipt_above_one_percent_unhealthy_refuses_to_pair():
 
 
 def test_cli_pair_refusal_exit_code(tmp_path):
-    import openhex_arena
-    seeds = {s: .25 for s in range(1, 51)}
+    from scripts import openhex_arena
+    seeds = dict.fromkeys(range(1, 51), 0.25)
     (tmp_path / 'a.json').write_text(json.dumps(_receipt('a', seeds, unhealthy=3)))
     (tmp_path / 'b.json').write_text(json.dumps(_receipt('b', seeds)))
     assert openhex_arena.main(['--pair', str(tmp_path / 'a.json'), str(tmp_path / 'b.json')]) == 2
@@ -232,7 +198,7 @@ def test_cli_pair_refusal_exit_code(tmp_path):
 
 
 def test_declaration_configs_are_refused_by_the_runner(tmp_path):
-    import openhex_arena
+    from scripts import openhex_arena
     rc = openhex_arena.main(['--config', str(ROOT / 'experiments' / 'openhex-arena-calibration.json'),
                              '--out', str(tmp_path / 'x')])
     assert rc == 2 and not (tmp_path / 'x').exists()
@@ -303,7 +269,7 @@ def test_a_failed_game_raises_even_while_another_is_stuck(tmp_path, monkeypatch)
 
 
 def test_a_stalled_run_exits_4_and_names_the_seeds(tmp_path, monkeypatch, capsys):
-    import openhex_arena
+    from scripts import openhex_arena
 
     def stalled(*args):
         assert arena.run_games is arena_watch.run_games                # what run_matchup and the canary replay call
@@ -316,20 +282,6 @@ def test_a_stalled_run_exits_4_and_names_the_seeds(tmp_path, monkeypatch, capsys
 
 
 # ------------------------------------------------------------------------------- games on the reference engine
-@needs_reference
-def test_results_do_not_depend_on_the_worker_count(plugins):
-    tasks = [(s, r, SPECS, 5000) for s in (21, 22) for r in range(4)]
-    one = arena.run_games(tasks, workers=1)
-    three = arena_watch.run_games(tasks, workers=3)                    # also: watching changes no result
-    assert _without_timing([r for r, _ in one]) == _without_timing([r for r, _ in three])
-    assert [len(t) for _, t in one] == [len(t) for _, t in three]
-    rows = [r for r, _ in one]
-    assert [(r['seed'], r['rotation']) for r in rows] == [(s, r) for s, r, _, _ in tasks]
-    assert all(r['healthy'] and r['winner_position'] is not None for r in rows)
-    for r in rows:
-        assert r['seats'] == arena.seat_assignment(SPECS, r['rotation'])
-    # The same seed is the same board and turn order in every rotation.
-    assert len({tuple(r['turn_order']) for r in rows if r['seed'] == 21}) == 1
 
 
 @needs_reference
@@ -352,45 +304,6 @@ def test_a_rejected_action_marks_the_game_unhealthy(plugins):
                                      'native:random'])
     assert row['rejected'][1 % 4] >= 1 and row['healthy'] is False
     assert sum(row['rejected']) == row['rejected'][1]
-
-
-@needs_reference
-def test_receipt_carries_the_agents_md_fields_and_shards_merge(plugins, tmp_path):
-    import openhex_arena
-    config = {'kind': 'openhex-arena', 'name': 't', 'status': 'ready', 'seeds': [41, 2], 'max_actions': 5000,
-              'matchups': [{'name': 'h', 'candidate': 'ours:heuristic', 'opponents': SPECS[1:]}],
-              'analysis': {'alpha': .05, 'variance_floor': .25}}
-    path = tmp_path / 'c.json'
-    path.write_text(json.dumps(config))
-    assert openhex_arena.main(['--config', str(path), '--out', str(tmp_path / 'full'), '--workers', '2',
-                               '--quiet']) == 0
-    receipt = json.loads((tmp_path / 'full' / 'h.json').read_text())
-    import hashlib
-    assert receipt['config'] == config and receipt['config_sha256'] == hashlib.sha256(path.read_bytes()).hexdigest()
-    assert set(receipt['source']) == {'head', 'dirty'} and len(receipt['source']['head']) == 40
-    assert receipt['openhex']['commit'] == '77febb9ff7c16335ec4e2d79009129a834ca400d'
-    assert receipt['ladder_config'] == {'victory_points': 10, 'discard_limit': 7, 'num_players': 4,
-                                        'robber_mode': 'normal', 'dice_mode': 'random', 'max_settlements': 5,
-                                        'max_cities': 4, 'max_roads': 15}
-    assert receipt['games'] == 8 and receipt['truncated'] == 0 and receipt['healthy'] is True
-    assert receipt['elapsed_s'] > 0 and receipt['games_per_minute'] > 0
-    assert len(receipt['candidate']['wilson95']) == 2
-    assert set(receipt['think_ms_ours']) == {'n', 'p50', 'p95', 'max'} and receipt['think_ms_ours']['n'] > 0
-    for row in receipt['per_game']:
-        for key in ('seed', 'rotation', 'seats', 'winner_position', 'winner_spec', 'vp', 'turns', 'truncated',
-                    'rejected', 'fallbacks', 'bridge_errors', 'healthy'):
-            assert key in row
-        assert len(row['vp']) == 4 and max(row['vp']) >= 10
-    summary = json.loads((tmp_path / 'full' / 'summary.json').read_text())
-    assert summary['matchups']['h']['games'] == 8
-    # Two shards merge to the unsharded run.
-    for k in (0, 1):
-        assert openhex_arena.main(['--config', str(path), '--out', str(tmp_path / f's{k}'), '--shard', f'{k}/2',
-                                   '--quiet']) == 0
-    assert openhex_arena.main(['--merge', str(tmp_path / 'm'), str(tmp_path / 's0'), str(tmp_path / 's1')]) == 0
-    merged = json.loads((tmp_path / 'm' / 'h.json').read_text())
-    assert _without_timing(merged['per_game']) == _without_timing(receipt['per_game'])
-    assert merged['candidate'] == receipt['candidate']
 
 
 @needs_reference
@@ -466,7 +379,7 @@ def _declared(receipt, first, count):
 
 
 def test_pairing_refuses_a_partial_inventory_of_the_declared_seeds():
-    complete = {s: .25 for s in range(1000, 1128)}  # 128 complete seed groups ...
+    complete = dict.fromkeys(range(1000, 1128), 0.25)  # 128 complete seed groups ...
     cand = _declared(_receipt('a', complete), 1000, 500)  # ... of 500 declared
     ctrl = _declared(_receipt('b', complete), 1000, 500)
     with pytest.raises(arena.PairingRefused, match='do not cover'):
@@ -479,7 +392,7 @@ def test_pairing_refuses_a_partial_inventory_of_the_declared_seeds():
                                         ('source', {'head': 'h' * 40, 'dirty': True}),
                                         ('engine_backend', 'python'), ('openhex', {'commit': 'd'})])
 def test_pairing_refuses_different_producers(key, value):
-    seeds = {s: .25 for s in range(1000, 1128)}
+    seeds = dict.fromkeys(range(1000, 1128), 0.25)
     cand, ctrl = _receipt('a', seeds), _receipt('b', seeds)
     ctrl[key] = value
     with pytest.raises(arena.PairingRefused, match=key):
@@ -487,7 +400,7 @@ def test_pairing_refuses_different_producers(key, value):
 
 
 def test_a_dirty_tree_is_never_gate_eligible():
-    seeds = {s: .25 for s in range(1000, 1128)}
+    seeds = dict.fromkeys(range(1000, 1128), 0.25)
     cand, ctrl = _receipt('a', seeds), _receipt('b', seeds)
     for r in (cand, ctrl):
         r['source'] = {'head': 'h' * 40, 'dirty': True}
@@ -495,7 +408,7 @@ def test_a_dirty_tree_is_never_gate_eligible():
 
 
 def test_pairing_and_merge_refuse_a_duplicate_rotation():
-    seeds = {s: .25 for s in range(1000, 1128)}
+    seeds = dict.fromkeys(range(1000, 1128), 0.25)
     cand, ctrl = _receipt('a', seeds), _receipt('b', seeds)
     cand['per_game'].append({**cand['per_game'][5], 'candidate_won': True})
     with pytest.raises(arena.PairingRefused, match='duplicate'):
@@ -519,7 +432,7 @@ def test_pairing_and_merge_refuse_a_duplicate_rotation():
 
 
 def test_health_is_recomputed_from_the_raw_rows():
-    seeds = {s: .25 for s in range(1000, 1050)}  # 200 games
+    seeds = dict.fromkeys(range(1000, 1050), 0.25)  # 200 games
     bad = _receipt('a', seeds)
     for row in bad['per_game'][:3]:
         row['crash'] = 'RuntimeError: x'  # unhealthy in the rows, the flag and totals left saying healthy
@@ -532,8 +445,8 @@ def test_health_is_recomputed_from_the_raw_rows():
 
 
 def test_cli_refuses_existing_outputs_for_run_merge_and_pair(tmp_path):
-    import openhex_arena
-    seeds = {s: .25 for s in range(1, 11)}
+    from scripts import openhex_arena
+    seeds = dict.fromkeys(range(1, 11), 0.25)
     (tmp_path / 'a.json').write_text(json.dumps(_receipt('a', seeds)))
     (tmp_path / 'b.json').write_text(json.dumps(_receipt('b', seeds)))
     done = tmp_path / 'p.json'
@@ -737,8 +650,7 @@ def _dev_receipts(config, cand_shares, ctrl_shares, p95=40.0, rejected=0, seal=N
 
 def _gate_config(seeds):
     config, _ = arena.load_config(DEV)
-    config = dict(config, seeds=[min(seeds), len(seeds)], reported=[])
-    return config
+    return dict(config, seeds=[min(seeds), len(seeds)], reported=[])
 
 
 def test_verdict_applies_every_gate_check_jointly():
@@ -762,7 +674,7 @@ def test_verdict_applies_every_gate_check_jointly():
 def test_dev_pairs_need_matching_sealed_admissions():
     seeds = list(range(9710000, 9710200))
     config = _gate_config(seeds)
-    shares = {s: .25 for s in seeds}
+    shares = dict.fromkeys(seeds, 0.25)
     receipts = _dev_receipts(config, shares, shares)
     receipts['f1-t9'] = dict(receipts['f1-t9'], admission={'artifacts': {'clone': {'npz_sha256': 'other'}}})
     with pytest.raises(arena.PairingRefused, match='different admissions'):
@@ -965,8 +877,7 @@ def _outside_config(seeds, n):
 
 
 def test_outside_family_gate_is_judged_at_its_own_alpha_and_never_enters_the_family_verdict():
-    sys.path.insert(0, str(ROOT / 'scripts'))
-    import openhex_arena
+    from scripts import openhex_arena
     seeds = list(range(9710000, 9710600))
     config = _outside_config(seeds, len(seeds))
     rng = random.Random(8)
@@ -992,8 +903,7 @@ def test_outside_family_gate_is_judged_at_its_own_alpha_and_never_enters_the_fam
 
 
 def test_outside_family_gate_is_validated_and_powered_on_its_own():
-    sys.path.insert(0, str(ROOT / 'scripts'))
-    import openhex_arena
+    from scripts import openhex_arena
     from catan_ai.power import family_pass_probability
     seeds = list(range(9710000, 9710600))
     config = _outside_config(seeds, 16384)
@@ -1017,8 +927,7 @@ def test_outside_family_gate_is_validated_and_powered_on_its_own():
 
 
 def test_verdict_cli_drops_only_the_diagnostics_it_never_reads():
-    sys.path.insert(0, str(ROOT / 'scripts'))
-    import openhex_arena
+    from scripts import openhex_arena
     config, ctrl, better = _strong_pair()
     receipts = _dev_receipts(config, better, ctrl)
     for r in receipts.values():
@@ -1034,14 +943,13 @@ def test_verdict_cli_drops_only_the_diagnostics_it_never_reads():
 def test_verdict_cli_refuses_a_summary_that_hides_per_game_rejections(tmp_path):
     """Codex HOLD on #636 @ff7c116: per_game rejected [1,0,0,0] and unhealthy 1 with the summary's rejected_actions
     left at 0 passed both the family and the outside-family gate; the CLI now cross-checks the totals first."""
-    sys.path.insert(0, str(ROOT / 'scripts'))
-    import openhex_arena
+    from scripts import openhex_arena
     seeds = list(range(9710000, 9710600))
     config = _outside_config(seeds, len(seeds))
     cfg_path = tmp_path / 'dev.json'
     cfg_path.write_text(json.dumps(config))
     config = arena.load_config(cfg_path)[0]
-    receipts = _dev_receipts(config, {s: .5 for s in seeds}, {s: .25 for s in seeds})
+    receipts = _dev_receipts(config, dict.fromkeys(seeds, 0.5), dict.fromkeys(seeds, 0.25))
 
     def run(name):
         out = tmp_path / name

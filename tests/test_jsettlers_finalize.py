@@ -1,16 +1,12 @@
 """Finalizing a run killed externally after play, and the analyzer's predeclared --allow-interrupted (2026-11-11)."""
 import copy
 import json
-import sys
-from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
-import jsettlers_paired as jp  # noqa: E402
-import jsettlers_smoke as smoke  # noqa: E402
-from test_jsettlers_paired import _receipt  # noqa: E402
+from scripts import jsettlers_paired as jp
+from scripts import jsettlers_smoke as smoke
+from test_jsettlers_paired import _receipt
 
 
 def _finalized(r, interrupted='~botsOnly~0', last=None, extra_unfinished=()):

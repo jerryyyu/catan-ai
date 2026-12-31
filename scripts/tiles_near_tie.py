@@ -6,41 +6,21 @@ The probe replays both precisions to the first diverging decision and ``judge`` 
 whose flip is a rounding tie (within the tolerance in BOTH precisions) and whose other action is end_turn (or an
 offer order tie). Reads ``vpto_perf_v3`` helpers; changes no seat."""
 
-from scripts.vpto_perf_v3 import _sigmoid, candidates, make_fast_planner, offer_batches
+from scripts.vpto_perf_v3 import offer_gains
 NEAR_TIE_RULE = 'to-offer-near-tie-v1'
 
 
 def offer_table(planner, view, seat) -> list[tuple[dict, float, float]]:
-    """Every TO candidate at ``view`` as (offer action, our gain, recipient gain), scored exactly as
-    ``vpto_perf_v3.ranked`` scores it but unfiltered (the near-tie probe of the arena qualification; never chooses)."""
-    net = planner.net
-    world = planner._world(view)
-    cands = candidates(planner, world, seat)
-    if not cands:
-        return []
-
-    def extend_for(s, rows):
-        with net.seat_rows(s):
-            return net.rows(rows)
-
-    probs = {s: [_sigmoid(float(x)) for x in net.inner.logits(rows)]
-             for s, rows in offer_batches(world, seat, cands, extend_for)}
-    k = dict.fromkeys(probs, 0)
-    out = []
-    for give, get, rec in cands:
-        k[seat] += 1
-        k[rec] += 1
-        action = {'type': 'offer_trade', 'recipient': rec, 'give': {r.value: n for r, n in give.items()},
-                  'receive': {get.value: 1}}
-        out.append((action, probs[seat][k[seat]] - probs[seat][0], probs[rec][k[rec]] - probs[rec][0]))
-    return out
+    """Every candidate at ``view`` as (offer action, our gain, recipient gain), unfiltered; never chooses."""
+    return [({'type': 'offer_trade', 'recipient': rec, 'give': {r.value: n for r, n in give.items()},
+              'receive': {get.value: 1}}, ours, theirs)
+            for give, get, rec, ours, theirs in offer_gains(planner, view, seat)]
 
 
-def near_tie(stem: str, seed: int, tolerance: float, make=None) -> dict:
-    """Why the float64 and float32 traces of ``seed`` (``vpto_perf_v3.traces``) diverge, judged at the first diverging decision.
+def near_tie(make, seed: int, tolerance: float) -> dict:
+    """Why the float64 and float32 traces of ``seed`` (``seats.traces``) diverge, judged at the first diverging decision.
 
-    ``make``: the seat's planner builder ``make(stem, rng, dtype)`` (default ``make_fast_planner``; the head-prior seat
-    passes ``vpto_head_prior.make_head_planner`` so the probe replays that seat's own traces).
+    ``make(seed, dtype)`` builds the seat's planner.
 
     Both games are played in lockstep until the actions differ. The divergence is a near-tie (``accepted``) only when
     it is a TO offer decision explained by rounding: every candidate whose offer predicate (``ranked``: our gain >
@@ -50,7 +30,6 @@ def near_tie(stem: str, seed: int, tolerance: float, make=None) -> dict:
     else (no offer involved, a candidate-set mismatch, any margin >= ``tolerance``) is not accepted. The record carries
     the seed, decision index, both actions and every margin used."""
     import json
-    import random
 
     from catan_ai.engine import Game
     from catan_ai.observation import Observation
@@ -59,7 +38,7 @@ def near_tie(stem: str, seed: int, tolerance: float, make=None) -> dict:
     games, bots = {}, {}
     for dtype in ('float64', 'float32'):
         games[dtype] = Game.new([f'value-swap-{i}' for i in range(4)], seed)
-        bots[dtype] = [(make or make_fast_planner)(stem, random.Random(seed * 17 + i + 1), dtype) for i in range(4)]
+        bots[dtype] = [make(seed * 17 + i + 1, dtype) for i in range(4)]
     g64, g32 = games['float64'], games['float32']
     index = 0
     while g64.winner is None and g64.turn < 1000:

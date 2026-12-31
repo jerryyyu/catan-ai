@@ -8,24 +8,21 @@ import copy
 import io
 import json
 import re
-import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'tools' / 'jsettlers'))
-sys.path.insert(0, str(ROOT / 'tools' / 'stac'))
 
-from catan_ai.card_planner import resource_estimates  # noqa: E402
-from catan_ai.engine import BACKEND, RESOURCES  # noqa: E402
-from catan_ai.experiments import source_files  # noqa: E402
-from catan_ai.parameter_planner import DEFAULT  # noqa: E402
-from jsbridge.board import CODE_RESOURCE, check_base_board, engine_board  # noqa: E402
-from jsbridge.decide import legal_mismatches  # noqa: E402
-from jsbridge.server import serve  # noqa: E402
-from jsbridge.state import OPPONENT_KEYS, SnapshotError, check_hidden_boundary, reconstruct  # noqa: E402
-from stacbridge.decide import StacBridge, TradingSwitchMissing  # noqa: E402
+from catan_ai.card_planner import resource_estimates
+from catan_ai.engine import BACKEND, RESOURCES
+from catan_ai.experiments import source_files
+from catan_ai.parameter_planner import DEFAULT
+from jsbridge.board import CODE_RESOURCE, check_base_board, engine_board
+from jsbridge.decide import legal_mismatches
+from jsbridge.server import serve
+from jsbridge.state import OPPONENT_KEYS, SnapshotError, check_hidden_boundary, reconstruct
+from stacbridge.decide import StacBridge, TradingSwitchMissing
 
 RECORDS = [json.loads(line) for line in
            (ROOT / 'tools' / 'stac' / 'fixtures' / 'snapshots.jsonl').read_text().splitlines()]

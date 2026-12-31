@@ -1,26 +1,26 @@
 """Row 13 serving and the pinned T12s fallback."""
 import hashlib
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-import test_p1_t10_serving
+from test_serving import exports  # noqa: F401 (a fixture)
 
 from catan_ai import api, hybrid_serving as hs
 from catan_ai.bots import make_policy
 from catan_ai.engine import BACKEND
+from catan_ai.serving import T12S, status
 
-served_tmp = test_p1_t10_serving.served_tmp
 ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.fixture(autouse=True)
-def source_checkout(monkeypatch):
-    # The documented serving command imports scripts from the checkout root.
-    monkeypatch.syspath_prepend(str(ROOT))
+def served():
+    now = status()
+    return now.default, now.reason
 
 
 def test_runtime_imports_are_pinned():
@@ -29,9 +29,8 @@ def test_runtime_imports_are_pinned():
     probe = """
 from pathlib import Path
 import sys
-from scripts.joint_rank import RankedPlanner
-from scripts.joint_model import JointModel
-from scripts.t13_policy_data import board_layout
+from scripts.joint_rank import ServingPlanner
+from scripts.joint_model import JointModel, board_layout
 
 root = Path.cwd()
 for module in list(sys.modules.values()):
@@ -42,34 +41,33 @@ for module in list(sys.modules.values()):
             if name.startswith(('scripts/', 'tools/')):
                 print(name)
 """
-    loaded = set(subprocess.check_output([sys.executable, '-c', probe], cwd=ROOT, text=True).splitlines())
+    loaded = set(subprocess.check_output([sys.executable, '-c', probe], cwd=ROOT, text=True,
+                                         env=os.environ | {'PYTHONPATH': str(ROOT / 'src')}).splitlines())
     assert 'scripts/joint_rank.py' in loaded
-    assert loaded <= hs.DEPENDENCIES.keys()
+    assert loaded == hs.DEPENDENCIES.keys()
 
 
 def test_match_predeclared_artifacts_and_picker():
     config = json.loads((ROOT / 'experiments/joint-172-hybrid158.json').read_bytes())
-    assert hs.PICKER == config['picker']
+    assert config['picker'] == hs.PICKER
     for name, key in [(hs.PRIMARY, 'joint'), (hs.ORIGINAL, 'original')]:
         pin = config['artifacts'][key]
         stem, digest, meta = hs.RELEASES[name]
         assert (stem, digest, meta) == (Path(pin['stem']).name, pin['npz_sha256'], pin['meta_sha256'])
         assert hashlib.sha256((hs.CHECKPOINTS / f'{stem}.meta.json').read_bytes()).hexdigest() == meta
-        assert name in api.CHECKPOINT_POLICIES and name in api.PLACEMENT_WEIGHT_POLICIES
-        assert name in api.VALUE_WEIGHT_POLICIES and api.NewGame(opponent=name).opponent == name
+        assert api.NewGame(opponent=name).opponent == name
 
 
 @pytest.mark.parametrize('damage', ['absent', 'npz', 'meta.json'])
 def test_verified_default_and_explicit_fail_closed(tmp_path, monkeypatch, damage):
-    from catan_ai import parameter_planner
-    monkeypatch.setattr(parameter_planner, 'served_status', lambda: (True, None))
-    monkeypatch.setattr(api, 'value_weights_status', lambda name: (True, None))
+    monkeypatch.setattr('catan_ai.parameter_planner.load_parameters', dict)
+    monkeypatch.setattr('catan_ai.value_arms_serving.load_arm', lambda arm: None)
     monkeypatch.setattr(hs, 'CHECKPOINTS', tmp_path)
     if damage != 'absent':
         for stem, _, _ in hs.RELEASES.values():
             for ext in ['npz', 'meta.json']:
                 (tmp_path / f'{stem}.{ext}').write_bytes(b'bad' if ext == damage else b'dummy')
-    assert api.served_default() == (api.T12S_POLICY, api.BOTH_UNAVAILABLE)
+    assert served() == (T12S, '158k and original hybrids unavailable')
     for name in hs.RELEASES:
         with pytest.raises(ValueError, match='unavailable'):
             make_policy(name, 0)
@@ -87,7 +85,7 @@ def test_real_exports_recovery_and_live_fallback(tmp_path, monkeypatch):
             (tmp_path / f).write_bytes((hs.CHECKPOINTS / f).read_bytes())
     monkeypatch.setattr(hs, 'CHECKPOINTS', tmp_path)
     for name in [hs.PRIMARY, hs.ORIGINAL]:
-        assert api.served_default()[0] == name
+        assert served()[0] == name
         game = api.create_game(api.NewGame(seed=4, human_seat=3))
         gid = game['game_id']
         assert game['opponent'] == name
@@ -98,29 +96,29 @@ def test_real_exports_recovery_and_live_fallback(tmp_path, monkeypatch):
         with pytest.raises(api.HTTPException) as exc:
             api.load_session(gid)
         assert exc.value.status_code == 409
-    assert api.served_default()[0] == api.T12S_POLICY
+    assert served()[0] == T12S
 
 
 def test_dependency_mismatch_stops_import(monkeypatch):
     hs._verify_dependencies()
-    monkeypatch.setitem(hs.DEPENDENCIES, 'scripts/joint_union.py', '0' * 64)
-    with pytest.raises(ValueError, match='joint_union'):
+    monkeypatch.setitem(hs.DEPENDENCIES, 'scripts/joint_rank.py', '0' * 64)
+    with pytest.raises(ValueError, match='joint_rank'):
         hs._runtime(b'')
 
 
 @pytest.fixture
-def release_fixture(served_tmp, monkeypatch, tmp_path):
+def release_fixture(exports, monkeypatch, tmp_path):  # noqa: F811
     from catan_ai.openhex_tuned import OpenHexTunedP1T12sPlanner
 
     class StubPlanner(OpenHexTunedP1T12sPlanner):
-        enabled = ranking = E = T = True
+        neural = True
         broken = False
 
-        def __init__(self, rng, model, picker, read_history):
-            super().__init__(rng)
+        def __init__(self, rng, model, picker, read_history=None, net=None):
+            super().__init__(rng, net)
 
         def choose(self, view, seat):
-            if self.enabled and self.broken:
+            if self.neural and self.broken:
                 self.rng.random()
                 self._oh_made.append('partial')
                 raise ValueError('bad prior')
@@ -151,7 +149,7 @@ def release_fixture(served_tmp, monkeypatch, tmp_path):
 def test_model_load_and_replay_refusal(release_fixture):
     _, install = release_fixture
     install(hs.PRIMARY, b'bad model')
-    assert api.served_default() == (hs.ORIGINAL, api.HYBRID_UNAVAILABLE)
+    assert served() == (hs.ORIGINAL, '158k hybrid unavailable')
     gid = api.create_game(api.NewGame(seed=4, human_seat=1))['game_id']
     assert api.sessions.pop(gid).metadata['opponent'] == hs.ORIGINAL
     install(hs.ORIGINAL, b'changed')
@@ -159,7 +157,7 @@ def test_model_load_and_replay_refusal(release_fixture):
         api.load_session(gid)
     assert exc.value.status_code == 409
     install(hs.ORIGINAL, b'bad model')
-    assert api.served_default() == (api.T12S_POLICY, api.BOTH_UNAVAILABLE)
+    assert served() == (T12S, '158k and original hybrids unavailable')
 
 
 @pytest.mark.skipif(BACKEND != 'python', reason='API checkpoint')
@@ -178,12 +176,12 @@ def test_midgame_fallback_replays_when_fault_clears(release_fixture, caplog):
         state = response.json()
     assert 'switching to T12s' in caplog.text
     session = api.sessions.pop(gid)
-    assert [r['seat'] for r in session.trace if r.get('fallback') == api.T12S_POLICY] == [1, 2, 3]
+    assert [r['seat'] for r in session.trace if r.get('fallback') == T12S] == [1, 2, 3]
     planner.broken = False
     response = client.get(url)
     assert response.status_code == 200 and response.json() == state
     for seat, bot in api.sessions[gid].bots.items():
-        assert not bot.enabled and bot.rng.getstate() == session.bots[seat].rng.getstate()
+        assert not bot.neural and bot.rng.getstate() == session.bots[seat].rng.getstate()
         assert 'partial' not in bot._oh_made
 
 
@@ -222,75 +220,16 @@ def test_real_prior_failure_and_hidden_hands(monkeypatch):
     game, seat, views = _redealt_action()
     hybrid = make_policy(hs.PRIMARY, 5)
     assert hybrid.choose(views[0], seat) == make_policy(hs.PRIMARY, 5).choose(views[1], seat)
-    expected = make_policy(api.T12S_POLICY, 5).choose(views[0], seat)
+    expected = make_policy(T12S, 5).choose(views[0], seat)
 
     def fail(*args):
         raise RuntimeError('injected prior failure')
 
-    monkeypatch.setattr(type(hybrid), '_prior_scores', fail)
+    monkeypatch.setattr(type(hybrid), 'prior', fail)
     session = api.Session(game, (seat + 1) % 4, {seat: make_policy(hs.PRIMARY, 5)},
                           metadata={'opponent': hs.PRIMARY})
     # Stop immediately after the first transition.
     with pytest.raises(RuntimeError, match='decision cap'):
         api.advance_bots(session, decision_cap=1)
-    assert session.trace[0]['fallback'] == api.T12S_POLICY
+    assert session.trace[0]['fallback'] == T12S
     assert session.trace[0]['action'] == expected
-
-
-def test_screened_counter_preserves_setup_and_engine():
-    pytest.importorskip('torch')
-    from catan_ai.engine import Game
-    from catan_ai.observation import Observation
-    from catan_ai.unified_graph_features import GLOBAL, graph_features
-    from scripts.joint_rank import screened_context
-
-    game = Game.new(list('abcd'), 172)
-    while game.phase.startswith('setup'):
-        view = Observation.from_game(game, game.current)
-        assert screened_context(view) is view
-        game.apply(game.current, game.legal_actions(game.current)[0])
-    view = Observation.from_game(game, game.current)
-    assert graph_features(view)[GLOBAL][11] == 1
-    assert graph_features(screened_context(view))[GLOBAL][11] == 0
-    assert game.setup_index == view.setup_index == 8
-
-
-@pytest.mark.skipif(BACKEND != 'python', reason='API checkpoint')
-def test_openhex_and_native_hybrid_policy_parity(monkeypatch):
-    pytest.importorskip('torch')
-    import random
-    from dataclasses import replace
-    from tools.openhex.client import REFERENCE
-    if not (REFERENCE / 'openhex/engine.py').exists() or not (hs.CHECKPOINTS / 'u158.npz').exists():
-        pytest.skip('needs local reference and release export')
-    monkeypatch.syspath_prepend(str(ROOT / 'scripts'))
-    import openhex_replay_rows as ohr
-    from catan_ai.observation import Observation
-    from scripts.joint_inputs import joint_inputs
-    from scripts.joint_rank import RankedPlanner, screened_context
-    from tools.openhex.state import reconstruct
-
-    archive = ROOT / 'tests/fixtures/openhex/archive/replays'
-    replay = json.loads(next(iter(sorted(archive.glob('*.json')))).read_text())
-    snapshots, _ = ohr.fold(replay)
-    board = ohr.static_board(replay)
-    for _, state, colors in snapshots:
-        for color in colors:
-            game, arena, _ = reconstruct(ohr.seat_view(state, color), color, board, decision='actions')
-            if not any(a['type'].startswith('build_') for a in arena.actions):
-                continue
-            # Isolate the counter on a common board, menu and public history.
-            assert arena.setup_index == 0
-            game.setup_index = 8
-            native = replace(Observation.from_game(game, arena.seat), events=arena.events)
-            assert joint_inputs(screened_context(native)) == joint_inputs(arena)
-            served = make_policy(hs.PRIMARY, 5)
-            control = RankedPlanner(random.Random(5), served.model, hs.PICKER.copy(), None)
-            for call in ('_prior_scores', '_beam_scores'):
-                expected = getattr(control, call)(arena, arena.actions)
-                assert getattr(served, call)(native, native.actions) == expected
-                assert getattr(control, call)(native, native.actions) != expected
-            assert served.choose(native, native.seat) == control.choose(arena, arena.seat)
-            assert game.setup_index == native.setup_index == 8
-            return
-    pytest.fail('no build decision in reference replay')

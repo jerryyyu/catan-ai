@@ -34,7 +34,6 @@ E0 = V0 + N_VERTICES * VERTEX_W
 P0 = E0 + N_EDGES * EDGE_W
 G0 = P0 + N_PLAYERS * PLAYER_W
 WIDTH = G0 + GLOBAL_W
-TOKEN_W = TILE_W + 6 * VERTEX_W + 6 * EDGE_W
 D, HEADS, LAYERS = 128, 4, 4
 LN_EPS = 1e-5
 PARITY_ATOL = 1e-4
@@ -107,19 +106,6 @@ def current_tiles_dtype() -> str:
 def current_tiles_accel_f64() -> bool:
     """Return whether opt-in native float64 Accelerate (``EngineF64``) is active in this scope."""
     return _TILES_ACCEL_F64.get()
-
-
-@contextmanager
-def use_tiles_accel_f64(enabled: bool = True):
-    """Explicitly opt into the fused C/Accelerate ``EngineF64`` kernel for ``float64`` nets.
-
-    Disabled by default so ``float64`` stays bit-exact NumPy even when ``CATAN_TILES_ACCEL=1``.
-    """
-    token = _TILES_ACCEL_F64.set(bool(enabled))
-    try:
-        yield _TILES_ACCEL_F64.get()
-    finally:
-        _TILES_ACCEL_F64.reset(token)
 
 
 def resolve_dtype_name(dtype=None) -> str:

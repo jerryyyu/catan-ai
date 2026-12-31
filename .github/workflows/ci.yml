@@ -34,7 +34,9 @@ jobs:
       - name: Install
         run: uv sync --locked --dev --group ci
       - name: Lint
-        run: uv run --no-sync ruff check src tests scripts
+        run: uv run --no-sync ruff check .
+      - name: Types (the strict list in pyproject.toml)
+        run: uv run --no-sync mypy
       # A test file must collect on its own (pytest tests/test_x.py), not only after
       # another module has put the repository root on sys.path. Exit 5 (no tests
       # collected) passes: every test skipped at import (no torch, no local weights).

@@ -32,10 +32,10 @@ def test_forced_native_rejects_missing_or_stale_build(tmp_path):
 
 
 @pytest.mark.parametrize('lineup', [
-    ('tactical', 'heuristic', 'builder', 'expander'),
-    ('planner_robber', 'tactical', 'builder', 'expander'),
-], ids=['existing-policies', 'challenger'])
-def test_native_full_trajectory_equivalence(lineup):
+    ('tactical', 'heuristic', 'random', 'heuristic'),
+    ('planner_offer_accept', 'tactical', 'planner_parameter', 'heuristic'),
+], ids=['simple-policies', 'planners'])
+def test_native_full_trajectory_equivalence(lineup, engine_env):
     if not (ROOT / 'src/catan_ai/_native_manifest.json').exists():
         if os.environ.get('CATAN_ENGINE') == 'cython':
             pytest.fail('compiled test job requires native build')
@@ -64,8 +64,8 @@ for seed in (1400002, 1400003):
 print(digest.hexdigest())
 '''
     code = code.replace('LINEUP', repr(lineup))
-    python = run(code, 'python')
-    native = run(code, 'cython')
+    python, native = (subprocess.run([sys.executable, '-c', code], env=engine_env(b), capture_output=True, text=True)
+                      for b in ('python', 'cython'))
     assert python.returncode == 0, python.stderr
     assert native.returncode == 0, native.stderr
     assert python.stdout == native.stdout

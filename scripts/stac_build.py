@@ -36,8 +36,9 @@ import tempfile
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import jsettlers_build as jb  # noqa: E402  (shared JDK pin and hashing helpers; not modified here)
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
+from scripts import jsettlers_build as jb
 
 ROOT = jb.ROOT
 EXTERNAL = jb.EXTERNAL

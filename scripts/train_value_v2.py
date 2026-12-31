@@ -20,23 +20,34 @@ must be disjoint). ``identity`` keeps its historical formula (hash of the sideca
 texts; for producer-sealed shards this already covers the NPZ hashes);
 ``arrays_sha256`` hashes the verified NPZ digests and is bound into new checkpoints.
 """
-import argparse
 import hashlib
 import io
 import json
 from pathlib import Path
 import random
-import sys
-import time
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from artifact_guard import publish, refuse_existing, sha256  # noqa: E402
-from train_value import auc  # noqa: E402
+from scripts.artifact_guard import publish, sha256
 
 
 ARRAYS = ('x', 'y', 'game', 'leaf', 'shared')
+
+
+def auc(scores, labels):
+    pairs = sorted(zip(scores, labels))
+    pos = sum(labels)
+    neg = len(labels) - pos
+    below, total, i = 0, 0., 0
+    while i < len(pairs):
+        j = i
+        while j < len(pairs) and pairs[j][0] == pairs[i][0]:
+            j += 1
+        tp = sum(y for _, y in pairs[i:j])
+        total += tp * (below + .5 * ((j - i) - tp))
+        below += (j - i) - tp
+        i = j
+    return total / (pos * neg) if pos and neg else None
 
 
 def file_sha256(path):
@@ -163,7 +174,7 @@ def iter_shards(root, split, info, extra=()):
         if claimed is None:
             sealed = seal['shards'].get(stem)
             if sealed is None:
-                raise ValueError(f'{stem}: no NPZ hash (unsealed historical shard; run scripts/seal_shards.py)')
+                raise ValueError(f'{stem}: no NPZ hash (unsealed shard)')
             if sealed['sidecar_sha256'] != hashlib.sha256(text.encode()).hexdigest():
                 raise ValueError(f'{stem}: sidecar changed after sealing')
             if sealed['rows'] != meta.get('rows'):
@@ -366,31 +377,3 @@ def gate(args, cfg):
             'train_arrays_bound_in_checkpoint': 'train_arrays_sha256' in saved,
             'sealed_after_the_fact': {'train': trained['sealed_after_the_fact'], 'test': test['sealed_after_the_fact']},
             'model_sha256': sha256(args.model), 'pass': lcb > 0}
-
-
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument('command', choices=('train', 'gate'))
-    parser.add_argument('--config', type=Path, required=True)
-    parser.add_argument('--data', type=Path, required=True)
-    parser.add_argument('--model', type=Path, required=True)
-    parser.add_argument('--output', type=Path, required=True)
-    args = parser.parse_args()
-    cfg = json.loads(args.config.read_text())
-    done = Path(args.data) / 'DONE.json'
-    made = json.loads(done.read_text())['config'] if done.exists() else None
-    if made is None or any(made.get(k) != cfg.get(k) for k in DATA_KEYS):
-        raise ValueError('shards were not completed under this data declaration')
-    refuse_existing(args.output, *((args.model,) if args.command == 'train' else ()))
-    started = time.monotonic()
-    result = (train if args.command == 'train' else gate)(args, cfg)
-    result.update({'command': args.command, 'config_sha256': hashlib.sha256(args.config.read_bytes()).hexdigest(),
-                   'script_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
-                   'seconds': time.monotonic() - started})
-    with args.output.open('x') as stream:
-        json.dump(result, stream, indent=1)
-    print(json.dumps({k: v for k, v in result.items() if k != 'history'}, indent=1))
-
-
-if __name__ == '__main__':
-    main()

@@ -23,7 +23,7 @@ def _ref_road_distances(state, seat, limit=openhex_tuned.MAX_DISTANCE):
             blocked |= set(p.settlements) | set(p.cities)
     me = state.players[seat]
     start = {v for e in me.roads for v in e} | set(me.settlements) | set(me.cities)
-    dist = {v: 0 for v in start}
+    dist = dict.fromkeys(start, 0)
     queue = deque(sorted(start))
     neighbors = state.board.neighbors
     while queue:
@@ -189,7 +189,7 @@ def test_counted_events_tuple_reuse_and_card_planner_o1_cache():
         def __init__(self, n, hand=None):
             self.resource_count, self.resources = n, hand or {}
 
-    hand = {r: 0 for r in RESOURCES}
+    hand = dict.fromkeys(RESOURCES, 0)
     hand[Resource.LUMBER] = 1
 
     class V:

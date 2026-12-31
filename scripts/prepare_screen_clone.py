@@ -34,7 +34,6 @@ import subprocess
 import sys
 import time
 
-ROOT = Path(__file__).resolve().parents[1]
 ALWAYS_REQUIRED = ('value_tiles_va_t9', 'value_tiles_va_t12s', 'u158')
 CATANRL_DEFAULT_VARIANT = 'openhex-v2-tight-batch'
 CATANRL_SEAT = 'plugin:tools.openhex.catanrl:make'
@@ -286,9 +285,8 @@ def externals(clone: Path, source: Path, variants, goodsettler: bool) -> dict:
 IDENTITY_CODE = r'''
 import json, sys
 sys.path.insert(0, '.')
-sys.path.insert(0, 'scripts')
 from pathlib import Path
-import openhex_build
+from scripts import openhex_build
 out = {'openhex': openhex_build.verify()}
 variants = json.loads(sys.argv[1])
 if variants:

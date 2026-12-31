@@ -1,10 +1,8 @@
 import copy
-import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
-import jsettlers_paired as jp  # noqa: E402
+from scripts import jsettlers_paired as jp
 
 
 def _game(name, won, board='b1'):
@@ -14,10 +12,10 @@ def _game(name, won, board='b1'):
 
 
 def _receipt(policy, wins, boards=None):
-    boards = boards or ['b%d' % i for i in range(len(wins))]
+    boards = boards or [f'b{i}' for i in range(len(wins))]
     return {'jsettlers': {'seed': 7, 'patch_sha256': 'p', 'all_smart': True}, 'config': {'policy': policy, 'seed': 7},
             'games_requested': len(wins), 'games_completed': len(wins), 'truncated': 0, 'bridge_errors': 0,
-            'games': [_game('~botsOnly~%d' % i, w, b) for i, (w, b) in enumerate(zip(wins, boards))]}
+            'games': [_game(f'~botsOnly~{i}', w, b) for i, (w, b) in enumerate(zip(wins, boards))]}
 
 
 def test_paired_difference_and_lcb():

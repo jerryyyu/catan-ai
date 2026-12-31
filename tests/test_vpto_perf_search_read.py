@@ -4,7 +4,7 @@ import json
 import pytest
 
 np = pytest.importorskip('numpy')
-from scripts import vpto_perf_search_read as reader  # noqa: E402
+from scripts import vpto_perf_search_read as reader
 
 
 @dataclass(frozen=True)

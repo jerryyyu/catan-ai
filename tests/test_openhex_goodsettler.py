@@ -1,16 +1,14 @@
 """Seat isolation and regressions. The integration tests use local dependencies only."""
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
 
-from tools.openhex.client import REFERENCE  # noqa: E402
-from tools.openhex.goodsettler import HOME, request  # noqa: E402
-from tools.openhex.state import SnapshotError  # noqa: E402
+from tools.openhex.client import REFERENCE
+from tools.openhex.goodsettler import HOME, request
+from tools.openhex.state import SnapshotError
 
 
 def test_only_seat_visible_cards_cross_boundary():
@@ -35,7 +33,6 @@ def test_only_seat_visible_cards_cross_boundary():
 def test_counter_probe_updates_only_trial_and_checks_terms():
     subprocess.run([HOME / '.venv/bin/python', '-I', '-c', """
 import sys
-sys.path.append('.')
 from tools.openhex.goodsettler_worker import Game, ACCEPT, DECLINE, counter, same_action, build_counter, network_observation
 import numpy as np
 g = Game(1)

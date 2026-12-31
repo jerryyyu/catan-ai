@@ -7,17 +7,22 @@ the engine is Cython, the variable is unset and the file exists; an explicit cho
 Python engine keeps the committed checkpoint. The server and ``bots.make_policy`` both call it, so screens
 and data generation under Cython load the served bots without extra setup.
 """
+from __future__ import annotations
+
+from collections.abc import MutableMapping
 import os
 from pathlib import Path
 
 CYTHON_PARAMETER_CHECKPOINT = Path(__file__).resolve().parents[2] / 'checkpoints' / 'planner_parameter.cython.json'
 
 
-def select_parameter_checkpoint(environ=None, backend=None, path=CYTHON_PARAMETER_CHECKPOINT):
+def select_parameter_checkpoint(environ: MutableMapping[str, str] | None = None, backend: str | None = None,
+                                path: Path = CYTHON_PARAMETER_CHECKPOINT) -> str | None:
     """Return the path chosen, or None."""
     environ = os.environ if environ is None else environ
     if backend is None:
-        from .engine import BACKEND as backend
+        from .engine import BACKEND
+        backend = BACKEND
     if backend == 'cython' and not environ.get('CATAN_PARAMETER_MODEL') and Path(path).exists():
         environ['CATAN_PARAMETER_MODEL'] = str(path)
         return str(path)

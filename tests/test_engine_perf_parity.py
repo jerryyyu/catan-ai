@@ -68,7 +68,7 @@ def test_exact_action_validation_rejects_bool_float_nan_and_extra_keys():
     v = legal[0]['vertex']
     # Reject bool for int (True == 1, False == 0 in Python), float for int, NaN/Inf, extra keys.
     for bad in (
-        {'type': 'build_settlement', 'vertex': True if v == 1 else False},
+        {'type': 'build_settlement', 'vertex': v == 1},
         {'type': 'build_settlement', 'vertex': float(v)},
         {'type': 'build_settlement', 'vertex': float('nan')},
         {'type': 'build_settlement', 'vertex': float('inf')},
@@ -161,7 +161,7 @@ def test_legacy_board_pickle_without_derived_tables_restores_cleanly():
     g.board = legacy_board
     restored = pickle.loads(pickle.dumps(g))
     assert restored.legal_actions(0) == Game.new(['a', 'b', 'c', 'd'], 17).legal_actions(0)
-    assert restored.trade_rates(0) == {r: 4 for r in RESOURCES}
+    assert restored.trade_rates(0) == dict.fromkeys(RESOURCES, 4)
 
 
 def test_enum_backed_resource_actions_are_accepted():

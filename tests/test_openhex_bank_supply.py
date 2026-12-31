@@ -4,13 +4,11 @@ The settlement sequences are replayed on the card-counted world, whose bank is 1
 With the real bank out of brick the estimate kept 0.76 brick, so the replay accepted ``grain -> brick`` and E played
 it (IllegalAction in T14 shard 10). Needs NumPy and the local T9 + P1 + t12s weights (never committed)."""
 import os
-import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'src'))
 
 try:
     import numpy  # noqa: F401

@@ -2,20 +2,18 @@
 import copy
 import io
 import json
-import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'tools' / 'jsettlers'))
 
-from catan_ai.engine import BACKEND  # noqa: E402
-from catan_ai.experiments import source_files  # noqa: E402
-from catan_ai.parameter_planner import DEFAULT  # noqa: E402
-from jsbridge.decide import POLICY, Bridge, translate  # noqa: E402
-from jsbridge.server import serve  # noqa: E402
-from jsbridge.state import reconstruct  # noqa: E402
+from catan_ai.engine import BACKEND
+from catan_ai.experiments import source_files
+from catan_ai.parameter_planner import DEFAULT
+from jsbridge.decide import POLICY, Bridge, translate
+from jsbridge.server import serve
+from jsbridge.state import reconstruct
 
 RECORDS = [json.loads(line) for line in
            (ROOT / 'tools' / 'jsettlers' / 'fixtures' / 'snapshots.jsonl').read_text().splitlines()]

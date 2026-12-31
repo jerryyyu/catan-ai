@@ -8,10 +8,9 @@ import sys
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
-import learning_loop  # noqa: E402
-from loop import fake, machine, propose, render, runner, seedplan  # noqa: E402
-from loop.common import EVENT_RE, EventLog, LoopError, read_json, strip_stamp  # noqa: E402
+from scripts import learning_loop
+from scripts.loop import fake, machine, propose, render, runner, seedplan
+from scripts.loop.common import EVENT_RE, EventLog, LoopError, read_json, strip_stamp
 
 FULL = ['review_open', 'datagen', 'train_value', 'gate_value', 'train_head', 'gate_head', 'review_pins', 'dev',
         'heldout', 'release']
@@ -50,7 +49,7 @@ def test_scientific_fail_closes_the_cycle(stage):
 def test_head_gate_fail_keeps_the_value_candidate():
     order, close = walk({'gate_head': 'FAIL'})
     assert order == FULL and close.outcome == 'PASS'
-    sealed = {s: 'PASS' for s in ('gate_value',)} | {'gate_head': 'FAIL'}
+    sealed = dict.fromkeys(('gate_value',), 'PASS') | {'gate_head': 'FAIL'}
     assert machine.composition(sealed, True) == {'value': True, 'head': False}
     assert machine.composition({'gate_value': 'PASS', 'gate_head': 'PASS'}, True, head_screen=False)['head'] is False
     assert machine.composition({'gate_value': 'PASS', 'gate_head': 'PASS'}, True)['head'] is True
@@ -205,7 +204,7 @@ def test_check_refuses_hand_edits(tree):
 
 
 def test_rendered_screens_declare_check_seed_blocks_fields(tree):
-    import check_seed_blocks
+    from scripts import check_seed_blocks
     pins = {'composition': {'value': True, 'head': False}, 'head': None, 'artifacts': {},
             'value': {'stem': 'checkpoints/loop-c01-value', 'train_seal_sha256': 'x'}}
     set_params(tree, fake.fake_params(ROOT, 1, pins))
@@ -700,7 +699,6 @@ def test_screen_verdicts_need_a_boolean_gate_record(tmp_path, gates):
     assert run.result_at('screen', loc, stage='dev', state=state)[0] == 'FAIL'
 
 
-
 # ------------------------------------------------------------- Codex HOLD @83a1bb8e regressions
 
 def local_executor(tmp_path):
@@ -709,7 +707,7 @@ def local_executor(tmp_path):
 
 
 def test_tmux_read_distinguishes_missing_from_unreadable(tmp_path):
-    from loop.common import ReadFailed
+    from scripts.loop.common import ReadFailed
     ex = local_executor(tmp_path)
     assert ex.read('local', str(tmp_path / 'absent.json')) is None
     (tmp_path / 'f.json').write_text('{"a": 1}')
@@ -776,11 +774,10 @@ def test_host_root_check_uses_row_stream_and_rejects_symlink_aliases(tmp_path):
     assert checked['kind'] == 'MERGED.json' and checked['dirs'] == [str((root / 'a').resolve())]
 
 
-
 # ------------------------------------------------------------- Codex HOLD @59105326 regression
 
 def test_tmux_read_refuses_a_result_behind_an_unsearchable_parent(tmp_path):
-    from loop.common import ReadFailed
+    from scripts.loop.common import ReadFailed
     ex = local_executor(tmp_path)
     parent = tmp_path / 'run-a1'
     parent.mkdir()
@@ -798,7 +795,6 @@ def test_tmux_read_refuses_a_result_behind_an_unsearchable_parent(tmp_path):
     assert ex.read('local', str(parent / 'verdict.json')) == '{"verdict": "FAIL"}'
     assert ex.read('local', str(parent / 'missing.json')) is None
     assert ex.read('local', str(tmp_path / 'no-such-dir' / 'x.json')) is None
-
 
 
 # ------------------------------------------------------------- runner-written MERGED.json (template change)
@@ -823,7 +819,7 @@ def two_host_slices(tmp_path):
 
 def test_runner_written_merged_is_accepted_by_main_row_stream(tmp_path):
     import hashlib
-    import row_stream
+    from scripts import row_stream
     run, step, out, _ = two_host_slices(tmp_path)
     assert run.write_merged(step) == 'written'
     dirs, seal, kind = row_stream.root_slices(out.parent)
@@ -842,7 +838,7 @@ def test_tampered_slice_refuses_the_merge(tmp_path):
 
 
 def test_slice_tampered_after_the_merge_refuses_the_seal(tmp_path):
-    import row_stream
+    from scripts import row_stream
     run, step, out, mirror = two_host_slices(tmp_path)
     run.write_merged(step)
     (mirror / 'DONE.json').write_text('{"kind": "tampered"}')
@@ -863,7 +859,6 @@ def test_unsealed_or_foreign_slice_refuses_the_merge(tmp_path):
         (d / 'DONE.json').write_text('{"kind": "something-else"}')
     with pytest.raises(runner.Ambiguous, match='producer seal'):
         run.write_merged(step)
-
 
 
 # ------------------------------------------------------------- Codex HOLD @ff57beba regressions
@@ -1025,7 +1020,7 @@ def test_tmux_poll_rereads_the_rc_after_the_session_ends(monkeypatch):
     import subprocess
     ex = runner.TmuxExecutor({'ultra': {'ssh': None, 'home': '/h', 'tmux': 'tmux'}}, 'mini')
     handle = {'host': 'ultra', 'session': 's', 'rc_file': '/h/.cache/catan-loop/s.rc'}
-    gone = lambda host, cmd, check=True: subprocess.CompletedProcess(cmd, 1, '', '')  # noqa: E731
+    gone = lambda host, cmd, check=True: subprocess.CompletedProcess(cmd, 1, '', '')
     monkeypatch.setattr(ex, 'sh', gone)
     reads = iter([None, '0\n'])                                             # rc written just after the first read
     monkeypatch.setattr(ex, 'read', lambda host, path: next(reads))
@@ -1036,30 +1031,6 @@ def test_tmux_poll_rereads_the_rc_after_the_session_ends(monkeypatch):
     monkeypatch.setattr(ex, 'read', lambda host, path: None)               # still running
     monkeypatch.setattr(ex, 'sh', lambda host, cmd, check=True: subprocess.CompletedProcess(cmd, 0, '', ''))
     assert ex.poll(handle) is None
-
-
-def test_tmux_session_checks_survive_a_zsh_login_shell(tmp_path, monkeypatch):
-    """c01 2026-12-19: Ultra's ssh shell is zsh, which expands a bare ``=NAME`` (EQUALS), so has-session always failed
-    and a running training job read as lost. Run the executor's own commands through zsh with a recording tmux."""
-    import shutil
-    import subprocess
-    if not shutil.which('zsh'):
-        pytest.skip('zsh not installed')
-    fake = tmp_path / 'tmux'
-    log = tmp_path / 'argv'
-    fake.write_text(f'#!/bin/sh\necho "$@" >> {log}\n[ "$1 $2 $3" = "has-session -t =live-s1" ]\n')
-    fake.chmod(0o755)
-    ex = runner.TmuxExecutor({'ultra': {'ssh': None, 'home': str(tmp_path), 'tmux': str(fake)}}, 'mini')
-
-    def zsh(host, command, check=True):   # the remote login shell, as ssh runs it on Ultra
-        return subprocess.run(['zsh', '-c', command], capture_output=True, text=True)
-    monkeypatch.setattr(ex, 'sh', zsh)
-    monkeypatch.setattr(ex, 'read', lambda host, path: None)
-    assert ex.poll({'host': 'ultra', 'session': 'live-s1', 'rc_file': str(tmp_path / 'live-s1.rc')}) is None
-    assert ex.poll({'host': 'ultra', 'session': 'gone-s1', 'rc_file': str(tmp_path / 'gone-s1.rc')}) == 'lost'
-    assert log.read_text().splitlines() == ['has-session -t =live-s1', 'has-session -t =gone-s1']
-    with pytest.raises(LoopError, match='not'):
-        runner.exact_target("x'; rm -rf /")
 
 
 # ------------------------------------------------- offline gate verdict records (c01 gate_value stop, 2026-12-19)

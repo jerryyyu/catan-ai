@@ -1,13 +1,10 @@
 """T17w (experiments/value-t17w.json): the served t15c warm-started over the full t17 mix, gated as t17 vs t16."""
 import json
-import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
-sys.path.insert(0, str(ROOT))
 EXP = ROOT / 'experiments'
 NATIVE = ['original', 'onpolicy', 't13', 't10', 't14b']
 
@@ -17,8 +14,8 @@ def _load(name):
 
 
 def test_t17w_is_the_t17_mix_warm_from_the_pinned_served_t15c():
-    import value_arms as va
-    from value_swap_seat import PINS
+    from scripts import value_arms as va
+    from scripts.value_swap_seat import PINS
     t17, t17w = _load('value-t17.json'), _load('value-t17w.json')
     common, spec = va.arm_spec(t17w, 't17w')
     _, s17 = va.arm_spec(t17, 't17')
@@ -57,7 +54,7 @@ def test_t17w_does_not_change_t17s_reviewed_declaration():
 
 
 def test_init_from_init_needs_a_pin_and_refuses_another_checkpoint(tmp_path):
-    import value_arms as va
+    from scripts import value_arms as va
     t17w = _load('value-t17w.json')
     no_pin = {**t17w, 'init': {k: v for k, v in t17w['init'].items() if k != 'pt_sha256'}}
     with pytest.raises(ValueError, match='pinned init block'):
@@ -74,8 +71,8 @@ def test_init_from_init_needs_a_pin_and_refuses_another_checkpoint(tmp_path):
 
 def test_init_from_init_loads_the_declared_arm_and_refuses_a_wrong_one(tmp_path):
     torch = pytest.importorskip('torch')
-    import arch_bakeoff as ab
-    import value_arms as va
+    from scripts import arch_bakeoff as ab
+    from scripts import value_arms as va
     t17w = _load('value-t17w.json')
     net = ab.make_net(torch, 'tiles', ab.layout())
     pt = tmp_path / 't15c.pt'
@@ -94,22 +91,6 @@ def test_init_from_init_loads_the_declared_arm_and_refuses_a_wrong_one(tmp_path)
         cfg = save(**over)
         with pytest.raises(ValueError, match='is not a full t15c checkpoint'):
             va.init_net(torch, cfg, spec, '/', ab.layout())
-
-
-def test_compare_is_pending_until_t17_exists(tmp_path):
-    import value_arms_gate as g
-    gate = _load('value-t17w.json')['gate']
-    assert g.load_compare(None, gate, tmp_path) is None
-    assert g.compare_receipt(gate, tmp_path, None, {}) == {
-        'arm': 't17', 'status': 'pending', 'note': 'checkpoint absent when this gate ran'}
-    assert g.compare_receipt({}, tmp_path, None, {}) is None
-    pt = tmp_path / 'value-t17-v1' / 't17.pt'
-    pt.parent.mkdir()
-    torch = pytest.importorskip('torch')
-    torch.save({'value_arm': 't16', 'config': _load('value-t16.json'), 'smoke': False}, pt)
-    with pytest.raises(ValueError, match='is not a full t17 checkpoint'):  # present but wrong: refused, never skipped
-        g.load_compare(torch, gate, tmp_path)
-
 
 
 def test_t17w_declares_no_swap_screen_of_its_own():

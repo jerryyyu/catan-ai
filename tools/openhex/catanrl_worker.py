@@ -301,7 +301,7 @@ def main(spec, expected_core=None, variant=None, overlay=None, local_critic=None
             else:
                 raise ValueError(f'unknown operation {op!r}')
             reply = {'result': result}
-        except Exception as exc:  # serialise failures without inventing a fallback
+        except Exception as exc:  # noqa: BLE001  serialise failures without inventing a fallback
             reply = {'error': f'{type(exc).__name__}: {exc}'}
         wire.write(json.dumps(reply) + '\n')
         wire.flush()

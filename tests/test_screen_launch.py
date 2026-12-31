@@ -9,10 +9,9 @@ import sys
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
-import check_seed_blocks  # noqa: E402
-import prepare_screen_clone as prep  # noqa: E402
-import screen_launch as sl  # noqa: E402
+from scripts import check_seed_blocks
+from scripts import prepare_screen_clone as prep
+from scripts import screen_launch as sl
 
 HEAD = 'a' * 40
 ARENA = 'openhex_arena' + '.py'

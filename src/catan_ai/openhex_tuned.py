@@ -1,10 +1,7 @@
-"""The served T9 tuned for the OpenHex 4p ladder: three independently switchable components.
+"""The served P1 tuned for the OpenHex 4p ladder: expansion (E) and acceptance-weighted trading (T).
 
-``planner_pv2_tiles_va_t9_oh*`` (experiments/openhex-tuned-dev.json). Each switch changes only its own
-decisions; with every switch off the planner is the served ``planner_pv2_tiles_va_t9`` action for action.
-``planner_pv2_tiles_va_p1_oh*`` (experiments/openhex-p1-et-dev.json) compose the same switches, with the same
-constants, onto the served P1 (``planner_pv2_tiles_va_p1``: T9 play, setup settlements by the P1 net); with every
-switch off that planner is P1 action for action.
+``planner_pv2_tiles_va_p1_oh_et`` (experiments/openhex-p1-et-dev.json) and the same planner on the t12s value net. Setup
+settlements and every decision neither component covers are P1's.
 
 * **E (expansion).** In the actions phase, every sequence that builds a settlement this turn (a legal
   settlement; a road then a settlement on the spot it opens; one or two bank/port trades that complete the
@@ -20,11 +17,6 @@ switch off that planner is P1 action for action.
   record with its optimistic prior. Shapes ``1:1``, ``2:1`` and ``1+1:1``; an offer is proposed when its
   acceptance-weighted gain clears ``OH_OFFER_MARGIN``, best first, at most ``OFFERS_PER_TURN`` distinct offers
   per turn.
-* **A (accept).** Incoming offers are answered by the daddy-o clone's ``response`` head
-  (experiments/openhex-clone-v1.json, pinned by ``CLONE_NPZ_SHA256`` and ``CLONE_META_SHA256``); without the
-  clone file the T9 rule answers (counted in ``stats``) except under ``STRICT_ENV`` (set by the arena's DEV
-  admission), where a missing clone refuses to start. A clone whose bytes differ from the pins is refused.
-
 Every decision reads the ``Observation`` only (the card-counted world of the served planner, the public board).
 """
 from __future__ import annotations
@@ -32,8 +24,6 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import os
-import sys
 from pathlib import Path
 
 from .engine import COSTS, RESOURCES, Resource
@@ -42,16 +32,12 @@ from .purchase_scoring import _sigmoid, deck_prior, purchase_variants
 from .pv_search import _replay, candidate_sequences
 from .turn_encoder import TurnRootEncoder
 from .unified_planner import HELP_WEIGHT, LAMBDA, LEADER_POINTS
-from .value_arms_serving import T12_ARMS, PlacementValuePlanner, ValueArmPlanner, _load_pinned
+from .value_arms_serving import PlacementValuePlanner
 
 ROOT = Path(__file__).resolve().parents[2]
 ACCEPTANCE_TABLE = ROOT / 'experiments' / 'openhex-trade-acceptance.json'
 # The bytes the DEV scored (receipts openhex-p1-et-dev-v1 record this digest); the served P1+E+T refuses any other.
 ACCEPTANCE_TABLE_SHA256 = '55cee68d4a221a4139302aeafc9d6af8de677d788c7745750d6905f347a98fd8'
-CLONE_STEM = ROOT / 'runs' / 'openhex-clone-v1' / 'daddy-o' / 'clone'
-CLONE_NPZ_SHA256 = '2a11fead1420427f91c2542b3a5c0d7dc003b657062cf0201ca11c125f00f61d'
-CLONE_META_SHA256 = '44000474e7264abc63df319a825b9340c1aec6af5ba4f451219d41420b732580'
-STRICT_ENV = 'CATAN_ARENA_STRICT'   # tools/openhex/arena.STRICT_ENV: a DEV screen never falls back
 
 # Declared 2026-12-10 before any game (experiments/openhex-tuned-dev.json).
 SETTLE_MARGIN = 0.25        # logits: a settlement is played unless an alternative is better by more than this
@@ -62,13 +48,7 @@ NEW_TYPE_PIPS = 1.0         # race value of a spot: its pips plus this per resou
 RACE_FACTOR = (1.0, 0.5, 0.2)   # we need fewer / as many / more roads than the nearest opponent
 OH_OFFER_MARGIN = 0.05      # minimum acceptance-weighted gain of an offer
 OFFERS_PER_TURN = 3
-OFFER_SHAPES = ('1:1', '2:1', '1+1:1')
 _SETTLEMENT = COSTS['settlement']
-
-
-# ------------------------------------------------------------------------------------------------ race value
-def _edge(a, b):
-    return (a, b) if a < b else (b, a)
 
 
 _SPOT_INFO_CACHE: dict[int, tuple] = {}
@@ -218,71 +198,24 @@ def acceptance(table, shape, get):
 
 
 # ------------------------------------------------------------------------------------------------ planner
-class OpenHexTunedPlanner(ValueArmPlanner):
-    """``planner_pv2_tiles_va_t9`` with the switches ``E``, ``T``, ``A`` (module docstring)."""
+class OpenHexTunedP1Planner(PlacementValuePlanner):
+    """``planner_pv2_tiles_va_p1`` with expansion (E) and acceptance-weighted trading (T); see the module docstring."""
 
-    ARM = 't9'
-    E = T = A = False
-
-    def __init__(self, rng=None, *, clone_stem=None):
-        super().__init__(rng)
+    def __init__(self, rng=None, net=None):
+        super().__init__(rng, net)
+        # The accept_* counters belong to a retired answer head; they stay at 0 because sealed receipts carry them.
         self.stats = {'settle_forced': 0, 'settle_bank_completed': 0, 'road_bias_changed': 0,
                       'oh_offers': 0, 'accept_clone': 0, 'accept_fallback': 0}
-        self.clone_status = 'off'
         self._oh_turn, self._oh_made = None, []
-        if self.T:
-            self.acceptance_table = load_acceptance()
-        if self.A:
-            self._load_clone(CLONE_STEM if clone_stem is None else Path(clone_stem))
-
-    # ----------------------------------------------------------------------------------- A: accept head
-    def _load_clone(self, stem):
-        npz, meta = Path(f'{stem}.npz'), Path(f'{stem}.meta.json')
-        if not npz.exists() or not meta.exists():
-            if os.environ.get(STRICT_ENV) == '1':
-                raise ValueError(f'{stem}: the A switch needs the pinned daddy-o clone ({STRICT_ENV}=1: no fallback)')
-            self.clone, self.clone_status = None, 'missing'
-            return
-        if hashlib.sha256(npz.read_bytes()).hexdigest() != CLONE_NPZ_SHA256:
-            raise ValueError(f'{npz}: bytes differ from the pinned daddy-o clone {CLONE_NPZ_SHA256}')
-        if hashlib.sha256(meta.read_bytes()).hexdigest() != CLONE_META_SHA256:
-            raise ValueError(f'{meta}: bytes differ from the pinned daddy-o clone metadata {CLONE_META_SHA256}')
-        if str(ROOT) not in sys.path:
-            sys.path.insert(0, str(ROOT))
-        from tools.openhex.clone import Featurizer, load_model
-        self.clone = load_model(stem)  # checks schema, meta npz hash, the T9 pin and the parity probe
-        self.clone_features = Featurizer()
-        self.clone_status = 'loaded'
+        self.acceptance_table = load_acceptance()
 
     def admission_identity(self):
-        """What this planner loaded, for the arena's DEV admission; refuses an A switch without its clone."""
-        switches = ''.join(k for k in 'ETA' if getattr(self, k))
-        ident = {'switches': switches or 'off', 'clone_status': self.clone_status}
-        if self.A:
-            if self.clone_status != 'loaded':
-                raise ValueError(f'A switch without the pinned clone (status {self.clone_status})')
-            ident.update(clone_npz_sha256=CLONE_NPZ_SHA256, clone_meta_sha256=CLONE_META_SHA256)
-        if self.T:
-            ident['acceptance_table_sha256'] = hashlib.sha256(ACCEPTANCE_TABLE.read_bytes()).hexdigest()
-        return ident
+        """What this planner loaded, for the arena's DEV admission (keys are those of the sealed receipts)."""
+        return {'switches': 'ET', 'clone_status': 'off',
+                'acceptance_table_sha256': hashlib.sha256(ACCEPTANCE_TABLE.read_bytes()).hexdigest()}
 
-    def _clone_answer(self, view, seat):
-        cands = self.clone_features.build('trade_response', view, seat)
-        scores = self.clone.scores(cands)
-        best = 0
-        for i, s in enumerate(scores):
-            if s > scores[best]:
-                best = i
-        return dict(cands[best].action)
-
-    # ----------------------------------------------------------------------------------- choice
     def choose(self, view, seat):
-        if self.A and view.phase == 'trade_response' and view.trade_offer is not None:
-            if self.clone is not None:
-                self.stats['accept_clone'] += 1
-                return self._clone_answer(view, seat)
-            self.stats['accept_fallback'] += 1
-        if (self.E and view.phase == 'actions' and any(a['type'] == 'end_turn' for a in view.actions)):
+        if view.phase == 'actions' and any(a['type'] == 'end_turn' for a in view.actions):
             forced = self._expansion(view, seat)
             if forced is not None and forced in view.legal_actions(seat):
                 return forced
@@ -423,9 +356,7 @@ class OpenHexTunedPlanner(ValueArmPlanner):
                 seqs.append([a])
         return seqs
 
-    def _pick(self, view, seat, fixed=True):
-        if not self.E or not fixed:
-            return super()._pick(view, seat, fixed)
+    def _pick(self, view, seat):
         seqs = self._openhex_sequences(view, seat)
         base_world = self._world(view)
         before = race_value(base_world, seat)
@@ -444,8 +375,6 @@ class OpenHexTunedPlanner(ValueArmPlanner):
 
     # ----------------------------------------------------------------------------------- T: offers
     def _end_of_turn_offer(self, view, seat, action):
-        if not self.T:
-            return super()._end_of_turn_offer(view, seat, action)
         if view.phase != 'actions' or action.get('type') != 'end_turn':
             return action
         if self._oh_turn != view.turn:
@@ -549,42 +478,13 @@ class OpenHexTunedPlanner(ValueArmPlanner):
         return '+'.join(map(str, counts)) + ':1'
 
 
-class OpenHexTunedP1Planner(OpenHexTunedPlanner, PlacementValuePlanner):
-    """``planner_pv2_tiles_va_p1`` with the switches ``E``, ``T``, ``A``. Composition only: the switches act in the
-    actions and trade phases exactly as on T9; setup settlements fall through to ``PlacementValuePlanner`` (P1 net),
-    everything else to the served T9 path."""
-
-
 class OpenHexTunedP1T12sPlanner(OpenHexTunedP1Planner):
     """``planner_pv2_tiles_va_p1_oh_et_t12s`` (served since release row 12): ``OpenHexTunedP1Planner`` whose
-    actions-phase value net is the released t12s export (``value_tiles_va_t12s``, pinned by
-    ``value_arms_serving.T12_ARMS`` and ``RELEASE_NPZ['t12s']`` through ``check_release``) instead of T9. Only the net
-    is replaced, exactly as the arena's DEV candidate ``openhex_p1et_t12.P1ETT12DevPlanner`` replaces it, and the
-    release bytes equal that candidate's DEV export, so the two are the same policy action for action."""
+    actions-phase value net is the released t12s export instead of T9."""
 
-    VALUE_ARM = 't12s'
-
-    def __init__(self, rng=None, **kw):
-        net = _load_pinned(self.VALUE_ARM, T12_ARMS, self.VALUE_ARM)  # fail closed before anything else loads
-        super().__init__(rng, **kw)
-        self.net = net
+    ARM = 't12s'
 
     def admission_identity(self):
         ident = super().admission_identity()
-        ident.update(value_arm=self.VALUE_ARM, value_npz_sha256=self.net.meta['npz_sha256'])
+        ident.update(value_arm=self.ARM, value_npz_sha256=self.net.meta['npz_sha256'])
         return ident
-
-
-BASES = {'t9': OpenHexTunedPlanner, 'p1': OpenHexTunedP1Planner, 'p1_t12s': OpenHexTunedP1T12sPlanner}
-
-
-def make(switches, rng=None, *, base='t9', **kw):
-    """The planner on ``base`` ('t9', 'p1' or 'p1_t12s') with the switches in ``switches`` (a string over 'E', 'T', 'A') on."""
-    flags = {k: k in switches for k in 'ETA'}
-    if set(switches) - set('ETA'):
-        raise ValueError(f'unknown switches {switches!r}')
-    if base not in BASES:
-        raise ValueError(f'unknown base {base!r}')
-    name = ('OpenHexTuned_' if base == 't9' else f'OpenHexTuned{base.upper()}_') + (
-        ''.join(k for k in 'ETA' if flags[k]) or 'off')
-    return type(name, (BASES[base],), flags)(rng, **kw)

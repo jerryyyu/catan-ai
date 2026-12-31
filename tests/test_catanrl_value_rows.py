@@ -88,7 +88,7 @@ def test_rows_see_only_the_actor_view():
         saved_hand = dict(game.players[other].resources)
         saved_dev = list(game.players[other].development)
         total = sum(saved_hand.values())
-        game.players[other].resources = {r: 0 for r in Resource}
+        game.players[other].resources = dict.fromkeys(Resource, 0)
         game.players[other].resources[Resource.ORE] = total
         game.players[other].development = [('victory_point', -1)] * len(saved_dev)
         try:
@@ -153,22 +153,6 @@ def test_t15c_is_t15s_plus_catanrl():
     assert gate['reported_tests'] == ['catanrl'] and 'catanrl' not in gate['tests']
     data = json.loads((ROOT / 'experiments' / t15c['roots']['catanrl']['declaration']).read_text())
     assert data['producer'] == 'scripts/catanrl_value_rows.py'
-
-
-def test_gate_control_checks():
-    from scripts.value_arms_gate import verdict
-    gate = json.loads((ROOT / 'experiments/value-t15c.json').read_text())['gate']
-    good = {'lcb_1pct': 0.001}
-    parts = {root: good for root in gate['tests']}
-    parts['control'] = {root: good for root in gate['control']['tests']}
-    xe = {'eligible_for_next_gate': True, 'pick_minus_served': 0.0}
-    checks, passed = verdict('t15c', gate, parts, xe, xe, [])
-    assert passed and all(f'control_{r}_auc' in checks for r in gate['control']['tests'])
-    parts['control']['t13'] = {'lcb_1pct': -0.006}
-    checks, passed = verdict('t15c', gate, parts, xe, xe, [])
-    assert passed is False and checks['control_t13_auc'] is False
-    del parts['control']
-    assert verdict('t15c', gate, parts, xe, xe, [])[1] is None
 
 
 def test_producer_refuses_a_predeclared_declaration(tmp_path):

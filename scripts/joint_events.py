@@ -4,9 +4,16 @@ from collections import deque
 
 from catan_ai.engine import RESOURCES
 from catan_ai.unified_history import HISTORY
-from scripts.openhex_clone_data import engine_resource, res_map
-from tools.openhex.board import cube, engine_board
+from tools.openhex.board import RESOURCE, cube, engine_board
 from tools.openhex.state import Seats
+
+
+def engine_resource(name: str) -> str:
+    return RESOURCE[name].value
+
+
+def res_map(cards: dict[str, int]) -> dict[str, int]:
+    return {engine_resource(k): int(v) for k, v in (cards or {}).items() if v}
 
 
 class PublicHistory:
@@ -103,16 +110,3 @@ class PublicHistory:
                 emit(dict(type='settle', partner=None))
         else:
             raise ValueError(f'unsupported public event {kind}')
-
-
-def reader(client, game_id, *, dice):
-    """Local arena only. Use the same filtered client interface as a player."""
-    client.enable_events()
-    state = client.get_state(game_id)['state']
-    history = PublicHistory(state['turnOrder'], client.get_board(game_id)['board'], dice=dice)
-
-    def read():
-        events = history.update(client.get_events(history.cursor))
-        return history.cursor, events
-
-    return read

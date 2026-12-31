@@ -34,7 +34,7 @@ def _check(x, ctx):
 
 def context_of(col):
     """``encoding_v3.Context`` of one end-of-turn row from its 19 context integers."""
-    from encoding_v3 import Context
+    from scripts.encoding_v3 import Context
     col = [int(v) for v in col]
     if len(col) != CTX_WIDTH or min(col) < 0:
         raise ValueError('a context row is 19 non-negative integers')
@@ -45,7 +45,7 @@ def context_of(col):
 
 def extend_grouped(x, ctx):
     """Reference: ``encoding_v3.extend`` per distinct context, cast to float16."""
-    from encoding_v3 import extend
+    from scripts.encoding_v3 import extend
     x, ctx = _check(x, ctx)
     out = np.empty((len(x), V3_WIDTH), np.float16)
     if not len(x):
@@ -71,7 +71,7 @@ def extend_columns(x, ctx, chunk=CHUNK):
 
 
 def _extend_block(x, ctx):
-    import encoding_v3 as e
+    from scripts import encoding_v3 as e
     n = len(x)
     out = np.asarray(e.extend(x, context_of([0] * CTX_WIDTH)), np.float64)   # geometry + context-free columns
     xf = np.asarray(x, np.float64)

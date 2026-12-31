@@ -2,7 +2,6 @@
 import json
 from pathlib import Path
 
-import numpy as np
 import pytest
 
 from catan_ai import tiles_value as tv
@@ -30,64 +29,6 @@ def test_tiles_provenance_does_not_change_economic_checkpoint_binding(tmp_path, 
             assert load_parameters(checkpoint) == before
             monkeypatch.delenv('CATAN_TILES_ACCEL')
             assert load_parameters(checkpoint) == before
-
-
-def test_float32_tiles_accel_matches_numpy_and_float64_stays_exact(monkeypatch):
-    try:
-        from catan_ai import _tiles_accel
-    except ImportError:
-        if BACKEND == 'cython':
-            pytest.fail('native Cython build must compile _tiles_accel')
-        pytest.skip('optional native _tiles_accel build absent')
-
-    monkeypatch.delenv('CATAN_TILES_ACCEL', raising=False)
-    rng = np.random.default_rng(193)
-    d, ffn = tv.D, 256
-    shapes = {'tile': (d, 116), 'player': (d, 27), 'glob': (d, 20), 'head': (1, d), 'norm': (d,)}
-    for i in range(tv.LAYERS):
-        p = f'encoder.layers.{i}.'
-        shapes.update({p + k: s for k, s in {
-            'norm1': (d,), 'norm2': (d,), 'self_attn.in_proj': (3*d, d),
-            'self_attn.out_proj': (d, d), 'linear1': (ffn, d), 'linear2': (d, ffn),
-        }.items()})
-    w = {}
-    for key, shape in shapes.items():
-        sep = '_' if key.endswith('in_proj') else '.'
-        w[key + sep + 'weight'] = rng.normal(1 if len(shape) == 1 else 0, .04, shape)
-        w[key + sep + 'bias'] = rng.normal(0, .02, shape[0])
-    px = rng.normal(size=(64, tv.WIDTH))
-
-    for dtype, atol in (('float64', 1e-12), ('float32', 1e-5)):
-        net = tv.TilesValueNet.from_arrays(
-            w, np.zeros(tv.WIDTH), np.ones(tv.WIDTH), tv.tile_index(), np.zeros((24, d)), dtype=dtype,
-        )
-        # Use the compiled module even on hosts with only the portable C implementation.
-        monkeypatch.setenv('CATAN_TILES_ACCEL', '1')
-        monkeypatch.setattr(tv, '_active_native_accel', lambda: _tiles_accel)
-        net._build_native_engine()
-        assert (net._native_engine is not None) == (dtype == 'float32')
-        for b in (0, 1, 5, 16, 64, 257):
-            if b == 0:
-                rows = np.zeros((0, tv.WIDTH), dtype=net.dtype)
-            else:
-                reps = (b + len(px) - 1) // len(px)
-                rows = np.tile(px, (reps, 1))[:b]
-            got_raw = net.logits(rows)
-            x_std = net.standardize(rows)
-            got_std = net.forward_standardized(x_std)
-            ref = net._numpy_forward_standardized(x_std)
-            assert got_raw.dtype == net.dtype
-            assert got_std.dtype == net.dtype
-            assert got_raw.shape == (b,)
-            assert got_std.shape == (b,)
-            if dtype == 'float64':
-                np.testing.assert_array_equal(got_raw, ref)
-                np.testing.assert_array_equal(got_std, ref)
-            elif b:
-                np.testing.assert_allclose(got_raw, ref, rtol=0, atol=atol)
-                np.testing.assert_allclose(got_std, ref, rtol=0, atol=atol)
-        monkeypatch.delenv('CATAN_TILES_ACCEL')
-        monkeypatch.setattr(tv, '_active_native_accel', lambda: None)
 
 
 def test_python_backend_keeps_pure_numpy_path():

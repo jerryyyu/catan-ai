@@ -25,7 +25,6 @@ SQRT3 = math.sqrt(3)
 
 TERRAIN = {'forest': Resource.LUMBER, 'hills': Resource.BRICK, 'pasture': Resource.WOOL,
            'fields': Resource.GRAIN, 'mountains': Resource.ORE, 'desert': DESERT}
-TERRAIN_NAME = {v: k for k, v in TERRAIN.items()}
 RESOURCE = {'wood': Resource.LUMBER, 'brick': Resource.BRICK, 'sheep': Resource.WOOL,
             'wheat': Resource.GRAIN, 'ore': Resource.ORE}
 RESOURCE_NAME = {v: k for k, v in RESOURCE.items()}
@@ -33,7 +32,7 @@ RESOURCE_NAME = {v: k for k, v in RESOURCE.items()}
 STANDARD_TERRAIN = {Resource.BRICK: 3, Resource.LUMBER: 4, Resource.WOOL: 4, Resource.GRAIN: 4,
                     Resource.ORE: 3, DESERT: 1}
 STANDARD_NUMBERS = sorted([2, 3, 3, 4, 4, 5, 5, 6, 6, 8, 8, 9, 9, 10, 10, 11, 11, 12])
-STANDARD_PORTS = {None: 4, **{r: 1 for r in Resource}}
+STANDARD_PORTS = {None: 4, **dict.fromkeys(Resource, 1)}
 
 Cube = tuple[int, int, int]
 
@@ -257,22 +256,3 @@ def check_base_board(board: Board) -> None:
 def coast_edges(edges: tuple[tuple[int, int], ...], tile_vertices: tuple[tuple[int, ...], ...]) -> frozenset:
     """Edges on exactly one land tile. Pure in its hashable geometry, so cached across reconstructs."""
     return frozenset(e for e in edges if sum(set(e) <= set(vs) for vs in tile_vertices) == 1)
-
-
-def openhex_board_from_engine(board: Board, m: BoardMap) -> dict:
-    """Inverse direction (round-trip test): OpenHex tiles and ports from an engine board."""
-    tile_to_hex, e2e = m.tile_to_hex, m.engine_to_edge
-    tiles = []
-    for i, t in enumerate(board.tiles):
-        tile = {'hex': point(tile_to_hex[i]), 'terrain': TERRAIN_NAME[t.resource]}
-        if t.number is not None:
-            tile['number'] = t.number
-        tiles.append(tile)
-    ports = []
-    for edge, kind in board.ports:
-        a, b = e2e[tuple(edge)]
-        port = {'edge': [point(a), point(b)], 'rate': 3 if kind is None else 2}
-        if kind is not None:
-            port['resource'] = RESOURCE_NAME[kind]
-        ports.append(port)
-    return {'tiles': tiles, 'ports': ports}

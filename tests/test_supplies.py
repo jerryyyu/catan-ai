@@ -20,7 +20,7 @@ def test_piece_limits_remove_build_choices():
     player.roads = set(game.board.edges[:15])
     player.settlements = set(range(5))
     player.cities = set(range(5, 9))
-    player.resources = {r: 5 for r in Resource}
+    player.resources = dict.fromkeys(Resource, 5)
     game.phase = 'actions'
     assert not any(a['type'].startswith('build_') for a in game.legal_actions(0))
 

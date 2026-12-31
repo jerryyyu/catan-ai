@@ -20,12 +20,13 @@ from catan_ai.card_planner import resource_estimates
 from catan_ai.engine import Game, Resource, RESOURCES
 from catan_ai.sim import play_game
 
+pytestmark = pytest.mark.usefixtures('fitted')
 ROOT = Path(__file__).resolve().parents[1]
 
 # Two seeded games of a history-reading lineup, hashed over every viewer's public state (events included) and
-# every action. The pin was computed on origin/main ecb19ec, before the flag existed: flag-off games replay it.
-LINEUP = ('planner_cards', 'tactical', 'heuristic', 'planner_robber')
-PRE_FLAG_DIGEST = '863097520998078be0eeca18836af02cbb804bfb7164fd1fffd4cb72e043cd09'
+# every action. The pin was computed at 0aa074f, before the policies were consolidated: flag-off games replay it.
+LINEUP = ('planner_offer_accept', 'tactical', 'heuristic', 'planner_offer_accept')
+PRE_FLAG_DIGEST = '1dcd3c141e3a646a43d1268690c408d54762fa3ece9b246d98c8c2e372030a2f'
 DIGEST_CODE = '''
 import hashlib, json
 from catan_ai.engine import Game
@@ -170,15 +171,15 @@ def test_tracker_error_drops_with_public_discards(seed):
 def test_flag_off_replays_pre_flag_games():
     """Old recorded games replay identically: default and explicit flag-off games hash to the pin taken on
     the source before the flag existed (the flag-on digest differs: test_public_discards_python_cython_parity)."""
-    pinned, discards = lineup_digest(LINEUP)
-    assert discards and pinned == PRE_FLAG_DIGEST
-    assert lineup_digest(LINEUP, public_discards=False)[0] == PRE_FLAG_DIGEST
-    cheap = ['tactical', 'heuristic', 'builder', 'expander']
+    digest, discards = lineup_digest(LINEUP, public_discards=False)
+    assert discards and digest == PRE_FLAG_DIGEST
+    assert Game.new(['a', 'b', 'c', 'd'], 1).public_discards is False
+    cheap = ['tactical', 'heuristic', 'random', 'heuristic']
     off, default = play_game(cheap, 1400002, public_discards=False), play_game(cheap, 1400002)
     assert (off.winner, off.turns, off.points) == (default.winner, default.turns, default.points)
 
 
-def test_public_discards_python_cython_parity():
+def test_public_discards_python_cython_parity(engine_env):
     if not (ROOT / 'src/catan_ai/_native_manifest.json').exists():
         if os.environ.get('CATAN_ENGINE') == 'cython':
             pytest.fail('compiled test job requires native build')
@@ -187,7 +188,7 @@ def test_public_discards_python_cython_parity():
     out = {}
     for backend in ('python', 'cython'):
         run = subprocess.run([sys.executable, '-c', code + 'from catan_ai.engine import BACKEND; print(BACKEND)'],
-                             env={**os.environ, 'CATAN_ENGINE': backend}, capture_output=True, text=True)
+                             env=engine_env(backend), capture_output=True, text=True)
         assert run.returncode == 0, run.stderr
         out[backend], used = run.stdout.strip().splitlines()
         assert used == backend

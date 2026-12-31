@@ -28,13 +28,11 @@ from statistics import NormalDist, mean, stdev
 import sys
 import time
 
-ROOT = Path(__file__).resolve().parents[1]
-for _p in (ROOT, ROOT / 'src'):
-    if str(_p) not in sys.path:
-        sys.path.insert(0, str(_p))
 
-from scripts import openhex_arena as cli  # noqa: E402
-from tools.openhex.arena import AdmissionRefused, PairingRefused, wilson  # noqa: E402
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
+from scripts import openhex_arena as cli
+from tools.openhex.arena import AdmissionRefused, PairingRefused, wilson
 
 KIND = 'gs-accel-qualification'
 STOCK = cli.GOODSETTLER_SEAT + ':uniform'
@@ -132,7 +130,7 @@ def first_divergence(stock: list | None, accel: list | None) -> dict:
     i = next((k for k, (a, b) in enumerate(zip(stock, accel)) if a != b), min(len(stock), len(accel)))
     a = stock[i] if i < len(stock) else None
     b = accel[i] if i < len(accel) else None
-    kind = lambda e: ((e or {}).get('action') or {}).get('type')   # noqa: E731
+    kind = lambda e: ((e or {}).get('action') or {}).get('type')
     return {'index': i, 'stock_len': len(stock), 'accel_len': len(accel),
             'fraction': round(i / max(len(stock), 1), 4), 'colors': [(a or {}).get('color'), (b or {}).get('color')],
             'stock': a, 'accel': b, 'same_action_type': kind(a) == kind(b), 'preceding': stock[max(0, i - 3):i]}

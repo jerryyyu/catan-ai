@@ -146,7 +146,7 @@ stay on Release 13. See [Release 24](AI_POLICIES.md#release-24).
   net retrained on T9 + T10/T13 self-play, experiments/value-t12.json; `openhex_tuned.OpenHexTunedP1T12sPlanner`,
   switches `ET`, A off). Setup placements stay P1's, the E/T constants and trade table are unchanged. It is the arena's
   DEV candidate `planner_pv2_tiles_p1et_t12dev` with arm t12s on the same npz bytes, decision for decision
-  (tests/test_serve_p1et_t12s.py, two full seeded games in lockstep).
+  (two full seeded games in lockstep, PR #125).
 - **Evidence:** one predeclared DEV in the seeded OpenHex arena (experiments/openhex-p1et-t12-dev.json, PRs #120, #125;
   launch source 798dde9; Cython): vs three P1+E+T copies, P1+E+T+t12s won **266/960** against P1+E+T's 240/960,
   **+2.71 pp**, one-sided LB **+0.05 pp**, 240 seeds × 4 seat rotations, 0 truncated, crashed, unhealthy or rejected
@@ -453,19 +453,17 @@ collecting derived statistics without written consent.
   (decision p95 is part of the claim) and at most 8 for throughput-only runs.
   Never stack a screen with training on the same host.
 - **Opt-in float32 value nets.** `tiles_dtype: "float32"` (producer configs:
-  `scripts/direct_shards.py`, `rank_data.py`, `pv2_data.py`), `trace_hash.py
+  `scripts/onpolicy_rows.py`), `trace_hash.py
   --tiles-dtype float32`, or `tiles_value.use_tiles_dtype('float32')` loads the
   tiles value nets (t12s/T9-family actions net and the P1 setup net) in float32.
   Add `CATAN_TILES_ACCEL=1` under `scripts/cython_run.py` for the native
   Accelerate kernel. The default stays float64 NumPy, so served play and every
   existing receipt are unchanged. A float32 producer is a distinct identity.
-  `direct_shards` bot identities already record `tiles_dtype`, and
+  Bot identities record `tiles_dtype`, and
   `source_files` adds `tiles_binary` when the Accelerate kernel is active.
   `trace_hash.py` reports `tiles_dtype`/`setup_dtype` and
   `tiles_kernel`/`setup_kernel` (`numpy` or `accelerate`) through its
-  `float32_identity`. `scripts/direct_shards.py` and `tools/openhex/decide.py`
-  are hash-pinned served-hybrid dependencies (`hybrid_serving.py`), so this
-  change leaves them untouched. Parity (`tests/test_value_float32_parity.py`): logits
+  `float32_identity`. Parity, as measured when it was added: logits
   within 1e-5 and the same argmax on sampled menus for t12s and P1, and identical
   4-game t12s traces (`015f03f5…`, seed 2690000) on float64, float32 NumPy and
   float32 Accelerate. Serving float32 would still need its own promotion
@@ -498,8 +496,10 @@ collecting derived statistics without written consent.
 | What | Where |
 |---|---|
 | Rules engine | `src/catan_ai/_engine_py.py`, selected through `engine.py` |
-| Policies | `src/catan_ai/bots.py` factory; planners in `planner.py`, `tactical.py`, `parameter_planner.py` |
-| Paired screens | `src/catan_ai/search_eval.py`, configs in `experiments/` |
+| Actions | `src/catan_ai/actions.py`, one tagged union |
+| Policies | `src/catan_ai/bots.py` factory; the solo fallback chain in `serving.py` |
+| Ladder and arena seats | `scripts/seats.py` (`Seat`), built by `scripts/compose.py` |
+| Paired screens | `scripts/openhex_arena.py`, configs in `experiments/` |
 | Power tooling | `src/catan_ai/power.py`, `scripts/screen_power.py` |
 | Receipt index | `docs/results/registry.json`, rebuilt by `scripts/build_results_registry.py` |
 | Research record | `experiments/README.md` |
