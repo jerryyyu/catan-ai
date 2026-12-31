@@ -19,36 +19,30 @@ import atexit
 from contextlib import contextmanager
 import functools
 from hashlib import sha256
-import importlib.util
 import json
-import math
 import os
 from pathlib import Path
 import socket
 import struct
 import subprocess
-import sys
 import tempfile
 import time
-import types
 import uuid
 
 import numpy as np
 
 from . import goodsettler as stock_goodsettler
+from .goodsettler_accel import (
+    ACCEPT, CANCEL, DECLINE, DISCARD, GIVE, GRU_HIDDEN, HOME, KNIGHT, NUM_ACTIONS, OPEN, RES, ROBBER, S3, STEAL,
+    AccelRuntime, AccelSeat, _build_counter, _import_pinned_pure, _key, _verify_goodsettler_home,
+    # Callers check a server's probe() against these pins.
+    CONFIG_SHA256 as CONFIG_SHA256, SOURCE_COMMIT as SOURCE_COMMIT, WEIGHTS_SHA256 as WEIGHTS_SHA256,
+)
 from .state import pending_decision
 
-ROOT = Path(__file__).resolve().parents[2]
-HOME = ROOT / 'runs/external/good-settler'
 SERVER_SCRIPT = Path(__file__).resolve().with_name('goodsettler_mps_server.py')
 
-SOURCE_COMMIT = '4242928e2deba104fbcba6a7f01c069d6bb9ec54'
-CONFIG_SHA256 = 'f1ebb4b77bf265d2b076b63fabc534e8421b8701242641ded4c5330a8bc9e220'
-WEIGHTS_SHA256 = '3750c35be178cdac7cd15d375d4a4477984f6f597a85174d85b68bffc8e85c07'
-
 OBS_DIM = 1084
-GRU_HIDDEN = 256
-NUM_ACTIONS = 286
 
 OP_PROBE = 1
 OP_FORWARD = 2
@@ -56,17 +50,6 @@ OP_SHUTDOWN = 3
 
 REQ_HDR = struct.Struct('<IIII')
 REP_HDR = struct.Struct('<III')
-
-RES = ('brick', 'wood', 'sheep', 'wheat', 'ore')
-TERRAIN = {'hills': 0, 'forest': 1, 'pasture': 2, 'fields': 3, 'mountains': 4, 'desert': 5}
-DEV = ('knight', 'victoryPoint', 'roadBuilding', 'yearOfPlenty', 'monopoly')
-STANDARD_DEV = (14, 5, 2, 2, 2)
-S3 = math.sqrt(3)
-
-SETTLE, CITY, ROAD, ROLL, END, DISCARD, ROBBER, STEAL, BANK = 0, 54, 108, 180, 181, 182, 187, 206, 210
-BUY, KNIGHT, RB, YOP, MONO, GIVE, WANT, OPEN, ACCEPT, DECLINE, CONFIRM, CANCEL = (
-    235, 236, 237, 238, 263, 268, 273, 278, 279, 280, 281, 285
-)
 
 VALID_OPTIONS = (None, 'online', 'rules', 'build', 'uniform')
 
@@ -361,173 +344,11 @@ def start_server(
 # Pinned torch-free GoodSettler mirror + split step/wave engine
 # ---------------------------------------------------------------------------------------------
 
-def _verify_goodsettler_home(home: Path) -> Path:
-    def git(*args):
-        return subprocess.check_output(['git', '-C', home / 'src', *args], text=True).strip()
-
-    if git('rev-parse', 'HEAD') != SOURCE_COMMIT or git('status', '--porcelain'):
-        raise RuntimeError('unexpected GoodSettler source')
-    weights = home / 'weights'
-    if sha256((weights / 'config.json').read_bytes()).hexdigest() != CONFIG_SHA256:
-        raise RuntimeError('unexpected GoodSettler model config')
-    got_weights = sha256((weights / 'model.safetensors').read_bytes()).hexdigest()
-    if got_weights != WEIGHTS_SHA256:
-        raise RuntimeError(f'GoodSettler weights sha256 {got_weights} differs from the pin')
-    libs = list((home / '.venv/lib').glob('python*/site-packages/goodsettler/_engine*.so'))
-    if len(libs) != 1:
-        raise RuntimeError(f'expected 1 compiled goodsettler._engine library under {home / ".venv"}, found {len(libs)}')
-    src_pkg = home / 'src/src/goodsettler'
-    site_pkg = libs[0].parent
-    for file in src_pkg.glob('*.py'):
-        installed = site_pkg / file.name
-        if not installed.exists() or file.read_bytes() != installed.read_bytes():
-            raise RuntimeError(f'installed GoodSettler differs from pin in {file.name}')
-    return libs[0]
-
-
-def _import_pinned_pure(home: Path):
-    pkg_dir = (home / 'src/src/goodsettler').resolve()
-    pkg_name = '_pinned_goodsettler'
-    if pkg_name not in sys.modules:
-        pkg = types.ModuleType(pkg_name)
-        pkg.__path__ = [str(pkg_dir)]
-        sys.modules[pkg_name] = pkg
-
-    def load_sub(name: str):
-        full = f'{pkg_name}.{name}'
-        if full in sys.modules:
-            return sys.modules[full]
-        spec = importlib.util.spec_from_file_location(full, pkg_dir / f'{name}.py')
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules[full] = mod
-        spec.loader.exec_module(mod)
-        return mod
-
-    return load_sub('topology'), load_sub('engine'), load_sub('rules')
-
-
-def _key(p):
-    return (round(p[0], 3) + 0.0, round(p[1], 3) + 0.0)
-
-
-def _cube(p):
-    return int(p['x']), int(p['y']), int(p['z'])
-
-
-def _hex_xy(h):
-    return S3 * (h[0] + h[1] / 2), 1.5 * h[1]
-
-
-def _vertex_xy(v):
-    x, y, z = v
-    hs = ([(x - 1, y, z), (x, y - 1, z), (x, y, z - 1)] if sum(v) == 1
-          else [(x - 1, y, z - 1), (x - 1, y - 1, z), (x, y - 1, z - 1)])
-    pts = [_hex_xy(h) for h in hs]
-    return sum(p[0] for p in pts) / 3, sum(p[1] for p in pts) / 3
-
-
-def _counts(m):
-    if not m:
-        return [0, 0, 0, 0, 0]
-    return [int(m.get(r, 0)) for r in RES]
-
-
-def _apportion(weights, total):
-    s = sum(weights)
-    if total <= 0 or s <= 0:
-        return [0] * len(weights)
-    raw = [w * total / s for w in weights]
-    out = [int(math.floor(x)) for x in raw]
-    rem = total - sum(out)
-    if rem:
-        for i in sorted(range(len(raw)), key=lambda i: (-(raw[i] - out[i]), i))[:rem]:
-            out[i] += 1
-    return out
-
-
-def _apportion_uniform5(total):
-    q, r = divmod(total, 5)
-    return [q + (1 if i < r else 0) for i in range(5)]
-
-
-class BoardMap:
-    """OpenHex cube coordinates <-> GoodSettler indices with O(1) reverse tables."""
-
-    def __init__(self, board, gs_hex, gs_node, gs_edge, gs_port, edge_to_node):
-        self._gs_edge = gs_edge
-        self.hex = {}
-        self.hex_cube = {}
-        layout = np.zeros(47, dtype=np.uint8)
-        for t in board['tiles']:
-            c = _cube(t.get('hex') or t.get('location'))
-            h = gs_hex[_key(_hex_xy(c))]
-            self.hex[c] = h
-            self.hex_cube[h] = {'x': c[0], 'y': c[1], 'z': c[2]}
-            layout[h] = TERRAIN[t['terrain']]
-            layout[19 + h] = int(t.get('number') or 0)
-        if len(self.hex) != 19:
-            raise ValueError('not a 19-hex base board')
-        self.node = {}
-        for c in self.hex:
-            x, y, z = c
-            for v in ((x + 1, y, z + 1), (x + 1, y, z), (x + 1, y + 1, z),
-                      (x, y + 1, z), (x, y + 1, z + 1), (x, y, z + 1)):
-                self.node[v] = gs_node[_key(_vertex_xy(v))]
-        if len(set(self.node.values())) != 54:
-            raise ValueError('vertex mapping is not 1:1')
-        node_cube = {n: v for v, n in self.node.items()}
-        self.vpoints = [{'x': node_cube[n][0], 'y': node_cube[n][1], 'z': node_cube[n][2]} for n in range(54)]
-        self.epoints_tbl = [[self.vpoints[a], self.vpoints[b]] for a, b in edge_to_node]
-        self.port_nodes = {}
-        seen_ports = set()
-        for p in board['ports']:
-            vs = p.get('edge') or p.get('vertices')
-            nodes = frozenset(self.node[_cube(v)] for v in vs)
-            slot = gs_port[nodes]
-            seen_ports.add(slot)
-            kind = 5 if int(p.get('rate', 3)) == 3 or not p.get('resource') else RES.index(p['resource'])
-            layout[38 + slot] = kind
-            for n in nodes:
-                self.port_nodes[n] = kind
-        if len(seen_ports) != 9:
-            raise ValueError('ports do not land on the 9 GoodSettler harbours')
-        self.layout = layout.tobytes()
-
-    def edge(self, pair):
-        return self._gs_edge[frozenset((self.node[_cube(pair[0])], self.node[_cube(pair[1])]))]
-
-
-def _build_counter(trade, view, me, pvp_by_color):
-    if trade.get('counterTo') is not None or pvp_by_color[trade['proposer']] >= 8:
-        return None
-    mine = [t for t in view.get('trades') or [] if t['proposer'] == me]
-    if len(mine) >= 2:
-        return None
-    hand = next(p['hand'] for p in view['players'] if p['color'] == me)
-    give = trade['requesting']
-    if any(hand.get(r, 0) < n for r, n in give.items()):
-        return None
-    for cost in ({'wheat': 2, 'ore': 3}, {'wood': 1, 'brick': 1, 'sheep': 1, 'wheat': 1}):
-        if all(hand.get(r, 0) >= n for r, n in cost.items()):
-            continue
-        for extra in RES:
-            if give.get(extra):
-                continue
-            want = dict(trade['offering'])
-            want[extra] = want.get(extra, 0) + 1
-            if any(hand.get(r, 0) - give.get(r, 0) + want.get(r, 0) < n for r, n in cost.items()):
-                continue
-            if any(t['offering'] == give and t['requesting'] == want for t in mine):
-                continue
-            return {'type': 'proposeTrade', 'counterTo': trade['tradeId'], 'offering': give, 'requesting': want}
-    return None
-
-
-class BatchRuntime:
-    """Torch-free GoodSettler mirror paired with a ``forward_batch`` inference backend."""
+class BatchRuntime(AccelRuntime):
+    """The accel runtime's mirror, legality filter and translation over a ``forward_batch`` inference backend."""
 
     def __init__(self, policy, *, home: Path = HOME, identity: dict | None = None):
-        engine_so = _verify_goodsettler_home(home)
+        _weights, engine_so = _verify_goodsettler_home(home)
         os.environ['GOODSETTLER_ENGINE_LIB'] = str(engine_so)
         self.T, self.E, self.R = _import_pinned_pure(home)
         self.policy = policy
@@ -551,275 +372,6 @@ class BatchRuntime:
         else:
             self.identity = {'backend': type(policy).__name__}
         self.identity['client_engine_sha256'] = sha256(engine_so.read_bytes()).hexdigest()
-
-    def make_board_map(self, board: dict) -> BoardMap:
-        return BoardMap(board, self.gs_hex, self.gs_node, self.gs_edge, self.gs_port, self.T.EDGE_TO_NODE)
-
-    def make_game(self, bmap: BoardMap):
-        return self.E.Game.from_bytes(bytes(384), bmap.layout)
-
-    def mirror_into(self, g, view, bmap: BoardMap, me: str, *, mode='turn', trade=None, compose_count=0):
-        E = self.E
-        order = view['turnOrder']
-        seat = {c: i for i, c in enumerate(order)}
-        i_me = seat[me]
-        st, O = g._state, g.O
-        st[:] = 0
-
-        players = {p['color']: p for p in view['players']}
-        board = view['board']
-        node = [0] * 54
-        ports = [0, 0, 0, 0]
-        n_settle = [0, 0, 0, 0]
-        n_city = [0, 0, 0, 0]
-        n_road = [0, 0, 0, 0]
-        member = [0, 0, 0, 0]
-        port_nodes = bmap.port_nodes
-        node_map = bmap.node
-
-        for b in board.get('settlements') or ():
-            s = seat[b['player']]
-            n = node_map[_cube(b['vertex'])]
-            node[n] = 1 | (s << 2)
-            n_settle[s] += 1
-            member[s] |= 1 << n
-            pt = port_nodes.get(n)
-            if pt is not None:
-                ports[s] |= 1 << pt
-        for b in board.get('cities') or ():
-            s = seat[b['player']]
-            n = node_map[_cube(b['vertex'])]
-            node[n] = 2 | (s << 2)
-            n_city[s] += 1
-            member[s] |= 1 << n
-            pt = port_nodes.get(n)
-            if pt is not None:
-                ports[s] |= 1 << pt
-
-        no_p = E.NO_PLAYER
-        edge = [no_p] * 72
-        edge_to_node = self.T.EDGE_TO_NODE
-        for r in board.get('roads') or ():
-            s = seat[r['player']]
-            e = bmap.edge(r['edge'])
-            edge[e] = s
-            n_road[s] += 1
-            a, b_n = edge_to_node[e]
-            if not node[a] or (node[a] >> 2) == s:
-                member[s] |= 1 << a
-            if not node[b_n] or (node[b_n] >> 2) == s:
-                member[s] |= 1 << b_n
-
-        st[O['node']:O['node'] + 54] = node
-        st[O['edge']:O['edge'] + 72] = edge
-        st[O['robber_hex']] = bmap.hex[_cube(board['robberHex'])]
-        dice = view.get('dice')
-        st[O['dice_roll']] = int(dice['die1']) + int(dice['die2']) if dice else 0
-        setup = bool(view.get('isSetupPhase'))
-        turn = 0 if setup else max(int(view.get('turnNumber') or 1) - 1, 0)
-        turn = min(turn, 65535)
-        st[O['turn_count']] = turn & 0xFF
-        st[O['turn_count'] + 1] = (turn >> 8) & 0xFF
-        st[O['trade_compose_count']] = min(int(compose_count), 255)
-
-        pending = view.get('pendingAction') or {}
-        kind = pending.get('type')
-        current = view['currentPlayer']
-        i_cur = seat[current]
-        if setup:
-            if kind == 'placeInitialRoad':
-                phase = E.PHASE_SETUP_1 if n_settle[i_cur] == 1 else E.PHASE_SETUP_2
-            else:
-                phase = E.PHASE_SETUP_1 if sum(n_settle) < 4 else E.PHASE_SETUP_2
-        else:
-            phase = E.PHASE_MAIN
-        flag = {
-            'discardResources': E.FLAG_DISCARD,
-            'moveRobber': E.FLAG_MOVE_ROBBER,
-            'stealFromPlayer': E.FLAG_STEAL,
-            'placeFreeRoad': E.FLAG_PLACE_ROAD,
-        }.get(kind, E.FLAG_NONE)
-        if mode in ('respond', 'confirm'):
-            flag = E.FLAG_TRADE_PENDING
-        st[O['phase']] = phase
-        st[O['flag']] = flag
-        st[O['start_player']] = 0
-
-        mine = players[me]
-        hand_me = _counts(mine.get('hand'))
-        dev_held = [int((mine.get('devCards') or {}).get(d, 0)) for d in DEV]
-        dev_new = [int((mine.get('devCardsBoughtThisTurn') or {}).get(d, 0)) for d in DEV]
-        o_res = O['player_resources']
-        handsize = [0, 0, 0, 0]
-        accepting = (trade.get('accepting') or ()) if (trade is not None and mode == 'confirm') else ()
-        want_trade = _counts(trade['requesting']) if accepting else None
-        sum_want = sum(want_trade) if want_trade else 0
-        for i, c in enumerate(order):
-            if i == i_me:
-                hs = sum(hand_me)
-                res = hand_me
-            else:
-                hs = int(players[c].get('handSize', 0))
-                if accepting and c in accepting and sum_want <= hs:
-                    extra = _apportion_uniform5(hs - sum_want)
-                    res = [want_trade[k] + extra[k] for k in range(5)]
-                else:
-                    res = _apportion_uniform5(hs)
-            handsize[i] = hs
-            st[o_res + 5 * i:o_res + 5 * i + 5] = res
-
-        o_dev = O['player_dev'] + 5 * i_me
-        st[o_dev:o_dev + 5] = [dev_held[k] - (dev_new[k] if k != 1 else 0) for k in range(5)]
-        o_dnew = O['player_dev_bought_this_turn'] + 5 * i_me
-        st[o_dnew:o_dnew + 5] = [dev_new[k] if k != 1 else 0 for k in range(5)]
-
-        lr_owner = view.get('longestRoadPlayer')
-        la_owner = view.get('largestArmyPlayer')
-        pvp = [
-            n_settle[i] + 2 * n_city[i] + 2 * (c == lr_owner) + 2 * (c == la_owner)
-            for i, c in enumerate(order)
-        ]
-        pvp_by_color = {c: pvp[i] for i, c in enumerate(order)}
-        st[O['player_vp']:O['player_vp'] + 4] = [pvp[i] + (dev_held[1] if i == i_me else 0) for i in range(4)]
-        st[O['player_ports']:O['player_ports'] + 4] = ports
-        st[O['player_knights_played']:O['player_knights_played'] + 4] = [
-            int(players[c].get('knightsPlayed', 0)) for c in order
-        ]
-        st[O['player_road_length']:O['player_road_length'] + 4] = [
-            int(players[c].get('longestRoadLength', 0)) for c in order
-        ]
-        st[O['player_settlement_count']:O['player_settlement_count'] + 4] = [5 - n_settle[i] for i in range(4)]
-        st[O['player_city_count']:O['player_city_count'] + 4] = [4 - n_city[i] for i in range(4)]
-        st[O['player_road_count']:O['player_road_count'] + 4] = [15 - n_road[i] for i in range(4)]
-        st[O['longest_road_owner']] = seat.get(lr_owner, no_p)
-        st[O['largest_army_owner']] = seat.get(la_owner, no_p)
-        st[O['dev_card_played']] = int(bool(view.get('playedDevCardThisTurn')))
-        st[O['current_player']] = i_me if mode == 'respond' else i_cur
-        st[O['discarding_player']] = i_me if kind == 'discardResources' else 0
-        st[O['free_roads_remaining']] = int(pending.get('remaining') or 0) if kind == 'placeFreeRoad' else 0
-        st[O['player_handsize']:O['player_handsize'] + 4] = [min(hs, 255) for hs in handsize]
-        st[O['player_total_dev']:O['player_total_dev'] + 4] = [
-            sum(dev_held) if i == i_me else int(players[c].get('devCardCount', 0)) for i, c in enumerate(order)
-        ]
-        st[O['player_vp_without_dev']:O['player_vp_without_dev'] + 4] = pvp
-        owed = pending.get('players') or {} if kind == 'discardResources' else {}
-        st[O['player_discard_remaining']:O['player_discard_remaining'] + 4] = [int(owed.get(c, 0)) for c in order]
-        st[O['bank']:O['bank'] + 5] = _counts(view.get('bank'))
-
-        remaining = int((view.get('devCardDeck') or {}).get('remaining', 0))
-        played = [sum(int((players[c].get('playedDevCards') or {}).get(d, 0)) for c in order) for d in DEV]
-        unseen = [max(STANDARD_DEV[k] - played[k] - dev_held[k], 0) for k in range(5)]
-        st[O['dev_deck']:O['dev_deck'] + 5] = _apportion(unseen, remaining) if sum(unseen) else [0, 0, 0, 0, 0]
-
-        if trade is not None:
-            st[O['trade_give']:O['trade_give'] + 5] = _counts(trade['offering'])
-            st[O['trade_want']:O['trade_want'] + 5] = _counts(trade['requesting'])
-            proposer = seat[trade['proposer']]
-            acc_set = trade.get('accepting') or ()
-            rej_set = trade.get('rejected') or ()
-            resp = 0
-            for i, c in enumerate(order):
-                v = 3 if i == proposer else (1 if c in acc_set else 2 if (c in rej_set or mode == 'confirm') else 0)
-                resp |= v << (2 * i)
-            st[O['trade_response']] = resp
-            st[O['trade_proposer']] = proposer
-            st[O['trade_turn_owner']] = i_cur
-        else:
-            st[O['trade_proposer']] = no_p
-            st[O['trade_turn_owner']] = no_p
-
-        o_rm = O['road_node_member']
-        st[o_rm:o_rm + 32] = np.frombuffer(np.array(member, dtype=np.uint64).tobytes(), dtype=np.uint8)
-
-        g._lib.lib.gs_mask(st.ctypes.data, g._board.ctypes.data, g._words.ctypes.data)
-        o_am = O['action_mask']
-        st[o_am:o_am + 40] = g._words.view(np.uint8)
-        gs_legal = np.unpackbits(g._words.view(np.uint8), bitorder='little')[:NUM_ACTIONS].astype(bool)
-        return i_me, seat, pvp_by_color, gs_legal
-
-    def openhex_filter(self, g, view, me, legal, mode, trade):
-        E = self.E
-        legal = legal.copy()
-        flag = int(g._state[g.O['flag']])
-        if flag == E.FLAG_STEAL:
-            targets = set((view.get('pendingAction') or {}).get('targets') or ())
-            order = view['turnOrder']
-            cur = order.index(view['currentPlayer'])
-            for k in range(3):
-                if order[(cur + k + 1) % 4] not in targets:
-                    legal[STEAL + k] = False
-        if legal[OPEN]:
-            give = g._u8('trade_give', 5)
-            want = g._u8('trade_want', 5)
-            if any(give[r] and want[r] for r in range(5)):
-                legal[OPEN] = False
-            else:
-                g_dict = {RES[r]: int(give[r]) for r in range(5) if give[r]}
-                w_dict = {RES[r]: int(want[r]) for r in range(5) if want[r]}
-                for t in view.get('trades') or ():
-                    if t['proposer'] == me and t.get('counterTo') is None:
-                        if ({r: n for r, n in t['offering'].items() if n} == g_dict
-                                and {r: n for r, n in t['requesting'].items() if n} == w_dict):
-                            legal[OPEN] = False
-                            break
-        if mode == 'turn' and (view.get('trades') or ()):
-            if any(t['proposer'] == me for t in view['trades']):
-                legal[GIVE:OPEN + 1] = False
-        return legal
-
-    def translate(self, g, a, view, bmap: BoardMap, me, seat, trade):
-        E = self.E
-        phase = int(g._state[g.O['phase']])
-        flag = int(g._state[g.O['flag']])
-        if a < CITY:
-            return {'type': 'placeInitialSettlement' if phase != E.PHASE_MAIN else 'buildSettlement',
-                    'vertex': bmap.vpoints[a]}
-        if a < ROAD:
-            return {'type': 'buildCity', 'vertex': bmap.vpoints[a - CITY]}
-        if a < ROLL:
-            kind = ('placeInitialRoad' if phase != E.PHASE_MAIN else 'placeFreeRoad' if flag == E.FLAG_PLACE_ROAD
-                    else 'buildRoad')
-            return {'type': kind, 'vertices': bmap.epoints_tbl[a - ROAD]}
-        if a == ROLL:
-            return {'type': 'rollDice'}
-        if a == END:
-            return {'type': 'endTurn'}
-        if ROBBER <= a < STEAL:
-            return {'type': 'moveRobber', 'location': bmap.hex_cube[a - ROBBER]}
-        if STEAL <= a < BANK:
-            order = view['turnOrder']
-            return {'type': 'stealFromPlayer', 'target': order[(seat[view['currentPlayer']] + a - STEAL + 1) % 4]}
-        if BANK <= a < BUY:
-            give, get = divmod(a - BANK, 5)
-            ports = int(g._state[g.O['player_ports'] + seat[me]])
-            rate = 2 if ports & (1 << give) else 3 if ports & 32 else 4
-            return {'type': 'tradeWithBank', 'offering': {RES[give]: rate}, 'requesting': {RES[get]: 1}}
-        if a == BUY:
-            return {'type': 'buyDevCard'}
-        if a == RB:
-            return {'type': 'playRoadBuilding'}
-        if YOP <= a < MONO:
-            r1, r2 = divmod(a - YOP, 5)
-            return {'type': 'playYearOfPlenty', 'resources': [RES[r1], RES[r2]]}
-        if MONO <= a < GIVE:
-            return {'type': 'playMonopoly', 'resource': RES[a - MONO]}
-        if a == OPEN:
-            give = g._u8('trade_give', 5).tolist()
-            want = g._u8('trade_want', 5).tolist()
-            return {'type': 'proposeTrade',
-                    'offering': {RES[r]: n for r, n in enumerate(give) if n},
-                    'requesting': {RES[r]: n for r, n in enumerate(want) if n}}
-        if a == ACCEPT:
-            if trade.get('counterTo') is not None:
-                return {'type': 'confirmTrade', 'tradeId': trade['tradeId']}
-            return {'type': 'acceptTrade', 'tradeId': trade['tradeId']}
-        if a == DECLINE:
-            return {'type': 'rejectTrade', 'tradeId': trade['tradeId']}
-        if CONFIRM <= a < CANCEL:
-            return {'type': 'confirmTrade', 'tradeId': trade['tradeId'], 'partner': view['turnOrder'][a - CONFIRM]}
-        if a == CANCEL and flag == E.FLAG_TRADE_PENDING:
-            return {'type': 'cancelTrade', 'tradeId': trade['tradeId']}
-        return None
 
     def _model_counter(self, g, hidden, trade, view, me, seat):
         if trade.get('counterTo') is not None or not g.legal_mask()[ACCEPT]:
@@ -853,44 +405,24 @@ class BatchRuntime:
         return None
 
 
-class BatchSeat:
+def _best(logits: np.ndarray, mask: np.ndarray, when: str = '') -> int:
+    idx = np.flatnonzero(mask)
+    if idx.size == 0:
+        raise ValueError(f'no legal action{when}')
+    return int(idx[int(np.argmax(logits[idx]))])
+
+
+class BatchSeat(AccelSeat):
     """OpenHex arena seat supporting both synchronous ``step()`` and wave-batched ``prepare_step()``/``finish_eval()``."""
 
     def __init__(self, client, color, rt: BatchRuntime, online=None):
-        self.online = online
-        self.answered = set()
-        self.client, self.color, self.rt = client, color, rt
-        self.gid = uuid.uuid4().hex
-        self.board = None
-        self._state = None
+        super().__init__(client, color, rt, online)
         self._pending = None
-        self.stats = {'errors': 0, 'decisions': 0, 'actions': 0, 'native_fallbacks': 0}
-        self.poll_ms: list[float] = []
-        self.upstream_ms: list[float] = []
-
-    def _init_state(self):
-        self.board = self.client.get_board(self.gid)['board']
-        bmap = self.rt.make_board_map(self.board)
-        rules = None
-        if self.online:
-            rules = self.rt.R.OnlineRules()
-            rules.variant = self.online
-        self._state = {
-            'map': bmap,
-            'game': self.rt.make_game(bmap),
-            'hidden': self.rt.policy.initial(),
-            'turn': None,
-            'compose': 0,
-            'rules': rules,
-        }
 
     def _next_obs_and_masks(self, p: dict):
         g = self._state['game']
         rules = self._state.get('rules')
-        if p['step_idx'] > 0:
-            gs_legal = g.compute_mask()
-        else:
-            gs_legal = p['gs_legal']
+        gs_legal = g.compute_mask() if p['step_idx'] else p['gs_legal']
         oh_legal = self.rt.openhex_filter(g, p['view'], self.color, gs_legal, p['mode'], p['trade'])
         if rules is not None:
             legal = rules.filter(g, p['i_me'], oh_legal)
@@ -973,6 +505,13 @@ class BatchSeat:
             self.stats['errors'] += 1
             raise
 
+    def _next_substep(self, p: dict, action: int):
+        p['prev_action'] = action
+        p['step_idx'] += 1
+        if p['step_idx'] >= 120:
+            raise RuntimeError('GoodSettler did not reach an OpenHex action within 120 sub-steps')
+        return self._next_obs_and_masks(p)
+
     def _finish_action(self, p: dict, action: dict):
         self._state['hidden'] = p['hidden']
         self._state['compose'] += p['compose_delta']
@@ -1007,23 +546,13 @@ class BatchSeat:
             oh_legal = p['oh_legal']
             legal = p['legal']
             if gs_legal.any():
-                gs_idx = np.flatnonzero(gs_legal)
-                raw = int(gs_idx[int(np.argmax(logits[gs_idx]))])
-                if not oh_legal[raw]:
-                    p['fallbacks'] += 1
-
-            idx = np.flatnonzero(legal)
-            if idx.size == 0:
-                raise ValueError('no legal action')
-            a = int(idx[int(np.argmax(logits[idx]))])
+                p['fallbacks'] += not oh_legal[_best(logits, gs_legal)]
+            a = _best(logits, legal)
 
             if rules is not None:
                 if not rules.admit(g, p['i_me'], a)[0]:
                     legal[a] = False
-                    idx = np.flatnonzero(legal)
-                    if idx.size == 0:
-                        raise ValueError('no legal action after rule refusal')
-                    a = int(idx[int(np.argmax(logits[idx]))])
+                    a = _best(logits, legal, ' after rule refusal')
                 rules.observe(g, p['i_me'], a)
                 if a == DECLINE and rules.variant in ('online', 'build', 'uniform'):
                     proposal = (
@@ -1045,11 +574,7 @@ class BatchSeat:
                         'type': 'discardResources',
                         'resources': {RES[r]: n for r, n in enumerate(p['discard']) if n},
                     })
-                p['prev_action'] = a
-                p['step_idx'] += 1
-                if p['step_idx'] >= 120:
-                    raise RuntimeError('GoodSettler did not reach an OpenHex action within 120 sub-steps')
-                return self._next_obs_and_masks(p)
+                return self._next_substep(p, a)
 
             if a == KNIGHT:
                 if g.step(a):
@@ -1057,11 +582,7 @@ class BatchSeat:
                     g._lib.lib.gs_mask(g._state.ctypes.data, g._board.ctypes.data, g._words.ctypes.data)
                     o_am = g.O['action_mask']
                     g._state[o_am:o_am + 40] = g._words.view(np.uint8)
-                p['prev_action'] = a
-                p['step_idx'] += 1
-                if p['step_idx'] >= 120:
-                    raise RuntimeError('GoodSettler did not reach an OpenHex action within 120 sub-steps')
-                return self._next_obs_and_masks(p)
+                return self._next_substep(p, a)
 
             if ROBBER <= a < STEAL and p['prev_action'] == KNIGHT:
                 return self._finish_action(p, {
@@ -1070,11 +591,7 @@ class BatchSeat:
 
             if GIVE <= a < OPEN or (a == CANCEL and int(g._state[g.O['flag']]) == E.FLAG_NONE):
                 g.step(a)
-                p['prev_action'] = a
-                p['step_idx'] += 1
-                if p['step_idx'] >= 120:
-                    raise RuntimeError('GoodSettler did not reach an OpenHex action within 120 sub-steps')
-                return self._next_obs_and_masks(p)
+                return self._next_substep(p, a)
 
             action = self.rt.translate(g, a, p['view'], self._state['map'], self.color, p['seat'], p['trade'])
             return self._finish_action(p, action)
@@ -1094,9 +611,6 @@ class BatchSeat:
     def close(self):
         self._state = None
         self._pending = None
-
-    def arena_diagnostics(self):
-        return {**self.stats, 'runtime': self.rt.identity, 'poll_ms': self.poll_ms, 'upstream_ms': self.upstream_ms}
 
 
 def parse_arg(arg: str | None) -> tuple[str | None, str | None]:
@@ -1183,9 +697,6 @@ class _BatchedGame:
         self.active_seat = None
         self.crash: str | None = None
         self.done = False
-
-    def is_over(self) -> bool:
-        return self.done or self.table.state.winner is not None or self.table.actions >= self.max_actions
 
     def advance_until_eval(self):
         """Advance synchronous steps until this game finishes or yields an NN ``('eval', ...)`` request."""
