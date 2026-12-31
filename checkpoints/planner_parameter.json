@@ -24,7 +24,7 @@
   "encoding.py": "306be1b44482926bd979780ddcf0a478bf4f995e78cd82ef24a24b3636fa89b5",
   "engine.py": "665e7f940719fc2b16cc1111f8769bbcd16c24efd8dde41cfbf04ad704fc6172",
   "experiments.py": "9fed216ddded3e7fc16f7a4ad32a1385e5480ebac310add73032a53489a8b459",
-  "hybrid_serving.py": "e778af6466df99b8076b543331a4c133dd5c34fe5de5b47a579d13090bf1b415",
+  "hybrid_serving.py": "78ed6197c6972b3a04a97cb1b55adfbac9bd58088a8d13c53f394ca57b78df2f",
   "inference.py": "0f974ed1985cc070c67d8cba0fde3fd15e484010fdb5fff3e67e4f60a5519af0",
   "local_checkpoint.py": "4a50af02289cf6983fe997279314f45f08d574c519f6576b2cf01acc0a197a30",
   "numeric.py": "fdee27e453434e48c75b974c38a4260e81dddb7237eb50c7af13d5d9602e26a7",

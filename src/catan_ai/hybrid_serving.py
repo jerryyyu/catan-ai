@@ -64,7 +64,8 @@ def _model(raw: bytes) -> JointModel:
         model = JointModel(board_layout(), width=64)
     with np.load(io.BytesIO(raw), allow_pickle=False) as data:
         model.load_state_dict({k: torch.from_numpy(data[k]) for k in data.files}, strict=True)
-    return model.eval()
+    served: JointModel = model.eval()   # torch is optional, so its types may be unknown
+    return served
 
 
 def resolve(name: str) -> tuple[type[ServingPlanner], JointModel, str]:
