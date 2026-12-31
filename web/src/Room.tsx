@@ -1,9 +1,13 @@
 import { useEffect, useState } from 'react';
 import Board from './Board';
 import Trade from './Trade';
+import { jsonPost, requestJson } from './api';
+import { actionLabel, at } from './gameView';
 import type { Action, State } from './types';
 
 type RoomState = {seat: number; revision: number; ready: boolean; joined_seats: number[]; bot_seat: number; state: State};
+type RoomReplay = {state: State; step: number; total_steps: number};
+const HAS_OWN_CONTROL: readonly Action['type'][] = ['build_road', 'build_settlement', 'build_city', 'move_robber', 'accept_trade', 'reject_trade', 'offer_trade'];
 
 export default function Room() {
   const params = new URLSearchParams(location.hash.slice(1));
@@ -19,15 +23,11 @@ export default function Room() {
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [replay, setReplay] = useState<{state: State; step: number; total_steps: number} | null>(null);
-  const headers = {'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json'};
+  const [replay, setReplay] = useState<RoomReplay | null>(null);
 
-  async function request(path: string, body?: unknown) {
-    const response = await fetch(path, {method: body === undefined ? 'GET' : 'POST', headers,
-      body: body === undefined ? undefined : JSON.stringify(body)});
-    const data = await response.json();
-    if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Request failed');
-    return data;
+  function request<T>(path: string, body?: unknown): Promise<T> {
+    const headers = {Authorization: `Bearer ${token}`};
+    return requestJson(path, 'Request failed', body === undefined ? {headers} : jsonPost(body, headers));
   }
 
   function update(next: RoomState) {
@@ -39,7 +39,7 @@ export default function Room() {
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
-      try { const data = await request(`/api/rooms/${encodeURIComponent(id)}`); if (active) update(data); }
+      try { const data = await request<RoomState>(`/api/rooms/${encodeURIComponent(id)}`); if (active) update(data); }
       catch (e) { if (active) setError(String(e)); }
       finally { if (active) timer = setTimeout(poll, 1000); }
     }
@@ -55,9 +55,9 @@ export default function Room() {
 
   async function create() {
     await perform(async () => {
-      const data = await request('/api/rooms', {bot_seat: botSeat, bot});
+      const data = await request<{room_id: string; invitations: Record<string, string>}>('/api/rooms', {bot_seat: botSeat, bot});
       setInvitations(Object.fromEntries(Object.entries(data.invitations).map(([seat, value]) =>
-        [seat, `${location.origin}/#room=${encodeURIComponent(data.room_id)}&token=${encodeURIComponent(String(value))}`])));
+        [seat, `${location.origin}/#room=${encodeURIComponent(data.room_id)}&token=${encodeURIComponent(value)}`])));
     });
   }
 
@@ -84,16 +84,9 @@ export default function Room() {
     {error && <p role="alert">{error}</p>}</main>;
 
   const state = replay?.state ?? room.state;
-  const self = state.players[room.seat];
+  const self = at(state.players, room.seat);
   const disabled = busy || !room.ready || replay !== null;
-  const buttons = state.legal_actions.filter(a => !['build_road', 'build_settlement', 'build_city', 'move_robber', 'accept_trade', 'reject_trade', 'offer_trade'].includes(a.type));
-  function label(action: Action) {
-    if (action.type === 'bank_trade') return `${self.trade_rates[action.give]} ${action.give} → 1 ${action.receive}`;
-    if (action.type === 'play_development') return `Play ${action.card.replaceAll('_', ' ')} ${action.resource ?? action.resources?.join(' + ') ?? ''}`;
-    if (action.type === 'discard') return `Discard ${action.resource}`;
-    if (action.type === 'steal') return `Steal from ${state.players[action.victim].name}`;
-    return action.type.replaceAll('_', ' ');
-  }
+  const buttons = state.legal_actions.filter(a => !HAS_OWN_CONTROL.includes(a.type));
   return <main className="game-shell"><header><strong>Private match · Seat {room.seat + 1}</strong>
     <button disabled={busy} onClick={() => perform(async () => setReplay(await request(`/api/rooms/${id}/replay`)))}>Review match</button>
     {replay && <button onClick={() => setReplay(null)}>Back to live match</button>}</header>
@@ -105,7 +98,7 @@ export default function Room() {
       <p>{Object.entries(self.resources ?? {}).map(([r, n]) => `${r}: ${n}`).join(' · ')}</p>
       <p>Your development cards: {self.development?.join(', ') || 'None'}</p>
       <Trade state={state} busy={disabled} act={act}/>
-      <div className="actions">{buttons.map((a, i) => <button key={i} disabled={disabled} onClick={() => act(a)}>{label(a)}</button>)}</div>
-      {state.winner !== null && <p>{state.players[state.winner].name} wins</p>}{error && <p role="alert">{error}</p>}
+      <div className="actions">{buttons.map((a, i) => <button key={i} disabled={disabled} onClick={() => act(a)}>{actionLabel(a, state, room.seat)}</button>)}</div>
+      {state.winner !== null && <p>{at(state.players, state.winner).name} wins</p>}{error && <p role="alert">{error}</p>}
     </aside></main>;
 }

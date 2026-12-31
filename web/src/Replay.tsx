@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import Board from './Board';
+import { requestJson } from './api';
+import { at } from './gameView';
 import type { State } from './types';
 
 type Snapshot = { step: number; total_steps: number; state: State; human_seat: number };
@@ -12,12 +14,8 @@ export default function Replay({gameId, close}: {gameId: string; close: () => vo
   useEffect(() => {
     const controller = new AbortController();
     setBusy(true); setError(null);
-    fetch(`/api/games/${encodeURIComponent(gameId)}/replay?step=${step}`, {signal: controller.signal})
-      .then(async response => {
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.detail ?? 'Could not load replay');
-        if (!controller.signal.aborted) setSnapshot(data);
-      })
+    requestJson<Snapshot>(`/api/games/${encodeURIComponent(gameId)}/replay?step=${step}`, 'Could not load replay', {signal: controller.signal})
+      .then(data => { if (!controller.signal.aborted) setSnapshot(data); })
       .catch(e => { if (!controller.signal.aborted) setError(String(e)); })
       .finally(() => { if (!controller.signal.aborted) setBusy(false); });
     return () => controller.abort();
@@ -38,7 +36,7 @@ export default function Replay({gameId, close}: {gameId: string; close: () => vo
       <section className="table"><Board state={snapshot.state} disabled onAction={() => {}}/></section>
       <aside className="panel">
         <p>{snapshot.state.last_event}</p>
-        <p>Your recorded hand: {Object.entries(snapshot.state.players[snapshot.human_seat].resources ?? {})
+        <p>Your recorded hand: {Object.entries(at(snapshot.state.players, snapshot.human_seat).resources ?? {})
           .map(([resource, count]) => `${count} ${resource}`).join(', ')}</p>
         <p>Replay shows only information available to your seat. Playing resumes from the live position.</p>
       </aside>
