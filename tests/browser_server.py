@@ -20,8 +20,8 @@ def fixture(scenario: str):
     game = sessions[result['game_id']].game
     game.phase, game.turn = 'actions', 4
     game.players[0].settlements.add(0)
-    game.players[0].resources = {r: 3 for r in Resource}
-    game.players[1].resources = {r: 2 for r in Resource}
+    game.players[0].resources = dict.fromkeys(Resource, 3)
+    game.players[1].resources = dict.fromkeys(Resource, 2)
     if scenario in ('knight', 'monopoly', 'year_of_plenty', 'road_building'):
         game.players[0].development = [(scenario, 0)]
     elif scenario == 'discard':

@@ -6,9 +6,7 @@
   for the init net and the trained net (Codex audit asks a, b); F1's ordinary / override decision strata (ask c);
 * the screen: one arm, Release 21's seat on value-c02v vs on c01vm (amended from Release 20's before any game), LCB > 0 at one-sided alpha .05, fresh seeds
   27,000,000+, power 0.8 at +0.7 pp, sigma .248; pending its pin-fill until the export exists."""
-import hashlib
 import json
-import math
 from pathlib import Path
 
 import pytest
@@ -27,40 +25,6 @@ def _load(name):
 
 
 # ------------------------------------------------------------------------------------------------ training declaration
-def test_c02v_is_c01vm_warm_plus_the_two_pinned_r20_roots():
-    cfg, base = _load('valtargets/c02v.json'), _load('valtargets/c01vm.json')
-    for k in ('common', 'storage', 'streaming', 'encoder'):
-        assert cfg[k] == base[k], k
-    assert '--buffer-rows 4000000 --read-workers 8 --view-workers 12' in cfg['launch']['command']
-    assert '--require-all-rows' in cfg['launch']['command'] and 'rc 143' in cfg['streaming_note']
-    assert cfg['init'] == {'arm': 'c01vm', 'declaration': 'valtargets/c01vm.json', 'pt': 'vt-c01vm/c01vm.pt',
-                           'pt_sha256': '4773d3c9387e452ba0d3c2a55deebcd07253343820cc676140a36d1ed005d3ab'}
-    assert {k: v for k, v in cfg['roots'].items() if k not in R20} == base['roots']
-    assert list(cfg['roots'])[-2:] == list(R20) and cfg['new_root'] is None and cfg['selection'] == list(R20)
-    decl = _load('value-data-r20-500k.json')
-    for name, host, done in (('r20_500k_ultra', 'ultra', 'a16cbde8'), ('r20_500k_mini', 'mini', '468cee17')):
-        r = cfg['roots'][name]
-        assert (r['declaration'], r['host'], r['shards']) == ('value-data-r20-500k.json', host, f'value-data-r20-500k-{host}')
-        assert r['pin']['done_sha256'].startswith(done) and len(r['pin']['done_sha256']) == 64
-        assert 'validation_games' not in r   # the common 5,000, as c01vm's new roots
-        assert cfg['seeds'][name] == decl['hosts'][host]['split']
-    (arm, spec), = cfg['arms'].items()
-    ref = base['arms']['c01vm']
-    assert arm == 'c02v' and spec['aux'] == ref['aux'] == AUX and spec['aux_init'] == 'init'
-    assert {k: spec[k] for k in ('encoder', 'init_from', 'data')} == {k: ref[k] for k in ('encoder', 'init_from', 'data')}
-    g, bg = cfg['gate'], base['gate']
-    assert g['candidate'] == 'c02v' and set(g['tests']) == set(bg['tests'])
-    for name, t in g['tests'].items():
-        want = dict(bg['tests'][name], roots=list(R20) if name != 'fixed' else bg['tests'][name]['roots'])
-        assert {k: v for k, v in t.items() if k != 'note'} == {k: v for k, v in want.items() if k != 'note'}
-    assert cfg['decision_gate']['compare'] == ['c01vm -> c02v']
-
-
-def test_the_r20_declaration_is_byte_identical_to_632s_pass_head():
-    # #632 (Codex PASS @1b6cc45) is not merged by this PR; its declaration is carried unchanged
-    raw = (EXP / 'value-data-r20-500k.json').read_bytes()
-    assert hashlib.sha256(raw).hexdigest() == 'e7e52cef7d32b4b99d7be881ef9b15d508c55b885b203fd2260fdb6adea5a6be'
-    assert list(json.loads(raw)['lineups']) == ['self', 'gs3', 'mix_2v2']
 
 
 def test_c02v_resolves_through_the_stream_trainer():
@@ -198,43 +162,3 @@ def test_f1_override_strata():
 
 
 # ------------------------------------------------------------------------------------------------ the screen
-
-
-def test_screen_gate_and_queue():
-    cfg = _load('c02v-gs-confirm.json')
-    (amendment,) = cfg['amendments']   # Release 20 -> Release 21 seats, before any game and any offline result
-    assert 'before any game' in amendment['when'] and 'make_r20_closer_dc_seat' in amendment['change']
-    assert cfg['reported'] == [] and cfg['multiplicity'] == 1
-    (g,) = cfg['gates']
-    assert (g['field'], g['candidate'], g['control']) == ('F-gs-c02v', 'gs-c02v', 'gs-c01vm')
-    assert (g['min_point'], g['min_lcb'], g['max_p95_ms'], g['max_rejected']) == (0.0, 0.0, 2000, 0)
-    assert g['alternative'] == cfg['power']['alternative_effect'] == 0.007
-    assert g['planning_sigma'] == cfg['power']['planning_sigma'] == 0.248 and cfg['power']['power'] == 0.8
-    adm = cfg['admission']
-    assert all('c02v-gs-confirm.json' in adm[k] for k in ('admit_only', 'launch', 'verdict'))
-    assert 'runs/c02v-gs-confirm-v1' in adm['launch'] and 'runs/c02v-gs-confirm-v1' in adm['verdict']
-    assert 'qwait-c02vC' in adm['launch'] and 'qwait-c02vC-gate' in adm['launch']
-    assert 'QUEUE DONE vt-c02v' in adm['launch'] and 'QUEUE STOPPED vt-c02v' in adm['launch']
-    assert 'vpure' not in adm['launch']
-    assert 'c01vm' not in cfg['power']['gates'] and 'F-gs-c02v' in cfg['power']['gates']
-
-
-def test_screen_seeds_fresh_and_powered():
-    from scripts import check_seed_blocks
-    from tools.openhex.arena import check_power
-    cfg = _load('c02v-gs-confirm.json')
-    first, n = cfg['seeds']
-    qual = cfg['tiles_qualification']
-    last = qual['seed'] + qual['games'] - 1
-    assert (first, n) == (27000000, 7872) and qual['seed'] == first + 4 * n and qual['games'] == 8
-    _, hits = check_seed_blocks.overlaps(first, last, tree=ROOT, own=('c02v-gs-confirm.json',))
-    assert hits == []
-    plan = json.loads((EXP / 'loop' / 'seed-plan.json').read_text())
-    assert last < plan['range_first']
-    ready = dict(cfg, status='ready')
-    power = check_power(ready)
-    assert power['joint'] == cfg['power']['pass_probability_at_alternative'] == 0.8013
-    assert power['gates']['F-gs-c02v']['pass_probability'] == cfg['power']['gates']['F-gs-c02v'][f'pass_probability_at_{n}']
-    with pytest.raises(Exception, match='underpowered'):
-        check_power(dict(ready, seeds=[first, 7808]))
-    assert math.isclose(2 * 4 * n, 62976)

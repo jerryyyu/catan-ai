@@ -43,13 +43,12 @@ def parallel_member(archive, info, *, workers, level):
     """Write game-sized segments to a new member. Discard the archive on any error."""
     if workers < 1 or not 0 <= level <= 9 or info.compress_type != zipfile.ZIP_DEFLATED:
         raise ValueError('expected positive workers, zlib level 0–9 and a deflated member')
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        with archive.open(info, 'w', force_zip64=True) as member:
-            # CPython-specific seam. Keep its CRC, sizes, data descriptor and ZIP64.
-            if not isinstance(getattr(member, '_compressor', None), type(zlib.compressobj())):
-                raise RuntimeError('unsupported zipfile compressor')
-            member._compressor = _Ordered(pool, workers, level)
-            yield member
+    with ThreadPoolExecutor(max_workers=workers) as pool, archive.open(info, 'w', force_zip64=True) as member:
+        # CPython-specific seam. Keep its CRC, sizes, data descriptor and ZIP64.
+        if not isinstance(getattr(member, '_compressor', None), type(zlib.compressobj())):
+            raise RuntimeError('unsupported zipfile compressor')
+        member._compressor = _Ordered(pool, workers, level)
+        yield member
 
 
 def pack_game(data, level):

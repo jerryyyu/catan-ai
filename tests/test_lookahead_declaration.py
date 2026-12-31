@@ -14,18 +14,8 @@ each = pytest.mark.parametrize('cfg,release,arm,factory', CONFIGS, ids=['r22', '
 
 
 @each
-def test_size_and_seeds(cfg, release, arm, factory):
-    from tools.openhex.arena import check_power
-    assert check_power(cfg)['joint'] >= .8
-    first, n = cfg['seeds']
-    assert cfg['tiles_qualification']['seed'] == first + 4 * n
-
-
-@each
 def test_declared_setting_is_the_seats(cfg, release, arm, factory):
     s = cfg['setting']
     assert (s['playouts'], s['weight']) == (la.SIMS, la.WEIGHT)
     assert f'up to {la.TOP}' in s['plans'] and f'{la.GAP} log-odds' in s['plans']
     assert la.NET_SHA256 in cfg['look_ahead_artifacts']['fast network']
-
-

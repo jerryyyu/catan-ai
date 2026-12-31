@@ -278,7 +278,7 @@ def test_identity_drift_refuses_and_a_restored_identity_does_not_auto_seal(tmp_p
     monkeypatch.setattr(op, 'seal', lambda cfg, out, plan, recs, ident, prov: {
         'status': 'sealed', 'sessions': [r['session'] for r in recs.values()]})
     out = tmp_path / 'gen'
-    quiet = lambda *a, **k: None   # noqa: E731
+    quiet = lambda *a, **k: None
 
     # session 1 writes both shards, then the catanrl identity drifts before its end-of-session check
     orig_verify = op.verify_session
@@ -368,7 +368,7 @@ def test_interrupted_seal_is_never_final_and_a_resume_seals_without_replay(tmp_p
         return real_dump(obj, stream, *a, **k)
 
     out = tmp_path / 'gen'
-    quiet = lambda *a, **k: None   # noqa: E731
+    quiet = lambda *a, **k: None
     monkeypatch.setattr(json, 'dump', torn_dump)
     with pytest.raises(OSError, match='injected'):
         op.run(cfg, DECL, out, 2, smoke=True, log=quiet)
@@ -453,7 +453,7 @@ def test_a_smoke_seal_never_satisfies_the_500k_workload(tmp_path, monkeypatch):
     from scripts import onpolicy_rows as op
     pytest.importorskip('numpy')   # seal reads train_value_v2.DATA_KEYS
     played = _mock_producer(monkeypatch)
-    quiet = lambda *a, **k: None   # noqa: E731
+    quiet = lambda *a, **k: None
     out = tmp_path / 'gen'
     assert op.run(op.load_config(DECL, smoke_seat='vpto'), DECL, out, 2, smoke=True, log=quiet)['status'] == 'sealed'
     assert len(played) == 8
@@ -478,7 +478,7 @@ def test_unrelated_temporaries_survive_and_only_own_publications_are_cleared(tmp
     even when it refused. Only this producer's interrupted RUN/DONE/ok publications go, after the identity check."""
     from scripts import onpolicy_rows as op
     cfg = op.load_config(DECL, smoke_seat='vpto')
-    quiet = lambda *a, **k: None   # noqa: E731
+    quiet = lambda *a, **k: None
     out = tmp_path / 'gen'
     (out / 'ok').mkdir(parents=True)
     keep = [out / '.unrelated.tmp', out / '.RUN.json.tmp', out / '.DONE.json.x1.tmp', out / 'ok' / '.notes.tmp',

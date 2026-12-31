@@ -24,7 +24,7 @@ def test_release24_seat_is_release23_plus_the_screened_look_ahead(monkeypatch):
     assert od.LADDER_RELEASE == 'r14' and (r24.stem, r24.turn_net) == (r23.stem, r23.turn_net)
     screen = json.loads((ROOT / 'experiments' / 'r23-lookahead-gs.json').read_text())
     look, note = screen['setting'], screen['look_ahead_artifacts']['fast network']
-    assert (la.SIMS, la.WEIGHT) == (look['playouts'], look['weight']) and la.NET_SHA256 in note
+    assert (look['playouts'], look['weight']) == (la.SIMS, la.WEIGHT) and la.NET_SHA256 in note
     assert json.loads((ROOT / 'checkpoints' / 'fastroll-1m.meta.json').read_text())['sha256'] == la.NET_SHA256
     assert la.sources() == la.SOURCES_SHA256                # the committed library sources are the screened ones
     assert od.value_net(r24) == {**od.value_net(r23), 'lookahead': {
@@ -45,7 +45,7 @@ def test_release24_refuses_an_incomplete_or_changed_set_before_anything_loads(tm
     net, lib = tmp_path / 'net.bin', tmp_path / 'lib.dylib'
     monkeypatch.setattr(la, 'NET', net)
     monkeypatch.setattr(la, 'LIBRARY', lib)
-    build = lambda: openhex_daemon.seat_factory(openhex_daemon.RELEASES['r24'].seat)(3)  # noqa: E731
+    build = lambda: openhex_daemon.seat_factory(openhex_daemon.RELEASES['r24'].seat)(3)
     with pytest.raises(FileNotFoundError):
         build()
     net.write_bytes(b'another network')

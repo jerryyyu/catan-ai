@@ -23,12 +23,18 @@ from __future__ import annotations
 
 import math
 import types
+from typing import TYPE_CHECKING
 
 from catan_ai import encoding as enc
 from catan_ai.numeric import csum
 from scripts.compose import compose
 from scripts.value_heuristics_r16 import candidates, qualifying_offers
-from scripts.value_swap_seat import PINS_V3, RELEASE_18, make_planner
+from scripts.value_swap_seat import PINS_V3, RELEASE_18, Dtype, make_planner
+
+if TYPE_CHECKING:
+    import random
+
+    from catan_ai.bots import Policy
 
 RESOURCES = (enc._R_BRICK, enc._R_LUMBER, enc._R_WOOL, enc._R_GRAIN, enc._R_ORE)
 BANK = enc._G0_OWN_CARDS + 15      # bank estimates, one per resource (encoder v2)
@@ -140,7 +146,7 @@ class FullPriorMixin:
         return {**super().admission_identity(), 'offline_record_prior': 'full-v1'}
 
 
-def make_fast_planner(arg, rng, dtype=None):
+def make_fast_planner(arg: str, rng: random.Random, dtype: Dtype | None = None) -> Policy:
     """Release 19's planner on the encoder-v3 stem ``arg``, recomposed for speed with identical decisions.
 
     ``dtype`` None (an arena seat) needs the declared float32 arena dtype and is attested on the native kernels. An
@@ -157,5 +163,5 @@ def make_fast_planner(arg, rng, dtype=None):
     return bot if dtype else attest(bot)
 
 
-def make_record_planner(arg, rng, dtype=None):
+def make_record_planner(arg: str, rng: random.Random, dtype: Dtype | None = None) -> Policy:
     return compose(make_fast_planner(arg, rng, dtype), FullPriorMixin)

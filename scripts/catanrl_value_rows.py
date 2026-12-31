@@ -470,7 +470,7 @@ def run(cfg, corpus, shards, out, workers):
     size = cfg['shard_games']
     pending = selected(cfg, corpus, shards)
     splits = [split for split in ('train', 'test') if split in cfg['split']]
-    written, rows, replay_s = {}, {split: 0 for split in splits}, 0.0
+    written, rows, replay_s = {}, dict.fromkeys(splits, 0), 0.0
     running = set()
 
     def collect(mode):

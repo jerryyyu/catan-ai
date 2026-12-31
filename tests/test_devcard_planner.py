@@ -62,7 +62,7 @@ def play(policies, seed, max_decisions=600, on_decision=None):
 
 def test_dev_completions_trade_surplus_only():
     class View:
-        rates = {r: 4 for r in Resource}
+        rates = dict.fromkeys(Resource, 4)
     hand = {Resource.BRICK: 5, Resource.LUMBER: 0, Resource.WOOL: 1, Resource.GRAIN: 1, Resource.ORE: 0}
     out = dc.DevCardMixin._dev_completions(View, hand, [Resource.ORE])
     assert out == [[{'type': 'bank_trade', 'give': 'brick', 'receive': 'ore'}]]
@@ -98,7 +98,7 @@ def _scramble(game, seat, rng):
     kinds = ['knight', 'victory_point', 'road_building', 'year_of_plenty', 'monopoly']
     for s in seats:
         n = sum(other.players[s].resources.values())
-        hand = {r: 0 for r in Resource}
+        hand = dict.fromkeys(Resource, 0)
         for r in pool[:n]:
             hand[r] += 1
         pool = pool[n:]

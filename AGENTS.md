@@ -25,6 +25,17 @@ submit the same actions and may not reimplement legality.
   ports, and bonus scoring as engine semantics with tests before teaching bots to
   use them.
 
+## Writing code
+
+- **One shape per idea.** A choice between kinds is a tagged union matched with `match` and closed with `assert_never`
+  (`Action` in `src/catan_ai/actions.py`, `Seat` in `scripts/seats.py`), never a set of flags or optional fields.
+- **A new seat is a `Seat` value** and a new policy is one entry in `bots.py`; neither is a new file or wrapper script.
+- **A new screen is a JSON file.** `tests/test_declarations.py` checks all of them; do not add a test that restates one.
+- **One import name per module:** `catan_ai.x`, `scripts.x`, `tools.x`. Only a script that runs directly sets `sys.path`, with the one shared line.
+- **Delete what lost.** Git and the receipts keep a rejected experiment; the tree does not.
+- **Both lists in `pyproject.toml` move one way.** The strict `mypy` file list only grows. The ruff size-limit debt list
+  only shrinks, and `tests/test_lint_debt.py` fails when an entry is no longer needed. Never add to it to get green.
+
 ## Starting experiments
 
 Adopted by Jerry on 2026-12-22, with the reasons and the ten-run check in `docs/PROCESS_LOG.md`.

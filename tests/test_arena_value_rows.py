@@ -264,7 +264,7 @@ def test_one_arena_game_becomes_native_rows():
     from scripts.openhex_replay_rows import write_shard
     cfg = avr.load_config(EXP / 'value-data-gs.json')
     spec = 'plugin:test_arena_value_rows:random_seat'
-    cfg = {**cfg, 'seats': {label: spec for label in avr.LABELS}}
+    cfg = {**cfg, 'seats': dict.fromkeys(avr.LABELS, spec)}
     result = avr.play((17200050, 0, cfg))
     assert result['skip'] is None and result['game']['healthy']
     rows = result['rows']

@@ -1,19 +1,9 @@
-"""Shared control bank (scripts/control_bank.py, scripts/openhex_arena.py ``control_bank``): an identity mismatch, a
-missing seed, a tampered bank and a differing canary all refuse; a verdict against banked controls equals the verdict
-against the same controls played fresh; and a banked control replays bit-identically from real arena games.
-
-Synthetic receipts need no engine; the replay test plays the pinned reference engine with cheap seats
-(``ours:heuristic``, ``ours:random``, native random bots) and skips when ``runs/external/openhex`` is absent.
-"""
+"""Seed freshness: a control-bank replay (scripts/check_seed_blocks.py) may reuse only the seeds of the run it names."""
 import json
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-
-# ------------------------------------------------------------------------------------------------- banked == fresh
 
 
 def _pilot_decl(seeds, marker, bank_sha=None):

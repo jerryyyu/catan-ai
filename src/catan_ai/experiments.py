@@ -6,8 +6,9 @@ import json
 import math
 import subprocess
 import time
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
+from typing import Any
 
 from .sim import play_game
 
@@ -19,7 +20,7 @@ def source_revision() -> str | None:
         return None
 
 
-def source_files(*, include_tiles_binary=True) -> dict[str, str]:
+def source_files(*, include_tiles_binary: bool = True) -> dict[str, str]:
     """Hash the producer, including opt-in Tiles acceleration for run provenance."""
     from .engine import BACKEND, NATIVE_BINARY
     root = Path(__file__).parent
@@ -38,9 +39,9 @@ def source_files(*, include_tiles_binary=True) -> dict[str, str]:
     return result
 
 
-def cluster_interval(rows: list[dict]) -> tuple[float, float] | None:
+def cluster_interval(rows: list[dict[str, Any]]) -> tuple[float, float] | None:
     """Hoeffding interval for independent seed clusters bounded in [0, 1]."""
-    clusters: dict[int, list[dict]] = {}
+    clusters: dict[int, list[dict[str, Any]]] = {}
     for row in rows:
         if row['truncated']:
             return None
@@ -57,7 +58,7 @@ def cluster_interval(rows: list[dict]) -> tuple[float, float] | None:
     return max(0.0, mean - margin), min(1.0, mean + margin)
 
 
-def run(config: dict) -> dict:
+def run(config: dict[str, Any]) -> dict[str, Any]:
     started = time.monotonic()
     candidate = config["candidate"]
     control = config["control"]
@@ -92,7 +93,7 @@ def run(config: dict) -> dict:
     return {
         "schema": 2,
         "name": config["name"],
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": datetime.now(UTC).isoformat(),
         "config_sha256": hashlib.sha256(canonical).hexdigest(),
         "source_revision": source_revision(),
         "source_files_sha256": source_before,
@@ -122,7 +123,7 @@ def main() -> None:
     config = json.loads(args.config.read_text())
     result = run(config)
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
     path = args.output_dir / f"{config['name']}-{stamp}.json"
     with path.open('x') as output:
         output.write(json.dumps(result, indent=2) + "\n")

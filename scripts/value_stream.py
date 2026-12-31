@@ -517,7 +517,7 @@ def train_stream(args, cfg):
                     {k: v.detach().cpu().clone() for k, v in heads.state_dict().items()} if aux else None)
     smoke = bool(args.epochs or args.max_shards)
     ident = identities(roots, plans)
-    storage = {'storage': va.storage_record(vx, {n: m for n, m in pre.int_mask.items()})} if compact else {}
+    storage = {'storage': va.storage_record(vx, dict(pre.int_mask.items()))} if compact else {}
     if compact:   # the stream's compact record: rows held are the validation rows; the group buffers are transient
         storage['storage'].update(rows=int(n_fit + len(vy)), buffer_rows_max=int(max_group_rows))
     stream = {'selection': selection.record(), 'require_all_rows': require, 'groups': groups,

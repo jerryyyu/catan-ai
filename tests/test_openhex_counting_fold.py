@@ -136,7 +136,7 @@ def test_fold_cache_never_resumes_past_a_changed_event():
             self.resource_count, self.resources = n, hand or {}
 
     from catan_ai.engine import RESOURCES, Resource
-    hand = {r: 0 for r in RESOURCES}
+    hand = dict.fromkeys(RESOURCES, 0)
     hand[Resource('lumber')] = 1
 
     class V:

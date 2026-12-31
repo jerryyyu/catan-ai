@@ -108,6 +108,7 @@ def main(argv=None):
     with args.out.open('x') as f:
         json.dump(out, f, indent=1)
     print(json.dumps({'checks': checks, 'pass': out['pass']}, indent=1))
+    return None
 
 
 if __name__ == '__main__':

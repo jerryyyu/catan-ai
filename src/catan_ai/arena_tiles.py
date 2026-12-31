@@ -9,14 +9,18 @@ With ``ENV`` unset (production, every other config) nothing changes: the policy 
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 import os
+from typing import Literal, TypeVar
 
 ENV = 'CATAN_ARENA_TILES_DTYPE'
 ACCEL_IDENTITY = {'tiles_dtype': 'float32', 'tiles_kernel': 'accelerate',
                   'setup_dtype': 'float32', 'setup_kernel': 'accelerate'}
 
+Bot = TypeVar('Bot')
 
-def bound_dtype(environ=os.environ) -> str | None:
+
+def bound_dtype(environ: Mapping[str, str] = os.environ) -> Literal['float32'] | None:
     """The declared arena dtype, or None. Only float32 (on Accelerate) is ever bound."""
     value = environ.get(ENV)
     if not value:
@@ -25,12 +29,12 @@ def bound_dtype(environ=os.environ) -> str | None:
         raise ValueError(f'{ENV}={value!r}: only float32 is bound')
     if environ.get('CATAN_TILES_ACCEL') != '1':
         raise ValueError(f'{ENV}=float32 needs CATAN_TILES_ACCEL=1 (float32 runs on Accelerate only)')
-    return value
+    return 'float32'
 
 
-def identity(bot) -> dict:
+def identity(bot: object) -> dict[str, str | None]:
     """{tiles,setup}_{dtype,kernel} of the loaded T12s (``net``) and P1 (``setup_net``) nets; missing nets are None."""
-    out = {}
+    out: dict[str, str | None] = {}
     for label, attr in (('tiles', 'net'), ('setup', 'setup_net')):
         net = getattr(bot, attr, None)
         dtype = getattr(net, 'dtype_name', None)
@@ -40,7 +44,7 @@ def identity(bot) -> dict:
     return out
 
 
-def attest(bot):
+def attest(bot: Bot) -> Bot:
     """``bot`` if both nets run float32 on Accelerate; raises otherwise."""
     found = identity(bot)
     if found != ACCEL_IDENTITY:

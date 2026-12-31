@@ -6,19 +6,22 @@ import secrets
 import time
 from copy import copy, deepcopy
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from threading import RLock
 from pathlib import Path
+from typing import Any, cast
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
+from .actions import Action
 from .bots import Policy, PolicyName, make_policy
 from .engine import Game, IllegalAction
 from .observation import Observation
 from . import hybrid_serving, pilot_store, serving
+from .pilot_store import Record
 
 from .experiments import source_files
 from .local_checkpoint import CYTHON_PARAMETER_CHECKPOINT, select_parameter_checkpoint  # noqa: F401
@@ -41,21 +44,21 @@ class Session:
     human_seat: int
     bots: dict[int, Policy]
     game_id: str | None = None
-    metadata: dict = field(default_factory=dict)
-    trace: list = field(default_factory=list)
+    metadata: Record = field(default_factory=dict)
+    trace: list[Record] = field(default_factory=list)
 
 
 sessions: dict[str, Session] = {}
 session_lock = RLock()
 
 
-def persist(session):
+def persist(session: Session) -> None:
     if session.game_id is not None:
         pilot_store.save(session.game_id, {**session.metadata, 'trace': session.trace,
                                           'winner': session.game.winner, 'turn': session.game.turn})
 
 
-def load_session(game_id):
+def load_session(game_id: str) -> Session:
     if game_id in sessions:
         return sessions[game_id]
     try:
@@ -111,18 +114,18 @@ class NewGame(BaseModel):
 
 
 class ActionBody(BaseModel):
-    action: dict
+    action: dict[str, Any]     # checked field by field, exactly, by the engine
 
 
-def _base_planner(bot):
-    """Snapshot the T12s path before a potentially stateful neural decision."""
+def _base_planner(bot: Any) -> Policy:
+    """Snapshot the T12s path of a hybrid before a potentially stateful neural decision."""
     base = copy(bot)
     base.rng = copy(bot.rng)
     base.stats = bot.stats.copy()
     if hasattr(bot, '_oh_made'):
         base._oh_made = list(bot._oh_made)
     base.neural = False   # the t12s planner alone
-    return base
+    return cast(Policy, base)
 
 
 def advance_bots(session: Session, decision_cap: int = 200) -> None:
@@ -133,7 +136,7 @@ def advance_bots(session: Session, decision_cap: int = 200) -> None:
         bot = session.bots[seat]
         view = Observation.for_policy(session.game, seat, bot)
         transition = {}
-        if session.metadata.get('opponent') in hybrid_serving.RELEASES and bot.neural:
+        if session.metadata.get('opponent') in hybrid_serving.RELEASES and getattr(bot, 'neural'):  # noqa: B009  (hybrids only)
             base = _base_planner(bot)
             try:
                 action = bot.choose(view, seat)
@@ -153,12 +156,12 @@ def advance_bots(session: Session, decision_cap: int = 200) -> None:
 
 
 @app.get("/api/healthz")
-def health() -> dict:
+def health() -> dict[str, Any]:
     return {"ok": True, "games": len(sessions)}
 
 
 @app.get("/api/bots")
-def bots_info() -> dict:
+def bots_info() -> dict[str, Any]:
     now = serving.status()
     return {'default': now.default, 'served': serving.SERVED, 'fallback_reason': now.reason,
             'fallback_detail': serving.public_detail(now.detail),
@@ -167,7 +170,7 @@ def bots_info() -> dict:
 
 
 @app.post("/api/games")
-def create_game(body: NewGame) -> dict:
+def create_game(body: NewGame) -> dict[str, Any]:
     opponent = body.opponent or serving.status().default
     seed = body.seed if body.seed is not None else secrets.randbits(31)
     game_id = secrets.token_urlsafe(8)
@@ -189,7 +192,7 @@ def create_game(body: NewGame) -> dict:
         metadata={'schema': 2, 'seed': seed, 'human_seat': body.human_seat,
                   'names': [p.name for p in game.players],
                   'opponent': opponent, 'source': source_files(),
-                  'created_at': datetime.now(timezone.utc).isoformat(),
+                  'created_at': datetime.now(UTC).isoformat(),
                   'purpose': 'local pilot; not confirmatory human transfer', **weights},
     )
     with session_lock:
@@ -204,7 +207,7 @@ def create_game(body: NewGame) -> dict:
 
 
 @app.get("/api/games/{game_id}")
-def get_game(game_id: str) -> dict:
+def get_game(game_id: str) -> dict[str, Any]:
     with session_lock:
         session = load_session(game_id)
         advance_bots(session)
@@ -213,7 +216,7 @@ def get_game(game_id: str) -> dict:
 
 
 @app.get('/api/games/{game_id}/replay')
-def export_replay(game_id: str, step: int | None = Query(default=None, ge=0)) -> dict:
+def export_replay(game_id: str, step: int | None = Query(default=None, ge=0)) -> dict[str, Any]:
     with session_lock:
         session = load_session(game_id)
         total_steps = len(session.trace)
@@ -236,12 +239,12 @@ def export_replay(game_id: str, step: int | None = Query(default=None, ge=0)) ->
 
 
 @app.post("/api/games/{game_id}/actions")
-def take_action(game_id: str, body: ActionBody) -> dict:
+def take_action(game_id: str, body: ActionBody) -> dict[str, Any]:
     with session_lock:
         session = load_session(game_id)
         try:
             started = time.perf_counter()
-            session.game.apply(session.human_seat, body.action)
+            session.game.apply(session.human_seat, cast(Action, body.action))
             session.trace.append({'seat': session.human_seat, 'action': deepcopy(body.action),
                                   'seconds': time.perf_counter() - started, 'actor': 'human'})
             advance_bots(session)

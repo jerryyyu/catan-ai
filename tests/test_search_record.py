@@ -10,7 +10,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 DECL = ROOT / 'experiments' / 'value-data-r19-500k.json'
-quiet = lambda *a, **k: None   # noqa: E731
+quiet = lambda *a, **k: None
 
 
 # ------------------------------------------------------------------------------------------------ declaration
@@ -262,7 +262,7 @@ def test_only_generator_seats_are_recorded_through_the_factory_bridge():
     import types
     sys.modules['fake_seat_mod'] = types.SimpleNamespace(make=lambda **kw: Driver())
     driver = sr.seat(client=None, color='red', seed=1, arg='plugin:fake_seat_mod:make:x')
-    with pytest.raises(TypeError, match='RankedPlanner'):   # a planner the recorder cannot read is refused
+    with pytest.raises(TypeError, match='ServingPlanner'):   # a planner the recorder cannot read is refused
         driver.bridge.factory(5)
 
 

@@ -47,7 +47,7 @@ def test_engine_mismatch_fails_the_bind(tmp_path, monkeypatch):
 
     def traces(engine, policies, seeds, model=None):
         game = ['0123456789abcdef', 0, 80] if engine == 'python' else ['fedcba9876543210', 0, 80]
-        return {p: {s: game for s in seeds} for p in policies}, {p: 1.0 for p in policies}
+        return {p: dict.fromkeys(seeds, game) for p in policies}, dict.fromkeys(policies, 1.0)
 
     monkeypatch.setattr(bind, 'traces', traces)
     out = tmp_path / 'bound.json'

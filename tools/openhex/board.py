@@ -32,7 +32,7 @@ RESOURCE_NAME = {v: k for k, v in RESOURCE.items()}
 STANDARD_TERRAIN = {Resource.BRICK: 3, Resource.LUMBER: 4, Resource.WOOL: 4, Resource.GRAIN: 4,
                     Resource.ORE: 3, DESERT: 1}
 STANDARD_NUMBERS = sorted([2, 3, 3, 4, 4, 5, 5, 6, 6, 8, 8, 9, 9, 10, 10, 11, 11, 12])
-STANDARD_PORTS = {None: 4, **{r: 1 for r in Resource}}
+STANDARD_PORTS = {None: 4, **dict.fromkeys(Resource, 1)}
 
 Cube = tuple[int, int, int]
 

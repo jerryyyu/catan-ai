@@ -204,7 +204,7 @@ class UnifiedPlanner(ParameterPlanner):
         parts, const_val = self._seat_hand_parts(game, seat)
         start = self._copy(game)
         start.phase, start.current, start.rolled = 'actions', seat, 6
-        start.players[seat].resources = {r: 10 for r in _RESOURCES}
+        start.players[seat].resources = dict.fromkeys(_RESOURCES, 10)
         return _PlanNode(start, seat, parts, const_val)
 
     def _eval_plan_node(self, node, seat, rb, rl, rw, rg, ro, depth):
@@ -296,7 +296,7 @@ class UnifiedPlanner(ParameterPlanner):
             return best
         start = self._copy(game)
         start.phase, start.current, start.rolled = 'actions', seat, 6
-        start.players[seat].resources = {r: 10 for r in _RESOURCES}
+        start.players[seat].resources = dict.fromkeys(_RESOURCES, 10)
         node = _PlanNode(start, seat, parts, const_val)
         return self._eval_plan_node(node, seat, rb, rl, rw, rg, ro, 0)
 

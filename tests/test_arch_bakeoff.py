@@ -80,7 +80,7 @@ def test_layout_offsets_match_encoder():
     from catan_ai.encoding import size
     assert size() == ab.WIDTH == 1324
     assert (ab.V0, ab.E0, ab.P0, ab.G0) == (152, 908, 1196, 1304)
-    assert ab.TURN_COL == ab.WIDTH - 10 and ab.SEAT_COLS == slice(ab.WIDTH - 9, ab.WIDTH - 5)
+    assert ab.TURN_COL == ab.WIDTH - 10 and slice(ab.WIDTH - 9, ab.WIDTH - 5) == ab.SEAT_COLS
 
 
 def test_tile_tokens_hold_exactly_their_corners_and_sides(board):

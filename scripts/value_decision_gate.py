@@ -185,8 +185,8 @@ def decision_row(record, row_plan, row_weight, logits_a, logits_b, lineup):
     served_rec = biased - (pen if record.get('prior_source') == 'search' else 0.0)
     rec_ok = int(bool(np.all(np.abs(rec_fin[fin_ok] - (biased - pen)[fin_ok]) < 1e-5))
                  and argmax_first(served_rec) == chosen)
-    tb = lambda i: -1 if i is None else type_code(plans[i]['plan'])  # noqa: E731
-    fm = lambda i: -1 if i is None else int(fms[i])  # noqa: E731
+    tb = lambda i: -1 if i is None else type_code(plans[i]['plan'])
+    fm = lambda i: -1 if i is None else int(fms[i])
     return (record['game'], record['decision'], record['turn'], record['seat'], lineup,
             PHASES.index(record['phase']) if record['phase'] in PHASES else 1, len(plans),
             -1 if pa is None else pa, -1 if pb is None else pb, -1 if chosen is None else chosen,
@@ -384,7 +384,7 @@ def summarize(table, lineups, draws=1000, seed=31):
     bins = np.asarray([turn_bin(v) for v in t['turn']])
     lu = np.asarray([lineups[int(v)] if 0 <= v < len(lineups) else 'unknown' for v in t['lineup']])
     ta, tb, ts = (t[k].astype(int) for k in ('type_a', 'type_b', 'type_served'))
-    tname = lambda c: TYPES[c] if c >= 0 else 'none'  # noqa: E731
+    tname = lambda c: TYPES[c] if c >= 0 else 'none'
 
     def by(labels, order=None):
         keys = order or sorted(set(labels), key=lambda k: -int((labels == k).sum()))
@@ -458,7 +458,7 @@ def summarize(table, lineups, draws=1000, seed=31):
 # ------------------------------------------------------------------------------------------------ main
 def revision():
     """The producer revision: HEAD of a clean tracked tree (untracked files allowed); refuses a dirty tree."""
-    git = lambda *a: subprocess.run(['git', '-C', str(ROOT), *a], capture_output=True, text=True,  # noqa: E731
+    git = lambda *a: subprocess.run(['git', '-C', str(ROOT), *a], capture_output=True, text=True,
                                     check=True).stdout.strip()
     try:
         head, dirty = git('rev-parse', 'HEAD'), git('status', '--porcelain', '--untracked-files=no')

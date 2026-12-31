@@ -530,7 +530,7 @@ def plan_epoch(plans, names, groups, seed, epoch, group_shuffle=True):
     if groups < 1:
         raise ValueError('at least one group')
     if not group_shuffle:
-        fit = [p for p in plans]
+        fit = list(plans)
         size = math.ceil(len(fit) / groups)
         return [fit[i:i + size] for i in range(0, len(fit), size)]
     out = [[] for _ in range(groups)]

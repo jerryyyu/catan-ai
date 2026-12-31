@@ -38,7 +38,7 @@ def test_discard_choice_keeps_the_more_valuable_card():
     game.phase, game.robber_actor = 'discard', 1
     game.discard_remaining = {0: 4}
     player = game.players[0]
-    player.resources = {r: 0 for r in Resource}
+    player.resources = dict.fromkeys(Resource, 0)
     player.resources.update({Resource.ORE: 3, Resource.GRAIN: 2, Resource.WOOL: 3})
     bot = make_policy('planner_offer_accept', 1)
     view = Observation.from_game(game, 0)
@@ -70,7 +70,7 @@ def test_devfix_lets_the_search_use_year_of_plenty():
     game.phase, game.turn, game.current, game.rolled = 'actions', 12, 0, 6
     player = game.players[0]
     player.settlements.add(0)
-    player.resources = {r: 0 for r in Resource}
+    player.resources = dict.fromkeys(Resource, 0)
     player.resources.update({Resource.ORE: 2, Resource.GRAIN: 1})
     player.development = [('year_of_plenty', 0)]
     action = make_policy('planner_offer_accept', 1).choose(Observation.from_game(game, 0), 0)
@@ -85,9 +85,9 @@ def _offer_position(wool):
     me = game.players[0]
     me.settlements.add(0)
     me.roads.update({(0, 1), (1, 2)})
-    me.resources = {r: 0 for r in Resource}
+    me.resources = dict.fromkeys(Resource, 0)
     me.resources.update({Resource.BRICK: 1, Resource.LUMBER: 1, Resource.WOOL: wool, Resource.GRAIN: 1})
-    game.players[1].resources = {r: 2 for r in Resource}
+    game.players[1].resources = dict.fromkeys(Resource, 2)
     game.apply(1, {'type': 'offer_trade', 'recipient': 0, 'give': {'ore': 1}, 'receive': {'wool': 1}})
     view = Observation.from_game(game, 0)
     assert {'type': 'accept_trade'} in view.actions
@@ -117,11 +117,11 @@ def test_unified_picks_monopoly_resource_by_counted_holdings():
     game.phase, game.turn, game.current, game.rolled = 'actions', 20, 0, 6
     me = game.players[0]
     me.settlements.add(0)
-    me.resources = {r: 0 for r in Resource}
+    me.resources = dict.fromkeys(Resource, 0)
     me.development = [('monopoly', 0)]
     # Public bank trades give the opponents known ore.
     for seat in (1, 2, 3):
-        game.players[seat].resources = {r: 0 for r in Resource}
+        game.players[seat].resources = dict.fromkeys(Resource, 0)
         game.players[seat].resources[Resource.WOOL] = 4
     game.current = 1
     for seat in (1, 2, 3):
@@ -137,7 +137,7 @@ def test_unified_picks_monopoly_resource_by_counted_holdings():
 def _city_short_one_ore():
     game = Game.new(list('abcd'), 11)
     for seat in (1, 2, 3):
-        game.players[seat].resources = {r: 0 for r in Resource}
+        game.players[seat].resources = dict.fromkeys(Resource, 0)
         game.players[seat].resources[Resource.WOOL] = 4
         game.current, game.phase = seat, 'actions'
         # Public bank trades give each opponent one known ore.
@@ -145,7 +145,7 @@ def _city_short_one_ore():
     game.phase, game.turn, game.current, game.rolled = 'actions', 20, 0, 6
     me = game.players[0]
     me.settlements.add(0)
-    me.resources = {r: 0 for r in Resource}
+    me.resources = dict.fromkeys(Resource, 0)
     me.resources.update({Resource.BRICK: 3, Resource.GRAIN: 2, Resource.ORE: 2})
     return game
 

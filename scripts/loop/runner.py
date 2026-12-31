@@ -640,9 +640,8 @@ class Runner:
         """Publish the expected MERGED.json once (noclobber). An existing file is accepted only if byte-identical."""
         host, out = step['host'], step['out']
         text = self.expected_merged(step)
-        if not self.executor.write_new(host, out, text):
-            if self.executor.read(host, out) != text:
-                raise Ambiguous(f'{host}:{out} exists and differs from the merge of the sealed slices')
+        if not self.executor.write_new(host, out, text) and self.executor.read(host, out) != text:
+            raise Ambiguous(f'{host}:{out} exists and differs from the merge of the sealed slices')
         bound = json.loads(text)['done_sha256']
         self.log(f'NOTE {self.tag}-datagen: MERGED.json binds {len(bound)} slices '
                  f'({", ".join(v[:12] for v in bound.values())})')

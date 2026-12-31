@@ -15,7 +15,7 @@ _R_GRAIN = Resource.GRAIN
 _R_ORE = Resource.ORE
 WEIGHTS = {_R_BRICK: 1.0, _R_LUMBER: 1.0, _R_WOOL: .8,
            _R_GRAIN: 1.3, _R_ORE: 1.5}
-_BIT = tuple(int(1) << i for i in range(128))
+_BIT = tuple(1 << i for i in range(128))
 _BOARD_INFO_CACHE: dict[int, tuple] = {}
 
 

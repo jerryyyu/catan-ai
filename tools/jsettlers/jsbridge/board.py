@@ -30,12 +30,12 @@ RESOURCE_CODE = {Resource.BRICK: 1, Resource.ORE: 2, Resource.WOOL: 3, Resource.
                  Resource.LUMBER: 5}
 CODE_RESOURCE = {v: k for k, v in RESOURCE_CODE.items()}
 # soc.game.SOCBoard port types: MISC_PORT=0 (3:1), then one per resource code
-PORT = {0: None, **{code: res for code, res in CODE_RESOURCE.items()}}
+PORT = {0: None, **dict(CODE_RESOURCE.items())}
 
 STANDARD_TERRAIN = {Resource.BRICK: 3, Resource.LUMBER: 4, Resource.WOOL: 4, Resource.GRAIN: 4,
                     Resource.ORE: 3, DESERT: 1}
 STANDARD_NUMBERS = sorted([2, 3, 3, 4, 4, 5, 5, 6, 6, 8, 8, 9, 9, 10, 10, 11, 11, 12])
-STANDARD_PORTS = {None: 4, **{r: 1 for r in Resource}}
+STANDARD_PORTS = {None: 4, **dict.fromkeys(Resource, 1)}
 
 
 class BoardMappingError(ValueError):

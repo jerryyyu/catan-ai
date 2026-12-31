@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 import random
-from typing import TYPE_CHECKING, assert_never
+from typing import TYPE_CHECKING, Any, assert_never
 
 from scripts.compose import play_digest
 from scripts.value_swap_seat import (PINS_V3, RELEASE_14, RELEASE_16, RELEASE_16_VP, RELEASE_17, RELEASE_18, Dtype,
@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from tools.openhex.client import SeatDriver
 
 C01VM, C02V = 'checkpoints/value-c01vm', 'checkpoints/value-c02v'
-COUNTED = 'planner_hybrid_158k_d12'   # Release 14's policy: the name every counted seat's bridge carries
+COUNTED: PolicyName = 'planner_hybrid_158k_d12'   # Release 14's policy: the name every counted seat's bridge carries
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,7 +151,7 @@ def traces(seat: Seat, seed: int, games: int, dtype: Dtype) -> list[str]:
             for s in range(seed, seed + games)]
 
 
-def _diagnostics(seat: Seat, bot) -> list[dict]:
+def _diagnostics(seat: Seat, bot: Any) -> list[dict[str, Any]]:
     """Descriptive per-game counters for the receipt row; never gating."""
     match seat:
         case Look():
@@ -166,7 +166,7 @@ def _diagnostics(seat: Seat, bot) -> list[dict]:
             assert_never(seat)
 
 
-def drive(seat: Seat, *, client, color: str, seed: int) -> SeatDriver:
+def drive(seat: Seat, *, client: Any, color: str, seed: int) -> SeatDriver:
     """The arena participant: our planner behind the strict card-counting bridge."""
     from tools.openhex.decide_counted import policy_seat
     build(seat, 0)   # fail closed at seat construction
@@ -180,7 +180,7 @@ def drive(seat: Seat, *, client, color: str, seed: int) -> SeatDriver:
     driver = policy_seat(policy, client=client, color=color, seed=seed, factory=factory)
     bridge, end = driver.bridge, driver.bridge.end_game
 
-    def end_game(game_id: str):
+    def end_game(game_id: str) -> Any:
         bridge.diagnostics += [entry for bot in made for entry in _diagnostics(seat, bot)]
         made.clear()
         return end(game_id)

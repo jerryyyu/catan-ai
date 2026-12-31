@@ -88,7 +88,7 @@ def test_rows_see_only_the_actor_view():
         saved_hand = dict(game.players[other].resources)
         saved_dev = list(game.players[other].development)
         total = sum(saved_hand.values())
-        game.players[other].resources = {r: 0 for r in Resource}
+        game.players[other].resources = dict.fromkeys(Resource, 0)
         game.players[other].resources[Resource.ORE] = total
         game.players[other].development = [('victory_point', -1)] * len(saved_dev)
         try:

@@ -70,7 +70,7 @@ def test_the_whole_stack_ignores_hidden_cards_even_if_they_leak_into_its_view():
     seat = game.current
     game.phase, game.rolled = 'actions', True
     for i, player in enumerate(game.players):
-        player.resources = {r: (2 if i == seat else 1) for r in RESOURCES}
+        player.resources = dict.fromkeys(RESOURCES, 2 if i == seat else 1)
     view = Observation.from_game(game, seat)
     leaked = replace(view, players=tuple(
         p if i == seat else replace(p, resources=dict.fromkeys(RESOURCES, 7), development=('victory_point',) * 4)

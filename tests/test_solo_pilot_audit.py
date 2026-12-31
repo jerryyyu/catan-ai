@@ -27,10 +27,9 @@ def record_for(human, opponent='tactical', complete=False):
         game.apply(seat, action)
         trace.append({'seat': seat, 'action': action, 'seconds': .01,
                       'actor': 'human' if seat == human else 'bot'})
-    record = {'schema': 2, 'source': source_files(), 'human_seat': human, 'seed': seed,
+    return {'schema': 2, 'source': source_files(), 'human_seat': human, 'seed': seed,
               'names': ['PRIVATE NAME'] * 4, 'opponent': opponent, 'trace': trace,
               'winner': game.winner, 'turn': game.turn, **identity(policies[(human + 1) % 4])}
-    return record
 
 
 @pytest.mark.parametrize('seat', range(4))

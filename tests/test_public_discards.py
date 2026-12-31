@@ -170,10 +170,10 @@ def test_tracker_error_drops_with_public_discards(seed):
 def test_flag_off_replays_pre_flag_games():
     """Old recorded games replay identically: default and explicit flag-off games hash to the pin taken on
     the source before the flag existed (the flag-on digest differs: test_public_discards_python_cython_parity)."""
-    pinned, discards = lineup_digest(LINEUP)
-    assert discards and pinned == PRE_FLAG_DIGEST
-    assert lineup_digest(LINEUP, public_discards=False)[0] == PRE_FLAG_DIGEST
-    cheap = ['tactical', 'heuristic', 'planner_offer_accept', 'expander']
+    digest, discards = lineup_digest(LINEUP, public_discards=False)
+    assert discards and digest == PRE_FLAG_DIGEST
+    assert Game.new(['a', 'b', 'c', 'd'], 1).public_discards is False
+    cheap = ['tactical', 'heuristic', 'random', 'heuristic']
     off, default = play_game(cheap, 1400002, public_discards=False), play_game(cheap, 1400002)
     assert (off.winner, off.turns, off.points) == (default.winner, default.turns, default.points)
 

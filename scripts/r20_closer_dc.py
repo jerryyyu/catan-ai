@@ -73,12 +73,19 @@ from __future__ import annotations
 from contextlib import contextmanager
 from functools import lru_cache
 import time
+from typing import TYPE_CHECKING
 
 from scripts import two_nets
 from scripts.compose import compose, rebind_choose
 from scripts.trade_answers_r15 import answer_options
 from scripts.value_heuristics_r16 import _reachable, dc_action, dc_target, qualifying_offers
 from scripts.vpto_perf_v3 import make_fast_planner, offer_gains
+
+if TYPE_CHECKING:
+    import random
+
+    from catan_ai.bots import Policy
+    from scripts.value_swap_seat import Dtype
 
 # Declared 2026-12-20 before any game of the combo screen.
 CLOSER_VP = 7                 # closer: own true VP at or above this
@@ -280,7 +287,7 @@ def monopoly_lower_bounds(view) -> list:
     fallback snapshot (``openhex_hands``, tools/openhex/state.py) carries hand-size estimates, not history: it proves
     nothing. The arena's strict counted seats never see it."""
     from catan_ai.engine import RESOURCES
-    low = [{r: 0 for r in RESOURCES} for _ in range(4)]
+    low = [dict.fromkeys(RESOURCES, 0) for _ in range(4)]
     for event in view.events:
         deltas = event.get('resource_deltas')
         action = event.get('action') or {}
@@ -541,7 +548,7 @@ STATS = ('decisions', 'closer_checks', 'closer_bound', 'closer_none', 'closer_ca
          'dc_decisions', 'dc_flips')
 
 
-def make_closer_planner(arg, rng, dtype=None, *, turn_net: bool):
+def make_closer_planner(arg: str, rng: random.Random, dtype: Dtype | None = None, *, turn_net: bool) -> Policy:
     """Release 21 and 22's planner on the value net ``arg``; ``turn_net`` adds Release 23's second net."""
     if turn_net:
         two_nets.check_pair(arg)   # both nets' files, before either is loaded

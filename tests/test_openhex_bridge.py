@@ -811,3 +811,17 @@ def test_served_bot_plays_a_full_game_with_zero_rejections():
     from scripts import openhex_local
     receipt = openhex_local.play(1, 'planner_pv2_tiles_va_t9', 'random', 3)
     assert receipt['rejected_actions'] == 0 and receipt['truncated'] == 0 and receipt['bridge_errors'] == 0
+
+
+@pytest.mark.parametrize('partners', [None, [2]])
+def test_a_policy_may_name_who_may_take_its_offer(partners):
+    from types import SimpleNamespace
+
+    from tools.openhex.decide import Bridge
+    from tools.openhex.state import Seats
+    ctx = {'board_map': SimpleNamespace(engine_to_vertex={}, engine_to_edge={}),
+           'seats': Seats(['red', 'blue', 'white', 'orange']), 'decision': 'main'}
+    offer = {'type': 'offer_trade', 'give': {'ore': 1}, 'receive': {'wool': 1}, 'recipient': 2}
+    policy = SimpleNamespace(offer_partners=lambda action: partners)
+    reply = Bridge(factory=lambda seed: policy, seed=1)._translate(offer, None, policy, 0, ctx)
+    assert reply['recipient'] == 'white' and reply.get('partners') == (None if partners is None else ['white'])

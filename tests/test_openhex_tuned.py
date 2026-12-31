@@ -90,7 +90,7 @@ def _scramble(game, seat, rng):
     rng.shuffle(pool)
     for s in seats:
         n = sum(other.players[s].resources.values())
-        hand = {r: 0 for r in Resource}
+        hand = dict.fromkeys(Resource, 0)
         for r in pool[:n]:
             hand[r] += 1
         pool = pool[n:]

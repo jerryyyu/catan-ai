@@ -130,7 +130,7 @@ def first_divergence(stock: list | None, accel: list | None) -> dict:
     i = next((k for k, (a, b) in enumerate(zip(stock, accel)) if a != b), min(len(stock), len(accel)))
     a = stock[i] if i < len(stock) else None
     b = accel[i] if i < len(accel) else None
-    kind = lambda e: ((e or {}).get('action') or {}).get('type')   # noqa: E731
+    kind = lambda e: ((e or {}).get('action') or {}).get('type')
     return {'index': i, 'stock_len': len(stock), 'accel_len': len(accel),
             'fraction': round(i / max(len(stock), 1), 4), 'colors': [(a or {}).get('color'), (b or {}).get('color')],
             'stock': a, 'accel': b, 'same_action_type': kind(a) == kind(b), 'preceding': stock[max(0, i - 3):i]}

@@ -24,12 +24,18 @@ hidden information.
 """
 from __future__ import annotations
 
-from functools import lru_cache
+from functools import cache
 import math
+from typing import TYPE_CHECKING, Any
 
 from .encoding import encode_world
 from .engine import COSTS, RESOURCES
 from .purchase_scoring import _sigmoid
+
+if TYPE_CHECKING:
+    import random
+
+    from .bots import Policy
 
 # Declared 2026-12-12 before any game.
 KNIGHT_TILES = 3     # robber tiles per knight, the served robber score's best
@@ -378,12 +384,12 @@ class DevCardMixin:
         return out
 
 
-@lru_cache(maxsize=None)
+@cache
 def layered(base: type) -> type:
     return type(f'DevCard_{base.__name__}', (DevCardMixin, base), {})
 
 
-def make(rng=None, read_history=None, net=None):
+def make(rng: random.Random | None = None, read_history: Any = None, net: Any = None) -> Policy:
     """Release 13 (same pins, weights and picker as ``hybrid_serving.make_hybrid``) with development-card plans."""
     from .hybrid_serving import PICKER, PRIMARY, resolve
     base, model, digest = resolve(PRIMARY)

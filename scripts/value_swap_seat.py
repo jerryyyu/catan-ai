@@ -9,9 +9,14 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from scripts import tiles_value_v3
+
+if TYPE_CHECKING:
+    import random
+
+    from catan_ai.bots import Policy
 
 ROOT = Path(__file__).resolve().parents[1]
 Dtype = Literal['float64', 'float32']
@@ -152,7 +157,8 @@ def native_kernel_v3() -> dict | None:
     return {'tiles_v3_binary': Path(binary).name, 'tiles_v3_binary_sha256': hashlib.sha256(Path(binary).read_bytes()).hexdigest()}
 
 
-def make_planner(stem: str, rng, dtype: Dtype | None = None, layers: tuple[Layer, ...] = RELEASE_14):
+def make_planner(stem: str, rng: random.Random, dtype: Dtype | None = None,
+                 layers: tuple[Layer, ...] = RELEASE_14) -> Policy:
     """Release 14 plus ``layers``, with the value net of ``stem``.
 
     ``dtype`` None follows the declared arena dtype: unset builds float64 as ``make_policy`` does; float32 builds and

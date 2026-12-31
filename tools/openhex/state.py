@@ -69,7 +69,7 @@ class Seats:
 
 
 def resources(counts: dict | None) -> dict[Resource, int]:
-    hand = {r: 0 for r in RESOURCES}
+    hand = dict.fromkeys(RESOURCES, 0)
     for name, n in (counts or {}).items():
         hand[RESOURCE[name]] += int(n)
     return hand
@@ -196,7 +196,7 @@ def _placeholder_hands(view: dict, seats: Seats, mine: dict[Resource, int]) -> d
         raise SnapshotError(f'bank {view.get("bank")} and hand sizes do not add up to 19 per resource')
     hands = {}
     for seat in sorted(sizes):
-        hand = {r: 0 for r in RESOURCES}
+        hand = dict.fromkeys(RESOURCES, 0)
         for _ in range(sizes[seat]):
             r = max(RESOURCES, key=lambda r: outside[r])
             hand[r] += 1

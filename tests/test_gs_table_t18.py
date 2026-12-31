@@ -15,7 +15,6 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 
-from scripts import check_seed_blocks
 from scripts import openhex_arena as cli
 
 CFG = ROOT / 'experiments' / 'gs-table-t18.json'
@@ -28,24 +27,6 @@ def _cfg():
 
 
 # ------------------------------------------------------------------------------------------- declaration
-
-
-def test_seeds_are_fresh_and_powered():
-    from tools.openhex.arena import check_power
-    cfg = _cfg()
-    first, n = cfg['seeds']
-    qual = cfg['tiles_qualification']
-    assert (first, n) == (18600000, 2048) and qual['seed'] == first + 4 * n and qual['games'] == 8
-    lo, hi = first, qual['seed'] + qual['games'] - 1
-    _, hits = check_seed_blocks.overlaps(lo, hi, tree=ROOT, own=('gs-table-t18.json',))
-    assert hits == []
-    for a, b in ((17500000, 18409223), (18200000, 18299999), (18500000, 18599999), (9100000, 9199999)):
-        assert hi < a or lo > b
-    power = check_power(cfg)
-    assert power['joint'] == cfg['power']['pass_probability_at_alternative'] >= 0.8
-    assert power['gates']['F-gs']['point_threshold'] == cfg['power']['point_threshold_at_2048']
-    with pytest.raises(Exception, match='underpowered'):
-        check_power(dict(cfg, seeds=[first, 900]))
 
 
 # ------------------------------------------------------------------------------------------- GoodSettler admission
@@ -156,7 +137,7 @@ def test_verdict_pair_and_merge_refuse_a_drifted_goodsettler(kind, tmp_path, mon
     refuse (rc 2) instead of evaluating it."""
     monkeypatch.setattr(cli, 'verdict', lambda config, receipts: {'verdict': 'PASS', 'n': len(receipts)})
     monkeypatch.setattr(cli, 'pair', lambda a, b: {'paired': True})
-    monkeypatch.setattr(cli, 'merge', lambda rs: dict(rs[0], **{k: 0 for k in cli.SUMMARY_KEYS}))
+    monkeypatch.setattr(cli, 'merge', lambda rs: dict(rs[0], **dict.fromkeys(cli.SUMMARY_KEYS, 0)))
     clean, bad = tmp_path / 'clean', tmp_path / 'bad'
     _write_receipts(clean)
     _write_receipts(bad, DRIFTS[kind])

@@ -1,13 +1,14 @@
 """Row 13 serving and the pinned T12s fallback."""
 import hashlib
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from test_serving import exports  # noqa: F401, F811 (a fixture)
+from test_serving import exports  # noqa: F401 (a fixture)
 
 from catan_ai import api, hybrid_serving as hs
 from catan_ai.bots import make_policy
@@ -40,14 +41,15 @@ for module in list(sys.modules.values()):
             if name.startswith(('scripts/', 'tools/')):
                 print(name)
 """
-    loaded = set(subprocess.check_output([sys.executable, '-c', probe], cwd=ROOT, text=True).splitlines())
+    loaded = set(subprocess.check_output([sys.executable, '-c', probe], cwd=ROOT, text=True,
+                                         env=os.environ | {'PYTHONPATH': str(ROOT / 'src')}).splitlines())
     assert 'scripts/joint_rank.py' in loaded
-    assert loaded <= hs.DEPENDENCIES.keys()
+    assert loaded == hs.DEPENDENCIES.keys()
 
 
 def test_match_predeclared_artifacts_and_picker():
     config = json.loads((ROOT / 'experiments/joint-172-hybrid158.json').read_bytes())
-    assert hs.PICKER == config['picker']
+    assert config['picker'] == hs.PICKER
     for name, key in [(hs.PRIMARY, 'joint'), (hs.ORIGINAL, 'original')]:
         pin = config['artifacts'][key]
         stem, digest, meta = hs.RELEASES[name]

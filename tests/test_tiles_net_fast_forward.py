@@ -20,9 +20,8 @@ def _temp_checkpoint(tmp_path, monkeypatch):
 def test_tiles_value_net_rejects_invalid_dtype():
     with pytest.raises(ValueError, match='unsupported TilesValueNet dtype'):
         tv.TilesValueNet(dtype='float16')
-    with pytest.raises(ValueError, match='unsupported TilesValueNet dtype'):
-        with tv.use_tiles_dtype('bfloat16'):
-            pass
+    with pytest.raises(ValueError, match='unsupported TilesValueNet dtype'), tv.use_tiles_dtype('bfloat16'):
+        pass
 
 
 @pytest.mark.skipif(not tv.TILES_V1.with_suffix('.npz').exists(), reason='local tiles weights missing')

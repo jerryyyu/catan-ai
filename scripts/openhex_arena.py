@@ -391,7 +391,7 @@ def check_totals(receipt: dict, name: str) -> dict:
     re-checks only ``unhealthy``, so a contradictory summary could otherwise pass the zero-rejection gate (Codex HOLD
     on #636 @ff7c116). Run by ``--verdict`` on every receipt before either family is judged."""
     rows = receipt.get('per_game') or []
-    count = lambda key: sum(sum(r.get(key) or []) for r in rows)  # noqa: E731
+    count = lambda key: sum(sum(r.get(key) or []) for r in rows)
     want = {'games': len(rows), 'truncated': sum(1 for r in rows if r.get('truncated')),
             'crashes': sum(1 for r in rows if r.get('crash')),
             'unhealthy': sum(1 for r in rows if not row_healthy(r)),

@@ -95,8 +95,7 @@ def play(monkeypatch, tmp_path):
         clock = SimpleNamespace(time=lambda: server.now)
         monkeypatch.setattr(settle, 'time', clock)
         monkeypatch.setattr(client_module, 'time', clock)
-        driver = cls(server, Bridge(action), 'g', record_dir=tmp_path if record else None, log=lambda *a: None)
-        return driver
+        return cls(server, Bridge(action), 'g', record_dir=tmp_path if record else None, log=lambda *a: None)
     return run
 
 

@@ -49,7 +49,7 @@ def test_scientific_fail_closes_the_cycle(stage):
 def test_head_gate_fail_keeps_the_value_candidate():
     order, close = walk({'gate_head': 'FAIL'})
     assert order == FULL and close.outcome == 'PASS'
-    sealed = {s: 'PASS' for s in ('gate_value',)} | {'gate_head': 'FAIL'}
+    sealed = dict.fromkeys(('gate_value',), 'PASS') | {'gate_head': 'FAIL'}
     assert machine.composition(sealed, True) == {'value': True, 'head': False}
     assert machine.composition({'gate_value': 'PASS', 'gate_head': 'PASS'}, True, head_screen=False)['head'] is False
     assert machine.composition({'gate_value': 'PASS', 'gate_head': 'PASS'}, True)['head'] is True
@@ -1020,7 +1020,7 @@ def test_tmux_poll_rereads_the_rc_after_the_session_ends(monkeypatch):
     import subprocess
     ex = runner.TmuxExecutor({'ultra': {'ssh': None, 'home': '/h', 'tmux': 'tmux'}}, 'mini')
     handle = {'host': 'ultra', 'session': 's', 'rc_file': '/h/.cache/catan-loop/s.rc'}
-    gone = lambda host, cmd, check=True: subprocess.CompletedProcess(cmd, 1, '', '')  # noqa: E731
+    gone = lambda host, cmd, check=True: subprocess.CompletedProcess(cmd, 1, '', '')
     monkeypatch.setattr(ex, 'sh', gone)
     reads = iter([None, '0\n'])                                             # rc written just after the first read
     monkeypatch.setattr(ex, 'read', lambda host, path: next(reads))

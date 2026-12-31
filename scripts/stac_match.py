@@ -51,7 +51,7 @@ import sys
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -358,7 +358,7 @@ def latency(block_dirs: list[Path]) -> dict:
         for g, s in server_facts(d / 'run.log').items():
             if not g.startswith('_'):
                 ms.extend(x['ms'] for x in s['mcts'])
-    stat = lambda v: {'p50': percentile(v, .5), 'p95': percentile(v, .95), 'max': max(v) if v else None, 'n': len(v)}  # noqa: E731
+    stat = lambda v: {'p50': percentile(v, .5), 'p95': percentile(v, .95), 'max': max(v) if v else None, 'n': len(v)}
     return {'our_decision_ms': stat(lat), 'our_think_ms': stat(think), 'stac_mcts_search_ms': stat(ms)}
 
 
@@ -429,7 +429,7 @@ def main(argv=None) -> int:
     config = json.loads(config_bytes)
     stac = check_config(config)
     mode = trading_mode(stac)
-    stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+    stamp = datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')
     out = allocate_out(Path(args.out) if args.out else ROOT / 'runs' / 'stac-match' / stamp)
     build = stac_build.build_manifest(out / 'build', stac['patch'])
     write_exclusive(out / 'build-manifest.json', build)

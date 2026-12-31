@@ -186,7 +186,7 @@ class ResidentBatcher:
     """Keep fit rows resident on ``device`` (float16 features) and gather batches directly on device."""
 
     def __init__(self, torch, x_np: np.ndarray, fit_rows: np.ndarray, mean, sd, device,
-                 extra_tensors: dict[str, 'object'] | None = None):
+                 extra_tensors: dict[str, object] | None = None):
         self.torch = torch
         self.device = device
         self.x = torch.from_numpy(np.ascontiguousarray(x_np[fit_rows])).to(device)
@@ -210,7 +210,7 @@ class PrefetchBatcher:
     """Overlap CPU fancy-index / transfer with device compute via a bounded background queue."""
 
     def __init__(self, torch, x_np: np.ndarray, fit_rows: np.ndarray, mean, sd, device,
-                 extra_tensors: dict[str, 'object'] | None = None, depth: int = 2):
+                 extra_tensors: dict[str, object] | None = None, depth: int = 2):
         self.torch = torch
         self.x_np = x_np
         self.fit_rows = fit_rows
@@ -248,7 +248,7 @@ class PrefetchBatcher:
                     ex_cpu = {k: v[rt] for k, v in self.extra.items()}
                     if not _put_cancellable((xb_cpu, ex_cpu)):
                         return
-            except BaseException as exc:  # pragma: no cover - propagated to caller
+            except BaseException as exc:  # noqa: BLE001  (re-raised in the consumer thread)
                 error.append(exc)
             finally:
                 _put_cancellable(sentinel)

@@ -6,32 +6,34 @@ untouched, and ``super()`` reaches the planner below.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from functools import lru_cache
+from functools import cache
 import hashlib
 import json
 import time
-from typing import TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 if TYPE_CHECKING:
+    from catan_ai.actions import Action
     from catan_ai.bots import Policy
+    from catan_ai.observation import Observation
 
 Record = Callable[[int, float], None]   # (seat, think seconds)
 
 Bot = TypeVar('Bot')
 
 
-@lru_cache(maxsize=None)
+@cache
 def layered(mixin: type, base: type) -> type:
     return type(f'{mixin.__name__}_{base.__name__}', (mixin, base), {})
 
 
 def compose(bot: Bot, mixin: type) -> Bot:
     """Put ``mixin`` in front of ``bot``'s class, in place."""
-    bot.__class__ = layered(mixin, type(bot))
+    bot.__class__ = layered(mixin, type(bot))  # type: ignore[arg-type]  # python/mypy#11470
     return bot
 
 
-def rebind_choose(bot: Bot) -> Bot:
+def rebind_choose(bot: Any) -> Any:
     """Route the instance ``choose`` of an encoder-v3 bot through its current class.
 
     ``tiles_value_v3.bind_planner`` wraps the bound ``choose`` of the class the bot had then (bind the decision's view
@@ -40,9 +42,10 @@ def rebind_choose(bot: Bot) -> Bot:
         raise ValueError("expected the v3 serving net's bound choose on the fast seat")
     serving = bot.net
 
-    def bound_choose(view, seat, *args, **kwargs):
+    def bound_choose(view: Observation, seat: int) -> Action:
         serving.bind(view)
-        return type(bot).choose(bot, view, seat, *args, **kwargs)
+        action: Action = type(bot).choose(bot, view, seat)
+        return action
 
     bot.choose = bound_choose
     return bot

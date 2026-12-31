@@ -62,19 +62,16 @@ def test_the_turn_net_scores_only_named_seats_and_always_hands_back():
         assert net.inner == 'turn net' and moment() == tp.ACT
         with net.seat_rows(2):
             assert net.rows(None)[0, 0] == 2 and moment() == tp.WAIT
-        with pytest.raises(RuntimeError, match='without its moment'):
-            with net.seat_rows(3):
-                pass
+        with pytest.raises(RuntimeError, match='without its moment'), net.seat_rows(3):
+            pass
         assert moment() == tp.ACT
-        with pytest.raises(RuntimeError, match='already'):
-            with net.asking({0: tp.ACT}):
-                pass
+        with pytest.raises(RuntimeError, match='already'), net.asking({0: tp.ACT}):
+            pass
         assert net.inner == 'turn net'
     assert net.inner == 'plan net' and net.rows is plain
     for wrong in ({2: tp.WAIT}, {}):                        # refused at the door
-        with pytest.raises(RuntimeError, match='seat 0 without its moment'):
-            with net.asking(wrong):
-                raise AssertionError('entered')
+        with pytest.raises(RuntimeError, match='seat 0 without its moment'), net.asking(wrong):
+            raise AssertionError('entered')
         assert (net.inner, net.rows, net._moments) == ('plan net', plain, None)
     with net.asking({0: tp.WAIT}):                          # and the next good question works
         assert net.inner == 'turn net' and moment() == tp.WAIT
@@ -86,7 +83,7 @@ def test_a_mismatched_pair_is_refused_before_anything_loads(tmp_path, monkeypatc
     from scripts import vpto_perf_v3
     monkeypatch.setattr(tn, 'ROOT', tmp_path)
     monkeypatch.setattr(vpto_perf_v3, 'make_fast_planner', lambda *_: pytest.fail('a net was loaded'))
-    build = lambda stem=C02V: cd.make_closer_planner(stem, random.Random(0), 'float64', 'R23')  # noqa: E731
+    build = lambda stem=C02V: cd.make_closer_planner(stem, random.Random(0), 'float64', 'R23')
     with pytest.raises(FileNotFoundError):
         build()
     (tmp_path / 'checkpoints').mkdir()

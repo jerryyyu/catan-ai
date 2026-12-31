@@ -30,7 +30,7 @@ _R_LUMBER = Resource.LUMBER
 _R_WOOL = Resource.WOOL
 _R_GRAIN = Resource.GRAIN
 _R_ORE = Resource.ORE
-_BIT = tuple(int(1) << i for i in range(128))
+_BIT = tuple(1 << i for i in range(128))
 
 _OFF_VERTS = 19 * 8
 _OFF_EDGES = _OFF_VERTS + 54 * 14

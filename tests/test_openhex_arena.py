@@ -158,7 +158,7 @@ def _receipt(candidate, shares, opponents=('native:random',) * 3, unhealthy=0, a
 
 @pytest.mark.parametrize('change', ['opponents', 'seeds', 'rotation', 'analysis', 'floor'])
 def test_pairing_refuses_mismatched_receipts(change):
-    seeds = {s: .25 for s in range(1, 11)}
+    seeds = dict.fromkeys(range(1, 11), 0.25)
     cand, ctrl = _receipt('a', seeds), _receipt('b', seeds)
     if change == 'opponents':
         ctrl = _receipt('b', seeds, opponents=('native:random', 'native:random', 'ours:heuristic'))
@@ -175,7 +175,7 @@ def test_pairing_refuses_mismatched_receipts(change):
 
 
 def test_a_receipt_above_one_percent_unhealthy_refuses_to_pair():
-    seeds = {s: .25 for s in range(1, 51)}  # 200 games
+    seeds = dict.fromkeys(range(1, 51), 0.25)  # 200 games
     ok = arena.pair(_receipt('a', seeds, unhealthy=2), _receipt('b', seeds))  # 2/200 = 1%: allowed
     assert ok['candidate']['unhealthy'] == 2
     bad = _receipt('a', seeds, unhealthy=3)  # 3/200 > 1%
@@ -188,7 +188,7 @@ def test_a_receipt_above_one_percent_unhealthy_refuses_to_pair():
 
 def test_cli_pair_refusal_exit_code(tmp_path):
     from scripts import openhex_arena
-    seeds = {s: .25 for s in range(1, 51)}
+    seeds = dict.fromkeys(range(1, 51), 0.25)
     (tmp_path / 'a.json').write_text(json.dumps(_receipt('a', seeds, unhealthy=3)))
     (tmp_path / 'b.json').write_text(json.dumps(_receipt('b', seeds)))
     assert openhex_arena.main(['--pair', str(tmp_path / 'a.json'), str(tmp_path / 'b.json')]) == 2
@@ -379,7 +379,7 @@ def _declared(receipt, first, count):
 
 
 def test_pairing_refuses_a_partial_inventory_of_the_declared_seeds():
-    complete = {s: .25 for s in range(1000, 1128)}  # 128 complete seed groups ...
+    complete = dict.fromkeys(range(1000, 1128), 0.25)  # 128 complete seed groups ...
     cand = _declared(_receipt('a', complete), 1000, 500)  # ... of 500 declared
     ctrl = _declared(_receipt('b', complete), 1000, 500)
     with pytest.raises(arena.PairingRefused, match='do not cover'):
@@ -392,7 +392,7 @@ def test_pairing_refuses_a_partial_inventory_of_the_declared_seeds():
                                         ('source', {'head': 'h' * 40, 'dirty': True}),
                                         ('engine_backend', 'python'), ('openhex', {'commit': 'd'})])
 def test_pairing_refuses_different_producers(key, value):
-    seeds = {s: .25 for s in range(1000, 1128)}
+    seeds = dict.fromkeys(range(1000, 1128), 0.25)
     cand, ctrl = _receipt('a', seeds), _receipt('b', seeds)
     ctrl[key] = value
     with pytest.raises(arena.PairingRefused, match=key):
@@ -400,7 +400,7 @@ def test_pairing_refuses_different_producers(key, value):
 
 
 def test_a_dirty_tree_is_never_gate_eligible():
-    seeds = {s: .25 for s in range(1000, 1128)}
+    seeds = dict.fromkeys(range(1000, 1128), 0.25)
     cand, ctrl = _receipt('a', seeds), _receipt('b', seeds)
     for r in (cand, ctrl):
         r['source'] = {'head': 'h' * 40, 'dirty': True}
@@ -408,7 +408,7 @@ def test_a_dirty_tree_is_never_gate_eligible():
 
 
 def test_pairing_and_merge_refuse_a_duplicate_rotation():
-    seeds = {s: .25 for s in range(1000, 1128)}
+    seeds = dict.fromkeys(range(1000, 1128), 0.25)
     cand, ctrl = _receipt('a', seeds), _receipt('b', seeds)
     cand['per_game'].append({**cand['per_game'][5], 'candidate_won': True})
     with pytest.raises(arena.PairingRefused, match='duplicate'):
@@ -432,7 +432,7 @@ def test_pairing_and_merge_refuse_a_duplicate_rotation():
 
 
 def test_health_is_recomputed_from_the_raw_rows():
-    seeds = {s: .25 for s in range(1000, 1050)}  # 200 games
+    seeds = dict.fromkeys(range(1000, 1050), 0.25)  # 200 games
     bad = _receipt('a', seeds)
     for row in bad['per_game'][:3]:
         row['crash'] = 'RuntimeError: x'  # unhealthy in the rows, the flag and totals left saying healthy
@@ -446,7 +446,7 @@ def test_health_is_recomputed_from_the_raw_rows():
 
 def test_cli_refuses_existing_outputs_for_run_merge_and_pair(tmp_path):
     from scripts import openhex_arena
-    seeds = {s: .25 for s in range(1, 11)}
+    seeds = dict.fromkeys(range(1, 11), 0.25)
     (tmp_path / 'a.json').write_text(json.dumps(_receipt('a', seeds)))
     (tmp_path / 'b.json').write_text(json.dumps(_receipt('b', seeds)))
     done = tmp_path / 'p.json'
@@ -650,8 +650,7 @@ def _dev_receipts(config, cand_shares, ctrl_shares, p95=40.0, rejected=0, seal=N
 
 def _gate_config(seeds):
     config, _ = arena.load_config(DEV)
-    config = dict(config, seeds=[min(seeds), len(seeds)], reported=[])
-    return config
+    return dict(config, seeds=[min(seeds), len(seeds)], reported=[])
 
 
 def test_verdict_applies_every_gate_check_jointly():
@@ -675,7 +674,7 @@ def test_verdict_applies_every_gate_check_jointly():
 def test_dev_pairs_need_matching_sealed_admissions():
     seeds = list(range(9710000, 9710200))
     config = _gate_config(seeds)
-    shares = {s: .25 for s in seeds}
+    shares = dict.fromkeys(seeds, 0.25)
     receipts = _dev_receipts(config, shares, shares)
     receipts['f1-t9'] = dict(receipts['f1-t9'], admission={'artifacts': {'clone': {'npz_sha256': 'other'}}})
     with pytest.raises(arena.PairingRefused, match='different admissions'):
@@ -950,7 +949,7 @@ def test_verdict_cli_refuses_a_summary_that_hides_per_game_rejections(tmp_path):
     cfg_path = tmp_path / 'dev.json'
     cfg_path.write_text(json.dumps(config))
     config = arena.load_config(cfg_path)[0]
-    receipts = _dev_receipts(config, {s: .5 for s in seeds}, {s: .25 for s in seeds})
+    receipts = _dev_receipts(config, dict.fromkeys(seeds, 0.5), dict.fromkeys(seeds, 0.25))
 
     def run(name):
         out = tmp_path / name

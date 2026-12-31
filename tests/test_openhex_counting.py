@@ -380,7 +380,7 @@ def test_stale_discard_trim_keeps_every_other_mismatch_an_error():
 
     class P:
         def __init__(self, n):
-            self.resource_count, self.resources = n, {r: 0 for r in RESOURCES}
+            self.resource_count, self.resources = n, dict.fromkeys(RESOURCES, 0)
 
     class V:
         phase = 'discard'

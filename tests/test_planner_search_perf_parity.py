@@ -32,7 +32,7 @@ def _ref_geometry(game, seat):
     enemy_edges = {edge for s, p in enumerate(game.players) if s != seat for edge in p.roads}
     starts = set(player.settlements | player.cities)
     starts.update(v for edge in player.roads for v in edge if occupied.get(v, seat) == seat)
-    distance = {v: 0 for v in starts}
+    distance = dict.fromkeys(starts, 0)
     queue = [(0, v) for v in starts]
     heapq.heapify(queue)
     while queue:
@@ -102,7 +102,7 @@ def _ref_encode(view, world):
         p, wp = view.players[s], world.players[s]
         blocked = {v for v, o in occupied.items() if o != s}
         hand = p.resources if p.resources is not None else wp.resources
-        income = {r: 0.0 for r in RESOURCES}
+        income = dict.fromkeys(RESOURCES, 0.0)
         for i, tile in enumerate(board.tiles):
             if i == view.robber_tile or tile.number is None or not isinstance(tile.resource, Resource):
                 continue

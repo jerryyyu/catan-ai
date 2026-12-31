@@ -18,8 +18,13 @@ once per card) stands for the whole reply.
 """
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any
+
 from .counting import CountingError, counted_view, public_debts, reader
 from .decide import POLICY, Bridge
+
+if TYPE_CHECKING:
+    from .client import SeatDriver
 
 IDENTITY = 'openhex-card-counting-v2'   # v2: public discard debts of every seat
 # Opt-in: every seat's discarded cards as public ``resource_deltas`` (the OpenHex rule; native
@@ -127,8 +132,8 @@ def ladder_events(client):
     return events_for
 
 
-def policy_seat(policy: str, *, client, color, seed, counting: bool = True, factory=None,
-                public_discards: bool = False):
+def policy_seat(policy: str, *, client: Any, color: str, seed: int, counting: bool = True, factory: Any = None,
+                public_discards: bool = False) -> SeatDriver:
     """A ``SeatDriver`` for ``policy`` on this seat's client: a strict ``CountedBridge`` (``counting``) or the
     arena's ``ours`` bridge over the pinned ``decide.Bridge`` (``counting=False``). ``factory`` (derived seed ->
     policy) replaces ``bots.make_policy(policy, seed)`` per game, as ``decide.Bridge`` takes it (None: unchanged).

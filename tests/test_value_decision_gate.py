@@ -11,8 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 np = pytest.importorskip('numpy')
 from scripts import value_decision_gate as f1
 
-sig = lambda z: 1 / (1 + math.exp(-z))  # noqa: E731
-lo = lambda p: math.log(p / (1 - p))  # noqa: E731
+sig = lambda z: 1 / (1 + math.exp(-z))
+lo = lambda p: math.log(p / (1 - p))
 
 
 def _record(game=7, decision=0, turn=3, raws=(0.1, 0.4, -0.2), penalties=(0.0, 0.15, 0.05), road=(0.0, 0.08, 0.0),

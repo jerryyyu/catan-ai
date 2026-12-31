@@ -38,7 +38,7 @@ class Resource(str, Enum):
 RESOURCES = tuple(Resource)
 _RESOURCE_NAME: dict[Resource, ResourceName] = {r: r.value for r in RESOURCES}
 _STR_RESOURCE: dict[ResourceName, Resource] = {name: r for r, name in _RESOURCE_NAME.items()}
-_BIT = tuple(int(1) << i for i in range(128))
+_BIT = tuple(1 << i for i in range(128))
 _ATOMS = (int, str, float, bool, type(None), Resource)
 _PLAYER_CONTAINERS = frozenset({'resources', 'roads', 'settlements', 'cities', 'development'})
 _VALIDATE_SEARCH = __import__('os').environ.get('CATAN_VALIDATE_SEARCH') == '1'
@@ -149,7 +149,7 @@ class Board:
             bit = _BIT[idx]
             vertex_edge_bits[edge[0]] |= bit
             vertex_edge_bits[edge[1]] |= bit
-        port_masks: dict[Resource | None, int] = {None: 0, **{r: 0 for r in RESOURCES}}
+        port_masks: dict[Resource | None, int] = {None: 0, **dict.fromkeys(RESOURCES, 0)}
         for verts, kind in self.ports:
             m = 0
             for v in verts:
@@ -176,7 +176,7 @@ class Board:
             self._init_tables()
 
     @classmethod
-    def random(cls, rng: random.Random) -> "Board":
+    def random(cls, rng: random.Random) -> Board:
         coords = [(q, r) for q in range(-2, 3) for r in range(-2, 3) if -2 <= -q - r <= 2]
         terrain: list[Resource | str] = (
             [Resource.BRICK] * 3 + [Resource.LUMBER] * 4 + [Resource.WOOL] * 4
@@ -237,7 +237,7 @@ class Board:
 @dataclass
 class Player:
     name: str
-    resources: dict[Resource, int] = field(default_factory=lambda: {r: 0 for r in RESOURCES})
+    resources: dict[Resource, int] = field(default_factory=lambda: dict.fromkeys(RESOURCES, 0))
     roads: set[tuple[int, int]] = field(default_factory=set)
     settlements: set[int] = field(default_factory=set)
     cities: set[int] = field(default_factory=set)
@@ -246,7 +246,7 @@ class Player:
     knights: int = 0
     largest_army: bool = False
 
-    def clone(self) -> "Player":
+    def clone(self) -> Player:
         result = Player.__new__(Player)
         result.name = self.name
         result.resources = self.resources.copy()
@@ -377,7 +377,7 @@ class Game:
     # original rules, every recorded game): only the discarder sees which card it discarded.
     public_discards: bool = False
 
-    def clone(self, *, copy_rng: bool = False, copy_events: bool = False, copy_seats: Collection[int] | None = None) -> "Game":
+    def clone(self, *, copy_rng: bool = False, copy_events: bool = False, copy_seats: Collection[int] | None = None) -> Game:
         """Fast shallow-board clone for search/planning without ``copy.deepcopy`` or RNG copy overhead."""
         result = Game.__new__(Game)
         result.board = self.board
@@ -457,7 +457,7 @@ class Game:
         return state
 
     @classmethod
-    def new(cls, names: list[str], seed: int, *, public_discards: bool = False) -> "Game":
+    def new(cls, names: list[str], seed: int, *, public_discards: bool = False) -> Game:
         if len(names) != 4:
             raise ValueError("exactly four players are required")
         rng = random.Random(seed)
@@ -549,9 +549,7 @@ class Game:
                      {card for card, bought in self.players[seat].development if bought < self.turn})
         actions: list[Action] = []
         for card in sorted(cards):
-            if card == "knight":
-                actions.append({"type": "play_development", "card": card})
-            elif card == "road_building" and self._legal_roads(seat):
+            if card == "knight" or card == "road_building" and self._legal_roads(seat):
                 actions.append({"type": "play_development", "card": card})
             elif card == "monopoly":
                 actions.extend({"type": "play_development", "card": card, "resource": _RESOURCE_NAME[r]} for r in RESOURCES)

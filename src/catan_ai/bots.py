@@ -24,7 +24,7 @@ PolicyName = Literal[
 POLICY_NAMES: frozenset[str] = frozenset(get_args(PolicyName))
 
 
-def _hand(game: Game, seat: int) -> dict[Resource, int]:
+def own_hand(game: Game, seat: int) -> dict[Resource, int]:
     hand = game.players[seat].resources
     if hand is None:
         raise ValueError(f"seat {seat}'s hand is hidden from this observer")
@@ -91,7 +91,7 @@ class HeuristicBot:
         """How good one action is among others of its type."""
         match action["type"]:
             case "discard":
-                return _hand(game, seat)[Resource(action["resource"])]
+                return own_hand(game, seat)[Resource(action["resource"])]
             case "steal":
                 return game.players[action["victim"]].public_points
             case "move_robber":
@@ -104,7 +104,7 @@ class HeuristicBot:
                 return 0.0
 
     def _offer(self, game: Game, seat: int) -> OfferTrade | None:
-        hand = _hand(game, seat)
+        hand = own_hand(game, seat)
         targets: tuple[Piece, ...] = ("city", "settlement", "development")
         for target in targets:
             cost = COSTS[target]
@@ -118,7 +118,7 @@ class HeuristicBot:
 
     @staticmethod
     def _useful_trade(game: Game, seat: int, legal: list[Action]) -> BankTrade | None:
-        hand = _hand(game, seat)
+        hand = own_hand(game, seat)
         targets: tuple[Piece, ...] = ("city", "settlement", "road")
         for target in targets:
             if target == "city" and not game.players[seat].settlements:
@@ -177,7 +177,7 @@ def parse_policy(name: str) -> PolicyName:
     return cast(PolicyName, name)
 
 
-def _make_policy(name: PolicyName, seed: int) -> Policy:
+def _make_policy(name: PolicyName, seed: int) -> Policy:  # noqa: PLR0912  (one arm per name)
     from .local_checkpoint import select_parameter_checkpoint
     select_parameter_checkpoint()  # Cython runs load the local Cython-bound checkpoint (no-op under Python)
     rng = random.Random(seed)

@@ -135,8 +135,8 @@ def main(argv=None):
         root = roots[name]
         keys = root.shards('test')[:args.max_shards] if smoke else root.shards('test')
         cols = {k: [] for k in ('p_candidate', 'p_control', 'y', 'game', 'lineup', 'seat')}
-        lineups = list((json.loads((rs.ROOT / 'experiments' / rs.declared_roots(cfg)[name]['declaration'])
-                                   .read_text()).get('lineups') or {}))
+        lineups = list(json.loads((rs.ROOT / 'experiments' / rs.declared_roots(cfg)[name]['declaration'])
+                                   .read_text()).get('lineups') or {})
         for key in keys:
             arrays = rs.read_shard(root, key, 'test')
             x = view(arrays)

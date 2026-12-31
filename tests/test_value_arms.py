@@ -189,7 +189,7 @@ def test_root_validation_games_and_sample(tmp_path):
     assert len(y) == 10 + 12 * 3
     assert int(val[10:].sum()) == 2 * 3                        # roll: its own 2 validation games
     picked = val[:10] & select[:10]
-    assert 0 < len(np.flatnonzero(~val[:10])) and picked.sum() == val[:10].sum()
+    assert len(np.flatnonzero(~val[:10])) > 0 and picked.sum() == val[:10].sum()
     again, _ = va.load(cfg, spec, roots, None, common['seed'])
     assert all(np.array_equal(a, b) for a, b in zip(again, (x, y, phase, weight, val, select)))
     for bad in ({'t12': 5}, {'original': 0}):

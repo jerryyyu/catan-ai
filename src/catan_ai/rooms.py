@@ -1,33 +1,38 @@
 """Private three-human rooms with one fixed bot and per-seat capabilities."""
+from __future__ import annotations
+
 from copy import deepcopy
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 import hashlib
 import secrets
 from threading import RLock
 import time
-from typing import Literal
+from typing import Any, Literal, cast
 
 from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from . import pilot_store
-from .bots import make_policy
+from .actions import Action
+from .bots import Policy, make_policy
 from .engine import Game, IllegalAction
 from .experiments import source_files
 from .observation import Observation
+from .pilot_store import Record
+from .serving import identity
 
 
 router = APIRouter(prefix='/api/rooms')
 lock = RLock()
-rooms = {}
+rooms: dict[str, Room] = {}
 
 
 @dataclass
 class Room:
     game: Game
-    bot: object
-    record: dict
+    bot: Policy
+    record: Record
 
 
 class CreateRoom(BaseModel):
@@ -44,24 +49,24 @@ class JoinRoom(BaseModel):
 
 class RoomAction(BaseModel):
     revision: int = Field(ge=0, strict=True)
-    action: dict
+    action: dict[str, Any]     # checked field by field, exactly, by the engine
 
 
-def save(room_id, room):
+def save(room_id: str, room: Room) -> None:
     room.record.update(winner=room.game.winner, turn=room.game.turn)
     pilot_store.save('room_' + room_id, room.record)
 
 
-def replay_bot(record):
+def replay_bot(record: Record) -> Policy:
     """Refuse a changed challenger even if it happens to choose the same actions."""
     bot = make_policy(record['bot'], record['seed'] * 31 + record['bot_seat'])
     if record['bot'] == 'planner_parameter':
-        if not record.get('model_sha256') or record['model_sha256'] != bot.model_hash:
+        if record.get('model_sha256') != identity(bot)['model_sha256']:
             raise ValueError('Room checkpoint differs; record is preserved')
     return bot
 
 
-def load(room_id):
+def load(room_id: str) -> Room:
     if room_id in rooms:
         return rooms[room_id]
     try:
@@ -87,7 +92,7 @@ def load(room_id):
     return room
 
 
-def authorize(room, authorization):
+def authorize(room: Room, authorization: str | None) -> int:
     token = authorization.removeprefix('Bearer ') if authorization else ''
     digest = hashlib.sha256(token.encode()).hexdigest()
     for seat, expected in room.record['seat_hashes'].items():
@@ -96,11 +101,11 @@ def authorize(room, authorization):
     raise HTTPException(403, 'A valid seat invitation is required')
 
 
-def ready(room):
+def ready(room: Room) -> bool:
     return len(room.record['participants']) == 3
 
 
-def advance(room):
+def advance(room: Room) -> None:
     count = 0
     while ready(room) and room.game.winner is None and room.game.current == room.record['bot_seat']:
         started = time.perf_counter()
@@ -114,7 +119,7 @@ def advance(room):
             raise RuntimeError('Bot decision cap reached')
 
 
-def response(room, seat):
+def response(room: Room, seat: int) -> dict[str, Any]:
     state = room.game.public_state(seat)
     if not ready(room):
         state['legal_actions'] = []
@@ -124,14 +129,14 @@ def response(room, seat):
 
 
 @router.post('')
-def create(body: CreateRoom):
+def create(body: CreateRoom) -> dict[str, Any]:
     room_id, seed = secrets.token_urlsafe(12), secrets.randbits(31)
     tokens = {str(s): secrets.token_urlsafe(32) for s in range(4) if s != body.bot_seat}
     names = [f'Human {s + 1}' if s != body.bot_seat else body.bot.title() for s in range(4)]
     game = Game.new(names, seed)
-    record = {'schema': 1, 'purpose': 'private three-human pilot; not confirmatory transfer',
+    record: Record = {'schema': 1, 'purpose': 'private three-human pilot; not confirmatory transfer',
               'seed': seed, 'names': names, 'bot': body.bot, 'bot_seat': body.bot_seat,
-              'source': source_files(), 'created_at': datetime.now(timezone.utc).isoformat(),
+              'source': source_files(), 'created_at': datetime.now(UTC).isoformat(),
               'participants': {}, 'trace': [],
               'seat_hashes': {s: hashlib.sha256(t.encode()).hexdigest() for s, t in tokens.items()}}
     try:
@@ -139,7 +144,7 @@ def create(body: CreateRoom):
     except (KeyError, OSError, ValueError) as exc:
         raise HTTPException(503, 'Requested bot checkpoint is not configured for this server version') from exc
     if body.bot == 'planner_parameter':
-        record['model_sha256'] = bot.model_hash
+        record['model_sha256'] = identity(bot)['model_sha256']
     room = Room(game, bot, record)
     with lock:
         save(room_id, room)
@@ -148,7 +153,7 @@ def create(body: CreateRoom):
 
 
 @router.post('/{room_id}/join')
-def join(room_id: str, body: JoinRoom, authorization: str | None = Header(default=None)):
+def join(room_id: str, body: JoinRoom, authorization: str | None = Header(default=None)) -> dict[str, Any]:
     with lock:
         room = load(room_id)
         seat = authorize(room, authorization)
@@ -167,14 +172,14 @@ def join(room_id: str, body: JoinRoom, authorization: str | None = Header(defaul
 
 
 @router.get('/{room_id}')
-def state(room_id: str, authorization: str | None = Header(default=None)):
+def state(room_id: str, authorization: str | None = Header(default=None)) -> dict[str, Any]:
     with lock:
         room = load(room_id)
         return response(room, authorize(room, authorization))
 
 
 @router.post('/{room_id}/actions')
-def act(room_id: str, body: RoomAction, authorization: str | None = Header(default=None)):
+def act(room_id: str, body: RoomAction, authorization: str | None = Header(default=None)) -> dict[str, Any]:
     with lock:
         room = load(room_id)
         seat = authorize(room, authorization)
@@ -182,7 +187,7 @@ def act(room_id: str, body: RoomAction, authorization: str | None = Header(defau
             raise HTTPException(409, 'Wait for all players or refresh the current position')
         try:
             started = time.perf_counter()
-            room.game.apply(seat, body.action)
+            room.game.apply(seat, cast(Action, body.action))
             room.record['trace'].append({'seat': seat, 'actor': 'human', 'action': deepcopy(body.action),
                                          'seconds': time.perf_counter() - started})
             advance(room)
@@ -195,7 +200,7 @@ def act(room_id: str, body: RoomAction, authorization: str | None = Header(defau
 
 @router.get('/{room_id}/replay')
 def replay(room_id: str, step: int | None = Query(default=None, ge=0),
-           authorization: str | None = Header(default=None)):
+           authorization: str | None = Header(default=None)) -> dict[str, Any]:
     with lock:
         room = load(room_id)
         seat = authorize(room, authorization)

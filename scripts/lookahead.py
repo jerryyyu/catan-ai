@@ -28,6 +28,7 @@ from pathlib import Path
 import sys
 import tempfile
 import time
+from typing import TYPE_CHECKING
 import weakref
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -35,6 +36,12 @@ sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
 from scripts import two_nets
 from scripts.compose import compose, rebind_choose
 from scripts.r20_closer_dc import make_closer_planner
+
+if TYPE_CHECKING:
+    import random
+
+    from catan_ai.bots import Policy
+    from scripts.value_swap_seat import Dtype
 
 SOURCE = ROOT / 'native' / 'lookahead'
 LIBRARY = SOURCE / 'build' / 'liblookahead.dylib'
@@ -419,7 +426,7 @@ class LookMixin:
         return plans[k][0] if k else pick
 
 
-def make_look_planner(arg, rng, dtype=None, *, turn_net: bool):
+def make_look_planner(arg: str, rng: random.Random, dtype: Dtype | None = None, *, turn_net: bool) -> Policy:
     """Release 22's planner, or Release 23's with ``turn_net``, with look-ahead in front of its plan search."""
     bot = rebind_choose(compose(make_closer_planner(arg, rng, dtype, turn_net=turn_net), LookMixin))
     bot._bridge = Bridge()                                  # the network is in memory from here on, whatever happens to its file

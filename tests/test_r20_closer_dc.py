@@ -123,7 +123,7 @@ def _redeal_hidden(game, viewer, rng):
         if s == viewer:
             continue
         total = sum(p.resources.values())
-        p.resources = {r: 0 for r in Resource}
+        p.resources = dict.fromkeys(Resource, 0)
         for _ in range(total):
             p.resources[rng.choice(list(Resource))] += 1
         p.development = [(rng.choice(['victory_point', 'knight', 'monopoly']), t) for _, t in p.development]
@@ -255,7 +255,7 @@ def test_closer_monopoly_counts_only_its_lower_bound(monkeypatch):
     _hand(game, other, ore=5)   # the real hand; the closer may only use what public history proves
     view = _obs(game, seat)
     for proven, wins in ((2, True), (1, False)):
-        low = [{r: 0 for r in Resource} for _ in range(4)]
+        low = [dict.fromkeys(Resource, 0) for _ in range(4)]
         low[other][Resource.ORE] = proven
         low[seat] = dict(view.players[seat].resources)
         monkeypatch.setattr(cd, 'monopoly_lower_bounds', lambda v, low=low: low)
@@ -276,13 +276,13 @@ def test_monopoly_lower_bounds_from_public_history():
         {'seat': 1, 'action': {'type': 'bank_trade'}, 'resource_deltas': [{}, {'ore': -1, 'wool': 1}, {}, {}],
          'counts': [0, 2, 1, 0]},
     ]
-    players = [NS(resources={r: 0 for r in Resource}, resource_count=0)] + [NS(resources=None, resource_count=c)
+    players = [NS(resources=dict.fromkeys(Resource, 0), resource_count=0)] + [NS(resources=None, resource_count=c)
                                                                          for c in (2, 1, 0)]
     low = cd.monopoly_lower_bounds(NS(seat=0, events=tuple(events), players=players))
     assert low[1][Resource.ORE] == 0 and low[1][Resource.WOOL] == 1 and low[1][Resource.GRAIN] == 0
     events[2]['resource_deltas'] = [{}, {'grain': -1}, {}, {}]   # a discard we saw: exact
     low = cd.monopoly_lower_bounds(NS(seat=0, events=tuple(events), players=players))
-    assert low[1][Resource.ORE] == 1 and low[2] == {r: 0 for r in Resource}
+    assert low[1][Resource.ORE] == 1 and low[2] == dict.fromkeys(Resource, 0)
 
 
 def test_the_ladder_fallback_snapshot_proves_no_opponent_card():

@@ -32,9 +32,9 @@ def test_forced_native_rejects_missing_or_stale_build(tmp_path):
 
 
 @pytest.mark.parametrize('lineup', [
-    ('tactical', 'heuristic', 'builder', 'expander'),
-    ('planner_robber', 'tactical', 'builder', 'expander'),
-], ids=['existing-policies', 'challenger'])
+    ('tactical', 'heuristic', 'random', 'heuristic'),
+    ('planner_offer_accept', 'tactical', 'planner_parameter', 'heuristic'),
+], ids=['simple-policies', 'planners'])
 def test_native_full_trajectory_equivalence(lineup):
     if not (ROOT / 'src/catan_ai/_native_manifest.json').exists():
         if os.environ.get('CATAN_ENGINE') == 'cython':

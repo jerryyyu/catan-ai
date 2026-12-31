@@ -12,8 +12,7 @@ def test_single_thread_blas_pins_unset_vars_for_children_and_restores(monkeypatc
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv('OMP_NUM_THREADS', '3')  # an explicit setting is respected
     with single_thread_blas(8):
-        out = subprocess.run([sys.executable, '-c', 'import os, json; print(json.dumps({k: os.environ.get(k) for k in %r}))'
-                              % (list(_BLAS_VARS),)], capture_output=True, text=True, check=True).stdout
+        out = subprocess.run([sys.executable, '-c', f'import os, json; print(json.dumps({{k: os.environ.get(k) for k in {list(_BLAS_VARS)!r}}}))'], capture_output=True, text=True, check=True).stdout
     child = __import__('json').loads(out)
     assert child['VECLIB_MAXIMUM_THREADS'] == '1' and child['OPENBLAS_NUM_THREADS'] == '1'
     assert child['OMP_NUM_THREADS'] == '3'

@@ -92,7 +92,7 @@ EVAL_BATCH = 16384
 
 def layout():
     from catan_ai.encoding import size
-    if size() != WIDTH or TURN_COL != WIDTH - 10 or SEAT_COLS != slice(WIDTH - 9, WIDTH - 5):
+    if size() != WIDTH or TURN_COL != WIDTH - 10 or slice(WIDTH - 9, WIDTH - 5) != SEAT_COLS:
         raise ValueError('encoder-v2 layout differs from the constants in arch_bakeoff.py')
     from catan_ai.engine import Game
     board = Game.new(list('abcd'), 0).board

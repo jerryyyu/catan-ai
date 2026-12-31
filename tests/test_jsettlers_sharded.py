@@ -41,7 +41,7 @@ def _shard_receipt(cfg, wins, **over):
     games = [_game(f'~botsOnly~{i}', seed, w) for i, w in enumerate(wins)]
     r = {'name': cfg['name'], 'config_sha256': SHA, 'config': cfg, 'games_requested': cfg['games'],
          'source_revision': 'abc', 'source_dirty': False,
-         'build': {'manifest_sha256': 'm%d' % cfg['shard']['index'], 'jsettlers': {'tag': 'release-2.6.10'}},
+         'build': {'manifest_sha256': f"m{cfg['shard']['index']}", 'jsettlers': {'tag': 'release-2.6.10'}},
          'bridge': {'policy': cfg['policy'], 'files_digest': 'f', 'checkpoint_model_hash': 'h',
                     'engine_backend': 'cython'},
          'jsettlers': {'patch_sha256': 'p', 'seed': seed, 'all_smart': True, 'build_dir': '/x'},
@@ -215,7 +215,7 @@ def _unsharded(policy, wins, seed=20261120):
     return {'jsettlers': {'seed': seed, 'patch_sha256': 'p', 'all_smart': True},
             'config': {'policy': policy, 'seed': seed}, 'games_requested': len(wins),
             'games_completed': len(wins), 'truncated': 0, 'bridge_errors': 0,
-            'games': [_game('~botsOnly~%d' % i, seed, w) for i, w in enumerate(wins)]}
+            'games': [_game(f'~botsOnly~{i}', seed, w) for i, w in enumerate(wins)]}
 
 
 def test_paired_refuses_sharded_vs_unsharded_explicitly():

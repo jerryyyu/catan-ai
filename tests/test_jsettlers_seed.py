@@ -101,7 +101,7 @@ def test_patch_that_does_not_apply_fails_closed(tmp_path):
 
 def test_patch_file_is_never_tracked_in_this_repo():
     tracked = subprocess.run(['git', 'ls-files'], cwd=ROOT, capture_output=True, text=True).stdout.splitlines()
-    assert not [p for p in tracked if p.endswith('.patch') or p.endswith('CatanAiSeed.java')]
+    assert not [p for p in tracked if p.endswith(('.patch', 'CatanAiSeed.java'))]
 
 
 # ------------------------------------------------------------------ comparator: evidence must be present

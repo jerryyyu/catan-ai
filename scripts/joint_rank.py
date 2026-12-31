@@ -116,6 +116,7 @@ class ServingPlanner(OpenHexTunedP1T12sPlanner):
     """``OpenHexTunedP1T12sPlanner`` with the policy network in its plan search; ``neural = False`` turns it off."""
 
     neural = True
+    joint_sha256: str                              # set by hybrid_serving.make_hybrid
     prior: tuple[Sequence[Action], list[float]] | None = None
     context: Observation | None = None              # the view with real public history, during a neural pick only
     tokens = None
